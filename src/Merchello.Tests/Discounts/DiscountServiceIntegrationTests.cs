@@ -98,6 +98,7 @@ public class DiscountServiceIntegrationTests : IClassFixture<ServiceTestFixture>
 
         var update = await _discountService.UpdateAsync(created.ResultObject!.Id, new UpdateDiscountParameters
         {
+            StartsAt = DateTime.UtcNow.AddDays(-2),
             EndsAt = DateTime.UtcNow.AddDays(-1)
         });
 

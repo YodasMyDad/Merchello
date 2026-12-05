@@ -29,10 +29,9 @@ public class CheckoutLineItemAddonPricingTests : IClassFixture<ServiceTestFixtur
         _fixture.ResetDatabase();
         _fixture.MockHttpContext.ClearSession();
         var storefrontContext = fixture.GetService<IStorefrontContextService>();
-        var currencyConversion = fixture.GetService<ICurrencyConversionService>();
         _currencyService = fixture.GetService<ICurrencyService>();
         var settings = fixture.GetService<IOptions<MerchelloSettings>>();
-        _checkoutDtoMapper = new CheckoutDtoMapper(storefrontContext, currencyConversion, _currencyService, settings);
+        _checkoutDtoMapper = new CheckoutDtoMapper(storefrontContext, _currencyService, settings);
         _checkoutService = fixture.GetService<ICheckoutService>();
     }
 

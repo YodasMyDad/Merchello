@@ -325,7 +325,7 @@ public class UcpAgentProfileServiceTests
             It.Is<string>(k => k.StartsWith(ProtocolCacheKeys.AgentProfilePrefix)),
             It.IsAny<Func<CancellationToken, Task<UcpAgentProfile>>>(),
             It.Is<TimeSpan?>(ttl => ttl == ProtocolCacheDurations.AgentProfileCache),
-            It.Is<IEnumerable<string>?>(tags => tags != null && tags.Contains("protocols") && tags.Contains("agent-profiles")),
+            It.Is<IEnumerable<string>?>(tags => tags == null),
             It.IsAny<CancellationToken>()),
             Times.Once);
     }

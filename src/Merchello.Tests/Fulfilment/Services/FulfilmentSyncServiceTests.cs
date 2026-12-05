@@ -245,6 +245,7 @@ public class FulfilmentSyncServiceTests
         // Arrange
         var config = _dataBuilder.CreateFulfilmentProviderConfiguration();
         var warehouse = _dataBuilder.CreateWarehouse();
+        _dataBuilder.AssignFulfilmentProviderToWarehouse(warehouse, config);
         var product = _dataBuilder.CreateProduct("Test Product", price: 29.99m);
         product.Sku = "TEST-SKU-001";
         _dataBuilder.CreateProductWarehouse(product, warehouse, stock: 50, trackStock: true);
@@ -277,6 +278,7 @@ public class FulfilmentSyncServiceTests
         var config = _dataBuilder.CreateFulfilmentProviderConfiguration(
             inventorySyncMode: InventorySyncMode.Full);
         var warehouse = _dataBuilder.CreateWarehouse();
+        _dataBuilder.AssignFulfilmentProviderToWarehouse(warehouse, config);
         var product = _dataBuilder.CreateProduct("Reserved Product", price: 29.99m);
         product.Sku = "RESERVED-FULL-SKU";
         _dataBuilder.CreateProductWarehouse(product, warehouse, stock: 30, trackStock: true, reservedStock: 4);
@@ -308,6 +310,7 @@ public class FulfilmentSyncServiceTests
         var config = _dataBuilder.CreateFulfilmentProviderConfiguration(
             inventorySyncMode: InventorySyncMode.Delta);
         var warehouse = _dataBuilder.CreateWarehouse();
+        _dataBuilder.AssignFulfilmentProviderToWarehouse(warehouse, config);
         var product = _dataBuilder.CreateProduct("Delta Product", price: 19.99m);
         product.Sku = "RESERVED-DELTA-SKU";
         _dataBuilder.CreateProductWarehouse(product, warehouse, stock: 40, trackStock: true, reservedStock: 6);
@@ -381,6 +384,7 @@ public class FulfilmentSyncServiceTests
         // Arrange
         var config = _dataBuilder.CreateFulfilmentProviderConfiguration();
         var warehouse = _dataBuilder.CreateWarehouse();
+        _dataBuilder.AssignFulfilmentProviderToWarehouse(warehouse, config);
         var product = _dataBuilder.CreateProduct("Test Product", price: 29.99m);
         product.Sku = "NO-TRACK-SKU";
         _dataBuilder.CreateProductWarehouse(product, warehouse, stock: 50, trackStock: false); // Tracking disabled

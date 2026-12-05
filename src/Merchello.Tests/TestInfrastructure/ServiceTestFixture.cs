@@ -440,7 +440,7 @@ public class ServiceTestFixture : IDisposable
         // Email services (P5 tests)
         services.AddSingleton<IEmailTopicRegistry, EmailTopicRegistry>();
         services.AddSingleton<IEmailTemplateDiscoveryService, EmailTemplateDiscoveryService>();
-        services.AddSingleton<IEmailAttachmentResolver, EmailAttachmentResolver>();
+        services.AddScoped<IEmailAttachmentResolver, EmailAttachmentResolver>();
         services.AddSingleton<IEmailAttachmentStorageService, EmailAttachmentStorageService>();
         services.AddScoped<IEmailTokenResolver, EmailTokenResolver>();
         services.AddScoped<IEmailConfigurationService, EmailConfigurationService>();
@@ -652,29 +652,11 @@ public class ServiceTestFixture : IDisposable
 
         // Mock ICacheService (simple pass-through for tests)
         _cacheServiceMock = new Mock<ICacheService>();
-        _cacheServiceMock
-            .Setup(x => x.GetOrCreateAsync(
-                It.IsAny<string>(),
-                It.IsAny<Func<CancellationToken, Task<object?>>>(),
-                It.IsAny<TimeSpan?>(),
-                It.IsAny<IEnumerable<string>?>(),
-                It.IsAny<CancellationToken>()))
-            .Returns((string _, Func<CancellationToken, Task<object?>> factory, TimeSpan? _, IEnumerable<string>? _, CancellationToken ct) => factory(ct));
-        _cacheServiceMock
-            .Setup(x => x.GetOrCreateAsync(
-                It.IsAny<string>(),
-                It.IsAny<Func<CancellationToken, Task<decimal>>>(),
-                It.IsAny<TimeSpan?>(),
-                It.IsAny<IEnumerable<string>?>(),
-                It.IsAny<CancellationToken>()))
-            .Returns((string _, Func<CancellationToken, Task<decimal>> factory, TimeSpan? _, IEnumerable<string>? _, CancellationToken ct) => factory(ct));
-        _cacheServiceMock
-            .Setup(x => x.RemoveByTagAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
-            .Returns(Task.CompletedTask);
+        SetupDefaultCacheService();
         services.AddSingleton(_cacheServiceMock.Object);
 
         // Protocol infrastructure
-        services.AddScoped<ISigningKeyStore, SigningKeyStore>();
+        services.AddSingleton<ISigningKeyStore, SigningKeyStore>();
         services.AddScoped<IWebhookSigner, WebhookSigner>();
         services.AddScoped<IPaymentHandlerExporter, PaymentHandlerExporter>();
         services.AddScoped<Merchello.Core.Protocols.Authentication.Interfaces.IAgentAuthenticator, Merchello.Core.Protocols.Authentication.UcpAgentAuthenticator>();
@@ -1010,6 +992,14 @@ public class ServiceTestFixture : IDisposable
                     .Returns((Func<MerchelloDbContext, Task<List<Guid>>> func) => func(dbContext));
 
                 scopeMock
+                    .Setup(s => s.ExecuteWithContextAsync(It.IsAny<Func<MerchelloDbContext, Task<HashSet<Guid>>>>()))
+                    .Returns((Func<MerchelloDbContext, Task<HashSet<Guid>>> func) => func(dbContext));
+
+                scopeMock
+                    .Setup(s => s.ExecuteWithContextAsync(It.IsAny<Func<MerchelloDbContext, Task<Dictionary<Guid, OutstandingBalanceDto>>>>()))
+                    .Returns((Func<MerchelloDbContext, Task<Dictionary<Guid, OutstandingBalanceDto>>> func) => func(dbContext));
+
+                scopeMock
                     .Setup(s => s.ExecuteWithContextAsync(It.IsAny<Func<MerchelloDbContext, Task<PaginatedList<Guid>>>>()))
                     .Returns((Func<MerchelloDbContext, Task<PaginatedList<Guid>>> func) => func(dbContext));
 
@@ -1124,6 +1114,10 @@ public class ServiceTestFixture : IDisposable
                 scopeMock
                     .Setup(s => s.ExecuteWithContextAsync(It.IsAny<Func<MerchelloDbContext, Task<(decimal InvoiceTotal, string CurrencyCode, List<Payment> Payments)>>>()))
                     .Returns((Func<MerchelloDbContext, Task<(decimal, string, List<Payment>)>> func) => func(dbContext));
+
+                scopeMock
+                    .Setup(s => s.ExecuteWithContextAsync(It.IsAny<Func<MerchelloDbContext, Task<(bool Found, decimal InvoiceTotal, string CurrencyCode, List<Payment> Payments)>>>()))
+                    .Returns((Func<MerchelloDbContext, Task<(bool, decimal, string, List<Payment>)>> func) => func(dbContext));
 
                 // Saved payment method return types
                 scopeMock
@@ -1320,6 +1314,7 @@ public class ServiceTestFixture : IDisposable
         }
 
         DbContext = CreateDbContext();
+        (_serviceProvider?.GetService<ISigningKeyStore>() as SigningKeyStore)?.ClearCache();
     }
 
     /// <summary>
@@ -1407,6 +1402,18 @@ public class ServiceTestFixture : IDisposable
             .ReturnsAsync(ShippingTaxConfigurationResult.Proportional());
 
         _cacheServiceMock.Reset();
+        SetupDefaultCacheService();
+
+        // Reset HTTP message handler (clear accumulated requests)
+        var mockHandler = _serviceProvider.GetService<MockHttpMessageHandler>();
+        mockHandler?.Reset();
+
+        // Clear session state
+        _mockHttpContextAccessor.ClearSession();
+    }
+
+    private void SetupDefaultCacheService()
+    {
         _cacheServiceMock
             .Setup(x => x.GetOrCreateAsync(
                 It.IsAny<string>(),
@@ -1424,15 +1431,35 @@ public class ServiceTestFixture : IDisposable
                 It.IsAny<CancellationToken>()))
             .Returns((string _, Func<CancellationToken, Task<decimal>> factory, TimeSpan? _, IEnumerable<string>? _, CancellationToken ct) => factory(ct));
         _cacheServiceMock
+            .Setup(x => x.GetOrCreateAsync(
+                It.IsAny<string>(),
+                It.IsAny<Func<CancellationToken, Task<List<UpsellRule>>>>(),
+                It.IsAny<TimeSpan?>(),
+                It.IsAny<IEnumerable<string>?>(),
+                It.IsAny<CancellationToken>()))
+            .Returns((string _, Func<CancellationToken, Task<List<UpsellRule>>> factory, TimeSpan? _, IEnumerable<string>? _, CancellationToken ct) => factory(ct));
+        _cacheServiceMock
+            .Setup(x => x.GetOrCreateAsync(
+                It.IsAny<string>(),
+                It.IsAny<Func<CancellationToken, Task<List<Discount>>>>(),
+                It.IsAny<TimeSpan?>(),
+                It.IsAny<IEnumerable<string>?>(),
+                It.IsAny<CancellationToken>()))
+            .Returns((string _, Func<CancellationToken, Task<List<Discount>>> factory, TimeSpan? _, IEnumerable<string>? _, CancellationToken ct) => factory(ct));
+        _cacheServiceMock
+            .Setup(x => x.GetOrCreateAsync(
+                It.IsAny<string>(),
+                It.IsAny<Func<CancellationToken, Task<IReadOnlyList<string>>>>(),
+                It.IsAny<TimeSpan?>(),
+                It.IsAny<IEnumerable<string>?>(),
+                It.IsAny<CancellationToken>()))
+            .Returns((string _, Func<CancellationToken, Task<IReadOnlyList<string>>> factory, TimeSpan? _, IEnumerable<string>? _, CancellationToken ct) => factory(ct));
+        _cacheServiceMock
+            .Setup(x => x.RemoveAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
+            .Returns(Task.CompletedTask);
+        _cacheServiceMock
             .Setup(x => x.RemoveByTagAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
             .Returns(Task.CompletedTask);
-
-        // Reset HTTP message handler (clear accumulated requests)
-        var mockHandler = _serviceProvider.GetService<MockHttpMessageHandler>();
-        mockHandler?.Reset();
-
-        // Clear session state
-        _mockHttpContextAccessor.ClearSession();
     }
 
     public void Dispose()

@@ -10,6 +10,7 @@ using Merchello.Core.Payments.Services.Parameters;
 using Merchello.Core.Notifications.Order;
 using Merchello.Core.Notifications.Shipment;
 using Merchello.Core.Notifications.Interfaces;
+using Merchello.Core.Protocols;
 using Merchello.Core.Protocols.Models;
 using Merchello.Core.Protocols.UCP.Handlers;
 using Merchello.Core.Protocols.Webhooks;
@@ -354,11 +355,19 @@ public class UcpOrderWebhookHandlerTests
         var payload = JsonDocument.Parse(content);
 
         payload.RootElement.GetProperty("ucp").GetProperty("version").GetString().ShouldBe("2026-01-11");
+        payload.RootElement.GetProperty("ucp").GetProperty("capabilities").ValueKind.ShouldBe(JsonValueKind.Array);
+        payload.RootElement.GetProperty("ucp").GetProperty("capabilities")[0].GetProperty("name").GetString().ShouldBe(UcpCapabilityNames.Order);
         payload.RootElement.GetProperty("event").GetString().ShouldBe("order.shipped");
         payload.RootElement.GetProperty("id").GetString().ShouldBe(invoice.Id.ToString());
-        payload.RootElement.GetProperty("totals").GetProperty("subtotal").GetInt64().ShouldBe(3998);
-        payload.RootElement.GetProperty("totals").GetProperty("tax").GetInt64().ShouldBe(400);
-        payload.RootElement.GetProperty("totals").GetProperty("total").GetInt64().ShouldBe(4398);
+
+        var totals = payload.RootElement.GetProperty("totals");
+        totals.ValueKind.ShouldBe(JsonValueKind.Array);
+        var totalsByType = totals.EnumerateArray().ToDictionary(
+            t => t.GetProperty("type").GetString()!,
+            t => t.GetProperty("amount").GetInt64());
+        totalsByType["subtotal"].ShouldBe(3998);
+        totalsByType["tax"].ShouldBe(400);
+        totalsByType["total"].ShouldBe(4398);
 
         // UCP Order spec: event_id (unique per event) and created_time (RFC 3339) are required at root
         payload.RootElement.TryGetProperty("event_id", out var eventId).ShouldBeTrue();

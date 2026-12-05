@@ -284,7 +284,7 @@ public class AvalaraTaxProviderTests
     }
 
     [Fact]
-    public async Task ConfigureAsync_WithNonNumericAccountId_ThrowsInvalidOperationException()
+    public async Task ConfigureAsync_WithNonNumericAccountId_RecordsValidationErrorWithoutThrowing()
     {
         var config = new TaxProviderConfiguration(new Dictionary<string, string>
         {
@@ -294,7 +294,11 @@ public class AvalaraTaxProviderTests
             ["environment"] = "sandbox"
         });
 
-        await Should.ThrowAsync<InvalidOperationException>(async () => await _provider.ConfigureAsync(config));
+        await _provider.ConfigureAsync(config);
+
+        var validation = await _provider.ValidateConfigurationAsync();
+        validation.IsValid.ShouldBeFalse();
+        validation.ErrorMessage.ShouldNotBeNullOrWhiteSpace();
     }
 
     [Fact]

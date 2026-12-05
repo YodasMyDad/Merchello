@@ -168,11 +168,11 @@ public class BuyXGetYCalculatorTests
     [Fact]
     public void Calculate_Spend50GetItemFree_AppliesCorrectly()
     {
-        // Arrange: Spend £50, get 1 free - £60 purchase, 3 items at £20
+        // Arrange: Spend £50, get 1 free - 4 items at £20 (3 items = £60 satisfy spend, 1 separate item free)
         var productId = Guid.NewGuid();
         var context = CreateContext(new[]
         {
-            CreateLineItem(productId, quantity: 3, unitPrice: 20m)
+            CreateLineItem(productId, quantity: 4, unitPrice: 20m)
         });
 
         var discount = CreateBuyXGetYDiscount(
@@ -190,13 +190,37 @@ public class BuyXGetYCalculatorTests
     }
 
     [Fact]
-    public void Calculate_Spend100GetItemFree_MultipleTriggersEarned()
+    public void Calculate_Spend50GetItemFree_DoesNotSelfQualifyBuyUnits()
     {
-        // Arrange: Spend £100, get 1 free - £250 purchase = 2 triggers
+        // Arrange: Spend £50, get 1 free - 3 items at £20 (= £60) all required to reach £50 spend, leaving 0 free items
         var productId = Guid.NewGuid();
         var context = CreateContext(new[]
         {
-            CreateLineItem(productId, quantity: 5, unitPrice: 50m)
+            CreateLineItem(productId, quantity: 3, unitPrice: 20m)
+        });
+
+        var discount = CreateBuyXGetYDiscount(
+            buyTriggerType: BuyXTriggerType.MinimumPurchaseAmount,
+            buyTriggerValue: 50m,
+            getQuantity: 1,
+            getValueType: DiscountValueType.Free);
+
+        // Act
+        var result = _calculator.Calculate(discount, context);
+
+        // Assert
+        result.Success.ShouldBeTrue();
+        result.TotalDiscountAmount.ShouldBe(0m);
+    }
+
+    [Fact]
+    public void Calculate_Spend100GetItemFree_MultipleTriggersEarned()
+    {
+        // Arrange: Spend £100, get 1 free - 6 items at £50 (4 items = £200 satisfy 2 triggers, 2 separate items free)
+        var productId = Guid.NewGuid();
+        var context = CreateContext(new[]
+        {
+            CreateLineItem(productId, quantity: 6, unitPrice: 50m)
         });
 
         var discount = CreateBuyXGetYDiscount(

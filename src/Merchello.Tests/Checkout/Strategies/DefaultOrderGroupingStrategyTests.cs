@@ -74,7 +74,6 @@ public class DefaultOrderGroupingStrategyTests
             _shippingQuoteServiceMock.Object,
             _shippingProviderManagerMock.Object,
             _warehouseProviderConfigServiceMock.Object,
-            _notificationPublisherMock.Object,
             settings,
             _loggerMock.Object);
     }

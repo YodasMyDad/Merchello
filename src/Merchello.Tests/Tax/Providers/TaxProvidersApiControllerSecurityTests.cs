@@ -52,7 +52,7 @@ public class TaxProvidersApiControllerSecurityTests
         var existingConfig = new TaxProviderConfiguration(new Dictionary<string, string>
         {
             ["licenseKey"] = "existing-secret",
-            ["accountId"] = "acct-123"
+            ["accountId"] = "123456"
         });
 
         Dictionary<string, string>? capturedSettings = null;
@@ -83,14 +83,45 @@ public class TaxProvidersApiControllerSecurityTests
                 Configuration = new Dictionary<string, string>
                 {
                     ["licenseKey"] = "********",
-                    ["accountId"] = "acct-updated"
+                    ["accountId"] = "654321"
                 }
             });
 
         result.ShouldBeOfType<OkObjectResult>();
         capturedSettings.ShouldNotBeNull();
         capturedSettings!["licenseKey"].ShouldBe("existing-secret");
-        capturedSettings!["accountId"].ShouldBe("acct-updated");
+        capturedSettings!["accountId"].ShouldBe("654321");
+    }
+
+    [Fact]
+    public async Task SaveProviderSettings_AvalaraNonNumericAccountId_ReturnsBadRequest()
+    {
+        var providerMock = CreateProviderMock();
+        var managerMock = new Mock<ITaxProviderManager>();
+        managerMock
+            .Setup(x => x.GetProvidersAsync(It.IsAny<CancellationToken>()))
+            .ReturnsAsync(
+            [
+                new RegisteredTaxProvider(
+                    providerMock.Object,
+                    new TaxProviderSetting { ProviderKey = "avalara", IsEnabled = true },
+                    null)
+            ]);
+
+        var controller = new TaxProvidersApiController(managerMock.Object);
+
+        var result = await controller.SaveProviderSettings(
+            "avalara",
+            new SaveTaxProviderSettingsDto
+            {
+                Configuration = new Dictionary<string, string>
+                {
+                    ["licenseKey"] = "secret",
+                    ["accountId"] = "acct-not-numeric"
+                }
+            });
+
+        result.ShouldBeOfType<BadRequestObjectResult>();
     }
 
     private static Mock<ITaxProvider> CreateProviderMock()

@@ -46,11 +46,13 @@ public class UpsellEndToEndTests : IClassFixture<ServiceTestFixture>
         var activated = await _upsellService.ActivateAsync(result.ResultObject!.Id);
         activated.ResultObject!.Status.ShouldBe(UpsellStatus.Active);
 
-        // 3. Set EndsAt to the past
-        await _upsellService.UpdateAsync(result.ResultObject!.Id, new UpdateUpsellParameters
+        // 3. Set schedule window into the past (StartsAt before EndsAt)
+        var update = await _upsellService.UpdateAsync(result.ResultObject!.Id, new UpdateUpsellParameters
         {
+            StartsAt = DateTime.UtcNow.AddMinutes(-10),
             EndsAt = DateTime.UtcNow.AddMinutes(-1),
         });
+        update.Success.ShouldBeTrue();
 
         // 4. Run status job
         await _upsellService.UpdateExpiredUpsellsAsync();

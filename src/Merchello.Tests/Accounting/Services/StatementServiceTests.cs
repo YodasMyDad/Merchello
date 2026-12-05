@@ -519,6 +519,9 @@ public class StatementServiceTests : IDisposable
                 scopeMock.Setup(s => s.ExecuteWithContextAsync(It.IsAny<Func<MerchelloDbContext, Task<OutstandingBalanceDto>>>()))
                     .Returns((Func<MerchelloDbContext, Task<OutstandingBalanceDto>> func) => func(db));
 
+                scopeMock.Setup(s => s.ExecuteWithContextAsync(It.IsAny<Func<MerchelloDbContext, Task<Dictionary<Guid, OutstandingBalanceDto>>>>()))
+                    .Returns((Func<MerchelloDbContext, Task<Dictionary<Guid, OutstandingBalanceDto>>> func) => func(db));
+
                 scopeMock.Setup(s => s.ExecuteWithContextAsync(It.IsAny<Func<MerchelloDbContext, Task<PaginatedList<OrderListItemDto>>>>()))
                     .Returns((Func<MerchelloDbContext, Task<PaginatedList<OrderListItemDto>>> func) => func(db));
 
