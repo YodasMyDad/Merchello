@@ -146,7 +146,7 @@ async function apiPut<T>(endpoint: string, body?: unknown): Promise<{ data?: T; 
   }
 }
 
-async function apiDelete(endpoint: string): Promise<{ error?: Error }> {
+async function apiDelete<T = void>(endpoint: string, body?: unknown): Promise<{ data?: T; error?: Error }> {
   try {
     const headers = await getHeaders();
     const baseUrl = apiConfig.baseUrl || '';
@@ -154,11 +154,18 @@ async function apiDelete(endpoint: string): Promise<{ error?: Error }> {
       method: 'DELETE',
       credentials: apiConfig.credentials,
       headers,
+      body: body !== undefined ? JSON.stringify(body) : undefined,
     });
 
     if (!response.ok) {
       const errorText = await response.text();
       return { error: new Error(errorText || `HTTP ${response.status}: ${response.statusText}`) };
+    }
+
+    const contentType = response.headers.get('content-type') || '';
+    if (contentType.includes('application/json')) {
+      const data = await response.json();
+      return { data };
     }
 
     return {};
@@ -1154,7 +1161,7 @@ export const MerchelloApi = {
     dueWithinDays?: number;
     search?: string;
     sortBy?: string;
-    sortDir?: string;
+    sortDirection?: string;
   }) => {
     const queryString = buildQueryString(params as Record<string, unknown>);
     return apiGet<{
@@ -1943,7 +1950,7 @@ export const MerchelloApi = {
 
   /** Remove members from a manual segment */
   removeSegmentMembers: (segmentId: string, data: RemoveSegmentMembersDto) =>
-    apiPost<void>(`customer-segments/${segmentId}/members/remove`, data),
+    apiDelete<void>(`customer-segments/${segmentId}/members`, data),
 
   /** Preview customers matching an automated segment's criteria */
   previewSegmentMatches: (segmentId: string, page = 1, pageSize = 50) =>

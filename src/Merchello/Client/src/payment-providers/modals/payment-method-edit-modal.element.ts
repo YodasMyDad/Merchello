@@ -139,15 +139,17 @@ export class MerchelloPaymentMethodEditModalElement extends UmbModalBaseElement<
   }
 
   private async _handleSave(): Promise<void> {
+    if (this._isSaving) return;
+
     const { providerSettingId, method } = this.data ?? {};
     if (!providerSettingId || !method) return;
 
     this._isSaving = true;
     this._errorMessage = null;
 
-    // Build the update request
+    // Build the update request (empty string "" explicitly clears override on backend)
     const request: UpdatePaymentMethodSettingDto = {
-      displayNameOverride: this._displayNameOverride || null,
+      displayNameOverride: this._displayNameOverride.trim(),
     };
 
     // Handle icon

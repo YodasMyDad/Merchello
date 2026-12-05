@@ -51,6 +51,7 @@ export class MerchelloEmailEditorElement extends UmbElementMixin(LitElement) {
   #modalManager?: UmbModalManagerContext;
   #notificationContext?: UmbNotificationContext;
   #isConnected = false;
+  #topicDataRequestId = 0;
 
   private _routes: UmbRoute[] = [
     { path: "tab/details", component: stubComponent },
@@ -132,12 +133,13 @@ export class MerchelloEmailEditorElement extends UmbElementMixin(LitElement) {
   }
 
   private async _loadTokensForTopic(topic: string): Promise<void> {
+    const requestId = ++this.#topicDataRequestId;
     this._topicDataError = null;
     const [tokensResult, attachmentsResult] = await Promise.all([
       MerchelloApi.getTopicTokens(topic),
       MerchelloApi.getTopicAttachments(topic),
     ]);
-    if (!this.#isConnected) return;
+    if (!this.#isConnected || requestId !== this.#topicDataRequestId) return;
 
     if (tokensResult.data) {
       this._availableTokens = tokensResult.data;
@@ -178,6 +180,7 @@ export class MerchelloEmailEditorElement extends UmbElementMixin(LitElement) {
     if (topic) {
       void this._loadTokensForTopic(topic);
     } else {
+      this.#topicDataRequestId++;
       this._availableTokens = [];
       this._availableAttachments = [];
       this._topicDataError = null;
@@ -271,6 +274,8 @@ export class MerchelloEmailEditorElement extends UmbElementMixin(LitElement) {
   }
 
   private async _handleSave(): Promise<void> {
+    if (this._isSaving) return;
+
     if (!this._validate()) {
       this.#notificationContext?.peek("warning", {
         data: { headline: "Validation error", message: "Please fix the errors before saving." },
@@ -297,6 +302,7 @@ export class MerchelloEmailEditorElement extends UmbElementMixin(LitElement) {
         };
 
         const { data, error } = await MerchelloApi.createEmailConfiguration(createDto);
+        if (!this.#isConnected) return;
 
         if (error) {
           this.#notificationContext?.peek("danger", {
@@ -308,6 +314,7 @@ export class MerchelloEmailEditorElement extends UmbElementMixin(LitElement) {
         if (data) {
           // Reload the full detail
           const { data: detail } = await MerchelloApi.getEmailConfiguration(data.id);
+          if (!this.#isConnected) return;
           if (detail) {
             this.#workspaceContext?.updateEmail(detail);
           }
@@ -332,6 +339,7 @@ export class MerchelloEmailEditorElement extends UmbElementMixin(LitElement) {
         };
 
         const { data, error } = await MerchelloApi.updateEmailConfiguration(this._email!.id, updateDto);
+        if (!this.#isConnected) return;
 
         if (error) {
           this.#notificationContext?.peek("danger", {
@@ -343,6 +351,7 @@ export class MerchelloEmailEditorElement extends UmbElementMixin(LitElement) {
         if (data) {
           // Reload the full detail
           const { data: detail } = await MerchelloApi.getEmailConfiguration(data.id);
+          if (!this.#isConnected) return;
           if (detail) {
             this.#workspaceContext?.updateEmail(detail);
           }
@@ -352,7 +361,9 @@ export class MerchelloEmailEditorElement extends UmbElementMixin(LitElement) {
         }
       }
     } finally {
-      this._isSaving = false;
+      if (this.#isConnected) {
+        this._isSaving = false;
+      }
     }
   }
 
@@ -365,13 +376,15 @@ export class MerchelloEmailEditorElement extends UmbElementMixin(LitElement) {
   }
 
   private async _handleSendTest(): Promise<void> {
-    if (!this._email?.id || !this._testEmailRecipient.trim()) return;
+    if (this._isSendingTest || !this._email?.id || !this._testEmailRecipient.trim()) return;
 
     this._isSendingTest = true;
 
     const { data, error } = await MerchelloApi.sendTestEmail(this._email.id, {
       recipient: this._testEmailRecipient.trim(),
     });
+
+    if (!this.#isConnected) return;
 
     this._isSendingTest = false;
 

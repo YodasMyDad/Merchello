@@ -89,6 +89,12 @@ export class MerchelloCreateOrderModalElement extends UmbModalBaseElement<
   #customerSearchDebounceTimer?: ReturnType<typeof setTimeout>;
   #billingAddressSearchDebounceTimer?: ReturnType<typeof setTimeout>;
   #shippingAddressSearchDebounceTimer?: ReturnType<typeof setTimeout>;
+  #customerSearchRequestId = 0;
+  #customerCreditRequestId = 0;
+  #billingRegionsRequestId = 0;
+  #shippingRegionsRequestId = 0;
+  #billingAddressSearchRequestId = 0;
+  #shippingAddressSearchRequestId = 0;
 
   constructor() {
     super();
@@ -124,6 +130,8 @@ export class MerchelloCreateOrderModalElement extends UmbModalBaseElement<
       MerchelloApi.getOrderAddressLookupConfig(),
     ]);
 
+    if (!this.isConnected) return;
+
     this._countries = countriesResult.data ?? [];
     this._addressLookupConfig = lookupConfigResult.data ?? null;
 
@@ -131,6 +139,10 @@ export class MerchelloCreateOrderModalElement extends UmbModalBaseElement<
   }
 
   private async _loadRegions(prefix: "billing" | "shipping", countryCode: string): Promise<void> {
+    const requestId = prefix === "billing"
+      ? ++this.#billingRegionsRequestId
+      : ++this.#shippingRegionsRequestId;
+
     if (prefix === "billing") {
       this._isLoadingBillingRegions = true;
       this._billingRegions = [];
@@ -140,6 +152,11 @@ export class MerchelloCreateOrderModalElement extends UmbModalBaseElement<
     }
 
     const { data } = await MerchelloApi.getLocalityRegions(countryCode);
+
+    const latestRequestId = prefix === "billing"
+      ? this.#billingRegionsRequestId
+      : this.#shippingRegionsRequestId;
+    if (!this.isConnected || requestId !== latestRequestId) return;
 
     if (prefix === "billing") {
       this._billingRegions = data ?? [];
@@ -153,13 +170,16 @@ export class MerchelloCreateOrderModalElement extends UmbModalBaseElement<
   private _handleCustomerSearchInput(e: Event): void {
     const input = e.target as HTMLInputElement;
     const searchValue = input.value.trim();
+    const requestId = ++this.#customerSearchRequestId;
 
     // Clear previous debounce timer
     if (this.#customerSearchDebounceTimer) {
       clearTimeout(this.#customerSearchDebounceTimer);
+      this.#customerSearchDebounceTimer = undefined;
     }
 
     if (searchValue.length < 2) {
+      this._isSearchingCustomer = false;
       this._customerSearchResults = [];
       this._showCustomerDropdown = false;
       return;
@@ -167,6 +187,7 @@ export class MerchelloCreateOrderModalElement extends UmbModalBaseElement<
 
     // Debounce the search (300ms)
     this.#customerSearchDebounceTimer = setTimeout(async () => {
+      if (!this.isConnected || requestId !== this.#customerSearchRequestId) return;
       this._isSearchingCustomer = true;
 
       // Determine if search is email or name
@@ -175,6 +196,8 @@ export class MerchelloCreateOrderModalElement extends UmbModalBaseElement<
         isEmail ? searchValue : undefined,
         isEmail ? undefined : searchValue
       );
+
+      if (!this.isConnected || requestId !== this.#customerSearchRequestId) return;
 
       this._isSearchingCustomer = false;
 
@@ -188,6 +211,7 @@ export class MerchelloCreateOrderModalElement extends UmbModalBaseElement<
   }
 
   private async _selectCustomer(customer: CustomerLookupResultDto): Promise<void> {
+    const creditRequestId = ++this.#customerCreditRequestId;
     this._selectedCustomer = customer;
     this._showCustomerDropdown = false;
     this._creditWarning = null;
@@ -197,12 +221,14 @@ export class MerchelloCreateOrderModalElement extends UmbModalBaseElement<
 
     // Load regions if customer has a country code
     if (customer.billingAddress.countryCode) {
-      this._loadRegions("billing", customer.billingAddress.countryCode);
+      void this._loadRegions("billing", customer.billingAddress.countryCode);
     }
 
     // Check credit status if customer has account terms
     if (customer.hasAccountTerms && customer.customerId && customer.creditLimit != null) {
       const { data, error } = await MerchelloApi.getCustomerOutstandingBalance(customer.customerId);
+
+      if (!this.isConnected || creditRequestId !== this.#customerCreditRequestId) return;
 
       if (!error && data) {
         if (data.creditWarningLevel === "exceeded") {
@@ -227,6 +253,7 @@ export class MerchelloCreateOrderModalElement extends UmbModalBaseElement<
   }
 
   private _clearSelectedCustomer(): void {
+    this.#customerCreditRequestId++;
     this._selectedCustomer = null;
     this._customerSearchResults = [];
     this._creditWarning = null;
@@ -363,6 +390,8 @@ export class MerchelloCreateOrderModalElement extends UmbModalBaseElement<
   }
 
   private async _handleSave(): Promise<void> {
+    if (this._isSaving) return;
+
     if (!this._validateForm()) {
       this.#notificationContext?.peek("warning", {
         data: {
@@ -383,6 +412,8 @@ export class MerchelloCreateOrderModalElement extends UmbModalBaseElement<
     };
 
     const { data, error } = await MerchelloApi.createManualOrder(request);
+
+    if (!this.isConnected) return;
 
     this._isSaving = false;
 
@@ -436,6 +467,7 @@ export class MerchelloCreateOrderModalElement extends UmbModalBaseElement<
         ?invalid=${!!error}>
         <uui-input
           slot="editor"
+          label=${label}
           type=${type}
           .value=${value}
           @input=${(e: Event) => updateFn.call(this, field, (e.target as HTMLInputElement).value || null)}>
@@ -455,6 +487,7 @@ export class MerchelloCreateOrderModalElement extends UmbModalBaseElement<
         ?invalid=${!!error}>
         <uui-select
           slot="editor"
+          label="${prefix === "billing" ? "Billing" : "Shipping"} country"
           .options=${this._getCountryOptions(prefix)}
           @change=${(e: Event) => {
             const select = e.target as HTMLSelectElement;
@@ -514,6 +547,7 @@ export class MerchelloCreateOrderModalElement extends UmbModalBaseElement<
         <umb-property-layout label="County/State">
           <uui-select
             slot="editor"
+            label="${prefix === "billing" ? "Billing" : "Shipping"} county or state"
             .options=${options}
             @change=${(e: Event) => {
               const select = e.target as HTMLSelectElement;
@@ -552,6 +586,9 @@ export class MerchelloCreateOrderModalElement extends UmbModalBaseElement<
   private _handleAddressLookupInput(prefix: "billing" | "shipping", e: Event): void {
     const input = e.target as HTMLInputElement;
     const searchValue = input.value.trim();
+    const requestId = prefix === "billing"
+      ? ++this.#billingAddressSearchRequestId
+      : ++this.#shippingAddressSearchRequestId;
     const debounceTimer = prefix === "billing"
       ? this.#billingAddressSearchDebounceTimer
       : this.#shippingAddressSearchDebounceTimer;
@@ -564,9 +601,11 @@ export class MerchelloCreateOrderModalElement extends UmbModalBaseElement<
     const minQueryLength = this._addressLookupConfig?.minQueryLength ?? 3;
     if (searchValue.length < minQueryLength) {
       if (prefix === "billing") {
+        this._isSearchingBillingAddress = false;
         this._billingAddressSuggestions = [];
         this._showBillingAddressDropdown = false;
       } else {
+        this._isSearchingShippingAddress = false;
         this._shippingAddressSuggestions = [];
         this._showShippingAddressDropdown = false;
       }
@@ -577,6 +616,11 @@ export class MerchelloCreateOrderModalElement extends UmbModalBaseElement<
 
     // Debounce the search (300ms)
     const timer = setTimeout(async () => {
+      const latestBefore = prefix === "billing"
+        ? this.#billingAddressSearchRequestId
+        : this.#shippingAddressSearchRequestId;
+      if (!this.isConnected || requestId !== latestBefore) return;
+
       if (prefix === "billing") {
         this._isSearchingBillingAddress = true;
       } else {
@@ -588,6 +632,11 @@ export class MerchelloCreateOrderModalElement extends UmbModalBaseElement<
         countryCode: address.countryCode ?? undefined,
         limit: this._addressLookupConfig?.maxSuggestions ?? 10,
       });
+
+      const latestAfter = prefix === "billing"
+        ? this.#billingAddressSearchRequestId
+        : this.#shippingAddressSearchRequestId;
+      if (!this.isConnected || requestId !== latestAfter) return;
 
       if (prefix === "billing") {
         this._isSearchingBillingAddress = false;
@@ -634,6 +683,8 @@ export class MerchelloCreateOrderModalElement extends UmbModalBaseElement<
       countryCode: address.countryCode ?? undefined,
     });
 
+    if (!this.isConnected) return;
+
     if (error || !data?.success || !data.address) {
       this.#notificationContext?.peek("warning", {
         data: {
@@ -677,6 +728,7 @@ export class MerchelloCreateOrderModalElement extends UmbModalBaseElement<
           <div slot="editor" class="search-input-wrapper">
             <uui-input
               type="text"
+              label="Find address"
               placeholder="Start typing address..."
               @input=${(e: Event) => this._handleAddressLookupInput(prefix, e)}
               @focus=${() => {
@@ -726,6 +778,7 @@ export class MerchelloCreateOrderModalElement extends UmbModalBaseElement<
             <div slot="editor" class="search-input-wrapper">
               <uui-input
                 type="text"
+                label="Search existing customer"
                 placeholder="Search by email or name..."
                 @input=${this._handleCustomerSearchInput}
                 @focus=${() => {
@@ -811,6 +864,7 @@ export class MerchelloCreateOrderModalElement extends UmbModalBaseElement<
               description="Select from customer's previous shipping addresses">
               <uui-select
                 slot="editor"
+                label="Past shipping address"
                 .options=${this._pastShippingAddressOptions}
                 @change=${(e: Event) => {
                   const index = parseInt((e.target as HTMLSelectElement).value);

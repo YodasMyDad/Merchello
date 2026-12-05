@@ -69,11 +69,20 @@ export class MerchelloUpsellDetailElement extends UmbElementMixin(LitElement) {
       this._isNew = this.#workspaceContext.isNew;
 
       this.observe(this.#workspaceContext.upsell, (upsell) => {
+        const previousId = this._upsell?.id;
         this._upsell = upsell;
         this._triggerRules = upsell?.triggerRules ?? [];
         this._recommendationRules = upsell?.recommendationRules ?? [];
         this._eligibilityRules = upsell?.eligibilityRules ?? [];
         this._isLoading = false;
+
+        if (previousId !== upsell?.id) {
+          this._performance = undefined;
+          this._performanceError = undefined;
+        }
+        if (this._getActiveTab() === "performance" && upsell?.id && !this._performance && !this._performanceLoading && !this._performanceError) {
+          void this._loadPerformance();
+        }
       }, '_upsell');
 
       this.observe(this.#workspaceContext.isLoading, (isLoading) => {
@@ -123,6 +132,16 @@ export class MerchelloUpsellDetailElement extends UmbElementMixin(LitElement) {
 
   private _onRouterChange(event: UmbRouterSlotChangeEvent): void {
     this._activePath = event.target.localActiveViewPath || "";
+    if (
+      this._getActiveTab() === "performance" &&
+      !this._isNew &&
+      this._upsell?.id &&
+      !this._performance &&
+      !this._performanceLoading &&
+      !this._performanceError
+    ) {
+      void this._loadPerformance();
+    }
   }
 
   private _getHeadline(): string {
@@ -153,6 +172,8 @@ export class MerchelloUpsellDetailElement extends UmbElementMixin(LitElement) {
   }
 
   private async _handleSave(): Promise<void> {
+    if (this._isSaving) return;
+
     if (!this._upsell || !this._validate()) {
       this.#notificationContext?.peek("warning", {
         data: { headline: "Validation failed", message: "Please fix the errors before saving" },
@@ -230,6 +251,7 @@ export class MerchelloUpsellDetailElement extends UmbElementMixin(LitElement) {
         priority: this._upsell.priority,
         startsAt: this._upsell.startsAt,
         endsAt: this._upsell.endsAt,
+        clearEndsAt: !this._upsell.endsAt,
         timezone: this._upsell.timezone,
         displayStyles: this._upsell.displayStyles ?? null,
         clearDisplayStyles: !this._upsell.displayStyles,
@@ -619,6 +641,18 @@ export class MerchelloUpsellDetailElement extends UmbElementMixin(LitElement) {
     `;
   }
 
+  private _formatLocalDateTimeForInput(isoString: string | null | undefined): string {
+    if (!isoString) return "";
+    const date = new Date(isoString);
+    if (Number.isNaN(date.getTime())) return "";
+    const year = date.getFullYear();
+    const month = String(date.getMonth() + 1).padStart(2, "0");
+    const day = String(date.getDate()).padStart(2, "0");
+    const hours = String(date.getHours()).padStart(2, "0");
+    const minutes = String(date.getMinutes()).padStart(2, "0");
+    return `${year}-${month}-${day}T${hours}:${minutes}`;
+  }
+
   private _renderScheduleTab(): unknown {
     return html`
       <uui-box headline="Schedule">
@@ -627,7 +661,7 @@ export class MerchelloUpsellDetailElement extends UmbElementMixin(LitElement) {
             <uui-input
               slot="editor"
               type="datetime-local"
-              .value=${this._upsell?.startsAt ? this._upsell.startsAt.substring(0, 16) : ""}
+              .value=${this._formatLocalDateTimeForInput(this._upsell?.startsAt)}
               @input=${(e: Event) => {
                 const val = (e.target as HTMLInputElement).value;
                 this._handleInputChange("startsAt", val ? new Date(val).toISOString() : null);
@@ -640,7 +674,7 @@ export class MerchelloUpsellDetailElement extends UmbElementMixin(LitElement) {
             <uui-input
               slot="editor"
               type="datetime-local"
-              .value=${this._upsell?.endsAt ? this._upsell.endsAt.substring(0, 16) : ""}
+              .value=${this._formatLocalDateTimeForInput(this._upsell?.endsAt)}
               @input=${(e: Event) => {
                 const val = (e.target as HTMLInputElement).value;
                 this._handleInputChange("endsAt", val ? new Date(val).toISOString() : null);
@@ -669,6 +703,7 @@ export class MerchelloUpsellDetailElement extends UmbElementMixin(LitElement) {
     this._performanceError = undefined;
 
     const { data, error } = await MerchelloApi.getUpsellPerformance(this._upsell.id);
+    if (!this.isConnected) return;
     this._performanceLoading = false;
 
     if (error) {
@@ -679,11 +714,6 @@ export class MerchelloUpsellDetailElement extends UmbElementMixin(LitElement) {
   }
 
   private _renderPerformanceTab(): unknown {
-    // Load data on first view
-    if (!this._performance && !this._performanceLoading && !this._performanceError && this._upsell?.id) {
-      this._loadPerformance();
-    }
-
     if (this._performanceLoading) {
       return html`<div class="loading"><uui-loader></uui-loader></div>`;
     }

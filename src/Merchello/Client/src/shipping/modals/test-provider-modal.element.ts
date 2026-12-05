@@ -55,12 +55,13 @@ export class MerchelloTestProviderModalElement extends UmbModalBaseElement<
   @state() private _errorMessage: string | null = null;
 
   #isConnected = false;
+  #regionsRequestId = 0;
 
   override connectedCallback(): void {
     super.connectedCallback();
     this.#isConnected = true;
-    this._loadInitialData();
     this._restoreSavedValues();
+    this._loadInitialData();
   }
 
   override disconnectedCallback(): void {
@@ -151,11 +152,12 @@ export class MerchelloTestProviderModalElement extends UmbModalBaseElement<
   }
 
   private async _loadRegions(countryCode: string): Promise<void> {
+    const requestId = ++this.#regionsRequestId;
     this._isLoadingRegions = true;
     this._regions = [];
 
     const { data } = await MerchelloApi.getLocalityRegions(countryCode);
-    if (!this.#isConnected) return;
+    if (!this.#isConnected || requestId !== this.#regionsRequestId) return;
 
     if (data) {
       this._regions = data;
@@ -169,13 +171,16 @@ export class MerchelloTestProviderModalElement extends UmbModalBaseElement<
     this._countryCode = value;
     this._regionCode = "";
     if (value) {
-      this._loadRegions(value);
+      void this._loadRegions(value);
     } else {
+      this.#regionsRequestId++;
       this._regions = [];
+      this._isLoadingRegions = false;
     }
   }
 
   private async _handleTest(): Promise<void> {
+    if (this._isTesting) return;
     if (!this._warehouseId || !this._countryCode) {
       this._errorMessage = "Please select a warehouse and destination country.";
       return;

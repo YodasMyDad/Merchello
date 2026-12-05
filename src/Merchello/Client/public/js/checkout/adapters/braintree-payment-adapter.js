@@ -43,25 +43,47 @@
     };
 
     /**
-     * Load a script dynamically
+     * Load a script dynamically (race-safe with shared in-flight Promise cache)
      * @param {string} url - The script URL to load
      * @returns {Promise<void>}
      */
     function loadScript(url) {
-        return new Promise((resolve, reject) => {
-            // Check if already loaded
-            if (document.querySelector(`script[src="${url}"]`)) {
-                resolve();
-                return;
-            }
+        if (!url) {
+            return Promise.resolve();
+        }
 
+        const scriptPromises = (window.__merchelloScriptPromises = window.__merchelloScriptPromises || new Map());
+        const existingScript = Array.from(document.querySelectorAll('script[src]')).find(
+            s => s.getAttribute('src') === url || s.src === url
+        );
+
+        if (existingScript) {
+            const cachedPromise = scriptPromises.get(url);
+            if (cachedPromise) {
+                return cachedPromise;
+            }
+            const resolved = Promise.resolve();
+            scriptPromises.set(url, resolved);
+            return resolved;
+        }
+
+        scriptPromises.delete(url);
+
+        const promise = new Promise((resolve, reject) => {
             const script = document.createElement('script');
             script.src = url;
             script.async = true;
             script.onload = () => resolve();
-            script.onerror = () => reject(new Error(`Failed to load script: ${url}`));
+            script.onerror = () => {
+                scriptPromises.delete(url);
+                script.remove();
+                reject(new Error(`Failed to load script: ${url}`));
+            };
             document.head.appendChild(script);
         });
+
+        scriptPromises.set(url, promise);
+        return promise;
     }
 
     /**
@@ -357,7 +379,8 @@
          */
         async tokenize() {
             if (!hostedFieldsInstance) {
-                return { success: false, error: 'Braintree not initialized. Call render() first.' };
+                const msg = 'Braintree not initialized. Call render() first.';
+                return { success: false, error: msg, errorMessage: msg };
             }
 
             // Clear any previous errors
@@ -411,7 +434,8 @@
 
                 return {
                     success: false,
-                    error: errorMessage
+                    error: errorMessage,
+                    errorMessage: errorMessage
                 };
             }
         },
@@ -496,11 +520,13 @@
 
                     // Check if this is a user cancellation
                     if (threeDSecureError.code === 'THREEDS_CARDINAL_SDK_CANCELED') {
-                        return { success: false, error: 'Payment cancelled. Please try again.' };
+                        const msg = 'Payment cancelled. Please try again.';
+                        return { success: false, error: msg, errorMessage: msg };
                     }
 
                     // For other 3DS errors, return failure
-                    return { success: false, error: threeDSecureError.message || '3D Secure verification failed. Please try again.' };
+                    const msg = threeDSecureError.message || '3D Secure verification failed. Please try again.';
+                    return { success: false, error: msg, errorMessage: msg };
                 }
             }
 
@@ -518,7 +544,8 @@
          */
         async submit(invoiceId, options = {}) {
             if (!hostedFieldsInstance) {
-                return { success: false, error: 'Braintree not initialized. Call render() first.' };
+                const msg = 'Braintree not initialized. Call render() first.';
+                return { success: false, error: msg, errorMessage: msg };
             }
 
             // Clear any previous errors
@@ -691,7 +718,8 @@
 
                 return {
                     success: false,
-                    error: error.message
+                    error: error.message,
+                    errorMessage: error.message
                 };
             }
         },
@@ -727,7 +755,15 @@
                 threeDSecureInstance = null;
             }
 
-            clientInstance = null;
+            if (clientInstance) {
+                try {
+                    await clientInstance.teardown();
+                } catch (error) {
+                    console.warn('Error tearing down Braintree client:', error);
+                }
+                clientInstance = null;
+            }
+
             currentSession = null;
             currentContainer = null;
         },

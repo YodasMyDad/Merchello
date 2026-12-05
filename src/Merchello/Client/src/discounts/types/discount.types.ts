@@ -252,6 +252,10 @@ export interface CreateDiscountDto {
 /** Update discount request DTO */
 export interface UpdateDiscountDto extends CreateDiscountDto {
   id: string;
+  clearEndsAt?: boolean;
+  clearTotalUsageLimit?: boolean;
+  clearPerCustomerUsageLimit?: boolean;
+  clearPerOrderUsageLimit?: boolean;
 }
 
 // ============================================
@@ -266,8 +270,8 @@ export interface DiscountQueryParams {
   status?: DiscountStatus | null;
   category?: DiscountCategory | null;
   method?: DiscountMethod | null;
-  sortBy?: string;
-  sortDir?: "asc" | "desc";
+  orderBy?: string;
+  descending?: boolean;
 }
 
 /** Paginated discount list response */

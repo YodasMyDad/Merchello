@@ -61,7 +61,6 @@ function getInitialDataFromDOM() {
 
 // Get initial data from the page
 const initialData = getInitialDataFromDOM();
-console.log('[Checkout] Initial data loaded:', initialData);
 
 // Initialize the store first (components depend on it)
 console.log('[Checkout] Initializing store...');

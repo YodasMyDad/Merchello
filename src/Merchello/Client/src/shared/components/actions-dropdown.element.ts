@@ -26,6 +26,7 @@ export class MerchelloActionsDropdownElement extends UmbElementMixin(LitElement)
 
   #modalManager?: UmbModalManagerContext;
   #notificationContext?: UmbNotificationContext;
+  #loadRequestId = 0;
 
   constructor() {
     super();
@@ -37,10 +38,10 @@ export class MerchelloActionsDropdownElement extends UmbElementMixin(LitElement)
     });
   }
 
-  override async connectedCallback(): Promise<void> {
+  override connectedCallback(): void {
     super.connectedCallback();
-    await this._loadActions();
     document.addEventListener("click", this._handleOutsideClick);
+    void this._loadActions();
   }
 
   override disconnectedCallback(): void {
@@ -50,15 +51,20 @@ export class MerchelloActionsDropdownElement extends UmbElementMixin(LitElement)
 
   private _handleOutsideClick = (e: MouseEvent): void => {
     if (!this._isOpen) return;
-    // Close if click is outside this component
-    if (!this.contains(e.target as Node)) {
+    // Shadow DOM-safe outside-click detection
+    if (!e.composedPath().includes(this)) {
       this._closeDropdown();
     }
   };
 
   private async _loadActions(): Promise<void> {
-    if (!this.category) return;
+    if (!this.category) {
+      this._actions = [];
+      return;
+    }
+    const requestId = ++this.#loadRequestId;
     const { data, error } = await MerchelloApi.getActions(this.category);
+    if (!this.isConnected || requestId !== this.#loadRequestId) return;
     if (error || !data) return;
     this._actions = data;
   }
@@ -94,6 +100,7 @@ export class MerchelloActionsDropdownElement extends UmbElementMixin(LitElement)
   }
 
   private async _handleActionClick(action: ActionDto): Promise<void> {
+    if (this._isExecuting) return;
     this._closeDropdown();
 
     switch (action.behavior) {
@@ -121,6 +128,7 @@ export class MerchelloActionsDropdownElement extends UmbElementMixin(LitElement)
       warehouseId: this.warehouseId,
       supplierId: this.supplierId,
     });
+    if (!this.isConnected) return;
     this._isExecuting = false;
 
     if (error) {
@@ -147,6 +155,7 @@ export class MerchelloActionsDropdownElement extends UmbElementMixin(LitElement)
       warehouseId: this.warehouseId,
       supplierId: this.supplierId,
     });
+    if (!this.isConnected) return;
     this._isExecuting = false;
 
     if (error || !blob) {
@@ -176,11 +185,13 @@ export class MerchelloActionsDropdownElement extends UmbElementMixin(LitElement)
       try {
         await import(/* @vite-ignore */ action.sidebarJsModule);
       } catch (error) {
+        if (!this.isConnected) return;
         this.#notificationContext?.peek("danger", {
           data: { headline: "Action Failed", message: `Failed to load action UI: ${error instanceof Error ? error.message : String(error)}` },
         });
         return;
       }
+      if (!this.isConnected) return;
     }
 
     const modal = this.#modalManager.open(this, MERCHELLO_ACTION_SIDEBAR_MODAL, {
@@ -240,6 +251,9 @@ export class MerchelloActionsDropdownElement extends UmbElementMixin(LitElement)
 
   override updated(changed: Map<string, unknown>): void {
     super.updated(changed);
+    if (changed.has("category") && changed.get("category") !== undefined) {
+      void this._loadActions();
+    }
     // Show/hide the popover when _isOpen changes
     if (changed.has("_isOpen")) {
       const menu = this.shadowRoot?.querySelector<HTMLElement>(".dropdown-menu");

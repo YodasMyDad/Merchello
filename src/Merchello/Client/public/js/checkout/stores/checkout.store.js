@@ -693,6 +693,9 @@ export function initCheckoutStore(initialData = {}) {
          */
         setPaymentMethod(method) {
             this.selectedPaymentMethod = method;
+            if (method) {
+                this.selectedSavedMethod = null;
+            }
         },
 
         /**

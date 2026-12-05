@@ -54,6 +54,7 @@ export class MerchelloAnalyticsWorkspaceElement extends UmbElementMixin(LitEleme
   private _currencySymbol = "$";
 
   #isConnected = false;
+  #loadRequestId = 0;
 
   private _getDefaultDateRange(): DateRange {
     const end = new Date();
@@ -82,6 +83,7 @@ export class MerchelloAnalyticsWorkspaceElement extends UmbElementMixin(LitEleme
   }
 
   private async _loadAllData(): Promise<void> {
+    const requestId = ++this.#loadRequestId;
     this._isLoading = true;
     this._errorMessage = "";
 
@@ -112,7 +114,7 @@ export class MerchelloAnalyticsWorkspaceElement extends UmbElementMixin(LitEleme
         MerchelloApi.getSalesBreakdown(startDate, endDate, compareMode, comparisonStartDate, comparisonEndDate),
       ]);
 
-      if (!this.#isConnected) return;
+      if (!this.#isConnected || requestId !== this.#loadRequestId) return;
 
       if (summaryResult.error || salesResult.error || aovResult.error || breakdownResult.error) {
         const errors = [
@@ -131,17 +133,20 @@ export class MerchelloAnalyticsWorkspaceElement extends UmbElementMixin(LitEleme
       this._aovResult = aovResult.data ?? null;
       this._breakdown = breakdownResult.data ?? null;
     } catch (error) {
-      if (!this.#isConnected) return;
+      if (!this.#isConnected || requestId !== this.#loadRequestId) return;
       this._errorMessage = error instanceof Error ? error.message : "An unexpected error occurred";
     } finally {
-      if (this.#isConnected) {
+      if (this.#isConnected && requestId === this.#loadRequestId) {
         this._isLoading = false;
       }
     }
   }
 
   private _formatDateForApi(date: Date): string {
-    return date.toISOString().split("T")[0];
+    const year = date.getFullYear();
+    const month = String(date.getMonth() + 1).padStart(2, "0");
+    const day = String(date.getDate()).padStart(2, "0");
+    return `${year}-${month}-${day}`;
   }
 
   private _handleDateRangeChange(e: CustomEvent<DateRangeChangeDetail>): void {

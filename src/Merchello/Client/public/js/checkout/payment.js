@@ -39,19 +39,49 @@ const MerchelloPayment = {
 
     /**
      * Validates that a redirect URL is safe to navigate to.
-     * Only allows redirects to the same origin and within the checkout path.
+     * Only allows redirects to the same origin and within the checkout path,
+     * unless allowExternal is true (for trusted payment provider redirects).
      * @param {string|null|undefined} url - The URL to validate
+     * @param {boolean|{allowExternal?: boolean}} [allowExternal=false] - Allow external origin redirects
      * @returns {boolean} True if the URL is safe to redirect to
      */
-    isValidRedirectUrl(url) {
+    isValidRedirectUrl(url, allowExternal = false) {
         if (!url || typeof url !== 'string') {
             return false;
         }
+        const allowExt = typeof allowExternal === 'boolean'
+            ? allowExternal
+            : Boolean(allowExternal?.allowExternal);
+
         try {
             const parsed = new URL(url, window.location.origin);
-            // Only allow same-origin redirects within checkout paths
-            return parsed.origin === window.location.origin &&
-                   parsed.pathname.startsWith('/checkout');
+
+            // Require HTTPS, or HTTP only on same origin (local dev).
+            // Blocks javascript:, data:, vbscript:, and external http:// URLs.
+            const isAllowedProtocol = parsed.protocol === 'https:' ||
+                (parsed.protocol === 'http:' && parsed.origin === window.location.origin);
+            if (!isAllowedProtocol) {
+                console.warn('Blocked redirect with unsafe protocol:', parsed.protocol);
+                return false;
+            }
+
+            if (parsed.origin !== window.location.origin) {
+                if (allowExt) {
+                    return true;
+                }
+                console.warn('Blocked redirect to external origin:', parsed.origin);
+                return false;
+            }
+
+            // Enforce /checkout segment boundary
+            const isAllowedPath = parsed.pathname === '/checkout' ||
+                parsed.pathname.startsWith('/checkout/');
+            if (!isAllowedPath) {
+                console.warn('Blocked redirect to non-checkout path:', parsed.pathname);
+                return false;
+            }
+
+            return true;
         } catch (e) {
             console.warn('Invalid redirect URL:', url, e);
             return false;
@@ -61,16 +91,35 @@ const MerchelloPayment = {
     /**
      * Safely redirects to a URL after validation.
      * Falls back to the checkout page if the URL is invalid.
+     * Supports both safeRedirect(url, fallbackUrl, allowExternal) and
+     * safeRedirect(url, { allowExternal, fallbackUrl }).
      * @param {string|null|undefined} url - The URL to redirect to
-     * @param {string} [fallbackUrl='/checkout'] - URL to use if validation fails
+     * @param {string|{allowExternal?: boolean, fallbackUrl?: string}} [fallbackOrOptions='/checkout'] - Fallback URL or options
+     * @param {boolean|{allowExternal?: boolean}} [allowExternal=false] - Allow external origin redirects
+     * @returns {boolean} True if redirected to the requested URL, false if fell back
      */
-    safeRedirect(url, fallbackUrl = '/checkout') {
-        if (this.isValidRedirectUrl(url)) {
-            window.location.href = url;
-        } else {
-            console.error('Unsafe redirect blocked. Using fallback:', fallbackUrl);
-            window.location.href = fallbackUrl;
+    safeRedirect(url, fallbackOrOptions = '/checkout', allowExternal = false) {
+        let fallbackUrl = '/checkout';
+        let allowExt = typeof allowExternal === 'boolean'
+            ? allowExternal
+            : Boolean(allowExternal?.allowExternal);
+
+        if (typeof fallbackOrOptions === 'object' && fallbackOrOptions !== null) {
+            fallbackUrl = fallbackOrOptions.fallbackUrl || '/checkout';
+            allowExt = Boolean(fallbackOrOptions.allowExternal);
+        } else if (typeof fallbackOrOptions === 'string') {
+            fallbackUrl = fallbackOrOptions;
         }
+
+        if (this.isValidRedirectUrl(url, allowExt)) {
+            window.location.href = url;
+            return true;
+        }
+
+        const safeFallback = this.isValidRedirectUrl(fallbackUrl, false) ? fallbackUrl : '/checkout';
+        console.error('Unsafe redirect blocked. Using fallback:', safeFallback);
+        window.location.href = safeFallback;
+        return false;
     },
 
     /**
@@ -125,8 +174,11 @@ const MerchelloPayment = {
         }
     },
 
-    // Store for loaded SDK/adapter scripts
+    // Store for loaded SDK/adapter scripts (shared promise map prevents concurrent duplicate loads)
     loadedScripts: {},
+
+    // Monotonic render sequence token to discard stale async adapter mounts
+    _renderSequence: 0,
 
     // Store for current payment session
     currentSession: null,
@@ -231,8 +283,15 @@ const MerchelloPayment = {
      * @returns {Promise<void>}
      */
     async handlePaymentFlow(session, options = {}) {
+        const renderSeq = ++this._renderSequence;
+
         // Teardown any existing adapter before setting up new one
-        await this.teardownCurrentAdapter();
+        await this.teardownCurrentAdapter(false);
+        if (renderSeq !== this._renderSequence) {
+            return;
+        }
+
+        this.currentSession = session;
 
         // Clear all payment containers to prevent form stacking when switching methods
         this.clearAllPaymentContainers();
@@ -244,11 +303,11 @@ const MerchelloPayment = {
 
             case this.IntegrationType.HostedFields:
             case this.IntegrationType.Widget:
-                await this.handleAdapterFlow(session, options);
+                await this.handleAdapterFlow(session, options, renderSeq);
                 break;
 
             case this.IntegrationType.DirectForm:
-                await this.handleDirectFormFlow(session, options);
+                await this.handleDirectFormFlow(session, options, renderSeq);
                 break;
 
             default:
@@ -264,7 +323,7 @@ const MerchelloPayment = {
         if (!session.redirectUrl) {
             throw new Error('No redirect URL provided');
         }
-        this.safeRedirect(session.redirectUrl);
+        this.safeRedirect(session.redirectUrl, { allowExternal: true });
     },
 
     /**
@@ -272,8 +331,9 @@ const MerchelloPayment = {
      * Dynamically loads the provider's adapter script and delegates to it
      * @param {Object} session - Payment session
      * @param {Object} options - Options including container element ID
+     * @param {number} [renderSeq] - Monotonic render sequence token
      */
-    async handleAdapterFlow(session, options) {
+    async handleAdapterFlow(session, options, renderSeq = this._renderSequence) {
         const { containerId, onReady, onError } = options;
         const typeName = session.integrationType === this.IntegrationType.HostedFields ? 'hosted-fields' : 'widget';
         const defaultContainerId = `${typeName}-container`;
@@ -295,10 +355,12 @@ const MerchelloPayment = {
             // Load the provider's SDK if specified
             if (session.javaScriptSdkUrl) {
                 await this.loadScript(session.javaScriptSdkUrl);
+                if (renderSeq !== this._renderSequence) return;
             }
 
             // Load the adapter script
             await this.loadScript(session.adapterUrl);
+            if (renderSeq !== this._renderSequence) return;
 
             // Get the adapter from the registry
             // Try provider:method specific adapter first (for local payment methods),
@@ -326,13 +388,31 @@ const MerchelloPayment = {
             // Call the adapter's render method
             await adapter.render(container, session, this);
 
+            // Abort if superseded by a newer flow or teardown while rendering
+            if (renderSeq !== this._renderSequence) {
+                if (typeof adapter.teardown === 'function') {
+                    try {
+                        await adapter.teardown();
+                    } catch (teardownErr) {
+                        console.warn('Error tearing down superseded payment adapter:', teardownErr);
+                    }
+                }
+                if (this.currentAdapter === adapter) {
+                    this.currentAdapter = null;
+                }
+                return;
+            }
+
             if (onReady) {
                 onReady(session);
             }
         } catch (error) {
+            if (renderSeq !== this._renderSequence) {
+                return;
+            }
             console.error('Error setting up payment adapter:', error);
             // Clean up adapter on error to prevent memory leaks
-            await this.teardownCurrentAdapter();
+            await this.teardownCurrentAdapter(false);
             if (onError) {
                 onError(error);
             }
@@ -360,28 +440,37 @@ const MerchelloPayment = {
 
     /**
      * Tears down the current adapter if one is active
+     * @param {boolean} [invalidateSequence=true] - Whether to advance the render sequence token
      */
-    async teardownCurrentAdapter() {
-        if (this.currentAdapter && typeof this.currentAdapter.teardown === 'function') {
+    async teardownCurrentAdapter(invalidateSequence = true) {
+        if (invalidateSequence) {
+            this._renderSequence++;
+        }
+        const adapter = this.currentAdapter;
+        this.currentAdapter = null;
+        this.currentSession = null;
+
+        if (adapter && typeof adapter.teardown === 'function') {
             try {
-                await this.currentAdapter.teardown();
+                await adapter.teardown();
             } catch (error) {
                 console.warn('Error tearing down payment adapter:', error);
             }
         }
-        this.currentAdapter = null;
-        this.currentSession = null;
     },
 
     /**
      * Handles direct form flow - renders form fields and handles submission
      * @param {Object} session - Payment session
      * @param {Object} options - Options including container element ID
+     * @param {number} [renderSeq] - Monotonic render sequence token
      */
-    async handleDirectFormFlow(session, options) {
+    async handleDirectFormFlow(session, options, renderSeq = this._renderSequence) {
         const { containerId = 'direct-form-container', onReady, onError } = options;
 
         try {
+            if (renderSeq !== this._renderSequence) return;
+
             const container = document.getElementById(containerId);
             if (!container) {
                 throw new Error(`Container element '${containerId}' not found`);
@@ -421,9 +510,10 @@ const MerchelloPayment = {
                 onReady(session);
             }
         } catch (error) {
+            if (renderSeq !== this._renderSequence) return;
             console.error('Error setting up direct form:', error);
             // Clean up adapter on error to prevent memory leaks
-            await this.teardownCurrentAdapter();
+            await this.teardownCurrentAdapter(false);
             if (onError) {
                 onError(error);
             }
@@ -473,26 +563,35 @@ const MerchelloPayment = {
     },
 
     /**
-     * Loads a JavaScript script dynamically
+     * Loads a JavaScript script dynamically (race-safe with shared in-flight Promise cache)
      * @param {string} url - URL of the script to load
      * @returns {Promise<void>}
      */
     loadScript(url) {
-        return new Promise((resolve, reject) => {
-            // Check if already loaded
-            if (this.loadedScripts[url]) {
-                resolve();
-                return;
-            }
+        if (!url) {
+            return Promise.resolve();
+        }
 
-            // Check if script tag already exists
-            const existingScript = document.querySelector(`script[src="${url}"]`);
-            if (existingScript) {
-                this.loadedScripts[url] = true;
-                resolve();
-                return;
-            }
+        const scriptPromises = (window.__merchelloScriptPromises = window.__merchelloScriptPromises || new Map());
+        const existingScript = Array.from(document.querySelectorAll('script[src]')).find(
+            s => s.getAttribute('src') === url || s.src === url
+        );
 
+        if (existingScript) {
+            const cachedPromise = scriptPromises.get(url);
+            if (cachedPromise) {
+                return cachedPromise;
+            }
+            this.loadedScripts[url] = true;
+            const resolved = Promise.resolve();
+            scriptPromises.set(url, resolved);
+            return resolved;
+        }
+
+        scriptPromises.delete(url);
+        delete this.loadedScripts[url];
+
+        const promise = new Promise((resolve, reject) => {
             const script = document.createElement('script');
             script.src = url;
             script.async = true;
@@ -503,11 +602,17 @@ const MerchelloPayment = {
             };
 
             script.onerror = () => {
+                scriptPromises.delete(url);
+                delete this.loadedScripts[url];
+                script.remove();
                 reject(new Error(`Failed to load script: ${url}`));
             };
 
             document.head.appendChild(script);
         });
+
+        scriptPromises.set(url, promise);
+        return promise;
     },
 
     /**
@@ -768,10 +873,14 @@ const MerchelloPayment = {
 
             // Pattern check
             if (value && field.validationPattern) {
-                const regex = new RegExp(field.validationPattern);
-                if (!regex.test(value)) {
-                    errors[field.key] = field.validationMessage || `${field.label} is invalid`;
-                    isValid = false;
+                try {
+                    const regex = new RegExp(field.validationPattern);
+                    if (!regex.test(value)) {
+                        errors[field.key] = field.validationMessage || `${field.label} is invalid`;
+                        isValid = false;
+                    }
+                } catch (regexError) {
+                    console.warn(`Invalid validation pattern for field '${field.key}':`, regexError);
                 }
             }
         });
@@ -784,8 +893,8 @@ const MerchelloPayment = {
      * @param {Object} errors - Object with field keys and error messages
      */
     displayErrors(errors) {
-        // Clear existing errors
-        document.querySelectorAll('.field-error').forEach(el => el.remove());
+        // Clear existing errors and red borders
+        this.clearErrors();
 
         // Add new errors
         Object.keys(errors).forEach(key => {

@@ -11,6 +11,7 @@
 
     // Store Stripe instances
     let stripeInstance = null;
+    let stripePublishableKey = null;
     let elementsInstance = null;
     let paymentElement = null;
     let currentSession = null;
@@ -112,12 +113,13 @@
                     throw new Error('Stripe publishable key not provided');
                 }
 
-                // Initialize Stripe if not already done
-                if (!stripeInstance) {
+                // Initialize Stripe if not already done or if publishable key changed
+                if (!stripeInstance || stripePublishableKey !== sdkConfig.publishableKey) {
                     if (!window.Stripe) {
                         throw new Error('Stripe.js not loaded. Ensure the SDK URL is correct.');
                     }
                     stripeInstance = Stripe(sdkConfig.publishableKey);
+                    stripePublishableKey = sdkConfig.publishableKey;
                 }
 
                 // Create container structure
@@ -247,6 +249,7 @@
                     return {
                         success: false,
                         error: error.message,
+                        errorMessage: error.message,
                         errorCode: error.code
                     };
                 }
@@ -260,19 +263,23 @@
                     };
                 }
 
+                const unexpectedMsg = 'Unexpected payment state';
                 return {
                     success: false,
-                    error: 'Unexpected payment state'
+                    error: unexpectedMsg,
+                    errorMessage: unexpectedMsg
                 };
             } catch (error) {
                 console.error('Stripe tokenization error:', error);
+                const msg = error.message || 'Payment validation failed.';
                 if (errorContainer) {
-                    errorContainer.textContent = error.message || 'Payment validation failed.';
+                    errorContainer.textContent = msg;
                     errorContainer.classList.remove('hidden');
                 }
                 return {
                     success: false,
-                    error: error.message
+                    error: msg,
+                    errorMessage: msg
                 };
             }
         },
@@ -285,7 +292,8 @@
          */
         async submit(invoiceId, options = {}) {
             if (!stripeInstance || !elementsInstance) {
-                throw new Error('Stripe not initialized. Call render() first.');
+                const msg = 'Stripe not initialized. Call render() first.';
+                return { success: false, error: msg, errorMessage: msg };
             }
 
             // Use stored container reference for Shadow DOM compatibility
@@ -316,6 +324,7 @@
                     return {
                         success: false,
                         error: error.message,
+                        errorMessage: error.message,
                         errorCode: error.code
                     };
                 }
@@ -346,19 +355,23 @@
                     return result;
                 }
 
+                const unexpectedMsg = 'Unexpected payment state';
                 return {
                     success: false,
-                    error: 'Unexpected payment state'
+                    error: unexpectedMsg,
+                    errorMessage: unexpectedMsg
                 };
             } catch (error) {
                 console.error('Stripe payment submission error:', error);
+                const msg = error.message || 'Payment failed. Please try again.';
                 if (errorContainer) {
-                    errorContainer.textContent = error.message || 'Payment failed. Please try again.';
+                    errorContainer.textContent = msg;
                     errorContainer.classList.remove('hidden');
                 }
                 return {
                     success: false,
-                    error: error.message
+                    error: msg,
+                    errorMessage: msg
                 };
             }
         },
@@ -402,8 +415,11 @@
         }
     };
 
-    // Register the adapter
+    // Register under method-specific keys so switching between Payment Element and Card Elements works,
+    // plus fallback 'stripe' key for compatibility
     window.MerchelloPaymentAdapters = window.MerchelloPaymentAdapters || {};
-    window.MerchelloPaymentAdapters['stripe'] = stripePaymentAdapter;
+    window.MerchelloPaymentAdapters['stripe:cards-elements'] = stripePaymentAdapter;
+    window.MerchelloPaymentAdapters['stripe:cards'] = stripePaymentAdapter;
+    window.MerchelloPaymentAdapters['stripe'] = window.MerchelloPaymentAdapters['stripe'] || stripePaymentAdapter;
 
 })();

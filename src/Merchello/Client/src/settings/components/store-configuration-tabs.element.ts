@@ -67,6 +67,12 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
   override disconnectedCallback(): void {
     super.disconnectedCallback();
     window.removeEventListener("merchello:trigger-settings-save", this.#onExternalSave);
+    // Reset save button state so switching away from Store Configuration doesn't leave Save enabled
+    window.dispatchEvent(
+      new CustomEvent("merchello:settings-save-state", {
+        detail: { isSaving: false, canSave: false },
+      }),
+    );
   }
 
   #onExternalSave = (): void => {
@@ -81,10 +87,13 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
       MerchelloApi.getStoreConfiguration(),
       MerchelloApi.getDescriptionEditorSettings(),
     ]);
+    if (!this.isConnected) return;
 
     if (configurationResult.error || !configurationResult.data) {
+      this._configuration = null;
       this._errorMessage = configurationResult.error?.message ?? "Failed to load store settings.";
       this._isLoading = false;
+      this.#dispatchSaveState();
       this._setFallbackEditorConfig();
       return;
     }
@@ -94,6 +103,7 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
 
     if (editorSettingsResult.data?.dataTypeKey) {
       await this._loadDataTypeConfig(editorSettingsResult.data.dataTypeKey);
+      if (!this.isConnected) return;
     } else {
       this._setFallbackEditorConfig();
     }
@@ -104,14 +114,18 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
   private async _loadDataTypeConfig(dataTypeKey: string): Promise<void> {
     try {
       const { error } = await this.#dataTypeRepository.requestByUnique(dataTypeKey);
+      if (!this.isConnected) return;
 
       if (error) {
         this._setFallbackEditorConfig();
         return;
       }
 
+      const observable = await this.#dataTypeRepository.byUnique(dataTypeKey);
+      if (!this.isConnected) return;
+
       this.observe(
-        await this.#dataTypeRepository.byUnique(dataTypeKey),
+        observable,
         (dataType) => {
           if (!dataType) {
             this._setFallbackEditorConfig();
@@ -123,7 +137,9 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
         "_observeSettingsDescriptionDataType",
       );
     } catch {
-      this._setFallbackEditorConfig();
+      if (this.isConnected) {
+        this._setFallbackEditorConfig();
+      }
     }
   }
 
@@ -162,6 +178,8 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
     this._isSaving = true;
     this.#dispatchSaveState();
     const { data, error } = await MerchelloApi.saveStoreConfiguration(this._configuration);
+    if (!this.isConnected) return;
+
     if (error || !data) {
       this.#notificationContext?.peek("danger", {
         data: {
@@ -692,8 +710,9 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
             this._configuration.checkout.orderTerms.showCheckbox,
           ),
           checkboxText:
-            this._getStringFromPropertyValue(values.orderTermsCheckboxText) ||
-            this._configuration.checkout.orderTerms.checkboxText,
+            (typeof values.orderTermsCheckboxText === "string"
+              ? values.orderTermsCheckboxText
+              : undefined) ?? this._configuration.checkout.orderTerms.checkboxText,
           checkboxRequired: this._getBooleanFromPropertyValue(
             values.orderTermsCheckboxRequired,
             this._configuration.checkout.orderTerms.checkboxRequired,

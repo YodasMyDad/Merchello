@@ -55,6 +55,9 @@ export class MerchelloProductPickerModalElement extends UmbModalBaseElement<
 
   private _searchDebounceTimer: ReturnType<typeof setTimeout> | null = null;
   private _addonPreviewDebounceTimer: ReturnType<typeof setTimeout> | null = null;
+  private _loadProductsRequestId = 0;
+  private _addonPreviewRequestId = 0;
+  private _shippingRequestId = 0;
 
   // Addon price preview (from backend API - single source of truth)
   @state() private _addonPricePreview: { basePrice: number; addonsTotal: number; totalPrice: number } | null = null;
@@ -113,6 +116,7 @@ export class MerchelloProductPickerModalElement extends UmbModalBaseElement<
   // ============================================
 
   private async _loadProducts(): Promise<void> {
+    const requestId = ++this._loadProductsRequestId;
     this._isLoading = true;
     this._errorMessage = null;
 
@@ -129,11 +133,24 @@ export class MerchelloProductPickerModalElement extends UmbModalBaseElement<
     if (this._config?.productTypeId) {
       params.productTypeId = this._config.productTypeId;
     }
+    if (this._config?.productTypeIds && this._config.productTypeIds.length > 0) {
+      params.productTypeIds = this._config.productTypeIds;
+    }
     if (this._config?.collectionId) {
       params.collectionId = this._config.collectionId;
     }
+    if (this._config?.collectionIds && this._config.collectionIds.length > 0) {
+      params.collectionIds = this._config.collectionIds;
+    }
+    if (this._config?.filterValueIds && this._config.filterValueIds.length > 0) {
+      params.filterValueIds = this._config.filterValueIds;
+    }
 
     const { data, error } = await MerchelloApi.getProducts(params);
+
+    if (!this.isConnected || requestId !== this._loadProductsRequestId) {
+      return;
+    }
 
     if (error) {
       this._errorMessage = error.message;
@@ -142,11 +159,13 @@ export class MerchelloProductPickerModalElement extends UmbModalBaseElement<
     }
 
     if (data) {
-      // Transform to picker product roots
-      const excludeIds = this._excludeProductIds;
-      this._productRoots = data.items
-        .filter((item) => !excludeIds.includes(item.productRootId))
-        .map((item) => this._mapToPickerRoot(item));
+      // In root-selection mode, excludeProductIds contains root IDs;
+      // in variant-selection mode, exclusion is applied at the variant level when expanding.
+      const excludeSet = new Set(this._excludeProductIds);
+      const items = this._selectRoots && excludeSet.size > 0
+        ? data.items.filter((item) => !excludeSet.has(item.productRootId))
+        : data.items;
+      this._productRoots = items.map((item) => this._mapToPickerRoot(item));
       this._totalPages = data.totalPages;
     }
 
@@ -175,33 +194,49 @@ export class MerchelloProductPickerModalElement extends UmbModalBaseElement<
   }
 
   private async _loadVariantsForRoot(rootId: string): Promise<void> {
-    const rootIndex = this._productRoots.findIndex((r) => r.id === rootId);
-    if (rootIndex === -1) return;
+    if (!this._productRoots.some((r) => r.id === rootId)) return;
 
     const { data, error } = await MerchelloApi.getProductDetail(rootId);
-    if (error || !data) {
+    if (!this.isConnected || error || !data) {
       return;
     }
 
     // Cache the product detail for add-on option access
     this._productDetailCache.set(rootId, data);
 
+    // Filter excluded variants at the variant level
+    const excludeSet = new Set(this._excludeProductIds);
+    const eligibleVariants = excludeSet.size > 0
+      ? data.variants.filter((v) => !excludeSet.has(v.id))
+      : data.variants;
+
+    // Hide root when all its variants are excluded
+    if (eligibleVariants.length === 0 && data.variants.length > 0 && excludeSet.size > 0) {
+      this._productRoots = this._productRoots.filter((root) => root.id !== rootId);
+      return;
+    }
+
     // Map variants with eligibility check
     const variants = await Promise.all(
-      data.variants.map(async (v) => this._mapToPickerVariant(v, data))
+      eligibleVariants.map(async (v) => this._mapToPickerVariant(v, data))
     );
 
+    if (!this.isConnected) {
+      return;
+    }
+
     // Use backend-calculated aggregate stock (single source of truth)
-    const totalStock = data.variants.reduce((sum, v) => sum + v.totalStock, 0);
+    const totalStock = eligibleVariants.reduce((sum, v) => sum + v.totalStock, 0);
     const stockStatus = data.aggregateStockStatus as PickerProductRoot["stockStatus"];
     const stockStatusLabel = data.aggregateStockStatusLabel ?? "";
     const stockStatusCssClass = data.aggregateStockStatusCssClass ?? "";
 
-    // Update the root with loaded variants and backend-calculated stock status
-    this._productRoots = this._productRoots.map((root, i) =>
-      i === rootIndex
+    // Update the root matching by ID (never by stale array index)
+    this._productRoots = this._productRoots.map((root) =>
+      root.id === rootId
         ? {
             ...root,
+            variantCount: eligibleVariants.length,
             variants,
             variantsLoaded: true,
             totalStock,
@@ -448,6 +483,10 @@ export class MerchelloProductPickerModalElement extends UmbModalBaseElement<
   }
 
   private _handleSearchClear(): void {
+    if (this._searchDebounceTimer) {
+      clearTimeout(this._searchDebounceTimer);
+      this._searchDebounceTimer = null;
+    }
     this._searchTerm = "";
     this._page = 1;
     this._loadProducts();
@@ -465,6 +504,7 @@ export class MerchelloProductPickerModalElement extends UmbModalBaseElement<
     // If not loaded, load variants first
     if (!root.variantsLoaded) {
       await this._loadVariantsForRoot(rootId);
+      if (!this.isConnected) return;
     }
 
     // Toggle expanded state
@@ -667,6 +707,8 @@ export class MerchelloProductPickerModalElement extends UmbModalBaseElement<
     const pending = this._pendingAddonSelection;
     if (!pending) return;
 
+    const requestId = ++this._addonPreviewRequestId;
+
     // Clear any previous error
     this._addonPreviewError = null;
 
@@ -693,8 +735,8 @@ export class MerchelloProductPickerModalElement extends UmbModalBaseElement<
 
     const { data, error } = await MerchelloApi.previewAddonPrice(pending.variant.id, request);
 
-    // Guard against race condition - user may have navigated away during API call
-    if (!this._pendingAddonSelection) {
+    // Guard against race condition - user may have navigated away or triggered newer request
+    if (!this.isConnected || requestId !== this._addonPreviewRequestId || !this._pendingAddonSelection) {
       return;
     }
 
@@ -786,6 +828,7 @@ export class MerchelloProductPickerModalElement extends UmbModalBaseElement<
       return;
     }
 
+    const shippingRequestId = ++this._shippingRequestId;
     const { data, error } = await MerchelloApi.getShippingOptionsForWarehouse(
       warehouseId,
       address.countryCode,
@@ -793,7 +836,7 @@ export class MerchelloProductPickerModalElement extends UmbModalBaseElement<
     );
 
     // Guard against race condition - user may have navigated away during API call
-    if (!this._pendingShippingSelection) {
+    if (!this.isConnected || shippingRequestId !== this._shippingRequestId || !this._pendingShippingSelection) {
       return;
     }
 

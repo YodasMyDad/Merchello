@@ -400,6 +400,7 @@ export interface UpdateVariantDto {
   costOfGoods?: number;
   onSale?: boolean;
   previousPrice?: number;
+  clearPreviousPrice?: boolean;
   availableForPurchase?: boolean;
   canPurchase?: boolean;
   images?: string[];
@@ -466,7 +467,10 @@ export interface ProductListParams {
   pageSize?: number;
   search?: string;
   productTypeId?: string;
+  productTypeIds?: string[];
   collectionId?: string;
+  collectionIds?: string[];
+  filterValueIds?: string[];
   availability?: "all" | "available" | "unavailable";
   stockStatus?: "all" | "in-stock" | "low-stock" | "out-of-stock";
   sortBy?: string;

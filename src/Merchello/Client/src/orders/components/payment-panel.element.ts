@@ -21,6 +21,8 @@ export class MerchelloPaymentPanelElement extends UmbElementMixin(LitElement) {
 
   #modalManager?: UmbModalManagerContext;
   #isConnected = false;
+  #loadedInvoiceId?: string;
+  #loadRequestId = 0;
 
   constructor() {
     super();
@@ -32,25 +34,29 @@ export class MerchelloPaymentPanelElement extends UmbElementMixin(LitElement) {
   override connectedCallback(): void {
     super.connectedCallback();
     this.#isConnected = true;
-    if (this.invoiceId) {
-      this._loadPayments();
+    if (this.invoiceId && this.#loadedInvoiceId !== this.invoiceId) {
+      this.#loadedInvoiceId = this.invoiceId;
+      void this._loadPayments();
     }
   }
 
   override disconnectedCallback(): void {
     super.disconnectedCallback();
     this.#isConnected = false;
+    this.#loadedInvoiceId = undefined;
   }
 
   override updated(changedProperties: Map<string, unknown>): void {
-    if (changedProperties.has("invoiceId") && this.invoiceId) {
-      this._loadPayments();
+    if (changedProperties.has("invoiceId") && this.invoiceId && this.#loadedInvoiceId !== this.invoiceId) {
+      this.#loadedInvoiceId = this.invoiceId;
+      void this._loadPayments();
     }
   }
 
   private async _loadPayments(): Promise<void> {
     if (!this.invoiceId) return;
 
+    const requestId = ++this.#loadRequestId;
     this._isLoading = true;
     this._errorMessage = null;
 
@@ -60,8 +66,8 @@ export class MerchelloPaymentPanelElement extends UmbElementMixin(LitElement) {
         MerchelloApi.getPaymentStatus(this.invoiceId),
       ]);
 
-      // Prevent state updates if component was disconnected during async operation
-      if (!this.#isConnected) return;
+      // Prevent state updates if component was disconnected or superseded during async operation
+      if (!this.#isConnected || requestId !== this.#loadRequestId) return;
 
       if (paymentsResult.error) {
         this._errorMessage = paymentsResult.error.message;
@@ -78,12 +84,14 @@ export class MerchelloPaymentPanelElement extends UmbElementMixin(LitElement) {
       this._payments = paymentsResult.data ?? [];
       this._status = statusResult.data ?? null;
     } catch (err) {
-      // Prevent state updates if component was disconnected during async operation
-      if (!this.#isConnected) return;
+      // Prevent state updates if component was disconnected or superseded during async operation
+      if (!this.#isConnected || requestId !== this.#loadRequestId) return;
       this._errorMessage = err instanceof Error ? err.message : "Failed to load payments";
     }
 
-    this._isLoading = false;
+    if (this.#isConnected && requestId === this.#loadRequestId) {
+      this._isLoading = false;
+    }
   }
 
   private async _openManualPaymentModal(): Promise<void> {
@@ -99,6 +107,7 @@ export class MerchelloPaymentPanelElement extends UmbElementMixin(LitElement) {
     });
 
     const result = await modal.onSubmit().catch(() => undefined);
+    if (!this.#isConnected) return;
     if (result?.recorded) {
       await this._loadPayments();
       this.dispatchEvent(new CustomEvent<PaymentRecordedDetail>("payment-recorded", {
@@ -127,6 +136,7 @@ export class MerchelloPaymentPanelElement extends UmbElementMixin(LitElement) {
     });
 
     const result = await modal.onSubmit().catch(() => undefined);
+    if (!this.#isConnected) return;
     if (result?.refunded) {
       await this._loadPayments();
       this.dispatchEvent(new CustomEvent<RefundProcessedDetail>("refund-processed", {
@@ -538,8 +548,8 @@ export class MerchelloPaymentPanelElement extends UmbElementMixin(LitElement) {
     }
 
     .medium-risk {
-      background: var(--uui-color-warning-standalone);
-      color: var(--uui-color-warning-contrast);
+      background: var(--merchello-color-warning-status-background, #8a6500);
+      color: #fff;
     }
 
     .low-risk {

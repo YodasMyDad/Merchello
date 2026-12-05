@@ -43,6 +43,7 @@ export interface WebhookSubscriptionDto {
 }
 
 export interface WebhookSubscriptionDetailDto extends WebhookSubscriptionDto {
+  authHeaderName?: string | null;
   apiVersion: string | null;
   timeoutSeconds: number;
   filterExpression: string | null;

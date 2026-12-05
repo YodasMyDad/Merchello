@@ -18,6 +18,8 @@
     let timeRemainingSeconds = 0;
     let timerId = null;
     let isSkipping = false;
+    let isAdding = false;
+    let pendingExpiredRedirect = false;
 
     skipButton.addEventListener('click', () => skipAndRedirect('skip'));
 
@@ -81,59 +83,71 @@
     }
 
     async function loadUpsells() {
-        const response = await fetch(`/api/merchello/checkout/post-purchase/${invoiceId}`);
+        try {
+            const response = await fetch(`/api/merchello/checkout/post-purchase/${invoiceId}`);
 
-        if (!response.ok) {
-            showMessageOnly(
-                'No post-purchase offers available.',
-                'We will take you to your order confirmation.');
-            emitEvent('checkout:post_purchase_error', {
+            if (!response.ok) {
+                showMessageOnly(
+                    'No post-purchase offers available.',
+                    'We will take you to your order confirmation.');
+                emitEvent('checkout:post_purchase_error', {
+                    invoice_id: invoiceId,
+                    error_type: 'not_found'
+                });
+                await skipAndRedirect('not-found');
+                return;
+            }
+
+            const data = await safeReadJson(response);
+            if (!data) {
+                showMessageOnly(
+                    'Unable to load offers.',
+                    'We will take you to your order confirmation.');
+                emitEvent('checkout:post_purchase_error', {
+                    invoice_id: invoiceId,
+                    error_type: 'invalid_response'
+                });
+                await skipAndRedirect('invalid-response');
+                return;
+            }
+
+            if (data.windowExpired) {
+                showMessageOnly(
+                    'Your post-purchase window has expired.',
+                    'We will take you to your order confirmation.');
+                await skipAndRedirect('expired');
+                return;
+            }
+
+            savedMethod = data.savedPaymentMethod || null;
+            timeRemainingSeconds = Math.max(0, data.timeRemainingSeconds || 0);
+
+            updateSavedMethodText();
+            startTimer(timeRemainingSeconds);
+            const suggestions = data.suggestions || [];
+            if (suggestions.length > 0) {
+                const firstSurfaceStyle = getSuggestionSurfaceStyle(suggestions[0]);
+                applyElementStyle(skipButton, getElementStyle(firstSurfaceStyle, 'secondaryButton'));
+            }
+            renderSuggestions(suggestions);
+
+            emitEvent('checkout:post_purchase_view', {
                 invoice_id: invoiceId,
-                error_type: 'not_found'
+                suggestion_count: suggestions.length,
+                product_count: suggestions.reduce((sum, s) => sum + ((s.products || []).length), 0),
+                time_remaining_seconds: timeRemainingSeconds
             });
-            await skipAndRedirect('not-found');
-            return;
-        }
-
-        const data = await safeReadJson(response);
-        if (!data) {
+        } catch (error) {
+            console.error('Failed to load post-purchase upsells:', error);
             showMessageOnly(
                 'Unable to load offers.',
                 'We will take you to your order confirmation.');
             emitEvent('checkout:post_purchase_error', {
                 invoice_id: invoiceId,
-                error_type: 'invalid_response'
+                error_type: 'network_error'
             });
-            await skipAndRedirect('invalid-response');
-            return;
+            await skipAndRedirect('error');
         }
-
-        if (data.windowExpired) {
-            showMessageOnly(
-                'Your post-purchase window has expired.',
-                'We will take you to your order confirmation.');
-            await skipAndRedirect('expired');
-            return;
-        }
-
-        savedMethod = data.savedPaymentMethod || null;
-        timeRemainingSeconds = Math.max(0, data.timeRemainingSeconds || 0);
-
-        updateSavedMethodText();
-        startTimer(timeRemainingSeconds);
-        const suggestions = data.suggestions || [];
-        if (suggestions.length > 0) {
-            const firstSurfaceStyle = getSuggestionSurfaceStyle(suggestions[0]);
-            applyElementStyle(skipButton, getElementStyle(firstSurfaceStyle, 'secondaryButton'));
-        }
-        renderSuggestions(suggestions);
-
-        emitEvent('checkout:post_purchase_view', {
-            invoice_id: invoiceId,
-            suggestion_count: suggestions.length,
-            product_count: suggestions.reduce((sum, s) => sum + ((s.products || []).length), 0),
-            time_remaining_seconds: timeRemainingSeconds
-        });
     }
 
     function updateSavedMethodText() {
@@ -162,20 +176,27 @@
 
         if (timerId) {
             clearInterval(timerId);
+            timerId = null;
         }
 
-        let remaining = seconds;
-        updateTimerText(remaining);
+        timeRemainingSeconds = Math.max(0, seconds);
+        updateTimerText(timeRemainingSeconds);
 
-        if (remaining <= 0) return;
+        if (timeRemainingSeconds <= 0) return;
 
         timerId = setInterval(() => {
-            remaining -= 1;
-            updateTimerText(remaining);
+            timeRemainingSeconds = Math.max(0, timeRemainingSeconds - 1);
+            updateTimerText(timeRemainingSeconds);
 
-            if (remaining <= 0) {
+            if (timeRemainingSeconds <= 0) {
                 clearInterval(timerId);
-                void skipAndRedirect('timer');
+                timerId = null;
+                if (isAdding) {
+                    // Defer auto-redirect until the active payment charge finishes
+                    pendingExpiredRedirect = true;
+                } else {
+                    void skipAndRedirect('timer');
+                }
             }
         }, 1000);
     }
@@ -328,8 +349,10 @@
         }
 
         let selectedVariantId = null;
+        let variantSelect = null;
         if (product.hasVariants && Array.isArray(product.variants) && product.variants.length > 0) {
             const select = document.createElement('select');
+            variantSelect = select;
             select.className = 'checkout-input-compact';
             applyElementStyle(select, getElementStyle(surfaceStyle, 'variantSelector'));
             const placeholder = document.createElement('option');
@@ -347,6 +370,7 @@
             });
 
             select.addEventListener('change', () => {
+                if (isAdding || button.dataset.added === 'true') return;
                 selectedVariantId = select.value || null;
                 toggleButtonState(button, product, selectedVariantId);
             });
@@ -367,7 +391,7 @@
         button.disabled = !product.availableForPurchase;
         applyElementStyle(button, getElementStyle(surfaceStyle, 'button'));
         button.addEventListener('click', () => {
-            void handleAdd(product, upsellRuleId, selectedVariantId, button, status, statusStyle);
+            void handleAdd(product, upsellRuleId, selectedVariantId, button, status, statusStyle, variantSelect);
         });
         card.appendChild(button);
 
@@ -395,7 +419,11 @@
         button.textContent = 'Add to order';
     }
 
-    async function handleAdd(product, upsellRuleId, selectedVariantId, button, statusEl, statusStyle) {
+    async function handleAdd(product, upsellRuleId, selectedVariantId, button, statusEl, statusStyle, variantSelect) {
+        if (isAdding || isSkipping || button.dataset.added === 'true') {
+            return;
+        }
+
         if (!savedMethod || savedMethod.isExpired) {
             setStatus(statusEl, 'Saved payment method unavailable.', 'error', statusStyle);
             emitEvent('checkout:post_purchase_error', {
@@ -416,85 +444,110 @@
             return;
         }
 
+        isAdding = true;
         button.disabled = true;
+        if (variantSelect) variantSelect.disabled = true;
         button.textContent = 'Adding...';
         setStatus(statusEl, 'Calculating total...', 'info', statusStyle);
 
-        const preview = await postJson(
-            `/api/merchello/checkout/post-purchase/${invoiceId}/preview`,
-            { productId, quantity: 1 });
+        let wasAdded = false;
+        try {
+            const preview = await postJson(
+                `/api/merchello/checkout/post-purchase/${invoiceId}/preview`,
+                { productId, quantity: 1 });
 
-        if (!preview.ok || !preview.data || !preview.data.isAvailable) {
-            const reason = preview.data?.unavailableReason || preview.error || 'Unable to add item.';
-            setStatus(statusEl, reason, 'error', statusStyle);
-            emitEvent('checkout:post_purchase_error', {
-                invoice_id: invoiceId,
-                error_type: 'preview_failed',
-                product_id: productId,
-                message: reason
-            });
-            toggleButtonState(button, product, selectedVariantId);
-            return;
-        }
+            if (!preview.ok || !preview.data || !preview.data.isAvailable) {
+                const reason = preview.data?.unavailableReason || preview.error || 'Unable to add item.';
+                setStatus(statusEl, reason, 'error', statusStyle);
+                emitEvent('checkout:post_purchase_error', {
+                    invoice_id: invoiceId,
+                    error_type: 'preview_failed',
+                    product_id: productId,
+                    message: reason
+                });
+                toggleButtonState(button, product, selectedVariantId);
+                return;
+            }
 
-        const previewData = preview.data;
-        const amountLabel = previewData.formattedTotal || previewData.formattedSubTotal || '';
-        setStatus(statusEl, amountLabel ? `Charging ${amountLabel}...` : 'Charging...', 'info', statusStyle);
+            const previewData = preview.data;
+            const amountLabel = previewData.formattedTotal || previewData.formattedSubTotal || '';
+            setStatus(statusEl, amountLabel ? `Charging ${amountLabel}...` : 'Charging...', 'info', statusStyle);
 
-        const idempotencyKey = createIdempotencyKey();
-        const addResult = await postJson(
-            `/api/merchello/checkout/post-purchase/${invoiceId}/add`,
-            {
-                productId,
-                quantity: 1,
-                upsellRuleId,
-                savedPaymentMethodId: savedMethod.id,
-                idempotencyKey
-            });
-
-        if (!addResult.ok || !addResult.data) {
-            const message = addResult.error || 'Payment failed.';
-            setStatus(statusEl, message, 'error', statusStyle);
-            emitEvent('checkout:post_purchase_error', {
-                invoice_id: invoiceId,
-                error_type: 'payment_failed',
-                product_id: productId,
-                message
-            });
-            toggleButtonState(button, product, selectedVariantId);
-            return;
-        }
-
-        const charged = addResult.data.formattedAmountCharged || amountLabel || 'added';
-        setStatus(statusEl, `Added. Charged ${charged}.`, 'success', statusStyle);
-        button.textContent = 'Added';
-        button.disabled = true;
-
-        emitEvent('checkout:post_purchase_add', {
-            invoice_id: invoiceId,
-            upsell_rule_id: upsellRuleId,
-            product_id: productId,
-            transaction_id: addResult.data.paymentTransactionId,
-            currency: previewData.currencyCode,
-            value: addResult.data.amountCharged ?? previewData.total,
-            tax: previewData.taxAmount,
-            shipping: previewData.shippingDelta,
-            items: [
+            const idempotencyKey = createIdempotencyKey();
+            const addResult = await postJson(
+                `/api/merchello/checkout/post-purchase/${invoiceId}/add`,
                 {
-                    item_id: product.sku || productId,
-                    item_name: product.name,
-                    item_variant: selectedVariantId ? resolveVariantName(product, selectedVariantId) : null,
-                    price: previewData.unitPrice,
-                    quantity: 1
-                }
-            ]
-        });
+                    productId,
+                    quantity: 1,
+                    upsellRuleId,
+                    savedPaymentMethodId: savedMethod.id,
+                    idempotencyKey
+                });
+
+            if (!addResult.ok || !addResult.data) {
+                const message = addResult.error || 'Payment failed.';
+                setStatus(statusEl, message, 'error', statusStyle);
+                emitEvent('checkout:post_purchase_error', {
+                    invoice_id: invoiceId,
+                    error_type: 'payment_failed',
+                    product_id: productId,
+                    message
+                });
+                toggleButtonState(button, product, selectedVariantId);
+                return;
+            }
+
+            wasAdded = true;
+            button.dataset.added = 'true';
+            const charged = addResult.data.formattedAmountCharged || amountLabel || 'added';
+            setStatus(statusEl, `Added. Charged ${charged}.`, 'success', statusStyle);
+            button.textContent = 'Added';
+            button.disabled = true;
+
+            emitEvent('checkout:post_purchase_add', {
+                invoice_id: invoiceId,
+                upsell_rule_id: upsellRuleId,
+                product_id: productId,
+                transaction_id: addResult.data.paymentTransactionId,
+                currency: previewData.currencyCode,
+                value: addResult.data.amountCharged ?? previewData.total,
+                tax: previewData.taxAmount,
+                shipping: previewData.shippingDelta,
+                items: [
+                    {
+                        item_id: product.sku || productId,
+                        item_name: product.name,
+                        item_variant: selectedVariantId ? resolveVariantName(product, selectedVariantId) : null,
+                        price: previewData.unitPrice,
+                        quantity: 1
+                    }
+                ]
+            });
+        } finally {
+            isAdding = false;
+            if (variantSelect && !wasAdded) {
+                variantSelect.disabled = false;
+            }
+            if (pendingExpiredRedirect) {
+                pendingExpiredRedirect = false;
+                void skipAndRedirect('timer');
+            }
+        }
     }
 
     async function skipAndRedirect(reason) {
         if (isSkipping) return;
+        if (isAdding && reason === 'timer') {
+            pendingExpiredRedirect = true;
+            return;
+        }
         isSkipping = true;
         skipButton.disabled = true;
+
+        if (timerId) {
+            clearInterval(timerId);
+            timerId = null;
+        }
 
         emitEvent('checkout:post_purchase_skip', {
             invoice_id: invoiceId,
@@ -510,7 +563,21 @@
         } catch (error) {
             console.warn('Skip request failed:', error);
         } finally {
-            window.location.href = confirmationUrl;
+            const fallbackUrl = `/checkout/confirmation/${encodeURIComponent(invoiceId)}`;
+            let safeTarget = fallbackUrl;
+            try {
+                const parsed = new URL(confirmationUrl, window.location.origin);
+                const isSafeProtocol = parsed.protocol === 'https:' ||
+                    (parsed.protocol === 'http:' && parsed.origin === window.location.origin);
+                const isSafePath = parsed.origin === window.location.origin &&
+                    (parsed.pathname === '/checkout' || parsed.pathname.startsWith('/checkout/'));
+                if (isSafeProtocol && isSafePath) {
+                    safeTarget = confirmationUrl;
+                }
+            } catch {
+                safeTarget = fallbackUrl;
+            }
+            window.location.href = safeTarget;
         }
     }
 

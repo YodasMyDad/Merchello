@@ -38,6 +38,7 @@ export class MerchelloOutstandingListElement extends UmbElementMixin(LitElement)
   #modalManager?: UmbModalManagerContext;
   #notificationContext?: UmbNotificationContext;
   #isConnected = false;
+  #loadRequestId = 0;
   #searchDebounceTimer: ReturnType<typeof setTimeout> | null = null;
 
   constructor() {
@@ -78,7 +79,7 @@ export class MerchelloOutstandingListElement extends UmbElementMixin(LitElement)
       pageSize: this._pageSize,
       accountCustomersOnly: this._accountCustomersOnly,
       sortBy: "dueDate",
-      sortDir: "asc",
+      sortDirection: "asc",
     };
 
     const search = this._searchTerm.trim();
@@ -102,12 +103,13 @@ export class MerchelloOutstandingListElement extends UmbElementMixin(LitElement)
   }
 
   private async _loadInvoices(): Promise<void> {
+    const requestId = ++this.#loadRequestId;
     this._isLoading = true;
     this._errorMessage = null;
 
     const { data, error } = await MerchelloApi.getOutstandingInvoices(this._buildQueryParams());
 
-    if (!this.#isConnected) return;
+    if (!this.#isConnected || requestId !== this.#loadRequestId) return;
 
     if (error) {
       this._errorMessage = error.message;
@@ -269,9 +271,10 @@ export class MerchelloOutstandingListElement extends UmbElementMixin(LitElement)
           totalBalanceDue,
         },
       })
-      ?.onSubmit();
+      ?.onSubmit()
+      .catch(() => undefined);
 
-    if (!result?.changed) return;
+    if (!this.#isConnected || !result?.changed) return;
 
     this.#notificationContext?.peek("positive", {
       data: {

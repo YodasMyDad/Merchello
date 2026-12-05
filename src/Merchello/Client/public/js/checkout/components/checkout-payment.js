@@ -251,7 +251,7 @@ export function initCheckoutPayment() {
          */
         requiresForm() {
             if (!this.selectedMethod) return false;
-            return [IntegrationType.HostedFields, IntegrationType.DirectForm]
+            return [IntegrationType.HostedFields, IntegrationType.Widget, IntegrationType.DirectForm]
                 .includes(this.selectedMethod.integrationType);
         },
 

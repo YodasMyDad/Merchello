@@ -141,6 +141,21 @@ export function initExpressCheckout() {
                     // This ensures the config stays in sync with the basket
                     if (e.detail.total !== undefined) {
                         this.config.amount = e.detail.total;
+
+                        // Keep per-method sdkConfig amounts synchronized (Stripe uses minor units)
+                        const decimals = Number.isFinite(this.config.decimalPlaces)
+                            ? Math.max(0, this.config.decimalPlaces)
+                            : 2;
+                        const minorFactor = Math.pow(10, decimals);
+                        if (Array.isArray(this.config.methods)) {
+                            for (const method of this.config.methods) {
+                                if (method.sdkConfig && method.sdkConfig.amount !== undefined) {
+                                    method.sdkConfig.amount = method.providerAlias === 'stripe'
+                                        ? Math.round(this.config.amount * minorFactor)
+                                        : this.config.amount;
+                                }
+                            }
+                        }
                     }
                     if (e.detail.shipping !== undefined) {
                         this.config.shipping = e.detail.shipping;
@@ -193,11 +208,16 @@ export function initExpressCheckout() {
                 return;
             }
 
-            await this.$nextTick();
-            await this.initializeExpressCheckout();
-
-            // Skeleton stays visible until buttons are rendered — swap now
-            this.isLoading = false;
+            try {
+                await this.$nextTick();
+                await this.initializeExpressCheckout();
+            } catch (err) {
+                console.error('Express checkout render failed:', err);
+                this.error = 'Failed to load express checkout options.';
+            } finally {
+                // Skeleton stays visible until buttons are rendered — swap now
+                this.isLoading = false;
+            }
         },
 
         /**
@@ -220,42 +240,52 @@ export function initExpressCheckout() {
                 container.style.minHeight = `${currentHeight}px`;
             }
 
-            // Teardown existing buttons before re-render
-            await this.teardownExpressButtons();
+            try {
+                // Teardown existing buttons before re-render
+                await this.teardownExpressButtons();
 
-            // Check if this render was superseded by a newer one
-            if (requestId !== this._reRenderRequestId) {
-                return;
-            }
-
-            container.innerHTML = '';
-
-            // Preload all adapter and SDK scripts in parallel (instead of serially per method)
-            const scriptsToLoad = new Set();
-            for (const method of methods) {
-                if (method.adapterUrl && !this.loadedSdks[method.adapterUrl]) scriptsToLoad.add(method.adapterUrl);
-                if (method.sdkUrl && !this.loadedSdks[method.sdkUrl]) scriptsToLoad.add(method.sdkUrl);
-            }
-            if (scriptsToLoad.size > 0) {
-                await Promise.all([...scriptsToLoad].map(url =>
-                    this.loadScript(url).then(() => { this.loadedSdks[url] = true; })
-                ));
-            }
-
-            if (requestId !== this._reRenderRequestId) return;
-
-            // Render buttons sequentially (required by PayPal SDK)
-            for (const method of methods) {
-                if (requestId !== this._reRenderRequestId) return;
-                try {
-                    await this.initializeMethod(method, container);
-                } catch (err) {
-                    console.error(`Failed to initialize ${method.methodAlias}:`, err);
+                // Check if this render was superseded by a newer one
+                if (requestId !== this._reRenderRequestId) {
+                    return;
                 }
-            }
 
-            if (requestId === this._reRenderRequestId) {
-                container.style.minHeight = '';
+                container.innerHTML = '';
+
+                // Preload all adapter and SDK scripts in parallel (allSettled so one broken SDK doesn't kill others)
+                const scriptsToLoad = new Set();
+                for (const method of methods) {
+                    if (method.adapterUrl && !this.loadedSdks[method.adapterUrl]) scriptsToLoad.add(method.adapterUrl);
+                    if (method.sdkUrl && !this.loadedSdks[method.sdkUrl]) scriptsToLoad.add(method.sdkUrl);
+                }
+                if (scriptsToLoad.size > 0) {
+                    const results = await Promise.allSettled([...scriptsToLoad].map(url =>
+                        this.loadScript(url).then(() => { this.loadedSdks[url] = true; })
+                    ));
+                    for (const result of results) {
+                        if (result.status === 'rejected') {
+                            console.warn('Express checkout script preload failed:', result.reason);
+                        }
+                    }
+                }
+
+                if (requestId !== this._reRenderRequestId) return;
+
+                // Render buttons sequentially (required by PayPal SDK)
+                for (const method of methods) {
+                    if (requestId !== this._reRenderRequestId) return;
+                    try {
+                        await this.initializeMethod(method, container);
+                    } catch (err) {
+                        console.error(`Failed to initialize ${method.methodAlias}:`, err);
+                    }
+                }
+            } catch (err) {
+                console.error('Express checkout initialization error:', err);
+            } finally {
+                if (requestId === this._reRenderRequestId) {
+                    container.style.minHeight = '';
+                    this.isLoading = false;
+                }
             }
         },
 
@@ -433,27 +463,34 @@ export function initExpressCheckout() {
                 // Check if a newer request was made while we were waiting
                 if (requestId !== this._expressRequestId) {
                     console.warn('Stale express checkout response, ignoring');
-                    return;
+                    return { success: false, stale: true };
                 }
 
-                const result = await response.json();
+                const result = await response.json().catch(() => ({
+                    success: false,
+                    errorMessage: `Payment failed with status ${response.status}`
+                }));
 
-                if (result.success) {
+                if (response.ok && result.success) {
                     // Validate server-provided redirect URL before navigating
                     const redirectUrl = result.redirectUrl || `/checkout/confirmation/${result.invoiceId}`;
                     safeRedirect(redirectUrl);
+                    return { success: true, redirectUrl, invoiceId: result.invoiceId };
                 } else {
-                    this.error = result.errorMessage || 'Payment failed. Please try again.';
+                    const errorMessage = result.errorMessage || result.message || 'Payment failed. Please try again.';
+                    this.error = errorMessage;
                     // Trigger form validation to highlight missing address fields
                     window.dispatchEvent(new CustomEvent('merchello:express-checkout-validation-error'));
+                    return { success: false, errorMessage };
                 }
             } catch (err) {
                 // Ignore errors from stale requests
                 if (requestId !== this._expressRequestId) {
-                    return;
+                    return { success: false, stale: true };
                 }
                 console.error('Express checkout failed:', err);
                 this.error = 'An error occurred processing your payment.';
+                return { success: false, errorMessage: this.error };
             } finally {
                 // Only update processing state if this is the current request
                 if (requestId === this._expressRequestId) {
@@ -463,24 +500,47 @@ export function initExpressCheckout() {
         },
 
         /**
-         * Load an external script dynamically
+         * Load an external script dynamically (race-safe with shared in-flight Promise cache)
          * @param {string} src
          * @returns {Promise<void>}
          */
         loadScript(src) {
-            return new Promise((resolve, reject) => {
-                if (document.querySelector(`script[src="${src}"]`)) {
-                    resolve();
-                    return;
-                }
+            if (!src) {
+                return Promise.resolve();
+            }
 
+            const scriptPromises = (window.__merchelloScriptPromises = window.__merchelloScriptPromises || new Map());
+            const existingScript = Array.from(document.querySelectorAll('script[src]')).find(
+                s => s.getAttribute('src') === src || s.src === src
+            );
+
+            if (existingScript) {
+                const cachedPromise = scriptPromises.get(src);
+                if (cachedPromise) {
+                    return cachedPromise;
+                }
+                const resolved = Promise.resolve();
+                scriptPromises.set(src, resolved);
+                return resolved;
+            }
+
+            scriptPromises.delete(src);
+
+            const promise = new Promise((resolve, reject) => {
                 const script = document.createElement('script');
                 script.src = src;
                 script.async = true;
                 script.onload = () => resolve();
-                script.onerror = () => reject(new Error(`Failed to load script: ${src}`));
+                script.onerror = () => {
+                    scriptPromises.delete(src);
+                    script.remove();
+                    reject(new Error(`Failed to load script: ${src}`));
+                };
                 document.head.appendChild(script);
             });
+
+            scriptPromises.set(src, promise);
+            return promise;
         }
             };
 

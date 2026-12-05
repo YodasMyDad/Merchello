@@ -20,12 +20,19 @@
 
     // Track what events have been fired to prevent duplicates
     var eventState = {
-        beginFired: false,
+        beginFired: Boolean(window.MerchelloCheckout && typeof window.MerchelloCheckout.hasEmitted === 'function' && window.MerchelloCheckout.hasEmitted('checkout:begin')),
         contactInfoFired: false,
         shippingInfoFired: false,
         paymentInfoFired: {},          // Keyed by payment method
         shippingSelections: {}         // Keyed by groupId -> optionId
     };
+
+    // Keep beginFired in sync if checkout:begin is emitted directly by _Layout.cshtml
+    if (window.MerchelloCheckout && typeof window.MerchelloCheckout.on === 'function') {
+        window.MerchelloCheckout.on('checkout:begin', function() {
+            eventState.beginFired = true;
+        });
+    }
 
     /**
      * Get the current checkout data from the window object.

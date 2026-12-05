@@ -47,7 +47,7 @@
             const keysToRemove = [];
             for (let i = 0; i < sessionStorage.length; i++) {
                 const key = sessionStorage.key(i);
-                if (key && key.startsWith('merchello_checkout_')) {
+                if (key && (key.startsWith('merchello_checkout_') || key.startsWith('merchello:checkout:'))) {
                     keysToRemove.push(key);
                 }
             }

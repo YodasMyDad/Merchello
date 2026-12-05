@@ -19,6 +19,8 @@ export class MerchelloRefundModalElement extends UmbModalBaseElement<
   @state() private _errorMessage: string | null = null;
   @state() private _quickAmountPercentages: number[] = [50];
 
+  #previewRequestId = 0;
+
   override connectedCallback(): void {
     super.connectedCallback();
     // Default to suggested amount (overpayment) if provided, otherwise full refundable amount
@@ -50,6 +52,7 @@ export class MerchelloRefundModalElement extends UmbModalBaseElement<
 
   private async _loadSettings(): Promise<void> {
     const settings = await getStoreSettings();
+    if (!this.isConnected) return;
     this._quickAmountPercentages = settings.refundQuickAmountPercentages;
   }
 
@@ -57,7 +60,10 @@ export class MerchelloRefundModalElement extends UmbModalBaseElement<
    * Preview refund calculation using backend API for proper currency rounding.
    */
   private async _previewRefund(paymentId: string, percentage?: number): Promise<void> {
+    const requestId = ++this.#previewRequestId;
     const { data, error } = await MerchelloApi.previewRefund(paymentId, { percentage });
+
+    if (!this.isConnected || requestId !== this.#previewRequestId) return;
 
     if (error || !data) {
       this._errorMessage = "Unable to preview refund amount. Please enter an amount manually.";
@@ -69,6 +75,7 @@ export class MerchelloRefundModalElement extends UmbModalBaseElement<
   }
 
   private async _handleSave(): Promise<void> {
+    if (this._isSaving) return;
     const payment = this.data?.payment;
     if (!payment) return;
 
@@ -94,6 +101,8 @@ export class MerchelloRefundModalElement extends UmbModalBaseElement<
       reason: this._reason,
       isManualRefund: this._isManualRefund,
     });
+
+    if (!this.isConnected) return;
 
     if (error) {
       this._errorMessage = error.message;
@@ -188,6 +197,7 @@ export class MerchelloRefundModalElement extends UmbModalBaseElement<
             <label for="amount">Refund Amount *</label>
             <uui-input
               id="amount"
+              label="Refund amount"
               type="number"
               min="0.01"
               max="${payment.refundableAmount}"

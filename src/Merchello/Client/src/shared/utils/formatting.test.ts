@@ -152,6 +152,12 @@ describe("formatting utilities", () => {
       expect(result).not.toContain(" at ");
     });
 
+    it("formats future dates with month-day-year format instead of weekday", () => {
+      const result = formatRelativeDate("2024-07-15T12:00:00Z");
+      expect(result).toMatch(/Jul\s+15,\s+2024/);
+      expect(result).not.toContain(" at ");
+    });
+
     it("formats yesterday correctly when less than 24 hours ago", () => {
       // Now is June 15 at 07:24 AM, event was June 14 at 4:04 PM (~15h ago)
       vi.setSystemTime(new Date("2024-06-15T07:24:00Z"));

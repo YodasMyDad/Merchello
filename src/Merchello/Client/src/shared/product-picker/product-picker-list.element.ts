@@ -322,8 +322,8 @@ export class MerchelloProductPickerListElement extends UmbElementMixin(LitElemen
     }
 
     .badge.badge-warning {
-      background-color: var(--uui-color-warning-standalone);
-      color: var(--uui-color-warning-contrast);
+      background-color: var(--merchello-color-warning-status-background, #8a6500);
+      color: #fff;
     }
 
     .badge.badge-danger {

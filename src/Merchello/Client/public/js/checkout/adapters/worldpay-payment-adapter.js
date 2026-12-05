@@ -15,27 +15,50 @@
     let currentSession = null;
     let currentContainer = null;
     let challengeIframe = null;
+    let challengeCleanup = null;
 
     /**
-     * Load a script dynamically
+     * Load a script dynamically (race-safe with shared in-flight Promise cache)
      * @param {string} url - The script URL to load
      * @returns {Promise<void>}
      */
     function loadScript(url) {
-        return new Promise((resolve, reject) => {
-            // Check if already loaded
-            if (document.querySelector(`script[src="${url}"]`)) {
-                resolve();
-                return;
-            }
+        if (!url) {
+            return Promise.resolve();
+        }
 
+        const scriptPromises = (window.__merchelloScriptPromises = window.__merchelloScriptPromises || new Map());
+        const existingScript = Array.from(document.querySelectorAll('script[src]')).find(
+            s => s.getAttribute('src') === url || s.src === url
+        );
+
+        if (existingScript) {
+            const cachedPromise = scriptPromises.get(url);
+            if (cachedPromise) {
+                return cachedPromise;
+            }
+            const resolved = Promise.resolve();
+            scriptPromises.set(url, resolved);
+            return resolved;
+        }
+
+        scriptPromises.delete(url);
+
+        const promise = new Promise((resolve, reject) => {
             const script = document.createElement('script');
             script.src = url;
             script.async = true;
             script.onload = () => resolve();
-            script.onerror = () => reject(new Error(`Failed to load script: ${url}`));
+            script.onerror = () => {
+                scriptPromises.delete(url);
+                script.remove();
+                reject(new Error(`Failed to load script: ${url}`));
+            };
             document.head.appendChild(script);
         });
+
+        scriptPromises.set(url, promise);
+        return promise;
     }
 
     /**
@@ -118,15 +141,19 @@
     }
 
     /**
-     * Escape HTML to prevent XSS
+     * Escape HTML special characters (including quotes) to prevent XSS and attribute injection
      * @param {string} str - String to escape
      * @returns {string} Escaped string
      */
     function escapeHtml(str) {
-        if (!str) return '';
-        const div = document.createElement('div');
-        div.textContent = str;
-        return div.innerHTML;
+        if (str === null || str === undefined) return '';
+        return String(str).replace(/[&<>"']/g, char => ({
+            '&': '&amp;',
+            '<': '&lt;',
+            '>': '&gt;',
+            '"': '&quot;',
+            "'": '&#39;'
+        })[char]);
     }
 
     /**
@@ -137,6 +164,32 @@
      */
     function showChallengeIframe(container, challengeData) {
         return new Promise((resolve, reject) => {
+            // Clean up any existing challenge overlay before creating a new one
+            if (typeof challengeCleanup === 'function') {
+                challengeCleanup();
+            }
+
+            // Validate challenge URL protocol & extract expected origin for postMessage verification
+            let expectedAcsOrigin = null;
+            try {
+                const parsedUrl = new URL(challengeData?.url || '', window.location.origin);
+                const isSafeProtocol = parsedUrl.protocol === 'https:' ||
+                    (parsedUrl.protocol === 'http:' && parsedUrl.origin === window.location.origin);
+                if (!challengeData?.url || !isSafeProtocol) {
+                    reject(new Error('Invalid 3DS challenge URL'));
+                    return;
+                }
+                expectedAcsOrigin = parsedUrl.origin;
+            } catch {
+                reject(new Error('Invalid 3DS challenge URL'));
+                return;
+            }
+
+            const allowedOrigins = new Set([window.location.origin]);
+            if (expectedAcsOrigin) {
+                allowedOrigins.add(expectedAcsOrigin);
+            }
+
             // Create challenge overlay
             const overlay = document.createElement('div');
             overlay.id = 'worldpay-3ds-overlay';
@@ -213,31 +266,24 @@
             document.body.appendChild(overlay);
             challengeIframe = overlay;
 
-            // Close button handler
-            const closeBtn = overlay.querySelector('.worldpay-3ds-close');
-            closeBtn.addEventListener('click', () => {
-                cleanup();
-                reject(new Error('3DS challenge cancelled by user'));
-            });
+            // Timeout ID for cleanup
+            let challengeTimeoutId = null;
+            let settled = false;
 
-            // Listen for challenge completion message
+            // Listen for challenge completion message (strictly verify event.origin)
             const messageHandler = (event) => {
+                if (!allowedOrigins.has(event.origin)) {
+                    return;
+                }
+
                 // Check for completion message from 3DS iframe
                 if (event.data && (event.data.MessageType === 'profile.completed' ||
                     event.data.type === '3ds-challenge-complete')) {
+                    settled = true;
                     cleanup();
                     resolve(challengeData.reference);
                 }
             };
-
-            window.addEventListener('message', messageHandler);
-
-            // Submit the challenge form
-            const form = overlay.querySelector('#worldpay-3ds-form');
-            form.submit();
-
-            // Timeout ID for cleanup
-            let challengeTimeoutId = null;
 
             // Cleanup function
             function cleanup() {
@@ -249,12 +295,38 @@
                 if (overlay.parentNode) {
                     overlay.parentNode.removeChild(overlay);
                 }
-                challengeIframe = null;
+                if (challengeIframe === overlay) {
+                    challengeIframe = null;
+                }
+                if (challengeCleanup === cleanup) {
+                    challengeCleanup = null;
+                }
+                if (!settled) {
+                    settled = true;
+                    reject(new Error('3DS challenge cancelled'));
+                }
             }
+
+            challengeCleanup = cleanup;
+
+            // Close button handler
+            const closeBtn = overlay.querySelector('.worldpay-3ds-close');
+            closeBtn.addEventListener('click', () => {
+                settled = true;
+                cleanup();
+                reject(new Error('3DS challenge cancelled by user'));
+            });
+
+            window.addEventListener('message', messageHandler);
+
+            // Submit the challenge form
+            const form = overlay.querySelector('#worldpay-3ds-form');
+            form.submit();
 
             // Timeout for challenge (5 minutes)
             challengeTimeoutId = setTimeout(() => {
-                if (challengeIframe) {
+                if (!settled) {
+                    settled = true;
                     cleanup();
                     reject(new Error('3DS challenge timed out'));
                 }
@@ -406,80 +478,84 @@
                     </style>
                 `;
 
-                // Initialize WorldPay Checkout SDK
-                Worldpay.checkout.init(
-                    {
-                        id: config.merchantId,
-                        form: '#worldpay-card-form',
-                        fields: {
-                            pan: {
-                                selector: '#worldpay-card-pan',
-                                placeholder: 'Card Number'
-                            },
-                            cvv: {
-                                selector: '#worldpay-card-cvv',
-                                placeholder: 'CVV'
-                            },
-                            expiry: {
-                                selector: '#worldpay-card-expiry',
-                                placeholder: 'MM/YY'
-                            }
-                        },
-                        styles: {
-                            'input': {
-                                'font-size': '16px',
-                                'font-family': 'system-ui, -apple-system, sans-serif',
-                                'color': '#1f2937',
-                                'line-height': '44px'
-                            },
-                            'input:focus': {
-                                'color': '#111827'
-                            },
-                            'input.is-valid': {
-                                'color': '#059669'
-                            },
-                            'input.is-invalid': {
-                                'color': '#dc2626'
-                            },
-                            '::-webkit-input-placeholder': {
-                                'color': '#9ca3af'
-                            },
-                            '::placeholder': {
-                                'color': '#9ca3af'
-                            }
-                        },
-                        enablePanFormatting: true
-                    },
-                    function(error, checkout) {
-                        if (error) {
-                            console.error('WorldPay SDK initialization error:', error);
-                            showError(container, error.message || 'Failed to initialize payment form');
-                            return;
-                        }
-
-                        checkoutInstance = checkout;
-
-                        // Set up card type detection (if available)
-                        if (checkout.on) {
-                            checkout.on('cardType', function(event) {
-                                const iconContainer = container.querySelector('#worldpay-card-icon');
-                                if (iconContainer && event.cardType) {
-                                    iconContainer.innerHTML = getCardIcon(event.cardType);
+                // Initialize WorldPay Checkout SDK (await completion before render() resolves)
+                await new Promise((resolve, reject) => {
+                    Worldpay.checkout.init(
+                        {
+                            id: config.merchantId,
+                            form: '#worldpay-card-form',
+                            fields: {
+                                pan: {
+                                    selector: '#worldpay-card-pan',
+                                    placeholder: 'Card Number'
+                                },
+                                cvv: {
+                                    selector: '#worldpay-card-cvv',
+                                    placeholder: 'CVV'
+                                },
+                                expiry: {
+                                    selector: '#worldpay-card-expiry',
+                                    placeholder: 'MM/YY'
                                 }
-                            });
-
-                            checkout.on('validation', function(event) {
-                                const field = container.querySelector(`#worldpay-card-${event.field}`);
-                                if (field) {
-                                    field.classList.toggle('is-valid', event.isValid === true);
-                                    field.classList.toggle('is-invalid', event.isValid === false);
+                            },
+                            styles: {
+                                'input': {
+                                    'font-size': '16px',
+                                    'font-family': 'system-ui, -apple-system, sans-serif',
+                                    'color': '#1f2937',
+                                    'line-height': '44px'
+                                },
+                                'input:focus': {
+                                    'color': '#111827'
+                                },
+                                'input.is-valid': {
+                                    'color': '#059669'
+                                },
+                                'input.is-invalid': {
+                                    'color': '#dc2626'
+                                },
+                                '::-webkit-input-placeholder': {
+                                    'color': '#9ca3af'
+                                },
+                                '::placeholder': {
+                                    'color': '#9ca3af'
                                 }
-                            });
-                        }
+                            },
+                            enablePanFormatting: true
+                        },
+                        function(error, checkout) {
+                            if (error) {
+                                console.error('WorldPay SDK initialization error:', error);
+                                showError(container, error.message || 'Failed to initialize payment form');
+                                reject(new Error(error.message || 'Failed to initialize payment form'));
+                                return;
+                            }
 
-                        console.debug('WorldPay Checkout SDK initialized successfully');
-                    }
-                );
+                            checkoutInstance = checkout;
+
+                            // Set up card type detection (if available)
+                            if (checkout.on) {
+                                checkout.on('cardType', function(event) {
+                                    const iconContainer = container.querySelector('#worldpay-card-icon');
+                                    if (iconContainer && event.cardType) {
+                                        iconContainer.innerHTML = getCardIcon(event.cardType);
+                                    }
+                                });
+
+                                checkout.on('validation', function(event) {
+                                    const field = container.querySelector(`#worldpay-card-${event.field}`);
+                                    if (field) {
+                                        field.classList.toggle('is-valid', event.isValid === true);
+                                        field.classList.toggle('is-invalid', event.isValid === false);
+                                    }
+                                });
+                            }
+
+                            console.debug('WorldPay Checkout SDK initialized successfully');
+                            resolve();
+                        }
+                    );
+                });
 
             } catch (error) {
                 console.error('WorldPay adapter render error:', error);
@@ -490,13 +566,14 @@
 
         /**
          * Submit the payment with 3DS support
-         * @param {string} sessionId - The session ID
+         * @param {string} invoiceId - The invoice ID being paid
          * @param {Object} data - Additional data { invoiceId, checkout, billingAddress }
          * @returns {Promise<Object>} Payment result
          */
-        async submit(sessionId, data = {}) {
+        async submit(invoiceId, data = {}) {
             if (!checkoutInstance) {
-                return { success: false, error: 'Payment form not initialized' };
+                const msg = 'Payment form not initialized';
+                return { success: false, error: msg, errorMessage: msg };
             }
 
             hideError(currentContainer);
@@ -505,8 +582,9 @@
                 checkoutInstance.generateSessionState(async function(error, sessionState) {
                     if (error) {
                         console.error('WorldPay session generation error:', error);
-                        showError(currentContainer, error.message || 'Card validation failed');
-                        resolve({ success: false, error: error.message || 'Card validation failed' });
+                        const msg = error.message || 'Card validation failed';
+                        showError(currentContainer, msg);
+                        resolve({ success: false, error: msg, errorMessage: msg });
                         return;
                     }
 
@@ -517,11 +595,15 @@
                         // Get vault settings from checkout store
                         const vaultSettings = MerchelloPayment.getVaultSettings();
 
+                        // Resolve invoiceId from submit parameter first, then fallback to data/session
+                        const resolvedInvoiceId = invoiceId || data.invoiceId || currentSession?.invoiceId || currentSession?.sdkConfiguration?.invoiceId;
+                        const resolvedMethodAlias = currentSession?.methodAlias || 'cards';
+
                         // Build payment request with device data
                         const paymentRequest = {
-                            invoiceId: data.invoiceId || currentSession?.sdkConfiguration?.invoiceId,
+                            invoiceId: resolvedInvoiceId,
                             providerAlias: 'worldpay',
-                            methodAlias: currentSession?.methodAlias || 'cards',
+                            methodAlias: resolvedMethodAlias,
                             paymentMethodToken: sessionState,
                             customerEmail: data.customerEmail,
                             customerName: data.customerName,
@@ -552,7 +634,10 @@
                             body: JSON.stringify(paymentRequest)
                         });
 
-                        let result = await response.json();
+                        let result = await response.json().catch(() => ({
+                            success: false,
+                            errorMessage: `Payment failed with status ${response.status}`
+                        }));
 
                         // Handle 3DS challenge if required
                         if (result.status === 'requiresAction' && result.actionRequired?.type === '3ds_challenge') {
@@ -573,7 +658,7 @@
                                     body: JSON.stringify({
                                         invoiceId: paymentRequest.invoiceId,
                                         providerAlias: 'worldpay',
-                                        methodAlias: 'cards',
+                                        methodAlias: resolvedMethodAlias,
                                         paymentMethodToken: result.actionRequired.challengeData.sessionState,
                                         savePaymentMethod: vaultSettings.savePaymentMethod,
                                         setAsDefaultMethod: vaultSettings.setAsDefaultMethod,
@@ -583,24 +668,32 @@
                                     })
                                 });
 
-                                result = await challengeResponse.json();
+                                result = await challengeResponse.json().catch(() => ({
+                                    success: false,
+                                    errorMessage: `3D Secure completion failed with status ${challengeResponse.status}`
+                                }));
                             } catch (challengeError) {
                                 console.error('3DS challenge error:', challengeError);
-                                showError(currentContainer, challengeError.message || '3D Secure verification failed');
-                                resolve({ success: false, error: challengeError.message });
+                                const msg = challengeError.message || '3D Secure verification failed';
+                                showError(currentContainer, msg);
+                                resolve({ success: false, error: msg, errorMessage: msg });
                                 return;
                             }
                         }
 
                         if (!result.success) {
-                            showError(currentContainer, result.errorMessage || 'Payment failed');
+                            const msg = result.errorMessage || result.error || 'Payment failed';
+                            showError(currentContainer, msg);
+                            resolve({ ...result, success: false, error: msg, errorMessage: msg });
+                            return;
                         }
 
                         resolve(result);
                     } catch (err) {
                         console.error('WorldPay payment submission error:', err);
-                        showError(currentContainer, err.message || 'Payment failed');
-                        resolve({ success: false, error: err.message || 'Payment failed' });
+                        const msg = err.message || 'Payment failed';
+                        showError(currentContainer, msg);
+                        resolve({ success: false, error: msg, errorMessage: msg });
                     }
                 });
             });
@@ -612,14 +705,16 @@
          */
         async tokenize() {
             if (!checkoutInstance) {
-                return { success: false, error: 'Payment form not initialized' };
+                const msg = 'Payment form not initialized';
+                return { success: false, error: msg, errorMessage: msg };
             }
 
             return new Promise((resolve) => {
                 checkoutInstance.generateSessionState(function(error, sessionState) {
                     if (error) {
                         console.error('WorldPay tokenization error:', error);
-                        resolve({ success: false, error: error.message || 'Tokenization failed' });
+                        const msg = error.message || 'Tokenization failed';
+                        resolve({ success: false, error: msg, errorMessage: msg });
                         return;
                     }
 
@@ -633,8 +728,10 @@
          * @param {string} [sessionId] - Optional session ID
          */
         teardown(sessionId) {
-            // Clean up challenge iframe if present
-            if (challengeIframe && challengeIframe.parentNode) {
+            // Clean up active 3DS challenge listener, timer, and overlay
+            if (typeof challengeCleanup === 'function') {
+                challengeCleanup();
+            } else if (challengeIframe && challengeIframe.parentNode) {
                 challengeIframe.parentNode.removeChild(challengeIframe);
                 challengeIframe = null;
             }

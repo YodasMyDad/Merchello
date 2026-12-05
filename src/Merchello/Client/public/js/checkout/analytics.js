@@ -99,6 +99,7 @@
 
     var listeners = {};
     var anyListeners = [];
+    var emittedEvents = {};
 
     /**
      * Subscribe to a specific checkout event.
@@ -140,6 +141,7 @@
      * @param {object} data - Event data
      */
     function emit(eventName, data) {
+        emittedEvents[eventName] = (emittedEvents[eventName] || 0) + 1;
         // Call specific listeners
         if (listeners[eventName]) {
             listeners[eventName].forEach(function(callback) {
@@ -245,6 +247,10 @@
         }, 0);
     }
 
+    function hasEmitted(eventName) {
+        return (emittedEvents[eventName] || 0) > 0;
+    }
+
     // ============================================
     // Public API
     // ============================================
@@ -257,6 +263,7 @@
 
         // Internal emit (used by checkout views)
         emit: emit,
+        hasEmitted: hasEmitted,
 
         // Helper methods for analytics providers
         mapToGA4Item: mapToGA4Item,

@@ -37,7 +37,8 @@ export class MerchelloPropertyEditorUiGoogleShoppingCategoryPickerElement
   private _showSuggestions = false;
 
   #isConnected = false;
-  #searchDebounceTimer?: number;
+  #searchDebounceTimer?: ReturnType<typeof setTimeout>;
+  #blurTimer?: ReturnType<typeof setTimeout>;
   #requestId = 0;
 
   override connectedCallback(): void {
@@ -51,6 +52,11 @@ export class MerchelloPropertyEditorUiGoogleShoppingCategoryPickerElement
     this.#isConnected = false;
     if (this.#searchDebounceTimer) {
       clearTimeout(this.#searchDebounceTimer);
+      this.#searchDebounceTimer = undefined;
+    }
+    if (this.#blurTimer) {
+      clearTimeout(this.#blurTimer);
+      this.#blurTimer = undefined;
     }
   }
 
@@ -74,26 +80,35 @@ export class MerchelloPropertyEditorUiGoogleShoppingCategoryPickerElement
   }
 
   #onBlur(): void {
+    if (this.#blurTimer) {
+      clearTimeout(this.#blurTimer);
+    }
     // Let click handlers on suggestions run before hiding.
-    window.setTimeout(() => {
-      this._showSuggestions = false;
+    this.#blurTimer = setTimeout(() => {
+      this.#blurTimer = undefined;
+      if (this.#isConnected) {
+        this._showSuggestions = false;
+      }
     }, 150);
   }
 
   #queueSearch(query: string): void {
     if (this.#searchDebounceTimer) {
       clearTimeout(this.#searchDebounceTimer);
+      this.#searchDebounceTimer = undefined;
     }
 
     const normalizedQuery = query.trim();
     if (normalizedQuery.length < 2) {
+      this.#requestId++;
       this._suggestions = [];
       this._showSuggestions = false;
       this._isLoading = false;
       return;
     }
 
-    this.#searchDebounceTimer = window.setTimeout(() => {
+    this.#searchDebounceTimer = setTimeout(() => {
+      this.#searchDebounceTimer = undefined;
       void this.#search(normalizedQuery);
     }, 200);
   }
@@ -127,6 +142,10 @@ export class MerchelloPropertyEditorUiGoogleShoppingCategoryPickerElement
   }
 
   #selectSuggestion(category: string): void {
+    if (this.#blurTimer) {
+      clearTimeout(this.#blurTimer);
+      this.#blurTimer = undefined;
+    }
     super.value = category;
     this.dispatchEvent(new UmbChangeEvent());
     this._showSuggestions = false;

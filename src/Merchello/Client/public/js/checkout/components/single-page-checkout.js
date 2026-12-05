@@ -38,6 +38,22 @@ const getCheckoutCancelUrl = () => `${window.location.origin}/checkout/cancel`;
 const RECOVERY_PATH_REGEX = /^\/checkout\/recover\/([^/?#]+)/i;
 
 /**
+ * Escape HTML special characters to prevent XSS in error/fallback markup.
+ * @param {string|null|undefined} str
+ * @returns {string}
+ */
+function escapeHtml(str) {
+    if (str === null || str === undefined) return '';
+    return String(str).replace(/[&<>"']/g, char => ({
+        '&': '&amp;',
+        '<': '&lt;',
+        '>': '&gt;',
+        '"': '&quot;',
+        "'": '&#39;'
+    })[char]);
+}
+
+/**
  * Extract recovery token from /checkout/recover/{token} URL.
  * @returns {string|null}
  */
@@ -193,6 +209,18 @@ export function initSinglePageCheckout() {
             _shippingRequestId: 0,
             /** @type {number} Incrementing ID for payment init requests - used to discard stale responses */
             _paymentInitRequestId: 0,
+            /** @type {number} Incrementing ID for billing region fetches */
+            _billingRegionsRequestId: 0,
+            /** @type {number} Incrementing ID for shipping region fetches */
+            _shippingRegionsRequestId: 0,
+            /** @type {number} Incrementing ID for password validation requests */
+            _passwordValidationRequestId: 0,
+            /** @type {number} Incrementing ID for terms modal requests */
+            _termsRequestId: 0,
+            /** @type {string|null} Stable idempotency key for saved payment submission */
+            _savedPaymentIdempotencyKey: null,
+            /** @type {string|null} Scope (invoiceId:savedMethodId) for the saved payment idempotency key */
+            _savedPaymentIdempotencyScope: null,
             /** @type {number|null} Timeout handle for debounced payment re-init */
             _paymentReinitTimeout: null,
             /** @type {boolean} Whether shipping has been calculated at least once */
@@ -320,7 +348,8 @@ export function initSinglePageCheckout() {
             },
 
             get formattedTotal() {
-                return formatCurrency(this.basketTotal, this.currencySymbol);
+                const decimals = this.$store.checkout?.currencyDecimalPlaces ?? 2;
+                return formatCurrency(this.basketTotal, this.currencySymbol, decimals);
             },
 
             get calculatedShipping() {
@@ -654,12 +683,16 @@ export function initSinglePageCheckout() {
             },
 
             /**
-             * Check if the integration type requires a payment form (HostedFields or DirectForm)
+             * Check if the integration type requires a payment form (HostedFields, Widget, or DirectForm)
              * @param {number} integrationType
              * @returns {boolean}
              */
             requiresPaymentForm(integrationType) {
-                return [IntegrationType.HostedFields, IntegrationType.DirectForm].includes(integrationType);
+                return [
+                    IntegrationType.HostedFields,
+                    IntegrationType.Widget,
+                    IntegrationType.DirectForm
+                ].includes(integrationType);
             },
 
             /**
@@ -905,7 +938,15 @@ export function initSinglePageCheckout() {
 
                 let regions = [];
                 if (form.countryCode) {
+                    const regionReqId = prefix === 'billing'
+                        ? ++this._billingRegionsRequestId
+                        : ++this._shippingRegionsRequestId;
                     regions = await loadRegions(prefix, form.countryCode);
+                    const latestReqId = prefix === 'billing'
+                        ? this._billingRegionsRequestId
+                        : this._shippingRegionsRequestId;
+                    if (regionReqId !== latestReqId) return;
+
                     if (prefix === 'billing') {
                         this.billingRegions = regions;
                     } else {
@@ -959,7 +1000,10 @@ export function initSinglePageCheckout() {
                 this.form.billing.countyState = '';
                 this.form.billing.regionCode = '';
                 this.resetAddressLookup('billing');
-                this.billingRegions = await loadRegions('billing', this.form.billing.countryCode);
+                const requestId = ++this._billingRegionsRequestId;
+                const regions = await loadRegions('billing', this.form.billing.countryCode);
+                if (requestId !== this._billingRegionsRequestId) return;
+                this.billingRegions = regions;
                 if (this.shippingSameAsBilling) {
                     this.syncBillingToShipping();
                     this.shippingRegions = [...this.billingRegions];
@@ -1006,7 +1050,10 @@ export function initSinglePageCheckout() {
                 this.form.shipping.countyState = '';
                 this.form.shipping.regionCode = '';
                 this.resetAddressLookup('shipping');
-                this.shippingRegions = await loadRegions('shipping', this.form.shipping.countryCode);
+                const requestId = ++this._shippingRegionsRequestId;
+                const regions = await loadRegions('shipping', this.form.shipping.countryCode);
+                if (requestId !== this._shippingRegionsRequestId) return;
+                this.shippingRegions = regions;
                 this.debouncedCalculateShipping();
                 this.debouncedCaptureAddress();
             },
@@ -1355,7 +1402,8 @@ export function initSinglePageCheckout() {
                     this._paymentReinitTimeout = null;
 
                     // Re-check conditions after debounce - state may have changed during wait.
-                    // User might have selected a different payment method or cleared session.
+                    // User might have started submitting, selected a different payment method, or cleared session.
+                    if (store?.isSubmitting) return;
                     if (!this.paymentSession) return;
                     if (!this.selectedPaymentMethod) return;
 
@@ -1386,7 +1434,7 @@ export function initSinglePageCheckout() {
                     }
 
                     const categorized = categorizePaymentMethods(methods);
-                    this.cardPaymentMethods = [...categorized.card, ...categorized.redirect];
+                    this.cardPaymentMethods = [...categorized.card, ...categorized.widget, ...categorized.redirect];
                     this.redirectPaymentMethods = [];
                 } catch (error) {
                     console.error('Failed to load payment methods:', error);
@@ -1520,6 +1568,10 @@ export function initSinglePageCheckout() {
                             acceptsMarketing: this.form.acceptsMarketing
                         });
 
+                        if (requestId !== this._paymentInitRequestId) {
+                            return;
+                        }
+
                         if (!saveAddressResult?.success) {
                             if (saveAddressResult?.errors && typeof saveAddressResult.errors === 'object') {
                                 Object.entries(saveAddressResult.errors).forEach(([field, message]) => {
@@ -1546,10 +1598,8 @@ export function initSinglePageCheckout() {
                     }
 
                     // STALE RESPONSE CHECK: User may have clicked a different payment
-                    // method while addresses were saving. Abort if this request is stale.
+                    // method while addresses were saving. Abort without disturbing the newer request.
                     if (requestId !== this._paymentInitRequestId) {
-                        store?.setPaymentFormInitializing(false);
-                        this.setExpressReRenderSkip(false);
                         return;
                     }
 
@@ -1563,8 +1613,6 @@ export function initSinglePageCheckout() {
                     });
 
                     if (requestId !== this._paymentInitRequestId) {
-                        store?.setPaymentFormInitializing(false);
-                        this.setExpressReRenderSkip(false);
                         return;
                     }
 
@@ -1576,11 +1624,13 @@ export function initSinglePageCheckout() {
                         await window.MerchelloPayment.handlePaymentFlow(payData, {
                             containerId,
                             onReady: () => {
+                                if (requestId !== this._paymentInitRequestId) return;
                                 store?.setPaymentFormInitializing(false);
                                 this.setExpressReRenderSkip(false);
                                 this.announce('Payment form ready');
                             },
                             onError: (err) => {
+                                if (requestId !== this._paymentInitRequestId) return;
                                 store?.setPaymentFormInitializing(false);
                                 this.setExpressReRenderSkip(false);
                                 console.error('Payment form setup failed:', err);
@@ -1601,8 +1651,6 @@ export function initSinglePageCheckout() {
                     }
                 } catch (error) {
                     if (requestId !== this._paymentInitRequestId) {
-                        store?.setPaymentFormInitializing(false);
-                        this.setExpressReRenderSkip(false);
                         return;
                     }
                     store?.setPaymentFormInitializing(false);
@@ -1618,21 +1666,27 @@ export function initSinglePageCheckout() {
 
 
             async validatePassword() {
+                const requestId = ++this._passwordValidationRequestId;
                 if (!this.form.password) {
                     this.passwordErrors = [];
                     this.passwordValid = false;
+                    this.validatingPassword = false;
                     return;
                 }
                 this.validatingPassword = true;
                 try {
                     const data = await checkoutApi.validatePassword(this.form.password);
+                    if (requestId !== this._passwordValidationRequestId) return;
                     this.passwordErrors = data.errors || [];
                     this.passwordValid = data.isValid;
                 } catch {
+                    if (requestId !== this._passwordValidationRequestId) return;
                     this.passwordErrors = ['Unable to validate password'];
                     this.passwordValid = false;
                 } finally {
-                    this.validatingPassword = false;
+                    if (requestId === this._passwordValidationRequestId) {
+                        this.validatingPassword = false;
+                    }
                 }
             },
 
@@ -1789,7 +1843,9 @@ export function initSinglePageCheckout() {
                 } else if (!this.allShippingSelected) {
                     store?.setGeneralError('Please select a shipping method.');
                 }
-                if (!this.selectedPaymentMethod) store?.setGeneralError(this.generalError || 'Please select a payment method.');
+                if (!this.selectedPaymentMethod && !this.selectedSavedMethod) {
+                    store?.setGeneralError(this.generalError || 'Please select a payment method.');
+                }
 
                 // Order terms checkbox validation
                 const orderTerms = store?.orderTerms;
@@ -2017,6 +2073,7 @@ export function initSinglePageCheckout() {
             // ============================================
 
             async openTermsModal(key) {
+                const requestId = ++this._termsRequestId;
                 // Derive title from key (capitalize first letter)
                 this.termsModalTitle = key.charAt(0).toUpperCase() + key.slice(1);
                 this.showTermsModal = true;
@@ -2024,6 +2081,7 @@ export function initSinglePageCheckout() {
 
                 // Use cached content if available
                 if (this._termsCache[key]) {
+                    this.termsLoading = false;
                     this.termsContent = this._termsCache[key];
                     return;
                 }
@@ -2033,18 +2091,31 @@ export function initSinglePageCheckout() {
 
                 try {
                     const response = await fetch(`/api/merchello/checkout/terms/${encodeURIComponent(key)}`);
+                    if (requestId !== this._termsRequestId) return;
+
+                    if (!response.ok) {
+                        this.termsContent = '<p class="text-red-500">Failed to load content. Please try again.</p>';
+                        return;
+                    }
+
                     const data = await response.json();
+                    if (requestId !== this._termsRequestId) return;
+
                     if (data.success) {
                         this._termsCache[key] = data.html;
                         this.termsContent = data.html;
                     } else {
-                        this.termsContent = `<p class="text-gray-500">${data.message || 'No content available.'}</p>`;
+                        const safeMessage = escapeHtml(data.message || 'No content available.');
+                        this.termsContent = `<p class="text-gray-500">${safeMessage}</p>`;
                     }
                 } catch (error) {
+                    if (requestId !== this._termsRequestId) return;
                     console.error('Failed to load terms content:', error);
                     this.termsContent = '<p class="text-red-500">Failed to load content. Please try again.</p>';
                 } finally {
-                    this.termsLoading = false;
+                    if (requestId === this._termsRequestId) {
+                        this.termsLoading = false;
+                    }
                 }
             },
 
@@ -2075,7 +2146,15 @@ export function initSinglePageCheckout() {
              * function from creating new invoices during the submission process.
              */
             async submitOrder() {
+                if (this.isSubmitting) return;
+
                 const store = this.$store.checkout;
+
+                // Cancel any pending debounced payment form re-init to prevent races mid-submission
+                if (this._paymentReinitTimeout) {
+                    clearTimeout(this._paymentReinitTimeout);
+                    this._paymentReinitTimeout = null;
+                }
 
                 if (!this.validate()) {
                     const errorCount = Object.keys(this.errors).length;
@@ -2134,25 +2213,38 @@ export function initSinglePageCheckout() {
                             store?.setPaymentSession(payData);
                         }
 
+                        const savedKeyScope = `${invoiceId}:${this.selectedSavedMethod.id}`;
+                        if (!this._savedPaymentIdempotencyKey || this._savedPaymentIdempotencyScope !== savedKeyScope) {
+                            this._savedPaymentIdempotencyScope = savedKeyScope;
+                            this._savedPaymentIdempotencyKey = (window.crypto && typeof window.crypto.randomUUID === 'function')
+                                ? window.crypto.randomUUID()
+                                : `saved-${Date.now()}-${Math.random().toString(16).slice(2)}`;
+                        }
+
                         const savedResult = await checkoutApi.processSavedPayment({
                             invoiceId,
-                            savedPaymentMethodId: this.selectedSavedMethod.id
+                            savedPaymentMethodId: this.selectedSavedMethod.id,
+                            idempotencyKey: this._savedPaymentIdempotencyKey
                         });
 
                         if (savedResult.success) {
+                            this._savedPaymentIdempotencyKey = null;
+                            this._savedPaymentIdempotencyScope = null;
                             safeRedirect(savedResult.redirectUrl || `/checkout/confirmation/${savedResult.invoiceId || invoiceId}`);
                             return;
                         }
 
-                        throw new Error(savedResult.errorMessage || 'Payment failed');
+                        throw new Error(savedResult.errorMessage || savedResult.error || 'Payment failed');
                     }
 
                     // PAYMENT SESSION REUSE: If we already have a valid payment session
                     // for the selected method (created when user selected the payment method),
                     // reuse it. This prevents creating duplicate invoices.
-                    // If session doesn't match (e.g., user changed method), create new one.
+                    // Capture needsFlowInit BEFORE calling setPaymentSession so newly created
+                    // sessions still run handlePaymentFlow().
+                    const needsFlowInit = !this.paymentSessionMatchesMethod;
                     let payData;
-                    if (this.paymentSessionMatchesMethod) {
+                    if (!needsFlowInit) {
                         payData = this.paymentSession;
                     } else {
                         payData = await checkoutApi.initiatePayment({
@@ -2171,7 +2263,7 @@ export function initSinglePageCheckout() {
                     }
 
                     if (window.MerchelloPayment) {
-                        if (!this.paymentSessionMatchesMethod) {
+                        if (needsFlowInit) {
                             const containerId = PAYMENT_CONTAINER_IDS[payData.integrationType] || 'hosted-fields-container';
 
                             await window.MerchelloPayment.handlePaymentFlow(payData, {
@@ -2191,7 +2283,7 @@ export function initSinglePageCheckout() {
                                 // This handles DirectForm where invoiceId is created during payment
                                 safeRedirect(paymentResult.redirectUrl || `/checkout/confirmation/${paymentResult.invoiceId || payData.invoiceId}`);
                             } else {
-                                throw new Error(paymentResult.errorMessage || 'Payment failed');
+                                throw new Error(paymentResult.errorMessage || paymentResult.error || 'Payment failed');
                             }
                         }
                     } else {

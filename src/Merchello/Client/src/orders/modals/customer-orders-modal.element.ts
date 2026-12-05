@@ -80,6 +80,8 @@ export class MerchelloCustomerOrdersModalElement extends UmbModalBaseElement<
         : Promise.resolve({ data: null, error: null }),
     ]);
 
+    if (!this.isConnected) return;
+
     if (ordersResult.error) {
       this._errorMessage = ordersResult.error.message;
       this._isLoading = false;
@@ -127,7 +129,7 @@ export class MerchelloCustomerOrdersModalElement extends UmbModalBaseElement<
       },
     });
 
-    await modalContext?.onSubmit();
+    await modalContext?.onSubmit().catch(() => undefined);
   }
 
   private _renderLoadingState(): unknown {
@@ -247,6 +249,7 @@ export class MerchelloCustomerOrdersModalElement extends UmbModalBaseElement<
             ? html`
                 <uui-button
                   look="placeholder"
+                  label="View Outstanding Invoices"
                   class="account-summary__action"
                   @click=${this._handleViewOutstanding}
                 >
@@ -257,6 +260,7 @@ export class MerchelloCustomerOrdersModalElement extends UmbModalBaseElement<
             : nothing}
           <uui-button
             look="outline"
+            label="Generate Statement"
             class="account-summary__action"
             @click=${this._handleGenerateStatement}
           >

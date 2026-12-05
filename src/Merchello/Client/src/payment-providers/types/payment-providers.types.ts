@@ -31,8 +31,6 @@ export interface PaymentProviderDto {
   description?: string;
   supportsRefunds: boolean;
   supportsPartialRefunds: boolean;
-  /** @deprecated Use integrationType instead */
-  usesRedirectCheckout: boolean;
   /** Integration type determining how the payment UI is rendered */
   integrationType: PaymentIntegrationType;
   supportsAuthAndCapture: boolean;

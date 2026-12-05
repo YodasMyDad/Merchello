@@ -35,6 +35,9 @@ export class MerchelloInvoicePanelElement extends UmbElementMixin(LitElement) {
 
   #tokenFn?: () => Promise<string | undefined>;
   #baseUrl = "";
+  #authReady = false;
+  #lastFetchedId = "";
+  #requestId = 0;
 
   constructor() {
     super();
@@ -43,27 +46,51 @@ export class MerchelloInvoicePanelElement extends UmbElementMixin(LitElement) {
       const config = authContext.getOpenApiConfiguration();
       this.#tokenFn = config.token;
       this.#baseUrl = config.base ?? "";
-      this._fetchData();
+      this.#authReady = true;
+      void this._fetchData();
     });
   }
 
+  override updated(changedProperties: Map<PropertyKey, unknown>): void {
+    super.updated(changedProperties);
+    if (changedProperties.has("invoiceId") && this.#authReady) {
+      void this._fetchData();
+    }
+  }
+
   private async _fetchData(): Promise<void> {
+    if (!this.#authReady || !this.invoiceId) return;
+    if (this.invoiceId === this.#lastFetchedId) return;
+    this.#lastFetchedId = this.invoiceId;
+
+    const requestId = ++this.#requestId;
+    this._loading = true;
+    this._error = null;
+
     try {
       const headers: Record<string, string> = { "Content-Type": "application/json" };
       if (this.#tokenFn) {
         const token = await this.#tokenFn();
+        if (!this.isConnected || requestId !== this.#requestId) return;
         if (token) headers["Authorization"] = `Bearer ${token}`;
       }
-      const res = await fetch(`${this.#baseUrl}/umbraco/api/v1/orders/${this.invoiceId}`, {
+      const res = await fetch(`${this.#baseUrl}/umbraco/api/v1/orders/${encodeURIComponent(this.invoiceId)}`, {
         credentials: "same-origin",
         headers,
       });
+      if (!this.isConnected || requestId !== this.#requestId) return;
       if (!res.ok) throw new Error(`Failed to load data (${res.status})`);
-      this._data = await res.json();
+      const data: InvoiceData = await res.json();
+      if (!this.isConnected || requestId !== this.#requestId) return;
+      this._data = data;
     } catch (err) {
+      if (!this.isConnected || requestId !== this.#requestId) return;
+      this.#lastFetchedId = "";
       this._error = err instanceof Error ? err.message : String(err);
     } finally {
-      this._loading = false;
+      if (this.isConnected && requestId === this.#requestId) {
+        this._loading = false;
+      }
     }
   }
 

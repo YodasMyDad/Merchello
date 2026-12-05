@@ -77,8 +77,8 @@ export class MerchelloDiscountsListElement extends UmbElementMixin(LitElement) {
     const params: DiscountQueryParams = {
       page: this._page,
       pageSize: this._pageSize,
-      sortBy: "dateCreated",
-      sortDir: "desc",
+      orderBy: "DateCreated",
+      descending: true,
     };
 
     // Apply search filter

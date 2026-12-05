@@ -101,6 +101,7 @@ export class MerchelloDiscountDetailElement extends UmbElementMixin(LitElement) 
 
   private async _loadSettings(): Promise<void> {
     const settings = await getStoreSettings();
+    if (!this.isConnected) return;
     this._discountCodeLength = settings.discountCodeLength;
   }
 
@@ -229,6 +230,7 @@ export class MerchelloDiscountDetailElement extends UmbElementMixin(LitElement) 
       code,
       this._isNew ? undefined : this._discount?.id
     );
+    if (!this.isConnected) return;
 
     if (!error && data) {
       this._codeAvailable = data.isAvailable ?? data.available ?? null;
@@ -238,6 +240,7 @@ export class MerchelloDiscountDetailElement extends UmbElementMixin(LitElement) 
   private async _handleGenerateCode(): Promise<void> {
     this._isGeneratingCode = true;
     const { data, error } = await MerchelloApi.generateDiscountCode(this._discountCodeLength);
+    if (!this.isConnected) return;
     this._isGeneratingCode = false;
 
     if (!error && data) {
@@ -278,6 +281,8 @@ export class MerchelloDiscountDetailElement extends UmbElementMixin(LitElement) 
   }
 
   private async _handleSave(): Promise<void> {
+    if (this._isSaving) return;
+
     if (!this._discount || !this._validate()) {
       this.#notificationContext?.peek("warning", {
         data: { headline: "Validation failed", message: "Please fix the errors before saving" },
@@ -355,10 +360,16 @@ export class MerchelloDiscountDetailElement extends UmbElementMixin(LitElement) 
         value: this._discount.value,
         startsAt: this._discount.startsAt,
         endsAt: this._discount.endsAt,
+        clearEndsAt: !this._discount.endsAt,
         timezone: this._discount.timezone,
         totalUsageLimit: this._discount.totalUsageLimit,
+        clearTotalUsageLimit: this._discount.totalUsageLimit === null || this._discount.totalUsageLimit === undefined,
         perCustomerUsageLimit: this._discount.perCustomerUsageLimit,
+        clearPerCustomerUsageLimit:
+          this._discount.perCustomerUsageLimit === null || this._discount.perCustomerUsageLimit === undefined,
         perOrderUsageLimit: this._discount.perOrderUsageLimit,
+        clearPerOrderUsageLimit:
+          this._discount.perOrderUsageLimit === null || this._discount.perOrderUsageLimit === undefined,
         requirementType: this._discount.requirementType,
         requirementValue: this._discount.requirementValue,
         canCombineWithProductDiscounts: this._discount.canCombineWithProductDiscounts,
@@ -504,10 +515,13 @@ export class MerchelloDiscountDetailElement extends UmbElementMixin(LitElement) 
 
       <uui-box headline="Discount Method">
         <div class="form-grid">
-          <umb-property-layout label="Method">
+          <umb-property-layout
+            label="Method"
+            description=${this._isNew ? "" : "Discount method cannot be changed after creation"}>
             <uui-select
               slot="editor"
               label="Method"
+              ?disabled=${!this._isNew}
               .options=${this._getMethodOptions()}
               @change=${(e: Event) =>
                 this._handleInputChange("method", (e.target as HTMLSelectElement).value as DiscountMethod)}
@@ -797,7 +811,13 @@ export class MerchelloDiscountDetailElement extends UmbElementMixin(LitElement) 
     const formatDateForInput = (isoString: string | null | undefined): string => {
       if (!isoString) return "";
       const date = new Date(isoString);
-      return date.toISOString().slice(0, 16);
+      if (Number.isNaN(date.getTime())) return "";
+      const year = date.getFullYear();
+      const month = String(date.getMonth() + 1).padStart(2, "0");
+      const day = String(date.getDate()).padStart(2, "0");
+      const hours = String(date.getHours()).padStart(2, "0");
+      const minutes = String(date.getMinutes()).padStart(2, "0");
+      return `${year}-${month}-${day}T${hours}:${minutes}`;
     };
 
     return html`

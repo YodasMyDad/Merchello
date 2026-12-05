@@ -12,6 +12,7 @@
 
     // Store Stripe instances
     let stripeInstance = null;
+    let stripePublishableKey = null;
     let elementsInstance = null;
     let cardNumberElement = null;
     let cardExpiryElement = null;
@@ -60,12 +61,13 @@
                     throw new Error('Stripe publishable key not provided');
                 }
 
-                // Initialize Stripe if not already done
-                if (!stripeInstance) {
+                // Initialize Stripe if not already done or if publishable key changed
+                if (!stripeInstance || stripePublishableKey !== sdkConfig.publishableKey) {
                     if (!window.Stripe) {
                         throw new Error('Stripe.js not loaded. Ensure the SDK URL is correct.');
                     }
                     stripeInstance = Stripe(sdkConfig.publishableKey);
+                    stripePublishableKey = sdkConfig.publishableKey;
                 }
 
                 // Create container structure with individual field containers
@@ -319,7 +321,8 @@
          */
         async tokenize() {
             if (!stripeInstance || !elementsInstance || !cardNumberElement) {
-                return { success: false, error: 'Stripe not initialized. Call render() first.' };
+                const msg = 'Stripe not initialized. Call render() first.';
+                return { success: false, error: msg, errorMessage: msg };
             }
 
             // Clear any previous errors
@@ -331,11 +334,12 @@
                 const cardholderName = cardholderInput?.value?.trim() || '';
 
                 if (!cardholderName) {
+                    const msg = 'Please enter the name on your card.';
                     const errorContainer = currentContainer?.querySelector('#stripe-errors');
                     if (errorContainer) {
-                        errorContainer.textContent = 'Please enter the name on your card.';
+                        errorContainer.textContent = msg;
                     }
-                    return { success: false, error: 'Please enter the name on your card.' };
+                    return { success: false, error: msg, errorMessage: msg };
                 }
 
                 const sdkConfig = currentSession?.sdkConfiguration || {};
@@ -364,6 +368,7 @@
                     return {
                         success: false,
                         error: error.message,
+                        errorMessage: error.message,
                         errorCode: error.code
                     };
                 }
@@ -378,6 +383,7 @@
                             return {
                                 success: false,
                                 error: actionError.message,
+                                errorMessage: actionError.message,
                                 errorCode: actionError.code
                             };
                         }
@@ -398,19 +404,23 @@
                     };
                 }
 
+                const unexpectedMsg = 'Unexpected payment state';
                 return {
                     success: false,
-                    error: 'Unexpected payment state'
+                    error: unexpectedMsg,
+                    errorMessage: unexpectedMsg
                 };
             } catch (error) {
                 console.error('Stripe tokenization error:', error);
+                const msg = error.message || 'Payment validation failed.';
                 const errorContainer = currentContainer?.querySelector('#stripe-errors');
                 if (errorContainer) {
-                    errorContainer.textContent = error.message || 'Payment validation failed.';
+                    errorContainer.textContent = msg;
                 }
                 return {
                     success: false,
-                    error: error.message
+                    error: msg,
+                    errorMessage: msg
                 };
             }
         },
@@ -423,7 +433,8 @@
          */
         async submit(invoiceId, options = {}) {
             if (!stripeInstance || !elementsInstance || !cardNumberElement) {
-                return { success: false, error: 'Stripe not initialized. Call render() first.' };
+                const msg = 'Stripe not initialized. Call render() first.';
+                return { success: false, error: msg, errorMessage: msg };
             }
 
             // Clear any previous errors
@@ -435,11 +446,12 @@
                 const cardholderName = cardholderInput?.value?.trim() || '';
 
                 if (!cardholderName) {
+                    const msg = 'Please enter the name on your card.';
                     const errorContainer = currentContainer?.querySelector('#stripe-errors');
                     if (errorContainer) {
-                        errorContainer.textContent = 'Please enter the name on your card.';
+                        errorContainer.textContent = msg;
                     }
-                    return { success: false, error: 'Please enter the name on your card.' };
+                    return { success: false, error: msg, errorMessage: msg };
                 }
 
                 const sdkConfig = currentSession?.sdkConfiguration || {};
@@ -488,6 +500,7 @@
                     return {
                         success: false,
                         error: error.message,
+                        errorMessage: error.message,
                         errorCode: error.code
                     };
                 }
@@ -518,19 +531,23 @@
                     return result;
                 }
 
+                const unexpectedMsg = 'Unexpected payment state';
                 return {
                     success: false,
-                    error: 'Unexpected payment state'
+                    error: unexpectedMsg,
+                    errorMessage: unexpectedMsg
                 };
             } catch (error) {
                 console.error('Stripe payment submission error:', error);
+                const msg = error.message || 'Payment failed. Please try again.';
                 const errorContainer = currentContainer?.querySelector('#stripe-errors');
                 if (errorContainer) {
-                    errorContainer.textContent = error.message || 'Payment failed. Please try again.';
+                    errorContainer.textContent = msg;
                 }
                 return {
                     success: false,
-                    error: error.message
+                    error: msg,
+                    errorMessage: msg
                 };
             }
         },
@@ -582,10 +599,11 @@
         }
     };
 
-    // Register the adapter - use 'stripe' as the key since that's the provider alias
-    // that the checkout system uses to look up adapters. Each adapter file registers
-    // under the same key, and only one adapter file is loaded based on the payment method.
+    // Register under method-specific keys so switching between Payment Element and Card Elements works,
+    // plus fallback 'stripe' key for compatibility
     window.MerchelloPaymentAdapters = window.MerchelloPaymentAdapters || {};
-    window.MerchelloPaymentAdapters['stripe'] = stripeCardElementsAdapter;
+    window.MerchelloPaymentAdapters['stripe:cards-hosted'] = stripeCardElementsAdapter;
+    window.MerchelloPaymentAdapters['stripe-card-elements'] = stripeCardElementsAdapter;
+    window.MerchelloPaymentAdapters['stripe'] = window.MerchelloPaymentAdapters['stripe'] || stripeCardElementsAdapter;
 
 })();

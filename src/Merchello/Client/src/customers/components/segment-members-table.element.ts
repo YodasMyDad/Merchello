@@ -28,6 +28,8 @@ export class MerchelloSegmentMembersTableElement extends UmbElementMixin(LitElem
   #modalManager?: UmbModalManagerContext;
   #notificationContext?: UmbNotificationContext;
   #isConnected = false;
+  #loadedSegmentId?: string;
+  #loadRequestId = 0;
 
   constructor() {
     super();
@@ -42,26 +44,30 @@ export class MerchelloSegmentMembersTableElement extends UmbElementMixin(LitElem
   override connectedCallback(): void {
     super.connectedCallback();
     this.#isConnected = true;
-    if (this.segmentId) {
-      this._loadMembers();
+    if (this.segmentId && this.#loadedSegmentId !== this.segmentId) {
+      this.#loadedSegmentId = this.segmentId;
+      void this._loadMembers();
     }
   }
 
   override disconnectedCallback(): void {
     super.disconnectedCallback();
     this.#isConnected = false;
+    this.#loadedSegmentId = undefined;
   }
 
   override updated(changedProperties: Map<string, unknown>): void {
-    if (changedProperties.has("segmentId") && this.segmentId) {
+    if (changedProperties.has("segmentId") && this.segmentId && this.#loadedSegmentId !== this.segmentId) {
+      this.#loadedSegmentId = this.segmentId;
       this._page = 1;
-      this._loadMembers();
+      void this._loadMembers();
     }
   }
 
   private async _loadMembers(): Promise<void> {
     if (!this.segmentId) return;
 
+    const requestId = ++this.#loadRequestId;
     this._isLoading = true;
     this._errorMessage = null;
 
@@ -71,7 +77,7 @@ export class MerchelloSegmentMembersTableElement extends UmbElementMixin(LitElem
       this._pageSize
     );
 
-    if (!this.#isConnected) return;
+    if (!this.#isConnected || requestId !== this.#loadRequestId) return;
 
     if (error) {
       this._errorMessage = error.message;
@@ -106,6 +112,8 @@ export class MerchelloSegmentMembersTableElement extends UmbElementMixin(LitElem
       const { error } = await MerchelloApi.addSegmentMembers(this.segmentId, {
         customerIds: result.selectedCustomerIds,
       });
+
+      if (!this.#isConnected) return;
 
       if (error) {
         this.#notificationContext?.peek("danger", {

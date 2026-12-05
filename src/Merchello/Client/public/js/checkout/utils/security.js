@@ -11,7 +11,7 @@
  * unless allowExternal is true (for trusted payment provider redirects).
  *
  * @param {string|null|undefined} url - The URL to validate
- * @param {boolean} [allowExternal=false] - Allow external origin redirects (for payment providers)
+ * @param {boolean|{allowExternal?: boolean}} [allowExternal=false] - Allow external origin redirects (for payment providers)
  * @returns {boolean} True if the URL is safe to redirect to
  */
 export function isValidRedirectUrl(url, allowExternal = false) {
@@ -19,22 +19,35 @@ export function isValidRedirectUrl(url, allowExternal = false) {
         return false;
     }
 
+    const allowExt = typeof allowExternal === 'boolean'
+        ? allowExternal
+        : Boolean(allowExternal?.allowExternal);
+
     try {
         // Parse the URL relative to the current origin
         const parsed = new URL(url, window.location.origin);
 
+        // Enforce safe protocols (HTTPS always, or HTTP only on same origin for local dev).
+        // Blocks javascript:, data:, vbscript:, blob:, and insecure external http:// URLs.
+        const isAllowedProtocol = parsed.protocol === 'https:' ||
+            (parsed.protocol === 'http:' && parsed.origin === window.location.origin);
+        if (!isAllowedProtocol) {
+            console.warn('Blocked redirect with unsafe protocol:', parsed.protocol);
+            return false;
+        }
+
         // Check origin - allow external only when explicitly permitted (payment redirects)
         if (parsed.origin !== window.location.origin) {
-            if (allowExternal) {
-                return true; // Trust backend-provided external URLs for payments
+            if (allowExt) {
+                return true; // Trust backend-provided external HTTPS URLs for payments
             }
             console.warn('Blocked redirect to external origin:', parsed.origin);
             return false;
         }
 
-        // Only allow redirects within checkout paths (for same-origin)
-        const allowedPaths = ['/checkout'];
-        const isAllowedPath = allowedPaths.some(path => parsed.pathname.startsWith(path));
+        // Only allow redirects within checkout paths (enforce segment boundary)
+        const isAllowedPath = parsed.pathname === '/checkout' ||
+            parsed.pathname.startsWith('/checkout/');
 
         if (!isAllowedPath) {
             console.warn('Blocked redirect to non-checkout path:', parsed.pathname);
@@ -52,15 +65,34 @@ export function isValidRedirectUrl(url, allowExternal = false) {
  * Safely redirects to a URL after validation.
  * Falls back to the checkout page if the URL is invalid.
  *
+ * Supports both safeRedirect(url, fallbackUrl, allowExternal) and
+ * safeRedirect(url, { allowExternal, fallbackUrl }).
+ *
  * @param {string|null|undefined} url - The URL to redirect to
- * @param {string} [fallbackUrl='/checkout'] - URL to use if validation fails
- * @param {boolean} [allowExternal=false] - Allow external origin redirects (for payment providers)
+ * @param {string|{allowExternal?: boolean, fallbackUrl?: string}} [fallbackOrOptions='/checkout'] - Fallback URL or options
+ * @param {boolean|{allowExternal?: boolean}} [allowExternal=false] - Allow external origin redirects (for payment providers)
+ * @returns {boolean} True if redirected to the requested URL, false if fell back
  */
-export function safeRedirect(url, fallbackUrl = '/checkout', allowExternal = false) {
-    if (isValidRedirectUrl(url, allowExternal)) {
-        window.location.href = url;
-    } else {
-        console.error('Unsafe redirect blocked. Using fallback:', fallbackUrl);
-        window.location.href = fallbackUrl;
+export function safeRedirect(url, fallbackOrOptions = '/checkout', allowExternal = false) {
+    let fallbackUrl = '/checkout';
+    let allowExt = typeof allowExternal === 'boolean'
+        ? allowExternal
+        : Boolean(allowExternal?.allowExternal);
+
+    if (typeof fallbackOrOptions === 'object' && fallbackOrOptions !== null) {
+        fallbackUrl = fallbackOrOptions.fallbackUrl || '/checkout';
+        allowExt = Boolean(fallbackOrOptions.allowExternal);
+    } else if (typeof fallbackOrOptions === 'string') {
+        fallbackUrl = fallbackOrOptions;
     }
+
+    if (isValidRedirectUrl(url, allowExt)) {
+        window.location.href = /** @type {string} */ (url);
+        return true;
+    }
+
+    const safeFallback = isValidRedirectUrl(fallbackUrl, false) ? fallbackUrl : '/checkout';
+    console.error('Unsafe redirect blocked. Using fallback:', safeFallback);
+    window.location.href = safeFallback;
+    return false;
 }

@@ -10,10 +10,11 @@
 (function() {
     'use strict';
 
-    // Track rendered buttons for cleanup
-    const renderedButtons = {};
+    // Track rendered express buttons separately from standard payment flow state
+    const expressRenderedButtons = {};
 
-    // Current session state for standard payment flow
+    // Current state for standard payment flow
+    let standardButtonsInstance = null;
     let currentSession = null;
     let currentContainer = null;
 
@@ -54,6 +55,9 @@
          */
         async _renderStandardButton(container, session, checkout) {
             try {
+                // Close any previously rendered standard button instance
+                await this.teardownStandard();
+
                 currentSession = session;
                 currentContainer = container;
                 const config = session.sdkConfiguration || {};
@@ -70,7 +74,7 @@
                     </div>
                 `;
 
-                await paypal.Buttons({
+                const buttons = paypal.Buttons({
                     style: {
                         layout: config.buttonLayout || 'vertical',
                         color: config.buttonColor || 'gold',
@@ -93,7 +97,10 @@
                     onError: (err) => {
                         this._handleError(err, { isExpress: false });
                     }
-                }).render(container.querySelector('#paypal-button-container'));
+                });
+
+                await buttons.render(container.querySelector('#paypal-button-container'));
+                standardButtonsInstance = buttons;
 
                 console.log('PayPal standard button rendered');
             } catch (error) {
@@ -183,7 +190,7 @@
                 await buttons.render('#' + elementContainer.id);
 
                 // Store for cleanup
-                renderedButtons[method.methodAlias] = {
+                expressRenderedButtons[method.methodAlias] = {
                     button: buttons,
                     containerId: elementContainer.id
                 };
@@ -294,8 +301,20 @@
                 const result = await response.json();
 
                 if (result.success && result.redirectUrl) {
-                    window.MerchelloPayment?.safeRedirect?.(result.redirectUrl) ||
-                        (window.location.href = result.redirectUrl);
+                    if (window.MerchelloPayment?.safeRedirect) {
+                        window.MerchelloPayment.safeRedirect(result.redirectUrl, { allowExternal: true });
+                    } else {
+                        try {
+                            const parsed = new URL(result.redirectUrl, window.location.origin);
+                            const isSafeProtocol = parsed.protocol === 'https:' ||
+                                (parsed.protocol === 'http:' && parsed.origin === window.location.origin);
+                            const isSafePath = parsed.origin !== window.location.origin ||
+                                parsed.pathname === '/checkout' || parsed.pathname.startsWith('/checkout/');
+                            window.location.href = (isSafeProtocol && isSafePath) ? result.redirectUrl : '/checkout';
+                        } catch {
+                            window.location.href = '/checkout';
+                        }
+                    }
                 } else if (!result.success) {
                     this._showErrorInContainer(result.errorMessage || 'Payment capture failed');
                 }
@@ -379,9 +398,11 @@
          * Tokenize (not applicable for PayPal button flow)
          */
         async tokenize() {
+            const msg = 'PayPal uses a button-based flow. Click the PayPal button to complete payment.';
             return {
                 success: false,
-                error: 'PayPal uses a button-based flow. Click the PayPal button to complete payment.',
+                error: msg,
+                errorMessage: msg,
                 isButtonFlow: true
             };
         },
@@ -390,46 +411,66 @@
          * Submit payment (handled via button click)
          */
         async submit(invoiceId, options = {}) {
+            const msg = 'Please use the PayPal button to complete payment';
             return {
                 success: false,
-                error: 'Please use the PayPal button to complete payment'
+                error: msg,
+                errorMessage: msg
             };
         },
 
         /**
-         * Clean up all express buttons (called by express-checkout.js)
+         * Clean up all express buttons without disturbing standard checkout state
+         * (called by express-checkout.js on basket updates)
          */
         async teardownAll() {
-            await this.teardown();
+            const aliases = Object.keys(expressRenderedButtons);
+            for (const alias of aliases) {
+                await this.teardownExpress(alias);
+            }
         },
 
         /**
-         * Clean up resources
+         * Clean up a specific express button instance
+         */
+        async teardownExpress(methodAlias) {
+            const entry = expressRenderedButtons[methodAlias];
+            if (!entry) return;
+
+            try {
+                // PayPal's close() may be async - await it to ensure cleanup completes
+                await entry.button?.close?.();
+            } catch (e) { /* ignore */ }
+            document.getElementById(entry.containerId)?.remove();
+            delete expressRenderedButtons[methodAlias];
+        },
+
+        /**
+         * Clean up standard payment flow button and state without disturbing express buttons
+         */
+        async teardownStandard() {
+            if (standardButtonsInstance) {
+                try {
+                    await standardButtonsInstance.close?.();
+                } catch (e) { /* ignore */ }
+                standardButtonsInstance = null;
+            }
+            const buttonContainer = currentContainer?.querySelector('#paypal-button-container');
+            if (buttonContainer) buttonContainer.innerHTML = '';
+            currentSession = null;
+            currentContainer = null;
+        },
+
+        /**
+         * Clean up resources.
+         * - With methodAlias: tears down that specific express button.
+         * - Without methodAlias: tears down standard payment button only (called by MerchelloPayment.teardownCurrentAdapter).
          */
         async teardown(methodAlias) {
             if (methodAlias) {
-                // Teardown specific button
-                const entry = renderedButtons[methodAlias];
-                if (entry) {
-                    try {
-                        // PayPal's close() may be async - await it to ensure cleanup completes
-                        await entry.button?.close?.();
-                    } catch (e) { /* ignore */ }
-                    document.getElementById(entry.containerId)?.remove();
-                    delete renderedButtons[methodAlias];
-                }
+                await this.teardownExpress(methodAlias);
             } else {
-                // Teardown all - await each to ensure proper cleanup
-                const aliases = Object.keys(renderedButtons);
-                for (const alias of aliases) {
-                    await this.teardown(alias);
-                }
-
-                // Clear standard payment state
-                const buttonContainer = currentContainer?.querySelector('#paypal-button-container');
-                if (buttonContainer) buttonContainer.innerHTML = '';
-                currentSession = null;
-                currentContainer = null;
+                await this.teardownStandard();
             }
         },
 

@@ -41,6 +41,8 @@ export class MerchelloManualPaymentModalElement extends UmbModalBaseElement<
 
     const { data, error } = await MerchelloApi.getManualPaymentFormFields();
 
+    if (!this.isConnected) return;
+
     if (error || !data) {
       // Fallback to default options if API fails
       this._paymentMethodOptions = [
@@ -78,6 +80,7 @@ export class MerchelloManualPaymentModalElement extends UmbModalBaseElement<
   }
 
   private async _handleSave(): Promise<void> {
+    if (this._isSaving) return;
     const invoiceId = this.data?.invoiceId;
     if (!invoiceId) return;
 
@@ -100,6 +103,8 @@ export class MerchelloManualPaymentModalElement extends UmbModalBaseElement<
       paymentMethod: this._paymentMethod,
       description: this._description || undefined,
     });
+
+    if (!this.isConnected) return;
 
     if (error) {
       this._errorMessage = error.message;
@@ -142,6 +147,7 @@ export class MerchelloManualPaymentModalElement extends UmbModalBaseElement<
             <label for="amount">Amount *</label>
             <uui-input
               id="amount"
+              label="Amount"
               type="number"
               min="0.01"
               max="${balanceDue}"
@@ -169,6 +175,7 @@ export class MerchelloManualPaymentModalElement extends UmbModalBaseElement<
             <label for="paymentMethod">Payment Method *</label>
             <uui-select
               id="paymentMethod"
+              label="Payment method"
               .options=${this._paymentMethodOptions}
               ?disabled=${this._isLoadingOptions}
               required

@@ -29,15 +29,17 @@ export async function getStoreSettings(): Promise<StoreSettingsDto> {
   }
 
   loadingPromise = (async () => {
-    const { data, error } = await MerchelloApi.getSettings();
-    if (error || !data) {
-      // Settings unavailable - use defaults silently
-      cachedSettings = defaultSettings;
-    } else {
+    try {
+      const { data, error } = await MerchelloApi.getSettings();
+      if (error || !data) {
+        // Return fallback defaults for this call without poisoning the cache so later calls retry
+        return defaultSettings;
+      }
       cachedSettings = data;
+      return cachedSettings;
+    } finally {
+      loadingPromise = null;
     }
-    loadingPromise = null;
-    return cachedSettings;
   })();
 
   return loadingPromise;

@@ -15,6 +15,7 @@ export class MerchelloCancelInvoiceModalElement extends UmbModalBaseElement<
   @state() private _errorMessage: string | null = null;
 
   private async _handleConfirm(): Promise<void> {
+    if (this._isSaving) return;
     const invoiceId = this.data?.invoiceId;
     if (!invoiceId) return;
 
@@ -27,6 +28,8 @@ export class MerchelloCancelInvoiceModalElement extends UmbModalBaseElement<
     this._errorMessage = null;
 
     const { data, error } = await MerchelloApi.cancelInvoice(invoiceId, this._reason);
+
+    if (!this.isConnected) return;
 
     if (error) {
       this._errorMessage = error.message;

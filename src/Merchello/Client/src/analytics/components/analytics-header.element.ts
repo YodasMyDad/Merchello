@@ -97,8 +97,8 @@ export class MerchelloAnalyticsHeader extends UmbElementMixin(LitElement) {
     }
 
     if (this._comparePreset === "custom" && this._compareCustomStartDate && this._compareCustomEndDate) {
-      const compStart = new Date(this._compareCustomStartDate);
-      const compEnd = new Date(this._compareCustomEndDate);
+      const compStart = this._parseLocalDate(this._compareCustomStartDate);
+      const compEnd = this._parseLocalDate(this._compareCustomEndDate);
       return `vs ${compStart.toLocaleDateString(undefined, options)} – ${compEnd.toLocaleDateString(undefined, options)}`;
     }
 
@@ -140,10 +140,9 @@ export class MerchelloAnalyticsHeader extends UmbElementMixin(LitElement) {
         start.setDate(1);
         break;
       case "lastMonth": {
-        start.setMonth(start.getMonth() - 1);
-        start.setDate(1);
+        const firstDayOfLastMonth = new Date(end.getFullYear(), end.getMonth() - 1, 1);
         const lastDayOfLastMonth = new Date(end.getFullYear(), end.getMonth(), 0);
-        return { startDate: start, endDate: lastDayOfLastMonth };
+        return { startDate: firstDayOfLastMonth, endDate: lastDayOfLastMonth };
       }
       default:
         start.setDate(start.getDate() - 30);
@@ -166,8 +165,8 @@ export class MerchelloAnalyticsHeader extends UmbElementMixin(LitElement) {
 
   private _tryApplyCustomRange(): void {
     if (this._customStartDate && this._customEndDate) {
-      const startDate = new Date(this._customStartDate);
-      const endDate = new Date(this._customEndDate);
+      const startDate = this._parseLocalDate(this._customStartDate);
+      const endDate = this._parseLocalDate(this._customEndDate);
 
       if (startDate <= endDate) {
         this._emitDateRangeChange(startDate, endDate, "custom");
@@ -204,8 +203,8 @@ export class MerchelloAnalyticsHeader extends UmbElementMixin(LitElement) {
 
   private _tryApplyCompareCustomRange(): void {
     if (this._compareCustomStartDate && this._compareCustomEndDate) {
-      const startDate = new Date(this._compareCustomStartDate);
-      const endDate = new Date(this._compareCustomEndDate);
+      const startDate = this._parseLocalDate(this._compareCustomStartDate);
+      const endDate = this._parseLocalDate(this._compareCustomEndDate);
 
       if (startDate <= endDate) {
         this._emitCurrentState();
@@ -217,8 +216,12 @@ export class MerchelloAnalyticsHeader extends UmbElementMixin(LitElement) {
     return {
       isEnabled: this._compareEnabled,
       preset: this._comparePreset,
-      customStartDate: this._compareCustomStartDate ? new Date(this._compareCustomStartDate) : undefined,
-      customEndDate: this._compareCustomEndDate ? new Date(this._compareCustomEndDate) : undefined,
+      customStartDate: this._compareCustomStartDate
+        ? this._parseLocalDate(this._compareCustomStartDate)
+        : undefined,
+      customEndDate: this._compareCustomEndDate
+        ? this._parseLocalDate(this._compareCustomEndDate)
+        : undefined,
     };
   }
 
@@ -240,8 +243,19 @@ export class MerchelloAnalyticsHeader extends UmbElementMixin(LitElement) {
     );
   }
 
+  private _parseLocalDate(dateStr: string): Date {
+    const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(dateStr);
+    if (match) {
+      return new Date(Number(match[1]), Number(match[2]) - 1, Number(match[3]));
+    }
+    return new Date(dateStr);
+  }
+
   private _formatDateForInput(date: Date): string {
-    return date.toISOString().split("T")[0];
+    const year = date.getFullYear();
+    const month = String(date.getMonth() + 1).padStart(2, "0");
+    const day = String(date.getDate()).padStart(2, "0");
+    return `${year}-${month}-${day}`;
   }
 
   override render() {

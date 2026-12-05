@@ -95,6 +95,28 @@ describe("csv utilities", () => {
       const result = generateCsv([], columns);
       expect(result).toBe('"Name, Full"');
     });
+
+    it("neutralizes spreadsheet formula injection prefixes", () => {
+      const columns: CsvColumn<{ value: string }>[] = [
+        { header: "Value", accessor: (item) => item.value },
+      ];
+      const data = [
+        { value: "=CMD|' /C calc'!A0" },
+        { value: "+1+1" },
+        { value: "-2+3" },
+        { value: "@SUM(A1:A2)" },
+        { value: "\t=1+1" },
+        { value: "\r=1+1" },
+      ];
+
+      const result = generateCsv(data, columns);
+      expect(result).toContain("'=CMD|' /C calc'!A0");
+      expect(result).toContain("'+1+1");
+      expect(result).toContain("'-2+3");
+      expect(result).toContain("'@SUM(A1:A2)");
+      expect(result).toContain("'\t=1+1");
+      expect(result).toContain(`"'\r=1+1"`);
+    });
   });
 
   describe("formatDateForCsv", () => {

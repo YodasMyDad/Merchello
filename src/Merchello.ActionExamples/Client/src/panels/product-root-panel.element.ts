@@ -7,7 +7,7 @@ interface ProductRootData {
   rootName: string;
   productTypeName: string;
   aggregateStockStatusLabel: string;
-  currencyCode: string;
+  currencyCode?: string;
   productOptions?: ProductOption[];
   variants?: ProductVariant[];
 }
@@ -15,7 +15,7 @@ interface ProductRootData {
 interface ProductOption {
   name: string;
   isVariant: boolean;
-  choices?: Array<{ name: string }>;
+  values?: Array<{ name: string }>;
 }
 
 interface ProductVariant {
@@ -25,6 +25,10 @@ interface ProductVariant {
   stockStatusLabel: string;
 }
 
+interface StoreSettingsData {
+  currencyCode?: string;
+}
+
 @customElement("merchello-product-root-panel")
 export class MerchelloProductRootPanelElement extends UmbElementMixin(LitElement) {
   @property({ type: String }) productRootId = "";
@@ -32,11 +36,15 @@ export class MerchelloProductRootPanelElement extends UmbElementMixin(LitElement
   @property({ attribute: false }) closeModal: (() => void) | null = null;
 
   @state() private _data: ProductRootData | null = null;
+  @state() private _currencyCode = "";
   @state() private _loading = true;
   @state() private _error: string | null = null;
 
   #tokenFn?: () => Promise<string | undefined>;
   #baseUrl = "";
+  #authReady = false;
+  #lastFetchedId = "";
+  #requestId = 0;
 
   constructor() {
     super();
@@ -45,61 +53,104 @@ export class MerchelloProductRootPanelElement extends UmbElementMixin(LitElement
       const config = authContext.getOpenApiConfiguration();
       this.#tokenFn = config.token;
       this.#baseUrl = config.base ?? "";
-      this._fetchData();
+      this.#authReady = true;
+      void this._fetchData();
     });
   }
 
+  override updated(changedProperties: Map<PropertyKey, unknown>): void {
+    super.updated(changedProperties);
+    if (changedProperties.has("productRootId") && this.#authReady) {
+      void this._fetchData();
+    }
+  }
+
   private async _fetchData(): Promise<void> {
+    if (!this.#authReady || !this.productRootId) return;
+    if (this.productRootId === this.#lastFetchedId) return;
+    this.#lastFetchedId = this.productRootId;
+
+    const requestId = ++this.#requestId;
+    this._loading = true;
+    this._error = null;
+
     try {
       const headers: Record<string, string> = { "Content-Type": "application/json" };
       if (this.#tokenFn) {
         const token = await this.#tokenFn();
+        if (!this.isConnected || requestId !== this.#requestId) return;
         if (token) headers["Authorization"] = `Bearer ${token}`;
       }
-      const res = await fetch(`${this.#baseUrl}/umbraco/api/v1/products/${this.productRootId}`, {
-        credentials: "same-origin",
-        headers,
-      });
-      if (!res.ok) throw new Error(`Failed to load data (${res.status})`);
-      this._data = await res.json();
+
+      const [productRes, settingsRes] = await Promise.all([
+        fetch(`${this.#baseUrl}/umbraco/api/v1/products/${encodeURIComponent(this.productRootId)}`, {
+          credentials: "same-origin",
+          headers,
+        }),
+        fetch(`${this.#baseUrl}/umbraco/api/v1/settings`, {
+          credentials: "same-origin",
+          headers,
+        }).catch(() => null),
+      ]);
+
+      if (!this.isConnected || requestId !== this.#requestId) return;
+      if (!productRes.ok) throw new Error(`Failed to load data (${productRes.status})`);
+
+      const productData: ProductRootData = await productRes.json();
+      let storeCurrencyCode = "";
+      if (settingsRes?.ok) {
+        const settingsData: StoreSettingsData = await settingsRes.json().catch(() => ({}));
+        storeCurrencyCode = settingsData.currencyCode ?? "";
+      }
+
+      if (!this.isConnected || requestId !== this.#requestId) return;
+      this._data = productData;
+      this._currencyCode = productData.currencyCode || storeCurrencyCode;
     } catch (err) {
+      if (!this.isConnected || requestId !== this.#requestId) return;
+      this.#lastFetchedId = "";
       this._error = err instanceof Error ? err.message : String(err);
     } finally {
-      this._loading = false;
+      if (this.isConnected && requestId === this.#requestId) {
+        this._loading = false;
+      }
     }
   }
 
   private _fmt(amount: number | null | undefined): string {
     if (amount == null) return "N/A";
-    const code = this._data?.currencyCode;
-    try {
-      return new Intl.NumberFormat(undefined, {
-        style: "currency",
-        currency: code,
-        minimumFractionDigits: 2,
-        maximumFractionDigits: 2,
-      }).format(amount);
-    } catch {
-      return new Intl.NumberFormat(undefined, {
-        minimumFractionDigits: 2,
-        maximumFractionDigits: 2,
-      }).format(amount);
+    const code = this._currencyCode;
+    if (code) {
+      try {
+        return new Intl.NumberFormat(undefined, {
+          style: "currency",
+          currency: code,
+          minimumFractionDigits: 2,
+          maximumFractionDigits: 2,
+        }).format(amount);
+      } catch {
+        // Fall through to plain number formatting
+      }
     }
+    return new Intl.NumberFormat(undefined, {
+      minimumFractionDigits: 2,
+      maximumFractionDigits: 2,
+    }).format(amount);
   }
 
   override render() {
     if (this._loading) return html`<uui-loader></uui-loader>`;
 
-    if (this._error) {
+    if (this._error || !this._data) {
       return html`
         <uui-box headline="Error">
-          <p class="error">${this._error}</p>
+          <p class="error">${this._error ?? "Product not found."}</p>
           <uui-button look="secondary" label="Close" @click=${() => this.closeModal?.()}>Close</uui-button>
         </uui-box>
       `;
     }
 
-    const d = this._data!;
+    const d = this._data;
     const options = d.productOptions ?? [];
     const variants = d.variants ?? [];
 
@@ -118,8 +169,8 @@ export class MerchelloProductRootPanelElement extends UmbElementMixin(LitElement
                   <div class="option">
                     <span class="option-name">${opt.name}</span>
                     <span class="option-type">${opt.isVariant ? "Variant" : "Add-on"}</span>
-                    ${opt.choices?.length
-                      ? html`<span class="option-choices">${opt.choices.map((c) => c.name).join(", ")}</span>`
+                    ${opt.values?.length
+                      ? html`<span class="option-choices">${opt.values.map((v) => v.name).join(", ")}</span>`
                       : nothing}
                   </div>
                 `

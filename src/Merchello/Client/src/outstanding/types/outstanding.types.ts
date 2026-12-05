@@ -12,7 +12,7 @@ export interface OutstandingInvoicesQueryParams {
   /** Search by invoice number, customer name, or customer email */
   search?: string;
   sortBy?: "dueDate" | "amount" | "customer" | "invoiceNumber";
-  sortDir?: "asc" | "desc";
+  sortDirection?: "asc" | "desc";
 }
 
 // Outstanding balance summary for a customer

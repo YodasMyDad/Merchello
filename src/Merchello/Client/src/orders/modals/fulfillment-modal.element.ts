@@ -255,6 +255,7 @@ export class MerchelloFulfillmentModalElement extends UmbModalBaseElement<
   }
 
   private async _createAllShipments(): Promise<void> {
+    if (this._isCreating) return;
     const ordersToShip = this._getOrdersWithSelections();
     if (ordersToShip.length === 0) return;
 
@@ -419,6 +420,7 @@ export class MerchelloFulfillmentModalElement extends UmbModalBaseElement<
                           <umb-property-layout label="Carrier">
                             <uui-input
                               slot="editor"
+                              label="Carrier"
                               type="text"
                               placeholder="e.g., UPS, FedEx, DHL"
                               .value=${trackingInfo?.carrier ?? ""}
@@ -433,6 +435,7 @@ export class MerchelloFulfillmentModalElement extends UmbModalBaseElement<
                           <umb-property-layout label="Tracking Number">
                             <uui-input
                               slot="editor"
+                              label="Tracking number"
                               type="text"
                               placeholder="e.g., 1Z999AA10123456784"
                               .value=${trackingInfo?.trackingNumber ?? ""}
@@ -447,6 +450,7 @@ export class MerchelloFulfillmentModalElement extends UmbModalBaseElement<
                           <umb-property-layout label="Tracking URL">
                             <uui-input
                               slot="editor"
+                              label="Tracking URL"
                               type="text"
                               placeholder="https://..."
                               .value=${trackingInfo?.trackingUrl ?? ""}
@@ -554,7 +558,7 @@ export class MerchelloFulfillmentModalElement extends UmbModalBaseElement<
                       <div class="existing-shipment-actions">
                         ${shipment.trackingUrl
                           ? html`
-                              <a href="${shipment.trackingUrl}" target="_blank" class="track-link">
+                              <a href="${shipment.trackingUrl}" target="_blank" rel="noopener noreferrer" class="track-link">
                                 Track
                               </a>
                             `
@@ -778,7 +782,7 @@ export class MerchelloFulfillmentModalElement extends UmbModalBaseElement<
     }
 
     .status-badge.processing {
-      background: var(--uui-color-warning-standalone, #d4a017);
+      background: var(--merchello-color-warning-status-background, #8a6500);
       color: #fff;
     }
 

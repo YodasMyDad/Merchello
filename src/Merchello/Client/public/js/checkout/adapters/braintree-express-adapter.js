@@ -15,31 +15,54 @@
     // Store instances for cleanup
     let clientInstances = {};
     let paypalCheckoutInstances = {};
+    let paypalButtonInstances = {};
     let applePayInstances = {};
     let googlePayInstances = {};
     let venmoInstances = {};
     let dataCollectorInstances = {};
 
     /**
-     * Load a script dynamically
+     * Load a script dynamically (race-safe with shared in-flight Promise cache)
      * @param {string} url - The script URL to load
      * @returns {Promise<void>}
      */
     function loadScript(url) {
-        return new Promise((resolve, reject) => {
-            // Check if already loaded
-            if (document.querySelector(`script[src="${url}"]`)) {
-                resolve();
-                return;
-            }
+        if (!url) {
+            return Promise.resolve();
+        }
 
+        const scriptPromises = (window.__merchelloScriptPromises = window.__merchelloScriptPromises || new Map());
+        const existingScript = Array.from(document.querySelectorAll('script[src]')).find(
+            s => s.getAttribute('src') === url || s.src === url
+        );
+
+        if (existingScript) {
+            const cachedPromise = scriptPromises.get(url);
+            if (cachedPromise) {
+                return cachedPromise;
+            }
+            const resolved = Promise.resolve();
+            scriptPromises.set(url, resolved);
+            return resolved;
+        }
+
+        scriptPromises.delete(url);
+
+        const promise = new Promise((resolve, reject) => {
             const script = document.createElement('script');
             script.src = url;
             script.async = true;
             script.onload = () => resolve();
-            script.onerror = () => reject(new Error(`Failed to load script: ${url}`));
+            script.onerror = () => {
+                scriptPromises.delete(url);
+                script.remove();
+                reject(new Error(`Failed to load script: ${url}`));
+            };
             document.head.appendChild(script);
         });
+
+        scriptPromises.set(url, promise);
+        return promise;
     }
 
     /**
@@ -194,9 +217,9 @@
             buttonContainer.id = 'braintree-paypal-button-' + Date.now();
             container.appendChild(buttonContainer);
 
-            // Render native PayPal button - must await to complete before container is moved
+            // Render native PayPal button - store instance so teardown() can close it cleanly
             const expressConfig = window.MerchelloExpressConfig || { buttonHeight: 44, borderRadius: 6 };
-            await paypal.Buttons({
+            const buttons = paypal.Buttons({
                 fundingSource: paypal.FUNDING.PAYPAL,
                 style: {
                     layout: 'vertical',
@@ -249,7 +272,9 @@
                     checkout.error = 'PayPal error. Please try again.';
                     checkout.isProcessing = false;
                 }
-            }).render(buttonContainer);
+            });
+            await buttons.render(buttonContainer);
+            paypalButtonInstances[methodAlias] = buttons;
         },
 
         /**
@@ -327,7 +352,7 @@
 
                             const customerData = this.extractApplePayCustomerData(event.payment);
 
-                            await checkout.processExpressCheckout(
+                            const result = await checkout.processExpressCheckout(
                                 'braintree',
                                 method.methodAlias,
                                 payload.nonce,
@@ -338,7 +363,11 @@
                                 }
                             );
 
-                            session.completePayment(ApplePaySession.STATUS_SUCCESS);
+                            if (result?.success === true) {
+                                session.completePayment(ApplePaySession.STATUS_SUCCESS);
+                            } else {
+                                session.completePayment(ApplePaySession.STATUS_FAILURE);
+                            }
                         } catch (error) {
                             console.error('Apple Pay authorization failed:', error);
                             session.completePayment(ApplePaySession.STATUS_FAILURE);
@@ -675,6 +704,15 @@
         async teardown(methodAlias) {
             const alias = methodAlias.toLowerCase();
 
+            if (paypalButtonInstances[alias]) {
+                try {
+                    await paypalButtonInstances[alias].close?.();
+                } catch (e) {
+                    console.warn('Error closing Braintree PayPal buttons:', e);
+                }
+                delete paypalButtonInstances[alias];
+            }
+
             if (paypalCheckoutInstances[alias]) {
                 try {
                     await paypalCheckoutInstances[alias].teardown();
@@ -736,6 +774,7 @@
         async teardownAll() {
             const aliases = new Set([
                 ...Object.keys(clientInstances),
+                ...Object.keys(paypalButtonInstances),
                 ...Object.keys(paypalCheckoutInstances),
                 ...Object.keys(applePayInstances),
                 ...Object.keys(googlePayInstances),

@@ -56,6 +56,9 @@ export function initCheckoutAddressForm() {
         /** @type {boolean} */
         loadingRegions: false,
 
+        /** @type {number} */
+        _regionsRequestId: 0,
+
         // ============================================
         // Computed Properties (from store)
         // ============================================
@@ -156,20 +159,27 @@ export function initCheckoutAddressForm() {
          * Load regions for the current country
          */
         async loadRegions() {
+            const requestId = ++this._regionsRequestId;
             const countryCode = this.fields.countryCode;
             if (!countryCode) {
                 this.regions = [];
+                this.loadingRegions = false;
                 return;
             }
 
             this.loadingRegions = true;
             try {
-                this.regions = await loadRegions(this.prefix, countryCode);
+                const regions = await loadRegions(this.prefix, countryCode);
+                if (requestId !== this._regionsRequestId) return;
+                this.regions = regions;
             } catch (error) {
+                if (requestId !== this._regionsRequestId) return;
                 console.error(`Failed to load regions for ${this.prefix}:`, error);
                 this.regions = [];
             } finally {
-                this.loadingRegions = false;
+                if (requestId === this._regionsRequestId) {
+                    this.loadingRegions = false;
+                }
             }
         },
 

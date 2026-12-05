@@ -421,7 +421,6 @@ export interface OrderStatsDto {
   ordersToday: number;
   itemsOrderedToday: number;
   ordersFulfilledToday: number;
-  ordersDeliveredToday: number;
   /** Total outstanding value across all unpaid invoices */
   totalOutstandingValue: number;
   /** Number of outstanding (unpaid) invoices */
@@ -827,6 +826,8 @@ export interface EditLineItemDto {
   /** When quantity decreased, whether to return reduced qty to stock. Default: true. */
   shouldReturnToStock: boolean;
   discount: LineItemDiscountDto | null;
+  /** Explicit flag indicating an existing discount on this line item should be removed. */
+  shouldRemoveDiscount?: boolean;
 }
 
 /** Discount to apply to a line item */

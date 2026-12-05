@@ -23,29 +23,40 @@ export class MerchelloPaymentLinkPanelElement extends UmbElementMixin(LitElement
   @state() private _copySuccess: boolean = false;
 
   #isConnected = false;
+  #loadedInvoiceId?: string;
+  #loadRequestId = 0;
+  #copySuccessTimer?: ReturnType<typeof setTimeout>;
 
   override connectedCallback(): void {
     super.connectedCallback();
     this.#isConnected = true;
-    if (this.invoiceId) {
-      this._loadData();
+    if (this.invoiceId && this.#loadedInvoiceId !== this.invoiceId) {
+      this.#loadedInvoiceId = this.invoiceId;
+      void this._loadData();
     }
   }
 
   override disconnectedCallback(): void {
     super.disconnectedCallback();
     this.#isConnected = false;
+    this.#loadedInvoiceId = undefined;
+    if (this.#copySuccessTimer) {
+      clearTimeout(this.#copySuccessTimer);
+      this.#copySuccessTimer = undefined;
+    }
   }
 
   override updated(changedProperties: Map<string, unknown>): void {
-    if (changedProperties.has("invoiceId") && this.invoiceId) {
-      this._loadData();
+    if (changedProperties.has("invoiceId") && this.invoiceId && this.#loadedInvoiceId !== this.invoiceId) {
+      this.#loadedInvoiceId = this.invoiceId;
+      void this._loadData();
     }
   }
 
   private async _loadData(): Promise<void> {
     if (!this.invoiceId) return;
 
+    const requestId = ++this.#loadRequestId;
     this._isLoading = true;
     this._errorMessage = null;
 
@@ -55,7 +66,7 @@ export class MerchelloPaymentLinkPanelElement extends UmbElementMixin(LitElement
         MerchelloApi.getPaymentLink(this.invoiceId),
       ]);
 
-      if (!this.#isConnected) return;
+      if (!this.#isConnected || requestId !== this.#loadRequestId) return;
 
       if (providersResult.error) {
         this._errorMessage = providersResult.error.message;
@@ -77,15 +88,17 @@ export class MerchelloPaymentLinkPanelElement extends UmbElementMixin(LitElement
         this._linkInfo = null;
       }
     } catch (err) {
-      if (!this.#isConnected) return;
+      if (!this.#isConnected || requestId !== this.#loadRequestId) return;
       this._errorMessage = err instanceof Error ? err.message : "Failed to load data";
     }
 
-    this._isLoading = false;
+    if (this.#isConnected && requestId === this.#loadRequestId) {
+      this._isLoading = false;
+    }
   }
 
   private async _generateLink(): Promise<void> {
-    if (!this.invoiceId || !this._selectedProvider) return;
+    if (this._isGenerating || !this.invoiceId || !this._selectedProvider) return;
 
     this._isGenerating = true;
     this._errorMessage = null;
@@ -117,7 +130,7 @@ export class MerchelloPaymentLinkPanelElement extends UmbElementMixin(LitElement
   }
 
   private async _deactivateLink(): Promise<void> {
-    if (!this.invoiceId) return;
+    if (this._isDeactivating || !this.invoiceId) return;
 
     this._isDeactivating = true;
     this._errorMessage = null;
@@ -150,12 +163,21 @@ export class MerchelloPaymentLinkPanelElement extends UmbElementMixin(LitElement
 
     try {
       await navigator.clipboard.writeText(this._linkInfo.paymentUrl);
+      if (!this.#isConnected) return;
       this._copySuccess = true;
-      setTimeout(() => {
-        this._copySuccess = false;
+      if (this.#copySuccessTimer) {
+        clearTimeout(this.#copySuccessTimer);
+      }
+      this.#copySuccessTimer = setTimeout(() => {
+        this.#copySuccessTimer = undefined;
+        if (this.#isConnected) {
+          this._copySuccess = false;
+        }
       }, 2000);
-    } catch (err) {
-      this._errorMessage = "Failed to copy to clipboard";
+    } catch {
+      if (this.#isConnected) {
+        this._errorMessage = "Failed to copy to clipboard";
+      }
     }
   }
 

@@ -40,38 +40,15 @@ export class MerchelloEditingPresenceElement extends UmbElementMixin(LitElement)
 
   #presenceContext?: MerchelloPresenceContext;
   #ownsContext = false;
+  #joinedEntityKey?: string;
 
   override connectedCallback(): void {
     super.connectedCallback();
 
-    if (!this.entityKey) return;
-
-    // Each editor creates its own presence context with a dedicated hub connection
+    // Create the presence context unconditionally so async entityKey arrival works
     this.#presenceContext = new MerchelloPresenceContext(this);
     this.#ownsContext = true;
-    this.#joinAndObserve();
-  }
 
-  override disconnectedCallback(): void {
-    if (this.#ownsContext) {
-      this.#presenceContext?.destroy();
-    }
-    this.#presenceContext = undefined;
-    this.#ownsContext = false;
-    super.disconnectedCallback();
-  }
-
-  override updated(changedProperties: Map<string, unknown>): void {
-    super.updated(changedProperties);
-    if (changedProperties.has("entityKey") && this.entityKey && this.#presenceContext) {
-      this.#joinAndObserve();
-    }
-  }
-
-  #joinAndObserve(): void {
-    if (!this.#presenceContext || !this.entityKey) return;
-
-    this.#presenceContext.joinEntity(this.entityKey);
     this.observe(this.#presenceContext.presenceUsers, (users) => {
       // Sort: other users first, current user last (leftmost and on top in row-reverse layout)
       const currentUserKey = this.#presenceContext?.currentUserKey;
@@ -82,6 +59,42 @@ export class MerchelloEditingPresenceElement extends UmbElementMixin(LitElement)
       });
       this._users = sorted;
     }, "_presenceUsers");
+
+    this.#syncEntityKey();
+  }
+
+  override disconnectedCallback(): void {
+    if (this.#ownsContext) {
+      this.#presenceContext?.destroy();
+    }
+    this.#presenceContext = undefined;
+    this.#ownsContext = false;
+    this.#joinedEntityKey = undefined;
+    super.disconnectedCallback();
+  }
+
+  override updated(changedProperties: Map<string, unknown>): void {
+    super.updated(changedProperties);
+    if (changedProperties.has("entityKey")) {
+      this.#syncEntityKey();
+    }
+  }
+
+  #syncEntityKey(): void {
+    if (!this.#presenceContext) return;
+
+    if (!this.entityKey) {
+      if (this.#joinedEntityKey) {
+        this.#joinedEntityKey = undefined;
+        void this.#presenceContext.leaveEntity();
+      }
+      return;
+    }
+
+    if (this.entityKey === this.#joinedEntityKey) return;
+
+    this.#joinedEntityKey = this.entityKey;
+    void this.#presenceContext.joinEntity(this.entityKey);
   }
 
   override render() {

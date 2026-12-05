@@ -75,7 +75,7 @@ export function formatRelativeDate(dateString: string): string {
     return `Today at ${formatTime(date, useUtc ? "UTC" : undefined)}`;
   } else if (diffDays === 1) {
     return `Yesterday at ${formatTime(date, useUtc ? "UTC" : undefined)}`;
-  } else if (diffDays < 7) {
+  } else if (diffDays > 1 && diffDays < 7) {
     return `${date.toLocaleDateString("en-US", { weekday: "long", timeZone: useUtc ? "UTC" : undefined })} at ${formatTime(date, useUtc ? "UTC" : undefined)}`;
   } else {
     return date.toLocaleDateString("en-US", {

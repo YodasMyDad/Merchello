@@ -45,12 +45,11 @@ export function formatCurrencyLocale(value, locale = 'en-GB', currencyCode = 'GB
  * @returns {string}
  */
 export function formatNumber(value, decimals = 2) {
-    if (typeof value !== 'number' || isNaN(value)) {
-        return '0.00';
-    }
-    return value.toLocaleString('en-GB', {
-        minimumFractionDigits: decimals,
-        maximumFractionDigits: decimals
+    const safeDecimals = Number.isFinite(decimals) ? Math.max(0, decimals) : 2;
+    const safeValue = typeof value === 'number' && !isNaN(value) ? value : 0;
+    return safeValue.toLocaleString('en-GB', {
+        minimumFractionDigits: safeDecimals,
+        maximumFractionDigits: safeDecimals
     });
 }
 

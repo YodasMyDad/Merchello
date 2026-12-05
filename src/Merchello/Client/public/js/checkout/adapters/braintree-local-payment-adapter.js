@@ -22,25 +22,47 @@
     let currentCheckout = null;
 
     /**
-     * Load a script dynamically
+     * Load a script dynamically (race-safe with shared in-flight Promise cache)
      * @param {string} url - The script URL to load
      * @returns {Promise<void>}
      */
     function loadScript(url) {
-        return new Promise((resolve, reject) => {
-            // Check if already loaded
-            if (document.querySelector(`script[src="${url}"]`)) {
-                resolve();
-                return;
-            }
+        if (!url) {
+            return Promise.resolve();
+        }
 
+        const scriptPromises = (window.__merchelloScriptPromises = window.__merchelloScriptPromises || new Map());
+        const existingScript = Array.from(document.querySelectorAll('script[src]')).find(
+            s => s.getAttribute('src') === url || s.src === url
+        );
+
+        if (existingScript) {
+            const cachedPromise = scriptPromises.get(url);
+            if (cachedPromise) {
+                return cachedPromise;
+            }
+            const resolved = Promise.resolve();
+            scriptPromises.set(url, resolved);
+            return resolved;
+        }
+
+        scriptPromises.delete(url);
+
+        const promise = new Promise((resolve, reject) => {
             const script = document.createElement('script');
             script.src = url;
             script.async = true;
             script.onload = () => resolve();
-            script.onerror = () => reject(new Error(`Failed to load script: ${url}`));
+            script.onerror = () => {
+                scriptPromises.delete(url);
+                script.remove();
+                reject(new Error(`Failed to load script: ${url}`));
+            };
             document.head.appendChild(script);
         });
+
+        scriptPromises.set(url, promise);
+        return promise;
     }
 
     /**
@@ -286,6 +308,7 @@
                     await this.startLocalPayment(methodAlias, config);
                 } catch (error) {
                     errorContainer.textContent = error.message || 'Payment failed. Please try again.';
+                } finally {
                     button.disabled = false;
                 }
             });
@@ -306,13 +329,19 @@
             // Get the return URLs
             const fallbackUrl = window.location.href;
             const returnUrl = config.returnUrl || fallbackUrl;
-            const cancelUrl = config.cancelUrl || fallbackUrl;
 
-            // Get customer info from checkout if available
-            const email = currentCheckout?.customerEmail || config.email || '';
-            const givenName = currentCheckout?.billingAddress?.firstName || config.givenName || '';
-            const surname = currentCheckout?.billingAddress?.lastName || config.surname || '';
-            const phone = currentCheckout?.billingAddress?.phone || config.phone || '';
+            // Read customer info from Alpine checkout store first (currentCheckout is MerchelloPayment in live checkout)
+            const store = window.Alpine?.store?.('checkout');
+            const storeBilling = store?.form?.billing;
+            const fullName = (storeBilling?.name || '').trim();
+            const nameParts = fullName ? fullName.split(/\s+/) : [];
+            const storeGivenName = nameParts[0] || '';
+            const storeSurname = nameParts.slice(1).join(' ');
+
+            const email = store?.form?.email || currentCheckout?.customerEmail || config.email || '';
+            const givenName = currentCheckout?.billingAddress?.firstName || storeGivenName || config.givenName || '';
+            const surname = currentCheckout?.billingAddress?.lastName || storeSurname || config.surname || '';
+            const phone = currentCheckout?.billingAddress?.phone || storeBilling?.phone || config.phone || '';
 
             // Start the payment
             const paymentOptions = {
@@ -336,15 +365,16 @@
             if (phone) paymentOptions.phone = phone;
             if (countryCode) paymentOptions.countryCode = countryCode;
 
-            // Add billing address if available
-            if (currentCheckout?.billingAddress) {
+            // Add billing address if available (from checkout store or legacy checkout object)
+            const billingSource = currentCheckout?.billingAddress || storeBilling;
+            if (billingSource) {
                 paymentOptions.address = {
-                    streetAddress: currentCheckout.billingAddress.line1 || '',
-                    extendedAddress: currentCheckout.billingAddress.line2 || '',
-                    locality: currentCheckout.billingAddress.city || '',
-                    region: currentCheckout.billingAddress.region || '',
-                    postalCode: currentCheckout.billingAddress.postalCode || '',
-                    countryCode: currentCheckout.billingAddress.countryCode || countryCode
+                    streetAddress: billingSource.line1 || billingSource.addressOne || '',
+                    extendedAddress: billingSource.line2 || billingSource.addressTwo || '',
+                    locality: billingSource.city || billingSource.townCity || '',
+                    region: billingSource.region || billingSource.regionCode || billingSource.countyState || '',
+                    postalCode: billingSource.postalCode || '',
+                    countryCode: billingSource.countryCode || countryCode
                 };
             }
 
@@ -356,7 +386,7 @@
                 await this.processPayment(payload);
             } catch (error) {
                 if (error.code === 'LOCAL_PAYMENT_POPUP_CLOSED') {
-                    // User closed the popup - not an error
+                    // User closed the popup - button is re-enabled in click handler's finally
                     return;
                 }
                 throw error;
@@ -368,19 +398,29 @@
          */
         async submit(invoiceId, options = {}) {
             // Local payment methods complete via the adapter payment button.
-            return { success: false, error: 'Use the payment button to complete payment.' };
+            const msg = 'Use the payment button to complete payment.';
+            return { success: false, error: msg, errorMessage: msg };
         },
 
         /**
          * Process the payment after local payment approval
          */
         async processPayment(payload) {
-            if (!currentCheckout) {
-                throw new Error('Checkout not available');
+            const store = window.Alpine?.store?.('checkout');
+            const resolvedInvoiceId = currentSession?.invoiceId
+                || currentSession?.sdkConfiguration?.invoiceId
+                || currentCheckout?.invoiceId
+                || store?.invoiceId;
+
+            if (!resolvedInvoiceId) {
+                throw new Error('Invoice ID not available for payment');
             }
 
-            currentCheckout.isProcessing = true;
-            currentCheckout.error = null;
+            if (currentCheckout) {
+                currentCheckout.isProcessing = true;
+                currentCheckout.error = null;
+            }
+            store?.setPaymentError?.(null);
 
             try {
                 // Get vault settings from checkout store
@@ -392,7 +432,7 @@
                         'Content-Type': 'application/json'
                     },
                     body: JSON.stringify({
-                        invoiceId: currentCheckout.invoiceId,
+                        invoiceId: resolvedInvoiceId,
                         providerAlias: currentSession?.providerAlias || 'braintree',
                         methodAlias: currentSession?.methodAlias || 'ideal',
                         paymentMethodToken: payload.nonce,
@@ -431,16 +471,34 @@
                     throw new Error(result.errorMessage || 'Payment processing failed');
                 }
 
-                // Navigate to success page
-                const redirectUrl = result.redirectUrl || `/checkout/confirmation/${result.invoiceId || currentCheckout.invoiceId}`;
-                window.location.href = redirectUrl;
+                // Navigate to success page safely
+                const redirectUrl = result.redirectUrl || `/checkout/confirmation/${result.invoiceId || resolvedInvoiceId}`;
+                if (window.MerchelloPayment?.safeRedirect) {
+                    window.MerchelloPayment.safeRedirect(redirectUrl, { allowExternal: true });
+                } else {
+                    try {
+                        const parsed = new URL(redirectUrl, window.location.origin);
+                        const isSafeProtocol = parsed.protocol === 'https:' ||
+                            (parsed.protocol === 'http:' && parsed.origin === window.location.origin);
+                        const isSafePath = parsed.origin !== window.location.origin ||
+                            parsed.pathname === '/checkout' || parsed.pathname.startsWith('/checkout/');
+                        window.location.href = (isSafeProtocol && isSafePath) ? redirectUrl : '/checkout';
+                    } catch {
+                        window.location.href = '/checkout';
+                    }
+                }
 
                 return result;
             } catch (error) {
-                currentCheckout.error = error.message;
+                if (currentCheckout) {
+                    currentCheckout.error = error.message;
+                }
+                store?.setPaymentError?.(error.message);
                 throw error;
             } finally {
-                currentCheckout.isProcessing = false;
+                if (currentCheckout) {
+                    currentCheckout.isProcessing = false;
+                }
             }
         },
 

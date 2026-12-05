@@ -108,11 +108,45 @@ const STOREFRONT_URL = '/api/merchello/storefront';
  */
 async function fetchJson(url, options = {}) {
     const response = await fetch(url, {
-        headers: { 'Content-Type': 'application/json' },
-        ...options
+        ...options,
+        headers: {
+            'Content-Type': 'application/json',
+            ...options.headers
+        }
     });
 
-    const data = await response.json();
+    if (response.status === 204) {
+        return { success: true };
+    }
+
+    const contentType = response.headers.get('content-type') || '';
+    const isJson = contentType.includes('application/json') || contentType.includes('+json');
+
+    if (!isJson) {
+        if (!response.ok) {
+            const msg = `Request failed with status ${response.status}`;
+            return { success: false, message: msg, errorMessage: msg };
+        }
+        return { success: true };
+    }
+
+    let data;
+    try {
+        data = await response.json();
+    } catch {
+        const msg = `Invalid server response (status ${response.status})`;
+        return { success: false, message: msg, errorMessage: msg };
+    }
+
+    if (!response.ok && data && typeof data === 'object' && data.success === undefined) {
+        const msg = data.errorMessage || data.message || data.detail || data.title || `Request failed with status ${response.status}`;
+        return {
+            ...data,
+            success: false,
+            message: msg,
+            errorMessage: msg
+        };
+    }
 
     // API returns success flag - let caller handle failures
     return data;

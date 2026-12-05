@@ -20,6 +20,16 @@ export class MerchelloTagInputElement extends UmbElementMixin(LitElement) {
 
   @query("#tag-input") private _inputElement!: HTMLInputElement;
 
+  #blurTimer?: ReturnType<typeof setTimeout>;
+
+  override disconnectedCallback(): void {
+    super.disconnectedCallback();
+    if (this.#blurTimer) {
+      clearTimeout(this.#blurTimer);
+      this.#blurTimer = undefined;
+    }
+  }
+
   private _handleInputChange(e: Event): void {
     const target = e.target as HTMLInputElement;
     this._inputValue = target.value;
@@ -114,14 +124,24 @@ export class MerchelloTagInputElement extends UmbElementMixin(LitElement) {
   }
 
   private _handleInputBlur(): void {
+    if (this.#blurTimer) {
+      clearTimeout(this.#blurTimer);
+    }
     // Delay hiding to allow click on suggestion
-    setTimeout(() => {
-      this._showSuggestions = false;
-      this._selectedSuggestionIndex = -1;
+    this.#blurTimer = setTimeout(() => {
+      this.#blurTimer = undefined;
+      if (this.isConnected) {
+        this._showSuggestions = false;
+        this._selectedSuggestionIndex = -1;
+      }
     }, 200);
   }
 
   private _handleSuggestionClick(suggestion: string): void {
+    if (this.#blurTimer) {
+      clearTimeout(this.#blurTimer);
+      this.#blurTimer = undefined;
+    }
     this._addTag(suggestion);
     this._inputElement?.focus();
   }

@@ -125,6 +125,7 @@ export class MerchelloEditOrderModalElement extends UmbModalBaseElement<
   @state() private _previewResult: PreviewEditResultDto | null = null;
   @state() private _previewLoading: boolean = false; // Used for UI loading indicator
   private _previewDebounceTimer: ReturnType<typeof setTimeout> | undefined;
+  private _previewRequestId = 0;
 
   #modalManager?: UmbModalManagerContext;
   #notificationContext?: UmbNotificationContext;
@@ -162,6 +163,8 @@ export class MerchelloEditOrderModalElement extends UmbModalBaseElement<
       MerchelloApi.getInvoiceForEdit(this.data!.invoiceId),
       MerchelloApi.getTaxGroups(),
     ]);
+
+    if (!this.isConnected) return;
 
     if (invoiceResult.error) {
       this._errorMessage = invoiceResult.error.message;
@@ -604,14 +607,21 @@ export class MerchelloEditOrderModalElement extends UmbModalBaseElement<
    * Build the request object for preview/edit operations
    */
   private _buildPreviewRequest(): EditInvoiceDto {
-    // Build line item updates (quantity and discount changes)
+    // Build line item updates (quantity and discount changes, including discount removals)
     const lineItemUpdates: EditLineItemDto[] = this._lineItems
-      .filter((li) => !li.isRemoved && (li.newQuantity !== li.quantity || li.discount !== null))
+      .filter(
+        (li) =>
+          !li.isRemoved &&
+          (li.newQuantity !== li.quantity ||
+            li.discount !== null ||
+            (li.hadOriginalDiscount && li.discount === null))
+      )
       .map((li): EditLineItemDto => ({
         id: li.id,
         quantity: li.newQuantity !== li.quantity ? li.newQuantity : null,
         shouldReturnToStock: li.returnToStock,
         discount: li.discount,
+        shouldRemoveDiscount: li.hadOriginalDiscount && li.discount === null,
       }));
 
     // Build removed items with return-to-stock flag
@@ -689,6 +699,7 @@ export class MerchelloEditOrderModalElement extends UmbModalBaseElement<
 
     // Capture invoice ID before timeout to avoid race condition
     const invoiceId = this._invoice.id;
+    const requestId = ++this._previewRequestId;
 
     // Clear existing debounce timer
     if (this._previewDebounceTimer) {
@@ -697,10 +708,13 @@ export class MerchelloEditOrderModalElement extends UmbModalBaseElement<
 
     // Debounce API calls (300ms delay)
     this._previewDebounceTimer = setTimeout(async () => {
+      if (!this.isConnected || requestId !== this._previewRequestId) return;
       this._previewLoading = true;
 
       const request = this._buildPreviewRequest();
       const { data, error } = await MerchelloApi.previewInvoiceEdit(invoiceId, request);
+
+      if (!this.isConnected || requestId !== this._previewRequestId) return;
 
       this._previewLoading = false;
 
@@ -761,7 +775,13 @@ export class MerchelloEditOrderModalElement extends UmbModalBaseElement<
   }
 
   private async _handleSave(): Promise<void> {
-    if (!this._invoice || !this._hasChanges()) return;
+    if (this._isSaving || !this._invoice || !this._hasChanges()) return;
+
+    if (this._previewDebounceTimer) {
+      clearTimeout(this._previewDebounceTimer);
+      this._previewDebounceTimer = undefined;
+    }
+    this._previewRequestId++;
 
     this._isSaving = true;
     this._errorMessage = null;
@@ -769,6 +789,8 @@ export class MerchelloEditOrderModalElement extends UmbModalBaseElement<
     // Reuse the same request builder used for preview
     const request = this._buildPreviewRequest();
     const { data, error } = await MerchelloApi.editInvoice(this._invoice.id, request);
+
+    if (!this.isConnected) return;
 
     this._isSaving = false;
 
@@ -915,6 +937,7 @@ export class MerchelloEditOrderModalElement extends UmbModalBaseElement<
         <div class="line-item-quantity">
           <uui-input
             type="number"
+            label="Quantity"
             .value=${lineItem.newQuantity.toString()}
             @input=${(e: Event) =>
               this._updateQuantity(lineItem.id, parseInt((e.target as HTMLInputElement).value) || 1)}
@@ -935,6 +958,7 @@ export class MerchelloEditOrderModalElement extends UmbModalBaseElement<
           <uui-button
             look="secondary"
             compact
+            label="Remove item"
             @click=${() => this._removeLineItem(lineItem.id)}
             title="Remove item"
           >
@@ -1061,6 +1085,7 @@ export class MerchelloEditOrderModalElement extends UmbModalBaseElement<
                   compact
                   look="secondary"
                   color="danger"
+                  label="Remove discount"
                   @click=${() => this._removeOrderDiscount(discount.id)}
                   title="Remove discount"
                 >
@@ -1087,6 +1112,7 @@ export class MerchelloEditOrderModalElement extends UmbModalBaseElement<
                   compact
                   look="secondary"
                   color="danger"
+                  label="Remove discount"
                   @click=${() => this._removePendingOrderDiscount(discount.tempId)}
                   title="Remove discount"
                 >
@@ -1109,6 +1135,7 @@ export class MerchelloEditOrderModalElement extends UmbModalBaseElement<
                   compact
                   look="secondary"
                   color="danger"
+                  label="Remove discount code"
                   @click=${() => this._removePendingOrderDiscountCode(discount.tempId)}
                   title="Remove discount code"
                 >
@@ -1170,6 +1197,7 @@ export class MerchelloEditOrderModalElement extends UmbModalBaseElement<
           <uui-button
             look="secondary"
             compact
+            label="Remove item"
             @click=${() => this._removeCustomItem(item.tempId)}
             title="Remove item"
           >
@@ -1248,6 +1276,7 @@ export class MerchelloEditOrderModalElement extends UmbModalBaseElement<
         <div class="line-item-quantity">
           <uui-input
             type="number"
+            label="Quantity"
             .value=${product.quantity.toString()}
             @input=${(e: Event) =>
               this._updatePendingProductQuantity(product.tempId, parseInt((e.target as HTMLInputElement).value) || 1)}
@@ -1264,6 +1293,7 @@ export class MerchelloEditOrderModalElement extends UmbModalBaseElement<
           <uui-button
             look="secondary"
             compact
+            label="Remove product"
             @click=${() => this._removePendingProduct(product.tempId)}
             title="Remove product"
           >
@@ -1452,6 +1482,7 @@ export class MerchelloEditOrderModalElement extends UmbModalBaseElement<
                       <span class="prefix">${currencySymbol}</span>
                       <uui-input
                         type="number"
+                        label="Shipping cost"
                         .value=${order.newShippingCost.toString()}
                         @input=${(e: Event) => this._updateOrderShipping(order.id, parseFloat((e.target as HTMLInputElement).value) || 0)}
                         min="0"

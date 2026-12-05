@@ -4,8 +4,12 @@ import { UmbElementMixin } from "@umbraco-cms/backoffice/element-api";
 import { UMB_AUTH_CONTEXT } from "@umbraco-cms/backoffice/auth";
 
 interface ProductRootData {
-  currencyCode: string;
+  currencyCode?: string;
   variants?: ProductVariant[];
+}
+
+interface StoreSettingsData {
+  currencyCode?: string;
 }
 
 interface ProductVariant {
@@ -35,6 +39,9 @@ export class MerchelloProductPanelElement extends UmbElementMixin(LitElement) {
 
   #tokenFn?: () => Promise<string | undefined>;
   #baseUrl = "";
+  #authReady = false;
+  #lastFetchedKey = "";
+  #requestId = 0;
 
   constructor() {
     super();
@@ -43,63 +50,105 @@ export class MerchelloProductPanelElement extends UmbElementMixin(LitElement) {
       const config = authContext.getOpenApiConfiguration();
       this.#tokenFn = config.token;
       this.#baseUrl = config.base ?? "";
-      this._fetchData();
+      this.#authReady = true;
+      void this._fetchData();
     });
   }
 
+  override updated(changedProperties: Map<PropertyKey, unknown>): void {
+    super.updated(changedProperties);
+    if ((changedProperties.has("productRootId") || changedProperties.has("productId")) && this.#authReady) {
+      void this._fetchData();
+    }
+  }
+
   private async _fetchData(): Promise<void> {
+    if (!this.#authReady || !this.productRootId || !this.productId) return;
+    const fetchKey = `${this.productRootId}:${this.productId}`;
+    if (fetchKey === this.#lastFetchedKey) return;
+    this.#lastFetchedKey = fetchKey;
+
+    const requestId = ++this.#requestId;
+    this._loading = true;
+    this._error = null;
+
     try {
       const headers: Record<string, string> = { "Content-Type": "application/json" };
       if (this.#tokenFn) {
         const token = await this.#tokenFn();
+        if (!this.isConnected || requestId !== this.#requestId) return;
         if (token) headers["Authorization"] = `Bearer ${token}`;
       }
-      const res = await fetch(`${this.#baseUrl}/umbraco/api/v1/products/${this.productRootId}`, {
-        credentials: "same-origin",
-        headers,
-      });
-      if (!res.ok) throw new Error(`Failed to load data (${res.status})`);
-      const data: ProductRootData = await res.json();
-      this._currencyCode = data.currencyCode;
+
+      const [productRes, settingsRes] = await Promise.all([
+        fetch(`${this.#baseUrl}/umbraco/api/v1/products/${encodeURIComponent(this.productRootId)}`, {
+          credentials: "same-origin",
+          headers,
+        }),
+        fetch(`${this.#baseUrl}/umbraco/api/v1/settings`, {
+          credentials: "same-origin",
+          headers,
+        }).catch(() => null),
+      ]);
+
+      if (!this.isConnected || requestId !== this.#requestId) return;
+      if (!productRes.ok) throw new Error(`Failed to load data (${productRes.status})`);
+
+      const data: ProductRootData = await productRes.json();
+      let storeCurrencyCode = "";
+      if (settingsRes?.ok) {
+        const settingsData: StoreSettingsData = await settingsRes.json().catch(() => ({}));
+        storeCurrencyCode = settingsData.currencyCode ?? "";
+      }
+
+      if (!this.isConnected || requestId !== this.#requestId) return;
+      this._currencyCode = data.currencyCode || storeCurrencyCode;
       this._variant = data.variants?.find((v) => v.id === this.productId) ?? null;
       if (!this._variant) throw new Error("Product variant not found");
     } catch (err) {
+      if (!this.isConnected || requestId !== this.#requestId) return;
+      this.#lastFetchedKey = "";
       this._error = err instanceof Error ? err.message : String(err);
     } finally {
-      this._loading = false;
+      if (this.isConnected && requestId === this.#requestId) {
+        this._loading = false;
+      }
     }
   }
 
   private _fmt(amount: number | null | undefined): string {
     if (amount == null) return "N/A";
-    try {
-      return new Intl.NumberFormat(undefined, {
-        style: "currency",
-        currency: this._currencyCode,
-        minimumFractionDigits: 2,
-        maximumFractionDigits: 2,
-      }).format(amount);
-    } catch {
-      return new Intl.NumberFormat(undefined, {
-        minimumFractionDigits: 2,
-        maximumFractionDigits: 2,
-      }).format(amount);
+    if (this._currencyCode) {
+      try {
+        return new Intl.NumberFormat(undefined, {
+          style: "currency",
+          currency: this._currencyCode,
+          minimumFractionDigits: 2,
+          maximumFractionDigits: 2,
+        }).format(amount);
+      } catch {
+        // Fall through to plain number formatting
+      }
     }
+    return new Intl.NumberFormat(undefined, {
+      minimumFractionDigits: 2,
+      maximumFractionDigits: 2,
+    }).format(amount);
   }
 
   override render() {
     if (this._loading) return html`<uui-loader></uui-loader>`;
 
-    if (this._error) {
+    if (this._error || !this._variant) {
       return html`
         <uui-box headline="Error">
-          <p class="error">${this._error}</p>
+          <p class="error">${this._error ?? "Product variant not found."}</p>
           <uui-button look="secondary" label="Close" @click=${() => this.closeModal?.()}>Close</uui-button>
         </uui-box>
       `;
     }
 
-    const v = this._variant!;
+    const v = this._variant;
 
     return html`
       <uui-box headline="Product Variant Details">

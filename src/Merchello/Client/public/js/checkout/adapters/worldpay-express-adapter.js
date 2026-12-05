@@ -16,30 +16,86 @@
     let currentConfig = null;
 
     /**
-     * Load a script dynamically
+     * Format numeric amount for wallet payment sheets with fixed decimals and no grouping.
+     * @param {number|string|null|undefined} value
+     * @param {number} [decimals=2]
+     * @returns {string}
+     */
+    function formatFixedAmount(value, decimals = 2) {
+        const numeric = typeof value === 'number' ? value : Number(value);
+        const safeValue = Number.isFinite(numeric) ? numeric : 0;
+        const fractionDigits = Number.isFinite(decimals) ? Math.max(0, decimals) : 2;
+        return new Intl.NumberFormat('en-US', {
+            minimumFractionDigits: fractionDigits,
+            maximumFractionDigits: fractionDigits,
+            useGrouping: false
+        }).format(safeValue);
+    }
+
+    /**
+     * Safely redirect after payment completion using MerchelloPayment.safeRedirect.
+     * @param {string} redirectUrl
+     */
+    function redirectAfterPayment(redirectUrl) {
+        if (window.MerchelloPayment?.safeRedirect) {
+            window.MerchelloPayment.safeRedirect(redirectUrl, { allowExternal: true });
+            return;
+        }
+
+        try {
+            const parsed = new URL(redirectUrl, window.location.origin);
+            const isSafeProtocol = parsed.protocol === 'https:' ||
+                (parsed.protocol === 'http:' && parsed.origin === window.location.origin);
+            const isSafePath = parsed.origin !== window.location.origin ||
+                parsed.pathname === '/checkout' || parsed.pathname.startsWith('/checkout/');
+            window.location.href = (isSafeProtocol && isSafePath) ? redirectUrl : '/checkout';
+        } catch {
+            window.location.href = '/checkout';
+        }
+    }
+
+    /**
+     * Load a script dynamically (race-safe with shared in-flight Promise cache)
      * @param {string} url - The script URL to load
      * @returns {Promise<void>}
      */
     function loadScript(url) {
-        return new Promise((resolve, reject) => {
-            if (!url) {
-                resolve();
-                return;
-            }
+        if (!url) {
+            return Promise.resolve();
+        }
 
-            // Check if already loaded
-            if (document.querySelector(`script[src="${url}"]`)) {
-                resolve();
-                return;
-            }
+        const scriptPromises = (window.__merchelloScriptPromises = window.__merchelloScriptPromises || new Map());
+        const existingScript = Array.from(document.querySelectorAll('script[src]')).find(
+            s => s.getAttribute('src') === url || s.src === url
+        );
 
+        if (existingScript) {
+            const cachedPromise = scriptPromises.get(url);
+            if (cachedPromise) {
+                return cachedPromise;
+            }
+            const resolved = Promise.resolve();
+            scriptPromises.set(url, resolved);
+            return resolved;
+        }
+
+        scriptPromises.delete(url);
+
+        const promise = new Promise((resolve, reject) => {
             const script = document.createElement('script');
             script.src = url;
             script.async = true;
             script.onload = () => resolve();
-            script.onerror = () => reject(new Error(`Failed to load script: ${url}`));
+            script.onerror = () => {
+                scriptPromises.delete(url);
+                script.remove();
+                reject(new Error(`Failed to load script: ${url}`));
+            };
             document.head.appendChild(script);
         });
+
+        scriptPromises.set(url, promise);
+        return promise;
     }
 
     /**
@@ -172,31 +228,40 @@
          * Handle Apple Pay button click
          */
         async handleApplePayClick(method, config, checkout, sdkConfig) {
+            if (checkout?.isProcessing) return;
+
+            const activeAmount = config?.amount ?? sdkConfig.amount ?? 0;
             const paymentRequest = {
-                countryCode: sdkConfig.countryCode || 'GB',
-                currencyCode: sdkConfig.currency || config.currency || 'GBP',
+                countryCode: sdkConfig.countryCode || config?.country || 'GB',
+                currencyCode: config?.currency || sdkConfig.currency || 'GBP',
                 merchantCapabilities: ['supports3DS'],
                 supportedNetworks: ['visa', 'masterCard', 'amex', 'discover'],
                 total: {
                     label: sdkConfig.displayName || 'Total',
-                    amount: String(sdkConfig.amount || config.amount || '0.00'),
+                    amount: formatFixedAmount(activeAmount, config?.decimalPlaces),
                     type: 'final'
                 },
                 requiredBillingContactFields: ['postalAddress', 'name'],
                 requiredShippingContactFields: ['email', 'phone', 'postalAddress']
             };
 
-            const session = new ApplePaySession(3, paymentRequest);
+            let session;
+            try {
+                session = new ApplePaySession(3, paymentRequest);
+            } catch (error) {
+                console.error('Apple Pay session error:', error);
+                if (checkout) {
+                    checkout.error = 'Apple Pay error. Please try again.';
+                    checkout.isProcessing = false;
+                }
+                return;
+            }
 
             // Handle merchant validation
             session.onvalidatemerchant = async (event) => {
                 try {
-                    // In production, you'd call your server to get the merchant session
-                    // For WorldPay, this typically involves calling their validation endpoint
                     console.debug('Apple Pay merchant validation requested:', event.validationURL);
 
-                    // For now, we'll need the server to handle this
-                    // This would require an additional API endpoint
                     const response = await fetch('/api/merchello/checkout/worldpay/apple-pay-validate', {
                         method: 'POST',
                         headers: { 'Content-Type': 'application/json' },
@@ -214,12 +279,21 @@
                     session.completeMerchantValidation(merchantSession);
                 } catch (error) {
                     console.error('Apple Pay merchant validation error:', error);
+                    if (checkout) {
+                        checkout.error = 'Apple Pay merchant validation failed.';
+                        checkout.isProcessing = false;
+                    }
                     session.abort();
                 }
             };
 
             // Handle payment authorization
             session.onpaymentauthorized = async (event) => {
+                if (checkout) {
+                    checkout.isProcessing = true;
+                    checkout.error = null;
+                }
+
                 try {
                     const payment = event.payment;
 
@@ -238,7 +312,7 @@
                     if (result.success) {
                         session.completePayment(ApplePaySession.STATUS_SUCCESS);
                         const redirectUrl = result.redirectUrl || `/checkout/confirmation/${result.invoiceId}`;
-                        window.location.href = redirectUrl;
+                        redirectAfterPayment(redirectUrl);
                     } else {
                         session.completePayment(ApplePaySession.STATUS_FAILURE);
                         if (checkout) {
@@ -258,6 +332,9 @@
 
             session.oncancel = () => {
                 console.debug('Apple Pay cancelled by user');
+                if (checkout) {
+                    checkout.isProcessing = false;
+                }
             };
 
             session.begin();
@@ -378,15 +455,23 @@
          * Handle Google Pay button click
          */
         async handleGooglePayClick(method, config, checkout, sdkConfig, cardPaymentMethod) {
+            if (checkout?.isProcessing) return;
+
+            if (checkout) {
+                checkout.isProcessing = true;
+                checkout.error = null;
+            }
+
+            const activeAmount = config?.amount ?? sdkConfig.amount ?? 0;
             const paymentDataRequest = {
                 apiVersion: 2,
                 apiVersionMinor: 0,
                 allowedPaymentMethods: [cardPaymentMethod],
                 transactionInfo: {
                     totalPriceStatus: 'FINAL',
-                    totalPrice: String(sdkConfig.amount || config.amount || '0.00'),
-                    currencyCode: sdkConfig.currency || config.currency || 'GBP',
-                    countryCode: sdkConfig.countryCode || 'GB'
+                    totalPrice: formatFixedAmount(activeAmount, config?.decimalPlaces),
+                    currencyCode: config?.currency || sdkConfig.currency || 'GBP',
+                    countryCode: sdkConfig.countryCode || config?.country || 'GB'
                 },
                 merchantInfo: {
                     merchantId: sdkConfig.googleMerchantId,
@@ -419,7 +504,7 @@
 
                 if (result.success) {
                     const redirectUrl = result.redirectUrl || `/checkout/confirmation/${result.invoiceId}`;
-                    window.location.href = redirectUrl;
+                    redirectAfterPayment(redirectUrl);
                 } else {
                     console.error('Google Pay payment failed:', result.errorMessage);
                     if (checkout) {
@@ -430,6 +515,9 @@
             } catch (error) {
                 if (error.statusCode === 'CANCELED') {
                     console.debug('Google Pay cancelled by user');
+                    if (checkout) {
+                        checkout.isProcessing = false;
+                    }
                 } else {
                     console.error('Google Pay error:', error);
                     if (checkout) {
@@ -530,14 +618,16 @@
          * Submit payment (for standard flow - not used in express)
          */
         async submit(sessionId, data = {}) {
-            return { success: false, error: 'Use express checkout buttons for wallet payments' };
+            const msg = 'Use express checkout buttons for wallet payments';
+            return { success: false, error: msg, errorMessage: msg };
         },
 
         /**
          * Tokenize (for testing - not applicable for express)
          */
         async tokenize() {
-            return { success: false, error: 'Express checkout does not support tokenization', isButtonFlow: true };
+            const msg = 'Express checkout does not support tokenization';
+            return { success: false, error: msg, errorMessage: msg, isButtonFlow: true };
         },
 
         /**

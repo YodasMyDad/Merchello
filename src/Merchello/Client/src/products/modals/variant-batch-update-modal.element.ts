@@ -310,7 +310,13 @@ export class MerchelloVariantBatchUpdateModalElement extends UmbModalBaseElement
     if (this._selectedFields.includes("supplierSku")) request.supplierSku = variant.supplierSku ?? "";
     if (this._selectedFields.includes("hsCode")) request.hsCode = variant.hsCode ?? "";
     if (this._selectedFields.includes("price")) request.price = variant.price;
-    if (this._selectedFields.includes("previousPrice")) request.previousPrice = variant.previousPrice ?? 0;
+    if (this._selectedFields.includes("previousPrice")) {
+      if (variant.previousPrice == null) {
+        request.clearPreviousPrice = true;
+      } else {
+        request.previousPrice = variant.previousPrice;
+      }
+    }
     if (this._selectedFields.includes("onSale")) request.onSale = variant.onSale;
     if (this._selectedFields.includes("costOfGoods")) request.costOfGoods = variant.costOfGoods;
     if (this._selectedFields.includes("availableForPurchase")) {
@@ -394,6 +400,7 @@ export class MerchelloVariantBatchUpdateModalElement extends UmbModalBaseElement
   }
 
   private async _handleSave(): Promise<void> {
+    if (this._isSaving) return;
     if (!this.data?.productRootId || this._selectedFields.length === 0 || this._variants.length === 0) {
       return;
     }

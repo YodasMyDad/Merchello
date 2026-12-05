@@ -8,9 +8,12 @@ export interface CsvColumn<T> {
   accessor: (item: T) => string | number | null | undefined;
 }
 
+const CSV_FORMULA_PREFIX_REGEX = /^[=+\-@\t\r]/;
+
 /**
  * Escape a value for CSV format.
- * Wraps in quotes if contains comma, quote, or newline.
+ * Neutralizes spreadsheet formula injection (CWE-1236).
+ * Wraps in quotes if contains comma, quote, carriage return, or newline.
  * Doubles any quotes within the value.
  */
 function escapeValue(value: string | number | null | undefined): string {
@@ -18,10 +21,20 @@ function escapeValue(value: string | number | null | undefined): string {
     return "";
   }
 
-  const stringValue = String(value);
+  let stringValue = String(value);
+
+  // Neutralize formula injection in spreadsheet applications (Excel, Sheets, Calc)
+  if (CSV_FORMULA_PREFIX_REGEX.test(stringValue)) {
+    stringValue = `'${stringValue}`;
+  }
 
   // If contains special characters, wrap in quotes and escape internal quotes
-  if (stringValue.includes(",") || stringValue.includes('"') || stringValue.includes("\n")) {
+  if (
+    stringValue.includes(",") ||
+    stringValue.includes('"') ||
+    stringValue.includes("\n") ||
+    stringValue.includes("\r")
+  ) {
     return `"${stringValue.replace(/"/g, '""')}"`;
   }
 

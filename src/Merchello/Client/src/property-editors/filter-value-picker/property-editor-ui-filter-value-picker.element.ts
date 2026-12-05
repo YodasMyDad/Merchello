@@ -82,11 +82,15 @@ export class MerchelloPropertyEditorUiFilterValuePickerElement
   override connectedCallback(): void {
     super.connectedCallback();
     this.#isConnected = true;
+    if (this.value) {
+      void this.#loadSelectionFromValue(this.value);
+    }
   }
 
   override disconnectedCallback(): void {
     super.disconnectedCallback();
     this.#isConnected = false;
+    this._isLoading = false;
   }
 
   public set config(config: UmbPropertyEditorConfigCollection | undefined) {
@@ -105,7 +109,12 @@ export class MerchelloPropertyEditorUiFilterValuePickerElement
 
   public override set value(val: string | undefined) {
     super.value = val;
-    this.#loadSelectionFromValue(val);
+    if (this.#isConnected) {
+      void this.#loadSelectionFromValue(val);
+    } else if (!val) {
+      this._selection = [];
+      this._isLoading = false;
+    }
   }
 
   public override get value(): string | undefined {
@@ -117,6 +126,7 @@ export class MerchelloPropertyEditorUiFilterValuePickerElement
 
     if (!val) {
       this._selection = [];
+      this._isLoading = false;
       if (this._maxItems !== 1) {
         this.#sorter.setModel([]);
       }
@@ -126,6 +136,7 @@ export class MerchelloPropertyEditorUiFilterValuePickerElement
     const ids = val.split(",").filter((id) => id.trim());
     if (ids.length === 0) {
       this._selection = [];
+      this._isLoading = false;
       if (this._maxItems !== 1) {
         this.#sorter.setModel([]);
       }
@@ -135,15 +146,22 @@ export class MerchelloPropertyEditorUiFilterValuePickerElement
     // Load all filter groups if not already loaded
     if (this._allFilterGroups.length === 0) {
       this._isLoading = true;
-      const { data } = await MerchelloApi.getFilterGroups();
+      try {
+        const { data } = await MerchelloApi.getFilterGroups();
 
-      if (!this.#isConnected || requestId !== this.#loadingRequestId) return;
+        if (!this.#isConnected || requestId !== this.#loadingRequestId) return;
 
-      this._allFilterGroups = data ?? [];
+        this._allFilterGroups = data ?? [];
+      } finally {
+        if (this.#isConnected && requestId === this.#loadingRequestId) {
+          this._isLoading = false;
+        }
+      }
+    } else {
       this._isLoading = false;
     }
 
-    if (requestId !== this.#loadingRequestId) return;
+    if (!this.#isConnected || requestId !== this.#loadingRequestId) return;
 
     // Map IDs to full filter info by searching through all groups, marking missing items as notFound
     const selection: SelectedFilter[] = [];
@@ -201,10 +219,15 @@ export class MerchelloPropertyEditorUiFilterValuePickerElement
     // Load filter groups if needed
     if (this._allFilterGroups.length === 0) {
       this._isLoading = true;
-      const { data } = await MerchelloApi.getFilterGroups();
-      if (!this.#isConnected) return;
-      this._allFilterGroups = data ?? [];
-      this._isLoading = false;
+      try {
+        const { data } = await MerchelloApi.getFilterGroups();
+        if (!this.#isConnected) return;
+        this._allFilterGroups = data ?? [];
+      } finally {
+        if (this.#isConnected) {
+          this._isLoading = false;
+        }
+      }
     }
 
     const isMultiSelect = this._maxItems !== 1;
@@ -221,7 +244,7 @@ export class MerchelloPropertyEditorUiFilterValuePickerElement
       .onSubmit()
       .catch(() => undefined);
 
-    if (!result || result.selectedFilterIds.length === 0) return;
+    if (!this.#isConnected || !result || result.selectedFilterIds.length === 0) return;
 
     // Build new selection from result
     const newItems: SelectedFilter[] = result.selectedFilterIds.map((id, index) => {
@@ -501,6 +524,13 @@ export class MerchelloPropertyEditorUiFilterValuePickerElement
 
     .not-found {
       background: var(--uui-color-danger-standalone);
+      color: var(--uui-color-danger-contrast);
+    }
+
+    .not-found .filter-id,
+    .not-found .drag-handle {
+      color: var(--uui-color-danger-contrast);
+      opacity: 0.9;
     }
 
     .filter-id {

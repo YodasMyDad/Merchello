@@ -23,37 +23,44 @@ export class MerchelloGenerateStatementModalElement extends UmbModalBaseElement<
 
   override connectedCallback(): void {
     super.connectedCallback();
-    // Set default end date to today
-    this._customEndDate = new Date().toISOString().split("T")[0];
-    // Set default start date to 30 days ago
+    // Set default end date to today (local date)
+    this._customEndDate = this._formatLocalDate(new Date());
+    // Set default start date to 30 days ago (local date)
     const thirtyDaysAgo = new Date();
     thirtyDaysAgo.setDate(thirtyDaysAgo.getDate() - 30);
-    this._customStartDate = thirtyDaysAgo.toISOString().split("T")[0];
+    this._customStartDate = this._formatLocalDate(thirtyDaysAgo);
+  }
+
+  private _formatLocalDate(date: Date): string {
+    const year = date.getFullYear();
+    const month = String(date.getMonth() + 1).padStart(2, "0");
+    const day = String(date.getDate()).padStart(2, "0");
+    return `${year}-${month}-${day}`;
   }
 
   private _getDateRange(): { periodStart?: string; periodEnd?: string } {
     const today = new Date();
-    const endDate = today.toISOString().split("T")[0];
+    const endDate = this._formatLocalDate(today);
 
     switch (this._periodOption) {
       case "last30": {
         const start = new Date();
         start.setDate(start.getDate() - 30);
-        return { periodStart: start.toISOString().split("T")[0], periodEnd: endDate };
+        return { periodStart: this._formatLocalDate(start), periodEnd: endDate };
       }
       case "last60": {
         const start = new Date();
         start.setDate(start.getDate() - 60);
-        return { periodStart: start.toISOString().split("T")[0], periodEnd: endDate };
+        return { periodStart: this._formatLocalDate(start), periodEnd: endDate };
       }
       case "last90": {
         const start = new Date();
         start.setDate(start.getDate() - 90);
-        return { periodStart: start.toISOString().split("T")[0], periodEnd: endDate };
+        return { periodStart: this._formatLocalDate(start), periodEnd: endDate };
       }
       case "thisMonth": {
         const start = new Date(today.getFullYear(), today.getMonth(), 1);
-        return { periodStart: start.toISOString().split("T")[0], periodEnd: endDate };
+        return { periodStart: this._formatLocalDate(start), periodEnd: endDate };
       }
       case "custom":
         return {
@@ -66,6 +73,7 @@ export class MerchelloGenerateStatementModalElement extends UmbModalBaseElement<
   }
 
   private async _handleGenerate(): Promise<void> {
+    if (this._isGenerating) return;
     const customerId = this.data?.customerId;
     if (!customerId) return;
 
@@ -75,7 +83,7 @@ export class MerchelloGenerateStatementModalElement extends UmbModalBaseElement<
         this._error = "Please select both start and end dates for custom range";
         return;
       }
-      if (new Date(this._customStartDate) > new Date(this._customEndDate)) {
+      if (this._customStartDate > this._customEndDate) {
         this._error = "Start date must be before end date";
         return;
       }
@@ -91,6 +99,7 @@ export class MerchelloGenerateStatementModalElement extends UmbModalBaseElement<
       periodEnd
     );
 
+    if (!this.isConnected) return;
     this._isGenerating = false;
 
     if (error || !blob) {

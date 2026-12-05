@@ -84,15 +84,21 @@
                 // Create Elements instance with payment configuration
                 if (!elementsInstance) {
                     currentConfig = config;
-                    if (!sdkConfig.amount) {
-                        console.error('[StripeExpress] sdkConfig.amount not provided by backend - cannot initialize');
+                    const decimals = Number.isFinite(config?.decimalPlaces) ? Math.max(0, config.decimalPlaces) : 2;
+                    const resolvedMinorAmount = typeof config?.amount === 'number' && !isNaN(config.amount)
+                        ? Math.round(config.amount * Math.pow(10, decimals))
+                        : sdkConfig.amount;
+
+                    if (!resolvedMinorAmount || resolvedMinorAmount <= 0) {
+                        console.error('[StripeExpress] Valid amount not available - cannot initialize');
+                        container.style.display = 'none';
                         return;
                     }
 
                     elementsInstance = stripeInstance.elements({
                         mode: 'payment',
-                        amount: sdkConfig.amount,
-                        currency: sdkConfig.currency || config.currency.toLowerCase(),
+                        amount: resolvedMinorAmount,
+                        currency: (config?.currency || sdkConfig.currency || 'gbp').toLowerCase(),
                         appearance: {
                             theme: 'stripe',
                             variables: {

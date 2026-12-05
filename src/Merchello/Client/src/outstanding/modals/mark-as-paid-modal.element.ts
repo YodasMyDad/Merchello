@@ -30,7 +30,11 @@ export class MerchelloMarkAsPaidModalElement extends UmbModalBaseElement<
 
   override connectedCallback(): void {
     super.connectedCallback();
-    this._dateReceived = new Date().toISOString().split("T")[0];
+    const now = new Date();
+    const year = now.getFullYear();
+    const month = String(now.getMonth() + 1).padStart(2, "0");
+    const day = String(now.getDate()).padStart(2, "0");
+    this._dateReceived = `${year}-${month}-${day}`;
     this._loadPaymentMethodOptions();
   }
 
@@ -38,6 +42,7 @@ export class MerchelloMarkAsPaidModalElement extends UmbModalBaseElement<
     this._isLoadingOptions = true;
 
     const { data, error } = await MerchelloApi.getManualPaymentFormFields();
+    if (!this.isConnected) return;
 
     if (error || !data) {
       this._paymentMethodOptions = [
@@ -92,6 +97,7 @@ export class MerchelloMarkAsPaidModalElement extends UmbModalBaseElement<
   }
 
   private async _handleConfirm(): Promise<void> {
+    if (this._isSaving) return;
     if (!this.data?.invoices.length) return;
 
     if (!this._paymentMethod.trim()) {
@@ -109,6 +115,7 @@ export class MerchelloMarkAsPaidModalElement extends UmbModalBaseElement<
       dateReceived: this._dateReceived || null,
     });
 
+    if (!this.isConnected) return;
     this._isSaving = false;
 
     if (error) {

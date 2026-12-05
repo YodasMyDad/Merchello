@@ -51,6 +51,7 @@ export class MerchelloAbandonedCheckoutDetailModalElement extends UmbModalBaseEl
     }
 
     const { data, error } = await MerchelloApi.getAbandonedCheckoutById(checkoutId);
+    if (!this.isConnected) return;
     this._isLoading = false;
 
     if (error) {
@@ -64,15 +65,17 @@ export class MerchelloAbandonedCheckoutDetailModalElement extends UmbModalBaseEl
   }
 
   private async _handleCopyLink(): Promise<void> {
-    if (!this._detail?.recoveryLink) return;
+    if (this._isCopyBusy || !this._detail?.recoveryLink) return;
 
     this._isCopyBusy = true;
     try {
       await navigator.clipboard.writeText(this._detail.recoveryLink);
+      if (!this.isConnected) return;
       this.#notificationContext?.peek("positive", {
         data: { headline: "Recovery link copied", message: "Link copied to clipboard" },
       });
     } catch {
+      if (!this.isConnected) return;
       this.#notificationContext?.peek("danger", {
         data: { headline: "Copy failed", message: "Could not copy link to clipboard" },
       });
@@ -81,24 +84,31 @@ export class MerchelloAbandonedCheckoutDetailModalElement extends UmbModalBaseEl
   }
 
   private async _handleResendEmail(): Promise<void> {
-    if (!this._detail) return;
+    if (this._isResendBusy || !this._detail) return;
 
     this._isResendBusy = true;
     this._errorMessage = null;
 
-    const { error } = await MerchelloApi.resendRecoveryEmail(this._detail.id);
+    const { data, error } = await MerchelloApi.resendRecoveryEmail(this._detail.id);
+    if (!this.isConnected) return;
     this._isResendBusy = false;
 
-    if (error) {
+    if (error || !data?.success) {
       this.#notificationContext?.peek("danger", {
-        data: { headline: "Failed to send", message: error.message },
+        data: {
+          headline: "Failed to send",
+          message: error?.message || data?.message || "Failed to send recovery email.",
+        },
       });
       return;
     }
 
     this._resent = true;
     this.#notificationContext?.peek("positive", {
-      data: { headline: "Email sent", message: "Recovery email sent successfully" },
+      data: {
+        headline: "Email sent",
+        message: data.message || "Recovery email sent successfully",
+      },
     });
 
     await this._loadDetail();

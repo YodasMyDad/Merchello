@@ -88,12 +88,16 @@ export class MerchelloPropertyEditorUiProductPickerElement
   override connectedCallback(): void {
     super.connectedCallback();
     this.#isConnected = true;
-    getStoreSettings();
+    void getStoreSettings();
+    if (this.value) {
+      void this.#loadSelectionFromValue(this.value);
+    }
   }
 
   override disconnectedCallback(): void {
     super.disconnectedCallback();
     this.#isConnected = false;
+    this._isLoading = false;
   }
 
   public set config(config: UmbPropertyEditorConfigCollection | undefined) {
@@ -123,7 +127,12 @@ export class MerchelloPropertyEditorUiProductPickerElement
 
   public override set value(val: string | undefined) {
     super.value = val;
-    this.#loadSelectionFromValue(val);
+    if (this.#isConnected) {
+      void this.#loadSelectionFromValue(val);
+    } else if (!val) {
+      this._selection = [];
+      this._isLoading = false;
+    }
   }
 
   public override get value(): string | undefined {
@@ -135,6 +144,7 @@ export class MerchelloPropertyEditorUiProductPickerElement
 
     if (!val) {
       this._selection = [];
+      this._isLoading = false;
       if (this._maxItems !== 1) {
         this.#sorter.setModel([]);
       }
@@ -144,6 +154,7 @@ export class MerchelloPropertyEditorUiProductPickerElement
     const ids = val.split(",").filter((id) => id.trim());
     if (ids.length === 0) {
       this._selection = [];
+      this._isLoading = false;
       if (this._maxItems !== 1) {
         this.#sorter.setModel([]);
       }
@@ -152,11 +163,17 @@ export class MerchelloPropertyEditorUiProductPickerElement
 
     // Fetch products by IDs to verify existence and get display data
     this._isLoading = true;
-    const { data, error } = await MerchelloApi.getVariantsByIds(ids);
+    let data: Awaited<ReturnType<typeof MerchelloApi.getVariantsByIds>>["data"];
+    let error: Awaited<ReturnType<typeof MerchelloApi.getVariantsByIds>>["error"];
+    try {
+      ({ data, error } = await MerchelloApi.getVariantsByIds(ids));
+    } finally {
+      if (this.#isConnected && requestId === this.#loadingRequestId) {
+        this._isLoading = false;
+      }
+    }
 
     if (!this.#isConnected || requestId !== this.#loadingRequestId) return;
-
-    this._isLoading = false;
 
     if (error) {
       // Still try to show the IDs as not found
@@ -240,7 +257,7 @@ export class MerchelloPropertyEditorUiProductPickerElement
       .onSubmit()
       .catch(() => undefined);
 
-    if (!result || result.selections.length === 0) return;
+    if (!this.#isConnected || !result || result.selections.length === 0) return;
 
     // Build new selection from result
     const newItems: SelectedProduct[] = result.selections.map((sel) => ({
@@ -480,6 +497,7 @@ export class MerchelloPropertyEditorUiProductPickerElement
 
     .single-select-display.not-found {
       background: var(--uui-color-danger-standalone);
+      color: var(--uui-color-danger-contrast);
     }
 
     .product-info {
@@ -549,6 +567,13 @@ export class MerchelloPropertyEditorUiProductPickerElement
 
     .product-item.not-found {
       background: var(--uui-color-danger-standalone);
+      color: var(--uui-color-danger-contrast);
+    }
+
+    .not-found .product-id,
+    .not-found .drag-handle {
+      color: var(--uui-color-danger-contrast);
+      opacity: 0.9;
     }
 
     .product-item .product-details {

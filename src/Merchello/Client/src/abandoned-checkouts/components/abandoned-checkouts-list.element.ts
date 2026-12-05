@@ -246,6 +246,10 @@ export class MerchelloAbandonedCheckoutsListElement extends UmbElementMixin(LitE
   }
 
   private _handleSearchClear(): void {
+    if (this.#searchDebounceTimer) {
+      clearTimeout(this.#searchDebounceTimer);
+      this.#searchDebounceTimer = null;
+    }
     if (!this._searchInputValue && !this._searchTerm) return;
     this._searchInputValue = "";
     this._searchTerm = "";
@@ -254,6 +258,10 @@ export class MerchelloAbandonedCheckoutsListElement extends UmbElementMixin(LitE
   }
 
   private _handleResetFilters(): void {
+    if (this.#searchDebounceTimer) {
+      clearTimeout(this.#searchDebounceTimer);
+      this.#searchDebounceTimer = null;
+    }
     this._activeTab = "all";
     this._searchInputValue = "";
     this._searchTerm = "";
@@ -275,6 +283,7 @@ export class MerchelloAbandonedCheckoutsListElement extends UmbElementMixin(LitE
     });
 
     const result = await modal?.onSubmit().catch(() => undefined);
+    if (!this.#isConnected) return;
     if (result?.resent) {
       await Promise.all([this._loadCheckouts(), this._loadStats()]);
     }
