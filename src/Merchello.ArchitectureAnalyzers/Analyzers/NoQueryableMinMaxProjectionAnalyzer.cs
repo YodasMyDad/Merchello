@@ -1,5 +1,6 @@
 using System.Collections.Immutable;
 using Merchello.ArchitectureAnalyzers.Diagnostics;
+using Merchello.ArchitectureAnalyzers.Utilities;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.Diagnostics;
 using Microsoft.CodeAnalysis.Operations;
@@ -37,34 +38,34 @@ public sealed class NoQueryableMinMaxProjectionAnalyzer : DiagnosticAnalyzer
             return;
         }
 
-        IAnonymousFunctionOperation? lambdaOperation = null;
+        // Walk all ancestor lambdas (including nested lambdas) and unwrap delegate/expression conversions
         for (IOperation? current = invocation.Parent; current is not null; current = current.Parent)
         {
-            if (current is IAnonymousFunctionOperation foundLambda)
+            if (current is not IAnonymousFunctionOperation lambdaOperation)
             {
-                lambdaOperation = foundLambda;
-                break;
+                continue;
             }
-        }
 
-        if (lambdaOperation?.Parent is not IArgumentOperation argument
-            || argument.Parent is not IInvocationOperation enclosingSelectInvocation)
-        {
+            var argument = AnalyzerUtilities.FindEnclosingArgument(lambdaOperation);
+            if (argument?.Parent is not IInvocationOperation enclosingSelectInvocation)
+            {
+                continue;
+            }
+
+            var selectMethod = enclosingSelectInvocation.TargetMethod.ReducedFrom ?? enclosingSelectInvocation.TargetMethod;
+            var isQueryableSelect = selectMethod.Name == "Select"
+                                    && selectMethod.ContainingType.Name == "Queryable"
+                                    && selectMethod.ContainingNamespace.ToDisplayString() == "System.Linq";
+            if (!isQueryableSelect)
+            {
+                continue;
+            }
+
+            context.ReportDiagnostic(Diagnostic.Create(
+                DiagnosticDescriptors.NoQueryableMinMaxProjection,
+                invocation.Syntax.GetLocation(),
+                method.Name));
             return;
         }
-
-        var selectMethod = enclosingSelectInvocation.TargetMethod.ReducedFrom ?? enclosingSelectInvocation.TargetMethod;
-        var isQueryableSelect = selectMethod.Name == "Select"
-                                && selectMethod.ContainingType.Name == "Queryable"
-                                && selectMethod.ContainingNamespace.ToDisplayString() == "System.Linq";
-        if (!isQueryableSelect)
-        {
-            return;
-        }
-
-        context.ReportDiagnostic(Diagnostic.Create(
-            DiagnosticDescriptors.NoQueryableMinMaxProjection,
-            invocation.Syntax.GetLocation(),
-            method.Name));
     }
 }

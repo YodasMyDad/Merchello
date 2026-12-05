@@ -25,6 +25,12 @@ public class UpdateVariantDto
     public decimal? CostOfGoods { get; set; }
     public bool? OnSale { get; set; }
     public decimal? PreviousPrice { get; set; }
+
+    /// <summary>
+    /// When true, explicitly clears <see cref="PreviousPrice"/> back to null.
+    /// </summary>
+    public bool ClearPreviousPrice { get; set; }
+
     public bool? AvailableForPurchase { get; set; }
     public bool? CanPurchase { get; set; }
     public List<Guid>? Images { get; set; }

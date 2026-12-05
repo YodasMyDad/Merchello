@@ -82,9 +82,11 @@ public sealed class ShippingTaxSingleSourceOfTruthAnalyzer : DiagnosticAnalyzer
         foreach (var invocation in invocations)
         {
             var text = invocation.Expression.ToString();
-            if (text.Contains("IsShippingTaxedForLocationAsync", StringComparison.Ordinal)
-                || text.Contains("GetShippingTaxRateForLocationAsync", StringComparison.Ordinal)
-                || text.Contains("CalculateProportionalShippingTax", StringComparison.Ordinal))
+            if (text.IndexOf("GetShippingTaxConfigurationAsync", StringComparison.Ordinal) >= 0
+                || text.IndexOf("CalculateAsync", StringComparison.Ordinal) >= 0
+                || text.IndexOf("IsShippingTaxedForLocationAsync", StringComparison.Ordinal) >= 0
+                || text.IndexOf("GetShippingTaxRateForLocationAsync", StringComparison.Ordinal) >= 0
+                || text.IndexOf("CalculateProportionalShippingTax", StringComparison.Ordinal) >= 0)
             {
                 return true;
             }

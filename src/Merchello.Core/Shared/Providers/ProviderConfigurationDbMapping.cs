@@ -16,7 +16,7 @@ public class ProviderConfigurationDbMapping : IEntityTypeConfiguration<ProviderC
         builder.ToTable("merchelloProviderConfigurations");
 
         builder.HasKey(x => x.Id);
-        builder.Property(x => x.ProviderKey).IsRequired();
+        builder.Property(x => x.ProviderKey).IsRequired().HasMaxLength(100);
         builder.Property(x => x.DisplayName);
         builder.Property(x => x.IsEnabled);
         builder.Property(x => x.SortOrder);
@@ -31,5 +31,9 @@ public class ProviderConfigurationDbMapping : IEntityTypeConfiguration<ProviderC
             .HasValue<TaxProviderSetting>(ProviderConfigurationTypes.Tax)
             .HasValue<ExchangeRateProviderSetting>(ProviderConfigurationTypes.ExchangeRate)
             .HasValue<AddressLookupProviderSetting>(ProviderConfigurationTypes.AddressLookup);
+
+        builder.HasIndex("ProviderType", nameof(ProviderConfiguration.ProviderKey))
+            .IsUnique()
+            .HasDatabaseName("IX_merchelloProviderConfigurations_ProviderType_ProviderKey");
     }
 }

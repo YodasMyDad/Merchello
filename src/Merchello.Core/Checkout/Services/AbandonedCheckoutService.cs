@@ -5,6 +5,7 @@ using Merchello.Core.Checkout.Models;
 using Merchello.Core.Checkout.Services.Interfaces;
 using Merchello.Core.Checkout.Services.Parameters;
 using Merchello.Core.Data;
+using Merchello.Core.ExchangeRates.Services.Interfaces;
 using Merchello.Core.Locality.Models;
 using Merchello.Core.Notifications.CheckoutNotifications;
 using Merchello.Core.Notifications.Interfaces;
@@ -12,6 +13,7 @@ using Merchello.Core.Settings.Services.Interfaces;
 using Merchello.Core.Shared.Extensions;
 using Merchello.Core.Shared.Models;
 using Merchello.Core.Shared.Models.Enums;
+using Merchello.Core.Shared.Services.Interfaces;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
@@ -25,7 +27,9 @@ public class AbandonedCheckoutService(
     IOptions<AbandonedCheckoutSettings> settings,
     IOptions<MerchelloSettings> merchelloSettings,
     ILogger<AbandonedCheckoutService> logger,
-    IMerchelloStoreSettingsService? storeSettingsService = null) : IAbandonedCheckoutService
+    IMerchelloStoreSettingsService? storeSettingsService = null,
+    ICurrencyService? currencyService = null,
+    IExchangeRateCache? exchangeRateCache = null) : IAbandonedCheckoutService
 {
     private readonly AbandonedCheckoutSettings _settings = settings.Value;
     private readonly MerchelloSettings _merchelloSettings = merchelloSettings.Value;
@@ -52,7 +56,11 @@ public class AbandonedCheckoutService(
                 .AsNoTracking()
                 .FirstOrDefaultAsync(b => b.Id == basketId, ct);
 
-            UpdateCheckoutFromBasket(existing, basket, email: null);
+            var displaySnapshot = basket != null
+                ? await ResolveBasketCurrencyAndTotalAsync(basket, ct)
+                : ((decimal BasketTotal, string CurrencyCode, string CurrencySymbol)?)null;
+
+            UpdateCheckoutFromBasket(existing, basket, email: null, displaySnapshot);
             await db.SaveChangesAsync(ct);
             return true;
         });
@@ -61,6 +69,8 @@ public class AbandonedCheckoutService(
 
     public async Task TrackCheckoutActivityAsync(Basket basket, string? email = null, CancellationToken ct = default)
     {
+        var displaySnapshot = await ResolveBasketCurrencyAndTotalAsync(basket, ct);
+
         using var scope = efCoreScopeProvider.CreateScope();
         await scope.ExecuteWithContextAsync<bool>(async db =>
         {
@@ -69,7 +79,7 @@ public class AbandonedCheckoutService(
 
             if (existing != null)
             {
-                UpdateCheckoutFromBasket(existing, basket, email);
+                UpdateCheckoutFromBasket(existing, basket, email, displaySnapshot);
                 await db.SaveChangesAsync(ct);
                 return true;
             }
@@ -80,7 +90,7 @@ public class AbandonedCheckoutService(
             }
 
             // Create new record only if we have an email
-            var abandoned = CreateCheckoutSnapshot(basket, email);
+            var abandoned = CreateCheckoutSnapshot(basket, email, displaySnapshot);
             db.AbandonedCheckouts.Add(abandoned);
 
             try
@@ -100,7 +110,7 @@ public class AbandonedCheckoutService(
                     throw;
                 }
 
-                UpdateCheckoutFromBasket(concurrent, basket, email);
+                UpdateCheckoutFromBasket(concurrent, basket, email, displaySnapshot);
                 await db.SaveChangesAsync(ct);
             }
 
@@ -362,7 +372,10 @@ public class AbandonedCheckoutService(
     // Recovery
     // =====================================================
 
-    public async Task<string> GenerateRecoveryLinkAsync(Guid id, CancellationToken ct = default)
+    public Task<string> GenerateRecoveryLinkAsync(Guid id, CancellationToken ct = default)
+        => GenerateRecoveryLinkAsync(id, forceRegenerate: false, ct);
+
+    public async Task<string> GenerateRecoveryLinkAsync(Guid id, bool forceRegenerate, CancellationToken ct = default)
     {
         var abandonedSettings = GetEffectiveAbandonedSettings();
 
@@ -372,9 +385,11 @@ public class AbandonedCheckoutService(
             var record = await db.AbandonedCheckouts.FirstOrDefaultAsync(ac => ac.Id == id, ct);
             if (record == null) return null;
 
-            // Generate token if not exists or expired
-            if (string.IsNullOrEmpty(record.RecoveryToken) ||
-                record.RecoveryTokenExpiresUtc < DateTime.UtcNow)
+            // Rotate token and extend expiry when forced, missing, missing expiry, or expired
+            if (forceRegenerate ||
+                string.IsNullOrEmpty(record.RecoveryToken) ||
+                !record.RecoveryTokenExpiresUtc.HasValue ||
+                record.RecoveryTokenExpiresUtc.Value < DateTime.UtcNow)
             {
                 record.RecoveryToken = GenerateRecoveryToken();
                 record.RecoveryTokenExpiresUtc = DateTime.UtcNow.AddDays(abandonedSettings.RecoveryExpiryDays);
@@ -570,8 +585,8 @@ public class AbandonedCheckoutService(
                 ConversionRate = abandoned > 0 ? Math.Round((decimal)converted / abandoned * 100, 2) : 0,
                 TotalValueAbandoned = valueAbandoned,
                 TotalValueRecovered = valueRecovered,
-                FormattedValueAbandoned = $"{currencySymbol}{valueAbandoned:N2}",
-                FormattedValueRecovered = $"{currencySymbol}{valueRecovered:N2}",
+                FormattedValueAbandoned = FormatAmount(valueAbandoned, currencyCode, currencySymbol),
+                FormattedValueRecovered = FormatAmount(valueRecovered, currencyCode, currencySymbol),
                 CurrencyCode = currencyCode,
                 CurrencySymbol = currencySymbol
             };
@@ -644,43 +659,48 @@ public class AbandonedCheckoutService(
     {
         var abandonedSettings = GetEffectiveAbandonedSettings();
 
-        using var scope = efCoreScopeProvider.CreateScope();
-        await scope.ExecuteWithContextAsync<bool>(async db =>
+        // Phase 1 (read scope): Load candidate abandoned checkouts outside email publishing
+        List<AbandonedCheckout> checkouts;
+        using (var readScope = efCoreScopeProvider.CreateScope())
         {
-            var checkouts = await db.AbandonedCheckouts
-                .Where(ac => ac.Status == AbandonedCheckoutStatus.Abandoned)
-                .Where(ac => ac.RecoveryEmailsSent < abandonedSettings.MaxRecoveryEmails)
-                .ToListAsync(ct);
+            checkouts = await readScope.ExecuteWithContextAsync(async db =>
+                await db.AbandonedCheckouts
+                    .AsNoTracking()
+                    .Where(ac => ac.Status == AbandonedCheckoutStatus.Abandoned)
+                    .Where(ac => ac.RecoveryEmailsSent < abandonedSettings.MaxRecoveryEmails)
+                    .ToListAsync(ct));
+            readScope.Complete();
+        }
 
-            foreach (var checkout in checkouts)
+        var dueNotifications = new List<(Guid CheckoutId, int NextEmailNumber, CheckoutAbandonedNotificationBase Notification)>();
+        foreach (var checkout in checkouts)
+        {
+            var (shouldSend, notification) = GetNextEmailIfDue(checkout, abandonedSettings);
+            if (shouldSend && notification != null)
             {
-                var (shouldSend, notification) = GetNextEmailIfDue(checkout, abandonedSettings);
-
-                if (shouldSend && notification != null)
-                {
-                    try
-                    {
-                        await PublishRecoveryNotificationAsync(notification, ct);
-                        checkout.RecoveryEmailsSent++;
-                        checkout.LastRecoveryEmailSentUtc = DateTime.UtcNow;
-
-                        logger.LogInformation(
-                            "Sent recovery email {EmailNumber} for abandoned checkout {CheckoutId}",
-                            checkout.RecoveryEmailsSent, checkout.Id);
-                    }
-                    catch (Exception ex)
-                    {
-                        logger.LogError(ex,
-                            "Failed to send recovery email {EmailNumber} for abandoned checkout {CheckoutId}",
-                            checkout.RecoveryEmailsSent + 1, checkout.Id);
-                    }
-                }
+                dueNotifications.Add((checkout.Id, checkout.RecoveryEmailsSent + 1, notification));
             }
+        }
 
-            await db.SaveChangesAsync(ct);
-            return true;
-        });
-        scope.Complete();
+        // Phase 2 (no scope): Publish recovery email notifications without holding DB locks
+        foreach (var (checkoutId, nextEmailNumber, notification) in dueNotifications)
+        {
+            try
+            {
+                await PublishRecoveryNotificationAsync(notification, ct);
+                await MarkRecoveryEmailSentAsync(checkoutId, DateTime.UtcNow, ct);
+
+                logger.LogInformation(
+                    "Sent recovery email {EmailNumber} for abandoned checkout {CheckoutId}",
+                    nextEmailNumber, checkoutId);
+            }
+            catch (Exception ex)
+            {
+                logger.LogError(ex,
+                    "Failed to send recovery email {EmailNumber} for abandoned checkout {CheckoutId}",
+                    nextEmailNumber, checkoutId);
+            }
+        }
     }
 
     public async Task ExpireOldRecoveriesAsync(TimeSpan expiryThreshold, CancellationToken ct = default)
@@ -796,7 +816,7 @@ public class AbandonedCheckoutService(
             BasketTotal = checkout.BasketTotal,
             CurrencyCode = checkout.CurrencyCode,
             CurrencySymbol = checkout.CurrencySymbol,
-            FormattedTotal = $"{checkout.CurrencySymbol}{checkout.BasketTotal:N2}",
+            FormattedTotal = FormatAmount(checkout.BasketTotal, checkout.CurrencyCode, checkout.CurrencySymbol),
             RecoveryLink = recoveryLink,
             EmailSequenceNumber = sequenceNumber,
             ItemCount = checkout.ItemCount
@@ -834,7 +854,7 @@ public class AbandonedCheckoutService(
             CustomerEmail = checkout.Email,
             CustomerName = checkout.CustomerName,
             BasketTotal = checkout.BasketTotal,
-            FormattedTotal = $"{checkout.CurrencySymbol}{checkout.BasketTotal:N2}",
+            FormattedTotal = FormatAmount(checkout.BasketTotal, checkout.CurrencyCode, checkout.CurrencySymbol),
             ItemCount = checkout.ItemCount,
             Status = checkout.Status,
             StatusDisplay = GetStatusDisplay(checkout.Status),
@@ -864,17 +884,20 @@ public class AbandonedCheckoutService(
         }
     }
 
-    private static AbandonedCheckout CreateCheckoutSnapshot(Basket basket, string email)
+    private AbandonedCheckout CreateCheckoutSnapshot(
+        Basket basket,
+        string email,
+        (decimal BasketTotal, string CurrencyCode, string CurrencySymbol) displaySnapshot)
     {
         var snapshot = new AbandonedCheckout
         {
             BasketId = basket.Id,
             CustomerId = basket.CustomerId,
             Email = email,
-            BasketTotal = basket.Total,
-            CurrencyCode = basket.Currency,
-            CurrencySymbol = basket.CurrencySymbol,
-            ItemCount = basket.LineItems.Count(li => li.LineItemType == Accounting.Models.LineItemType.Product),
+            BasketTotal = displaySnapshot.BasketTotal,
+            CurrencyCode = displaySnapshot.CurrencyCode,
+            CurrencySymbol = displaySnapshot.CurrencySymbol,
+            ItemCount = CountBasketItems(basket),
             CustomerName = basket.BillingAddress?.Name,
             Status = AbandonedCheckoutStatus.Active
         };
@@ -883,7 +906,11 @@ public class AbandonedCheckoutService(
         return snapshot;
     }
 
-    private static void UpdateCheckoutFromBasket(AbandonedCheckout checkout, Basket? basket, string? email)
+    private void UpdateCheckoutFromBasket(
+        AbandonedCheckout checkout,
+        Basket? basket,
+        string? email,
+        (decimal BasketTotal, string CurrencyCode, string CurrencySymbol)? displaySnapshot)
     {
         checkout.LastActivityUtc = DateTime.UtcNow;
         ResetRecoveredOrAbandonedToActive(checkout);
@@ -893,17 +920,85 @@ public class AbandonedCheckoutService(
             checkout.Email = email;
         }
 
-        if (basket == null)
+        if (basket == null || displaySnapshot == null)
         {
             return;
         }
 
-        checkout.BasketTotal = basket.Total;
-        checkout.ItemCount = basket.LineItems.Count(li => li.LineItemType == Accounting.Models.LineItemType.Product);
-        checkout.CurrencyCode = basket.Currency;
-        checkout.CurrencySymbol = basket.CurrencySymbol;
+        checkout.BasketTotal = displaySnapshot.Value.BasketTotal;
+        checkout.ItemCount = CountBasketItems(basket);
+        checkout.CurrencyCode = displaySnapshot.Value.CurrencyCode;
+        checkout.CurrencySymbol = displaySnapshot.Value.CurrencySymbol;
         checkout.CustomerName = basket.BillingAddress?.Name;
         StoreAddressSnapshots(checkout, basket);
+    }
+
+    private static int CountBasketItems(Basket basket)
+    {
+        return basket.LineItems
+            .Where(li => li.LineItemType is Accounting.Models.LineItemType.Product or Accounting.Models.LineItemType.Custom)
+            .Sum(li => li.Quantity);
+    }
+
+    private async Task<(decimal BasketTotal, string CurrencyCode, string CurrencySymbol)> ResolveBasketCurrencyAndTotalAsync(
+        Basket basket,
+        CancellationToken ct)
+    {
+        var (storeCurrencyCode, storeCurrencySymbol) = ResolveStoreCurrency();
+        var targetCurrencyCode = !string.IsNullOrWhiteSpace(basket.Currency)
+            ? basket.Currency.Trim().ToUpperInvariant()
+            : storeCurrencyCode;
+        var targetCurrencySymbol = !string.IsNullOrWhiteSpace(basket.CurrencySymbol)
+            ? basket.CurrencySymbol
+            : currencyService?.GetCurrency(targetCurrencyCode).Symbol ?? storeCurrencySymbol;
+
+        // Basket.Total is always in store currency; convert to the customer's display currency
+        // so recovery restores the customer's currency while displaying a matching total.
+        var displayTotal = basket.Total;
+        if (!string.Equals(targetCurrencyCode, storeCurrencyCode, StringComparison.OrdinalIgnoreCase)
+            && exchangeRateCache != null)
+        {
+            var rate = await exchangeRateCache.GetRateAsync(storeCurrencyCode, targetCurrencyCode, ct);
+            if (rate is > 0m)
+            {
+                var converted = basket.Total * rate.Value;
+                displayTotal = currencyService != null
+                    ? currencyService.Round(converted, targetCurrencyCode)
+                    : Math.Round(converted, 2, MidpointRounding.AwayFromZero);
+            }
+        }
+
+        return (displayTotal, targetCurrencyCode, targetCurrencySymbol);
+    }
+
+    private (string CurrencyCode, string CurrencySymbol) ResolveStoreCurrency()
+    {
+        var code = _merchelloSettings.StoreCurrencyCode;
+        var symbol = !string.IsNullOrWhiteSpace(_merchelloSettings.CurrencySymbol)
+            ? _merchelloSettings.CurrencySymbol
+            : currencyService?.GetCurrency(code).Symbol ?? code;
+        return (code, symbol);
+    }
+
+    private string FormatAmount(decimal amount, string? currencyCode, string? currencySymbol)
+    {
+        var code = !string.IsNullOrWhiteSpace(currencyCode)
+            ? currencyCode
+            : _merchelloSettings.StoreCurrencyCode;
+
+        if (currencyService != null)
+        {
+            var formatted = currencyService.FormatAmount(amount, code);
+            if (!string.IsNullOrEmpty(formatted))
+            {
+                return formatted;
+            }
+        }
+
+        var symbol = !string.IsNullOrWhiteSpace(currencySymbol)
+            ? currencySymbol
+            : _merchelloSettings.CurrencySymbol;
+        return $"{symbol}{amount:N2}";
     }
 
     private string BuildRecoveryLink(string token)

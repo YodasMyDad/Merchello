@@ -1,4 +1,3 @@
-using System.Text.Json;
 using Asp.Versioning;
 using Merchello.Core.ExchangeRates.Dtos;
 using Merchello.Core.ExchangeRates.Models;
@@ -34,7 +33,8 @@ public class ExchangeRateProvidersApiController(
     public async Task<List<ExchangeRateProviderDto>> GetAvailableProviders(CancellationToken cancellationToken = default)
     {
         var providers = await providerManager.GetProvidersAsync(cancellationToken);
-        return providers.Select(MapToProviderDto).ToList();
+        var dtos = await Task.WhenAll(providers.Select(p => MapToProviderDtoAsync(p, cancellationToken)));
+        return dtos.ToList();
     }
 
     /// <summary>
@@ -45,7 +45,8 @@ public class ExchangeRateProvidersApiController(
     public async Task<List<ExchangeRateProviderDto>> GetProviders(CancellationToken cancellationToken = default)
     {
         var providers = await providerManager.GetProvidersAsync(cancellationToken);
-        return providers.Select(MapToProviderDto).ToList();
+        var dtos = await Task.WhenAll(providers.Select(p => MapToProviderDtoAsync(p, cancellationToken)));
+        return dtos.ToList();
     }
 
     /// <summary>
@@ -122,7 +123,15 @@ public class ExchangeRateProvidersApiController(
             return NotFound($"Provider '{alias}' not found.");
         }
 
-        var success = await providerManager.SaveProviderSettingsAsync(alias, request.Configuration, cancellationToken);
+        var fields = await provider.Provider.GetConfigurationFieldsAsync(cancellationToken);
+        var sensitiveKeys = ProviderSettingsMaskingHelper.GetSensitiveKeys(fields);
+        var existingValues = ProviderSettingsMaskingHelper.ParseSettingsAsStrings(provider.Setting?.SettingsJson);
+        var mergedConfiguration = ProviderSettingsMaskingHelper.MergeWithExistingSecrets(
+            request.Configuration,
+            existingValues,
+            sensitiveKeys);
+
+        var success = await providerManager.SaveProviderSettingsAsync(alias, mergedConfiguration, cancellationToken);
         if (!success)
         {
             return BadRequest("Failed to save provider settings.");
@@ -244,23 +253,19 @@ public class ExchangeRateProvidersApiController(
     // Mapping Helpers
     // ============================================
 
-    private static ExchangeRateProviderDto MapToProviderDto(RegisteredExchangeRateProvider registered)
+    private static async Task<ExchangeRateProviderDto> MapToProviderDtoAsync(
+        RegisteredExchangeRateProvider registered,
+        CancellationToken cancellationToken)
     {
         var meta = registered.Metadata;
         Dictionary<string, string>? config = null;
 
-        // Parse configuration but mask sensitive values
         if (registered.Setting != null && !string.IsNullOrEmpty(registered.Setting.SettingsJson))
         {
-            try
-            {
-                config = JsonSerializer.Deserialize<Dictionary<string, string>>(registered.Setting.SettingsJson);
-                // Note: We could mask sensitive values here if needed
-            }
-            catch
-            {
-                // Ignore deserialization errors
-            }
+            var parsed = ProviderSettingsMaskingHelper.ParseSettingsAsStrings(registered.Setting.SettingsJson);
+            var fields = await registered.Provider.GetConfigurationFieldsAsync(cancellationToken);
+            var sensitiveKeys = ProviderSettingsMaskingHelper.GetSensitiveKeys(fields);
+            config = ProviderSettingsMaskingHelper.MaskSensitiveValues(parsed, sensitiveKeys);
         }
 
         return new ExchangeRateProviderDto

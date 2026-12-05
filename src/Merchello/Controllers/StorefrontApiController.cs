@@ -71,14 +71,28 @@ public class StorefrontApiController(
             && googleDiscount.CheckoutExpiryUtc > DateTime.UtcNow
             && string.Equals(googleDiscount.OfferId, result.ProductLineItem.ProductId?.ToString(), StringComparison.OrdinalIgnoreCase))
         {
-            await checkoutDiscountService.ApplyGoogleAutoDiscountAsync(new ApplyGoogleAutoDiscountParameters
+            var location = await storefrontContext.GetShippingLocationAsync(ct);
+            var countryCode = !string.IsNullOrWhiteSpace(result.Basket.ShippingAddress?.CountryCode)
+                ? result.Basket.ShippingAddress.CountryCode
+                : location?.CountryCode;
+
+            var discountResult = await checkoutDiscountService.ApplyGoogleAutoDiscountAsync(new ApplyGoogleAutoDiscountParameters
             {
                 Basket = result.Basket,
                 LinkedSku = result.ProductLineItem.Sku,
                 DiscountPercentage = googleDiscount.DiscountPercentage,
                 DiscountCode = googleDiscount.DiscountCode,
-                OfferId = googleDiscount.OfferId
+                OfferId = googleDiscount.OfferId,
+                CountryCode = countryCode
             }, ct);
+
+            if (discountResult.Success && discountResult.ResultObject != null)
+            {
+                await checkoutService.SaveBasketAsync(new SaveBasketParameters
+                {
+                    Basket = discountResult.ResultObject
+                }, ct);
+            }
         }
 
         return Ok(
@@ -283,9 +297,17 @@ public class StorefrontApiController(
     [HttpPost("currency")]
     public async Task<IActionResult> SetCurrency([FromBody] SetCurrencyDto request, CancellationToken ct)
     {
+        var normalizedCurrencyCode = request.CurrencyCode?.Trim().ToUpperInvariant();
+        if (string.IsNullOrEmpty(normalizedCurrencyCode) ||
+            normalizedCurrencyCode.Length != 3 ||
+            !normalizedCurrencyCode.All(char.IsAsciiLetter))
+        {
+            return BadRequest(new { message = "Invalid currency code. Must be a 3-letter ISO currency code." });
+        }
+
         // Convert basket to new currency (if basket exists and has items)
         var conversionResult = await checkoutService.ConvertBasketCurrencyAsync(
-            new ConvertBasketCurrencyParameters { NewCurrencyCode = request.CurrencyCode },
+            new ConvertBasketCurrencyParameters { NewCurrencyCode = normalizedCurrencyCode },
             ct);
 
         if (!conversionResult.Success)
@@ -294,9 +316,9 @@ public class StorefrontApiController(
         }
 
         // Set the currency cookie for future requests
-        storefrontContext.SetCurrency(request.CurrencyCode);
+        storefrontContext.SetCurrency(normalizedCurrencyCode);
 
-        var currencyInfo = currencyService.GetCurrency(request.CurrencyCode);
+        var currencyInfo = currencyService.GetCurrency(normalizedCurrencyCode);
 
         return Ok(storefrontDtoMapper.MapCurrency(new StorefrontCurrency(
             currencyInfo.Code,

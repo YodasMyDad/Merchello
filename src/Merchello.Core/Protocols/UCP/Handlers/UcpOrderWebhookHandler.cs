@@ -1,19 +1,25 @@
+using System.Collections.Concurrent;
 using System.Text.Json;
 using Merchello.Core.Accounting.Models;
 using Merchello.Core.Accounting.Services.Interfaces;
+using Merchello.Core.Notifications;
+using Merchello.Core.Notifications.Interfaces;
+using Merchello.Core.Notifications.Order;
+using Merchello.Core.Notifications.Shipment;
 using Merchello.Core.Payments.Models;
 using Merchello.Core.Payments.Services.Interfaces;
 using Merchello.Core.Payments.Services.Parameters;
-using Merchello.Core.Notifications;
-using Merchello.Core.Notifications.Order;
-using Merchello.Core.Notifications.Shipment;
-using Merchello.Core.Notifications.Interfaces;
 using Merchello.Core.Protocols.Models;
 using Merchello.Core.Protocols.Notifications;
-using Merchello.Core.Protocols.Webhooks;
+using Merchello.Core.Protocols.UCP.Models;
 using Merchello.Core.Protocols.Webhooks.Interfaces;
-using Merchello.Core.Shared.Security;
+using Merchello.Core.Settings.Models;
+using Merchello.Core.Settings.Services.Interfaces;
+using Merchello.Core.Shared.Extensions;
+using Merchello.Core.Shared.Models;
 using Merchello.Core.Shared.Models.Enums;
+using Merchello.Core.Shared.Security;
+using Merchello.Core.Shared.Services.Interfaces;
 using Merchello.Core.Shipping.Models;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
@@ -35,12 +41,21 @@ public class UcpOrderWebhookHandler(
     IHttpClientFactory httpClientFactory,
     IMerchelloNotificationPublisher notificationPublisher,
     IOptions<ProtocolSettings> protocolSettings,
-    ILogger<UcpOrderWebhookHandler> logger)
+    ILogger<UcpOrderWebhookHandler> logger,
+    ICurrencyService? currencyService = null,
+    IMerchelloStoreSettingsService? storeSettingsService = null,
+    IOptions<MerchelloSettings>? merchelloSettings = null)
     : INotificationAsyncHandler<OrderStatusChangedNotification>,
       INotificationAsyncHandler<ShipmentCreatedNotification>,
-      INotificationAsyncHandler<ShipmentSavedNotification>
+      INotificationAsyncHandler<ShipmentSavedNotification>,
+      INotificationAsyncHandler<ShipmentStatusChangedNotification>
 {
+    private const int MaxDeliveredShipmentDedupEntries = 50_000;
+    private static readonly TimeSpan DeliveredShipmentDedupWindow = TimeSpan.FromDays(7);
+    private static readonly ConcurrentDictionary<Guid, DateTimeOffset> DeliveredShipmentNotifications = new();
+
     private readonly ProtocolSettings _protocolSettings = protocolSettings.Value;
+    private readonly MerchelloSettings? _merchelloSettings = merchelloSettings?.Value;
 
     private static readonly JsonSerializerOptions JsonOptions = new()
     {
@@ -50,51 +65,135 @@ public class UcpOrderWebhookHandler(
 
     public async Task HandleAsync(OrderStatusChangedNotification notification, CancellationToken ct)
     {
-        if (!_protocolSettings.Ucp.Capabilities.Order)
+        try
         {
-            return;
-        }
+            if (notification.OldStatus == notification.NewStatus)
+            {
+                return;
+            }
 
-        await SendOrderWebhookAsync(
-            notification.Order,
-            DetermineEventType(notification.OldStatus, notification.NewStatus),
-            ct);
+            var runtimeSettings = await GetRuntimeSettingsSafeAsync(ct);
+            var effectiveUcp = GetEffectiveUcpSettings(runtimeSettings);
+            if (!effectiveUcp.Capabilities.Order)
+            {
+                return;
+            }
+
+            await SendOrderWebhookAsync(
+                notification.Order,
+                DetermineEventType(notification.OldStatus, notification.NewStatus),
+                effectiveUcp,
+                runtimeSettings,
+                ct);
+        }
+        catch (Exception ex)
+        {
+            logger.LogError(ex, "Failed to handle OrderStatusChangedNotification for UCP webhook on order {OrderId}", notification.Order.Id);
+        }
     }
 
     public async Task HandleAsync(ShipmentCreatedNotification notification, CancellationToken ct)
     {
-        if (!_protocolSettings.Ucp.Capabilities.Order)
+        try
         {
-            return;
-        }
+            if (notification.Shipment.Status == ShipmentStatus.Cancelled)
+            {
+                return;
+            }
 
-        // Get the order from the shipment using the order ID
-        var order = await invoiceService.GetOrderWithDetailsAsync(notification.Shipment.OrderId, ct);
-        if (order != null)
+            var runtimeSettings = await GetRuntimeSettingsSafeAsync(ct);
+            var effectiveUcp = GetEffectiveUcpSettings(runtimeSettings);
+            if (!effectiveUcp.Capabilities.Order)
+            {
+                return;
+            }
+
+            var order = await invoiceService.GetOrderWithDetailsAsync(notification.Shipment.OrderId, ct);
+            if (order != null)
+            {
+                await SendOrderWebhookAsync(order, "order.shipped", effectiveUcp, runtimeSettings, ct);
+            }
+        }
+        catch (Exception ex)
         {
-            await SendOrderWebhookAsync(order, "order.shipped", ct);
+            logger.LogError(ex, "Failed to handle ShipmentCreatedNotification for UCP webhook on order {OrderId}", notification.Shipment.OrderId);
+        }
+    }
+
+    public async Task HandleAsync(ShipmentStatusChangedNotification notification, CancellationToken ct)
+    {
+        try
+        {
+            if (notification.NewStatus != ShipmentStatus.Delivered ||
+                notification.OldStatus == ShipmentStatus.Delivered)
+            {
+                return;
+            }
+
+            var runtimeSettings = await GetRuntimeSettingsSafeAsync(ct);
+            var effectiveUcp = GetEffectiveUcpSettings(runtimeSettings);
+            if (!effectiveUcp.Capabilities.Order)
+            {
+                return;
+            }
+
+            if (!TryMarkShipmentDeliveredNotified(notification.Shipment.Id))
+            {
+                return;
+            }
+
+            var order = await invoiceService.GetOrderWithDetailsAsync(notification.Shipment.OrderId, ct);
+            if (order != null)
+            {
+                await SendOrderWebhookAsync(order, "order.delivered", effectiveUcp, runtimeSettings, ct);
+            }
+        }
+        catch (Exception ex)
+        {
+            logger.LogError(ex, "Failed to handle ShipmentStatusChangedNotification for UCP webhook on order {OrderId}", notification.Shipment.OrderId);
         }
     }
 
     public async Task HandleAsync(ShipmentSavedNotification notification, CancellationToken ct)
     {
-        if (!_protocolSettings.Ucp.Capabilities.Order)
+        try
         {
-            return;
-        }
+            if (notification.Shipment.Status != ShipmentStatus.Delivered)
+            {
+                return;
+            }
 
-        // Only send webhook if shipment status indicates delivery
-        if (notification.Shipment.Status == ShipmentStatus.Delivered)
-        {
+            var runtimeSettings = await GetRuntimeSettingsSafeAsync(ct);
+            var effectiveUcp = GetEffectiveUcpSettings(runtimeSettings);
+            if (!effectiveUcp.Capabilities.Order)
+            {
+                return;
+            }
+
+            // Prevent duplicate order.delivered webhooks on subsequent saves of an already-delivered shipment
+            if (!TryMarkShipmentDeliveredNotified(notification.Shipment.Id))
+            {
+                return;
+            }
+
             var order = await invoiceService.GetOrderWithDetailsAsync(notification.Shipment.OrderId, ct);
             if (order != null)
             {
-                await SendOrderWebhookAsync(order, "order.delivered", ct);
+                await SendOrderWebhookAsync(order, "order.delivered", effectiveUcp, runtimeSettings, ct);
             }
+        }
+        catch (Exception ex)
+        {
+            logger.LogError(ex, "Failed to handle ShipmentSavedNotification for UCP webhook on order {OrderId}", notification.Shipment.OrderId);
         }
     }
 
-    private async Task SendOrderWebhookAsync(Order order, string eventType, CancellationToken ct)
+    private async Task SendOrderWebhookAsync(
+        Order order,
+        string eventType,
+        UcpSettings effectiveUcp,
+        MerchelloStoreRuntimeSettings? runtimeSettings,
+        CancellationToken ct)
     {
         try
         {
@@ -142,11 +241,11 @@ public class UcpOrderWebhookHandler(
                 eventType);
 
             // Build the UCP order payload
-            var payload = BuildOrderPayload(invoice, eventType);
+            var payload = BuildOrderPayload(invoice, eventType, effectiveUcp, runtimeSettings);
             var payloadJson = JsonSerializer.Serialize(payload, JsonOptions);
 
             // Send the webhook
-            await SendWebhookAsync(webhookUrl, payloadJson, eventType, invoice.Id, ct);
+            await SendWebhookAsync(webhookUrl, payloadJson, eventType, invoice.Id, effectiveUcp, ct);
         }
         catch (Exception ex)
         {
@@ -163,17 +262,25 @@ public class UcpOrderWebhookHandler(
         }
 
         return source.Metadata.TryGetValue(Constants.UcpMetadataKeys.WebhookUrl, out var url)
-            ? url?.ToString()
+            ? url.UnwrapJsonElement()?.ToString()
             : null;
     }
 
-    private object BuildOrderPayload(Invoice invoice, string eventType)
+    private object BuildOrderPayload(
+        Invoice invoice,
+        string eventType,
+        UcpSettings effectiveUcp,
+        MerchelloStoreRuntimeSettings? runtimeSettings)
     {
+        var currencyCode = string.IsNullOrWhiteSpace(invoice.CurrencyCode)
+            ? _merchelloSettings?.StoreCurrencyCode ?? "USD"
+            : invoice.CurrencyCode;
+
         // Determine overall fulfillment status from orders
         var fulfillmentStatus = DetermineFulfillmentStatus(invoice.Orders);
         var paymentStatus = DeterminePaymentStatus(invoice);
 
-        // Map line items from all orders
+        // Map line items from all orders (aligned with UCPProtocolAdapter.MapInvoiceToUcpOrder)
         var lineItems = invoice.Orders?
             .SelectMany(o => o.LineItems ?? [])
             .Where(li => li.LineItemType == LineItemType.Product)
@@ -188,11 +295,10 @@ public class UcpOrderWebhookHandler(
                     total = li.Quantity,
                     fulfilled = GetFulfilledQuantity(li, invoice.Orders)
                 },
-                totals = new
-                {
-                    subtotal = ToMinorUnits(li.Amount * li.Quantity),
-                    total = ToMinorUnits(li.Amount * li.Quantity)
-                },
+                totals = BuildTotalsArray(
+                    currencyCode,
+                    ("subtotal", ToMinorUnits(li.Amount * li.Quantity, currencyCode)),
+                    ("total", ToMinorUnits(li.Amount * li.Quantity, currencyCode))),
                 status = GetLineItemStatus(li, invoice.Orders)
             })
             .ToList() ?? [];
@@ -221,22 +327,28 @@ public class UcpOrderWebhookHandler(
         {
             ucp = new
             {
-                version = _protocolSettings.Ucp.Version,
-                capabilities = new[] { UcpCapabilityNames.Order }
+                version = effectiveUcp.Version,
+                capabilities = new[]
+                {
+                    new UcpResponseCapability
+                    {
+                        Name = UcpCapabilityNames.Order,
+                        Version = effectiveUcp.Version
+                    }
+                }
             },
             event_id = Guid.NewGuid().ToString(),
             created_time = DateTimeOffset.UtcNow.ToString("O"),
             @event = eventType,
             id = invoice.Id.ToString(),
             checkout_id = invoice.Source?.SessionId,
-            permalink_url = $"/order/{invoice.Id}",
+            permalink_url = BuildAbsoluteUrl($"/order/{invoice.Id}", runtimeSettings),
             line_items = lineItems,
-            totals = new
-            {
-                subtotal = ToMinorUnits(invoice.SubTotal),
-                tax = ToMinorUnits(invoice.Tax),
-                total = ToMinorUnits(invoice.Total)
-            },
+            totals = BuildTotalsArray(
+                currencyCode,
+                ("subtotal", ToMinorUnits(invoice.SubTotal, currencyCode)),
+                ("tax", ToMinorUnits(invoice.Tax, currencyCode)),
+                ("total", ToMinorUnits(invoice.Total, currencyCode))),
             fulfillment = new
             {
                 status = fulfillmentStatus,
@@ -251,6 +363,7 @@ public class UcpOrderWebhookHandler(
         string payload,
         string eventType,
         Guid invoiceId,
+        UcpSettings effectiveUcp,
         CancellationToken ct)
     {
         var sendingNotification = new ProtocolWebhookSendingNotification(
@@ -269,25 +382,28 @@ public class UcpOrderWebhookHandler(
         }
 
         var payloadToSend = sendingNotification.ModifiedPayload ?? sendingNotification.Entity;
+        var keyId = await signingKeyStore.GetCurrentKeyIdAsync(ct);
+        if (string.IsNullOrWhiteSpace(keyId))
+        {
+            logger.LogWarning(
+                "Unable to send UCP webhook for invoice {InvoiceId}. No signing key is configured.",
+                invoiceId);
+            return;
+        }
+
+        var signature = await webhookSigner.SignAsync(payloadToSend, keyId, ct);
+
         var success = false;
         int? statusCode = null;
         string? errorMessage = null;
+        var attemptedSend = false;
 
         try
         {
-            var keyId = await signingKeyStore.GetCurrentKeyIdAsync(ct);
-            if (string.IsNullOrWhiteSpace(keyId))
-            {
-                logger.LogWarning(
-                    "Unable to send UCP webhook for invoice {InvoiceId}. No signing key is configured.",
-                    invoiceId);
-                return;
-            }
-
-            var signature = await webhookSigner.SignAsync(payloadToSend, keyId, ct);
-
             var client = httpClientFactory.CreateClient("UcpWebhooks");
-            client.Timeout = TimeSpan.FromSeconds(_protocolSettings.Ucp.WebhookTimeoutSeconds);
+            var timeoutSeconds = effectiveUcp.WebhookTimeoutSeconds > 0
+                ? effectiveUcp.WebhookTimeoutSeconds
+                : 30;
 
             using var request = new HttpRequestMessage(HttpMethod.Post, webhookUrl);
             request.Content = new StringContent(payloadToSend, System.Text.Encoding.UTF8, "application/json");
@@ -298,7 +414,11 @@ public class UcpOrderWebhookHandler(
             request.Headers.Add("X-UCP-Delivery-Id", Guid.NewGuid().ToString());
             request.Headers.Add("User-Agent", "Merchello-UCP/1.0");
 
-            using var response = await client.SendAsync(request, ct);
+            using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            timeoutCts.CancelAfter(TimeSpan.FromSeconds(timeoutSeconds));
+
+            attemptedSend = true;
+            using var response = await client.SendAsync(request, timeoutCts.Token);
             statusCode = (int)response.StatusCode;
             success = response.IsSuccessStatusCode;
 
@@ -318,7 +438,7 @@ public class UcpOrderWebhookHandler(
                     response.StatusCode);
             }
         }
-        catch (TaskCanceledException)
+        catch (OperationCanceledException) when (!ct.IsCancellationRequested)
         {
             errorMessage = "Webhook request timed out";
             logger.LogWarning("UCP webhook delivery timed out for invoice {InvoiceId}", invoiceId);
@@ -330,17 +450,144 @@ public class UcpOrderWebhookHandler(
         }
         finally
         {
-            await notificationPublisher.PublishAsync(
-                new ProtocolWebhookSentNotification(
-                    payloadToSend,
-                    webhookUrl,
-                    eventType,
-                    protocol: "ucp",
-                    success,
-                    statusCode,
-                    errorMessage),
-                ct);
+            if (attemptedSend)
+            {
+                await notificationPublisher.PublishAsync(
+                    new ProtocolWebhookSentNotification(
+                        payloadToSend,
+                        webhookUrl,
+                        eventType,
+                        protocol: "ucp",
+                        success,
+                        statusCode,
+                        errorMessage),
+                    ct);
+            }
         }
+    }
+
+    private async Task<MerchelloStoreRuntimeSettings?> GetRuntimeSettingsSafeAsync(CancellationToken ct)
+    {
+        if (storeSettingsService == null)
+        {
+            return null;
+        }
+
+        try
+        {
+            return await storeSettingsService.GetRuntimeSettingsAsync(ct);
+        }
+        catch (Exception ex)
+        {
+            logger.LogWarning(ex, "Failed to resolve DB-backed store settings for UCP order webhook handler; falling back to appsettings.");
+            return null;
+        }
+    }
+
+    private UcpSettings GetEffectiveUcpSettings(MerchelloStoreRuntimeSettings? runtimeSettings)
+    {
+        var cfg = _protocolSettings.Ucp;
+        var db = runtimeSettings?.Ucp;
+        if (db == null)
+        {
+            return cfg;
+        }
+
+        return new UcpSettings
+        {
+            Version = cfg.Version,
+            AllowedAgents = db.AllowedAgents ?? cfg.AllowedAgents,
+            SigningKeyRotationDays = cfg.SigningKeyRotationDays,
+            WebhookTimeoutSeconds = db.WebhookTimeoutSeconds ?? cfg.WebhookTimeoutSeconds,
+            Capabilities = new UcpCapabilitySettings
+            {
+                Checkout = db.CapabilityCheckout ?? cfg.Capabilities.Checkout,
+                Order = db.CapabilityOrder ?? cfg.Capabilities.Order,
+                IdentityLinking = db.CapabilityIdentityLinking ?? cfg.Capabilities.IdentityLinking,
+                Cart = db.CapabilityCart ?? cfg.Capabilities.Cart,
+                CatalogSearch = db.CapabilityCatalogSearch ?? cfg.Capabilities.CatalogSearch,
+                CatalogLookup = db.CapabilityCatalogLookup ?? cfg.Capabilities.CatalogLookup
+            },
+            Extensions = new UcpExtensionSettings
+            {
+                Discount = db.ExtensionDiscount ?? cfg.Extensions.Discount,
+                Fulfillment = db.ExtensionFulfillment ?? cfg.Extensions.Fulfillment,
+                BuyerConsent = db.ExtensionBuyerConsent ?? cfg.Extensions.BuyerConsent,
+                Ap2Mandates = db.ExtensionAp2Mandates ?? cfg.Extensions.Ap2Mandates
+            }
+        };
+    }
+
+    private string BuildAbsoluteUrl(string path, MerchelloStoreRuntimeSettings? runtimeSettings)
+    {
+        var baseUri = ResolvePublicBaseUri(runtimeSettings);
+        return new Uri(baseUri, path).ToString().TrimEnd('/');
+    }
+
+    private Uri ResolvePublicBaseUri(MerchelloStoreRuntimeSettings? runtimeSettings)
+    {
+        var candidates = new[]
+        {
+            runtimeSettings?.Ucp?.PublicBaseUrl,
+            _protocolSettings.PublicBaseUrl,
+            runtimeSettings?.Merchello?.Store?.WebsiteUrl,
+            _merchelloSettings?.Store?.WebsiteUrl
+        };
+
+        foreach (var candidate in candidates)
+        {
+            if (!string.IsNullOrWhiteSpace(candidate) &&
+                Uri.TryCreate(candidate.Trim(), UriKind.Absolute, out var parsed) &&
+                (parsed.Scheme.Equals(Uri.UriSchemeHttp, StringComparison.OrdinalIgnoreCase) ||
+                 parsed.Scheme.Equals(Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase)))
+            {
+                var builder = new UriBuilder(parsed)
+                {
+                    Scheme = Uri.UriSchemeHttps,
+                    Port = parsed.Port == 80 ? 443 : parsed.Port
+                };
+                return new Uri(builder.Uri.GetLeftPart(UriPartial.Authority).TrimEnd('/') + "/");
+            }
+        }
+
+        return new Uri("https://localhost/");
+    }
+
+    private static bool TryMarkShipmentDeliveredNotified(Guid shipmentId)
+    {
+        if (shipmentId == Guid.Empty)
+        {
+            return true;
+        }
+
+        var now = DateTimeOffset.UtcNow;
+        if (DeliveredShipmentNotifications.Count >= MaxDeliveredShipmentDedupEntries)
+        {
+            foreach (var entry in DeliveredShipmentNotifications)
+            {
+                if (entry.Value <= now)
+                {
+                    DeliveredShipmentNotifications.TryRemove(entry.Key, out _);
+                }
+            }
+        }
+
+        return DeliveredShipmentNotifications.TryAdd(shipmentId, now.Add(DeliveredShipmentDedupWindow));
+    }
+
+    private static List<object> BuildTotalsArray(
+        string currency,
+        params (string Type, long Amount)[] totals)
+    {
+        return totals
+            .Where(t => t.Amount != 0 || string.Equals(t.Type, "total", StringComparison.OrdinalIgnoreCase))
+            .Select(t => (object)new
+            {
+                type = t.Type,
+                amount = t.Amount,
+                currency
+            })
+            .ToList();
     }
 
     private static string DetermineEventType(OrderStatus oldStatus, OrderStatus newStatus)
@@ -411,6 +658,7 @@ public class UcpOrderWebhookHandler(
 
         return orders
             .SelectMany(o => o.Shipments ?? [])
+            .Where(s => s.Status != ShipmentStatus.Cancelled)
             .SelectMany(s => s.LineItems ?? [])
             .Where(li => li.Id == lineItem.Id)
             .Sum(li => li.Quantity);
@@ -439,5 +687,10 @@ public class UcpOrderWebhookHandler(
         };
     }
 
-    private static long ToMinorUnits(decimal amount) => (long)Math.Round(amount * 100);
+    private long ToMinorUnits(decimal amount, string currencyCode)
+    {
+        return currencyService != null
+            ? currencyService.ToMinorUnits(amount, currencyCode)
+            : (long)Math.Round(amount * 100m, MidpointRounding.AwayFromZero);
+    }
 }

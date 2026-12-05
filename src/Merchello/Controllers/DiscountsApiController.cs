@@ -177,7 +177,8 @@ public class DiscountsApiController(
     [ProducesResponseType<object>(StatusCodes.Status200OK)]
     public IActionResult GenerateCode([FromQuery] int length = 8)
     {
-        var code = discountService.GenerateUniqueCode(length);
+        var clampedLength = Math.Clamp(length, 4, 32);
+        var code = discountService.GenerateUniqueCode(clampedLength);
         return Ok(new { code });
     }
 
@@ -188,10 +189,15 @@ public class DiscountsApiController(
     [HttpGet("discounts/check-code")]
     [ProducesResponseType<object>(StatusCodes.Status200OK)]
     public async Task<IActionResult> ValidateCode(
-        [FromQuery] string code,
+        [FromQuery] string? code,
         [FromQuery] Guid? excludeId,
         CancellationToken ct)
     {
+        if (string.IsNullOrWhiteSpace(code))
+        {
+            return Ok(new { isAvailable = false, available = false });
+        }
+
         var isAvailable = await discountService.IsCodeAvailableAsync(code, excludeId, ct);
         return Ok(new { isAvailable, available = isAvailable });
     }

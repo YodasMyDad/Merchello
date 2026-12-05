@@ -34,9 +34,9 @@ public class SettingsApiController(
     /// </summary>
     [HttpGet("settings")]
     [ProducesResponseType<StoreSettingsDto>(StatusCodes.Status200OK)]
-    public IActionResult GetSettings()
+    public async Task<IActionResult> GetSettings(CancellationToken ct = default)
     {
-        var runtimeSettings = storeSettingsService.GetRuntimeSettings();
+        var runtimeSettings = await storeSettingsService.GetRuntimeSettingsAsync(ct);
         return Ok(new StoreSettingsDto
         {
             CurrencyCode = settings.Value.StoreCurrencyCode,

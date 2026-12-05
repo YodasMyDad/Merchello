@@ -55,25 +55,50 @@ public class StatementService(
                 throw new InvalidOperationException($"Customer {parameters.CustomerId} not found.");
             }
 
-            // Get all invoices for this customer (including before period for opening balance)
+            // Get all invoices for this customer (including before period for opening balance and orders for description)
             var invoices = await db.Invoices
                 .AsNoTracking()
                 .Include(i => i.Payments)
+                .Include(i => i.Orders)
                 .Where(i => i.CustomerId == parameters.CustomerId && !i.IsDeleted && !i.IsCancelled)
                 .OrderBy(i => i.DateCreated)
                 .ToListAsync(ct);
 
-            var currencyCode = invoices.FirstOrDefault()?.CurrencyCode ?? _settings.StoreCurrencyCode;
+            var distinctCurrencies = invoices
+                .Select(i => i.CurrencyCode)
+                .Where(c => !string.IsNullOrWhiteSpace(c))
+                .Distinct(StringComparer.OrdinalIgnoreCase)
+                .ToList();
+            var useStoreCurrency = distinctCurrencies.Count > 1;
+            var currencyCode = useStoreCurrency
+                ? _settings.StoreCurrencyCode
+                : distinctCurrencies.FirstOrDefault() ?? _settings.StoreCurrencyCode;
 
-            // Calculate opening balance (unpaid amount before period start)
+            // Calculate opening balance (unpaid amount before period start, excluding refunded/settled invoices)
             decimal openingBalance = 0;
             foreach (var invoice in invoices.Where(i => i.DateCreated < periodStart))
             {
-                var invoiceTotal = invoice.Total;
                 var paymentsBeforePeriod = (invoice.Payments ?? [])
                     .Where(p => p.PaymentSuccess && p.DateCreated < periodStart)
-                    .Sum(p => p.Amount);
-                openingBalance += invoiceTotal - paymentsBeforePeriod;
+                    .ToList();
+
+                var priorStatus = paymentService.CalculatePaymentStatus(new CalculatePaymentStatusParameters
+                {
+                    Payments = paymentsBeforePeriod,
+                    InvoiceTotal = invoice.Total,
+                    CurrencyCode = invoice.CurrencyCode,
+                    InvoiceTotalInStoreCurrency = invoice.TotalInStoreCurrency,
+                    StoreCurrencyCode = _settings.StoreCurrencyCode
+                });
+
+                if (IsInvoiceSettledOrRefunded(priorStatus, invoice.Total))
+                {
+                    continue;
+                }
+
+                openingBalance += useStoreCurrency
+                    ? (priorStatus.BalanceDueInStoreCurrency ?? priorStatus.BalanceDue)
+                    : priorStatus.BalanceDue;
             }
 
             // Build statement lines for transactions within the period
@@ -81,19 +106,24 @@ public class StatementService(
             decimal runningBalance = openingBalance;
 
             // Get all transactions in period, ordered by date
-            var transactions = new List<(DateTime Date, string Type, string Reference, string Description, decimal? Debit, decimal? Credit)>();
+            var transactions = new List<(DateTime Date, int SortOrder, string Type, string Reference, string Description, decimal? Debit, decimal? Credit)>();
 
             foreach (var invoice in invoices)
             {
+                var invoiceAmount = useStoreCurrency
+                    ? (invoice.TotalInStoreCurrency ?? invoice.Total)
+                    : invoice.Total;
+
                 // Add invoice if created within period
                 if (invoice.DateCreated >= periodStart && invoice.DateCreated <= periodEnd)
                 {
                     transactions.Add((
                         Date: invoice.DateCreated,
+                        SortOrder: 0,
                         Type: "Invoice",
                         Reference: invoice.InvoiceNumber,
                         Description: GetInvoiceDescription(invoice),
-                        Debit: invoice.Total,
+                        Debit: invoiceAmount,
                         Credit: null
                     ));
                 }
@@ -103,21 +133,53 @@ public class StatementService(
                 {
                     if (payment.DateCreated >= periodStart && payment.DateCreated <= periodEnd)
                     {
+                        var paymentAmount = useStoreCurrency
+                            ? (payment.AmountInStoreCurrency ?? payment.Amount)
+                            : payment.Amount;
                         var isRefund = payment.PaymentType is PaymentType.Refund or PaymentType.PartialRefund;
-                        transactions.Add((
-                            Date: payment.DateCreated,
-                            Type: isRefund ? "Refund" : "Payment",
-                            Reference: invoice.InvoiceNumber,
-                            Description: payment.PaymentMethod ?? payment.PaymentProviderAlias ?? "Payment",
-                            Debit: isRefund ? Math.Abs(payment.Amount) : null,
-                            Credit: isRefund ? null : payment.Amount
-                        ));
+
+                        if (isRefund)
+                        {
+                            var refundAbs = Math.Abs(paymentAmount);
+                            // Record both the refund disbursement and offsetting credit note so refunded invoices
+                            // do not remain as phantom accounts-receivable debt on the customer statement.
+                            transactions.Add((
+                                Date: payment.DateCreated,
+                                SortOrder: 1,
+                                Type: "Refund",
+                                Reference: invoice.InvoiceNumber,
+                                Description: payment.PaymentMethod ?? payment.PaymentProviderAlias ?? "Refund",
+                                Debit: refundAbs,
+                                Credit: null
+                            ));
+                            transactions.Add((
+                                Date: payment.DateCreated,
+                                SortOrder: 2,
+                                Type: "Credit Note",
+                                Reference: invoice.InvoiceNumber,
+                                Description: $"Credit adjustment for {invoice.InvoiceNumber}",
+                                Debit: null,
+                                Credit: refundAbs
+                            ));
+                        }
+                        else
+                        {
+                            transactions.Add((
+                                Date: payment.DateCreated,
+                                SortOrder: 1,
+                                Type: "Payment",
+                                Reference: invoice.InvoiceNumber,
+                                Description: payment.PaymentMethod ?? payment.PaymentProviderAlias ?? "Payment",
+                                Debit: null,
+                                Credit: paymentAmount
+                            ));
+                        }
                     }
                 }
             }
 
             // Sort all transactions chronologically and build statement lines
-            foreach (var tx in transactions.OrderBy(t => t.Date))
+            foreach (var tx in transactions.OrderBy(t => t.Date).ThenBy(t => t.SortOrder))
             {
                 if (tx.Debit.HasValue)
                     runningBalance += tx.Debit.Value;
@@ -136,8 +198,8 @@ public class StatementService(
                 });
             }
 
-            // Calculate aging buckets based on unpaid invoices at period end
-            var aging = CalculateAging(invoices, now);
+            // Calculate aging buckets based on unpaid invoices as of periodEnd
+            var aging = CalculateAging(invoices, periodEnd, useStoreCurrency);
 
             // Get billing address from most recent invoice
             var latestInvoice = invoices.OrderByDescending(i => i.DateCreated).FirstOrDefault();
@@ -193,44 +255,46 @@ public class StatementService(
         string? companyAddress,
         StoreSettings effectiveStore)
     {
-        var document = pdfService.CreateDocument("Customer Statement");
+        using var document = pdfService.CreateDocument("Customer Statement");
         var (page, graphics) = pdfService.AddPage(document);
-
-        var y = pdfService.DrawHeader(
-            graphics,
-            page,
-            "Customer Statement",
-            companyName ?? effectiveStore.Name ?? "Store",
-            companyAddress ?? effectiveStore.Address);
-
-        // Statement info section
-        y = DrawStatementInfo(graphics, page, statement, y);
-
-        // Customer address section
-        if (statement.BillingAddress != null)
+        using (graphics)
         {
-            y = DrawCustomerAddress(graphics, statement.BillingAddress, y);
-        }
+            var y = pdfService.DrawHeader(
+                graphics,
+                page,
+                "Customer Statement",
+                companyName ?? effectiveStore.Name ?? "Store",
+                companyAddress ?? effectiveStore.Address);
 
-        y += 10;
+            // Statement info section
+            y = DrawStatementInfo(graphics, page, statement, y);
 
-        // Account summary
-        y = DrawAccountSummary(graphics, page, statement, y);
+            // Customer address section
+            if (statement.BillingAddress != null)
+            {
+                y = DrawCustomerAddress(graphics, statement.BillingAddress, y);
+            }
 
-        y += 15;
+            y += 10;
 
-        // Transaction table
-        y = DrawTransactionTable(graphics, page, statement, y);
+            // Account summary
+            y = DrawAccountSummary(graphics, page, statement, y);
 
-        // Aging summary (if there's outstanding balance)
-        if (statement.Aging.Total > 0)
-        {
             y += 15;
-            y = DrawAgingSummary(graphics, page, statement, y);
-        }
 
-        // Footer
-        pdfService.DrawFooter(graphics, page, 1, 1, statement.StatementDate);
+            // Transaction table
+            y = DrawTransactionTable(graphics, page, statement, y);
+
+            // Aging summary (if there's outstanding balance)
+            if (statement.Aging.Total > 0)
+            {
+                y += 15;
+                y = DrawAgingSummary(graphics, page, statement, y);
+            }
+
+            // Footer
+            pdfService.DrawFooter(graphics, page, 1, 1, statement.StatementDate);
+        }
 
         return pdfService.SaveToBytes(document);
     }
@@ -440,32 +504,44 @@ public class StatementService(
         return pdfService.DrawTable(graphics, y, columns, rows, pdfService.Margins.Left);
     }
 
-    private StatementAgingDto CalculateAging(List<Invoice> invoices, DateTime asOfDate)
+    private StatementAgingDto CalculateAging(List<Invoice> invoices, DateTime asOfDate, bool useStoreCurrency)
     {
         decimal current = 0, thirtyPlus = 0, sixtyPlus = 0, ninetyPlus = 0;
 
-        foreach (var invoice in invoices)
+        foreach (var invoice in invoices.Where(i => i.DateCreated <= asOfDate))
         {
+            var paymentsAsOf = (invoice.Payments ?? [])
+                .Where(p => p.DateCreated <= asOfDate)
+                .ToList();
+
             var paymentStatus = paymentService.CalculatePaymentStatus(new CalculatePaymentStatusParameters
             {
-                Payments = invoice.Payments ?? [],
+                Payments = paymentsAsOf,
                 InvoiceTotal = invoice.Total,
-                CurrencyCode = invoice.CurrencyCode
+                CurrencyCode = invoice.CurrencyCode,
+                InvoiceTotalInStoreCurrency = invoice.TotalInStoreCurrency,
+                StoreCurrencyCode = _settings.StoreCurrencyCode
             });
 
-            if (paymentStatus.BalanceDue <= 0) continue;
+            if (IsInvoiceSettledOrRefunded(paymentStatus, invoice.Total)) continue;
+
+            var balance = useStoreCurrency
+                ? (paymentStatus.BalanceDueInStoreCurrency ?? paymentStatus.BalanceDue)
+                : paymentStatus.BalanceDue;
+
+            if (balance <= 0) continue;
 
             var dueDate = invoice.DueDate ?? invoice.DateCreated;
             var daysOverdue = (asOfDate - dueDate).Days;
 
             if (daysOverdue <= 30)
-                current += paymentStatus.BalanceDue;
+                current += balance;
             else if (daysOverdue <= 60)
-                thirtyPlus += paymentStatus.BalanceDue;
+                thirtyPlus += balance;
             else if (daysOverdue <= 90)
-                sixtyPlus += paymentStatus.BalanceDue;
+                sixtyPlus += balance;
             else
-                ninetyPlus += paymentStatus.BalanceDue;
+                ninetyPlus += balance;
         }
 
         return new StatementAgingDto
@@ -476,6 +552,22 @@ public class StatementService(
             NinetyPlus = ninetyPlus,
             Total = current + thirtyPlus + sixtyPlus + ninetyPlus
         };
+    }
+
+    private static bool IsInvoiceSettledOrRefunded(PaymentStatusDetails paymentStatus, decimal invoiceTotal)
+    {
+        if (paymentStatus.Status is InvoicePaymentStatus.Paid or InvoicePaymentStatus.Refunded)
+        {
+            return true;
+        }
+
+        // An invoice paid in full and later partially refunded is settled; customer does not owe the refund back
+        if (paymentStatus.Status == InvoicePaymentStatus.PartiallyRefunded && paymentStatus.TotalPaid >= invoiceTotal)
+        {
+            return true;
+        }
+
+        return paymentStatus.BalanceDue <= 0m;
     }
 
     private static string GetInvoiceDescription(Invoice invoice)
@@ -528,10 +620,12 @@ public class StatementService(
                 {
                     Payments = invoice.Payments ?? [],
                     InvoiceTotal = invoice.Total,
-                    CurrencyCode = invoice.CurrencyCode
+                    CurrencyCode = invoice.CurrencyCode,
+                    InvoiceTotalInStoreCurrency = invoice.TotalInStoreCurrency,
+                    StoreCurrencyCode = _settings.StoreCurrencyCode
                 });
 
-                if (paymentStatus.BalanceDue <= 0) continue;
+                if (IsInvoiceSettledOrRefunded(paymentStatus, invoice.Total)) continue;
 
                 outstandingInvoices.Add(MapOutstandingInvoice(invoice, paymentStatus, now));
             }
@@ -548,69 +642,113 @@ public class StatementService(
         Guid customerId,
         CancellationToken cancellationToken = default)
     {
+        var balances = await GetOutstandingBalancesAsync([customerId], cancellationToken);
+        return balances.TryGetValue(customerId, out var summary)
+            ? summary
+            : new OutstandingBalanceDto
+            {
+                TotalOutstanding = 0m,
+                TotalOverdue = 0m,
+                InvoiceCount = 0,
+                OverdueCount = 0,
+                CurrencyCode = _settings.StoreCurrencyCode
+            };
+    }
+
+    /// <inheritdoc />
+    public async Task<Dictionary<Guid, OutstandingBalanceDto>> GetOutstandingBalancesAsync(
+        IEnumerable<Guid> customerIds,
+        CancellationToken cancellationToken = default)
+    {
+        var ids = customerIds.Where(id => id != Guid.Empty).Distinct().ToList();
+        if (ids.Count == 0)
+        {
+            return [];
+        }
+
         var now = DateTime.UtcNow;
+        var storeCurrencyCode = _settings.StoreCurrencyCode;
 
         using var scope = efCoreScopeProvider.CreateScope();
         var result = await scope.ExecuteWithContextAsync(async db =>
         {
-            // Get customer for credit limit
-            var customer = await db.Customers
+            var customers = await db.Customers
                 .AsNoTracking()
-                .FirstOrDefaultAsync(c => c.Id == customerId, cancellationToken);
+                .Where(c => ids.Contains(c.Id))
+                .ToDictionaryAsync(c => c.Id, cancellationToken);
 
             var invoices = await db.Invoices
                 .AsNoTracking()
                 .Include(i => i.Payments)
-                .Where(i => i.CustomerId == customerId && !i.IsDeleted && !i.IsCancelled)
+                .Where(i => ids.Contains(i.CustomerId) && !i.IsDeleted && !i.IsCancelled)
                 .ToListAsync(cancellationToken);
 
-            decimal totalOutstanding = 0;
-            decimal totalOverdue = 0;
-            int invoiceCount = 0;
-            int overdueCount = 0;
-            DateTime? nextDueDate = null;
-            string currencyCode = _settings.StoreCurrencyCode;
+            var invoicesByCustomer = invoices
+                .GroupBy(i => i.CustomerId)
+                .ToDictionary(g => g.Key, g => g.ToList());
 
-            foreach (var invoice in invoices)
+            var summaries = new Dictionary<Guid, OutstandingBalanceDto>(ids.Count);
+
+            foreach (var customerId in ids)
             {
-                var paymentStatus = paymentService.CalculatePaymentStatus(new CalculatePaymentStatusParameters
+                customers.TryGetValue(customerId, out var customer);
+                invoicesByCustomer.TryGetValue(customerId, out var customerInvoices);
+
+                decimal totalOutstanding = 0;
+                decimal totalOverdue = 0;
+                int invoiceCount = 0;
+                int overdueCount = 0;
+                DateTime? nextDueDate = null;
+
+                foreach (var invoice in customerInvoices ?? [])
                 {
-                    Payments = invoice.Payments ?? [],
-                    InvoiceTotal = invoice.Total,
-                    CurrencyCode = invoice.CurrencyCode
-                });
-
-                if (paymentStatus.BalanceDue <= 0) continue;
-
-                totalOutstanding += paymentStatus.BalanceDue;
-                invoiceCount++;
-                currencyCode = invoice.CurrencyCode;
-
-                if (invoice.DueDate.HasValue)
-                {
-                    if (invoice.DueDate.Value < now)
+                    var paymentStatus = paymentService.CalculatePaymentStatus(new CalculatePaymentStatusParameters
                     {
-                        totalOverdue += paymentStatus.BalanceDue;
-                        overdueCount++;
-                    }
+                        Payments = invoice.Payments ?? [],
+                        InvoiceTotal = invoice.Total,
+                        CurrencyCode = invoice.CurrencyCode,
+                        InvoiceTotalInStoreCurrency = invoice.TotalInStoreCurrency,
+                        StoreCurrencyCode = storeCurrencyCode
+                    });
 
-                    if (nextDueDate == null || invoice.DueDate.Value < nextDueDate)
+                    if (IsInvoiceSettledOrRefunded(paymentStatus, invoice.Total)) continue;
+
+                    // Aggregate in store currency so multi-currency invoices never sum raw mixed amounts
+                    // and TotalOutstanding is directly comparable to store-currency CreditLimit.
+                    var balanceInStore = paymentStatus.BalanceDueInStoreCurrency ?? paymentStatus.BalanceDue;
+                    if (balanceInStore <= 0m) continue;
+
+                    totalOutstanding += balanceInStore;
+                    invoiceCount++;
+
+                    if (invoice.DueDate.HasValue)
                     {
-                        nextDueDate = invoice.DueDate.Value;
+                        if (invoice.DueDate.Value < now)
+                        {
+                            totalOverdue += balanceInStore;
+                            overdueCount++;
+                        }
+
+                        if (nextDueDate == null || invoice.DueDate.Value < nextDueDate)
+                        {
+                            nextDueDate = invoice.DueDate.Value;
+                        }
                     }
                 }
+
+                summaries[customerId] = new OutstandingBalanceDto
+                {
+                    TotalOutstanding = totalOutstanding,
+                    TotalOverdue = totalOverdue,
+                    InvoiceCount = invoiceCount,
+                    OverdueCount = overdueCount,
+                    NextDueDate = nextDueDate,
+                    CurrencyCode = storeCurrencyCode,
+                    CreditLimit = customer?.CreditLimit
+                };
             }
 
-            return new OutstandingBalanceDto
-            {
-                TotalOutstanding = totalOutstanding,
-                TotalOverdue = totalOverdue,
-                InvoiceCount = invoiceCount,
-                OverdueCount = overdueCount,
-                NextDueDate = nextDueDate,
-                CurrencyCode = currencyCode,
-                CreditLimit = customer?.CreditLimit
-            };
+            return summaries;
         });
         scope.Complete();
 
@@ -685,10 +823,12 @@ public class StatementService(
                 {
                     Payments = invoice.Payments ?? [],
                     InvoiceTotal = invoice.Total,
-                    CurrencyCode = invoice.CurrencyCode
+                    CurrencyCode = invoice.CurrencyCode,
+                    InvoiceTotalInStoreCurrency = invoice.TotalInStoreCurrency,
+                    StoreCurrencyCode = _settings.StoreCurrencyCode
                 });
 
-                if (paymentStatus.BalanceDue <= 0) continue;
+                if (IsInvoiceSettledOrRefunded(paymentStatus, invoice.Total)) continue;
 
                 var isOverdue = IsOverdue(invoice, paymentStatus, now);
 
@@ -765,13 +905,18 @@ public class StatementService(
             StoreCurrencySymbol = currencyService.GetCurrency(invoice.StoreCurrencyCode).Symbol,
             Total = invoice.Total,
             TotalInStoreCurrency = invoice.TotalInStoreCurrency,
-            IsMultiCurrency = invoice.CurrencyCode != invoice.StoreCurrencyCode,
+            BalanceDue = paymentStatus.BalanceDue,
+            BalanceDueInStoreCurrency = paymentStatus.BalanceDueInStoreCurrency,
+            IsMultiCurrency = !string.Equals(invoice.CurrencyCode, invoice.StoreCurrencyCode, StringComparison.OrdinalIgnoreCase),
             PaymentStatus = paymentStatus.Status,
             PaymentStatusDisplay = paymentStatus.StatusDisplay,
             PaymentStatusCssClass = paymentStatus.Status.GetPaymentStatusCssClass(),
             FulfillmentStatus = (invoice.Orders ?? []).GetFulfillmentStatus(),
             IsCancelled = invoice.IsCancelled,
-            ItemCount = invoice.Orders?.SelectMany(o => o.LineItems ?? []).Sum(li => li.Quantity) ?? 0,
+            ItemCount = invoice.Orders?
+                .SelectMany(o => o.LineItems ?? [])
+                .Where(li => li.LineItemType is LineItemType.Product or LineItemType.Custom)
+                .Sum(li => li.Quantity) ?? 0,
             DueDate = invoice.DueDate,
             IsOverdue = isOverdue,
             DaysUntilDue = daysUntilDue,

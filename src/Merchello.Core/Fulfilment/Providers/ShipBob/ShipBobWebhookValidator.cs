@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Security.Cryptography;
 using System.Text;
 using Microsoft.AspNetCore.Http;
@@ -10,7 +11,7 @@ namespace Merchello.Core.Fulfilment.Providers.ShipBob;
 public sealed class ShipBobWebhookValidator
 {
     /// <summary>
-    /// Header containing the signature (format: v1,{base64-signature}).
+    /// Header containing the signature (format: v1,{base64-signature}, space-separated during key rotation).
     /// </summary>
     public const string SignatureHeader = "webhook-signature";
 
@@ -25,7 +26,7 @@ public sealed class ShipBobWebhookValidator
     public const string MessageIdHeader = "webhook-id";
 
     /// <summary>
-    /// Maximum age of timestamp in seconds before rejection (5 minutes).
+    /// Maximum age/skew of timestamp in seconds before rejection (5 minutes).
     /// </summary>
     public const int MaxTimestampAgeSeconds = 300;
 
@@ -41,72 +42,11 @@ public sealed class ShipBobWebhookValidator
         ArgumentNullException.ThrowIfNull(request);
         ArgumentNullException.ThrowIfNull(body);
 
-        if (string.IsNullOrWhiteSpace(webhookSecret))
-        {
-            return ShipBobWebhookValidationResult.Failure("Webhook secret not configured");
-        }
-
-        // Extract headers
         var signatureHeader = GetHeaderValue(request, SignatureHeader);
         var timestampHeader = GetHeaderValue(request, TimestampHeader);
         var messageId = GetHeaderValue(request, MessageIdHeader);
 
-        if (string.IsNullOrWhiteSpace(signatureHeader))
-        {
-            return ShipBobWebhookValidationResult.Failure($"Missing {SignatureHeader} header");
-        }
-
-        if (string.IsNullOrWhiteSpace(timestampHeader))
-        {
-            return ShipBobWebhookValidationResult.Failure($"Missing {TimestampHeader} header");
-        }
-
-        if (string.IsNullOrWhiteSpace(messageId))
-        {
-            return ShipBobWebhookValidationResult.Failure($"Missing {MessageIdHeader} header");
-        }
-
-        // Parse timestamp
-        if (!long.TryParse(timestampHeader, out var timestamp))
-        {
-            return ShipBobWebhookValidationResult.Failure("Invalid timestamp format");
-        }
-
-        // Validate timestamp age (prevent replay attacks)
-        var currentTimestamp = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
-        var age = currentTimestamp - timestamp;
-
-        if (age < 0)
-        {
-            return ShipBobWebhookValidationResult.Failure("Timestamp is in the future");
-        }
-
-        if (age > MaxTimestampAgeSeconds)
-        {
-            return ShipBobWebhookValidationResult.Failure($"Timestamp expired (age: {age}s, max: {MaxTimestampAgeSeconds}s)");
-        }
-
-        // Parse signature (format: v1,{base64-signature})
-        var signatureParts = signatureHeader.Split(',', 2);
-        if (signatureParts.Length != 2 || signatureParts[0] != "v1")
-        {
-            return ShipBobWebhookValidationResult.Failure("Invalid signature format (expected v1,{signature})");
-        }
-
-        var providedSignature = signatureParts[1];
-
-        // Compute expected signature
-        // Signed payload format: {messageId}.{timestamp}.{body}
-        var signedPayload = $"{messageId}.{timestamp}.{body}";
-        var expectedSignature = ComputeHmacSha256(signedPayload, webhookSecret);
-
-        // Constant-time comparison to prevent timing attacks
-        if (!ConstantTimeCompare(providedSignature, expectedSignature))
-        {
-            return ShipBobWebhookValidationResult.Failure("Invalid signature");
-        }
-
-        return ShipBobWebhookValidationResult.Success(messageId);
+        return ValidateCore(signatureHeader, timestampHeader, messageId, body, webhookSecret);
     }
 
     /// <summary>
@@ -124,28 +64,23 @@ public sealed class ShipBobWebhookValidator
         ArgumentNullException.ThrowIfNull(headers);
         ArgumentNullException.ThrowIfNull(body);
 
+        var signatureHeader = GetHeaderValue(headers, SignatureHeader);
+        var timestampHeader = GetHeaderValue(headers, TimestampHeader);
+        var messageId = GetHeaderValue(headers, MessageIdHeader);
+
+        return ValidateCore(signatureHeader, timestampHeader, messageId, body, webhookSecret);
+    }
+
+    private static ShipBobWebhookValidationResult ValidateCore(
+        string? signatureHeader,
+        string? timestampHeader,
+        string? messageId,
+        string body,
+        string webhookSecret)
+    {
         if (string.IsNullOrWhiteSpace(webhookSecret))
         {
             return ShipBobWebhookValidationResult.Failure("Webhook secret not configured");
-        }
-
-        // Extract headers (case-insensitive)
-        headers.TryGetValue(SignatureHeader, out var signatureHeader);
-        headers.TryGetValue(TimestampHeader, out var timestampHeader);
-        headers.TryGetValue(MessageIdHeader, out var messageId);
-
-        // Also try lowercase versions
-        if (string.IsNullOrWhiteSpace(signatureHeader))
-        {
-            headers.TryGetValue(SignatureHeader.ToLowerInvariant(), out signatureHeader);
-        }
-        if (string.IsNullOrWhiteSpace(timestampHeader))
-        {
-            headers.TryGetValue(TimestampHeader.ToLowerInvariant(), out timestampHeader);
-        }
-        if (string.IsNullOrWhiteSpace(messageId))
-        {
-            headers.TryGetValue(MessageIdHeader.ToLowerInvariant(), out messageId);
         }
 
         if (string.IsNullOrWhiteSpace(signatureHeader))
@@ -163,45 +98,56 @@ public sealed class ShipBobWebhookValidator
             return ShipBobWebhookValidationResult.Failure($"Missing {MessageIdHeader} header");
         }
 
-        // Parse timestamp
-        if (!long.TryParse(timestampHeader, out var timestamp))
+        if (!long.TryParse(timestampHeader.Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out var timestamp))
         {
             return ShipBobWebhookValidationResult.Failure("Invalid timestamp format");
         }
 
-        // Validate timestamp age
+        // Validate timestamp within +/- MaxTimestampAgeSeconds window (tolerates minor clock skew while preventing replays)
         var currentTimestamp = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
         var age = currentTimestamp - timestamp;
 
-        if (age < 0)
+        if (Math.Abs(age) > MaxTimestampAgeSeconds)
         {
-            return ShipBobWebhookValidationResult.Failure("Timestamp is in the future");
-        }
+            if (age < 0)
+            {
+                return ShipBobWebhookValidationResult.Failure($"Timestamp is in the future (skew: {-age}s, max: {MaxTimestampAgeSeconds}s)");
+            }
 
-        if (age > MaxTimestampAgeSeconds)
-        {
             return ShipBobWebhookValidationResult.Failure($"Timestamp expired (age: {age}s, max: {MaxTimestampAgeSeconds}s)");
         }
 
-        // Parse signature
-        var signatureParts = signatureHeader.Split(',', 2);
-        if (signatureParts.Length != 2 || signatureParts[0] != "v1")
-        {
-            return ShipBobWebhookValidationResult.Failure("Invalid signature format");
-        }
-
-        var providedSignature = signatureParts[1];
-
-        // Compute expected signature
+        // Compute expected signature once: {messageId}.{timestamp}.{body}
         var signedPayload = $"{messageId}.{timestamp}.{body}";
         var expectedSignature = ComputeHmacSha256(signedPayload, webhookSecret);
 
-        if (!ConstantTimeCompare(providedSignature, expectedSignature))
+        // Support space-separated multi-signatures during key rotation (e.g. "v1,<sig1> v1,<sig2>")
+        var tokens = signatureHeader.Split(' ', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+        var hasValidV1Token = false;
+
+        foreach (var token in tokens)
         {
-            return ShipBobWebhookValidationResult.Failure("Invalid signature");
+            var signatureParts = token.Split(',', 2);
+            if (signatureParts.Length != 2 ||
+                !string.Equals(signatureParts[0], "v1", StringComparison.Ordinal) ||
+                string.IsNullOrWhiteSpace(signatureParts[1]))
+            {
+                continue;
+            }
+
+            hasValidV1Token = true;
+            if (ConstantTimeCompare(signatureParts[1], expectedSignature))
+            {
+                return ShipBobWebhookValidationResult.Success(messageId);
+            }
         }
 
-        return ShipBobWebhookValidationResult.Success(messageId);
+        if (!hasValidV1Token)
+        {
+            return ShipBobWebhookValidationResult.Failure("Invalid signature format (expected v1,{signature})");
+        }
+
+        return ShipBobWebhookValidationResult.Failure("Invalid signature");
     }
 
     private static string? GetHeaderValue(HttpRequest request, string headerName)
@@ -211,10 +157,22 @@ public sealed class ShipBobWebhookValidator
             return values.FirstOrDefault();
         }
 
-        // Try lowercase
-        if (request.Headers.TryGetValue(headerName.ToLowerInvariant(), out values))
+        return null;
+    }
+
+    private static string? GetHeaderValue(IDictionary<string, string> headers, string headerName)
+    {
+        if (headers.TryGetValue(headerName, out var value))
         {
-            return values.FirstOrDefault();
+            return value;
+        }
+
+        foreach (var kvp in headers)
+        {
+            if (string.Equals(kvp.Key, headerName, StringComparison.OrdinalIgnoreCase))
+            {
+                return kvp.Value;
+            }
         }
 
         return null;
@@ -232,17 +190,9 @@ public sealed class ShipBobWebhookValidator
 
     private static bool ConstantTimeCompare(string a, string b)
     {
-        if (a.Length != b.Length)
-        {
-            return false;
-        }
-
-        var result = 0;
-        for (var i = 0; i < a.Length; i++)
-        {
-            result |= a[i] ^ b[i];
-        }
-
-        return result == 0;
+        var aBytes = Encoding.UTF8.GetBytes(a);
+        var bBytes = Encoding.UTF8.GetBytes(b);
+        return aBytes.Length == bBytes.Length &&
+               CryptographicOperations.FixedTimeEquals(aBytes, bBytes);
     }
 }

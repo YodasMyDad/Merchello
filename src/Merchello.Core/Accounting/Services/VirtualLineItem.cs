@@ -19,7 +19,10 @@ internal sealed class VirtualLineItem
     public int Quantity { get; set; }
     public bool IsTaxable { get; set; }
     public decimal TaxRate { get; set; }
+    public Guid? TaxGroupId { get; set; }
     public LineItemDiscountDto? Discount { get; set; }
+    public LineItem? ExistingDiscountLineItem { get; set; }
+    public bool ShouldRemoveDiscount { get; set; }
 
     // For calculating HasInsufficientStock
     public int OriginalQuantity { get; set; }

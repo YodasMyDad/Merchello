@@ -116,41 +116,68 @@ public class FulfilmentWebhookController(
             return BadRequest(result.ErrorMessage);
         }
 
-        if (!await CompleteWebhookLogAsync(providerConfigId, messageId, result.EventType, payload, cancellationToken))
-        {
-            return StatusCode(StatusCodes.Status500InternalServerError, "Failed to persist webhook state.");
-        }
+        var processingErrors = new List<string>();
 
-        // Process status updates
+        // Apply status updates BEFORE marking webhook complete so failures can be retried
         foreach (var statusUpdate in result.StatusUpdates)
         {
             try
             {
-                await fulfilmentService.ProcessStatusUpdateAsync(statusUpdate, cancellationToken);
-                logger.LogInformation("Processed status update for order {ProviderReference}: {Status}",
-                    statusUpdate.ProviderReference, statusUpdate.MappedStatus);
+                var statusResult = await fulfilmentService.ProcessStatusUpdateAsync(statusUpdate, cancellationToken);
+                if (!statusResult.Success)
+                {
+                    var error = string.Join(", ", statusResult.Messages.Select(m => m.Message));
+                    processingErrors.Add($"Status update failed for order '{statusUpdate.ProviderReference}': {error}");
+                    logger.LogWarning("Failed to process status update for order {ProviderReference}: {Error}",
+                        statusUpdate.ProviderReference, error);
+                }
+                else
+                {
+                    logger.LogInformation("Processed status update for order {ProviderReference}: {Status}",
+                        statusUpdate.ProviderReference, statusUpdate.MappedStatus);
+                }
             }
             catch (Exception ex)
             {
+                processingErrors.Add($"Exception processing status update for order '{statusUpdate.ProviderReference}': {ex.Message}");
                 logger.LogError(ex, "Error processing status update for order {ProviderReference}",
                     statusUpdate.ProviderReference);
             }
         }
 
-        // Process shipment updates
+        // Apply shipment updates BEFORE marking webhook complete
         foreach (var shipmentUpdate in result.ShipmentUpdates)
         {
             try
             {
-                await fulfilmentService.ProcessShipmentUpdateAsync(shipmentUpdate, cancellationToken);
-                logger.LogInformation("Processed shipment update for order {ProviderReference}: Shipment {ShipmentId}",
-                    shipmentUpdate.ProviderReference, shipmentUpdate.ProviderShipmentId);
+                var shipmentResult = await fulfilmentService.ProcessShipmentUpdateAsync(shipmentUpdate, cancellationToken);
+                if (!shipmentResult.Success)
+                {
+                    var error = string.Join(", ", shipmentResult.Messages.Select(m => m.Message));
+                    processingErrors.Add($"Shipment update failed for order '{shipmentUpdate.ProviderReference}': {error}");
+                    logger.LogWarning("Failed to process shipment update for order {ProviderReference}: {Error}",
+                        shipmentUpdate.ProviderReference, error);
+                }
+                else
+                {
+                    logger.LogInformation("Processed shipment update for order {ProviderReference}: Shipment {ShipmentId}",
+                        shipmentUpdate.ProviderReference, shipmentUpdate.ProviderShipmentId);
+                }
             }
             catch (Exception ex)
             {
+                processingErrors.Add($"Exception processing shipment update for order '{shipmentUpdate.ProviderReference}': {ex.Message}");
                 logger.LogError(ex, "Error processing shipment update for order {ProviderReference}",
                     shipmentUpdate.ProviderReference);
             }
+        }
+
+        if (processingErrors.Count > 0)
+        {
+            await ReleaseWebhookLogForRetryAsync(providerConfigId, messageId, cancellationToken);
+            return StatusCode(
+                StatusCodes.Status500InternalServerError,
+                "Failed to apply one or more fulfilment webhook updates.");
         }
 
         // Process inventory updates (if any)
@@ -159,6 +186,11 @@ public class FulfilmentWebhookController(
             logger.LogInformation("Received {Count} inventory updates from {Provider}",
                 result.InventoryUpdates.Count, providerKey);
             // Inventory updates are typically handled by IFulfilmentSyncService (Phase 4)
+        }
+
+        if (!await CompleteWebhookLogAsync(providerConfigId, messageId, result.EventType, payload, cancellationToken))
+        {
+            return StatusCode(StatusCodes.Status500InternalServerError, "Failed to persist webhook state.");
         }
 
         logger.LogInformation("Successfully processed fulfilment webhook from {Provider}. Event: {EventType}, StatusUpdates: {StatusCount}, ShipmentUpdates: {ShipmentCount}",

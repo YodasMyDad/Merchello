@@ -4,6 +4,7 @@ using Merchello.Core.DigitalProducts.Services.Interfaces;
 using Merchello.Core.DigitalProducts.Services.Parameters;
 using Merchello.Core.Accounting.Services.Interfaces;
 using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.RateLimiting;
@@ -22,7 +23,8 @@ public class DownloadsController(
     IMediaService mediaService,
     ICustomerService customerService,
     IInvoiceService invoiceService,
-    IMemberManager memberManager) : ControllerBase
+    IMemberManager memberManager,
+    IWebHostEnvironment? webHostEnvironment = null) : ControllerBase
 {
     /// <summary>
     /// Downloads a file using a secure token.
@@ -96,13 +98,15 @@ public class DownloadsController(
 
         // Parse the src from umbracoFile (may be JSON or direct path)
         string filePath;
-        if (umbracoFile.StartsWith("{"))
+        if (umbracoFile.StartsWith('{'))
         {
             // JSON format: {"src":"/media/...","crops":[]}
             try
             {
-                var json = System.Text.Json.JsonDocument.Parse(umbracoFile);
-                filePath = json.RootElement.GetProperty("src").GetString() ?? "";
+                using var json = System.Text.Json.JsonDocument.Parse(umbracoFile);
+                filePath = json.RootElement.TryGetProperty("src", out var srcProp)
+                    ? srcProp.GetString() ?? ""
+                    : "";
             }
             catch
             {
@@ -120,14 +124,22 @@ public class DownloadsController(
             return NotFound(new { error = "Media file path not found" });
         }
 
-        // Map virtual path to physical path
-        var physicalPath = Path.Combine(Directory.GetCurrentDirectory(), "wwwroot", filePath.TrimStart('/').Replace('/', Path.DirectorySeparatorChar));
+        // Map virtual path to physical path using IWebHostEnvironment.WebRootPath (with fallback)
+        var webRoot = !string.IsNullOrWhiteSpace(webHostEnvironment?.WebRootPath)
+            ? webHostEnvironment.WebRootPath
+            : Path.Combine(Directory.GetCurrentDirectory(), "wwwroot");
+        var wwwrootPath = Path.GetFullPath(webRoot);
+        var wwwrootPrefix = wwwrootPath.EndsWith(Path.DirectorySeparatorChar)
+            ? wwwrootPath
+            : wwwrootPath + Path.DirectorySeparatorChar;
+        var relativeSegment = filePath.TrimStart('/', '\\').Replace('/', Path.DirectorySeparatorChar);
+        var fullPath = Path.GetFullPath(Path.Combine(wwwrootPath, relativeSegment));
 
-        // Security: Validate path stays within wwwroot to prevent path traversal attacks
-        var fullPath = Path.GetFullPath(physicalPath);
-        var wwwrootPath = Path.GetFullPath(Path.Combine(Directory.GetCurrentDirectory(), "wwwroot"));
-        var relativePath = Path.GetRelativePath(wwwrootPath, fullPath);
-        if (relativePath.StartsWith("..", StringComparison.Ordinal) || Path.IsPathRooted(relativePath))
+        // Security: Validate path stays strictly within wwwroot to prevent path traversal attacks
+        var pathComparison = OperatingSystem.IsWindows()
+            ? StringComparison.OrdinalIgnoreCase
+            : StringComparison.Ordinal;
+        if (!fullPath.StartsWith(wwwrootPrefix, pathComparison))
         {
             return Forbid();
         }
@@ -137,8 +149,24 @@ public class DownloadsController(
             return NotFound(new { error = "File not found on disk" });
         }
 
-        // Record the download
-        await digitalProductService.RecordDownloadAsync(link.Id, ct);
+        // Atomically claim a download slot and increment download count (prevents MaxDownloads TOCTOU race)
+        var recordResult = await digitalProductService.RecordDownloadAsync(link.Id, ct);
+        if (!recordResult.Success)
+        {
+            var recordError = recordResult.Messages.FirstOrDefault()?.Message ?? "Download limit reached";
+            if (recordError.Contains("limit reached", StringComparison.OrdinalIgnoreCase))
+            {
+                return StatusCode(StatusCodes.Status403Forbidden, new { error = recordError });
+            }
+
+            if (recordError.Contains("expired", StringComparison.OrdinalIgnoreCase) ||
+                recordError.Contains("not found", StringComparison.OrdinalIgnoreCase))
+            {
+                return NotFound(new { error = recordError });
+            }
+
+            return BadRequest(new { error = recordError });
+        }
 
         // Determine content type
         var contentType = GetContentType(Path.GetExtension(filePath));

@@ -1,12 +1,15 @@
 @model CheckoutViewModel
 @using System.Text.Json
 @using System.Text.Encodings.Web
+@using Merchello.Models
+@using Merchello.Core.Checkout.Models
+@using Merchello.Core.Accounting.Models
 @using Merchello.Core.Accounting.Extensions
 @using Merchello.Core.Checkout.Extensions
 @using Merchello.Extensions
 @inject Merchello.Core.Shared.Services.Interfaces.ICurrencyService CurrencyService
 @{
-    Layout = "~/App_Plugins/Merchello/Views/Checkout/_Layout.cshtml";
+    Layout = "Checkout/_Layout";
     var basket = Model.Basket;
     var session = Model.Session;
 
@@ -314,7 +317,7 @@
 
             <!-- Express Checkout Section with Skeleton -->
             <div class="mb-6">
-                @await Html.PartialAsync("~/App_Plugins/Merchello/Views/Checkout/_ExpressCheckout.cshtml")
+                @await Html.PartialAsync("Checkout/_ExpressCheckout")
             </div>
 
         <!-- Inline Upsells Section (collapsible at top of form) -->
@@ -484,7 +487,7 @@
                                    name="password"
                                    x-model="form.password"
                                    @@input.debounce.500ms="hasExistingAccount ? null : validatePassword()"
-                                   @@keydown.enter="hasExistingAccount ? attemptSignIn() : null"
+                                   @@keydown.enter.prevent="hasExistingAccount ? attemptSignIn() : null"
                                    :class="passwordErrors.length > 0 ? 'checkout-input-error' : (passwordValid ? 'border-green-500' : '')"
                                    class="checkout-input-compact w-full"
                                    :placeholder="hasExistingAccount ? 'Enter your password' : 'Create a password'" />
@@ -553,7 +556,7 @@
             <!-- Billing Address Section -->
             <div class="checkout-section" :class="{ 'border-b-0 pb-0 mb-0': shippingSameAsBilling }">
                 <h2 class="font-heading text-lg font-normal mb-3">Billing address</h2>
-                @await Html.PartialAsync("~/App_Plugins/Merchello/Views/Checkout/_AddressForm.cshtml", Model, new ViewDataDictionary(ViewData) {
+                @await Html.PartialAsync("Checkout/_AddressForm", Model, new ViewDataDictionary(ViewData) {
                     { "Prefix", "billing" },
                     { "OnBlurCallback", "onBillingFieldChange()" },
                     { "ShowRequired", true }
@@ -573,7 +576,7 @@
 
                 <div x-show="!shippingSameAsBilling" x-cloak x-transition class="mt-3">
                     <h3 class="font-heading text-base font-normal mb-2">Shipping address</h3>
-                    @await Html.PartialAsync("~/App_Plugins/Merchello/Views/Checkout/_AddressForm.cshtml", Model, new ViewDataDictionary(ViewData) {
+                    @await Html.PartialAsync("Checkout/_AddressForm", Model, new ViewDataDictionary(ViewData) {
                         { "Prefix", "shipping" },
                         { "OnBlurCallback", "onShippingFieldChange()" },
                         { "ShowRequired", true }
@@ -789,8 +792,8 @@
                         </div>
                     </template>
 
-                    <!-- Payment form container (for hosted fields/widget integrations) -->
-                    <div id="payment-form-container" x-show="selectedPaymentMethod && (selectedPaymentMethod.integrationType === 10 || selectedPaymentMethod.integrationType === 30)" x-cloak>
+                    <!-- Payment form container (for hosted fields/widget/direct-form integrations) -->
+                    <div id="payment-form-container" x-show="selectedPaymentMethod && (selectedPaymentMethod.integrationType === 10 || selectedPaymentMethod.integrationType === 20 || selectedPaymentMethod.integrationType === 30)" x-cloak>
                         <!-- Skeleton loader while payment form initializes -->
                         <div x-show="paymentFormInitializing" class="space-y-3">
                             <div class="h-10 checkout-skeleton rounded-lg"></div>
@@ -878,7 +881,7 @@
     <div class="relative mt-4 lg:mt-0 pb-8 lg:pb-0 lg:border-l lg:border-gray-200">
         <div class="hidden lg:block absolute inset-y-0 left-0 w-[200vw] bg-[#fafafa] -z-10"></div>
         <div class="lg:pl-8 lg:pt-6 lg:pr-8 lg:sticky lg:top-0">
-            @await Html.PartialAsync("~/App_Plugins/Merchello/Views/Checkout/_OrderSummary.cshtml")
+            @await Html.PartialAsync("Checkout/_OrderSummary")
         </div>
     </div>
 
@@ -886,7 +889,7 @@
     <div class="checkout-sticky-actions lg:hidden">
         <div class="flex items-center justify-between mb-2">
             <span class="text-sm text-gray-600">Total</span>
-            <span class="text-lg font-semibold" x-text="formattedTotal">@displayCurrencySymbol@(displayTotal.ToString("N2"))</span>
+            <span class="text-lg font-semibold" x-text="formattedTotal">@displayCurrencySymbol@(displayTotal.ToString($"N{decimalPlaces}"))</span>
         </div>
         <button type="button"
                 @@click="submitOrder"

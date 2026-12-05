@@ -26,7 +26,14 @@ public class TaxOrchestrationService(
             return TaxOrchestrationResult.Centralized(providerAlias: providerAlias);
         }
 
-        if (string.IsNullOrWhiteSpace(request.ShippingAddress.CountryCode))
+        // Fall back to billing address when shipping address country is blank (e.g., digital-only orders)
+        var effectiveTaxAddress = !string.IsNullOrWhiteSpace(request.ShippingAddress?.CountryCode)
+            ? request.ShippingAddress
+            : (!string.IsNullOrWhiteSpace(request.BillingAddress?.CountryCode)
+                ? request.BillingAddress
+                : null);
+
+        if (effectiveTaxAddress == null)
         {
             return TaxOrchestrationResult.Centralized(
                 providerAlias: providerAlias,
@@ -42,7 +49,7 @@ public class TaxOrchestrationService(
 
         var providerRequest = new TaxCalculationRequest
         {
-            ShippingAddress = request.ShippingAddress,
+            ShippingAddress = effectiveTaxAddress,
             BillingAddress = request.BillingAddress,
             CurrencyCode = request.CurrencyCode,
             LineItems = request.LineItems,

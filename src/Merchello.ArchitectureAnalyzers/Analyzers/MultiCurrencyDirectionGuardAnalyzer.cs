@@ -36,8 +36,7 @@ public sealed class MultiCurrencyDirectionGuardAnalyzer : DiagnosticAnalyzer
         "exchangeRate",
         "ExchangeRate",
         "pricingExchangeRate",
-        "PricingExchangeRate",
-        "rate"
+        "PricingExchangeRate"
     };
 
     public override ImmutableArray<DiagnosticDescriptor> SupportedDiagnostics

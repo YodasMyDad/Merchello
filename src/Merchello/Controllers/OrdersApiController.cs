@@ -87,13 +87,13 @@ public class OrdersApiController(
 
             if (creditCustomers.Count > 0)
             {
-                var exceededIds = new HashSet<Guid>();
-                foreach (var c in creditCustomers)
-                {
-                    var balance = await statementService.GetOutstandingBalanceAsync(c.Id, ct);
-                    if (balance.CreditLimitExceeded)
-                        exceededIds.Add(c.Id);
-                }
+                var balances = await statementService.GetOutstandingBalancesAsync(
+                    creditCustomers.Select(c => c.Id),
+                    ct);
+                var exceededIds = balances
+                    .Where(kvp => kvp.Value.CreditLimitExceeded)
+                    .Select(kvp => kvp.Key)
+                    .ToHashSet();
 
                 var invoiceCustomerMap = result.Items.ToDictionary(i => i.Id, i => i.CustomerId);
                 foreach (var item in items)

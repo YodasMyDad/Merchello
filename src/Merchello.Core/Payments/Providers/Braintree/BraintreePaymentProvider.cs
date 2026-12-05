@@ -1,3 +1,4 @@
+using System.Globalization;
 using Braintree;
 using Braintree.Exceptions;
 using Merchello.Core.Payments.Models;
@@ -582,6 +583,10 @@ public class BraintreePaymentProvider(ILogger<BraintreePaymentProvider> logger) 
                 Amount = request.Amount ?? 0,
                 PaymentMethodNonce = request.PaymentMethodToken,
                 CustomerId = vaultCustomerId,
+                OrderId = request.InvoiceId != Guid.Empty ? request.InvoiceId.ToString() : null,
+                CustomFields = request.InvoiceId != Guid.Empty
+                    ? new Dictionary<string, string> { ["invoice_id"] = request.InvoiceId.ToString() }
+                    : null,
                 Options = new TransactionOptionsRequest
                 {
                     SubmitForSettlement = true, // Capture immediately
@@ -622,8 +627,8 @@ public class BraintreePaymentProvider(ILogger<BraintreePaymentProvider> logger) 
                             MethodType = SavedPaymentMethodType.Card,
                             CardBrand = card.CardType.ToString(),
                             Last4 = card.LastFour,
-                            ExpiryMonth = int.TryParse(card.ExpirationMonth, out var month) ? month : (int?)null,
-                            ExpiryYear = int.TryParse(card.ExpirationYear, out var year) ? year : (int?)null,
+                            ExpiryMonth = int.TryParse(card.ExpirationMonth, NumberStyles.Integer, CultureInfo.InvariantCulture, out var month) ? month : (int?)null,
+                            ExpiryYear = int.TryParse(card.ExpirationYear, NumberStyles.Integer, CultureInfo.InvariantCulture, out var year) ? year : (int?)null,
                             DisplayLabel = $"{card.CardType} ending in {card.LastFour}",
                             ExtendedData = new Dictionary<string, object>
                             {
@@ -808,10 +813,21 @@ public class BraintreePaymentProvider(ILogger<BraintreePaymentProvider> logger) 
 
         try
         {
+            string? expressInvoiceId = null;
+            if (request.ProviderData?.TryGetValue("invoiceId", out var invoiceIdValue) == true &&
+                !string.IsNullOrWhiteSpace(invoiceIdValue))
+            {
+                expressInvoiceId = invoiceIdValue;
+            }
+
             var transactionRequest = new TransactionRequest
             {
                 Amount = request.Amount,
                 PaymentMethodNonce = request.PaymentToken,
+                OrderId = expressInvoiceId ?? (request.BasketId != Guid.Empty ? request.BasketId.ToString() : null),
+                CustomFields = !string.IsNullOrWhiteSpace(expressInvoiceId)
+                    ? new Dictionary<string, string> { ["invoice_id"] = expressInvoiceId }
+                    : null,
                 Options = new TransactionOptionsRequest
                 {
                     SubmitForSettlement = true
@@ -1066,12 +1082,12 @@ public class BraintreePaymentProvider(ILogger<BraintreePaymentProvider> logger) 
         IDictionary<string, string> headers,
         CancellationToken cancellationToken = default)
     {
-        // Check if this is a test webhook (skip validation requested)
+        // Only allow test-webhook validation bypass when provider is explicitly configured in test mode
         var skipValidation = headers
             .Any(h => string.Equals(h.Key, "X-Merchello-Skip-Validation", StringComparison.OrdinalIgnoreCase) &&
                       string.Equals(h.Value, "true", StringComparison.OrdinalIgnoreCase));
 
-        if (skipValidation)
+        if (skipValidation && IsTestMode)
         {
             return Task.FromResult(ProcessTestWebhook(payload));
         }
@@ -1133,10 +1149,20 @@ public class BraintreePaymentProvider(ILogger<BraintreePaymentProvider> logger) 
             // Extract transaction ID if present
             var transactionId = doc.Descendants("id").FirstOrDefault()?.Value ?? $"test_{DateTime.UtcNow:yyyyMMddHHmmss}";
 
-            // Extract amount if present
+            // Extract invoice ID if present
+            Guid? invoiceId = null;
+            var invoiceIdElement = doc.Descendants("invoice-id").FirstOrDefault()
+                ?? doc.Descendants("order-id").FirstOrDefault();
+            if (invoiceIdElement != null && Guid.TryParse(invoiceIdElement.Value, out var parsedInvoiceId))
+            {
+                invoiceId = parsedInvoiceId;
+            }
+
+            // Extract amount if present using invariant culture
             decimal? amount = null;
             var amountElement = doc.Descendants("amount").FirstOrDefault();
-            if (amountElement != null && decimal.TryParse(amountElement.Value, out var parsedAmount))
+            if (amountElement != null &&
+                decimal.TryParse(amountElement.Value, NumberStyles.Number, CultureInfo.InvariantCulture, out var parsedAmount))
             {
                 amount = parsedAmount;
             }
@@ -1155,10 +1181,17 @@ public class BraintreePaymentProvider(ILogger<BraintreePaymentProvider> logger) 
                 _ => WebhookEventType.Unknown
             };
 
+            var timestamp = doc.Descendants("timestamp").FirstOrDefault()?.Value;
+            var eventId = !string.IsNullOrWhiteSpace(timestamp)
+                ? $"{eventType}:{transactionId}:{timestamp}"
+                : $"{eventType}:{transactionId}";
+
             return WebhookProcessingResult.Successful(
                 eventType: merchelloEventType,
                 transactionId: transactionId,
-                amount: amount);
+                invoiceId: invoiceId,
+                amount: amount,
+                eventId: eventId);
         }
         catch (Exception ex)
         {
@@ -1202,9 +1235,11 @@ public class BraintreePaymentProvider(ILogger<BraintreePaymentProvider> logger) 
 
             default:
                 // Acknowledge but don't process unknown events
+                var unknownId = $"bt_{DateTime.UtcNow:yyyyMMddHHmmss}";
                 return WebhookProcessingResult.Successful(
                     WebhookEventType.Unknown,
-                    transactionId: $"bt_{DateTime.UtcNow:yyyyMMddHHmmss}");
+                    transactionId: unknownId,
+                    eventId: BuildNotificationEventId(notification, unknownId));
         }
     }
 
@@ -1216,14 +1251,7 @@ public class BraintreePaymentProvider(ILogger<BraintreePaymentProvider> logger) 
             return WebhookProcessingResult.Failure("Could not parse transaction from webhook.");
         }
 
-        // Try to extract invoice ID from custom fields
-        Guid? invoiceId = null;
-        if (transaction.CustomFields?.TryGetValue("invoice_id", out var invoiceIdStr) == true &&
-            Guid.TryParse(invoiceIdStr, out var parsedInvoiceId))
-        {
-            invoiceId = parsedInvoiceId;
-        }
-
+        var invoiceId = ExtractInvoiceId(transaction);
         var riskScore = MapBraintreeRiskScore(transaction.RiskData);
 
         return WebhookProcessingResult.Successful(
@@ -1232,7 +1260,8 @@ public class BraintreePaymentProvider(ILogger<BraintreePaymentProvider> logger) 
             invoiceId: invoiceId,
             amount: transaction.Amount,
             riskScore: riskScore,
-            riskScoreSource: riskScore.HasValue ? "braintree-advanced-fraud" : null);
+            riskScoreSource: riskScore.HasValue ? "braintree-advanced-fraud" : null,
+            eventId: BuildNotificationEventId(notification, transaction.Id));
     }
 
     private WebhookProcessingResult HandleTransactionSettlementDeclined(WebhookNotification notification)
@@ -1243,17 +1272,13 @@ public class BraintreePaymentProvider(ILogger<BraintreePaymentProvider> logger) 
             return WebhookProcessingResult.Failure("Could not parse transaction from webhook.");
         }
 
-        Guid? invoiceId = null;
-        if (transaction.CustomFields?.TryGetValue("invoice_id", out var invoiceIdStr) == true &&
-            Guid.TryParse(invoiceIdStr, out var parsedInvoiceId))
-        {
-            invoiceId = parsedInvoiceId;
-        }
+        var invoiceId = ExtractInvoiceId(transaction);
 
         return WebhookProcessingResult.Successful(
             eventType: WebhookEventType.PaymentFailed,
             transactionId: transaction.Id,
-            invoiceId: invoiceId);
+            invoiceId: invoiceId,
+            eventId: BuildNotificationEventId(notification, transaction.Id));
     }
 
     private WebhookProcessingResult HandleDisputeOpened(WebhookNotification notification)
@@ -1267,7 +1292,8 @@ public class BraintreePaymentProvider(ILogger<BraintreePaymentProvider> logger) 
         return WebhookProcessingResult.Successful(
             eventType: WebhookEventType.DisputeOpened,
             transactionId: dispute.Id,
-            amount: dispute.Amount);
+            amount: dispute.Amount,
+            eventId: BuildNotificationEventId(notification, dispute.Id));
     }
 
     private WebhookProcessingResult HandleDisputeLost(WebhookNotification notification)
@@ -1281,7 +1307,8 @@ public class BraintreePaymentProvider(ILogger<BraintreePaymentProvider> logger) 
         return WebhookProcessingResult.Successful(
             eventType: WebhookEventType.DisputeResolved,
             transactionId: dispute.Id,
-            amount: dispute.Amount);
+            amount: dispute.Amount,
+            eventId: BuildNotificationEventId(notification, dispute.Id));
     }
 
     private WebhookProcessingResult HandleDisputeWon(WebhookNotification notification)
@@ -1295,7 +1322,8 @@ public class BraintreePaymentProvider(ILogger<BraintreePaymentProvider> logger) 
         return WebhookProcessingResult.Successful(
             eventType: WebhookEventType.DisputeResolved,
             transactionId: dispute.Id,
-            amount: dispute.Amount);
+            amount: dispute.Amount,
+            eventId: BuildNotificationEventId(notification, dispute.Id));
     }
 
     private static WebhookProcessingResult HandleLocalPaymentCompleted(WebhookNotification notification)
@@ -1309,18 +1337,14 @@ public class BraintreePaymentProvider(ILogger<BraintreePaymentProvider> logger) 
         var transaction = localPayment.Transaction;
         if (transaction != null && !string.IsNullOrWhiteSpace(transaction.Id))
         {
-            Guid? invoiceId = null;
-            if (transaction.CustomFields?.TryGetValue("invoice_id", out var invoiceIdStr) == true &&
-                Guid.TryParse(invoiceIdStr, out var parsedInvoiceId))
-            {
-                invoiceId = parsedInvoiceId;
-            }
+            var invoiceId = ExtractInvoiceId(transaction);
 
             return WebhookProcessingResult.Successful(
                 eventType: WebhookEventType.PaymentCompleted,
                 transactionId: transaction.Id,
                 invoiceId: invoiceId,
-                amount: transaction.Amount);
+                amount: transaction.Amount,
+                eventId: BuildNotificationEventId(notification, transaction.Id));
         }
 
         if (string.IsNullOrWhiteSpace(localPayment.PaymentId))
@@ -1330,7 +1354,8 @@ public class BraintreePaymentProvider(ILogger<BraintreePaymentProvider> logger) 
 
         return WebhookProcessingResult.Successful(
             eventType: WebhookEventType.PaymentCompleted,
-            transactionId: localPayment.PaymentId);
+            transactionId: localPayment.PaymentId,
+            eventId: BuildNotificationEventId(notification, localPayment.PaymentId));
     }
 
     private static WebhookProcessingResult HandleLocalPaymentReversed(WebhookNotification notification)
@@ -1343,7 +1368,8 @@ public class BraintreePaymentProvider(ILogger<BraintreePaymentProvider> logger) 
 
         return WebhookProcessingResult.Successful(
             eventType: WebhookEventType.RefundCompleted,
-            transactionId: localPayment.PaymentId);
+            transactionId: localPayment.PaymentId,
+            eventId: BuildNotificationEventId(notification, localPayment.PaymentId));
     }
 
     private static WebhookProcessingResult HandleLocalPaymentExpired(WebhookNotification notification)
@@ -1356,7 +1382,8 @@ public class BraintreePaymentProvider(ILogger<BraintreePaymentProvider> logger) 
 
         return WebhookProcessingResult.Successful(
             eventType: WebhookEventType.PaymentFailed,
-            transactionId: localPayment.PaymentId);
+            transactionId: localPayment.PaymentId,
+            eventId: BuildNotificationEventId(notification, localPayment.PaymentId));
     }
 
     private static WebhookProcessingResult HandleLocalPaymentFunded(WebhookNotification notification)
@@ -1370,10 +1397,14 @@ public class BraintreePaymentProvider(ILogger<BraintreePaymentProvider> logger) 
         var transaction = localPayment.Transaction;
         if (transaction != null && !string.IsNullOrWhiteSpace(transaction.Id))
         {
+            var invoiceId = ExtractInvoiceId(transaction);
+
             return WebhookProcessingResult.Successful(
                 eventType: WebhookEventType.PaymentCompleted,
                 transactionId: transaction.Id,
-                amount: transaction.Amount);
+                invoiceId: invoiceId,
+                amount: transaction.Amount,
+                eventId: BuildNotificationEventId(notification, transaction.Id));
         }
 
         if (string.IsNullOrWhiteSpace(localPayment.PaymentId))
@@ -1383,7 +1414,38 @@ public class BraintreePaymentProvider(ILogger<BraintreePaymentProvider> logger) 
 
         return WebhookProcessingResult.Successful(
             eventType: WebhookEventType.PaymentCompleted,
-            transactionId: localPayment.PaymentId);
+            transactionId: localPayment.PaymentId,
+            eventId: BuildNotificationEventId(notification, localPayment.PaymentId));
+    }
+
+    private static Guid? ExtractInvoiceId(Transaction? transaction)
+    {
+        if (transaction == null)
+        {
+            return null;
+        }
+
+        if (transaction.CustomFields?.TryGetValue("invoice_id", out var invoiceIdStr) == true &&
+            Guid.TryParse(invoiceIdStr, out var parsedInvoiceId))
+        {
+            return parsedInvoiceId;
+        }
+
+        if (!string.IsNullOrWhiteSpace(transaction.OrderId) &&
+            Guid.TryParse(transaction.OrderId, out var orderInvoiceId))
+        {
+            return orderInvoiceId;
+        }
+
+        return null;
+    }
+
+    private static string BuildNotificationEventId(WebhookNotification notification, string subjectId)
+    {
+        var ts = notification.Timestamp?.ToUniversalTime().ToString("O", CultureInfo.InvariantCulture);
+        return !string.IsNullOrEmpty(ts)
+            ? $"{notification.Kind}:{subjectId}:{ts}"
+            : $"{notification.Kind}:{subjectId}";
     }
 
     // =====================================================
@@ -1559,6 +1621,8 @@ public class BraintreePaymentProvider(ILogger<BraintreePaymentProvider> logger) 
 
     private static string GenerateBraintreeXmlPayload(string kind, string transactionId, Guid invoiceId, decimal amount, string timestamp)
     {
+        var formattedAmount = amount.ToString("F2", CultureInfo.InvariantCulture);
+
         // Braintree uses XML for webhook payloads
         return kind switch
         {
@@ -1572,7 +1636,7 @@ public class BraintreePaymentProvider(ILogger<BraintreePaymentProvider> logger) 
                             <id>{transactionId}</id>
                             <status>{(kind == "transaction_settled" ? "settled" : "settlement_declined")}</status>
                             <type>sale</type>
-                            <amount>{amount:F2}</amount>
+                            <amount>{formattedAmount}</amount>
                             <currency-iso-code>USD</currency-iso-code>
                             <created-at type="datetime">{timestamp}</created-at>
                             <updated-at type="datetime">{timestamp}</updated-at>
@@ -1599,7 +1663,7 @@ public class BraintreePaymentProvider(ILogger<BraintreePaymentProvider> logger) 
                     <subject>
                         <dispute>
                             <id>dp_{transactionId}</id>
-                            <amount-disputed>{amount:F2}</amount-disputed>
+                            <amount-disputed>{formattedAmount}</amount-disputed>
                             <amount-won>0.00</amount-won>
                             <case-number>CB123456</case-number>
                             <currency-iso-code>USD</currency-iso-code>
@@ -1610,7 +1674,7 @@ public class BraintreePaymentProvider(ILogger<BraintreePaymentProvider> logger) 
                             <reply-by-date type="date">{DateTime.UtcNow.AddDays(21):yyyy-MM-dd}</reply-by-date>
                             <transaction>
                                 <id>{transactionId}</id>
-                                <amount>{amount:F2}</amount>
+                                <amount>{formattedAmount}</amount>
                             </transaction>
                         </dispute>
                     </subject>
@@ -1630,7 +1694,7 @@ public class BraintreePaymentProvider(ILogger<BraintreePaymentProvider> logger) 
                             <transaction>
                                 <id>{transactionId}</id>
                                 <status>{(kind == "local_payment_completed" ? "settled" : kind == "local_payment_funded" ? "submitted_for_settlement" : kind == "local_payment_reversed" ? "voided" : "failed")}</status>
-                                <amount>{amount:F2}</amount>
+                                <amount>{formattedAmount}</amount>
                                 <currency-iso-code>EUR</currency-iso-code>
                             </transaction>
                             <funding-source>ideal</funding-source>
@@ -1677,7 +1741,7 @@ public class BraintreePaymentProvider(ILogger<BraintreePaymentProvider> logger) 
 
         // Try to get the numeric risk score first (available with Fraud Protection Advanced)
         if (!string.IsNullOrEmpty(riskData.TransactionRiskScore) &&
-            int.TryParse(riskData.TransactionRiskScore, out var numericScore))
+            int.TryParse(riskData.TransactionRiskScore, NumberStyles.Integer, CultureInfo.InvariantCulture, out var numericScore))
         {
             // Braintree risk scores are typically 0-99, map to 0-100
             return Math.Min(numericScore, 100);
@@ -1826,8 +1890,8 @@ public class BraintreePaymentProvider(ILogger<BraintreePaymentProvider> logger) 
                     MethodType = SavedPaymentMethodType.Card,
                     CardBrand = card.CardType.ToString(),
                     Last4 = card.LastFour,
-                    ExpiryMonth = int.TryParse(card.ExpirationMonth, out var month) ? month : (int?)null,
-                    ExpiryYear = int.TryParse(card.ExpirationYear, out var year) ? year : (int?)null,
+                    ExpiryMonth = int.TryParse(card.ExpirationMonth, NumberStyles.Integer, CultureInfo.InvariantCulture, out var month) ? month : (int?)null,
+                    ExpiryYear = int.TryParse(card.ExpirationYear, NumberStyles.Integer, CultureInfo.InvariantCulture, out var year) ? year : (int?)null,
                     DisplayLabel = $"{card.CardType} ending in {card.LastFour}",
                     ExtendedData = new Dictionary<string, object>
                     {

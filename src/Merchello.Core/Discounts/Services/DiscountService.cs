@@ -1,3 +1,5 @@
+using System.Collections.Concurrent;
+using System.Security.Cryptography;
 using Merchello.Core.Accounting.Models;
 using Merchello.Core.Data;
 using Merchello.Core.Discounts.Factories;
@@ -27,6 +29,29 @@ public class DiscountService(
 {
     private const string CodeChars = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
     private const int SqliteLockRetryAttempts = 4;
+    private const int QueryChunkSize = 500;
+
+    private static readonly ConcurrentDictionary<Guid, DiscountLockEntry> DiscountUsageLocks = new();
+    private static readonly Lock DiscountUsageLockTableGuard = new();
+
+    private sealed class DiscountLockEntry
+    {
+        public SemaphoreSlim Semaphore { get; } = new(1, 1);
+        public int RefCount;
+    }
+
+    private sealed class DiscountLockLease(Guid discountId, DiscountLockEntry entry) : IDisposable
+    {
+        private int _disposed;
+
+        public void Dispose()
+        {
+            if (Interlocked.Exchange(ref _disposed, 1) == 0)
+            {
+                ReleaseDiscountLockReference(discountId, entry, releaseSemaphore: true);
+            }
+        }
+    }
 
     #region CRUD Operations
 
@@ -120,6 +145,11 @@ public class DiscountService(
     /// <inheritdoc />
     public async Task<Discount?> GetByCodeAsync(string code, CancellationToken ct = default)
     {
+        if (string.IsNullOrWhiteSpace(code))
+        {
+            return null;
+        }
+
         var normalizedCode = code.Trim().ToUpperInvariant();
         using var scope = efCoreScopeProvider.CreateScope();
         var result = await scope.ExecuteWithContextAsync(async db =>
@@ -181,17 +211,38 @@ public class DiscountService(
         }
 
         // Validate BOGO config
-        if (parameters.Category == DiscountCategory.BuyXGetY && parameters.BuyXGetYConfig == null)
+        if (parameters.Category == DiscountCategory.BuyXGetY)
         {
-            result.AddErrorMessage("Buy X Get Y configuration is required for BOGO discounts.");
-            return result;
+            if (parameters.BuyXGetYConfig == null)
+            {
+                result.AddErrorMessage("Buy X Get Y configuration is required for BOGO discounts.");
+                return result;
+            }
+
+            var bogoError = ValidateBuyXGetYConfig(parameters.BuyXGetYConfig);
+            if (bogoError != null)
+            {
+                result.AddErrorMessage(bogoError);
+                return result;
+            }
         }
 
         // Validate Free Shipping config
-        if (parameters.Category == DiscountCategory.FreeShipping && parameters.FreeShippingConfig == null)
+        if (parameters.Category == DiscountCategory.FreeShipping)
         {
-            result.AddErrorMessage("Free shipping configuration is required for free shipping discounts.");
-            return result;
+            if (parameters.FreeShippingConfig == null)
+            {
+                result.AddErrorMessage("Free shipping configuration is required for free shipping discounts.");
+                return result;
+            }
+
+            if (parameters.FreeShippingConfig.ExcludeRatesOverAmount &&
+                parameters.FreeShippingConfig.ExcludeRatesOverValue.HasValue &&
+                parameters.FreeShippingConfig.ExcludeRatesOverValue.Value < 0)
+            {
+                result.AddErrorMessage("Shipping rate exclusion threshold cannot be negative.");
+                return result;
+            }
         }
 
         // Validate requirement value is non-negative
@@ -300,13 +351,100 @@ public class DiscountService(
             return result;
         }
 
-        // Validate code uniqueness if changing
-        if (parameters.Code != null && parameters.Code != discount.Code)
+        // Validate updated fields before mutating or notifying
+        if (parameters.Name != null && string.IsNullOrWhiteSpace(parameters.Name))
         {
-            var codeAvailable = await IsCodeAvailableAsync(parameters.Code, discountId, ct);
-            if (!codeAvailable)
+            result.AddErrorMessage("Discount name is required.");
+            scope.Complete();
+            return result;
+        }
+
+        if (discount.Method == DiscountMethod.Code && parameters.Code != null)
+        {
+            if (string.IsNullOrWhiteSpace(parameters.Code))
             {
-                result.AddErrorMessage($"Discount code '{parameters.Code}' is already in use.");
+                result.AddErrorMessage("Discount code is required for code-based discounts.");
+                scope.Complete();
+                return result;
+            }
+
+            var normalizedNewCode = parameters.Code.Trim().ToUpperInvariant();
+            if (!string.Equals(normalizedNewCode, discount.Code, StringComparison.OrdinalIgnoreCase))
+            {
+                var codeAvailable = await IsCodeAvailableAsync(normalizedNewCode, discountId, ct);
+                if (!codeAvailable)
+                {
+                    result.AddErrorMessage($"Discount code '{parameters.Code}' is already in use.");
+                    scope.Complete();
+                    return result;
+                }
+            }
+        }
+
+        var effectiveValueType = parameters.ValueType ?? discount.ValueType;
+        var effectiveValue = parameters.Value ?? discount.Value;
+        if (parameters.Value.HasValue && parameters.Value.Value <= 0)
+        {
+            result.AddErrorMessage("Discount value must be greater than zero.");
+            scope.Complete();
+            return result;
+        }
+
+        if ((parameters.Value.HasValue || parameters.ValueType.HasValue) &&
+            effectiveValueType == Accounting.Models.DiscountValueType.Percentage &&
+            effectiveValue > 100)
+        {
+            result.AddErrorMessage("Percentage discount cannot exceed 100%.");
+            scope.Complete();
+            return result;
+        }
+
+        var effectiveStartsAt = parameters.StartsAt ?? discount.StartsAt;
+        var effectiveEndsAt = parameters.ClearEndsAt
+            ? null
+            : parameters.EndsAt ?? discount.EndsAt;
+        if (effectiveEndsAt.HasValue && effectiveEndsAt.Value < effectiveStartsAt)
+        {
+            result.AddErrorMessage("End date must be after start date.");
+            scope.Complete();
+            return result;
+        }
+
+        if (parameters.RequirementValue.HasValue && parameters.RequirementValue.Value < 0)
+        {
+            result.AddErrorMessage("Requirement value cannot be negative.");
+            scope.Complete();
+            return result;
+        }
+
+        if (parameters.BuyXGetYConfig != null && discount.Category == DiscountCategory.BuyXGetY)
+        {
+            var bogoError = ValidateBuyXGetYConfig(parameters.BuyXGetYConfig);
+            if (bogoError != null)
+            {
+                result.AddErrorMessage(bogoError);
+                scope.Complete();
+                return result;
+            }
+        }
+
+        if (parameters.EligibilityRules != null)
+        {
+            var validationResult = await ValidateEligibilityRulesAsync(parameters.EligibilityRules, ct);
+            if (!string.IsNullOrEmpty(validationResult))
+            {
+                result.AddErrorMessage(validationResult);
+                scope.Complete();
+                return result;
+            }
+        }
+
+        if (parameters.TargetRules != null)
+        {
+            var validationResult = await ValidateTargetRulesAsync(parameters.TargetRules, ct);
+            if (!string.IsNullOrEmpty(validationResult))
+            {
+                result.AddErrorMessage(validationResult);
                 scope.Complete();
                 return result;
             }
@@ -405,38 +543,6 @@ public class DiscountService(
             else
             {
                 discount.Status = DiscountStatus.Active;
-            }
-        }
-
-        // Validate requirement value is non-negative
-        if (parameters.RequirementValue.HasValue && parameters.RequirementValue.Value < 0)
-        {
-            result.AddErrorMessage("Requirement value cannot be negative.");
-            scope.Complete();
-            return result;
-        }
-
-        // Validate eligibility rule references exist (if being updated)
-        if (parameters.EligibilityRules != null)
-        {
-            var validationResult = await ValidateEligibilityRulesAsync(parameters.EligibilityRules, ct);
-            if (!string.IsNullOrEmpty(validationResult))
-            {
-                result.AddErrorMessage(validationResult);
-                scope.Complete();
-                return result;
-            }
-        }
-
-        // Validate target rule references exist (if being updated)
-        if (parameters.TargetRules != null)
-        {
-            var validationResult = await ValidateTargetRulesAsync(parameters.TargetRules, ct);
-            if (!string.IsNullOrEmpty(validationResult))
-            {
-                result.AddErrorMessage(validationResult);
-                scope.Complete();
-                return result;
             }
         }
 
@@ -605,7 +711,11 @@ public class DiscountService(
     {
         return await UpdateStatusAsync(
             discountId,
-            DiscountStatus.Active,
+            (discount, now) => discount.EndsAt.HasValue && discount.EndsAt.Value < now
+                ? DiscountStatus.Expired
+                : discount.StartsAt > now
+                    ? DiscountStatus.Scheduled
+                    : DiscountStatus.Active,
             "Discount activation cancelled.",
             "Discount '{0}' activated.",
             "Activated discount {DiscountId}",
@@ -617,7 +727,7 @@ public class DiscountService(
     {
         return await UpdateStatusAsync(
             discountId,
-            DiscountStatus.Disabled,
+            (_, _) => DiscountStatus.Disabled,
             "Discount deactivation cancelled.",
             "Discount '{0}' deactivated.",
             "Deactivated discount {DiscountId}",
@@ -626,7 +736,7 @@ public class DiscountService(
 
     private async Task<CrudResult<Discount>> UpdateStatusAsync(
         Guid discountId,
-        DiscountStatus newStatus,
+        Func<Discount, DateTime, DiscountStatus> resolveStatus,
         string cancelledMessage,
         string successMessageFormat,
         string logMessageFormat,
@@ -645,7 +755,9 @@ public class DiscountService(
             return result;
         }
 
+        var now = DateTime.UtcNow;
         var oldStatus = discount.Status;
+        var newStatus = resolveStatus(discount, now);
 
         // Publish "Before" notification - handlers can cancel
         var statusChangingNotification = new DiscountStatusChangingNotification(discount, oldStatus, newStatus);
@@ -657,7 +769,7 @@ public class DiscountService(
         }
 
         discount.Status = newStatus;
-        discount.DateUpdated = DateTime.UtcNow;
+        discount.DateUpdated = now;
 
         await scope.ExecuteWithContextAsync<bool>(async db => { await db.SaveChangesAsync(ct); return true; });
         scope.Complete();
@@ -676,60 +788,109 @@ public class DiscountService(
     public async Task UpdateExpiredDiscountsAsync(CancellationToken ct = default)
     {
         var now = DateTime.UtcNow;
-        var (expiredDiscountsToNotify, activatedDiscountsToNotify) = await ExecuteWithSqliteLockRetryAsync(async () =>
-        {
-            var expiredToNotify = new List<Discount>();
-            var activatedToNotify = new List<Discount>();
 
-            using var scope = efCoreScopeProvider.CreateScope();
-            await scope.ExecuteWithContextAsync<bool>(async db =>
+        // Step 1: Read candidate transitions in a short read scope so cancelable notifications never run inside a write scope
+        List<Discount> expiredCandidates;
+        List<Discount> scheduledCandidates;
+        using (var readScope = efCoreScopeProvider.CreateScope())
+        {
+            (expiredCandidates, scheduledCandidates) = await readScope.ExecuteWithContextAsync(async db =>
             {
-                // Expire discounts that have passed their end date
-                var expiredDiscounts = await db.Discounts
+                var expired = await db.Discounts
+                    .AsNoTracking()
                     .Where(d =>
                         d.Status == DiscountStatus.Active &&
                         d.EndsAt.HasValue &&
                         d.EndsAt < now)
                     .ToListAsync(ct);
 
-                var expiredCount = 0;
-                foreach (var discount in expiredDiscounts)
-                {
-                    var changingNotification = new DiscountStatusChangingNotification(discount, DiscountStatus.Active, DiscountStatus.Expired);
-                    if (await notificationPublisher.PublishCancelableAsync(changingNotification, ct))
-                    {
-                        continue;
-                    }
-
-                    discount.Status = DiscountStatus.Expired;
-                    discount.DateUpdated = now;
-                    expiredCount++;
-                    expiredToNotify.Add(discount);
-                }
-
-                // Activate scheduled discounts that have reached their start date
-                var scheduledDiscounts = await db.Discounts
+                var scheduled = await db.Discounts
+                    .AsNoTracking()
                     .Where(d =>
                         d.Status == DiscountStatus.Scheduled &&
                         d.StartsAt <= now)
                     .ToListAsync(ct);
 
+                return (expired, scheduled);
+            });
+            readScope.Complete();
+        }
+
+        if (expiredCandidates.Count == 0 && scheduledCandidates.Count == 0)
+        {
+            return;
+        }
+
+        // Step 2: Publish cancelable notifications OUTSIDE any EFCoreScope
+        var approvedTransitions = new Dictionary<Guid, (DiscountStatus OldStatus, DiscountStatus NewStatus)>();
+
+        foreach (var discount in expiredCandidates)
+        {
+            var changingNotification = new DiscountStatusChangingNotification(discount, DiscountStatus.Active, DiscountStatus.Expired);
+            if (!await notificationPublisher.PublishCancelableAsync(changingNotification, ct))
+            {
+                approvedTransitions[discount.Id] = (DiscountStatus.Active, DiscountStatus.Expired);
+            }
+        }
+
+        foreach (var discount in scheduledCandidates)
+        {
+            var targetStatus = discount.EndsAt.HasValue && discount.EndsAt.Value < now
+                ? DiscountStatus.Expired
+                : DiscountStatus.Active;
+
+            var changingNotification = new DiscountStatusChangingNotification(discount, DiscountStatus.Scheduled, targetStatus);
+            if (!await notificationPublisher.PublishCancelableAsync(changingNotification, ct))
+            {
+                approvedTransitions[discount.Id] = (DiscountStatus.Scheduled, targetStatus);
+            }
+        }
+
+        if (approvedTransitions.Count == 0)
+        {
+            return;
+        }
+
+        // Step 3: Persist approved transitions in a short write scope with SQLite lock retry
+        var approvedIds = approvedTransitions.Keys.ToList();
+        var updatedTransitions = await ExecuteWithSqliteLockRetryAsync(async () =>
+        {
+            var persisted = new List<(Discount Discount, DiscountStatus OldStatus, DiscountStatus NewStatus)>();
+
+            using var writeScope = efCoreScopeProvider.CreateScope();
+            await writeScope.ExecuteWithContextAsync<bool>(async db =>
+            {
+                var discountsToUpdate = await db.Discounts
+                    .Where(d => approvedIds.Contains(d.Id))
+                    .ToListAsync(ct);
+
+                var expiredCount = 0;
                 var activatedCount = 0;
-                foreach (var discount in scheduledDiscounts)
+
+                foreach (var discount in discountsToUpdate)
                 {
-                    var changingNotification = new DiscountStatusChangingNotification(discount, DiscountStatus.Scheduled, DiscountStatus.Active);
-                    if (await notificationPublisher.PublishCancelableAsync(changingNotification, ct))
+                    if (!approvedTransitions.TryGetValue(discount.Id, out var transition))
                     {
                         continue;
                     }
 
-                    discount.Status = DiscountStatus.Active;
+                    // Re-verify status still matches expected starting state
+                    if (discount.Status != transition.OldStatus)
+                    {
+                        continue;
+                    }
+
+                    discount.Status = transition.NewStatus;
                     discount.DateUpdated = now;
-                    activatedCount++;
-                    activatedToNotify.Add(discount);
+                    persisted.Add((discount, transition.OldStatus, transition.NewStatus));
+
+                    if (transition.NewStatus == DiscountStatus.Expired)
+                        expiredCount++;
+                    else if (transition.NewStatus == DiscountStatus.Active)
+                        activatedCount++;
                 }
 
-                if (expiredCount > 0 || activatedCount > 0)
+                if (persisted.Count > 0)
                 {
                     await db.SaveChangesAsync(ct);
                     logger.LogInformation(
@@ -741,21 +902,15 @@ public class DiscountService(
                 return true;
             });
 
-            scope.Complete();
-            return (expiredToNotify, activatedToNotify);
+            writeScope.Complete();
+            return persisted;
         }, ct);
 
-        // Publish notifications AFTER scope completion to avoid nested scope issues
-        foreach (var discount in expiredDiscountsToNotify)
+        // Step 4: Publish "After" notifications AFTER scope completion
+        foreach (var (discount, oldStatus, newStatus) in updatedTransitions)
         {
             await notificationPublisher.PublishAsync(
-                new DiscountStatusChangedNotification(discount, DiscountStatus.Active, DiscountStatus.Expired), ct);
-        }
-
-        foreach (var discount in activatedDiscountsToNotify)
-        {
-            await notificationPublisher.PublishAsync(
-                new DiscountStatusChangedNotification(discount, DiscountStatus.Scheduled, DiscountStatus.Active), ct);
+                new DiscountStatusChangedNotification(discount, oldStatus, newStatus), ct);
         }
     }
 
@@ -766,10 +921,35 @@ public class DiscountService(
     /// <inheritdoc />
     public string GenerateUniqueCode(int length = 8)
     {
+        var clampedLength = Math.Clamp(length, 4, 32);
+        const int maxAttempts = 10;
+
+        for (var attempt = 0; attempt < maxAttempts; attempt++)
+        {
+            var candidate = CreateRandomCode(clampedLength);
+
+            using var scope = efCoreScopeProvider.CreateScope();
+            var exists = scope.ExecuteWithContextAsync(db =>
+                Task.FromResult(db.Discounts.AsNoTracking().Any(d => d.Code == candidate)))
+                .GetAwaiter()
+                .GetResult();
+            scope.Complete();
+
+            if (!exists)
+            {
+                return candidate;
+            }
+        }
+
+        return CreateRandomCode(clampedLength);
+    }
+
+    private static string CreateRandomCode(int length)
+    {
         var code = new char[length];
         for (var i = 0; i < length; i++)
         {
-            code[i] = CodeChars[Random.Shared.Next(CodeChars.Length)];
+            code[i] = CodeChars[RandomNumberGenerator.GetInt32(CodeChars.Length)];
         }
         return new string(code);
     }
@@ -777,11 +957,16 @@ public class DiscountService(
     /// <inheritdoc />
     public async Task<bool> IsCodeAvailableAsync(string code, Guid? excludeDiscountId = null, CancellationToken ct = default)
     {
+        if (string.IsNullOrWhiteSpace(code))
+        {
+            return false;
+        }
+
         var normalizedCode = code.Trim().ToUpperInvariant();
         using var scope = efCoreScopeProvider.CreateScope();
         var exists = await scope.ExecuteWithContextAsync(async db =>
         {
-            var query = db.Discounts.Where(d => d.Code == normalizedCode);
+            var query = db.Discounts.AsNoTracking().Where(d => d.Code == normalizedCode);
             if (excludeDiscountId.HasValue)
             {
                 query = query.Where(d => d.Id != excludeDiscountId.Value);
@@ -803,7 +988,9 @@ public class DiscountService(
         var count = await scope.ExecuteWithContextAsync(async db =>
             await db.DiscountUsages
                 .AsNoTracking()
-                .CountAsync(u => u.DiscountId == discountId, ct));
+                .Where(u => u.DiscountId == discountId &&
+                            !db.Invoices.Any(i => i.Id == u.InvoiceId && (i.IsDeleted || i.IsCancelled)))
+                .CountAsync(ct));
         scope.Complete();
         return count;
     }
@@ -811,7 +998,8 @@ public class DiscountService(
     /// <inheritdoc />
     public async Task<Dictionary<Guid, int>> GetUsageCountsAsync(List<Guid> discountIds, CancellationToken ct = default)
     {
-        if (discountIds.Count == 0)
+        var distinctIds = discountIds.Distinct().ToList();
+        if (distinctIds.Count == 0)
         {
             return [];
         }
@@ -819,15 +1007,27 @@ public class DiscountService(
         using var scope = efCoreScopeProvider.CreateScope();
         var result = await scope.ExecuteWithContextAsync(async db =>
         {
-            var usageCounts = await db.DiscountUsages
-                .AsNoTracking()
-                .Where(u => discountIds.Contains(u.DiscountId))
-                .GroupBy(u => u.DiscountId)
-                .Select(g => new { DiscountId = g.Key, Count = g.Count() })
-                .ToDictionaryAsync(x => x.DiscountId, x => x.Count, ct);
+            var usageCounts = new Dictionary<Guid, int>();
+
+            foreach (var chunk in distinctIds.Chunk(QueryChunkSize))
+            {
+                var chunkList = chunk.ToList();
+                var chunkCounts = await db.DiscountUsages
+                    .AsNoTracking()
+                    .Where(u => chunkList.Contains(u.DiscountId) &&
+                                !db.Invoices.Any(i => i.Id == u.InvoiceId && (i.IsDeleted || i.IsCancelled)))
+                    .GroupBy(u => u.DiscountId)
+                    .Select(g => new { DiscountId = g.Key, Count = g.Count() })
+                    .ToListAsync(ct);
+
+                foreach (var row in chunkCounts)
+                {
+                    usageCounts[row.DiscountId] = row.Count;
+                }
+            }
 
             // Ensure all requested IDs are in the result (with 0 if no usage)
-            foreach (var id in discountIds)
+            foreach (var id in distinctIds)
             {
                 usageCounts.TryAdd(id, 0);
             }
@@ -845,7 +1045,26 @@ public class DiscountService(
         var count = await scope.ExecuteWithContextAsync(async db =>
             await db.DiscountUsages
                 .AsNoTracking()
-                .CountAsync(u => u.DiscountId == discountId && u.CustomerId == customerId, ct));
+                .Where(u => u.DiscountId == discountId &&
+                            u.CustomerId == customerId &&
+                            !db.Invoices.Any(i => i.Id == u.InvoiceId && (i.IsDeleted || i.IsCancelled)))
+                .CountAsync(ct));
+        scope.Complete();
+        return count;
+    }
+
+    /// <inheritdoc />
+    public async Task<int> GetCustomerUsageCountByEmailAsync(Guid discountId, string email, CancellationToken ct = default)
+    {
+        if (string.IsNullOrWhiteSpace(email))
+        {
+            return 0;
+        }
+
+        var normalizedEmail = email.Trim().ToLowerInvariant();
+        using var scope = efCoreScopeProvider.CreateScope();
+        var count = await scope.ExecuteWithContextAsync(async db =>
+            await CountUsageByEmailInContextAsync(db, discountId, normalizedEmail, ct));
         scope.Complete();
         return count;
     }
@@ -860,6 +1079,9 @@ public class DiscountService(
         int? perCustomerLimit,
         CancellationToken ct = default)
     {
+        // Serialize limit-checked usage recording per discount to prevent TOCTOU race across concurrent checkouts
+        using var discountLock = await AcquireDiscountLockAsync(discountId, ct);
+
         using var scope = efCoreScopeProvider.CreateScope();
         try
         {
@@ -875,11 +1097,12 @@ public class DiscountService(
                     return false;
                 }
 
-                // Check total usage limit
+                // Check total usage limit (excluding deleted/cancelled invoices)
                 if (totalUsageLimit.HasValue)
                 {
                     var currentCount = await db.DiscountUsages
-                        .CountAsync(u => u.DiscountId == discountId, ct);
+                        .CountAsync(u => u.DiscountId == discountId &&
+                                         !db.Invoices.Any(i => i.Id == u.InvoiceId && (i.IsDeleted || i.IsCancelled)), ct);
 
                     if (currentCount >= totalUsageLimit.Value)
                     {
@@ -889,17 +1112,66 @@ public class DiscountService(
                     }
                 }
 
-                // Check per-customer usage limit
-                if (perCustomerLimit.HasValue && customerId.HasValue)
+                // Check per-customer usage limit (enforced for both registered customers and guest emails)
+                var effectiveCustomerId = customerId;
+                if (perCustomerLimit.HasValue)
                 {
-                    var customerCount = await db.DiscountUsages
-                        .CountAsync(u => u.DiscountId == discountId && u.CustomerId == customerId.Value, ct);
-
-                    if (customerCount >= perCustomerLimit.Value)
+                    if (effectiveCustomerId.HasValue)
                     {
-                        logger.LogInformation("Customer {CustomerId} has reached usage limit of {Limit} for discount {DiscountId}",
-                            customerId.Value, perCustomerLimit.Value, discountId);
-                        return false;
+                        var customerCount = await db.DiscountUsages
+                            .CountAsync(u => u.DiscountId == discountId &&
+                                             u.CustomerId == effectiveCustomerId.Value &&
+                                             !db.Invoices.Any(i => i.Id == u.InvoiceId && (i.IsDeleted || i.IsCancelled)), ct);
+
+                        if (customerCount >= perCustomerLimit.Value)
+                        {
+                            logger.LogInformation("Customer {CustomerId} has reached usage limit of {Limit} for discount {DiscountId}",
+                                effectiveCustomerId.Value, perCustomerLimit.Value, discountId);
+                            return false;
+                        }
+                    }
+                    else
+                    {
+                        var invoiceInfo = await db.Invoices
+                            .AsNoTracking()
+                            .Where(i => i.Id == invoiceId)
+                            .Select(i => new { i.CustomerId, i.BillingAddress })
+                            .FirstOrDefaultAsync(ct);
+
+                        if (invoiceInfo != null && invoiceInfo.CustomerId != Guid.Empty)
+                        {
+                            effectiveCustomerId = invoiceInfo.CustomerId;
+                            var customerCount = await db.DiscountUsages
+                                .CountAsync(u => u.DiscountId == discountId &&
+                                                 u.CustomerId == effectiveCustomerId.Value &&
+                                                 !db.Invoices.Any(i => i.Id == u.InvoiceId && (i.IsDeleted || i.IsCancelled)), ct);
+
+                            if (customerCount >= perCustomerLimit.Value)
+                            {
+                                logger.LogInformation("Customer {CustomerId} has reached usage limit of {Limit} for discount {DiscountId}",
+                                    effectiveCustomerId.Value, perCustomerLimit.Value, discountId);
+                                return false;
+                            }
+                        }
+                        else if (!string.IsNullOrWhiteSpace(invoiceInfo?.BillingAddress?.Email))
+                        {
+                            var normalizedEmail = invoiceInfo.BillingAddress.Email.Trim().ToLowerInvariant();
+                            var emailCount = await CountUsageByEmailInContextAsync(db, discountId, normalizedEmail, ct);
+                            if (emailCount >= perCustomerLimit.Value)
+                            {
+                                logger.LogInformation("Guest email has reached usage limit of {Limit} for discount {DiscountId}",
+                                    perCustomerLimit.Value, discountId);
+                                return false;
+                            }
+                        }
+                        else
+                        {
+                            // Fail closed: cannot enforce per-customer usage limit without customer identity or email
+                            logger.LogWarning(
+                                "Cannot enforce per-customer usage limit for discount {DiscountId} on invoice {InvoiceId} without customer identity",
+                                discountId, invoiceId);
+                            return false;
+                        }
                     }
                 }
 
@@ -909,7 +1181,7 @@ public class DiscountService(
                     Id = Guid.NewGuid(),
                     DiscountId = discountId,
                     InvoiceId = invoiceId,
-                    CustomerId = customerId,
+                    CustomerId = effectiveCustomerId,
                     Amount = amount,
                     DateCreated = DateTime.UtcNow
                 };
@@ -964,12 +1236,9 @@ public class DiscountService(
         GetDiscountPerformanceParameters parameters,
         CancellationToken ct = default)
     {
-        var discountIdString = parameters.DiscountId.ToString();
-
         using var scope = efCoreScopeProvider.CreateScope();
         var result = await scope.ExecuteWithContextAsync(async db =>
         {
-            // Get discount
             var discount = await db.Discounts
                 .AsNoTracking()
                 .FirstOrDefaultAsync(d => d.Id == parameters.DiscountId, ct);
@@ -983,57 +1252,83 @@ public class DiscountService(
             var effectiveEndDate = parameters.EndDate ?? DateTime.UtcNow;
             var effectiveStartDate = parameters.StartDate ?? effectiveEndDate.AddDays(-30);
 
-            // Get all discount line items from valid invoices
-            var allDiscountLineItems = await db.LineItems
-                .Include(li => li.Order)
-                    .ThenInclude(o => o!.Invoice)
+            // Lightweight no-tracking projection of discount line items from valid invoices
+            var discountLineItems = await db.LineItems
+                .AsNoTracking()
                 .Where(li => li.LineItemType == LineItemType.Discount)
                 .Where(li => li.Order != null && li.Order.Invoice != null)
                 .Where(li => !li.Order!.Invoice!.IsDeleted && !li.Order.Invoice.IsCancelled)
+                .Select(li => new
+                {
+                    li.ExtendedData,
+                    li.Amount,
+                    li.AmountInStoreCurrency,
+                    li.Quantity,
+                    InvoiceId = li.Order!.InvoiceId,
+                    CustomerId = li.Order.Invoice!.CustomerId,
+                    InvoiceTotal = li.Order.Invoice.TotalInStoreCurrency ?? li.Order.Invoice.Total,
+                    InvoiceDateCreated = li.Order.Invoice.DateCreated
+                })
                 .ToListAsync(ct);
 
-            // Filter to this specific discount
-            var usageItems = allDiscountLineItems
-                .Where(li => li.ExtendedData.TryGetValue(Constants.ExtendedDataKeys.DiscountId, out var id)
-                             && id?.ToString() == discountIdString)
-                .ToList();
+            var usageByInvoiceMap = discountLineItems
+                .Where(li => TryExtractDiscountId(li.ExtendedData, out var id) && id == parameters.DiscountId)
+                .GroupBy(li => li.InvoiceId)
+                .ToDictionary(
+                    g => g.Key,
+                    g => (
+                        CustomerId: g.First().CustomerId,
+                        DiscountAmount: Math.Abs(g.Sum(li => (li.AmountInStoreCurrency ?? li.Amount) * li.Quantity)),
+                        InvoiceTotal: g.First().InvoiceTotal,
+                        DateUsed: g.First().InvoiceDateCreated
+                    ));
 
-            // Group by invoice to get unique usage instances
-            var usageByInvoice = usageItems
-                .GroupBy(li => li.Order!.InvoiceId)
-                .Select(g => new
+            // Reconcile with DiscountUsages (e.g., shipping discounts without discount line items)
+            var recordedUsages = await (
+                from u in db.DiscountUsages.AsNoTracking()
+                join i in db.Invoices.AsNoTracking() on u.InvoiceId equals i.Id
+                where u.DiscountId == parameters.DiscountId && !i.IsDeleted && !i.IsCancelled
+                select new
                 {
-                    InvoiceId = g.Key,
-                    Invoice = g.First().Order!.Invoice!,
-                    DiscountAmount = Math.Abs(g.Sum(li => (li.AmountInStoreCurrency ?? li.Amount) * li.Quantity)),
-                    DateUsed = g.First().Order!.Invoice!.DateCreated
-                })
-                .ToList();
+                    u.InvoiceId,
+                    CustomerId = u.CustomerId ?? i.CustomerId,
+                    u.Amount,
+                    InvoiceTotal = i.TotalInStoreCurrency ?? i.Total,
+                    DateUsed = i.DateCreated
+                }
+            ).ToListAsync(ct);
 
+            foreach (var usage in recordedUsages)
+            {
+                usageByInvoiceMap.TryAdd(
+                    usage.InvoiceId,
+                    (usage.CustomerId, Math.Abs(usage.Amount), usage.InvoiceTotal, usage.DateUsed));
+            }
+
+            var usageByInvoice = usageByInvoiceMap.Values.ToList();
             var totalUsageCount = usageByInvoice.Count;
-            var uniqueCustomers = usageByInvoice.Select(u => u.Invoice.CustomerId).Distinct().Count();
+            var uniqueCustomers = usageByInvoice
+                .Where(u => u.CustomerId != Guid.Empty)
+                .Select(u => u.CustomerId)
+                .Distinct()
+                .Count();
             var totalDiscountAmount = usageByInvoice.Sum(u => u.DiscountAmount);
 
             var averageDiscountPerUse = totalUsageCount > 0
                 ? totalDiscountAmount / totalUsageCount
-                : 0;
+                : 0m;
 
-            // Calculate remaining uses
             int? remainingUses = null;
             if (discount.TotalUsageLimit.HasValue)
             {
                 remainingUses = Math.Max(0, discount.TotalUsageLimit.Value - totalUsageCount);
             }
 
-            // Calculate order revenue from invoices that used this discount
-            var totalOrderRevenue = usageByInvoice.Sum(u => u.Invoice.TotalInStoreCurrency ?? u.Invoice.Total);
-            var orderCount = usageByInvoice.Count;
+            var totalOrderRevenue = usageByInvoice.Sum(u => u.InvoiceTotal);
+            var averageOrderValue = totalUsageCount > 0
+                ? totalOrderRevenue / totalUsageCount
+                : 0m;
 
-            var averageOrderValue = orderCount > 0
-                ? totalOrderRevenue / orderCount
-                : 0;
-
-            // Timeline data
             DateTime? firstUsed = usageByInvoice.Count > 0
                 ? usageByInvoice.Min(u => u.DateUsed)
                 : null;
@@ -1042,7 +1337,6 @@ public class DiscountService(
                 ? usageByInvoice.Max(u => u.DateUsed)
                 : null;
 
-            // Usage by date (within range)
             var usageByDate = usageByInvoice
                 .Where(u => u.DateUsed >= effectiveStartDate && u.DateUsed <= effectiveEndDate)
                 .GroupBy(u => u.DateUsed.Date)
@@ -1085,7 +1379,6 @@ public class DiscountService(
         using var scope = efCoreScopeProvider.CreateScope();
         var result = await scope.ExecuteWithContextAsync(async db =>
         {
-            // Get all discounts matching filters
             var discountQuery = db.Discounts.AsNoTracking().AsQueryable();
 
             if (parameters.Status.HasValue)
@@ -1103,18 +1396,23 @@ public class DiscountService(
                 discountQuery = discountQuery.Where(d => d.Method == parameters.Method.Value);
             }
 
-            var discounts = await discountQuery.ToListAsync(ct);
-            var discountIds = discounts.Select(d => d.Id.ToString()).ToHashSet();
+            var discounts = await discountQuery
+                .Select(d => new { d.Id, d.Name, d.Code, d.Status, d.Category })
+                .ToListAsync(ct);
 
-            // Get all discount line items from valid invoices
+            var discountIdSet = discounts.Select(d => d.Id).ToHashSet();
+            if (discountIdSet.Count == 0)
+            {
+                return [];
+            }
+
+            // Lightweight no-tracking projection of discount line items
             var lineItemQuery = db.LineItems
-                .Include(li => li.Order)
-                    .ThenInclude(o => o!.Invoice)
+                .AsNoTracking()
                 .Where(li => li.LineItemType == LineItemType.Discount)
                 .Where(li => li.Order != null && li.Order.Invoice != null)
                 .Where(li => !li.Order!.Invoice!.IsDeleted && !li.Order.Invoice.IsCancelled);
 
-            // Apply date filters
             if (parameters.StartDate.HasValue)
             {
                 lineItemQuery = lineItemQuery.Where(li => li.Order!.Invoice!.DateCreated >= parameters.StartDate.Value);
@@ -1125,43 +1423,90 @@ public class DiscountService(
                 lineItemQuery = lineItemQuery.Where(li => li.Order!.Invoice!.DateCreated <= parameters.EndDate.Value);
             }
 
-            var allDiscountLineItems = await lineItemQuery.ToListAsync(ct);
+            var projectedLineItems = await lineItemQuery
+                .Select(li => new
+                {
+                    li.ExtendedData,
+                    li.Amount,
+                    li.AmountInStoreCurrency,
+                    li.Quantity,
+                    InvoiceId = li.Order!.InvoiceId,
+                    CustomerId = li.Order.Invoice!.CustomerId,
+                    DateUsed = li.Order.Invoice.DateCreated
+                })
+                .ToListAsync(ct);
 
-            // Filter to only the discounts we care about and group by discount
-            var usageByDiscount = allDiscountLineItems
-                .Where(li => li.ExtendedData.TryGetValue(Constants.ExtendedDataKeys.DiscountId, out var id)
-                             && discountIds.Contains(id?.ToString() ?? ""))
-                .GroupBy(li => li.ExtendedData[Constants.ExtendedDataKeys.DiscountId]?.ToString() ?? "")
-                .ToDictionary(
-                    g => g.Key,
-                    g =>
+            var usagesByDiscount = new Dictionary<Guid, Dictionary<Guid, (Guid CustomerId, decimal DiscountAmount, DateTime DateUsed)>>();
+
+            foreach (var group in projectedLineItems
+                .Select(li => (HasId: TryExtractDiscountId(li.ExtendedData, out var id), DiscountId: id, Item: li))
+                .Where(x => x.HasId && discountIdSet.Contains(x.DiscountId))
+                .GroupBy(x => x.DiscountId))
+            {
+                var invoiceMap = group
+                    .GroupBy(x => x.Item.InvoiceId)
+                    .ToDictionary(
+                        ig => ig.Key,
+                        ig => (
+                            CustomerId: ig.First().Item.CustomerId,
+                            DiscountAmount: Math.Abs(ig.Sum(x => (x.Item.AmountInStoreCurrency ?? x.Item.Amount) * x.Item.Quantity)),
+                            DateUsed: ig.First().Item.DateUsed
+                        ));
+                usagesByDiscount[group.Key] = invoiceMap;
+            }
+
+            // Reconcile with DiscountUsages for shipping discounts and any usages without discount line items
+            var discountIdList = discountIdSet.ToList();
+            foreach (var chunk in discountIdList.Chunk(QueryChunkSize))
+            {
+                var chunkList = chunk.ToList();
+                var usageQuery =
+                    from u in db.DiscountUsages.AsNoTracking()
+                    join i in db.Invoices.AsNoTracking() on u.InvoiceId equals i.Id
+                    where chunkList.Contains(u.DiscountId) && !i.IsDeleted && !i.IsCancelled
+                    select new
                     {
-                        var usageByInvoice = g
-                            .GroupBy(li => li.Order!.InvoiceId)
-                            .Select(ig => new
-                            {
-                                InvoiceId = ig.Key,
-                                Invoice = ig.First().Order!.Invoice!,
-                                DiscountAmount = Math.Abs(ig.Sum(li => (li.AmountInStoreCurrency ?? li.Amount) * li.Quantity)),
-                                DateUsed = ig.First().Order!.Invoice!.DateCreated
-                            })
-                            .ToList();
+                        u.DiscountId,
+                        u.InvoiceId,
+                        CustomerId = u.CustomerId ?? i.CustomerId,
+                        u.Amount,
+                        DateUsed = i.DateCreated
+                    };
 
-                        return new
-                        {
-                            UsageCount = usageByInvoice.Count,
-                            UniqueCustomers = usageByInvoice.Select(u => u.Invoice.CustomerId).Distinct().Count(),
-                            TotalAmount = usageByInvoice.Sum(u => u.DiscountAmount),
-                            FirstUsed = usageByInvoice.Count > 0 ? usageByInvoice.Min(u => u.DateUsed) : (DateTime?)null,
-                            LastUsed = usageByInvoice.Count > 0 ? usageByInvoice.Max(u => u.DateUsed) : (DateTime?)null
-                        };
-                    });
+                if (parameters.StartDate.HasValue)
+                {
+                    usageQuery = usageQuery.Where(x => x.DateUsed >= parameters.StartDate.Value);
+                }
 
-            // Build summary for all discounts (including those with no usage)
+                if (parameters.EndDate.HasValue)
+                {
+                    usageQuery = usageQuery.Where(x => x.DateUsed <= parameters.EndDate.Value);
+                }
+
+                var recordedRows = await usageQuery.ToListAsync(ct);
+                foreach (var row in recordedRows)
+                {
+                    if (!usagesByDiscount.TryGetValue(row.DiscountId, out var invoiceMap))
+                    {
+                        invoiceMap = [];
+                        usagesByDiscount[row.DiscountId] = invoiceMap;
+                    }
+
+                    invoiceMap.TryAdd(row.InvoiceId, (row.CustomerId, Math.Abs(row.Amount), row.DateUsed));
+                }
+            }
+
             var summaries = discounts.Select(d =>
             {
-                var discountIdStr = d.Id.ToString();
-                var hasUsage = usageByDiscount.TryGetValue(discountIdStr, out var usage);
+                var hasUsage = usagesByDiscount.TryGetValue(d.Id, out var invoiceMap) && invoiceMap.Count > 0;
+                var usageValues = hasUsage ? invoiceMap!.Values.ToList() : [];
+                var usageCount = usageValues.Count;
+                var totalAmount = usageValues.Sum(u => u.DiscountAmount);
+                var uniqueCustomers = usageValues
+                    .Where(u => u.CustomerId != Guid.Empty)
+                    .Select(u => u.CustomerId)
+                    .Distinct()
+                    .Count();
 
                 return new Dtos.DiscountUsageSummaryDto
                 {
@@ -1170,18 +1515,15 @@ public class DiscountService(
                     Code = d.Code,
                     Status = d.Status,
                     Category = d.Category,
-                    TotalUsageCount = hasUsage ? usage!.UsageCount : 0,
-                    UniqueCustomersCount = hasUsage ? usage!.UniqueCustomers : 0,
-                    TotalDiscountAmount = hasUsage ? usage!.TotalAmount : 0,
-                    AverageDiscountPerUse = hasUsage && usage!.UsageCount > 0
-                        ? usage.TotalAmount / usage.UsageCount
-                        : 0,
-                    FirstUsed = hasUsage ? usage!.FirstUsed : null,
-                    LastUsed = hasUsage ? usage!.LastUsed : null
+                    TotalUsageCount = usageCount,
+                    UniqueCustomersCount = uniqueCustomers,
+                    TotalDiscountAmount = totalAmount,
+                    AverageDiscountPerUse = usageCount > 0 ? totalAmount / usageCount : 0m,
+                    FirstUsed = hasUsage ? usageValues.Min(u => u.DateUsed) : null,
+                    LastUsed = hasUsage ? usageValues.Max(u => u.DateUsed) : null
                 };
             }).ToList();
 
-            // Apply ordering
             summaries = parameters.OrderBy switch
             {
                 DiscountReportOrderBy.TotalUsage => parameters.Descending
@@ -1201,7 +1543,6 @@ public class DiscountService(
                     : summaries.OrderBy(s => s.TotalUsageCount).ToList()
             };
 
-            // Apply top limit
             if (parameters.Top.HasValue)
             {
                 summaries = summaries.Take(parameters.Top.Value).ToList();
@@ -1212,6 +1553,129 @@ public class DiscountService(
 
         scope.Complete();
         return result;
+    }
+
+    private static bool TryExtractDiscountId(Dictionary<string, object> extendedData, out Guid discountId)
+    {
+        discountId = Guid.Empty;
+        if (!extendedData.TryGetValue(Constants.ExtendedDataKeys.DiscountId, out var rawValue) || rawValue == null)
+        {
+            return false;
+        }
+
+        var unwrapped = rawValue.UnwrapJsonElement();
+        if (unwrapped is Guid guidValue)
+        {
+            discountId = guidValue;
+            return guidValue != Guid.Empty;
+        }
+
+        return Guid.TryParse(unwrapped?.ToString(), out discountId) && discountId != Guid.Empty;
+    }
+
+    private static async Task<int> CountUsageByEmailInContextAsync(
+        MerchelloDbContext db,
+        Guid discountId,
+        string normalizedEmail,
+        CancellationToken ct)
+    {
+        var matchingCustomerIds = await db.Customers
+            .AsNoTracking()
+            .Where(c => c.Email.ToLower() == normalizedEmail)
+            .Select(c => c.Id)
+            .ToListAsync(ct);
+
+        var customerIdSet = matchingCustomerIds.ToHashSet();
+
+        var usages = await (
+            from u in db.DiscountUsages.AsNoTracking()
+            join i in db.Invoices.AsNoTracking() on u.InvoiceId equals i.Id
+            where u.DiscountId == discountId && !i.IsDeleted && !i.IsCancelled
+            select new { u.CustomerId, InvoiceCustomerId = i.CustomerId, i.BillingAddress }
+        ).ToListAsync(ct);
+
+        return usages.Count(x =>
+            (x.CustomerId.HasValue && customerIdSet.Contains(x.CustomerId.Value)) ||
+            (x.InvoiceCustomerId != Guid.Empty && customerIdSet.Contains(x.InvoiceCustomerId)) ||
+            string.Equals(x.BillingAddress?.Email?.Trim(), normalizedEmail, StringComparison.OrdinalIgnoreCase));
+    }
+
+    private static string? ValidateBuyXGetYConfig(CreateBuyXGetYParameters config)
+    {
+        if (config.BuyTriggerValue <= 0)
+        {
+            return "Buy trigger value must be greater than zero.";
+        }
+
+        if (config.GetQuantity <= 0)
+        {
+            return "Get quantity must be greater than zero.";
+        }
+
+        if (config.GetValueType == Accounting.Models.DiscountValueType.Percentage &&
+            (config.GetValue <= 0 || config.GetValue > 100))
+        {
+            return "Buy X Get Y percentage discount must be between 0 and 100.";
+        }
+
+        if (config.GetValueType == Accounting.Models.DiscountValueType.FixedAmount && config.GetValue <= 0)
+        {
+            return "Buy X Get Y fixed discount amount must be greater than zero.";
+        }
+
+        return null;
+    }
+
+    private static async Task<IDisposable> AcquireDiscountLockAsync(Guid discountId, CancellationToken ct)
+    {
+        DiscountLockEntry entry;
+        lock (DiscountUsageLockTableGuard)
+        {
+            if (!DiscountUsageLocks.TryGetValue(discountId, out entry!))
+            {
+                entry = new DiscountLockEntry();
+                DiscountUsageLocks[discountId] = entry;
+            }
+
+            entry.RefCount++;
+        }
+
+        try
+        {
+            await entry.Semaphore.WaitAsync(ct);
+            return new DiscountLockLease(discountId, entry);
+        }
+        catch
+        {
+            ReleaseDiscountLockReference(discountId, entry, releaseSemaphore: false);
+            throw;
+        }
+    }
+
+    private static void ReleaseDiscountLockReference(Guid discountId, DiscountLockEntry entry, bool releaseSemaphore)
+    {
+        if (releaseSemaphore)
+        {
+            entry.Semaphore.Release();
+        }
+
+        var shouldDispose = false;
+        lock (DiscountUsageLockTableGuard)
+        {
+            entry.RefCount--;
+            if (entry.RefCount == 0 &&
+                DiscountUsageLocks.TryGetValue(discountId, out var current) &&
+                ReferenceEquals(current, entry))
+            {
+                DiscountUsageLocks.TryRemove(discountId, out _);
+                shouldDispose = true;
+            }
+        }
+
+        if (shouldDispose)
+        {
+            entry.Semaphore.Dispose();
+        }
     }
 
     #endregion
@@ -1269,6 +1733,7 @@ public class DiscountService(
 
     /// <summary>
     /// Validates that all referenced IDs in eligibility rules actually exist.
+    /// Deduplicates input IDs before querying.
     /// </summary>
     private async Task<string?> ValidateEligibilityRulesAsync(
         List<CreateDiscountEligibilityRuleParameters> rules,
@@ -1282,35 +1747,35 @@ public class DiscountService(
                 if (rule.EligibilityIds == null || rule.EligibilityIds.Count == 0)
                     continue;
 
+                var distinctIds = rule.EligibilityIds.Distinct().ToList();
+
                 switch (rule.EligibilityType)
                 {
                     case DiscountEligibilityType.SpecificCustomers:
-                        var customerCount = await db.Customers
-                            .CountAsync(c => rule.EligibilityIds.Contains(c.Id), ct);
-                        if (customerCount != rule.EligibilityIds.Count)
+                    {
+                        var existingIds = await LoadExistingIdsAsync(
+                            distinctIds,
+                            chunk => db.Customers.AsNoTracking().Where(c => chunk.Contains(c.Id)).Select(c => c.Id).ToListAsync(ct));
+                        var missingIds = distinctIds.Except(existingIds).ToList();
+                        if (missingIds.Count > 0)
                         {
-                            var existingIds = await db.Customers
-                                .Where(c => rule.EligibilityIds.Contains(c.Id))
-                                .Select(c => c.Id)
-                                .ToListAsync(ct);
-                            var missingIds = rule.EligibilityIds.Except(existingIds).ToList();
                             return $"Customer IDs not found: {string.Join(", ", missingIds)}";
                         }
                         break;
+                    }
 
                     case DiscountEligibilityType.CustomerSegments:
-                        var segmentCount = await db.CustomerSegments
-                            .CountAsync(s => rule.EligibilityIds.Contains(s.Id), ct);
-                        if (segmentCount != rule.EligibilityIds.Count)
+                    {
+                        var existingIds = await LoadExistingIdsAsync(
+                            distinctIds,
+                            chunk => db.CustomerSegments.AsNoTracking().Where(s => chunk.Contains(s.Id)).Select(s => s.Id).ToListAsync(ct));
+                        var missingIds = distinctIds.Except(existingIds).ToList();
+                        if (missingIds.Count > 0)
                         {
-                            var existingIds = await db.CustomerSegments
-                                .Where(s => rule.EligibilityIds.Contains(s.Id))
-                                .Select(s => s.Id)
-                                .ToListAsync(ct);
-                            var missingIds = rule.EligibilityIds.Except(existingIds).ToList();
                             return $"Segment IDs not found: {string.Join(", ", missingIds)}";
                         }
                         break;
+                    }
                 }
             }
             return (string?)null;
@@ -1321,6 +1786,7 @@ public class DiscountService(
 
     /// <summary>
     /// Validates that all referenced IDs in target rules actually exist.
+    /// Deduplicates input IDs and accepts both ProductId and ProductRootId for SpecificProducts.
     /// </summary>
     private async Task<string?> ValidateTargetRulesAsync(
         List<CreateDiscountTargetRuleParameters> rules,
@@ -1334,97 +1800,112 @@ public class DiscountService(
                 if (rule.TargetIds == null || rule.TargetIds.Count == 0)
                     continue;
 
+                var distinctIds = rule.TargetIds.Distinct().ToList();
+
                 switch (rule.TargetType)
                 {
                     case DiscountTargetType.SpecificProducts:
-                        var productCount = await db.Products
-                            .CountAsync(p => rule.TargetIds.Contains(p.Id), ct);
-                        if (productCount != rule.TargetIds.Count)
+                    {
+                        var existingProductIds = await LoadExistingIdsAsync(
+                            distinctIds,
+                            chunk => db.Products.AsNoTracking().Where(p => chunk.Contains(p.Id)).Select(p => p.Id).ToListAsync(ct));
+                        var existingRootIds = await LoadExistingIdsAsync(
+                            distinctIds,
+                            chunk => db.RootProducts.AsNoTracking().Where(pr => chunk.Contains(pr.Id)).Select(pr => pr.Id).ToListAsync(ct));
+
+                        existingProductIds.UnionWith(existingRootIds);
+                        var missingIds = distinctIds.Except(existingProductIds).ToList();
+                        if (missingIds.Count > 0)
                         {
-                            var existingIds = await db.Products
-                                .Where(p => rule.TargetIds.Contains(p.Id))
-                                .Select(p => p.Id)
-                                .ToListAsync(ct);
-                            var missingIds = rule.TargetIds.Except(existingIds).ToList();
                             return $"Product IDs not found: {string.Join(", ", missingIds)}";
                         }
                         break;
+                    }
 
                     case DiscountTargetType.Collections:
-                        var collectionCount = await db.ProductCollections
-                            .CountAsync(c => rule.TargetIds.Contains(c.Id), ct);
-                        if (collectionCount != rule.TargetIds.Count)
+                    {
+                        var existingIds = await LoadExistingIdsAsync(
+                            distinctIds,
+                            chunk => db.ProductCollections.AsNoTracking().Where(c => chunk.Contains(c.Id)).Select(c => c.Id).ToListAsync(ct));
+                        var missingIds = distinctIds.Except(existingIds).ToList();
+                        if (missingIds.Count > 0)
                         {
-                            var existingIds = await db.ProductCollections
-                                .Where(c => rule.TargetIds.Contains(c.Id))
-                                .Select(c => c.Id)
-                                .ToListAsync(ct);
-                            var missingIds = rule.TargetIds.Except(existingIds).ToList();
                             return $"Collection IDs not found: {string.Join(", ", missingIds)}";
                         }
                         break;
+                    }
 
                     case DiscountTargetType.ProductFilters:
-                        var filterCount = await db.ProductFilters
-                            .CountAsync(f => rule.TargetIds.Contains(f.Id), ct);
-                        if (filterCount != rule.TargetIds.Count)
+                    {
+                        var existingIds = await LoadExistingIdsAsync(
+                            distinctIds,
+                            chunk => db.ProductFilters.AsNoTracking().Where(f => chunk.Contains(f.Id)).Select(f => f.Id).ToListAsync(ct));
+                        var missingIds = distinctIds.Except(existingIds).ToList();
+                        if (missingIds.Count > 0)
                         {
-                            var existingIds = await db.ProductFilters
-                                .Where(f => rule.TargetIds.Contains(f.Id))
-                                .Select(f => f.Id)
-                                .ToListAsync(ct);
-                            var missingIds = rule.TargetIds.Except(existingIds).ToList();
                             return $"Product filter IDs not found: {string.Join(", ", missingIds)}";
                         }
                         break;
+                    }
 
                     case DiscountTargetType.ProductTypes:
-                        var typeCount = await db.ProductTypes
-                            .CountAsync(pt => rule.TargetIds.Contains(pt.Id), ct);
-                        if (typeCount != rule.TargetIds.Count)
+                    {
+                        var existingIds = await LoadExistingIdsAsync(
+                            distinctIds,
+                            chunk => db.ProductTypes.AsNoTracking().Where(pt => chunk.Contains(pt.Id)).Select(pt => pt.Id).ToListAsync(ct));
+                        var missingIds = distinctIds.Except(existingIds).ToList();
+                        if (missingIds.Count > 0)
                         {
-                            var existingIds = await db.ProductTypes
-                                .Where(pt => rule.TargetIds.Contains(pt.Id))
-                                .Select(pt => pt.Id)
-                                .ToListAsync(ct);
-                            var missingIds = rule.TargetIds.Except(existingIds).ToList();
                             return $"Product type IDs not found: {string.Join(", ", missingIds)}";
                         }
                         break;
+                    }
 
                     case DiscountTargetType.Suppliers:
-                        var supplierCount = await db.Suppliers
-                            .CountAsync(s => rule.TargetIds.Contains(s.Id), ct);
-                        if (supplierCount != rule.TargetIds.Count)
+                    {
+                        var existingIds = await LoadExistingIdsAsync(
+                            distinctIds,
+                            chunk => db.Suppliers.AsNoTracking().Where(s => chunk.Contains(s.Id)).Select(s => s.Id).ToListAsync(ct));
+                        var missingIds = distinctIds.Except(existingIds).ToList();
+                        if (missingIds.Count > 0)
                         {
-                            var existingIds = await db.Suppliers
-                                .Where(s => rule.TargetIds.Contains(s.Id))
-                                .Select(s => s.Id)
-                                .ToListAsync(ct);
-                            var missingIds = rule.TargetIds.Except(existingIds).ToList();
                             return $"Supplier IDs not found: {string.Join(", ", missingIds)}";
                         }
                         break;
+                    }
 
                     case DiscountTargetType.Warehouses:
-                        var warehouseCount = await db.Warehouses
-                            .CountAsync(w => rule.TargetIds.Contains(w.Id), ct);
-                        if (warehouseCount != rule.TargetIds.Count)
+                    {
+                        var existingIds = await LoadExistingIdsAsync(
+                            distinctIds,
+                            chunk => db.Warehouses.AsNoTracking().Where(w => chunk.Contains(w.Id)).Select(w => w.Id).ToListAsync(ct));
+                        var missingIds = distinctIds.Except(existingIds).ToList();
+                        if (missingIds.Count > 0)
                         {
-                            var existingIds = await db.Warehouses
-                                .Where(w => rule.TargetIds.Contains(w.Id))
-                                .Select(w => w.Id)
-                                .ToListAsync(ct);
-                            var missingIds = rule.TargetIds.Except(existingIds).ToList();
                             return $"Warehouse IDs not found: {string.Join(", ", missingIds)}";
                         }
                         break;
+                    }
                 }
             }
             return (string?)null;
         });
         scope.Complete();
         return result;
+    }
+
+    private static async Task<HashSet<Guid>> LoadExistingIdsAsync(
+        List<Guid> distinctIds,
+        Func<List<Guid>, Task<List<Guid>>> fetchChunkAsync)
+    {
+        var existing = new HashSet<Guid>();
+        foreach (var chunk in distinctIds.Chunk(QueryChunkSize))
+        {
+            var found = await fetchChunkAsync(chunk.ToList());
+            existing.UnionWith(found);
+        }
+
+        return existing;
     }
 
     #endregion

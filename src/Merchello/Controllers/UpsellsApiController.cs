@@ -496,12 +496,10 @@ public class UpsellsApiController(
         if (ruleIds.Count == 0)
             return new Dictionary<Guid, EventSummary>();
 
-        var summaries = await analyticsService.GetSummaryAsync(new UpsellReportParameters { TopN = 100 }, ct);
+        var summaries = await analyticsService.GetSummariesByRuleIdsAsync(ruleIds, ct);
 
-        return summaries
-            .Where(s => ruleIds.Contains(s.Id))
-            .ToDictionary(
-                s => s.Id,
-                s => new EventSummary(s.Impressions, s.Clicks, s.Conversions, s.Revenue));
+        return summaries.ToDictionary(
+            kvp => kvp.Key,
+            kvp => new EventSummary(kvp.Value.Impressions, kvp.Value.Clicks, kvp.Value.Conversions, kvp.Value.Revenue));
     }
 }

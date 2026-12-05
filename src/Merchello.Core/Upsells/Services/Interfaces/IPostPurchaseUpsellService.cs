@@ -53,4 +53,10 @@ public interface IPostPurchaseUpsellService
     Task<bool> IsPostPurchaseWindowValidAsync(
         Guid invoiceId,
         CancellationToken ct = default);
+
+    /// <summary>
+    /// Finds invoices with OnHold orders whose post-purchase upsell window has expired,
+    /// releases their fulfillment holds, and clears post-purchase metadata.
+    /// </summary>
+    Task<int> ReleaseExpiredHoldsAsync(CancellationToken ct = default);
 }

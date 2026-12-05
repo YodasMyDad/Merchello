@@ -95,11 +95,16 @@ public class CheckoutDiscountService(
         await checkoutService.Value.CalculateBasketAsync(new CalculateBasketParameters
         {
             Basket = basket,
-            CountryCode = parameters.CountryCode,
+            CountryCode = parameters.CountryCode ?? basket.ShippingAddress?.CountryCode,
             ShippingAmountOverride = basket.Shipping
         }, cancellationToken);
 
         basket.DateUpdated = DateTime.UtcNow;
+        await checkoutService.Value.SaveBasketAsync(new SaveBasketParameters
+        {
+            Basket = basket
+        }, cancellationToken);
+
         result.ResultObject = basket;
         return result;
     }
@@ -459,14 +464,15 @@ public class CheckoutDiscountService(
     {
         var result = new CrudResult<Basket>();
 
-        // Find the discount line item with matching discount ID
-        var discountLineItem = basket.LineItems
-            .FirstOrDefault(li => li.LineItemType == LineItemType.Discount &&
-                                  li.ExtendedData.TryGetValue(Constants.ExtendedDataKeys.DiscountId, out var id) &&
-                                  Guid.TryParse(id.UnwrapJsonElement()?.ToString(), out var parsedId) &&
-                                  parsedId == discountId);
+        // Find ALL discount line items with matching discount ID (multi-SKU / BuyXGetY discounts create multiple lines)
+        var matchingDiscountLines = basket.LineItems
+            .Where(li => li.LineItemType == LineItemType.Discount &&
+                         li.ExtendedData.TryGetValue(Constants.ExtendedDataKeys.DiscountId, out var id) &&
+                         Guid.TryParse(id.UnwrapJsonElement()?.ToString(), out var parsedId) &&
+                         parsedId == discountId)
+            .ToList();
 
-        if (discountLineItem == null)
+        if (matchingDiscountLines.Count == 0)
         {
             result.Messages.Add(new ResultMessage
             {
@@ -476,7 +482,16 @@ public class CheckoutDiscountService(
             return result;
         }
 
-        basket.LineItems.Remove(discountLineItem);
+        Discount? removedDiscount = null;
+        if (discountService != null)
+        {
+            removedDiscount = await discountService.GetByIdAsync(discountId, cancellationToken);
+        }
+
+        foreach (var lineItem in matchingDiscountLines)
+        {
+            basket.LineItems.Remove(lineItem);
+        }
 
         await checkoutService.Value.CalculateBasketAsync(new CalculateBasketParameters
         {
@@ -490,6 +505,13 @@ public class CheckoutDiscountService(
         basket = refreshResult.ResultObject ?? basket;
         result.Messages.AddRange(refreshResult.Messages);
         basket.DateUpdated = DateTime.UtcNow;
+
+        if (removedDiscount != null)
+        {
+            await notificationPublisher.PublishAsync(
+                new DiscountCodeRemovedNotification(basket, removedDiscount),
+                cancellationToken);
+        }
 
         result.ResultObject = basket;
         return result;
@@ -692,8 +714,9 @@ public class CheckoutDiscountService(
             .Where(li => li.LineItemType is LineItemType.Product or LineItemType.Custom or LineItemType.Addon)
             .ToDictionary(li => li.Id, li => li);
 
-        // Always store as FixedAmount since we pass the calculated money value, not the percentage.
-        // The original discount type/percentage is preserved in ExtendedData metadata for recalculation.
+        // Always store as FixedAmount with the exact engine-calculated dollar amount in DiscountValueType/DiscountValue
+        // so LineItemService honors BuyXGetY and sequentially stacked discount amounts without recomputing over full lines.
+        // Store the original rule display type/value under separate metadata keys.
         var lineItemDiscountType = DiscountValueType.FixedAmount;
 
         var metadata = new Dictionary<string, string>
@@ -702,8 +725,8 @@ public class CheckoutDiscountService(
             [Constants.ExtendedDataKeys.DiscountName] = discount.Name,
             [Constants.ExtendedDataKeys.DiscountCategory] = discount.Category.ToString(),
             [Constants.ExtendedDataKeys.ApplyAfterTax] = discount.ApplyAfterTax.ToString(),
-            [Constants.ExtendedDataKeys.DiscountValueType] = discount.ValueType.ToString(),
-            [Constants.ExtendedDataKeys.DiscountValue] = discount.Value.ToString(CultureInfo.InvariantCulture)
+            ["PromotionalDiscountValueType"] = discount.ValueType.ToString(),
+            ["PromotionalDiscountValue"] = discount.Value.ToString(CultureInfo.InvariantCulture)
         };
 
         if (!string.IsNullOrWhiteSpace(discountCode))

@@ -44,6 +44,12 @@ public class DownloadLinkFactory(IOptions<MerchelloSettings> settings)
     /// </summary>
     private string GenerateSecureToken(Guid linkId, CreateDownloadLinkParameters parameters)
     {
+        if (string.IsNullOrEmpty(_settings.DownloadTokenSecret) || _settings.DownloadTokenSecret.Length < 32)
+        {
+            throw new InvalidOperationException(
+                "Merchello:DownloadTokenSecret must be configured with at least 32 characters.");
+        }
+
         var payload = $"{linkId}:{parameters.CustomerId}:{parameters.MediaId}";
         using var hmac = new HMACSHA256(Encoding.UTF8.GetBytes(_settings.DownloadTokenSecret));
         var hash = hmac.ComputeHash(Encoding.UTF8.GetBytes(payload));

@@ -1,3 +1,5 @@
+using System.Collections.Concurrent;
+using System.Globalization;
 using System.Text.Json;
 using Merchello.Core.Accounting.Factories;
 using Merchello.Core.Accounting.Dtos;
@@ -69,6 +71,29 @@ public class PostPurchaseUpsellService(
     private const string PostPurchaseProviderAliasKey = "PostPurchaseProviderAlias";
     private const string PostPurchaseSavedMethodIdKey = "PostPurchaseSavedMethodId";
     private const string PostPurchaseOriginalOrderStatusKey = "PostPurchaseOriginalOrderStatus";
+    private const string PostPurchaseNeedsReviewKey = "PostPurchaseNeedsReview";
+
+    private static readonly ConcurrentDictionary<Guid, InvoiceLockEntry> InvoiceLocks = new();
+    private static readonly Lock InvoiceLockTableGuard = new();
+
+    private sealed class InvoiceLockEntry
+    {
+        public SemaphoreSlim Semaphore { get; } = new(1, 1);
+        public int RefCount;
+    }
+
+    private sealed class InvoiceLockLease(Guid invoiceId, InvoiceLockEntry entry) : IDisposable
+    {
+        private int _disposed;
+
+        public void Dispose()
+        {
+            if (Interlocked.Exchange(ref _disposed, 1) == 0)
+            {
+                ReleaseInvoiceLockReference(invoiceId, entry, releaseSemaphore: true);
+            }
+        }
+    }
 
     public async Task<OperationResult<bool>> InitializePostPurchaseAsync(
         InitializePostPurchaseParameters parameters,
@@ -227,8 +252,13 @@ public class PostPurchaseUpsellService(
 
         if (windowExpired)
         {
-            await ReleaseHoldAsync(invoice, ct);
-            await ClearPostPurchaseMetadataAsync(invoice.Id, ct);
+            using var invoiceLock = await AcquireInvoiceLockAsync(invoice.Id, ct);
+            var latestInvoice = await invoiceService.GetInvoiceAsync(invoice.Id, ct) ?? invoice;
+            if (!IsFlaggedForManualReview(latestInvoice))
+            {
+                await ReleaseHoldAsync(latestInvoice, ct);
+                await ClearPostPurchaseMetadataAsync(latestInvoice.Id, ct);
+            }
 
             return new PostPurchaseUpsellsDto
             {
@@ -244,7 +274,7 @@ public class PostPurchaseUpsellService(
         // Get saved payment method
         StorefrontSavedMethodDto? savedMethodDto = null;
         if (invoice.ExtendedData.TryGetValue(PostPurchaseSavedMethodIdKey, out var methodIdStr) &&
-            Guid.TryParse(methodIdStr?.ToString(), out var methodId))
+            Guid.TryParse(methodIdStr?.UnwrapJsonElement()?.ToString(), out var methodId))
         {
             var savedMethod = await savedPaymentMethodService.GetPaymentMethodAsync(methodId, ct);
             if (savedMethod != null && savedMethod.CustomerId == invoice.CustomerId)
@@ -380,6 +410,8 @@ public class PostPurchaseUpsellService(
         AddPostPurchaseUpsellParameters parameters,
         CancellationToken ct = default)
     {
+        using var invoiceLock = await AcquireInvoiceLockAsync(parameters.InvoiceId, ct);
+
         if (!await IsPostPurchaseWindowValidAsync(parameters.InvoiceId, ct))
             return OperationResult<PostPurchaseResultDto>.Fail("Post-purchase window has expired.");
 
@@ -390,6 +422,28 @@ public class PostPurchaseUpsellService(
         // Guest checkout — no saved methods
         if (invoice.CustomerId == Guid.Empty)
             return OperationResult<PostPurchaseResultDto>.Fail("Post-purchase upsells require an authenticated customer.");
+
+        if (parameters.UpsellRuleId == Guid.Empty || parameters.ProductId == Guid.Empty)
+            return OperationResult<PostPurchaseResultDto>.Fail("Invalid upsell offer.");
+
+        // Verify requested UpsellRuleId and ProductId against eligible post-purchase offers for this invoice
+        var upsellContext = await BuildUpsellContextAsync(invoice, UpsellDisplayLocation.Confirmation, ct);
+        if (upsellContext == null)
+            return OperationResult<PostPurchaseResultDto>.Fail("No eligible post-purchase offers found for this order.");
+
+        var suggestions = await upsellEngine.GetSuggestionsForLocationAsync(
+            upsellContext,
+            UpsellDisplayLocation.Confirmation,
+            ct);
+        var matchingSuggestion = suggestions.FirstOrDefault(s =>
+            s.CheckoutMode == CheckoutUpsellMode.PostPurchase &&
+            s.UpsellRuleId == parameters.UpsellRuleId &&
+            s.Products.Any(p =>
+                p.ProductId == parameters.ProductId ||
+                (p.Variants != null && p.Variants.Any(v => v.ProductId == parameters.ProductId))));
+
+        if (matchingSuggestion == null)
+            return OperationResult<PostPurchaseResultDto>.Fail("The requested upsell offer is not eligible for this order.");
 
         // Verify saved payment method
         var savedMethod = await savedPaymentMethodService.GetPaymentMethodAsync(
@@ -431,6 +485,10 @@ public class PostPurchaseUpsellService(
         if (chargeAmount <= 0)
             return OperationResult<PostPurchaseResultDto>.Fail("Nothing to charge.");
 
+        var idempotencyKey = string.IsNullOrWhiteSpace(parameters.IdempotencyKey)
+            ? $"pp:{parameters.InvoiceId:N}:{parameters.UpsellRuleId:N}:{parameters.ProductId:N}"
+            : parameters.IdempotencyKey;
+
         // Charge saved payment method
         var chargeResult = await savedPaymentMethodService.ChargeAsync(new ChargeSavedMethodParameters
         {
@@ -438,7 +496,7 @@ public class PostPurchaseUpsellService(
             SavedPaymentMethodId = parameters.SavedPaymentMethodId,
             Amount = chargeAmount,
             Description = "Post-purchase upsell",
-            IdempotencyKey = parameters.IdempotencyKey,
+            IdempotencyKey = idempotencyKey,
         }, ct);
 
         if (!chargeResult.Success || chargeResult.ResultObject == null)
@@ -459,7 +517,7 @@ public class PostPurchaseUpsellService(
             InvoiceId = parameters.InvoiceId,
             ProviderAlias = savedMethod.ProviderAlias,
             TransactionId = transactionId,
-            IdempotencyKey = parameters.IdempotencyKey,
+            IdempotencyKey = idempotencyKey,
             Amount = chargeAmount,
             Description = "Post-purchase upsell",
         }, ct);
@@ -472,7 +530,12 @@ public class PostPurchaseUpsellService(
                 chargeAmount,
                 transactionId);
 
-            await ReleaseHoldAsync(invoice, ct);
+            await UpdateInvoiceExtendedDataAsync(parameters.InvoiceId, data =>
+            {
+                data.Remove(PostPurchaseEligibleKey);
+                data.Remove(PostPurchaseWindowEndsKey);
+                data[PostPurchaseNeedsReviewKey] = true;
+            }, ct);
 
             return OperationResult<PostPurchaseResultDto>.Fail(
                 "Payment captured but failed to record. Please contact support.");
@@ -487,6 +550,23 @@ public class PostPurchaseUpsellService(
             AuthorName = "PostPurchase",
         }, ct);
 
+        if (!editResult.Success)
+        {
+            logger.LogCritical(
+                "Invoice edit failed after successful payment charge. InvoiceId={InvoiceId}, Amount={Amount}, TransactionId={TransactionId}. Order remains OnHold for manual review.",
+                parameters.InvoiceId, chargeAmount, transactionId);
+
+            await UpdateInvoiceExtendedDataAsync(parameters.InvoiceId, data =>
+            {
+                data.Remove(PostPurchaseEligibleKey);
+                data.Remove(PostPurchaseWindowEndsKey);
+                data[PostPurchaseNeedsReviewKey] = true;
+            }, ct);
+
+            return OperationResult<PostPurchaseResultDto>.Fail(
+                "Payment captured but order update failed. Please contact support.");
+        }
+
         var response = new PostPurchaseResultDto
         {
             Success = true,
@@ -495,24 +575,18 @@ public class PostPurchaseUpsellService(
             FormattedAmountCharged = currencyService.FormatAmount(chargeAmount, invoice.CurrencyCode),
         };
 
-        if (!editResult.Success)
-        {
-            logger.LogCritical(
-                "Invoice edit failed after successful payment charge. InvoiceId={InvoiceId}, Amount={Amount}, TransactionId={TransactionId}. Manual review required.",
-                parameters.InvoiceId, chargeAmount, transactionId);
-            response.ErrorMessage = "Payment captured but order update failed. Please contact support.";
-        }
-
-        // Release hold
+        // Release hold and close post-purchase window metadata
         await ReleaseHoldAsync(invoice, ct);
+        await ClearPostPurchaseMetadataAsync(invoice.Id, ct);
 
         // Record conversion analytics
         await analyticsService.RecordConversionAsync(new RecordUpsellConversionParameters
         {
             UpsellRuleId = parameters.UpsellRuleId,
             ProductId = parameters.ProductId,
+            CustomerId = invoice.CustomerId,
             InvoiceId = parameters.InvoiceId,
-            Amount = chargeAmount,
+            Amount = ConvertPresentmentToStoreCurrency(invoice, chargeAmount),
             DisplayLocation = UpsellDisplayLocation.Confirmation,
         }, ct);
 
@@ -523,22 +597,14 @@ public class PostPurchaseUpsellService(
         Guid invoiceId,
         CancellationToken ct = default)
     {
+        using var invoiceLock = await AcquireInvoiceLockAsync(invoiceId, ct);
+
         var invoice = await invoiceService.GetInvoiceAsync(invoiceId, ct);
         if (invoice == null)
             return OperationResult<bool>.Fail("Invoice not found.");
 
         await ReleaseHoldAsync(invoice, ct);
-
-        // Clear post-purchase window metadata
-        await UpdateInvoiceExtendedDataAsync(invoiceId, data =>
-        {
-            data.Remove(PostPurchaseEligibleKey);
-            data.Remove(PostPurchaseWindowStartKey);
-            data.Remove(PostPurchaseWindowEndsKey);
-            data.Remove(PostPurchaseProviderAliasKey);
-            data.Remove(PostPurchaseSavedMethodIdKey);
-            data.Remove(PostPurchaseOriginalOrderStatusKey);
-        }, ct);
+        await ClearPostPurchaseMetadataAsync(invoiceId, ct);
 
         return OperationResult<bool>.Ok(true);
     }
@@ -563,6 +629,73 @@ public class PostPurchaseUpsellService(
         }
 
         return false;
+    }
+
+    public async Task<int> ReleaseExpiredHoldsAsync(CancellationToken ct = default)
+    {
+        List<Invoice> onHoldInvoices;
+        using (var scope = efCoreScopeProvider.CreateScope())
+        {
+            onHoldInvoices = await scope.ExecuteWithContextAsync(async db =>
+                await db.Invoices
+                    .AsNoTracking()
+                    .Include(i => i.Orders)
+                    .Where(i => !i.IsDeleted &&
+                                !i.IsCancelled &&
+                                i.Orders != null &&
+                                i.Orders.Any(o => o.Status == OrderStatus.OnHold))
+                    .ToListAsync(ct));
+            scope.Complete();
+        }
+
+        if (onHoldInvoices.Count == 0)
+            return 0;
+
+        var now = DateTime.UtcNow;
+        var expiredInvoiceIds = new List<Guid>();
+
+        foreach (var candidate in onHoldInvoices)
+        {
+            if (IsFlaggedForManualReview(candidate))
+                continue;
+
+            if (!HasPostPurchaseWindowMetadata(candidate))
+                continue;
+
+            if (!TryGetPostPurchaseWindowEnd(candidate, out var endsAt) || endsAt <= now)
+            {
+                expiredInvoiceIds.Add(candidate.Id);
+            }
+        }
+
+        var releasedCount = 0;
+        foreach (var invoiceId in expiredInvoiceIds)
+        {
+            ct.ThrowIfCancellationRequested();
+
+            using var invoiceLock = await AcquireInvoiceLockAsync(invoiceId, ct);
+
+            var invoice = await invoiceService.GetInvoiceAsync(invoiceId, ct);
+            if (invoice == null || invoice.IsDeleted || invoice.IsCancelled)
+                continue;
+
+            if (IsFlaggedForManualReview(invoice) || !HasPostPurchaseWindowMetadata(invoice))
+                continue;
+
+            if (TryGetPostPurchaseWindowEnd(invoice, out var endsAt) && endsAt > DateTime.UtcNow)
+                continue;
+
+            var hasOnHoldOrders = invoice.Orders?.Any(o => o.Status == OrderStatus.OnHold) == true;
+            if (hasOnHoldOrders)
+            {
+                await ReleaseHoldAsync(invoice, ct);
+                releasedCount++;
+            }
+
+            await ClearPostPurchaseMetadataAsync(invoice.Id, ct);
+        }
+
+        return releasedCount;
     }
 
     // =====================================================
@@ -1092,6 +1225,69 @@ public class PostPurchaseUpsellService(
             storeCurrency);
     }
 
+    private static async Task<IDisposable> AcquireInvoiceLockAsync(Guid invoiceId, CancellationToken ct)
+    {
+        InvoiceLockEntry entry;
+        lock (InvoiceLockTableGuard)
+        {
+            if (!InvoiceLocks.TryGetValue(invoiceId, out entry!))
+            {
+                entry = new InvoiceLockEntry();
+                InvoiceLocks[invoiceId] = entry;
+            }
+
+            entry.RefCount++;
+        }
+
+        try
+        {
+            await entry.Semaphore.WaitAsync(ct);
+            return new InvoiceLockLease(invoiceId, entry);
+        }
+        catch
+        {
+            ReleaseInvoiceLockReference(invoiceId, entry, releaseSemaphore: false);
+            throw;
+        }
+    }
+
+    private static void ReleaseInvoiceLockReference(Guid invoiceId, InvoiceLockEntry entry, bool releaseSemaphore)
+    {
+        if (releaseSemaphore)
+        {
+            entry.Semaphore.Release();
+        }
+
+        var shouldDispose = false;
+        lock (InvoiceLockTableGuard)
+        {
+            entry.RefCount--;
+            if (entry.RefCount == 0 &&
+                InvoiceLocks.TryGetValue(invoiceId, out var current) &&
+                ReferenceEquals(current, entry))
+            {
+                InvoiceLocks.TryRemove(invoiceId, out _);
+                shouldDispose = true;
+            }
+        }
+
+        if (shouldDispose)
+        {
+            entry.Semaphore.Dispose();
+        }
+    }
+
+    private static bool HasPostPurchaseWindowMetadata(Invoice invoice) =>
+        invoice.ExtendedData.ContainsKey(PostPurchaseWindowEndsKey) ||
+        (invoice.ExtendedData.TryGetValue(PostPurchaseEligibleKey, out var eligible) &&
+         eligible != null &&
+         Convert.ToBoolean(eligible.UnwrapJsonElement(), CultureInfo.InvariantCulture));
+
+    private static bool IsFlaggedForManualReview(Invoice invoice) =>
+        invoice.ExtendedData.TryGetValue(PostPurchaseNeedsReviewKey, out var flag) &&
+        flag != null &&
+        Convert.ToBoolean(flag.UnwrapJsonElement(), CultureInfo.InvariantCulture);
+
     private static bool TryGetPostPurchaseWindowEnd(Invoice invoice, out DateTime endsAt)
     {
         endsAt = default;
@@ -1102,12 +1298,27 @@ public class PostPurchaseUpsellService(
 
         if (endsAtValue is DateTime dateTime)
         {
-            endsAt = dateTime;
+            endsAt = dateTime.Kind == DateTimeKind.Unspecified
+                ? DateTime.SpecifyKind(dateTime, DateTimeKind.Utc)
+                : dateTime.ToUniversalTime();
             return true;
         }
 
         var unwrapped = endsAtValue.UnwrapJsonElement();
-        if (unwrapped is string endsAtString && DateTime.TryParse(endsAtString, out var parsed))
+        if (unwrapped is DateTime unwrappedDateTime)
+        {
+            endsAt = unwrappedDateTime.Kind == DateTimeKind.Unspecified
+                ? DateTime.SpecifyKind(unwrappedDateTime, DateTimeKind.Utc)
+                : unwrappedDateTime.ToUniversalTime();
+            return true;
+        }
+
+        if (unwrapped is string endsAtString &&
+            DateTime.TryParse(
+                endsAtString,
+                CultureInfo.InvariantCulture,
+                DateTimeStyles.AdjustToUniversal | DateTimeStyles.AssumeUniversal,
+                out var parsed))
         {
             endsAt = parsed;
             return true;
@@ -1213,7 +1424,7 @@ public class PostPurchaseUpsellService(
 
     private static string? FormatExpiry(int? month, int? year)
     {
-        if (!month.HasValue || !year.HasValue)
+        if (!month.HasValue || !year.HasValue || month.Value is < 1 or > 12 || year.Value < 0)
             return null;
 
         return $"{month.Value:D2}/{year.Value % 100:D2}";
@@ -1224,8 +1435,18 @@ public class PostPurchaseUpsellService(
         if (!month.HasValue || !year.HasValue)
             return false;
 
+        if (month.Value is < 1 or > 12)
+            return true;
+
+        var normalizedYear = year.Value is >= 0 and < 100
+            ? 2000 + year.Value
+            : year.Value;
+
+        if (normalizedYear is < 1 or > 9998)
+            return true;
+
         var now = DateTime.UtcNow;
-        return new DateTime(year.Value, month.Value, 1).AddMonths(1) <= now;
+        return new DateTime(normalizedYear, month.Value, 1, 0, 0, 0, DateTimeKind.Utc).AddMonths(1) <= now;
     }
 }
 

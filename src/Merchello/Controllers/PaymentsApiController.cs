@@ -252,14 +252,23 @@ public class PaymentsApiController(
         [FromBody] ProcessRefundDto request,
         CancellationToken cancellationToken = default)
     {
+        if (request.Amount.HasValue && request.Amount.Value <= 0)
+        {
+            return BadRequest("Refund amount must be greater than zero.");
+        }
+
         // Reason validation is handled by PaymentService (business rule - single source of truth)
         Core.Shared.Models.CrudResult<Payment> result;
 
         if (request.IsManualRefund)
         {
             // Manual refund - just record it without calling provider
-            var amount = request.Amount ?? 0;
-            if (amount <= 0)
+            decimal amount;
+            if (request.Amount.HasValue)
+            {
+                amount = request.Amount.Value;
+            }
+            else
             {
                 // Get original payment to determine full refund amount
                 var payment = await paymentService.GetPaymentAsync(id, cancellationToken);
@@ -381,8 +390,8 @@ public class PaymentsApiController(
         Payment payment,
         CancellationToken cancellationToken)
     {
-        // Not a refundable payment type (refunds can't be refunded)
-        if (payment.PaymentType != PaymentType.Payment)
+        // Not a refundable payment type (refunds or failed payments can't be refunded)
+        if (payment.PaymentType != PaymentType.Payment || !payment.PaymentSuccess)
         {
             return (false, null, false);
         }

@@ -1,8 +1,7 @@
 using Merchello.Core.Accounting.Models;
 using Merchello.Core.Accounting.Services.Interfaces;
-using Merchello.Core.Data;
+using Merchello.Core.Accounting.Services.Parameters;
 using Merchello.Core.DigitalProducts.Extensions;
-using Merchello.Core.DigitalProducts.Models;
 using Merchello.Core.DigitalProducts.Notifications;
 using Merchello.Core.DigitalProducts.Services.Interfaces;
 using Merchello.Core.DigitalProducts.Services.Parameters;
@@ -14,10 +13,8 @@ using Merchello.Core.Payments.Services.Interfaces;
 using Merchello.Core.Products.Models;
 using Merchello.Core.Products.Services.Interfaces;
 using Merchello.Core.Products.Services.Parameters;
-using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
 using Umbraco.Cms.Core.Events;
-using Umbraco.Cms.Persistence.EFCore.Scoping;
 
 namespace Merchello.Core.DigitalProducts.Handlers;
 
@@ -33,13 +30,13 @@ public class DigitalProductPaymentHandler(
     IPaymentService paymentService,
     IProductService productService,
     IMerchelloNotificationPublisher notificationPublisher,
-    IEFCoreScopeProvider<MerchelloDbContext> efCoreScopeProvider,
     ILogger<DigitalProductPaymentHandler> logger) : INotificationAsyncHandler<PaymentCreatedNotification>
 {
+
     public async Task HandleAsync(PaymentCreatedNotification notification, CancellationToken ct)
     {
-        // Only process successful payments
-        if (!notification.Payment.PaymentSuccess)
+        // Only process successful payment transactions (ignore failed payments and refunds)
+        if (!notification.Payment.PaymentSuccess || notification.Payment.PaymentType != PaymentType.Payment)
         {
             return;
         }
@@ -55,12 +52,12 @@ public class DigitalProductPaymentHandler(
                 return;
             }
 
-            // Create download links for digital products
-            var result = await digitalProductService.CreateDownloadLinksAsync(
+            // Create download links for digital products and distinguish new vs existing links
+            var result = await digitalProductService.CreateDownloadLinksWithStatusAsync(
                 new CreateDownloadLinksParameters { InvoiceId = invoiceId },
                 ct);
 
-            if (!result.Success)
+            if (!result.Success || result.ResultObject == null)
             {
                 logger.LogWarning(
                     "Failed to create download links for invoice {InvoiceId}: {Message}",
@@ -69,18 +66,22 @@ public class DigitalProductPaymentHandler(
                 return;
             }
 
-            var downloadLinks = result.ResultObject ?? [];
+            var downloadLinks = result.ResultObject.Links;
             if (downloadLinks.Count == 0)
             {
                 // No digital products in this invoice
                 return;
             }
 
-            logger.LogInformation(
-                "Created {Count} download links for invoice {InvoiceId}",
-                downloadLinks.Count, invoiceId);
+            var createdNewLinks = result.ResultObject.CreatedNewLinks;
+            if (createdNewLinks)
+            {
+                logger.LogInformation(
+                    "Created {Count} download links for invoice {InvoiceId}",
+                    downloadLinks.Count, invoiceId);
+            }
 
-            // Get the invoice for the notification
+            // Get the invoice for auto-completion and notification
             var invoice = await invoiceService.GetInvoiceAsync(invoiceId, ct);
             if (invoice == null)
             {
@@ -93,16 +94,13 @@ public class DigitalProductPaymentHandler(
 
             if (isDigitalOnly)
             {
-                // Auto-complete all orders for digital-only invoices
+                // Auto-complete all orders for digital-only invoices via IInvoiceService so notifications fire
                 await AutoCompleteOrdersAsync(invoice, ct);
             }
 
-            // Check delivery method to determine if we should publish notification
-            var shouldSendEmail = await ShouldSendDeliveryNotificationAsync(invoice, ct);
-
-            if (shouldSendEmail)
+            // Only publish delivery notification when links were newly created (avoids duplicates on subsequent payments)
+            if (createdNewLinks && await ShouldSendDeliveryNotificationAsync(invoice, ct))
             {
-                // Publish notification for email/webhook handlers
                 await notificationPublisher.PublishAsync(
                     new DigitalProductDeliveredNotification(invoice, downloadLinks),
                     ct);
@@ -118,41 +116,43 @@ public class DigitalProductPaymentHandler(
     }
 
     /// <summary>
-    /// Auto-completes all orders on the invoice for digital-only purchases.
+    /// Auto-completes all eligible orders on the invoice via IInvoiceService so order status notifications fire.
     /// </summary>
     private async Task AutoCompleteOrdersAsync(Invoice invoice, CancellationToken ct)
     {
-        using var scope = efCoreScopeProvider.CreateScope();
-        var ordersUpdated = await scope.ExecuteWithContextAsync(async db =>
+        var orders = invoice.Orders?
+            .Where(o => o.Status != OrderStatus.Completed && o.Status != OrderStatus.Cancelled)
+            .ToList() ?? [];
+
+        var completedCount = 0;
+        foreach (var order in orders)
         {
-            var orders = await db.Orders
-                .Where(o => o.InvoiceId == invoice.Id)
-                .ToListAsync(ct);
-
-            foreach (var order in orders)
+            var updateResult = await invoiceService.UpdateOrderStatusAsync(new UpdateOrderStatusParameters
             {
-                if (order.Status != OrderStatus.Completed && order.Status != OrderStatus.Cancelled)
-                {
-                    order.Status = OrderStatus.Completed;
-                    order.CompletedDate = DateTime.UtcNow;
-                    order.DateUpdated = DateTime.UtcNow;
-                }
-            }
+                OrderId = order.Id,
+                NewStatus = OrderStatus.Completed,
+                Reason = "Digital-only order auto-completed upon payment"
+            }, ct);
 
-            if (orders.Count > 0)
+            if (updateResult.Success)
             {
-                await db.SaveChangesAsync(ct);
+                completedCount++;
             }
+            else
+            {
+                logger.LogWarning(
+                    "Failed to auto-complete order {OrderId} for digital-only invoice {InvoiceId}: {Error}",
+                    order.Id,
+                    invoice.Id,
+                    updateResult.Messages.FirstOrDefault()?.Message);
+            }
+        }
 
-            return orders.Count;
-        });
-        scope.Complete();
-
-        if (ordersUpdated > 0)
+        if (completedCount > 0)
         {
             logger.LogInformation(
                 "Auto-completed {Count} order(s) for digital-only invoice {InvoiceId}",
-                ordersUpdated, invoice.Id);
+                completedCount, invoice.Id);
         }
     }
 

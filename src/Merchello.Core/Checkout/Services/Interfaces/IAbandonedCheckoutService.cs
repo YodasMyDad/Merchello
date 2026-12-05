@@ -85,6 +85,11 @@ public interface IAbandonedCheckoutService
     Task<string> GenerateRecoveryLinkAsync(Guid id, CancellationToken ct = default);
 
     /// <summary>
+    /// Generates a recovery link for an abandoned checkout, optionally forcing token rotation and expiry renewal.
+    /// </summary>
+    Task<string> GenerateRecoveryLinkAsync(Guid id, bool forceRegenerate, CancellationToken ct = default);
+
+    /// <summary>
     /// Restores a basket from a recovery token.
     /// </summary>
     Task<CrudResult<Basket>> RestoreBasketFromRecoveryAsync(string token, CancellationToken ct = default);

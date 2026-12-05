@@ -19,7 +19,11 @@ public class DiscountFactory
         var startsAt = parameters.StartsAt ?? now;
 
         // Determine initial status based on scheduling
-        var status = startsAt > now ? DiscountStatus.Scheduled : DiscountStatus.Active;
+        var status = parameters.EndsAt.HasValue && parameters.EndsAt.Value < now
+            ? DiscountStatus.Expired
+            : startsAt > now
+                ? DiscountStatus.Scheduled
+                : DiscountStatus.Active;
 
         return new Discount
         {

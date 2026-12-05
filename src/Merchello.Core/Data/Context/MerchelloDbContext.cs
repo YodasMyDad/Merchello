@@ -149,6 +149,33 @@ public class MerchelloDbContext : DbContext
         modelBuilder.ApplyConfigurationsFromAssembly(Assembly.GetExecutingAssembly());
     }
 
+    public override int SaveChanges(bool acceptAllChangesOnSuccess)
+    {
+        UpdateProductWarehouseRowVersions();
+        return base.SaveChanges(acceptAllChangesOnSuccess);
+    }
+
+    public override Task<int> SaveChangesAsync(bool acceptAllChangesOnSuccess, CancellationToken cancellationToken = default)
+    {
+        UpdateProductWarehouseRowVersions();
+        return base.SaveChangesAsync(acceptAllChangesOnSuccess, cancellationToken);
+    }
+
+    private void UpdateProductWarehouseRowVersions()
+    {
+        foreach (var entry in ChangeTracker.Entries<ProductWarehouse>())
+        {
+            if (entry.State == EntityState.Modified)
+            {
+                entry.Entity.RowVersion = Guid.NewGuid().ToByteArray();
+            }
+            else if (entry.State == EntityState.Added && entry.Entity.RowVersion is not { Length: > 0 })
+            {
+                entry.Entity.RowVersion = Guid.NewGuid().ToByteArray();
+            }
+        }
+    }
+
     private static DbContextOptions<MerchelloDbContext> ConfigureOptions(DbContextOptions<MerchelloDbContext> options)
     {
         // If a provider is already configured (normal runtime and design-time factories), keep existing options.

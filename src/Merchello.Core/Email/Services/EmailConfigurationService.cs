@@ -46,25 +46,31 @@ public class EmailConfigurationService(
         EmailConfigurationQueryParameters parameters,
         CancellationToken ct = default)
     {
+        List<string>? topicsInCategory = null;
+        if (!string.IsNullOrWhiteSpace(parameters.Category))
+        {
+            topicsInCategory = topicRegistry.GetTopicsByCategory()
+                .FirstOrDefault(g => string.Equals(g.Key, parameters.Category, StringComparison.OrdinalIgnoreCase))?
+                .Select(t => t.Topic)
+                .ToList() ?? [];
+
+            if (topicsInCategory.Count == 0)
+            {
+                return new PaginatedList<EmailConfiguration>([], 0, parameters.Page, parameters.PageSize);
+            }
+        }
+
         using var scope = efCoreScopeProvider.CreateScope();
         var result = await scope.ExecuteWithContextAsync(async db =>
         {
-            var query = db.EmailConfigurations.AsQueryable();
+            var query = db.EmailConfigurations.AsNoTracking().AsQueryable();
 
             // Apply filters
             if (!string.IsNullOrWhiteSpace(parameters.Topic))
                 query = query.Where(x => x.Topic == parameters.Topic);
 
-            if (!string.IsNullOrWhiteSpace(parameters.Category))
-            {
-                var topicsInCategory = topicRegistry.GetTopicsByCategory()
-                    .FirstOrDefault(g => g.Key == parameters.Category)?
-                    .Select(t => t.Topic)
-                    .ToList() ?? [];
-
-                if (topicsInCategory.Count > 0)
-                    query = query.Where(x => topicsInCategory.Contains(x.Topic));
-            }
+            if (topicsInCategory is { Count: > 0 })
+                query = query.Where(x => topicsInCategory.Contains(x.Topic));
 
             if (parameters.Enabled.HasValue)
                 query = query.Where(x => x.Enabled == parameters.Enabled.Value);
@@ -441,7 +447,7 @@ public class EmailConfigurationService(
     {
         using var scope = efCoreScopeProvider.CreateScope();
         var allConfigurations = await scope.ExecuteWithContextAsync(async db =>
-            await db.EmailConfigurations.OrderBy(x => x.Name).ToListAsync(ct));
+            await db.EmailConfigurations.AsNoTracking().OrderBy(x => x.Name).ToListAsync(ct));
         scope.Complete();
 
         var result = new Dictionary<string, IReadOnlyList<EmailConfiguration>>();

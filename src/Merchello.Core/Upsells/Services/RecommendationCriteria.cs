@@ -5,4 +5,5 @@ namespace Merchello.Core.Upsells.Services;
 internal sealed record RecommendationCriteria(
     UpsellRecommendationType Type,
     List<Guid> Ids,
-    bool RequiresPopularity);
+    bool RequiresPopularity,
+    int MaxProducts = 4);

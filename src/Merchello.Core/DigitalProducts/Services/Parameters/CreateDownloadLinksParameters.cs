@@ -9,4 +9,10 @@ public class CreateDownloadLinksParameters
     /// The invoice to create download links for.
     /// </summary>
     public required Guid InvoiceId { get; init; }
+
+    /// <summary>
+    /// Optional override for download link expiry in days (0 = never expires).
+    /// When null, uses the product setting or global default.
+    /// </summary>
+    public int? ExpiryDaysOverride { get; init; }
 }

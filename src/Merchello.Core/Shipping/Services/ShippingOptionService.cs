@@ -1,4 +1,5 @@
 using System.Text.Json;
+using Merchello.Core.Caching.Services.Interfaces;
 using Merchello.Core.Data;
 using Merchello.Core.Notifications;
 using Merchello.Core.Notifications.Interfaces;
@@ -22,7 +23,8 @@ public class ShippingOptionService(
     IShippingProviderManager providerManager,
     ShippingOptionFactory shippingOptionFactory,
     IMerchelloNotificationPublisher notificationPublisher,
-    ILogger<ShippingOptionService> logger) : IShippingOptionService
+    ILogger<ShippingOptionService> logger,
+    ICacheService? cacheService = null) : IShippingOptionService
 {
     #region Shipping Options
 
@@ -267,6 +269,8 @@ public class ShippingOptionService(
         });
         scope.Complete();
 
+        await InvalidateShippingQuoteCacheAsync(ct);
+
         // Publish "After" notification
         await notificationPublisher.PublishAsync(new ShippingOptionCreatedNotification(option), ct);
 
@@ -296,7 +300,9 @@ public class ShippingOptionService(
         using (var readScope = scopeProvider.CreateScope())
         {
             existingOption = await readScope.ExecuteWithContextAsync(async db =>
-                await db.ShippingOptions.FindAsync([id], ct));
+                await db.ShippingOptions
+                    .AsNoTracking()
+                    .FirstOrDefaultAsync(o => o.Id == id, ct));
             readScope.Complete();
         }
 
@@ -309,6 +315,29 @@ public class ShippingOptionService(
             });
             return result;
         }
+
+        // Apply mutations BEFORE publishing "Before" notification so handlers inspect updated state
+        existingOption.Name = dto.Name;
+        existingOption.WarehouseId = dto.WarehouseId;
+        existingOption.ProviderKey = dto.ProviderKey;
+        existingOption.ServiceType = dto.ServiceType;
+        existingOption.ProviderSettings = providerSettingsJson;
+        existingOption.IsEnabled = dto.IsEnabled;
+        existingOption.FixedCost = normalizedFixedCost;
+        existingOption.DaysFrom = dto.DaysFrom;
+        existingOption.DaysTo = dto.DaysTo;
+        existingOption.IsNextDay = dto.IsNextDay;
+        existingOption.NextDayCutOffTime = dto.NextDayCutOffTime;
+        existingOption.AllowsDeliveryDateSelection = dto.AllowsDeliveryDateSelection;
+        existingOption.MinDeliveryDays = dto.MinDeliveryDays;
+        existingOption.MaxDeliveryDays = dto.MaxDeliveryDays;
+        existingOption.AllowedDaysOfWeek = dto.AllowedDaysOfWeek;
+        existingOption.IsDeliveryDateGuaranteed = dto.IsDeliveryDateGuaranteed;
+        if (dto.ExcludedRegions != null)
+        {
+            existingOption.SetExcludedRegions(NormalizeExcludedRegions(dto.ExcludedRegions));
+        }
+        existingOption.UpdateDate = DateTime.UtcNow;
 
         // Publish "Before" notification - handlers can modify or cancel
         var savingNotification = new ShippingOptionSavingNotification(existingOption);
@@ -323,38 +352,51 @@ public class ShippingOptionService(
         }
 
         using var scope = scopeProvider.CreateScope();
-        await scope.ExecuteWithContextAsync<bool>(async db =>
+        var updated = await scope.ExecuteWithContextAsync<bool>(async db =>
         {
             var option = await db.ShippingOptions.FindAsync([id], ct);
-            if (option == null) return false;
-
-            option.Name = dto.Name;
-            option.WarehouseId = dto.WarehouseId;
-            option.ProviderKey = dto.ProviderKey;
-            option.ServiceType = dto.ServiceType;
-            option.ProviderSettings = providerSettingsJson;
-            option.IsEnabled = dto.IsEnabled;
-            option.FixedCost = normalizedFixedCost;
-            option.DaysFrom = dto.DaysFrom;
-            option.DaysTo = dto.DaysTo;
-            option.IsNextDay = dto.IsNextDay;
-            option.NextDayCutOffTime = dto.NextDayCutOffTime;
-            option.AllowsDeliveryDateSelection = dto.AllowsDeliveryDateSelection;
-            option.MinDeliveryDays = dto.MinDeliveryDays;
-            option.MaxDeliveryDays = dto.MaxDeliveryDays;
-            option.AllowedDaysOfWeek = dto.AllowedDaysOfWeek;
-            option.IsDeliveryDateGuaranteed = dto.IsDeliveryDateGuaranteed;
-            if (dto.ExcludedRegions != null)
+            if (option == null)
             {
-                option.SetExcludedRegions(NormalizeExcludedRegions(dto.ExcludedRegions));
+                result.Messages.Add(new ResultMessage
+                {
+                    Message = "Shipping option not found",
+                    ResultMessageType = ResultMessageType.Error
+                });
+                return false;
             }
-            option.UpdateDate = DateTime.UtcNow;
+
+            option.Name = existingOption.Name;
+            option.WarehouseId = existingOption.WarehouseId;
+            option.ProviderKey = existingOption.ProviderKey;
+            option.ServiceType = existingOption.ServiceType;
+            option.ProviderSettings = existingOption.ProviderSettings;
+            option.IsEnabled = existingOption.IsEnabled;
+            option.FixedCost = existingOption.FixedCost;
+            option.DaysFrom = existingOption.DaysFrom;
+            option.DaysTo = existingOption.DaysTo;
+            option.IsNextDay = existingOption.IsNextDay;
+            option.NextDayCutOffTime = existingOption.NextDayCutOffTime;
+            option.AllowsDeliveryDateSelection = existingOption.AllowsDeliveryDateSelection;
+            option.MinDeliveryDays = existingOption.MinDeliveryDays;
+            option.MaxDeliveryDays = existingOption.MaxDeliveryDays;
+            option.AllowedDaysOfWeek = existingOption.AllowedDaysOfWeek;
+            option.IsDeliveryDateGuaranteed = existingOption.IsDeliveryDateGuaranteed;
+            option.SetExcludedRegions(existingOption.ExcludedRegions);
+            option.UpdateDate = existingOption.UpdateDate;
 
             await db.SaveChangesAsync(ct);
             result.ResultObject = option;
             return true;
         });
+
+        if (!updated)
+        {
+            return result;
+        }
+
         scope.Complete();
+
+        await InvalidateShippingQuoteCacheAsync(ct);
 
         if (result.Success && result.ResultObject != null)
         {
@@ -415,7 +457,7 @@ public class ShippingOptionService(
         }
 
         using var scope = scopeProvider.CreateScope();
-        await scope.ExecuteWithContextAsync<bool>(async db =>
+        var deleted = await scope.ExecuteWithContextAsync<bool>(async db =>
         {
             var option = await db.ShippingOptions.FindAsync([id], ct);
             if (option == null) return false;
@@ -427,7 +469,15 @@ public class ShippingOptionService(
             logger.LogInformation("Deleted shipping option {Name} ({Id})", option.Name, id);
             return true;
         });
+
+        if (!deleted)
+        {
+            return result;
+        }
+
         scope.Complete();
+
+        await InvalidateShippingQuoteCacheAsync(ct);
 
         // Publish "After" notification
         if (result.ResultObject)
@@ -447,7 +497,7 @@ public class ShippingOptionService(
         var result = new CrudResult<ShippingCost>();
 
         using var scope = scopeProvider.CreateScope();
-        await scope.ExecuteWithContextAsync<bool>(async db =>
+        var saved = await scope.ExecuteWithContextAsync<bool>(async db =>
         {
             var option = await db.ShippingOptions.FirstOrDefaultAsync(o => o.Id == optionId, ct);
             if (option == null)
@@ -461,12 +511,12 @@ public class ShippingOptionService(
             }
 
             var costs = option.ShippingCosts;
-            var countryCode = dto.CountryCode.ToUpperInvariant();
-            var stateCode = dto.RegionCode?.ToUpperInvariant();
+            var countryCode = dto.CountryCode.Trim().ToUpperInvariant();
+            var stateCode = NormalizeRegionCode(dto.RegionCode);
 
             var exists = costs.Any(c =>
-                c.CountryCode == countryCode &&
-                c.RegionCode == stateCode);
+                string.Equals(c.CountryCode, countryCode, StringComparison.OrdinalIgnoreCase) &&
+                string.Equals(NormalizeRegionCode(c.RegionCode), stateCode, StringComparison.OrdinalIgnoreCase));
 
             if (exists)
             {
@@ -493,7 +543,14 @@ public class ShippingOptionService(
             result.ResultObject = cost;
             return true;
         });
+
+        if (!saved)
+        {
+            return result;
+        }
+
         scope.Complete();
+        await InvalidateShippingQuoteCacheAsync(ct);
 
         return result;
     }
@@ -503,7 +560,7 @@ public class ShippingOptionService(
         var result = new CrudResult<ShippingCost>();
 
         using var scope = scopeProvider.CreateScope();
-        await scope.ExecuteWithContextAsync<bool>(async db =>
+        var saved = await scope.ExecuteWithContextAsync<bool>(async db =>
         {
             var found = await FindShippingCostAsync(db, costId, ct);
             if (found == null)
@@ -529,8 +586,26 @@ public class ShippingOptionService(
                 return false;
             }
 
-            updatedCost.CountryCode = dto.CountryCode.ToUpperInvariant();
-            updatedCost.RegionCode = dto.RegionCode?.ToUpperInvariant();
+            var countryCode = dto.CountryCode.Trim().ToUpperInvariant();
+            var stateCode = NormalizeRegionCode(dto.RegionCode);
+
+            var duplicate = costs.Any(c =>
+                c.Id != updatedCost.Id &&
+                string.Equals(c.CountryCode, countryCode, StringComparison.OrdinalIgnoreCase) &&
+                string.Equals(NormalizeRegionCode(c.RegionCode), stateCode, StringComparison.OrdinalIgnoreCase));
+
+            if (duplicate)
+            {
+                result.Messages.Add(new ResultMessage
+                {
+                    Message = "A cost for this country/state already exists",
+                    ResultMessageType = ResultMessageType.Error
+                });
+                return false;
+            }
+
+            updatedCost.CountryCode = countryCode;
+            updatedCost.RegionCode = stateCode;
             updatedCost.Cost = dto.Cost;
             updatedCost.ShippingOptionId = targetOption.Id;
 
@@ -540,7 +615,14 @@ public class ShippingOptionService(
             result.ResultObject = updatedCost;
             return true;
         });
+
+        if (!saved)
+        {
+            return result;
+        }
+
         scope.Complete();
+        await InvalidateShippingQuoteCacheAsync(ct);
 
         return result;
     }
@@ -550,7 +632,7 @@ public class ShippingOptionService(
         var result = new CrudResult<bool>();
 
         using var scope = scopeProvider.CreateScope();
-        await scope.ExecuteWithContextAsync<bool>(async db =>
+        var deleted = await scope.ExecuteWithContextAsync<bool>(async db =>
         {
             var found = await FindShippingCostAsync(db, costId, ct);
             if (found == null)
@@ -573,7 +655,14 @@ public class ShippingOptionService(
             result.ResultObject = true;
             return true;
         });
+
+        if (!deleted)
+        {
+            return result;
+        }
+
         scope.Complete();
+        await InvalidateShippingQuoteCacheAsync(ct);
 
         return result;
     }
@@ -597,7 +686,7 @@ public class ShippingOptionService(
         }
 
         using var scope = scopeProvider.CreateScope();
-        await scope.ExecuteWithContextAsync<bool>(async db =>
+        var saved = await scope.ExecuteWithContextAsync<bool>(async db =>
         {
             var option = await db.ShippingOptions.FirstOrDefaultAsync(o => o.Id == optionId, ct);
             if (option == null)
@@ -613,8 +702,8 @@ public class ShippingOptionService(
             var tier = new ShippingWeightTier
             {
                 ShippingOptionId = optionId,
-                CountryCode = dto.CountryCode.ToUpperInvariant(),
-                RegionCode = dto.RegionCode?.ToUpperInvariant(),
+                CountryCode = dto.CountryCode.Trim().ToUpperInvariant(),
+                RegionCode = NormalizeRegionCode(dto.RegionCode),
                 MinWeightKg = dto.MinWeightKg,
                 MaxWeightKg = dto.MaxWeightKg,
                 Surcharge = dto.Surcharge
@@ -628,7 +717,14 @@ public class ShippingOptionService(
             result.ResultObject = tier;
             return true;
         });
+
+        if (!saved)
+        {
+            return result;
+        }
+
         scope.Complete();
+        await InvalidateShippingQuoteCacheAsync(ct);
 
         return result;
     }
@@ -648,7 +744,7 @@ public class ShippingOptionService(
         }
 
         using var scope = scopeProvider.CreateScope();
-        await scope.ExecuteWithContextAsync<bool>(async db =>
+        var saved = await scope.ExecuteWithContextAsync<bool>(async db =>
         {
             var found = await FindShippingWeightTierAsync(db, tierId, ct);
             if (found == null)
@@ -674,8 +770,8 @@ public class ShippingOptionService(
                 return false;
             }
 
-            updatedTier.CountryCode = dto.CountryCode.ToUpperInvariant();
-            updatedTier.RegionCode = dto.RegionCode?.ToUpperInvariant();
+            updatedTier.CountryCode = dto.CountryCode.Trim().ToUpperInvariant();
+            updatedTier.RegionCode = NormalizeRegionCode(dto.RegionCode);
             updatedTier.MinWeightKg = dto.MinWeightKg;
             updatedTier.MaxWeightKg = dto.MaxWeightKg;
             updatedTier.Surcharge = dto.Surcharge;
@@ -688,7 +784,14 @@ public class ShippingOptionService(
             result.ResultObject = updatedTier;
             return true;
         });
+
+        if (!saved)
+        {
+            return result;
+        }
+
         scope.Complete();
+        await InvalidateShippingQuoteCacheAsync(ct);
 
         return result;
     }
@@ -698,7 +801,7 @@ public class ShippingOptionService(
         var result = new CrudResult<bool>();
 
         using var scope = scopeProvider.CreateScope();
-        await scope.ExecuteWithContextAsync<bool>(async db =>
+        var deleted = await scope.ExecuteWithContextAsync<bool>(async db =>
         {
             var found = await FindShippingWeightTierAsync(db, tierId, ct);
             if (found == null)
@@ -721,7 +824,14 @@ public class ShippingOptionService(
             result.ResultObject = true;
             return true;
         });
+
+        if (!deleted)
+        {
+            return result;
+        }
+
         scope.Complete();
+        await InvalidateShippingQuoteCacheAsync(ct);
 
         return result;
     }
@@ -755,7 +865,7 @@ public class ShippingOptionService(
         }
 
         using var scope = scopeProvider.CreateScope();
-        await scope.ExecuteWithContextAsync<bool>(async db =>
+        var saved = await scope.ExecuteWithContextAsync<bool>(async db =>
         {
             var option = await db.ShippingOptions.FirstOrDefaultAsync(o => o.Id == optionId, ct);
             if (option == null)
@@ -771,7 +881,7 @@ public class ShippingOptionService(
             var rule = new ShippingPostcodeRule
             {
                 ShippingOptionId = optionId,
-                CountryCode = dto.CountryCode.ToUpperInvariant(),
+                CountryCode = dto.CountryCode.Trim().ToUpperInvariant(),
                 Pattern = dto.Pattern.Trim(),
                 MatchType = matchType,
                 Action = action,
@@ -800,7 +910,14 @@ public class ShippingOptionService(
             };
             return true;
         });
+
+        if (!saved)
+        {
+            return result;
+        }
+
         scope.Complete();
+        await InvalidateShippingQuoteCacheAsync(ct);
 
         return result;
     }
@@ -830,7 +947,7 @@ public class ShippingOptionService(
         }
 
         using var scope = scopeProvider.CreateScope();
-        await scope.ExecuteWithContextAsync<bool>(async db =>
+        var saved = await scope.ExecuteWithContextAsync<bool>(async db =>
         {
             var found = await FindShippingPostcodeRuleAsync(db, ruleId, ct);
             if (found == null)
@@ -856,7 +973,7 @@ public class ShippingOptionService(
                 return false;
             }
 
-            updatedRule.CountryCode = dto.CountryCode.ToUpperInvariant();
+            updatedRule.CountryCode = dto.CountryCode.Trim().ToUpperInvariant();
             updatedRule.Pattern = dto.Pattern.Trim();
             updatedRule.MatchType = matchType;
             updatedRule.Action = action;
@@ -884,7 +1001,14 @@ public class ShippingOptionService(
             };
             return true;
         });
+
+        if (!saved)
+        {
+            return result;
+        }
+
         scope.Complete();
+        await InvalidateShippingQuoteCacheAsync(ct);
 
         return result;
     }
@@ -894,7 +1018,7 @@ public class ShippingOptionService(
         var result = new CrudResult<bool>();
 
         using var scope = scopeProvider.CreateScope();
-        await scope.ExecuteWithContextAsync<bool>(async db =>
+        var deleted = await scope.ExecuteWithContextAsync<bool>(async db =>
         {
             var found = await FindShippingPostcodeRuleAsync(db, ruleId, ct);
             if (found == null)
@@ -917,7 +1041,14 @@ public class ShippingOptionService(
             result.ResultObject = true;
             return true;
         });
+
+        if (!deleted)
+        {
+            return result;
+        }
+
         scope.Complete();
+        await InvalidateShippingQuoteCacheAsync(ct);
 
         return result;
     }
@@ -1077,6 +1208,20 @@ public class ShippingOptionService(
         return true;
     }
 
+    private Task InvalidateShippingQuoteCacheAsync(CancellationToken ct)
+    {
+        return cacheService != null
+            ? cacheService.RemoveByTagAsync(Constants.CacheTags.ShippingQuotes, ct)
+            : Task.CompletedTask;
+    }
+
+    private static string? NormalizeRegionCode(string? regionCode)
+    {
+        return string.IsNullOrWhiteSpace(regionCode)
+            ? null
+            : regionCode.Trim().ToUpperInvariant();
+    }
+
     /// <summary>
     /// Validates DaysFrom/DaysTo for flat-rate providers (not next-day).
     /// Returns false if validation fails (error messages added to result).
@@ -1084,7 +1229,8 @@ public class ShippingOptionService(
     private static bool ValidateDeliveryDays(CreateShippingOptionDto dto, CrudResult<ShippingOption> result)
     {
         // Dynamic providers calculate transit time from carrier APIs - skip validation
-        if (dto.ProviderKey is not null and not "flat-rate")
+        var providerKey = string.IsNullOrWhiteSpace(dto.ProviderKey) ? "flat-rate" : dto.ProviderKey.Trim();
+        if (!string.Equals(providerKey, "flat-rate", StringComparison.OrdinalIgnoreCase))
             return true;
 
         // Next-day delivery uses the IsNextDay flag, not days range

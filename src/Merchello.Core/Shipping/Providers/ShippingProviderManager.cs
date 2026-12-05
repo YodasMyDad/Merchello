@@ -4,6 +4,8 @@ using Merchello.Core.Shared.Models;
 using Merchello.Core.Shared.Reflection;
 using Merchello.Core.Shipping.Models;
 using Merchello.Core.Shipping.Providers.Interfaces;
+using Merchello.Core.Tax.Providers;
+using Merchello.Core.Tax.Providers.Interfaces;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
@@ -18,15 +20,20 @@ public class ShippingProviderManager(
     ExtensionManager extensionManager,
     IServiceScopeFactory serviceScopeFactory,
     IEFCoreScopeProvider<MerchelloDbContext> efCoreScopeProvider,
-    ILogger<ShippingProviderManager> logger) : IShippingProviderManager, IDisposable
+    ILogger<ShippingProviderManager> logger,
+    IProviderSettingsProtector? providerSettingsProtector = null) : IShippingProviderManager, IDisposable
 {
+    private readonly IProviderSettingsProtector _settingsProtector =
+        providerSettingsProtector ?? new PassthroughProviderSettingsProtector();
     private readonly SemaphoreSlim _cacheLock = new(1, 1);
     private volatile IReadOnlyCollection<RegisteredShippingProvider>? _cachedProviders;
     private IServiceScope? _providerScope;
-    private bool _disposed;
+    private int _disposed;
 
     public async Task<IReadOnlyCollection<RegisteredShippingProvider>> GetProvidersAsync(CancellationToken cancellationToken = default)
     {
+        ObjectDisposedException.ThrowIf(Volatile.Read(ref _disposed) != 0, this);
+
         // Fast path - volatile read ensures we see latest value
         var cached = _cachedProviders;
         if (cached != null)
@@ -38,6 +45,8 @@ public class ShippingProviderManager(
         await _cacheLock.WaitAsync(cancellationToken);
         try
         {
+            ObjectDisposedException.ThrowIf(Volatile.Read(ref _disposed) != 0, this);
+
             // Double-check after acquiring lock
             cached = _cachedProviders;
             if (cached != null)
@@ -46,62 +55,80 @@ public class ShippingProviderManager(
             }
 
             // Create a scope that lives as long as the cached providers
-            _providerScope?.Dispose();
-            _providerScope = serviceScopeFactory.CreateScope();
-
-            var providerInstances = extensionManager.GetInstances<IShippingProvider>(
-                    predicate: null,
-                    useCaching: true,
-                    serviceProvider: _providerScope.ServiceProvider)
-                .Where(p => p != null)
-                .Cast<IShippingProvider>()
-                .ToList();
-
-            using var scope = efCoreScopeProvider.CreateScope();
-            var configurations = await scope.ExecuteWithContextAsync(async db =>
-                await db.ProviderConfigurations
-                    .OfType<ShippingProviderConfiguration>()
-                    .AsNoTracking()
-                    .ToListAsync(cancellationToken));
-            scope.Complete();
-
+            var newScope = serviceScopeFactory.CreateScope();
             List<RegisteredShippingProvider> registeredProviders = [];
-            HashSet<string> keys = new(StringComparer.OrdinalIgnoreCase);
-
-            foreach (var provider in providerInstances)
+            try
             {
-                var metadata = provider.Metadata;
-                if (string.IsNullOrWhiteSpace(metadata.Key))
+                var providerInstances = extensionManager.GetInstances<IShippingProvider>(
+                        predicate: null,
+                        useCaching: true,
+                        serviceProvider: newScope.ServiceProvider)
+                    .Where(p => p != null)
+                    .Cast<IShippingProvider>()
+                    .ToList();
+
+                using var scope = efCoreScopeProvider.CreateScope();
+                var configurations = await scope.ExecuteWithContextAsync(async db =>
+                    await db.ProviderConfigurations
+                        .OfType<ShippingProviderConfiguration>()
+                        .AsNoTracking()
+                        .ToListAsync(cancellationToken));
+                scope.Complete();
+
+                HashSet<string> keys = new(StringComparer.OrdinalIgnoreCase);
+
+                foreach (var provider in providerInstances)
                 {
-                    logger.LogWarning("Shipping provider {ProviderType} has an empty metadata key and will be ignored.", provider.GetType().FullName);
-                    continue;
+                    var metadata = provider.Metadata;
+                    if (string.IsNullOrWhiteSpace(metadata.Key))
+                    {
+                        logger.LogWarning("Shipping provider {ProviderType} has an empty metadata key and will be ignored.", provider.GetType().FullName);
+                        DisposeProvider(provider, metadata.Key);
+                        continue;
+                    }
+
+                    if (!keys.Add(metadata.Key))
+                    {
+                        logger.LogWarning("Duplicate shipping provider key '{ProviderKey}' detected. Provider {ProviderType} will be skipped.", metadata.Key, provider.GetType().FullName);
+                        DisposeProvider(provider, metadata.Key);
+                        continue;
+                    }
+
+                    var configuration = configurations.FirstOrDefault(cfg =>
+                        string.Equals(cfg.ProviderKey, metadata.Key, StringComparison.OrdinalIgnoreCase));
+
+                    try
+                    {
+                        if (configuration != null && !string.IsNullOrWhiteSpace(configuration.SettingsJson))
+                        {
+                            configuration.SettingsJson = UnprotectSettingsJson(configuration.SettingsJson);
+                        }
+
+                        await provider.ConfigureAsync(configuration, cancellationToken);
+                    }
+                    catch (Exception ex)
+                    {
+                        logger.LogError(ex, "Failed to configure shipping provider {ProviderKey}. Provider will be skipped.", metadata.Key);
+                        DisposeProvider(provider, metadata.Key);
+                        continue;
+                    }
+
+                    registeredProviders.Add(new RegisteredShippingProvider(provider, configuration));
                 }
 
-                if (!keys.Add(metadata.Key))
-                {
-                    logger.LogWarning("Duplicate shipping provider key '{ProviderKey}' detected. Provider {ProviderType} will be skipped.", metadata.Key, provider.GetType().FullName);
-                    continue;
-                }
+                _providerScope?.Dispose();
+                _providerScope = newScope;
 
-                var configuration = configurations.FirstOrDefault(cfg =>
-                    string.Equals(cfg.ProviderKey, metadata.Key, StringComparison.OrdinalIgnoreCase));
-
-                try
-                {
-                    await provider.ConfigureAsync(configuration, cancellationToken);
-                }
-                catch (Exception ex)
-                {
-                    logger.LogError(ex, "Failed to configure shipping provider {ProviderKey}. Provider will be skipped.", metadata.Key);
-                    continue;
-                }
-
-                registeredProviders.Add(new RegisteredShippingProvider(provider, configuration));
+                // Thread-safe assignment - volatile write ensures visibility
+                _cachedProviders = registeredProviders;
+                return registeredProviders;
             }
-
-            // Thread-safe assignment - volatile write ensures visibility
-            _cachedProviders = registeredProviders;
-            return registeredProviders;
+            catch
+            {
+                DisposeProviderList(registeredProviders);
+                newScope.Dispose();
+                throw;
+            }
         }
         finally
         {
@@ -144,35 +171,79 @@ public class ShippingProviderManager(
 
     public async Task<ShippingProviderConfiguration> SaveConfigurationAsync(ShippingProviderConfiguration configuration, CancellationToken cancellationToken = default)
     {
-        using var scope = efCoreScopeProvider.CreateScope();
+        var normalizedKey = configuration.ProviderKey.Trim().ToLowerInvariant();
+        var plaintextSettings = UnprotectSettingsJson(configuration.SettingsJson);
+        var protectedSettings = ProtectSettingsJson(plaintextSettings);
 
-        var result = await scope.ExecuteWithContextAsync(async db =>
+        async Task<ShippingProviderConfiguration> PersistAsync()
         {
-            var existing = await db.ProviderConfigurations
-                .OfType<ShippingProviderConfiguration>()
-                .FirstOrDefaultAsync(c => c.Id == configuration.Id, cancellationToken);
+            using var scope = efCoreScopeProvider.CreateScope();
 
-            if (existing != null)
+            var saved = await scope.ExecuteWithContextAsync(async db =>
             {
-                existing.DisplayName = configuration.DisplayName;
-                existing.IsEnabled = configuration.IsEnabled;
-                existing.SettingsJson = configuration.SettingsJson;
-                existing.SortOrder = configuration.SortOrder;
-                existing.UpdateDate = DateTime.UtcNow;
+                var allConfigs = await db.ProviderConfigurations
+                    .OfType<ShippingProviderConfiguration>()
+                    .ToListAsync(cancellationToken);
+
+                var existing = allConfigs.FirstOrDefault(c => c.Id == configuration.Id)
+                    ?? allConfigs.FirstOrDefault(c =>
+                        string.Equals(c.ProviderKey, normalizedKey, StringComparison.OrdinalIgnoreCase));
+
+                if (existing != null)
+                {
+                    existing.DisplayName = configuration.DisplayName;
+                    existing.IsEnabled = configuration.IsEnabled;
+                    existing.SettingsJson = protectedSettings;
+                    existing.SortOrder = configuration.SortOrder;
+                    existing.UpdateDate = DateTime.UtcNow;
+                    await db.SaveChangesAsync(cancellationToken);
+                    return existing;
+                }
+
+                var entityToAdd = new ShippingProviderConfiguration
+                {
+                    Id = configuration.Id,
+                    ProviderKey = normalizedKey,
+                    DisplayName = configuration.DisplayName,
+                    IsEnabled = configuration.IsEnabled,
+                    SettingsJson = protectedSettings,
+                    SortOrder = configuration.SortOrder,
+                    CreateDate = DateTime.UtcNow,
+                    UpdateDate = DateTime.UtcNow
+                };
+                db.ProviderConfigurations.Add(entityToAdd);
                 await db.SaveChangesAsync(cancellationToken);
-                return existing;
-            }
+                return entityToAdd;
+            });
 
-            configuration.CreateDate = DateTime.UtcNow;
-            configuration.UpdateDate = DateTime.UtcNow;
-            db.ProviderConfigurations.Add(configuration);
-            await db.SaveChangesAsync(cancellationToken);
-            return configuration;
-        });
+            scope.Complete();
+            return saved;
+        }
 
-        scope.Complete();
+        ShippingProviderConfiguration result;
+        try
+        {
+            result = await PersistAsync();
+        }
+        catch (DbUpdateException ex)
+        {
+            logger.LogWarning(ex, "Concurrent write detected when saving shipping provider '{ProviderKey}'. Retrying as update.", normalizedKey);
+            result = await PersistAsync();
+        }
+
         ClearCache();
-        return result;
+
+        return new ShippingProviderConfiguration
+        {
+            Id = result.Id,
+            ProviderKey = result.ProviderKey,
+            DisplayName = result.DisplayName,
+            IsEnabled = result.IsEnabled,
+            SettingsJson = plaintextSettings,
+            SortOrder = result.SortOrder,
+            CreateDate = result.CreateDate,
+            UpdateDate = result.UpdateDate
+        };
     }
 
     public async Task<bool> SetProviderEnabledAsync(Guid configurationId, bool enabled, CancellationToken cancellationToken = default)
@@ -293,10 +364,64 @@ public class ShippingProviderManager(
 
     public void ClearCache()
     {
-        DisposeProviders();
-        _providerScope?.Dispose();
-        _providerScope = null;
-        _cachedProviders = null;
+        if (Volatile.Read(ref _disposed) != 0) return;
+
+        try
+        {
+            _cacheLock.Wait();
+        }
+        catch (ObjectDisposedException)
+        {
+            return;
+        }
+
+        try
+        {
+            if (Volatile.Read(ref _disposed) != 0) return;
+            DisposeProviders();
+            _providerScope?.Dispose();
+            _providerScope = null;
+            _cachedProviders = null;
+        }
+        finally
+        {
+            try
+            {
+                _cacheLock.Release();
+            }
+            catch (ObjectDisposedException)
+            {
+                // Ignore if disposed concurrently
+            }
+        }
+    }
+
+    private string? ProtectSettingsJson(string? settingsJson)
+    {
+        if (string.IsNullOrWhiteSpace(settingsJson))
+        {
+            return settingsJson;
+        }
+
+        return _settingsProtector.Protect(settingsJson);
+    }
+
+    private string? UnprotectSettingsJson(string? settingsJson)
+    {
+        if (string.IsNullOrWhiteSpace(settingsJson) || !_settingsProtector.IsProtected(settingsJson))
+        {
+            return settingsJson;
+        }
+
+        try
+        {
+            return _settingsProtector.Unprotect(settingsJson);
+        }
+        catch (Exception ex)
+        {
+            logger.LogError(ex, "Failed to decrypt shipping provider settings payload.");
+            throw;
+        }
     }
 
     /// <summary>
@@ -304,21 +429,31 @@ public class ShippingProviderManager(
     /// </summary>
     private void DisposeProviders()
     {
-        var providers = _cachedProviders;
+        var providers = Interlocked.Exchange(ref _cachedProviders, null);
+        DisposeProviderList(providers);
+    }
+
+    private void DisposeProviderList(IReadOnlyCollection<RegisteredShippingProvider>? providers)
+    {
         if (providers == null) return;
 
         foreach (var registered in providers)
         {
-            if (registered.Provider is IDisposable disposable)
+            DisposeProvider(registered.Provider, registered.Metadata.Key);
+        }
+    }
+
+    private void DisposeProvider(IShippingProvider provider, string? providerKey)
+    {
+        if (provider is IDisposable disposable)
+        {
+            try
             {
-                try
-                {
-                    disposable.Dispose();
-                }
-                catch (Exception ex)
-                {
-                    logger.LogWarning(ex, "Error disposing shipping provider {ProviderKey}", registered.Metadata.Key);
-                }
+                disposable.Dispose();
+            }
+            catch (Exception ex)
+            {
+                logger.LogWarning(ex, "Error disposing shipping provider {ProviderKey}", providerKey);
             }
         }
     }
@@ -328,14 +463,21 @@ public class ShippingProviderManager(
     /// </summary>
     public void Dispose()
     {
-        if (_disposed) return;
-        _disposed = true;
+        if (Interlocked.Exchange(ref _disposed, 1) != 0) return;
 
-        DisposeProviders();
-        _providerScope?.Dispose();
-        _providerScope = null;
-        _cachedProviders = null;
-        _cacheLock.Dispose();
+        _cacheLock.Wait();
+        try
+        {
+            DisposeProviders();
+            _providerScope?.Dispose();
+            _providerScope = null;
+            _cachedProviders = null;
+        }
+        finally
+        {
+            _cacheLock.Release();
+            _cacheLock.Dispose();
+        }
 
         GC.SuppressFinalize(this);
     }

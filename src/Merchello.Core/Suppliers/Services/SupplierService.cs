@@ -1,4 +1,6 @@
 using Merchello.Core.Data;
+using Merchello.Core.Fulfilment.Providers.SupplierDirect;
+using Merchello.Core.Fulfilment.Providers.SupplierDirect.Models;
 using Merchello.Core.Notifications;
 using Merchello.Core.Notifications.Interfaces;
 using Merchello.Core.Notifications.SupplierNotifications;
@@ -9,6 +11,8 @@ using Merchello.Core.Suppliers.Factories;
 using Merchello.Core.Suppliers.Models;
 using Merchello.Core.Suppliers.Services.Interfaces;
 using Merchello.Core.Suppliers.Services.Parameters;
+using Merchello.Core.Tax.Providers;
+using Merchello.Core.Tax.Providers.Interfaces;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
 using Umbraco.Cms.Persistence.EFCore.Scoping;
@@ -19,8 +23,12 @@ public class SupplierService(
     IEFCoreScopeProvider<MerchelloDbContext> efCoreScopeProvider,
     SupplierFactory supplierFactory,
     IMerchelloNotificationPublisher notificationPublisher,
-    ILogger<SupplierService> logger) : ISupplierService
+    ILogger<SupplierService> logger,
+    IProviderSettingsProtector? providerSettingsProtector = null) : ISupplierService
 {
+    private readonly IProviderSettingsProtector _settingsProtector =
+        providerSettingsProtector ?? new PassthroughProviderSettingsProtector();
+
     /// <summary>
     /// Gets all suppliers
     /// </summary>
@@ -68,8 +76,12 @@ public class SupplierService(
         supplier.ContactName = parameters.ContactName;
         supplier.ContactEmail = parameters.ContactEmail;
         supplier.ContactPhone = parameters.ContactPhone;
-        supplier.ExtendedData = parameters.ExtendedData ?? [];
+        supplier.ExtendedData = parameters.ExtendedData != null
+            ? new Dictionary<string, object>(parameters.ExtendedData)
+            : [];
         supplier.DefaultFulfilmentProviderConfigurationId = parameters.DefaultFulfilmentProviderConfigurationId;
+
+        ProtectSensitiveExtendedData(supplier.ExtendedData);
 
         // Publish "Before" notification - handlers can modify or cancel
         var creatingNotification = new SupplierCreatingNotification(supplier);
@@ -83,19 +95,27 @@ public class SupplierService(
             return result;
         }
 
+        // Re-protect in case notification handlers modified supplier extended data
+        ProtectSensitiveExtendedData(supplier.ExtendedData);
+
         using var scope = efCoreScopeProvider.CreateScope();
-        await scope.ExecuteWithContextAsync<bool>(async db =>
+        var saved = await scope.ExecuteWithContextAsync<bool>(async db =>
         {
             db.Suppliers.Add(supplier);
             await db.SaveChangesAsyncLogged(logger, result, cancellationToken);
-            return true;
+            return result.Success;
         });
+
+        if (!saved || !result.Success)
+        {
+            return result;
+        }
+
         scope.Complete();
+        result.ResultObject = supplier;
 
         // Publish "After" notification
         await notificationPublisher.PublishAsync(new SupplierCreatedNotification(supplier), cancellationToken);
-
-        result.ResultObject = supplier;
 
         logger.LogInformation("Created supplier {SupplierId} ({SupplierName})", supplier.Id, supplier.Name);
 
@@ -116,7 +136,9 @@ public class SupplierService(
         using (var readScope = efCoreScopeProvider.CreateScope())
         {
             supplier = await readScope.ExecuteWithContextAsync(async db =>
-                await db.Suppliers.FirstOrDefaultAsync(s => s.Id == parameters.SupplierId, cancellationToken));
+                await db.Suppliers
+                    .AsNoTracking()
+                    .FirstOrDefaultAsync(s => s.Id == parameters.SupplierId, cancellationToken));
             readScope.Complete();
         }
 
@@ -130,6 +152,36 @@ public class SupplierService(
             return result;
         }
 
+        // Apply mutations BEFORE publishing "Before" notification so handlers inspect updated state
+        if (parameters.Name != null)
+            supplier.Name = parameters.Name;
+
+        if (parameters.Code != null)
+            supplier.Code = parameters.Code;
+
+        if (parameters.Address != null)
+            supplier.Address = parameters.Address;
+
+        if (parameters.ContactName != null)
+            supplier.ContactName = parameters.ContactName;
+
+        if (parameters.ContactEmail != null)
+            supplier.ContactEmail = parameters.ContactEmail;
+
+        if (parameters.ContactPhone != null)
+            supplier.ContactPhone = parameters.ContactPhone;
+
+        if (parameters.ExtendedData != null)
+            supplier.ExtendedData = new Dictionary<string, object>(parameters.ExtendedData);
+
+        if (parameters.ShouldClearDefaultFulfilmentProviderId)
+            supplier.DefaultFulfilmentProviderConfigurationId = null;
+        else if (parameters.DefaultFulfilmentProviderConfigurationId.HasValue)
+            supplier.DefaultFulfilmentProviderConfigurationId = parameters.DefaultFulfilmentProviderConfigurationId;
+
+        supplier.DateUpdated = DateTime.UtcNow;
+        ProtectSensitiveExtendedData(supplier.ExtendedData);
+
         // Publish "Before" notification - handlers can modify or cancel
         var savingNotification = new SupplierSavingNotification(supplier);
         if (await notificationPublisher.PublishCancelableAsync(savingNotification, cancellationToken))
@@ -142,45 +194,48 @@ public class SupplierService(
             return result;
         }
 
+        // Re-protect in case notification handlers modified supplier extended data
+        ProtectSensitiveExtendedData(supplier.ExtendedData);
+
         using var scope = efCoreScopeProvider.CreateScope();
-        await scope.ExecuteWithContextAsync<bool>(async db =>
+        var saved = await scope.ExecuteWithContextAsync<bool>(async db =>
         {
             var toUpdate = await db.Suppliers.FirstOrDefaultAsync(s => s.Id == parameters.SupplierId, cancellationToken);
-            if (toUpdate == null) return false;
+            if (toUpdate == null)
+            {
+                result.Messages.Add(new ResultMessage
+                {
+                    Message = "Supplier not found",
+                    ResultMessageType = ResultMessageType.Error
+                });
+                return false;
+            }
 
-            if (parameters.Name != null)
-                toUpdate.Name = parameters.Name;
-
-            if (parameters.Code != null)
-                toUpdate.Code = parameters.Code;
-
-            if (parameters.Address != null)
-                toUpdate.Address = parameters.Address;
-
-            if (parameters.ContactName != null)
-                toUpdate.ContactName = parameters.ContactName;
-
-            if (parameters.ContactEmail != null)
-                toUpdate.ContactEmail = parameters.ContactEmail;
-
-            if (parameters.ContactPhone != null)
-                toUpdate.ContactPhone = parameters.ContactPhone;
-
-            if (parameters.ExtendedData != null)
-                toUpdate.ExtendedData = parameters.ExtendedData;
-
-            if (parameters.ShouldClearDefaultFulfilmentProviderId)
-                toUpdate.DefaultFulfilmentProviderConfigurationId = null;
-            else if (parameters.DefaultFulfilmentProviderConfigurationId.HasValue)
-                toUpdate.DefaultFulfilmentProviderConfigurationId = parameters.DefaultFulfilmentProviderConfigurationId;
-
-            toUpdate.DateUpdated = DateTime.UtcNow;
+            toUpdate.Name = supplier.Name;
+            toUpdate.Code = supplier.Code;
+            toUpdate.Address = supplier.Address;
+            toUpdate.ContactName = supplier.ContactName;
+            toUpdate.ContactEmail = supplier.ContactEmail;
+            toUpdate.ContactPhone = supplier.ContactPhone;
+            toUpdate.ExtendedData = supplier.ExtendedData;
+            toUpdate.DefaultFulfilmentProviderConfigurationId = supplier.DefaultFulfilmentProviderConfigurationId;
+            toUpdate.DateUpdated = supplier.DateUpdated;
 
             await db.SaveChangesAsyncLogged(logger, result, cancellationToken);
+            if (!result.Success)
+            {
+                return false;
+            }
 
             result.ResultObject = toUpdate;
             return true;
         });
+
+        if (!saved || !result.Success)
+        {
+            return result;
+        }
+
         scope.Complete();
 
         // Publish "After" notification
@@ -250,13 +305,21 @@ public class SupplierService(
         }
 
         using var scope = efCoreScopeProvider.CreateScope();
-        await scope.ExecuteWithContextAsync<bool>(async db =>
+        var saved = await scope.ExecuteWithContextAsync<bool>(async db =>
         {
             var supplier = await db.Suppliers
                 .Include(s => s.Warehouses)
                 .FirstOrDefaultAsync(s => s.Id == supplierId, cancellationToken);
 
-            if (supplier == null) return false;
+            if (supplier == null)
+            {
+                result.Messages.Add(new ResultMessage
+                {
+                    Message = "Supplier not found",
+                    ResultMessageType = ResultMessageType.Error
+                });
+                return false;
+            }
 
             // Force delete - unlink warehouses (set SupplierId to null)
             if (supplier.Warehouses.Any())
@@ -274,12 +337,22 @@ public class SupplierService(
 
             db.Suppliers.Remove(supplier);
             await db.SaveChangesAsyncLogged(logger, result, cancellationToken);
+            if (!result.Success)
+            {
+                return false;
+            }
 
             result.ResultObject = true;
 
             logger.LogInformation("Deleted supplier {SupplierId} ({SupplierName})", supplierId, supplier.Name);
             return true;
         });
+
+        if (!saved || !result.Success)
+        {
+            return result;
+        }
+
         scope.Complete();
 
         // Publish "After" notification
@@ -289,5 +362,40 @@ public class SupplierService(
         }
 
         return result;
+    }
+
+    private void ProtectSensitiveExtendedData(Dictionary<string, object>? extendedData)
+    {
+        if (extendedData == null || extendedData.Count == 0)
+        {
+            return;
+        }
+
+        if (extendedData.TryGetValue(SupplierDirectExtendedDataKeys.Profile, out var rawProfile))
+        {
+            var profileJson = rawProfile?.UnwrapJsonElement()?.ToString();
+            var profile = SupplierDirectProfile.FromJson(profileJson);
+            if (profile?.FtpSettings?.Password is { Length: > 0 } password &&
+                !_settingsProtector.IsProtected(password))
+            {
+                var protectedProfile = profile with
+                {
+                    FtpSettings = profile.FtpSettings with
+                    {
+                        Password = _settingsProtector.Protect(password)
+                    }
+                };
+                extendedData[SupplierDirectExtendedDataKeys.Profile] = protectedProfile.ToJson();
+            }
+        }
+
+        if (extendedData.TryGetValue(SupplierDirectExtendedDataKeys.FtpPassword, out var rawPassword))
+        {
+            var password = rawPassword?.UnwrapJsonElement()?.ToString();
+            if (!string.IsNullOrWhiteSpace(password) && !_settingsProtector.IsProtected(password))
+            {
+                extendedData[SupplierDirectExtendedDataKeys.FtpPassword] = _settingsProtector.Protect(password);
+            }
+        }
     }
 }

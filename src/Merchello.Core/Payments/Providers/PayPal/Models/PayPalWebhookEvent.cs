@@ -1,3 +1,5 @@
+using System.Text.Json.Serialization;
+
 namespace Merchello.Core.Payments.Providers.PayPal.Models;
 
 /// <summary>
@@ -5,8 +7,15 @@ namespace Merchello.Core.Payments.Providers.PayPal.Models;
 /// </summary>
 internal class PayPalWebhookEvent
 {
+    [JsonPropertyName("id")]
     public string? Id { get; set; }
+
+    [JsonPropertyName("event_type")]
     public string? EventType { get; set; }
+
+    [JsonPropertyName("resource_type")]
     public string? ResourceType { get; set; }
+
+    [JsonPropertyName("resource")]
     public PayPalWebhookResource? Resource { get; set; }
 }

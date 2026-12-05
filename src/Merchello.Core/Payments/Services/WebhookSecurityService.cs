@@ -41,6 +41,16 @@ public class WebhookSecurityService(
     private static readonly TimeSpan ProcessingMarkerTtl = TimeSpan.FromMinutes(5);
 
     /// <summary>
+    /// Minimum interval between periodic scans to clean up expired processing markers.
+    /// </summary>
+    private static readonly TimeSpan CleanupInterval = TimeSpan.FromSeconds(30);
+
+    /// <summary>
+    /// UTC ticks of the last expired-marker cleanup scan.
+    /// </summary>
+    private static long _lastCleanupTicks;
+
+    /// <summary>
     /// Concurrent set for webhook processing markers - provides atomic TryAdd.
     /// Used to prevent duplicate processing of webhooks with the same event ID
     /// while processing is in-flight (before the Payment record is created).
@@ -104,7 +114,9 @@ public class WebhookSecurityService(
     {
         using var scope = scopeProvider.CreateScope();
         var exists = await scope.ExecuteWithContextAsync(async db =>
-            await db.Payments.AnyAsync(p => p.WebhookEventId == webhookEventId, ct));
+            await db.Payments.AnyAsync(
+                p => p.PaymentProviderAlias == providerAlias && p.WebhookEventId == webhookEventId,
+                ct));
         scope.Complete();
         return exists;
     }
@@ -175,18 +187,29 @@ public class WebhookSecurityService(
     }
 
     /// <summary>
-    /// Removes expired processing markers to prevent memory buildup.
+    /// Periodically removes expired processing markers using atomic value-checked removal
+    /// so active or concurrently refreshed markers are never removed.
     /// </summary>
     private static void CleanupExpiredMarkers(DateTime now)
     {
-        var expiredKeys = _processingMarkers
-            .Where(kvp => now >= kvp.Value)
-            .Select(kvp => kvp.Key)
-            .ToList();
-
-        foreach (var key in expiredKeys)
+        var nowTicks = now.Ticks;
+        var lastTicks = Interlocked.Read(ref _lastCleanupTicks);
+        if (nowTicks - lastTicks < CleanupInterval.Ticks)
         {
-            _processingMarkers.TryRemove(key, out _);
+            return;
+        }
+
+        if (Interlocked.CompareExchange(ref _lastCleanupTicks, nowTicks, lastTicks) != lastTicks)
+        {
+            return;
+        }
+
+        foreach (var kvp in _processingMarkers)
+        {
+            if (now >= kvp.Value)
+            {
+                _processingMarkers.TryRemove(new KeyValuePair<string, DateTime>(kvp.Key, kvp.Value));
+            }
         }
     }
 }

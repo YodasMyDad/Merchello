@@ -18,7 +18,6 @@ namespace Merchello.Services;
 
 public class CheckoutDtoMapper(
     IStorefrontContextService storefrontContext,
-    ICurrencyConversionService currencyConversion,
     ICurrencyService currencyService,
     IOptions<MerchelloSettings> merchelloSettings) : ICheckoutDtoMapper
 {
@@ -32,9 +31,14 @@ public class CheckoutDtoMapper(
 
     public CheckoutBasketDto MapBasketToDto(Basket basket, StorefrontDisplayContext displayContext)
     {
-        var storeCurrencySymbol = basket.CurrencySymbol ?? _settings.CurrencySymbol;
+        var storeCurrencyInfo = currencyService.GetCurrency(_settings.StoreCurrencyCode);
+        var storeCurrencySymbol = string.IsNullOrWhiteSpace(_settings.CurrencySymbol)
+            ? storeCurrencyInfo.Symbol
+            : _settings.CurrencySymbol;
+        var storeDecimalPlaces = storeCurrencyInfo.DecimalPlaces;
         var displayCurrencyCode = displayContext.CurrencyCode;
         var displayCurrencySymbol = displayContext.CurrencySymbol;
+        var displayDecimalPlaces = displayContext.DecimalPlaces;
         var exchangeRate = displayContext.ExchangeRate;
 
         var lineItems = basket.LineItems
@@ -72,16 +76,16 @@ public class CheckoutDtoMapper(
                     Quantity = li.Quantity,
                     UnitPrice = storeUnitPrice,
                     LineTotal = storeLineTotal,
-                    FormattedUnitPrice = currencyConversion.Format(storeUnitPrice, storeCurrencySymbol),
-                    FormattedLineTotal = currencyConversion.Format(storeLineTotal, storeCurrencySymbol),
+                    FormattedUnitPrice = currencyService.FormatWithSymbol(storeUnitPrice, storeCurrencySymbol, storeDecimalPlaces),
+                    FormattedLineTotal = currencyService.FormatWithSymbol(storeLineTotal, storeCurrencySymbol, storeDecimalPlaces),
                     DisplayUnitPrice = displayUnitPrice,
                     DisplayLineTotal = displayLineTotal,
-                    FormattedDisplayUnitPrice = currencyConversion.Format(displayUnitPrice, displayCurrencySymbol),
-                    FormattedDisplayLineTotal = currencyConversion.Format(displayLineTotal, displayCurrencySymbol),
+                    FormattedDisplayUnitPrice = currencyService.FormatWithSymbol(displayUnitPrice, displayCurrencySymbol, displayDecimalPlaces),
+                    FormattedDisplayLineTotal = currencyService.FormatWithSymbol(displayLineTotal, displayCurrencySymbol, displayDecimalPlaces),
                     DisplayUnitPriceWithAddons = displayUnitPriceWithAddons,
                     DisplayLineTotalWithAddons = displayLineTotalWithAddons,
-                    FormattedDisplayUnitPriceWithAddons = currencyConversion.Format(displayUnitPriceWithAddons, displayCurrencySymbol),
-                    FormattedDisplayLineTotalWithAddons = currencyConversion.Format(displayLineTotalWithAddons, displayCurrencySymbol),
+                    FormattedDisplayUnitPriceWithAddons = currencyService.FormatWithSymbol(displayUnitPriceWithAddons, displayCurrencySymbol, displayDecimalPlaces),
+                    FormattedDisplayLineTotalWithAddons = currencyService.FormatWithSymbol(displayLineTotalWithAddons, displayCurrencySymbol, displayDecimalPlaces),
                     TaxRate = li.TaxRate,
                     IsTaxable = li.IsTaxable,
                     LineItemType = li.LineItemType,
@@ -117,7 +121,7 @@ public class CheckoutDtoMapper(
                     Name = li.Name ?? "Discount",
                     Code = parsedDiscountCode,
                     Amount = displayDiscountAmount,
-                    FormattedAmount = currencyConversion.Format(displayDiscountAmount, displayCurrencySymbol),
+                    FormattedAmount = currencyService.FormatWithSymbol(displayDiscountAmount, displayCurrencySymbol, displayDecimalPlaces),
                     IsAutomatic = string.IsNullOrWhiteSpace(parsedDiscountCode)
                 };
             })
@@ -145,13 +149,13 @@ public class CheckoutDtoMapper(
             Total = basket.Total,
             IsTaxEstimated = basket.IsTaxEstimated,
             TaxEstimationReason = basket.TaxEstimationReason,
-            FormattedSubTotal = basket.SubTotal.FormatWithSymbol(storeCurrencySymbol),
-            FormattedDiscount = basket.Discount.FormatWithSymbol(storeCurrencySymbol),
-            FormattedAdjustedSubTotal = basket.AdjustedSubTotal.FormatWithSymbol(storeCurrencySymbol),
-            FormattedTax = basket.Tax.FormatWithSymbol(storeCurrencySymbol),
-            FormattedShipping = basket.Shipping.FormatWithSymbol(storeCurrencySymbol),
-            FormattedTotal = basket.Total.FormatWithSymbol(storeCurrencySymbol),
-            Currency = basket.Currency ?? _settings.StoreCurrencyCode,
+            FormattedSubTotal = currencyService.FormatWithSymbol(basket.SubTotal, storeCurrencySymbol, storeDecimalPlaces),
+            FormattedDiscount = currencyService.FormatWithSymbol(basket.Discount, storeCurrencySymbol, storeDecimalPlaces),
+            FormattedAdjustedSubTotal = currencyService.FormatWithSymbol(basket.AdjustedSubTotal, storeCurrencySymbol, storeDecimalPlaces),
+            FormattedTax = currencyService.FormatWithSymbol(basket.Tax, storeCurrencySymbol, storeDecimalPlaces),
+            FormattedShipping = currencyService.FormatWithSymbol(basket.Shipping, storeCurrencySymbol, storeDecimalPlaces),
+            FormattedTotal = currencyService.FormatWithSymbol(basket.Total, storeCurrencySymbol, storeDecimalPlaces),
+            Currency = _settings.StoreCurrencyCode,
             CurrencySymbol = storeCurrencySymbol,
 
             // Display currency amounts (customer's selected currency, tax-inclusive when configured)
@@ -160,19 +164,19 @@ public class CheckoutDtoMapper(
             DisplayTax = displayAmounts.Tax,
             DisplayShipping = displayAmounts.Shipping,
             DisplayTotal = displayAmounts.Total,
-            FormattedDisplaySubTotal = currencyConversion.Format(displayAmounts.SubTotal, displayCurrencySymbol),
-            FormattedDisplayDiscount = currencyConversion.Format(displayAmounts.Discount, displayCurrencySymbol),
-            FormattedDisplayTax = currencyConversion.Format(displayAmounts.Tax, displayCurrencySymbol),
-            FormattedDisplayShipping = currencyConversion.Format(displayAmounts.Shipping, displayCurrencySymbol),
-            FormattedDisplayTotal = currencyConversion.Format(displayAmounts.Total, displayCurrencySymbol),
+            FormattedDisplaySubTotal = currencyService.FormatWithSymbol(displayAmounts.SubTotal, displayCurrencySymbol, displayDecimalPlaces),
+            FormattedDisplayDiscount = currencyService.FormatWithSymbol(displayAmounts.Discount, displayCurrencySymbol, displayDecimalPlaces),
+            FormattedDisplayTax = currencyService.FormatWithSymbol(displayAmounts.Tax, displayCurrencySymbol, displayDecimalPlaces),
+            FormattedDisplayShipping = currencyService.FormatWithSymbol(displayAmounts.Shipping, displayCurrencySymbol, displayDecimalPlaces),
+            FormattedDisplayTotal = currencyService.FormatWithSymbol(displayAmounts.Total, displayCurrencySymbol, displayDecimalPlaces),
             DisplayCurrencyCode = displayCurrencyCode,
             DisplayCurrencySymbol = displayCurrencySymbol,
             ExchangeRate = exchangeRate,
             DisplayPricesIncTax = displayAmounts.DisplayPricesIncTax,
             TaxInclusiveDisplaySubTotal = displayAmounts.TaxInclusiveSubTotal,
-            FormattedTaxInclusiveDisplaySubTotal = currencyConversion.Format(displayAmounts.TaxInclusiveSubTotal, displayCurrencySymbol),
+            FormattedTaxInclusiveDisplaySubTotal = currencyService.FormatWithSymbol(displayAmounts.TaxInclusiveSubTotal, displayCurrencySymbol, displayDecimalPlaces),
             TaxInclusiveDisplayDiscount = displayAmounts.TaxInclusiveDiscount,
-            FormattedTaxInclusiveDisplayDiscount = currencyConversion.Format(displayAmounts.TaxInclusiveDiscount, displayCurrencySymbol),
+            FormattedTaxInclusiveDisplayDiscount = currencyService.FormatWithSymbol(displayAmounts.TaxInclusiveDiscount, displayCurrencySymbol, displayDecimalPlaces),
             TaxIncludedMessage = displayAmounts.TaxIncludedMessage,
 
             BillingAddress = MapAddressToDto(basket.BillingAddress),
@@ -226,7 +230,7 @@ public class CheckoutDtoMapper(
                         }).ToList(),
                     Quantity = li.Quantity,
                     Amount = displayLineTotal,
-                    FormattedAmount = displayLineTotal.FormatWithSymbol(currencySymbol)
+                    FormattedAmount = currencyService.FormatWithSymbol(displayLineTotal, currencySymbol, displayContext.DecimalPlaces)
                 };
             }).ToList(),
             ShippingOptions = group.AvailableShippingOptions.Select(opt =>
@@ -241,7 +245,7 @@ public class CheckoutDtoMapper(
                     DaysTo = opt.DaysTo,
                     IsNextDay = opt.IsNextDay,
                     Cost = displayCost,
-                    FormattedCost = displayCost.FormatWithSymbol(currencySymbol),
+                    FormattedCost = currencyService.FormatWithSymbol(displayCost, currencySymbol, displayContext.DecimalPlaces),
                     DeliveryDescription = opt.DeliveryTimeDescription,
                     ProviderKey = opt.ProviderKey,
                     SelectionKey = opt.SelectionKey,

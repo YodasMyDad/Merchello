@@ -177,7 +177,9 @@ public class AbandonedCheckoutApiController(
         notification.CustomerName = checkout.CustomerName;
         notification.BasketTotal = checkout.BasketTotal;
         notification.CurrencyCode = checkout.CurrencyCode;
-        notification.FormattedTotal = $"{checkout.CurrencySymbol}{checkout.BasketTotal:N2}";
+        notification.CurrencySymbol = checkout.CurrencySymbol;
+        notification.ItemCount = checkout.ItemCount;
+        notification.FormattedTotal = FormatCheckoutTotal(checkout);
         notification.RecoveryLink = recoveryLink;
         notification.EmailSequenceNumber = Math.Min(checkout.RecoveryEmailsSent + 1, 3);
 
@@ -201,7 +203,7 @@ public class AbandonedCheckoutApiController(
             return NotFound();
         }
 
-        var recoveryLink = await abandonedCheckoutService.GenerateRecoveryLinkAsync(id, ct);
+        var recoveryLink = await abandonedCheckoutService.GenerateRecoveryLinkAsync(id, forceRegenerate: true, ct);
 
         return Ok(new RegenerateRecoveryLinkResultDto { RecoveryLink = recoveryLink });
     }
@@ -284,7 +286,7 @@ public class AbandonedCheckoutApiController(
         };
     }
 
-    private static AbandonedCheckoutDetailDto MapToDetailDto(AbandonedCheckout checkout)
+    private AbandonedCheckoutDetailDto MapToDetailDto(AbandonedCheckout checkout)
     {
         return new AbandonedCheckoutDetailDto
         {
@@ -307,11 +309,25 @@ public class AbandonedCheckoutApiController(
             RecoveryEmailsSent = checkout.RecoveryEmailsSent,
             LastRecoveryEmailSentUtc = checkout.LastRecoveryEmailSentUtc,
             BasketTotal = checkout.BasketTotal,
-            FormattedTotal = $"{checkout.CurrencySymbol}{checkout.BasketTotal:N2}",
+            FormattedTotal = FormatCheckoutTotal(checkout),
             ItemCount = checkout.ItemCount,
             CurrencyCode = checkout.CurrencyCode,
             CurrencySymbol = checkout.CurrencySymbol
         };
+    }
+
+    private string FormatCheckoutTotal(AbandonedCheckout checkout)
+    {
+        if (!string.IsNullOrWhiteSpace(checkout.CurrencyCode))
+        {
+            var formatted = currencyService.FormatAmount(checkout.BasketTotal, checkout.CurrencyCode);
+            if (!string.IsNullOrEmpty(formatted))
+            {
+                return formatted;
+            }
+        }
+
+        return $"{checkout.CurrencySymbol}{checkout.BasketTotal:N2}";
     }
 
     private static string GetStatusDisplay(AbandonedCheckoutStatus status)

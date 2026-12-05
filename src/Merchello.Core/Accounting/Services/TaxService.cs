@@ -82,22 +82,24 @@ public class TaxService(
         }
 
         using var scope = efCoreScopeProvider.CreateScope();
-        await scope.ExecuteWithContextAsync<bool>(async db =>
+        var saved = await scope.ExecuteWithContextAsync<bool>(async db =>
         {
             db.TaxGroups.Add(taxGroup);
             await db.SaveChangesAsyncLogged(logger, result, cancellationToken);
-            return true;
+            return result.Success;
         });
-        scope.Complete();
 
-        // Publish created notification (informational)
-        if (result.Success)
+        if (!saved || !result.Success)
         {
-            await InvalidateTaxCacheAsync(cancellationToken);
-            await notificationPublisher.PublishAsync(new TaxGroupCreatedNotification(taxGroup), cancellationToken);
+            return result;
         }
 
+        scope.Complete();
+
         result.ResultObject = taxGroup;
+        await InvalidateTaxCacheAsync(cancellationToken);
+        await notificationPublisher.PublishAsync(new TaxGroupCreatedNotification(taxGroup), cancellationToken);
+
         return result;
     }
 
@@ -133,7 +135,7 @@ public class TaxService(
         var result = new CrudResult<TaxGroup>();
 
         using var scope = efCoreScopeProvider.CreateScope();
-        await scope.ExecuteWithContextAsync<bool>(async db =>
+        var saved = await scope.ExecuteWithContextAsync<bool>(async db =>
         {
             var existing = await db.TaxGroups
                 .FirstOrDefaultAsync(tg => tg.Id == taxGroupId, cancellationToken);
@@ -144,6 +146,10 @@ public class TaxService(
                 return false;
             }
 
+            // Apply mutations BEFORE publishing saving notification so handlers inspect updated state
+            existing.Name = name;
+            existing.TaxPercentage = taxPercentage;
+
             // Publish saving notification (cancelable)
             var savingNotification = new TaxGroupSavingNotification(existing);
             if (await notificationPublisher.PublishCancelableAsync(savingNotification, cancellationToken))
@@ -152,18 +158,25 @@ public class TaxService(
                 return false;
             }
 
-            existing.Name = name;
-            existing.TaxPercentage = taxPercentage;
-
             await db.SaveChangesAsyncLogged(logger, result, cancellationToken);
+            if (!result.Success)
+            {
+                return false;
+            }
 
             result.ResultObject = existing;
             return true;
         });
+
+        if (!saved || !result.Success)
+        {
+            return result;
+        }
+
         scope.Complete();
 
         // Publish saved notification (informational)
-        if (result.Success && result.ResultObject != null)
+        if (result.ResultObject != null)
         {
             await InvalidateTaxCacheAsync(cancellationToken);
             await notificationPublisher.PublishAsync(new TaxGroupSavedNotification(result.ResultObject), cancellationToken);
@@ -679,7 +692,7 @@ public class TaxService(
         var result = new CrudResult<ShippingTaxOverride>();
 
         using var scope = efCoreScopeProvider.CreateScope();
-        await scope.ExecuteWithContextAsync<bool>(async db =>
+        var saved = await scope.ExecuteWithContextAsync<bool>(async db =>
         {
             var existing = await db.ShippingTaxOverrides
                 .FirstOrDefaultAsync(o => o.Id == id, cancellationToken);
@@ -687,14 +700,6 @@ public class TaxService(
             if (existing == null)
             {
                 result.AddErrorMessage("Shipping tax override not found");
-                return false;
-            }
-
-            // Publish saving notification (cancelable)
-            var savingNotification = new ShippingTaxOverrideSavingNotification(existing);
-            if (await notificationPublisher.PublishCancelableAsync(savingNotification, cancellationToken))
-            {
-                result.AddErrorMessage("Shipping tax override update was cancelled by a notification handler");
                 return false;
             }
 
@@ -711,18 +716,37 @@ public class TaxService(
                 }
             }
 
+            // Apply mutations BEFORE publishing saving notification so handlers inspect updated state
             existing.ShippingTaxGroupId = dto.ShippingTaxGroupId;
             existing.DateUpdated = DateTime.UtcNow;
 
+            // Publish saving notification (cancelable)
+            var savingNotification = new ShippingTaxOverrideSavingNotification(existing);
+            if (await notificationPublisher.PublishCancelableAsync(savingNotification, cancellationToken))
+            {
+                result.AddErrorMessage("Shipping tax override update was cancelled by a notification handler");
+                return false;
+            }
+
             await db.SaveChangesAsyncLogged(logger, result, cancellationToken);
+            if (!result.Success)
+            {
+                return false;
+            }
 
             result.ResultObject = existing;
             return true;
         });
+
+        if (!saved || !result.Success)
+        {
+            return result;
+        }
+
         scope.Complete();
 
         // Publish saved notification (informational)
-        if (result.Success && result.ResultObject != null)
+        if (result.ResultObject != null)
         {
             await InvalidateTaxCacheAsync(cancellationToken);
             await notificationPublisher.PublishAsync(

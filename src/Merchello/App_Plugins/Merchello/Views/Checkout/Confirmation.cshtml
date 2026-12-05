@@ -1,6 +1,10 @@
 @model CheckoutViewModel
+@using System.Text.Json
+@using Merchello.Models
+@using Merchello.Core.Checkout.Models
+@using Merchello.Core.Accounting.Models
 @{
-    Layout = "~/App_Plugins/Merchello/Views/Checkout/_Layout.cshtml";
+    Layout = "Checkout/_Layout";
     var confirmation = Model.Confirmation;
 
     // Get customer name for personalization
@@ -294,7 +298,7 @@ else
         <div class="relative lg:border-l lg:border-gray-200">
             <div class="hidden lg:block absolute inset-y-0 left-0 w-[200vw] bg-[#fafafa] -z-10"></div>
             <div class="pt-6 lg:pl-8 lg:pt-6 lg:pr-8 lg:sticky lg:top-0">
-                @await Html.PartialAsync("~/App_Plugins/Merchello/Views/Checkout/_OrderSummary.cshtml", Model, new ViewDataDictionary(ViewData) {
+                @await Html.PartialAsync("Checkout/_OrderSummary", Model, new ViewDataDictionary(ViewData) {
                     { "Mode", "readonly" },
                     { "Confirmation", confirmation }
                 })
@@ -309,30 +313,39 @@ else
 
     @if (confirmation != null && !confirmation.IsCancelled && !confirmation.IsRefunded)
     {
+        var purchaseKey = $"merchello_purchase_{confirmation.InvoiceId}";
+        var purchasePayload = new
+        {
+            transaction_id = confirmation.InvoiceNumber,
+            currency = confirmation.DisplayCurrencyCode,
+            currency_symbol = confirmation.DisplayCurrencySymbol,
+            value = confirmation.DisplayTotal,
+            subtotal = confirmation.DisplaySubTotal,
+            tax = confirmation.DisplayTax,
+            shipping = confirmation.DisplayShipping,
+            discount = confirmation.DisplayDiscount
+        };
         <script>
             document.addEventListener('DOMContentLoaded', function() {
                 if (window.MerchelloCheckout) {
                     // Prevent duplicate purchase events on page refresh
-                    var purchaseKey = 'merchello_purchase_' + '@confirmation.InvoiceId';
-                    if (localStorage.getItem(purchaseKey)) {
-                        console.debug('Purchase event already fired for invoice ' + '@confirmation.InvoiceNumber');
-                        return;
+                    var purchaseKey = @Html.Raw(JsonSerializer.Serialize(purchaseKey));
+                    var invoiceNumber = @Html.Raw(JsonSerializer.Serialize(confirmation.InvoiceNumber));
+                    try {
+                        if (window.localStorage.getItem(purchaseKey)) {
+                            console.debug('Purchase event already fired for invoice ' + invoiceNumber);
+                            return;
+                        }
+
+                        // Mark this purchase as tracked
+                        window.localStorage.setItem(purchaseKey, Date.now().toString());
+                    } catch (e) {
+                        // Storage may be unavailable in private browsing or restricted contexts
                     }
 
-                    // Mark this purchase as tracked
-                    localStorage.setItem(purchaseKey, Date.now().toString());
-
-                    window.MerchelloCheckout.emit('checkout:purchase', {
-                        transaction_id: '@confirmation.InvoiceNumber',
-                        currency: '@confirmation.DisplayCurrencyCode',
-                        currency_symbol: '@confirmation.CurrencySymbol',
-                        value: @confirmation.Total,
-                        subtotal: @confirmation.SubTotal,
-                        tax: @confirmation.Tax,
-                        shipping: @confirmation.Shipping,
-                        discount: @confirmation.Discount,
-                        items: @Html.Raw(Model.LineItemsJson ?? "[]")
-                    });
+                    var purchaseData = @Html.Raw(JsonSerializer.Serialize(purchasePayload));
+                    purchaseData.items = @Html.Raw(Model.LineItemsJson ?? "[]");
+                    window.MerchelloCheckout.emit('checkout:purchase', purchaseData);
                 }
             });
         </script>

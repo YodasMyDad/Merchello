@@ -1,4 +1,3 @@
-using System.Text.Json;
 using Asp.Versioning;
 using Merchello.Core.AddressLookup.Dtos;
 using Merchello.Core.AddressLookup.Providers;
@@ -26,7 +25,8 @@ public class AddressLookupProvidersApiController(
     public async Task<List<AddressLookupProviderDto>> GetProviders(CancellationToken cancellationToken = default)
     {
         var providers = await providerManager.GetProvidersAsync(cancellationToken);
-        return providers.Select(MapToProviderDto).ToList();
+        var dtos = await Task.WhenAll(providers.Select(p => MapToProviderDtoAsync(p, cancellationToken)));
+        return dtos.ToList();
     }
 
     /// <summary>
@@ -43,7 +43,7 @@ public class AddressLookupProvidersApiController(
             return NotFound("No active address lookup provider found.");
         }
 
-        return Ok(MapToProviderDto(provider));
+        return Ok(await MapToProviderDtoAsync(provider, cancellationToken));
     }
 
     /// <summary>
@@ -134,7 +134,15 @@ public class AddressLookupProvidersApiController(
             return NotFound($"Provider '{alias}' not found.");
         }
 
-        var success = await providerManager.SaveProviderSettingsAsync(alias, request.Configuration, cancellationToken);
+        var fields = await provider.Provider.GetConfigurationFieldsAsync(cancellationToken);
+        var sensitiveKeys = ProviderSettingsMaskingHelper.GetSensitiveKeys(fields);
+        var existingValues = ProviderSettingsMaskingHelper.ParseSettingsAsStrings(provider.Setting?.SettingsJson);
+        var mergedConfiguration = ProviderSettingsMaskingHelper.MergeWithExistingSecrets(
+            request.Configuration,
+            existingValues,
+            sensitiveKeys);
+
+        var success = await providerManager.SaveProviderSettingsAsync(alias, mergedConfiguration, cancellationToken);
         if (!success)
         {
             return BadRequest("Failed to save provider settings.");
@@ -178,21 +186,19 @@ public class AddressLookupProvidersApiController(
         return Ok(response);
     }
 
-    private static AddressLookupProviderDto MapToProviderDto(RegisteredAddressLookupProvider registered)
+    private static async Task<AddressLookupProviderDto> MapToProviderDtoAsync(
+        RegisteredAddressLookupProvider registered,
+        CancellationToken cancellationToken)
     {
         var meta = registered.Metadata;
         Dictionary<string, string>? config = null;
 
         if (registered.Setting != null && !string.IsNullOrEmpty(registered.Setting.SettingsJson))
         {
-            try
-            {
-                config = JsonSerializer.Deserialize<Dictionary<string, string>>(registered.Setting.SettingsJson);
-            }
-            catch
-            {
-                // Ignore deserialization errors
-            }
+            var parsed = ProviderSettingsMaskingHelper.ParseSettingsAsStrings(registered.Setting.SettingsJson);
+            var fields = await registered.Provider.GetConfigurationFieldsAsync(cancellationToken);
+            var sensitiveKeys = ProviderSettingsMaskingHelper.GetSensitiveKeys(fields);
+            config = ProviderSettingsMaskingHelper.MaskSensitiveValues(parsed, sensitiveKeys);
         }
 
         return new AddressLookupProviderDto

@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Security.Cryptography;
 using System.Text;
 using Merchello.Core.Accounting.Extensions;
@@ -235,6 +236,12 @@ public class ShippingQuoteService(
             ? countryCode
             : $"{countryCode}-{regionCode}";
 
+        var postalCode = basket.ShippingAddress?.PostalCode?.Trim().ToUpperInvariant();
+        if (!string.IsNullOrEmpty(postalCode))
+        {
+            destination = $"{destination}-{postalCode}";
+        }
+
         var currency = _settings.StoreCurrencyCode;
 
         // Hash the product and addon IDs to keep key under HybridCache's 1024 char limit
@@ -251,17 +258,18 @@ public class ShippingQuoteService(
         IReadOnlyCollection<RegisteredShippingProvider> providers = await providerRegistry.GetEnabledProvidersAsync(cancellationToken);
         List<ShippingRateQuote> quotes = [];
 
-        // Collect all shipping options from all items in the request
+        // Collect all unique shipping options from all items in the request
         var allOptions = request.Items
             .Where(i => i.ProductSnapshot?.ShippingOptions != null)
             .SelectMany(i => i.ProductSnapshot!.ShippingOptions)
             .Where(o => o.CanShipToDestination)
+            .DistinctBy(o => o.Id)
             .ToList();
 
-        // Group shipping options by provider key
+        // Group shipping options by provider key (case-insensitive)
         var optionsByProvider = allOptions
-            .GroupBy(o => o.ProviderKey)
-            .ToDictionary(g => g.Key, g => g.ToList());
+            .GroupBy(o => o.ProviderKey, StringComparer.OrdinalIgnoreCase)
+            .ToDictionary(g => g.Key, g => g.ToList(), StringComparer.OrdinalIgnoreCase);
 
         foreach (var provider in providers)
         {
@@ -282,7 +290,7 @@ public class ShippingQuoteService(
                     var serviceTypes = providerOptions
                         .Where(o => !string.IsNullOrEmpty(o.ServiceType))
                         .Select(o => o.ServiceType!)
-                        .Distinct()
+                        .Distinct(StringComparer.OrdinalIgnoreCase)
                         .ToList();
 
                     if (serviceTypes.Count > 0)
@@ -386,9 +394,9 @@ public class ShippingQuoteService(
             }
 
             var markup = config.GetMarkupForService(sl.ServiceCode);
-            if (markup > 0m)
+            if (markup != 0m)
             {
-                var markedUpCost = sl.TotalCost * (1 + (markup / 100m));
+                var markedUpCost = Math.Max(0m, sl.TotalCost * (1m + (markup / 100m)));
                 var roundingCurrency = !string.IsNullOrWhiteSpace(sl.CurrencyCode)
                     ? sl.CurrencyCode
                     : request.CurrencyCode ?? _settings.StoreCurrencyCode;
@@ -449,8 +457,12 @@ public class ShippingQuoteService(
         {
             return (new ShippingQuoteRequest
             {
+                BasketId = basket.Id,
                 CountryCode = countryCode,
                 RegionCode = regionCode,
+                PostalCode = basket.ShippingAddress?.PostalCode,
+                City = basket.ShippingAddress?.TownCity,
+                DestinationAddress = basket.ShippingAddress,
                 CurrencyCode = _settings.StoreCurrencyCode,
                 Items = Array.Empty<ShippingQuoteItem>(),
                 Packages = Array.Empty<ShipmentPackage>()
@@ -538,6 +550,9 @@ public class ShippingQuoteService(
             BasketId = basket.Id,
             CountryCode = countryCode,
             RegionCode = regionCode,
+            PostalCode = basket.ShippingAddress?.PostalCode,
+            City = basket.ShippingAddress?.TownCity,
+            DestinationAddress = basket.ShippingAddress,
             CurrencyCode = _settings.StoreCurrencyCode,
             ItemsSubtotal = subtotal,
             Items = items,
@@ -708,7 +723,7 @@ public class ShippingQuoteService(
     {
         if (!extendedData.TryGetValue(key, out var value))
             return 0m;
-        try { return Convert.ToDecimal(value.UnwrapJsonElement()); }
+        try { return Convert.ToDecimal(value.UnwrapJsonElement(), CultureInfo.InvariantCulture); }
         catch { return 0m; }
     }
 

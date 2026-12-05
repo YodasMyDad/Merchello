@@ -118,6 +118,11 @@ public interface IDiscountService
     Task<int> GetCustomerUsageCountAsync(Guid discountId, Guid customerId, CancellationToken ct = default);
 
     /// <summary>
+    /// Gets the usage count for a customer/guest email on a discount (case-insensitive, excluding deleted/cancelled invoices).
+    /// </summary>
+    Task<int> GetCustomerUsageCountByEmailAsync(Guid discountId, string email, CancellationToken ct = default);
+
+    /// <summary>
     /// Atomically records discount usage for an invoice, enforcing usage limits.
     /// Returns true if usage was recorded successfully, false if limit was exceeded.
     /// Uses database constraints to prevent race conditions.

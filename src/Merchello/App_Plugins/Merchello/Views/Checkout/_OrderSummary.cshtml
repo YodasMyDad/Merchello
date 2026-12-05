@@ -1,3 +1,5 @@
+@using Merchello.Models
+@using Merchello.Core.Checkout.Models
 @using Merchello.Core.Accounting.Models
 @using Merchello.Core.Accounting.Extensions
 @using Merchello.Core.Checkout.Dtos
@@ -24,7 +26,9 @@
         ? confirmation?.DisplayCurrencyCode ?? "GBP"
         : model?.DisplayCurrencyCode ?? basket?.Currency ?? "GBP";
     var exchangeRate = isReadonly ? 1m : (model?.ExchangeRate ?? 1m);
-    var decimalPlaces = isReadonly ? 2 : (model?.CurrencyDecimalPlaces ?? 2);
+    var decimalPlaces = isReadonly
+        ? CurrencyService.GetDecimalPlaces(displayCurrencyCode)
+        : (model?.CurrencyDecimalPlaces ?? CurrencyService.GetDecimalPlaces(displayCurrencyCode));
     var numberFormat = $"N{decimalPlaces}";
 
     // For readonly mode, use pre-calculated display values from confirmation
@@ -588,7 +592,7 @@
                         <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M7 7h.01M7 3h5c.512 0 1.024.195 1.414.586l7 7a2 2 0 010 2.828l-7 7a2 2 0 01-2.828 0l-7-7A1.994 1.994 0 013 12V7a4 4 0 014-4z"></path>
                     </svg>
                     <span class="font-medium text-gray-900">TOTAL SAVINGS</span>
-                    <span class="ml-auto font-medium text-gray-900">@confirmation?.FormattedDisplayDiscount</span>
+                    <span class="ml-auto font-medium text-gray-900">@(displayPricesIncTax && taxInclusiveDisplayDiscount > 0 ? confirmation?.FormattedTaxInclusiveDisplayDiscount : confirmation?.FormattedDisplayDiscount)</span>
                 </div>
             </div>
         }

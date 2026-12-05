@@ -58,7 +58,7 @@ public class InventoryService(
             using var scope = efCoreScopeProvider.CreateScope();
             try
             {
-                await scope.ExecuteWithContextAsync<bool>(async db =>
+                var stockMutated = await scope.ExecuteWithContextAsync<bool>(async db =>
                 {
                     var productWarehouse = await db.ProductWarehouses
                         .FirstOrDefaultAsync(pw => pw.ProductId == productId && pw.WarehouseId == warehouseId, cancellationToken);
@@ -110,8 +110,8 @@ public class InventoryService(
 
                 scope.Complete();
 
-                // Publish "After" notification on success
-                if (result.ResultObject)
+                // Publish "After" notification only when tracked stock was actually mutated
+                if (stockMutated && result.ResultObject)
                 {
                     await notificationPublisher.PublishAsync(
                         new StockReservedNotification(productId, warehouseId, quantity, remainingAvailable),
@@ -179,7 +179,7 @@ public class InventoryService(
             using var scope = efCoreScopeProvider.CreateScope();
             try
             {
-                await scope.ExecuteWithContextAsync<bool>(async db =>
+                var stockMutated = await scope.ExecuteWithContextAsync<bool>(async db =>
                 {
                     var productWarehouse = await db.ProductWarehouses
                         .FirstOrDefaultAsync(pw => pw.ProductId == productId && pw.WarehouseId == warehouseId, cancellationToken);
@@ -217,8 +217,8 @@ public class InventoryService(
 
                 scope.Complete();
 
-                // Publish "After" notification on success
-                if (result.ResultObject)
+                // Publish "After" notification only when tracked stock was actually mutated
+                if (stockMutated && result.ResultObject)
                 {
                     await notificationPublisher.PublishAsync(
                         new StockReleasedNotification(productId, warehouseId, quantity),
@@ -290,7 +290,7 @@ public class InventoryService(
             using var scope = efCoreScopeProvider.CreateScope();
             try
             {
-                await scope.ExecuteWithContextAsync<bool>(async db =>
+                var stockMutated = await scope.ExecuteWithContextAsync<bool>(async db =>
                 {
                     var productWarehouse = await db.ProductWarehouses
                         .Include(pw => pw.Product)
@@ -335,8 +335,8 @@ public class InventoryService(
 
                 scope.Complete();
 
-                // Publish "After" notification on success
-                if (result.ResultObject)
+                // Publish "After" notifications and check default reassignment ONLY when tracked stock was actually mutated
+                if (stockMutated && result.ResultObject)
                 {
                     await notificationPublisher.PublishAsync(
                         new StockAllocatedNotification(productId, warehouseId, quantity, remainingStock),
@@ -424,21 +424,41 @@ public class InventoryService(
             return result;
         }
 
+        // Group by ProductId so duplicate line items for the same SKU are summed together
+        var groupedItems = order.LineItems
+            .Where(li => li.ProductId.HasValue)
+            .GroupBy(li => li.ProductId!.Value)
+            .Select(g => new
+            {
+                ProductId = g.Key,
+                Name = g.First().Name,
+                Quantity = g.Sum(li => li.Quantity)
+            })
+            .ToList();
+
+        if (groupedItems.Count == 0)
+        {
+            result.ResultObject = true;
+            return result;
+        }
+
+        var productIds = groupedItems.Select(i => i.ProductId).ToList();
+
         using var scope = efCoreScopeProvider.CreateScope();
         await scope.ExecuteWithContextAsync<bool>(async db =>
         {
             List<string> validationErrors = [];
 
-            foreach (var lineItem in order.LineItems.Where(li => li.ProductId.HasValue))
-            {
-                var productWarehouse = await db.ProductWarehouses
-                    .FirstOrDefaultAsync(pw => pw.ProductId == lineItem.ProductId!.Value &&
-                                              pw.WarehouseId == order.WarehouseId,
-                        cancellationToken);
+            var productWarehouses = await db.ProductWarehouses
+                .AsNoTracking()
+                .Where(pw => pw.WarehouseId == order.WarehouseId && productIds.Contains(pw.ProductId))
+                .ToDictionaryAsync(pw => pw.ProductId, cancellationToken);
 
-                if (productWarehouse == null)
+            foreach (var item in groupedItems)
+            {
+                if (!productWarehouses.TryGetValue(item.ProductId, out var productWarehouse))
                 {
-                    validationErrors.Add($"Product {lineItem.Name} not found in warehouse");
+                    validationErrors.Add($"Product {item.Name} not found in warehouse");
                     continue;
                 }
 
@@ -446,10 +466,10 @@ public class InventoryService(
                 if (!productWarehouse.TrackStock)
                     continue;
 
-                var availableStock = productWarehouse.Stock - productWarehouse.ReservedStock;
-                if (availableStock < lineItem.Quantity)
+                var availableStock = Math.Max(0, productWarehouse.Stock - productWarehouse.ReservedStock);
+                if (availableStock < item.Quantity)
                 {
-                    validationErrors.Add($"Insufficient stock for {lineItem.Name}. Available: {availableStock}, Required: {lineItem.Quantity}");
+                    validationErrors.Add($"Insufficient stock for {item.Name}. Available: {availableStock}, Required: {item.Quantity}");
                 }
             }
 
@@ -519,7 +539,7 @@ public class InventoryService(
             using var scope = efCoreScopeProvider.CreateScope();
             try
             {
-                await scope.ExecuteWithContextAsync<bool>(async db =>
+                var stockMutated = await scope.ExecuteWithContextAsync<bool>(async db =>
                 {
                     var productWarehouse = await db.ProductWarehouses
                         .FirstOrDefaultAsync(pw => pw.ProductId == productId && pw.WarehouseId == warehouseId, cancellationToken);
@@ -562,8 +582,8 @@ public class InventoryService(
 
                 scope.Complete();
 
-                // Publish adjustment notification on success
-                if (result.ResultObject)
+                // Publish adjustment notification only when tracked stock was actually mutated
+                if (stockMutated && result.ResultObject)
                 {
                     await notificationPublisher.PublishAsync(
                         new StockAdjustedNotification(productId, warehouseId, previousStock, newStock, "Shipment reversal/return"),

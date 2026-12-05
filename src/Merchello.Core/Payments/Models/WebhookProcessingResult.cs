@@ -16,6 +16,12 @@ public class WebhookProcessingResult
     public WebhookEventType? EventType { get; init; }
 
     /// <summary>
+    /// Unique webhook event identifier reported by the provider (e.g., Stripe event ID, PayPal webhook event ID).
+    /// Used for event-level deduplication without blocking later lifecycle events for the same transaction.
+    /// </summary>
+    public string? EventId { get; init; }
+
+    /// <summary>
     /// Transaction ID associated with this webhook event.
     /// </summary>
     public string? TransactionId { get; init; }
@@ -77,10 +83,12 @@ public class WebhookProcessingResult
         decimal? settlementExchangeRate = null,
         decimal? settlementAmount = null,
         decimal? riskScore = null,
-        string? riskScoreSource = null) => new()
+        string? riskScoreSource = null,
+        string? eventId = null) => new()
     {
         Success = true,
         EventType = eventType,
+        EventId = eventId,
         TransactionId = transactionId,
         InvoiceId = invoiceId,
         Amount = amount,

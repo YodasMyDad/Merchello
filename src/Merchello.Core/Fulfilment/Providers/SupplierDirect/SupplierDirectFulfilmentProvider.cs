@@ -8,6 +8,8 @@ using Merchello.Core.Fulfilment.Providers.SupplierDirect.Transport;
 using Merchello.Core.Shared.Extensions;
 using Merchello.Core.Shared.Models.Enums;
 using Merchello.Core.Shared.Providers;
+using Merchello.Core.Tax.Providers;
+using Merchello.Core.Tax.Providers.Interfaces;
 using Microsoft.Extensions.Logging;
 
 namespace Merchello.Core.Fulfilment.Providers.SupplierDirect;
@@ -23,6 +25,7 @@ public sealed class SupplierDirectFulfilmentProvider : FulfilmentProviderBase
     private readonly IFtpClientFactory _ftpClientFactory;
     private readonly SupplierDirectCsvGenerator _csvGenerator;
     private readonly ILogger<SupplierDirectFulfilmentProvider> _logger;
+    private readonly IProviderSettingsProtector _settingsProtector;
 
     private const bool SendCopyToStore = true;
     private const bool FtpPassiveMode = true;
@@ -35,13 +38,15 @@ public sealed class SupplierDirectFulfilmentProvider : FulfilmentProviderBase
         IEmailService emailService,
         IFtpClientFactory ftpClientFactory,
         SupplierDirectCsvGenerator csvGenerator,
-        ILogger<SupplierDirectFulfilmentProvider> logger)
+        ILogger<SupplierDirectFulfilmentProvider> logger,
+        IProviderSettingsProtector? providerSettingsProtector = null)
     {
         _emailConfigurationService = emailConfigurationService;
         _emailService = emailService;
         _ftpClientFactory = ftpClientFactory;
         _csvGenerator = csvGenerator;
         _logger = logger;
+        _settingsProtector = providerSettingsProtector ?? new PassthroughProviderSettingsProtector();
     }
 
     /// <inheritdoc />
@@ -430,7 +435,7 @@ public sealed class SupplierDirectFulfilmentProvider : FulfilmentProviderBase
         return $"{sourceCcExpression}, {string.Join(", ", additional)}";
     }
 
-    private static ResolvedTransferSettings ResolveTransferSettings(
+    private ResolvedTransferSettings ResolveTransferSettings(
         SupplierDirectProfile profile,
         IReadOnlyDictionary<string, object>? extendedData,
         bool useSftp)
@@ -445,9 +450,10 @@ public sealed class SupplierDirectFulfilmentProvider : FulfilmentProviderBase
             GetExtendedDataString(extendedData, SupplierDirectExtendedDataKeys.FtpUsername),
             profileFtp?.Username);
 
-        var password = FirstNonEmpty(
+        var rawPassword = FirstNonEmpty(
             GetExtendedDataString(extendedData, SupplierDirectExtendedDataKeys.FtpPassword),
             profileFtp?.Password);
+        var password = UnprotectPassword(rawPassword);
 
         var defaultPort = useSftp
             ? SupplierDirectProviderDefaults.DefaultSftpPort
@@ -570,6 +576,16 @@ public sealed class SupplierDirectFulfilmentProvider : FulfilmentProviderBase
     {
         var raw = GetExtendedDataString(extendedData, key);
         return int.TryParse(raw, out var parsed) ? parsed : null;
+    }
+
+    private string? UnprotectPassword(string? password)
+    {
+        if (string.IsNullOrWhiteSpace(password) || !_settingsProtector.IsProtected(password))
+        {
+            return password;
+        }
+
+        return _settingsProtector.Unprotect(password);
     }
 
     private static string? FirstNonEmpty(params string?[] values)

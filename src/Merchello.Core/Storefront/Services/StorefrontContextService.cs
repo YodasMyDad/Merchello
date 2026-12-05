@@ -185,13 +185,13 @@ public class StorefrontContextService(
             currencyCode = cookieCurrency;
         }
 
-        // Fallback to store default if no cookie
-        if (string.IsNullOrWhiteSpace(currencyCode))
+        // Validate currency code (must be a 3-letter ISO-4217 alphabetic code)
+        if (!IsValidCurrencyCode(currencyCode))
         {
             currencyCode = _settings.StoreCurrencyCode;
         }
 
-        var currencyInfo = currencyService.GetCurrency(currencyCode);
+        var currencyInfo = currencyService.GetCurrency(currencyCode!);
         return Task.FromResult(new StorefrontCurrency(
             currencyInfo.Code,
             currencyInfo.Symbol,
@@ -201,8 +201,8 @@ public class StorefrontContextService(
     public void SetCurrency(string currencyCode)
     {
         var httpContext = httpContextAccessor.HttpContext;
-        if (httpContext == null) return;
-        var normalizedCurrencyCode = currencyCode.ToUpperInvariant();
+        if (httpContext == null || !IsValidCurrencyCode(currencyCode)) return;
+        var normalizedCurrencyCode = currencyCode.Trim().ToUpperInvariant();
 
         // Keep same-request reads consistent and invalidate derived context cache.
         httpContext.Items[CurrencyOverrideKey] = normalizedCurrencyCode;
@@ -352,6 +352,12 @@ public class StorefrontContextService(
 
     private bool CanShipToLocation(Product product, string countryCode, string? regionCode)
     {
+        // Digital products do not require physical shipping
+        if (product.ProductRoot?.IsDigitalProduct == true)
+        {
+            return true;
+        }
+
         // First check: Can any warehouse serve the location?
         bool warehouseCanServe;
 
@@ -440,14 +446,37 @@ public class StorefrontContextService(
     public async Task<StorefrontCurrencyContext> GetCurrencyContextAsync(CancellationToken ct = default)
     {
         var customerCurrency = await GetCurrencyAsync(ct);
-        var exchangeRate = await GetExchangeRateForCurrencyAsync(customerCurrency.CurrencyCode, ct);
+        var storeCurrencyCode = _settings.StoreCurrencyCode;
+
+        if (customerCurrency.CurrencyCode.Equals(storeCurrencyCode, StringComparison.OrdinalIgnoreCase))
+        {
+            return new StorefrontCurrencyContext(
+                customerCurrency.CurrencyCode,
+                customerCurrency.CurrencySymbol,
+                customerCurrency.DecimalPlaces,
+                1.0m,
+                storeCurrencyCode);
+        }
+
+        var rate = await exchangeRateCache.GetRateAsync(storeCurrencyCode, customerCurrency.CurrencyCode, ct);
+        if (!rate.HasValue || rate.Value <= 0m)
+        {
+            // No valid exchange rate available — fall back to store currency so store amounts are not shown with a foreign symbol
+            var storeCurrency = currencyService.GetCurrency(storeCurrencyCode);
+            return new StorefrontCurrencyContext(
+                storeCurrency.Code,
+                storeCurrency.Symbol,
+                storeCurrency.DecimalPlaces,
+                1.0m,
+                storeCurrencyCode);
+        }
 
         return new StorefrontCurrencyContext(
             customerCurrency.CurrencyCode,
             customerCurrency.CurrencySymbol,
             customerCurrency.DecimalPlaces,
-            exchangeRate,
-            _settings.StoreCurrencyCode);
+            rate.Value,
+            storeCurrencyCode);
     }
 
     public async Task<StorefrontDisplayContext> GetDisplayContextAsync(CancellationToken ct = default)
@@ -507,8 +536,19 @@ public class StorefrontContextService(
         // Fetch exchange rate from cache
         var rate = await exchangeRateCache.GetRateAsync(storeCurrencyCode, targetCurrencyCode, ct);
 
-        // Return rate if available, otherwise 1.0 (no conversion)
-        return rate ?? 1.0m;
+        // Return rate if valid, otherwise 1.0 (no conversion)
+        return rate is > 0m ? rate.Value : 1.0m;
+    }
+
+    private static bool IsValidCurrencyCode(string? currencyCode)
+    {
+        if (string.IsNullOrWhiteSpace(currencyCode))
+        {
+            return false;
+        }
+
+        var trimmed = currencyCode.Trim();
+        return trimmed.Length == 3 && trimmed.All(char.IsAsciiLetter);
     }
 
     public async Task<BasketLocationAvailability> GetBasketAvailabilityAsync(

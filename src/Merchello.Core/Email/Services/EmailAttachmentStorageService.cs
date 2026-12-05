@@ -18,19 +18,24 @@ public class EmailAttachmentStorageService(
 {
     private readonly string _baseStoragePath = hostEnvironment.MapPath(emailSettings.Value.AttachmentStoragePath);
 
+    // Consistent across platforms — include '/' and '\\' explicitly because Path.GetInvalidFileNameChars() varies by OS
+    private static readonly char[] InvalidFileNameChars =
+        [.. Path.GetInvalidFileNameChars(), '/', '\\', '<', '>', ':', '"', '|', '?', '*'];
+
     public async Task<StoredAttachmentReference> SaveAttachmentAsync(
         Guid deliveryId,
         EmailAttachmentResult result,
         CancellationToken ct = default)
     {
         var deliveryFolder = GetDeliveryFolderPath(deliveryId);
+        ValidatePathSecurity(deliveryFolder, _baseStoragePath);
         Directory.CreateDirectory(deliveryFolder);
 
         var sanitizedFileName = SanitizeFileName(result.FileName);
         var filePath = Path.Combine(deliveryFolder, sanitizedFileName);
 
-        // Security: Ensure path stays within storage folder
-        ValidatePathSecurity(filePath);
+        // Security: Ensure file path stays strictly within this delivery's folder
+        ValidatePathSecurity(filePath, deliveryFolder);
 
         await File.WriteAllBytesAsync(filePath, result.Content, ct);
 
@@ -54,8 +59,8 @@ public class EmailAttachmentStorageService(
     {
         var fullPath = GetFullPath(storagePath);
 
-        // Security: Ensure path stays within storage folder
-        ValidatePathSecurity(fullPath);
+        // Security: Ensure path stays strictly within storage folder
+        ValidatePathSecurity(fullPath, _baseStoragePath);
 
         if (!File.Exists(fullPath))
         {
@@ -69,6 +74,7 @@ public class EmailAttachmentStorageService(
     public void DeleteDeliveryAttachments(Guid deliveryId)
     {
         var deliveryFolder = GetDeliveryFolderPath(deliveryId);
+        ValidatePathSecurity(deliveryFolder, _baseStoragePath);
 
         if (Directory.Exists(deliveryFolder))
         {
@@ -86,11 +92,10 @@ public class EmailAttachmentStorageService(
 
     public bool FileExists(string storagePath)
     {
-        var fullPath = GetFullPath(storagePath);
-
         try
         {
-            ValidatePathSecurity(fullPath);
+            var fullPath = GetFullPath(storagePath);
+            ValidatePathSecurity(fullPath, _baseStoragePath);
             return File.Exists(fullPath);
         }
         catch
@@ -125,39 +130,48 @@ public class EmailAttachmentStorageService(
 
     private string GetFullPath(string storagePath)
     {
+        if (string.IsNullOrWhiteSpace(storagePath))
+        {
+            throw new InvalidOperationException("Attachment storage path cannot be empty.");
+        }
+
         // Normalize both slash types to platform separator
-        storagePath = storagePath.Replace('/', Path.DirectorySeparatorChar)
-                                 .Replace('\\', Path.DirectorySeparatorChar);
-        return Path.Combine(_baseStoragePath, storagePath);
+        var normalized = storagePath.Replace('/', Path.DirectorySeparatorChar)
+                                    .Replace('\\', Path.DirectorySeparatorChar);
+        return Path.Combine(_baseStoragePath, normalized);
     }
 
-    private void ValidatePathSecurity(string fullPath)
+    private static void ValidatePathSecurity(string fullPath, string expectedContainerPath)
     {
         // Normalize backslashes before resolving (backslash is not a separator on Linux)
         var normalized = fullPath.Replace('\\', Path.DirectorySeparatorChar);
         var resolvedPath = Path.GetFullPath(normalized);
-        var resolvedBasePath = Path.GetFullPath(_baseStoragePath)
+        var resolvedContainer = Path.GetFullPath(expectedContainerPath)
             .TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
-        var resolvedBasePathWithSeparator = $"{resolvedBasePath}{Path.DirectorySeparatorChar}";
+        var resolvedContainerWithSeparator = $"{resolvedContainer}{Path.DirectorySeparatorChar}";
 
-        var isWithinBasePath = resolvedPath.Equals(resolvedBasePath, StringComparison.OrdinalIgnoreCase) ||
-                               resolvedPath.StartsWith(resolvedBasePathWithSeparator, StringComparison.OrdinalIgnoreCase);
-        if (!isWithinBasePath)
+        var comparison = OperatingSystem.IsWindows()
+            ? StringComparison.OrdinalIgnoreCase
+            : StringComparison.Ordinal;
+
+        // Require strict containment inside container (never equal to container itself)
+        var isStrictlyWithin = resolvedPath.StartsWith(resolvedContainerWithSeparator, comparison) &&
+                               resolvedPath.Length > resolvedContainerWithSeparator.Length;
+        if (!isStrictlyWithin)
         {
             throw new InvalidOperationException($"Path traversal attempt detected: {fullPath}");
         }
     }
 
-    // Consistent across platforms — Path.GetInvalidFileNameChars() varies by OS
-    private static readonly char[] InvalidFileNameChars =
-        [.. Path.GetInvalidFileNameChars(), '<', '>', ':', '"', '|', '?', '*'];
-
     private static string SanitizeFileName(string fileName)
     {
-        var sanitized = string.Join("_", fileName.Split(InvalidFileNameChars, StringSplitOptions.RemoveEmptyEntries));
+        if (string.IsNullOrWhiteSpace(fileName))
+            return "attachment";
 
-        // Ensure non-empty
-        if (string.IsNullOrWhiteSpace(sanitized))
+        var sanitized = string.Join("_", fileName.Split(InvalidFileNameChars, StringSplitOptions.RemoveEmptyEntries)).Trim();
+
+        // Reject dot-only / navigation names ("." or "..")
+        if (string.IsNullOrWhiteSpace(sanitized) || sanitized is "." or ".." || sanitized.All(c => c == '.'))
             sanitized = "attachment";
 
         // Limit length

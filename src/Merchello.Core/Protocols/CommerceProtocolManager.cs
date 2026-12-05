@@ -238,10 +238,28 @@ public class CommerceProtocolManager : ICommerceProtocolManager, IDisposable
     /// </summary>
     public void ClearCache()
     {
-        DisposeAdapters();
-        _adapterScope?.Dispose();
-        _adapterScope = null;
-        _cachedAdapters = null;
+        if (_disposed)
+        {
+            return;
+        }
+
+        _cacheLock.Wait();
+        try
+        {
+            if (_disposed)
+            {
+                return;
+            }
+
+            DisposeAdapters();
+            _adapterScope?.Dispose();
+            _adapterScope = null;
+            _cachedAdapters = null;
+        }
+        finally
+        {
+            _cacheLock.Release();
+        }
     }
 
     private void DisposeAdapters()
@@ -269,14 +287,24 @@ public class CommerceProtocolManager : ICommerceProtocolManager, IDisposable
     public void Dispose()
     {
         if (_disposed) return;
-        _disposed = true;
 
-        DisposeAdapters();
-        _adapterScope?.Dispose();
-        _adapterScope = null;
-        _cachedAdapters = null;
+        _cacheLock.Wait();
+        try
+        {
+            if (_disposed) return;
+            _disposed = true;
+
+            DisposeAdapters();
+            _adapterScope?.Dispose();
+            _adapterScope = null;
+            _cachedAdapters = null;
+        }
+        finally
+        {
+            _cacheLock.Release();
+        }
+
         _cacheLock.Dispose();
-
         GC.SuppressFinalize(this);
     }
 }

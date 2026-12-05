@@ -1,9 +1,10 @@
 using System.Security.Cryptography;
 using System.Text;
+using System.Text.Json;
 using Merchello.Core.Protocols.Webhooks.Interfaces;
 using Merchello.Core.Shared.Extensions;
-using Microsoft.IdentityModel.Tokens;
 using Microsoft.Extensions.Logging;
+using Microsoft.IdentityModel.Tokens;
 
 namespace Merchello.Core.Protocols.Webhooks;
 
@@ -18,8 +19,6 @@ public class WebhookSigner(
     /// <inheritdoc />
     public async Task<string> SignAsync(string payload, string keyId, CancellationToken ct = default)
     {
-        var key = await keyStore.GetEcdsaPrivateKeyAsync(keyId, ct);
-
         // Create header with b64=false for RFC 7797 unencoded payload
         var header = new Dictionary<string, object>
         {
@@ -30,14 +29,24 @@ public class WebhookSigner(
             ["crit"] = new[] { "b64" }
         };
 
-        var headerJson = System.Text.Json.JsonSerializer.Serialize(header);
+        var headerJson = JsonSerializer.Serialize(header);
         var headerBase64 = Base64UrlEncode(Encoding.UTF8.GetBytes(headerJson));
 
         // For RFC 7797 with b64=false, sign the raw payload bytes
         var signingInput = $"{headerBase64}.{payload}";
         var signingInputBytes = Encoding.UTF8.GetBytes(signingInput);
 
-        var signatureBytes = key.SignData(signingInputBytes, HashAlgorithmName.SHA256);
+        byte[] signatureBytes;
+        if (keyStore is SigningKeyStore concreteStore)
+        {
+            signatureBytes = await concreteStore.SignDataAsync(keyId, signingInputBytes, ct);
+        }
+        else
+        {
+            var key = await keyStore.GetEcdsaPrivateKeyAsync(keyId, ct);
+            signatureBytes = key.SignData(signingInputBytes, HashAlgorithmName.SHA256);
+        }
+
         var signatureBase64 = Base64UrlEncode(signatureBytes);
 
         // Detached JWS format: header..signature (empty payload section)
@@ -49,6 +58,12 @@ public class WebhookSigner(
     {
         try
         {
+            if (string.IsNullOrWhiteSpace(signature))
+            {
+                logger.LogWarning("Invalid JWS format: signature is empty");
+                return false;
+            }
+
             // Parse the detached JWS
             var parts = signature.Split('.');
             if (parts.Length != 3)
@@ -58,20 +73,44 @@ public class WebhookSigner(
             }
 
             var headerBase64 = parts[0];
-            // parts[1] should be empty for detached JWS
+            var detachedPayload = parts[1];
             var signatureBase64 = parts[2];
 
-            // Parse header to get kid
-            var headerJson = Encoding.UTF8.GetString(Base64UrlDecode(headerBase64));
-            var header = System.Text.Json.JsonSerializer.Deserialize<Dictionary<string, object>>(headerJson);
+            // Enforce RFC 7797 detached JWS: payload segment MUST be empty
+            if (detachedPayload.Length != 0 ||
+                string.IsNullOrEmpty(headerBase64) ||
+                string.IsNullOrEmpty(signatureBase64))
+            {
+                logger.LogWarning("Invalid detached JWS format: expected non-empty header/signature and empty payload section");
+                return false;
+            }
 
-            if (header == null || !header.TryGetValue("kid", out var kidObj))
+            // Parse header
+            var headerJson = Encoding.UTF8.GetString(Base64UrlDecode(headerBase64));
+            var header = JsonSerializer.Deserialize<Dictionary<string, object>>(headerJson);
+
+            if (header == null)
+            {
+                logger.LogWarning("JWS header could not be parsed");
+                return false;
+            }
+
+            // Verify alg == "ES256"
+            if (!header.TryGetValue("alg", out var algObj) ||
+                !string.Equals(algObj.UnwrapJsonElement() as string, "ES256", StringComparison.Ordinal))
+            {
+                logger.LogWarning("JWS header missing or unsupported 'alg' claim (expected ES256)");
+                return false;
+            }
+
+            // Extract kid with JsonElement unwrapping
+            if (!header.TryGetValue("kid", out var kidObj))
             {
                 logger.LogWarning("JWS header missing 'kid' claim");
                 return false;
             }
 
-            var keyId = kidObj?.ToString();
+            var keyId = kidObj.UnwrapJsonElement() as string;
             if (string.IsNullOrEmpty(keyId))
             {
                 logger.LogWarning("JWS header has empty 'kid' claim");
@@ -86,24 +125,28 @@ public class WebhookSigner(
                 return false;
             }
 
-            // Verify b64=false is in the crit header
-            // Note: JSON deserialization returns JsonElement, so we need to check it properly
+            // Verify b64=false
             if (!header.TryGetValue("b64", out var b64Value))
             {
                 logger.LogWarning("JWS header missing 'b64' claim");
                 return false;
             }
 
-            var b64IsFalse = b64Value.UnwrapJsonElement() is false;
-
-            if (!b64IsFalse)
+            if (b64Value.UnwrapJsonElement() is not false)
             {
                 logger.LogWarning("JWS header 'b64' claim is not false");
                 return false;
             }
 
-            // Convert JWK to ECDSA public key
-            var ecdsa = ConvertJwkToEcdsa(jwk);
+            // Verify crit contains "b64" per RFC 7797 section 3
+            if (!header.TryGetValue("crit", out var critObj) || !HasCritEntry(critObj, "b64"))
+            {
+                logger.LogWarning("JWS header missing 'crit' claim containing 'b64'");
+                return false;
+            }
+
+            // Convert JWK to ECDSA public key (disposing native crypto handle)
+            using var ecdsa = ConvertJwkToEcdsa(jwk);
 
             // Reconstruct signing input with raw payload (RFC 7797)
             var signingInput = $"{headerBase64}.{payload}";
@@ -119,6 +162,35 @@ public class WebhookSigner(
         }
     }
 
+    private static bool HasCritEntry(object? critObj, string requiredEntry)
+    {
+        if (critObj is JsonElement element)
+        {
+            if (element.ValueKind != JsonValueKind.Array)
+            {
+                return false;
+            }
+
+            foreach (var item in element.EnumerateArray())
+            {
+                if (item.ValueKind == JsonValueKind.String &&
+                    string.Equals(item.GetString(), requiredEntry, StringComparison.Ordinal))
+                {
+                    return true;
+                }
+            }
+
+            return false;
+        }
+
+        if (critObj is IEnumerable<string> entries)
+        {
+            return entries.Any(entry => string.Equals(entry, requiredEntry, StringComparison.Ordinal));
+        }
+
+        return false;
+    }
+
     private static ECDsa ConvertJwkToEcdsa(JsonWebKey jwk)
     {
         if (jwk.Kty != "EC" || jwk.Crv != "P-256")
@@ -126,7 +198,7 @@ public class WebhookSigner(
             throw new ArgumentException($"Unsupported key type/curve: {jwk.Kty}/{jwk.Crv}");
         }
 
-        var ecdsa = ECDsa.Create(new ECParameters
+        return ECDsa.Create(new ECParameters
         {
             Curve = ECCurve.NamedCurves.nistP256,
             Q = new ECPoint
@@ -135,8 +207,6 @@ public class WebhookSigner(
                 Y = Base64UrlDecode(jwk.Y!)
             }
         });
-
-        return ecdsa;
     }
 
     private static string Base64UrlEncode(byte[] input)

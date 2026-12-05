@@ -86,8 +86,13 @@ public sealed class NotificationHandlerPriorityRangeAnalyzer : DiagnosticAnalyze
 
     private static (string? category, string? range) InferExpectedRange(string className)
     {
-        if (className.Contains("Email", StringComparison.Ordinal))
+        if (className.IndexOf("Email", StringComparison.Ordinal) >= 0)
         {
+            if (className.IndexOf("Enrichment", StringComparison.Ordinal) >= 0)
+            {
+                return ("email enrichment", "2050");
+            }
+
             return ("email dispatch", "2100");
         }
 
@@ -123,6 +128,7 @@ public sealed class NotificationHandlerPriorityRangeAnalyzer : DiagnosticAnalyze
     {
         return category switch
         {
+            "email enrichment" => priority == 2050,
             "email dispatch" => priority == 2100,
             "webhook dispatch" => priority == 2200,
             "audit/timeline" => priority == 2000,

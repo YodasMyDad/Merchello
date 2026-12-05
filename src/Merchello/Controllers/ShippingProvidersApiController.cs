@@ -48,11 +48,18 @@ public class ShippingProvidersApiController(
     {
         var providers = await providerManager.GetProvidersAsync(cancellationToken);
 
-        return providers
+        var ordered = providers
             .Where(p => p.Configuration != null)
             .OrderBy(p => p.SortOrder)
-            .Select(p => MapToConfigurationDto(p.Configuration!, p))
             .ToList();
+
+        List<ShippingProviderConfigurationDto> result = [];
+        foreach (var provider in ordered)
+        {
+            result.Add(await MapToConfigurationDtoAsync(provider.Configuration!, provider, cancellationToken));
+        }
+
+        return result;
     }
 
     /// <summary>
@@ -71,7 +78,7 @@ public class ShippingProvidersApiController(
             return NotFound();
         }
 
-        return Ok(MapToConfigurationDto(provider.Configuration, provider));
+        return Ok(await MapToConfigurationDtoAsync(provider.Configuration, provider, cancellationToken));
     }
 
     /// <summary>
@@ -131,7 +138,7 @@ public class ShippingProvidersApiController(
         var result = await providerManager.SaveConfigurationAsync(configuration, cancellationToken);
 
         var updatedProvider = await providerManager.GetProviderAsync(request.ProviderKey, requireEnabled: false, cancellationToken);
-        return Ok(MapToConfigurationDto(result, updatedProvider));
+        return Ok(await MapToConfigurationDtoAsync(updatedProvider?.Configuration ?? result, updatedProvider, cancellationToken));
     }
 
     /// <summary>
@@ -154,27 +161,37 @@ public class ShippingProvidersApiController(
             return NotFound();
         }
 
-        var configuration = provider.Configuration;
-
-        if (request.DisplayName != null)
-        {
-            configuration.DisplayName = request.DisplayName;
-        }
-
-        if (request.IsEnabled.HasValue)
-        {
-            configuration.IsEnabled = request.IsEnabled.Value;
-        }
+        var existingConfiguration = provider.Configuration;
+        var updatedSettingsJson = existingConfiguration.SettingsJson;
 
         if (request.Configuration != null)
         {
-            configuration.SettingsJson = JsonSerializer.Serialize(request.Configuration);
+            var fields = await provider.Provider.GetConfigurationFieldsAsync(cancellationToken);
+            var sensitiveKeys = ProviderSettingsMaskingHelper.GetSensitiveKeys(fields);
+            var existingValues = ProviderSettingsMaskingHelper.ParseSettingsAsStrings(existingConfiguration.SettingsJson);
+            var mergedValues = ProviderSettingsMaskingHelper.MergeWithExistingSecrets(
+                request.Configuration,
+                existingValues,
+                sensitiveKeys);
+            updatedSettingsJson = JsonSerializer.Serialize(mergedValues);
         }
 
-        var result = await providerManager.SaveConfigurationAsync(configuration, cancellationToken);
+        var updatedConfiguration = new ShippingProviderConfiguration
+        {
+            Id = existingConfiguration.Id,
+            ProviderKey = existingConfiguration.ProviderKey,
+            DisplayName = request.DisplayName ?? existingConfiguration.DisplayName,
+            IsEnabled = request.IsEnabled ?? existingConfiguration.IsEnabled,
+            SettingsJson = updatedSettingsJson,
+            SortOrder = existingConfiguration.SortOrder,
+            CreateDate = existingConfiguration.CreateDate,
+            UpdateDate = existingConfiguration.UpdateDate
+        };
+
+        var result = await providerManager.SaveConfigurationAsync(updatedConfiguration, cancellationToken);
 
         var updatedProvider = await providerManager.GetProviderAsync(provider.Metadata.Key, requireEnabled: false, cancellationToken);
-        return Ok(MapToConfigurationDto(result, updatedProvider));
+        return Ok(await MapToConfigurationDtoAsync(updatedProvider?.Configuration ?? result, updatedProvider, cancellationToken));
     }
 
     /// <summary>
@@ -219,7 +236,7 @@ public class ShippingProvidersApiController(
             return NotFound();
         }
 
-        return Ok(MapToConfigurationDto(provider.Configuration, provider));
+        return Ok(await MapToConfigurationDtoAsync(provider.Configuration, provider, cancellationToken));
     }
 
     /// <summary>
@@ -503,20 +520,24 @@ public class ShippingProvidersApiController(
         };
     }
 
-    private static ShippingProviderConfigurationDto MapToConfigurationDto(
+    private static async Task<ShippingProviderConfigurationDto> MapToConfigurationDtoAsync(
         ShippingProviderConfiguration configuration,
-        RegisteredShippingProvider? provider)
+        RegisteredShippingProvider? provider,
+        CancellationToken cancellationToken)
     {
         Dictionary<string, string>? config = null;
         if (!string.IsNullOrEmpty(configuration.SettingsJson))
         {
-            try
+            var parsed = ProviderSettingsMaskingHelper.ParseSettingsAsStrings(configuration.SettingsJson);
+            if (provider != null)
             {
-                config = JsonSerializer.Deserialize<Dictionary<string, string>>(configuration.SettingsJson);
+                var fields = await provider.Provider.GetConfigurationFieldsAsync(cancellationToken);
+                var sensitiveKeys = ProviderSettingsMaskingHelper.GetSensitiveKeys(fields);
+                config = ProviderSettingsMaskingHelper.MaskSensitiveValues(parsed, sensitiveKeys);
             }
-            catch
+            else
             {
-                // Ignore deserialization errors
+                config = parsed;
             }
         }
 

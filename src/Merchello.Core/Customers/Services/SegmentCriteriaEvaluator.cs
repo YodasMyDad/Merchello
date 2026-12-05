@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Linq.Expressions;
 using System.Text.Json;
 using Merchello.Core.Customers.Models;
@@ -28,11 +29,42 @@ public class SegmentCriteriaEvaluator(
         if (metrics == null)
             return false;
 
-        var results = criteriaSet.Criteria.Select(c => EvaluateCriterion(c, metrics)).ToList();
+        return EvaluateCriteriaSet(criteriaSet, metrics);
+    }
+
+    /// <inheritdoc />
+    public async Task<List<Guid>> EvaluateMultipleAsync(
+        Guid customerId,
+        IReadOnlyList<(Guid SegmentId, SegmentCriteriaSet CriteriaSet)> segments,
+        CancellationToken ct = default)
+    {
+        if (segments.Count == 0)
+            return [];
+
+        var metrics = await GetCustomerMetricsAsync(customerId, ct);
+        if (metrics == null)
+            return [];
+
+        List<Guid> matchingSegmentIds = [];
+        foreach (var (segmentId, criteriaSet) in segments)
+        {
+            if (EvaluateCriteriaSet(criteriaSet, metrics))
+            {
+                matchingSegmentIds.Add(segmentId);
+            }
+        }
+
+        return matchingSegmentIds;
+    }
+
+    private bool EvaluateCriteriaSet(SegmentCriteriaSet criteriaSet, CustomerMetrics metrics)
+    {
+        if (criteriaSet.Criteria.Count == 0)
+            return false;
 
         return criteriaSet.MatchMode == SegmentMatchMode.All
-            ? results.All(r => r)
-            : results.Any(r => r);
+            ? criteriaSet.Criteria.All(c => EvaluateCriterion(c, metrics))
+            : criteriaSet.Criteria.Any(c => EvaluateCriterion(c, metrics));
     }
 
     /// <inheritdoc />
@@ -168,6 +200,7 @@ public class SegmentCriteriaEvaluator(
             // Cast decimal to double for SQLite compatibility (avoids ef_sum error)
             // Compute Min/Max in memory because SQLite does not support EF's aggregate projection translation.
             var invoiceStats = await db.Invoices
+                .AsNoTracking()
                 .Where(i => i.CustomerId == customerId && !i.IsDeleted && !i.IsCancelled)
                 .Select(i => new { Amount = (double)(i.TotalInStoreCurrency ?? i.Total), i.DateCreated })
                 .ToListAsync(ct);
@@ -178,9 +211,11 @@ public class SegmentCriteriaEvaluator(
             var lastOrderDate = invoiceStats.Count > 0 ? invoiceStats.Max(x => x.DateCreated) : (DateTime?)null;
 
             // Get country from most recent invoice
-            var recentInvoice = await db.Invoices
+            var recentCountry = await db.Invoices
+                .AsNoTracking()
                 .Where(i => i.CustomerId == customerId && !i.IsDeleted && !i.IsCancelled)
                 .OrderByDescending(i => i.DateCreated)
+                .Select(i => i.BillingAddress.Country)
                 .FirstOrDefaultAsync(ct);
 
             return new CustomerMetrics
@@ -190,11 +225,11 @@ public class SegmentCriteriaEvaluator(
                 FirstOrderDate = firstOrderDate,
                 LastOrderDate = lastOrderDate,
                 DaysSinceLastOrder = lastOrderDate != null
-                    ? (int)(DateTime.UtcNow - lastOrderDate.Value).TotalDays
+                    ? (DateTime.UtcNow.Date - lastOrderDate.Value.Date).Days
                     : null,
                 DateCreated = customer.DateCreated,
                 Email = customer.Email,
-                Country = recentInvoice?.BillingAddress?.Country,
+                Country = recentCountry,
                 Tags = customer.Tags
             };
         });
@@ -229,9 +264,9 @@ public class SegmentCriteriaEvaluator(
         }
     }
 
-    private bool EvaluateTagCriterion(SegmentCriteria criterion, CustomerMetrics metrics)
+    private static bool EvaluateTagCriterion(SegmentCriteria criterion, CustomerMetrics metrics)
     {
-        var tagValue = criterion.Value?.ToString() ?? "";
+        var tagValue = criterion.Value.UnwrapJsonElement()?.ToString() ?? "";
         return criterion.Operator switch
         {
             SegmentCriteriaOperator.Contains => metrics.Tags.Contains(tagValue, StringComparer.OrdinalIgnoreCase),
@@ -242,7 +277,7 @@ public class SegmentCriteriaEvaluator(
         };
     }
 
-    private object? GetFieldValue(SegmentCriteriaField field, CustomerMetrics metrics)
+    private static object? GetFieldValue(SegmentCriteriaField field, CustomerMetrics metrics)
     {
         return field switch
         {
@@ -259,21 +294,30 @@ public class SegmentCriteriaEvaluator(
         };
     }
 
-    private bool EvaluateOperator(SegmentCriteriaOperator op, object? fieldValue, object? criteriaValue, object? criteriaValue2)
+    private static bool EvaluateOperator(SegmentCriteriaOperator op, object? fieldValue, object? criteriaValue, object? criteriaValue2)
     {
+        var unwrappedCriteriaValue = criteriaValue.UnwrapJsonElement();
+        var unwrappedCriteriaValue2 = criteriaValue2.UnwrapJsonElement();
+
         return op switch
         {
-            SegmentCriteriaOperator.Equals => AreEqual(fieldValue, criteriaValue),
-            SegmentCriteriaOperator.NotEquals => !AreEqual(fieldValue, criteriaValue),
-            SegmentCriteriaOperator.GreaterThan => Compare(fieldValue, criteriaValue) > 0,
-            SegmentCriteriaOperator.GreaterThanOrEqual => Compare(fieldValue, criteriaValue) >= 0,
-            SegmentCriteriaOperator.LessThan => Compare(fieldValue, criteriaValue) < 0,
-            SegmentCriteriaOperator.LessThanOrEqual => Compare(fieldValue, criteriaValue) <= 0,
-            SegmentCriteriaOperator.Between => Compare(fieldValue, criteriaValue) >= 0 && Compare(fieldValue, criteriaValue2) <= 0,
-            SegmentCriteriaOperator.Contains => fieldValue?.ToString()?.Contains(criteriaValue?.ToString() ?? "", StringComparison.OrdinalIgnoreCase) ?? false,
-            SegmentCriteriaOperator.NotContains => !fieldValue?.ToString()?.Contains(criteriaValue?.ToString() ?? "", StringComparison.OrdinalIgnoreCase) ?? true,
-            SegmentCriteriaOperator.StartsWith => fieldValue?.ToString()?.StartsWith(criteriaValue?.ToString() ?? "", StringComparison.OrdinalIgnoreCase) ?? false,
-            SegmentCriteriaOperator.EndsWith => fieldValue?.ToString()?.EndsWith(criteriaValue?.ToString() ?? "", StringComparison.OrdinalIgnoreCase) ?? false,
+            SegmentCriteriaOperator.Equals => AreEqual(fieldValue, unwrappedCriteriaValue),
+            SegmentCriteriaOperator.NotEquals => !AreEqual(fieldValue, unwrappedCriteriaValue),
+            SegmentCriteriaOperator.GreaterThan => TryCompare(fieldValue, unwrappedCriteriaValue, out var gt) && gt > 0,
+            SegmentCriteriaOperator.GreaterThanOrEqual => TryCompare(fieldValue, unwrappedCriteriaValue, out var gte) && gte >= 0,
+            SegmentCriteriaOperator.LessThan => TryCompare(fieldValue, unwrappedCriteriaValue, out var lt) && lt < 0,
+            SegmentCriteriaOperator.LessThanOrEqual => TryCompare(fieldValue, unwrappedCriteriaValue, out var lte) && lte <= 0,
+            SegmentCriteriaOperator.Between =>
+                TryCompare(fieldValue, unwrappedCriteriaValue, out var low) && low >= 0 &&
+                TryCompare(fieldValue, unwrappedCriteriaValue2, out var high) && high <= 0,
+            SegmentCriteriaOperator.Contains =>
+                fieldValue?.ToString()?.Contains(unwrappedCriteriaValue?.ToString() ?? "", StringComparison.OrdinalIgnoreCase) ?? false,
+            SegmentCriteriaOperator.NotContains =>
+                !(fieldValue?.ToString()?.Contains(unwrappedCriteriaValue?.ToString() ?? "", StringComparison.OrdinalIgnoreCase) ?? false),
+            SegmentCriteriaOperator.StartsWith =>
+                fieldValue?.ToString()?.StartsWith(unwrappedCriteriaValue?.ToString() ?? "", StringComparison.OrdinalIgnoreCase) ?? false,
+            SegmentCriteriaOperator.EndsWith =>
+                fieldValue?.ToString()?.EndsWith(unwrappedCriteriaValue?.ToString() ?? "", StringComparison.OrdinalIgnoreCase) ?? false,
             SegmentCriteriaOperator.IsEmpty => fieldValue == null || string.IsNullOrEmpty(fieldValue.ToString()),
             SegmentCriteriaOperator.IsNotEmpty => fieldValue != null && !string.IsNullOrEmpty(fieldValue.ToString()),
             _ => false
@@ -282,6 +326,9 @@ public class SegmentCriteriaEvaluator(
 
     private static bool AreEqual(object? a, object? b)
     {
+        a = a.UnwrapJsonElement();
+        b = b.UnwrapJsonElement();
+
         if (a == null && b == null) return true;
         if (a == null || b == null) return false;
 
@@ -289,7 +336,7 @@ public class SegmentCriteriaEvaluator(
         if (TryConvertToDecimal(a, out var decA) && TryConvertToDecimal(b, out var decB))
             return decA == decB;
 
-        // Try date comparison
+        // Try date comparison (aligned to UTC calendar date to match SQL .Date semantics)
         if (TryConvertToDateTime(a, out var dateA) && TryConvertToDateTime(b, out var dateB))
             return dateA.Date == dateB.Date;
 
@@ -297,27 +344,48 @@ public class SegmentCriteriaEvaluator(
         return string.Equals(a.ToString(), b.ToString(), StringComparison.OrdinalIgnoreCase);
     }
 
-    private static int Compare(object? a, object? b)
+    private static bool TryCompare(object? a, object? b, out int comparison)
     {
-        if (a == null && b == null) return 0;
-        if (a == null) return -1;
-        if (b == null) return 1;
+        a = a.UnwrapJsonElement();
+        b = b.UnwrapJsonElement();
+
+        // Ordered comparisons against null must fail closed (never match < or <=)
+        if (a == null || b == null)
+        {
+            comparison = 0;
+            return false;
+        }
 
         // Try numeric comparison
         if (TryConvertToDecimal(a, out var decA) && TryConvertToDecimal(b, out var decB))
-            return decA.CompareTo(decB);
+        {
+            comparison = decA.CompareTo(decB);
+            return true;
+        }
 
-        // Try date comparison
+        // Try date comparison (aligned to calendar date to match SQL .Date semantics)
         if (TryConvertToDateTime(a, out var dateA) && TryConvertToDateTime(b, out var dateB))
-            return dateA.CompareTo(dateB);
+        {
+            comparison = dateA.Date.CompareTo(dateB.Date);
+            return true;
+        }
+
+        // If either side is numeric or a date and the other failed to parse, fail closed
+        if (a is decimal or int or long or double or float or DateTime or DateTimeOffset)
+        {
+            comparison = 0;
+            return false;
+        }
 
         // String comparison
-        return string.Compare(a.ToString(), b.ToString(), StringComparison.OrdinalIgnoreCase);
+        comparison = string.Compare(a.ToString(), b.ToString(), StringComparison.OrdinalIgnoreCase);
+        return true;
     }
 
     private static bool TryConvertToDecimal(object? value, out decimal result)
     {
         result = 0;
+        value = value.UnwrapJsonElement();
         if (value == null) return false;
 
         if (value is decimal d) { result = d; return true; }
@@ -326,18 +394,23 @@ public class SegmentCriteriaEvaluator(
         if (value is double dbl) { result = (decimal)dbl; return true; }
         if (value is float f) { result = (decimal)f; return true; }
 
-        return decimal.TryParse(value.ToString(), out result);
+        return decimal.TryParse(value.ToString(), NumberStyles.Number, CultureInfo.InvariantCulture, out result);
     }
 
     private static bool TryConvertToDateTime(object? value, out DateTime result)
     {
         result = DateTime.MinValue;
+        value = value.UnwrapJsonElement();
         if (value == null) return false;
 
         if (value is DateTime dt) { result = dt; return true; }
         if (value is DateTimeOffset dto) { result = dto.UtcDateTime; return true; }
 
-        return DateTime.TryParse(value.ToString(), out result);
+        return DateTime.TryParse(
+            value.ToString(),
+            CultureInfo.InvariantCulture,
+            DateTimeStyles.AdjustToUniversal | DateTimeStyles.AssumeUniversal,
+            out result);
     }
 
     private static List<SegmentCriteriaOperator> GetNumericOperators() =>
@@ -401,25 +474,54 @@ public class SegmentCriteriaEvaluator(
         {
             var utcNow = DateTime.UtcNow;
 
-            // Build base query with LEFT JOIN aggregates
-            var baseQuery = BuildCustomerWithMetricsQuery(db, utcNow);
-
             // Split tag criteria (handled in-memory)
             var (nonTagCriteria, tagCriteria) = SplitTagCriteria(criteriaSet);
+
+            // Fast path: tag-only criteria do not need invoice aggregate LEFT JOINs
+            if (tagCriteria.Count > 0 && nonTagCriteria.Criteria.Count == 0)
+            {
+                var tagOnlyCandidates = await db.Customers
+                    .AsNoTracking()
+                    .OrderBy(c => c.DateCreated)
+                    .ThenBy(c => c.Id)
+                    .Select(c => new CustomerWithMetrics
+                    {
+                        Id = c.Id,
+                        DateCreated = c.DateCreated,
+                        TagsJson = c.TagsJson
+                    })
+                    .ToListAsync(ct);
+
+                foreach (var c in tagOnlyCandidates)
+                {
+                    c.Tags = ParseTags(c.TagsJson);
+                }
+
+                var tagOnlyMatches = ApplyTagCriteria(tagOnlyCandidates, tagCriteria, criteriaSet.MatchMode);
+                var tagOnlyIds = tagOnlyMatches
+                    .Skip((page - 1) * pageSize)
+                    .Take(pageSize)
+                    .Select(c => c.Id)
+                    .ToList();
+
+                return new PaginatedList<Guid>(tagOnlyIds, tagOnlyMatches.Count, page, pageSize);
+            }
+
+            // Build base query with LEFT JOIN aggregates
+            var baseQuery = BuildCustomerWithMetricsQuery(db);
             var filteredQuery = ApplyCriteriaFilter(baseQuery, nonTagCriteria, utcNow);
 
-            // Materialize candidates when tag criteria are present
+            // Materialize candidates when tag criteria are present alongside non-tag criteria
             if (tagCriteria.Count > 0)
             {
                 if (criteriaSet.MatchMode == SegmentMatchMode.Any)
                 {
-                    var nonTagMatches = nonTagCriteria.Criteria.Count > 0
-                        ? await filteredQuery
-                            .Select(c => new { c.Id, c.DateCreated })
-                            .ToListAsync(ct)
-                        : [];
+                    var nonTagMatches = await filteredQuery
+                        .Select(c => new { c.Id, c.DateCreated })
+                        .ToListAsync(ct);
 
-                    var tagCandidates = await baseQuery
+                    var tagCandidates = await db.Customers
+                        .AsNoTracking()
                         .Select(c => new CustomerWithMetrics
                         {
                             Id = c.Id,
@@ -464,6 +566,12 @@ public class SegmentCriteriaEvaluator(
                 var candidates = await filteredQuery
                     .OrderBy(c => c.DateCreated)
                     .ThenBy(c => c.Id)
+                    .Select(c => new CustomerWithMetrics
+                    {
+                        Id = c.Id,
+                        DateCreated = c.DateCreated,
+                        TagsJson = c.TagsJson
+                    })
                     .ToListAsync(ct);
 
                 foreach (var c in candidates)
@@ -511,21 +619,38 @@ public class SegmentCriteriaEvaluator(
         var result = await scope.ExecuteWithContextAsync(async db =>
         {
             var utcNow = DateTime.UtcNow;
-            var baseQuery = BuildCustomerWithMetricsQuery(db, utcNow);
             var (nonTagCriteria, tagCriteria) = SplitTagCriteria(criteriaSet);
+
+            // Fast path: tag-only criteria do not need invoice aggregate LEFT JOINs
+            if (tagCriteria.Count > 0 && nonTagCriteria.Criteria.Count == 0)
+            {
+                var tagOnlyCandidates = await db.Customers
+                    .AsNoTracking()
+                    .Select(c => new CustomerWithMetrics { Id = c.Id, TagsJson = c.TagsJson })
+                    .ToListAsync(ct);
+
+                foreach (var c in tagOnlyCandidates)
+                {
+                    c.Tags = ParseTags(c.TagsJson);
+                }
+
+                return ApplyTagCriteria(tagOnlyCandidates, tagCriteria, criteriaSet.MatchMode).Count;
+            }
+
+            var baseQuery = BuildCustomerWithMetricsQuery(db);
             var filteredQuery = ApplyCriteriaFilter(baseQuery, nonTagCriteria, utcNow);
 
             if (tagCriteria.Count == 0)
             {
                 return await filteredQuery.CountAsync(ct);
             }
+
             if (criteriaSet.MatchMode == SegmentMatchMode.Any)
             {
-                var nonTagMatches = nonTagCriteria.Criteria.Count > 0
-                    ? await filteredQuery.Select(c => c.Id).ToListAsync(ct)
-                    : [];
+                var nonTagMatches = await filteredQuery.Select(c => c.Id).ToListAsync(ct);
 
-                var tagCandidates = await baseQuery
+                var tagCandidates = await db.Customers
+                    .AsNoTracking()
                     .Select(c => new CustomerWithMetrics { Id = c.Id, TagsJson = c.TagsJson })
                     .ToListAsync(ct);
 
@@ -541,7 +666,9 @@ public class SegmentCriteriaEvaluator(
                 return nonTagMatches.Union(tagMatches).Count();
             }
 
-            var candidates = await filteredQuery.ToListAsync(ct);
+            var candidates = await filteredQuery
+                .Select(c => new CustomerWithMetrics { Id = c.Id, TagsJson = c.TagsJson })
+                .ToListAsync(ct);
             foreach (var c in candidates)
             {
                 c.Tags = ParseTags(c.TagsJson);
@@ -557,9 +684,9 @@ public class SegmentCriteriaEvaluator(
     /// Builds the base query that joins customers with their invoice aggregates.
     /// Uses LEFT JOIN so customers with no orders are included.
     /// </summary>
-    private static IQueryable<CustomerWithMetrics> BuildCustomerWithMetricsQuery(MerchelloDbContext db, DateTime utcNow)
+    private static IQueryable<CustomerWithMetrics> BuildCustomerWithMetricsQuery(MerchelloDbContext db)
     {
-        var activeInvoices = db.Invoices.Where(i => !i.IsDeleted && !i.IsCancelled);
+        var activeInvoices = db.Invoices.AsNoTracking().Where(i => !i.IsDeleted && !i.IsCancelled);
 
         // Subquery for invoice aggregates per customer
         // Keep TotalSpend as double throughout for SQLite compatibility
@@ -602,7 +729,7 @@ public class SegmentCriteriaEvaluator(
         // Main query with LEFT JOINs
         // Use null-coalescing (??) instead of ternary (agg != null ? ... : ...) so EF Core
         // translates to COALESCE in SQL — this composes correctly with subsequent .Where() clauses.
-        var query = from c in db.Customers
+        var query = from c in db.Customers.AsNoTracking()
                     join agg in invoiceAggregates on c.Id equals agg.CustomerId into aggJoin
                     from agg in aggJoin.DefaultIfEmpty()
                     join recent in latestInvoiceData on c.Id equals recent.CustomerId into recentJoin
@@ -625,6 +752,7 @@ public class SegmentCriteriaEvaluator(
 
     /// <summary>
     /// Applies criteria filters to the query using LINQ expressions.
+    /// Fails closed when criteria cannot be parsed or reference unknown fields.
     /// </summary>
     private IQueryable<CustomerWithMetrics> ApplyCriteriaFilter(
         IQueryable<CustomerWithMetrics> query,
@@ -642,21 +770,23 @@ public class SegmentCriteriaEvaluator(
 
         if (criteriaSet.MatchMode == SegmentMatchMode.All)
         {
-            // AND mode: chain Where clauses sequentially
+            // AND mode: every criterion must be valid; any unbuildable criterion fails closed
             foreach (var criterion in nonTagCriteria)
             {
                 var predicate = BuildCriterionPredicate(criterion, utcNow);
-                if (predicate != null)
+                if (predicate == null)
                 {
-                    query = query.Where(predicate);
+                    return query.Where(_ => false);
                 }
+
+                query = query.Where(predicate);
             }
             return query;
         }
 
-        // OR mode: build combined predicate and apply once
+        // OR mode: build combined predicate; if none could be built, fail closed
         var combinedPredicate = BuildOrCombinedPredicate(nonTagCriteria, utcNow);
-        return combinedPredicate != null ? query.Where(combinedPredicate) : query;
+        return combinedPredicate != null ? query.Where(combinedPredicate) : query.Where(_ => false);
     }
 
     private static (SegmentCriteriaSet NonTagCriteria, List<SegmentCriteria> TagCriteria) SplitTagCriteria(SegmentCriteriaSet criteriaSet)
@@ -705,10 +835,9 @@ public class SegmentCriteriaEvaluator(
 
         bool Matches(CustomerWithMetrics customer)
         {
-            var results = tagCriteria.Select(c => MatchesTagCriterion(customer.Tags, c)).ToList();
             return matchMode == SegmentMatchMode.All
-                ? results.All(r => r)
-                : results.Any(r => r);
+                ? tagCriteria.All(c => MatchesTagCriterion(customer.Tags, c))
+                : tagCriteria.Any(c => MatchesTagCriterion(customer.Tags, c));
         }
 
         return candidates.Where(Matches).ToList();
@@ -716,11 +845,11 @@ public class SegmentCriteriaEvaluator(
 
     private static bool MatchesTagCriterion(List<string> tags, SegmentCriteria criterion)
     {
-        var tagValue = criterion.Value?.ToString() ?? "";
+        var tagValue = criterion.Value.UnwrapJsonElement()?.ToString() ?? "";
         return criterion.Operator switch
         {
-            SegmentCriteriaOperator.Contains => tags.Contains(tagValue),
-            SegmentCriteriaOperator.NotContains => !tags.Contains(tagValue),
+            SegmentCriteriaOperator.Contains => tags.Contains(tagValue, StringComparer.OrdinalIgnoreCase),
+            SegmentCriteriaOperator.NotContains => !tags.Contains(tagValue, StringComparer.OrdinalIgnoreCase),
             SegmentCriteriaOperator.IsEmpty => tags.Count == 0,
             SegmentCriteriaOperator.IsNotEmpty => tags.Count > 0,
             _ => false
@@ -813,12 +942,55 @@ public class SegmentCriteriaEvaluator(
         }
     }
 
-    private static Expression<Func<CustomerWithMetrics, bool>> BuildNumericPredicate(
+    private static bool TryParseIntValue(object? raw, out int result)
+    {
+        result = 0;
+        var unwrapped = raw.UnwrapJsonElement();
+        if (unwrapped == null) return false;
+
+        if (unwrapped is int i) { result = i; return true; }
+        if (unwrapped is long l && l >= int.MinValue && l <= int.MaxValue) { result = (int)l; return true; }
+        if (unwrapped is decimal dec && dec >= int.MinValue && dec <= int.MaxValue) { result = Convert.ToInt32(dec, CultureInfo.InvariantCulture); return true; }
+        if (unwrapped is double dbl && dbl >= int.MinValue && dbl <= int.MaxValue) { result = Convert.ToInt32(dbl, CultureInfo.InvariantCulture); return true; }
+
+        if (int.TryParse(unwrapped.ToString(), NumberStyles.Integer, CultureInfo.InvariantCulture, out result))
+            return true;
+
+        if (decimal.TryParse(unwrapped.ToString(), NumberStyles.Number, CultureInfo.InvariantCulture, out var parsedDec) &&
+            parsedDec >= int.MinValue && parsedDec <= int.MaxValue)
+        {
+            result = Convert.ToInt32(parsedDec, CultureInfo.InvariantCulture);
+            return true;
+        }
+
+        return false;
+    }
+
+    private static bool TryParseDoubleValue(object? raw, out double result)
+    {
+        result = 0.0;
+        var unwrapped = raw.UnwrapJsonElement();
+        if (unwrapped == null) return false;
+
+        if (unwrapped is double d) { result = d; return true; }
+        if (unwrapped is float f) { result = f; return true; }
+        if (unwrapped is decimal dec) { result = (double)dec; return true; }
+        if (unwrapped is int i) { result = i; return true; }
+        if (unwrapped is long l) { result = l; return true; }
+
+        return double.TryParse(unwrapped.ToString(), NumberStyles.Float | NumberStyles.AllowThousands, CultureInfo.InvariantCulture, out result);
+    }
+
+    private static Expression<Func<CustomerWithMetrics, bool>>? BuildNumericPredicate(
         Expression<Func<CustomerWithMetrics, int>> selector,
         SegmentCriteria criterion)
     {
-        var value = Convert.ToInt32(criterion.Value.UnwrapJsonElement());
-        var value2 = criterion.Value2 != null ? Convert.ToInt32(criterion.Value2.UnwrapJsonElement()) : 0;
+        if (!TryParseIntValue(criterion.Value, out var value))
+            return null;
+
+        var value2 = 0;
+        if (criterion.Operator == SegmentCriteriaOperator.Between && !TryParseIntValue(criterion.Value2, out value2))
+            return null;
 
         // Build expression tree directly (not using Compile) for SQL translation
         var param = selector.Parameters[0];
@@ -843,12 +1015,16 @@ public class SegmentCriteriaEvaluator(
         return Expression.Lambda<Func<CustomerWithMetrics, bool>>(body, param);
     }
 
-    private static Expression<Func<CustomerWithMetrics, bool>> BuildDecimalPredicate(
+    private static Expression<Func<CustomerWithMetrics, bool>>? BuildDecimalPredicate(
         Expression<Func<CustomerWithMetrics, double>> selector,
         SegmentCriteria criterion)
     {
-        var value = Convert.ToDouble(criterion.Value.UnwrapJsonElement());
-        var value2 = criterion.Value2 != null ? Convert.ToDouble(criterion.Value2.UnwrapJsonElement()) : 0.0;
+        if (!TryParseDoubleValue(criterion.Value, out var value))
+            return null;
+
+        var value2 = 0.0;
+        if (criterion.Operator == SegmentCriteriaOperator.Between && !TryParseDoubleValue(criterion.Value2, out value2))
+            return null;
 
         var param = selector.Parameters[0];
         var property = selector.Body;
@@ -872,40 +1048,66 @@ public class SegmentCriteriaEvaluator(
         return Expression.Lambda<Func<CustomerWithMetrics, bool>>(body, param);
     }
 
-    private static Expression<Func<CustomerWithMetrics, bool>> BuildAverageOrderValuePredicate(SegmentCriteria criterion)
+    private static Expression<Func<CustomerWithMetrics, bool>>? BuildAverageOrderValuePredicate(SegmentCriteria criterion)
     {
-        var value = Convert.ToDouble(criterion.Value.UnwrapJsonElement());
-        var value2 = criterion.Value2 != null ? Convert.ToDouble(criterion.Value2.UnwrapJsonElement()) : 0.0;
+        if (!TryParseDoubleValue(criterion.Value, out var value))
+            return null;
 
-        // AverageOrderValue = TotalSpend / OrderCount (handle division by zero)
+        var value2 = 0.0;
+        if (criterion.Operator == SegmentCriteriaOperator.Between && !TryParseDoubleValue(criterion.Value2, out value2))
+            return null;
+
+        // Effective AverageOrderValue is 0.0 when OrderCount == 0 (aligned with CustomerMetrics.AverageOrderValue)
+        // Ternary compiles to SQL CASE WHEN OrderCount > 0 THEN TotalSpend / OrderCount ELSE 0.0 END (safe from divide-by-zero)
         return criterion.Operator switch
         {
-            SegmentCriteriaOperator.Equals => c => c.OrderCount > 0 && c.TotalSpend / c.OrderCount == value,
-            SegmentCriteriaOperator.NotEquals => c => c.OrderCount == 0 || c.TotalSpend / c.OrderCount != value,
-            SegmentCriteriaOperator.GreaterThan => c => c.OrderCount > 0 && c.TotalSpend / c.OrderCount > value,
-            SegmentCriteriaOperator.GreaterThanOrEqual => c => c.OrderCount > 0 && c.TotalSpend / c.OrderCount >= value,
-            SegmentCriteriaOperator.LessThan => c => c.OrderCount == 0 || c.TotalSpend / c.OrderCount < value,
-            SegmentCriteriaOperator.LessThanOrEqual => c => c.OrderCount == 0 || c.TotalSpend / c.OrderCount <= value,
-            SegmentCriteriaOperator.Between => c => c.OrderCount > 0 && c.TotalSpend / c.OrderCount >= value && c.TotalSpend / c.OrderCount <= value2,
+            SegmentCriteriaOperator.Equals => c => (c.OrderCount > 0 ? c.TotalSpend / c.OrderCount : 0.0) == value,
+            SegmentCriteriaOperator.NotEquals => c => (c.OrderCount > 0 ? c.TotalSpend / c.OrderCount : 0.0) != value,
+            SegmentCriteriaOperator.GreaterThan => c => (c.OrderCount > 0 ? c.TotalSpend / c.OrderCount : 0.0) > value,
+            SegmentCriteriaOperator.GreaterThanOrEqual => c => (c.OrderCount > 0 ? c.TotalSpend / c.OrderCount : 0.0) >= value,
+            SegmentCriteriaOperator.LessThan => c => (c.OrderCount > 0 ? c.TotalSpend / c.OrderCount : 0.0) < value,
+            SegmentCriteriaOperator.LessThanOrEqual => c => (c.OrderCount > 0 ? c.TotalSpend / c.OrderCount : 0.0) <= value,
+            SegmentCriteriaOperator.Between => c =>
+                (c.OrderCount > 0 ? c.TotalSpend / c.OrderCount : 0.0) >= value &&
+                (c.OrderCount > 0 ? c.TotalSpend / c.OrderCount : 0.0) <= value2,
             _ => _ => false
         };
     }
 
-    private static Expression<Func<CustomerWithMetrics, bool>> BuildDatePredicate(
+    private static Expression<Func<CustomerWithMetrics, bool>>? BuildDatePredicate(
         Expression<Func<CustomerWithMetrics, DateTime?>> selector,
         SegmentCriteria criterion)
     {
-        var value = Convert.ToDateTime(criterion.Value.UnwrapJsonElement()).Date;
-        var value2 = criterion.Value2 != null ? Convert.ToDateTime(criterion.Value2.UnwrapJsonElement()).Date : DateTime.MinValue;
-
         var param = selector.Parameters[0];
         var property = selector.Body;
+        var hasValueProp = Expression.Property(property, "HasValue");
+
+        if (criterion.Operator == SegmentCriteriaOperator.IsEmpty)
+        {
+            return Expression.Lambda<Func<CustomerWithMetrics, bool>>(Expression.Not(hasValueProp), param);
+        }
+
+        if (criterion.Operator == SegmentCriteriaOperator.IsNotEmpty)
+        {
+            return Expression.Lambda<Func<CustomerWithMetrics, bool>>(hasValueProp, param);
+        }
+
+        if (!TryConvertToDateTime(criterion.Value, out var parsedDate))
+            return null;
+
+        var value = parsedDate.Date;
+        var value2 = DateTime.MinValue;
+        if (criterion.Operator == SegmentCriteriaOperator.Between)
+        {
+            if (!TryConvertToDateTime(criterion.Value2, out var parsedDate2))
+                return null;
+            value2 = parsedDate2.Date;
+        }
+
         var valueExpr = Expression.Constant(value);
         var value2Expr = Expression.Constant(value2);
-        var nullExpr = Expression.Constant(null, typeof(DateTime?));
 
         // Get the .Value property and .Date property for comparisons
-        var hasValueProp = Expression.Property(property, "HasValue");
         var valueProp = Expression.Property(property, "Value");
         var dateProp = Expression.Property(valueProp, "Date");
 
@@ -922,20 +1124,27 @@ public class SegmentCriteriaEvaluator(
                 Expression.AndAlso(
                     Expression.GreaterThanOrEqual(dateProp, valueExpr),
                     Expression.LessThanOrEqual(dateProp, value2Expr))),
-            SegmentCriteriaOperator.IsEmpty => Expression.Not(hasValueProp),
-            SegmentCriteriaOperator.IsNotEmpty => hasValueProp,
             _ => Expression.Constant(false)
         };
 
         return Expression.Lambda<Func<CustomerWithMetrics, bool>>(body, param);
     }
 
-    private static Expression<Func<CustomerWithMetrics, bool>> BuildNonNullableDatePredicate(
+    private static Expression<Func<CustomerWithMetrics, bool>>? BuildNonNullableDatePredicate(
         Expression<Func<CustomerWithMetrics, DateTime>> selector,
         SegmentCriteria criterion)
     {
-        var value = Convert.ToDateTime(criterion.Value.UnwrapJsonElement()).Date;
-        var value2 = criterion.Value2 != null ? Convert.ToDateTime(criterion.Value2.UnwrapJsonElement()).Date : DateTime.MinValue;
+        if (!TryConvertToDateTime(criterion.Value, out var parsedDate))
+            return null;
+
+        var value = parsedDate.Date;
+        var value2 = DateTime.MinValue;
+        if (criterion.Operator == SegmentCriteriaOperator.Between)
+        {
+            if (!TryConvertToDateTime(criterion.Value2, out var parsedDate2))
+                return null;
+            value2 = parsedDate2.Date;
+        }
 
         var param = selector.Parameters[0];
         var property = selector.Body;
@@ -964,12 +1173,16 @@ public class SegmentCriteriaEvaluator(
     /// Builds predicate for DaysSinceLastOrder by translating to date comparisons.
     /// This is cross-database compatible (works on SQLite and SQL Server).
     /// </summary>
-    private static Expression<Func<CustomerWithMetrics, bool>> BuildDaysSinceLastOrderPredicate(
+    private static Expression<Func<CustomerWithMetrics, bool>>? BuildDaysSinceLastOrderPredicate(
         SegmentCriteria criterion,
         DateTime utcNow)
     {
-        var days = Convert.ToInt32(criterion.Value.UnwrapJsonElement());
-        var days2 = criterion.Value2 != null ? Convert.ToInt32(criterion.Value2.UnwrapJsonElement()) : 0;
+        if (!TryParseIntValue(criterion.Value, out var days))
+            return null;
+
+        var days2 = 0;
+        if (criterion.Operator == SegmentCriteriaOperator.Between && !TryParseIntValue(criterion.Value2, out days2))
+            return null;
 
         // DaysSinceLastOrder > X means LastOrderDate < (utcNow - X days)
         // DaysSinceLastOrder < X means LastOrderDate > (utcNow - X days)
@@ -997,7 +1210,7 @@ public class SegmentCriteriaEvaluator(
         Expression<Func<CustomerWithMetrics, string>> selector,
         SegmentCriteria criterion)
     {
-        var value = criterion.Value?.ToString() ?? "";
+        var value = criterion.Value.UnwrapJsonElement()?.ToString() ?? "";
         var valueLower = value.ToLowerInvariant();
 
         var param = selector.Parameters[0];
@@ -1033,7 +1246,7 @@ public class SegmentCriteriaEvaluator(
         Expression<Func<CustomerWithMetrics, string?>> selector,
         SegmentCriteria criterion)
     {
-        var value = criterion.Value?.ToString() ?? "";
+        var value = criterion.Value.UnwrapJsonElement()?.ToString() ?? "";
         var valueLower = value.ToLowerInvariant();
 
         var param = selector.Parameters[0];
@@ -1071,7 +1284,7 @@ public class SegmentCriteriaEvaluator(
 
     private static Expression<Func<CustomerWithMetrics, bool>> BuildTagPredicate(SegmentCriteria criterion)
     {
-        var tagValue = criterion.Value?.ToString() ?? "";
+        var tagValue = criterion.Value.UnwrapJsonElement()?.ToString() ?? "";
 
         // For tags stored as JSON List<string>, EF Core can translate Contains
         // Use simple lambda expressions that EF Core can handle

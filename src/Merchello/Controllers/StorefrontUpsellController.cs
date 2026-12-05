@@ -1,14 +1,18 @@
 using Merchello.Core.Checkout.Services.Interfaces;
 using Merchello.Core.Checkout.Services.Parameters;
+using Merchello.Core.Customers.Services.Interfaces;
+using Merchello.Core.Shared.RateLimiting.Interfaces;
 using Merchello.Core.Upsells.Dtos;
 using Merchello.Core.Upsells.Models;
 using Merchello.Core.Upsells.Services.Interfaces;
 using Merchello.Core.Upsells.Services.Parameters;
 using Merchello.Core.Storefront.Services.Interfaces;
 using Merchello.Services;
+using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
 using Umbraco.Cms.Core.Media;
 using Umbraco.Cms.Core.PropertyEditors;
+using Umbraco.Cms.Core.Security;
 using Umbraco.Cms.Core.Services;
 
 namespace Merchello.Controllers;
@@ -27,8 +31,14 @@ public class StorefrontUpsellController(
     ICheckoutSessionService checkoutSessionService,
     IMediaService mediaService,
     MediaUrlGeneratorCollection mediaUrlGenerators,
-    IRichTextRenderer richTextRenderer) : ControllerBase
+    IRichTextRenderer richTextRenderer,
+    ICustomerService? customerService = null,
+    IMemberManager? memberManager = null,
+    IRateLimiter? rateLimiter = null) : ControllerBase
 {
+    private const int MaxEventsPerBatch = 50;
+    private const int EventRateLimitMaxRequests = 60;
+    private static readonly TimeSpan EventRateLimitWindow = TimeSpan.FromMinutes(1);
     /// <summary>
     /// Get upsell suggestions for the current basket at a specific display location.
     /// </summary>
@@ -101,7 +111,11 @@ public class StorefrontUpsellController(
             }
         }
 
-        var dtos = suggestions.Select(MapSuggestionToDto).ToList();
+        var dtos = new List<UpsellSuggestionDto>(suggestions.Count);
+        foreach (var suggestion in suggestions)
+        {
+            dtos.Add(await MapSuggestionToDtoAsync(suggestion));
+        }
 
         return Ok(dtos);
     }
@@ -137,8 +151,11 @@ public class StorefrontUpsellController(
             TaxRegionCode = resolvedRegionCode
         };
 
+        var customerId = await ResolveCurrentCustomerIdAsync(ct);
+
         var context = new UpsellContext
         {
+            CustomerId = customerId,
             LineItems = [lineItem],
             Location = UpsellDisplayLocation.ProductPage,
             CountryCode = resolvedCountryCode,
@@ -151,7 +168,11 @@ public class StorefrontUpsellController(
             UpsellDisplayLocation.ProductPage,
             ct);
 
-        var dtos = suggestions.Select(MapSuggestionToDto).ToList();
+        var dtos = new List<UpsellSuggestionDto>(suggestions.Count);
+        foreach (var suggestion in suggestions)
+        {
+            dtos.Add(await MapSuggestionToDtoAsync(suggestion));
+        }
 
         return Ok(dtos);
     }
@@ -166,6 +187,21 @@ public class StorefrontUpsellController(
     {
         if (dto?.Events == null || dto.Events.Count == 0)
             return NoContent();
+
+        if (dto.Events.Count > MaxEventsPerBatch)
+            return BadRequest($"A maximum of {MaxEventsPerBatch} events may be submitted per request.");
+
+        if (rateLimiter != null)
+        {
+            var clientKey = HttpContext?.Connection?.RemoteIpAddress?.ToString() ?? "unknown";
+            var rateLimitResult = rateLimiter.TryAcquire(
+                $"upsell-events:{clientKey}",
+                EventRateLimitMaxRequests,
+                EventRateLimitWindow);
+
+            if (!rateLimitResult.IsAllowed)
+                return StatusCode(StatusCodes.Status429TooManyRequests);
+        }
 
         foreach (var e in dto.Events)
         {
@@ -193,40 +229,66 @@ public class StorefrontUpsellController(
         return NoContent();
     }
 
-    private UpsellSuggestionDto MapSuggestionToDto(UpsellSuggestion suggestion) => new()
+    private async Task<Guid?> ResolveCurrentCustomerIdAsync(CancellationToken ct)
     {
-        UpsellRuleId = suggestion.UpsellRuleId,
-        Heading = suggestion.Heading,
-        Message = suggestion.Message,
-        CheckoutMode = suggestion.CheckoutMode,
-        DefaultChecked = suggestion.DefaultChecked,
-        DisplayStyles = suggestion.DisplayStyles,
-        Products = suggestion.Products.Select(MapProductToDto).ToList()
-    };
+        if (memberManager == null || customerService == null)
+            return null;
 
-    private UpsellProductDto MapProductToDto(UpsellProduct product) => new()
+        var member = await memberManager.GetCurrentMemberAsync();
+        if (member == null)
+            return null;
+
+        var customer = await customerService.GetByMemberKeyAsync(member.Key, ct);
+        return customer?.Id;
+    }
+
+    private async Task<UpsellSuggestionDto> MapSuggestionToDtoAsync(UpsellSuggestion suggestion)
     {
-        ProductId = product.ProductId,
-        ProductRootId = product.ProductRootId,
-        Name = product.Name,
-        Description = richTextRenderer.Render(product.Description).ToHtmlString(),
-        Sku = product.Sku,
-        Price = product.Price,
-        FormattedPrice = product.FormattedPrice,
-        PriceIncludesTax = product.PriceIncludesTax,
-        TaxRate = product.TaxRate,
-        TaxAmount = product.TaxAmount,
-        FormattedTaxAmount = product.FormattedTaxAmount,
-        OnSale = product.OnSale,
-        PreviousPrice = product.PreviousPrice,
-        FormattedPreviousPrice = product.FormattedPreviousPrice,
-        Url = product.Url,
-        ImageUrl = ResolveFirstImageUrl(product.Images),
-        ProductTypeName = product.ProductTypeName,
-        AvailableForPurchase = product.AvailableForPurchase,
-        HasVariants = product.HasVariants,
-        Variants = product.Variants?.Select(MapVariantToDto).ToList()
-    };
+        var products = new List<UpsellProductDto>(suggestion.Products.Count);
+        foreach (var product in suggestion.Products)
+        {
+            products.Add(await MapProductToDtoAsync(product));
+        }
+
+        return new UpsellSuggestionDto
+        {
+            UpsellRuleId = suggestion.UpsellRuleId,
+            Heading = suggestion.Heading,
+            Message = suggestion.Message,
+            CheckoutMode = suggestion.CheckoutMode,
+            DefaultChecked = suggestion.DefaultChecked,
+            DisplayStyles = suggestion.DisplayStyles,
+            Products = products
+        };
+    }
+
+    private async Task<UpsellProductDto> MapProductToDtoAsync(UpsellProduct product)
+    {
+        var renderedDescription = await richTextRenderer.RenderAsync(product.Description);
+        return new UpsellProductDto
+        {
+            ProductId = product.ProductId,
+            ProductRootId = product.ProductRootId,
+            Name = product.Name,
+            Description = renderedDescription?.ToHtmlString() ?? string.Empty,
+            Sku = product.Sku,
+            Price = product.Price,
+            FormattedPrice = product.FormattedPrice,
+            PriceIncludesTax = product.PriceIncludesTax,
+            TaxRate = product.TaxRate,
+            TaxAmount = product.TaxAmount,
+            FormattedTaxAmount = product.FormattedTaxAmount,
+            OnSale = product.OnSale,
+            PreviousPrice = product.PreviousPrice,
+            FormattedPreviousPrice = product.FormattedPreviousPrice,
+            Url = product.Url,
+            ImageUrl = ResolveFirstImageUrl(product.Images),
+            ProductTypeName = product.ProductTypeName,
+            AvailableForPurchase = product.AvailableForPurchase,
+            HasVariants = product.HasVariants,
+            Variants = product.Variants?.Select(MapVariantToDto).ToList()
+        };
+    }
 
     private static UpsellVariantDto MapVariantToDto(UpsellVariant variant) => new()
     {

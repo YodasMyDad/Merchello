@@ -1,28 +1,41 @@
+using System.Collections.Concurrent;
+using System.Text.RegularExpressions;
+using Merchello.Core.Caching.Extensions;
 using Merchello.Core.Caching.Models;
 using Merchello.Core.Caching.Services.Interfaces;
 using Microsoft.Extensions.Options;
 using Umbraco.Cms.Core.Cache;
-using Umbraco.Extensions;
-using System.Text.RegularExpressions;
 
 namespace Merchello.Core.Caching.Services;
 
 /// <summary>
-/// Cache service using Umbraco's AppCaches for automatic distributed cache support.
+/// Cache service backed by Umbraco's <see cref="AppCaches"/> with async stampede coalescing,
+/// bounded TTL-aware tag tracking, and distributed cache invalidation via <see cref="DistributedCache"/>.
 /// </summary>
-/// <remarks>
-/// Uses sync-over-async (.GetAwaiter().GetResult()) in the cache factory because Umbraco's
-/// AppCaches/RuntimeCache API is synchronous. This is a known Umbraco platform limitation.
-/// </remarks>
-public class CacheService(AppCaches appCaches, IOptions<CacheOptions> options) : ICacheService
+public class CacheService(
+    AppCaches appCaches,
+    IOptions<CacheOptions> options,
+    DistributedCache? distributedCache = null) : ICacheService
 {
+    private const int MaxTrackedKeys = 50_000;
+    private static readonly TimeSpan PruneInterval = TimeSpan.FromMinutes(1);
+
     private readonly CacheOptions _options = options.Value;
     private readonly object _tagLock = new();
     private readonly Dictionary<string, HashSet<string>> _tagToKeys = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, HashSet<string>> _keyToTags = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, DateTime> _keyExpiriesUtc = new(StringComparer.Ordinal);
+    private readonly ConcurrentDictionary<string, KeyLockEntry> _keyLocks = new(StringComparer.Ordinal);
+    private DateTime _lastPruneUtc = DateTime.UtcNow;
+
+    private sealed class KeyLockEntry
+    {
+        public readonly SemaphoreSlim Semaphore = new(1, 1);
+        public int RefCount;
+    }
 
     /// <inheritdoc />
-    public Task<T> GetOrCreateAsync<T>(
+    public async Task<T> GetOrCreateAsync<T>(
         string key,
         Func<CancellationToken, Task<T>> factory,
         TimeSpan? ttl = null,
@@ -31,23 +44,59 @@ public class CacheService(AppCaches appCaches, IOptions<CacheOptions> options) :
     {
         var timeout = ttl ?? TimeSpan.FromSeconds(_options.DefaultTtlSeconds);
 
-        // Umbraco's cache is synchronous, so we need to handle the async factory
-        var result = appCaches.RuntimeCache.GetCacheItem<T>(
-            key,
-            () => factory(cancellationToken).GetAwaiter().GetResult(),
-            timeout,
-            isSliding: false);
+        // Fast path: cache hit without acquiring per-key semaphore or blocking
+        var existing = appCaches.RuntimeCache.Get(key);
+        if (existing is T hit)
+        {
+            RegisterTags(key, tags, timeout);
+            return hit;
+        }
 
-        RegisterTags(key, tags);
+        // Coalesce concurrent misses for the same key asynchronously (no sync-over-async)
+        var lockEntry = AcquireKeyLockEntry(key);
+        try
+        {
+            await lockEntry.Semaphore.WaitAsync(cancellationToken);
+            try
+            {
+                existing = appCaches.RuntimeCache.Get(key);
+                if (existing is T secondHit)
+                {
+                    RegisterTags(key, tags, timeout);
+                    return secondHit;
+                }
 
-        return Task.FromResult(result)!;
+                var created = await factory(cancellationToken);
+                if (created is not null)
+                {
+                    appCaches.RuntimeCache.Insert(key, () => created, timeout, isSliding: false);
+                    RegisterTags(key, tags, timeout);
+                }
+
+                return created;
+            }
+            finally
+            {
+                lockEntry.Semaphore.Release();
+            }
+        }
+        finally
+        {
+            ReleaseKeyLockEntry(key, lockEntry);
+        }
     }
 
     /// <inheritdoc />
     public Task RemoveAsync(string key, CancellationToken cancellationToken = default)
     {
+        if (string.IsNullOrWhiteSpace(key))
+        {
+            return Task.CompletedTask;
+        }
+
         appCaches.RuntimeCache.ClearByKey(key);
         RemoveKeyMappings(key);
+        TryBroadcastKeyClear(key);
         return Task.CompletedTask;
     }
 
@@ -64,6 +113,8 @@ public class CacheService(AppCaches appCaches, IOptions<CacheOptions> options) :
 
         lock (_tagLock)
         {
+            PruneExpiredLocked(DateTime.UtcNow, force: false);
+
             if (!_tagToKeys.TryGetValue(normalizedTag, out var keysForTag))
             {
                 keysToRemove = [];
@@ -83,10 +134,81 @@ public class CacheService(AppCaches appCaches, IOptions<CacheOptions> options) :
 
         // Backward-compatible fallback for legacy key schemes that treated tags as prefixes.
         appCaches.RuntimeCache.ClearByRegex($"^{Regex.Escape(normalizedTag)}");
+        TryBroadcastTagClear(normalizedTag, keysToRemove.Count > 0 ? keysToRemove.ToArray() : null);
         return Task.CompletedTask;
     }
 
-    private void RegisterTags(string key, IEnumerable<string>? tags)
+    private KeyLockEntry AcquireKeyLockEntry(string key)
+    {
+        while (true)
+        {
+            var entry = _keyLocks.GetOrAdd(key, static _ => new KeyLockEntry());
+            lock (entry)
+            {
+                if (entry.RefCount >= 0)
+                {
+                    entry.RefCount++;
+                    return entry;
+                }
+            }
+        }
+    }
+
+    private void ReleaseKeyLockEntry(string key, KeyLockEntry entry)
+    {
+        var shouldDispose = false;
+        lock (entry)
+        {
+            entry.RefCount--;
+            if (entry.RefCount == 0)
+            {
+                entry.RefCount = -1;
+                _keyLocks.TryRemove(new KeyValuePair<string, KeyLockEntry>(key, entry));
+                shouldDispose = true;
+            }
+        }
+
+        if (shouldDispose)
+        {
+            entry.Semaphore.Dispose();
+        }
+    }
+
+    private void TryBroadcastKeyClear(string key)
+    {
+        if (distributedCache == null)
+        {
+            return;
+        }
+
+        try
+        {
+            distributedCache.ClearMerchelloCacheKey(key);
+        }
+        catch
+        {
+            // Distributed broadcast is best-effort; local cache is already cleared.
+        }
+    }
+
+    private void TryBroadcastTagClear(string tag, string[]? keys)
+    {
+        if (distributedCache == null)
+        {
+            return;
+        }
+
+        try
+        {
+            distributedCache.ClearMerchelloCacheByTag(tag, keys);
+        }
+        catch
+        {
+            // Distributed broadcast is best-effort; local cache is already cleared.
+        }
+    }
+
+    private void RegisterTags(string key, IEnumerable<string>? tags, TimeSpan timeout)
     {
         if (string.IsNullOrWhiteSpace(key) || tags == null)
         {
@@ -104,8 +226,20 @@ public class CacheService(AppCaches appCaches, IOptions<CacheOptions> options) :
             return;
         }
 
+        var now = DateTime.UtcNow;
+        var expiryUtc = timeout > TimeSpan.Zero ? now.Add(timeout) : now;
+
         lock (_tagLock)
         {
+            PruneExpiredLocked(now, force: _keyExpiriesUtc.Count >= MaxTrackedKeys);
+
+            if (_keyExpiriesUtc.Count >= MaxTrackedKeys && !_keyExpiriesUtc.ContainsKey(key))
+            {
+                EvictOldestTrackedKeysLocked(_keyExpiriesUtc.Count - (MaxTrackedKeys * 9 / 10));
+            }
+
+            _keyExpiriesUtc[key] = expiryUtc;
+
             if (!_keyToTags.TryGetValue(key, out var existingTags))
             {
                 existingTags = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -136,26 +270,82 @@ public class CacheService(AppCaches appCaches, IOptions<CacheOptions> options) :
 
         lock (_tagLock)
         {
-            if (!_keyToTags.TryGetValue(key, out var tagsForKey))
+            RemoveKeyMappingsLocked(key);
+        }
+    }
+
+    private void RemoveKeyMappingsLocked(string key)
+    {
+        _keyExpiriesUtc.Remove(key);
+
+        if (!_keyToTags.TryGetValue(key, out var tagsForKey))
+        {
+            return;
+        }
+
+        foreach (var tag in tagsForKey)
+        {
+            if (!_tagToKeys.TryGetValue(tag, out var keysForTag))
             {
-                return;
+                continue;
             }
 
-            foreach (var tag in tagsForKey)
+            keysForTag.Remove(key);
+            if (keysForTag.Count == 0)
             {
-                if (!_tagToKeys.TryGetValue(tag, out var keysForTag))
-                {
-                    continue;
-                }
-
-                keysForTag.Remove(key);
-                if (keysForTag.Count == 0)
-                {
-                    _tagToKeys.Remove(tag);
-                }
+                _tagToKeys.Remove(tag);
             }
+        }
 
-            _keyToTags.Remove(key);
+        _keyToTags.Remove(key);
+    }
+
+    private void PruneExpiredLocked(DateTime now, bool force)
+    {
+        if (!force && now - _lastPruneUtc < PruneInterval)
+        {
+            return;
+        }
+
+        _lastPruneUtc = now;
+
+        List<string>? expired = null;
+        foreach (var kvp in _keyExpiriesUtc)
+        {
+            if (now >= kvp.Value)
+            {
+                expired ??= [];
+                expired.Add(kvp.Key);
+            }
+        }
+
+        if (expired == null)
+        {
+            return;
+        }
+
+        foreach (var key in expired)
+        {
+            RemoveKeyMappingsLocked(key);
+        }
+    }
+
+    private void EvictOldestTrackedKeysLocked(int count)
+    {
+        if (count <= 0)
+        {
+            return;
+        }
+
+        var oldestKeys = _keyExpiriesUtc
+            .OrderBy(kvp => kvp.Value)
+            .Take(count)
+            .Select(kvp => kvp.Key)
+            .ToList();
+
+        foreach (var key in oldestKeys)
+        {
+            RemoveKeyMappingsLocked(key);
         }
     }
 }

@@ -71,6 +71,10 @@ public class ProductsMissingImagesHealthCheck(
 
     public async Task<HealthCheckDetailPage> GetDetailPageAsync(int page, int pageSize, CancellationToken ct = default)
     {
+        page = Math.Max(1, page);
+        pageSize = Math.Clamp(pageSize, 1, 200);
+        var skipLong = (long)(page - 1) * pageSize;
+
         using var scope = efCoreScopeProvider.CreateScope();
         var (items, totalCount) = await scope.ExecuteWithContextAsync(async db =>
         {
@@ -104,11 +108,17 @@ public class ProductsMissingImagesHealthCheck(
             var filtered = noImageRoots
                 .Where(r => !rootsWithVariantImages.Contains(r.Id))
                 .OrderBy(r => r.RootName)
+                .ThenBy(r => r.Id)
                 .ToList();
 
             var total = filtered.Count;
+            if (skipLong >= total)
+            {
+                return (new List<HealthCheckDetailItem>(), total);
+            }
+
             var paged = filtered
-                .Skip((page - 1) * pageSize)
+                .Skip((int)skipLong)
                 .Take(pageSize)
                 .Select(pr => new HealthCheckDetailItem
                 {

@@ -1,6 +1,7 @@
 using Asp.Versioning;
 using Merchello.Core.Products.Dtos;
 using Merchello.Core.Products.Models;
+using Merchello.Core.Products.Services;
 using Merchello.Core.Products.Services.Interfaces;
 using Merchello.Core.Products.Services.Parameters;
 using Merchello.Core.Settings.Services.Interfaces;
@@ -131,7 +132,8 @@ public class ProductsApiController(
             return NotFound();
         }
 
-        return Ok(MapToVariantDto(variant));
+        var lowStockThreshold = await GetLowStockThresholdAsync(ct);
+        return Ok(MapToVariantDto(variant, lowStockThreshold));
     }
 
     /// <summary>
@@ -146,7 +148,9 @@ public class ProductsApiController(
         var result = await productService.UpdateVariant(productRootId, variantId, request, ct);
         if (CrudErrors(result) is { } error) return error;
 
-        return Ok(MapToVariantDto(result.ResultObject!));
+        var reloaded = await productService.GetVariant(productRootId, variantId, ct) ?? result.ResultObject!;
+        var lowStockThreshold = await GetLowStockThresholdAsync(ct);
+        return Ok(MapToVariantDto(reloaded, lowStockThreshold));
     }
 
     /// <summary>
@@ -313,16 +317,14 @@ public class ProductsApiController(
     [ProducesResponseType<ProductPageDto>(StatusCodes.Status200OK)]
     public async Task<ProductPageDto> GetProducts([FromQuery] ProductQueryDto query, CancellationToken ct)
     {
-        var lowStockThreshold = _settings.LowStockThreshold;
-        if (_storeSettingsService != null)
-        {
-            lowStockThreshold = (await _storeSettingsService.GetRuntimeSettingsAsync(ct)).Merchello.LowStockThreshold;
-        }
+        var lowStockThreshold = await GetLowStockThresholdAsync(ct);
+        var page = Math.Max(1, query.Page);
+        var pageSize = Math.Clamp(query.PageSize, 1, 200);
 
         var parameters = new ProductQueryParameters
         {
-            CurrentPage = query.Page,
-            AmountPerPage = query.PageSize,
+            CurrentPage = page,
+            AmountPerPage = pageSize,
             ProductTypeKey = query.ProductTypeId,
             Search = query.Search,
             AvailabilityFilter = MapAvailabilityFilter(query.Availability),
@@ -331,9 +333,28 @@ public class ProductsApiController(
             OrderBy = ProductOrderBy.ProductRoot
         };
 
+        if (query.ProductTypeIds is { Count: > 0 })
+        {
+            parameters.ProductTypeKeys = query.ProductTypeIds.Distinct().ToList();
+        }
+
+        var collectionIds = new HashSet<Guid>();
         if (query.CollectionId.HasValue)
         {
-            parameters.CollectionIds = [query.CollectionId.Value];
+            collectionIds.Add(query.CollectionId.Value);
+        }
+        if (query.CollectionIds is { Count: > 0 })
+        {
+            collectionIds.UnionWith(query.CollectionIds);
+        }
+        if (collectionIds.Count > 0)
+        {
+            parameters.CollectionIds = collectionIds.ToList();
+        }
+
+        if (query.FilterValueIds is { Count: > 0 })
+        {
+            parameters.FilterKeys = query.FilterValueIds.Distinct().ToList();
         }
 
         // Use summary projection query - returns DTOs directly
@@ -343,10 +364,20 @@ public class ProductsApiController(
         {
             Items = result.Items.ToList(),
             Page = result.PageIndex,
-            PageSize = query.PageSize,
+            PageSize = pageSize,
             TotalItems = result.TotalItems,
             TotalPages = result.TotalPages
         };
+    }
+
+    private async Task<int> GetLowStockThresholdAsync(CancellationToken ct)
+    {
+        if (_storeSettingsService != null)
+        {
+            return (await _storeSettingsService.GetRuntimeSettingsAsync(ct)).Merchello.LowStockThreshold;
+        }
+
+        return _settings.LowStockThreshold;
     }
 
     /// <summary>
@@ -633,57 +664,11 @@ public class ProductsApiController(
 
     #region Mapping Helpers
 
-    private static ProductVariantDto MapToVariantDto(Product product)
-    {
-        return new ProductVariantDto
-        {
-            Id = product.Id,
-            ProductRootId = product.ProductRootId,
-            Default = product.Default,
-            Name = product.Name,
-            Sku = product.Sku,
-            Gtin = product.Gtin,
-            SupplierSku = product.SupplierSku,
-            Price = product.Price,
-            CostOfGoods = product.CostOfGoods,
-            OnSale = product.OnSale,
-            PreviousPrice = product.PreviousPrice,
-            AvailableForPurchase = product.AvailableForPurchase,
-            CanPurchase = product.CanPurchase,
-            Images = product.Images.Select(s => Guid.TryParse(s, out var g) ? g : Guid.Empty).Where(g => g != Guid.Empty).ToList(),
-            ExcludeRootProductImages = product.ExcludeRootProductImages,
-            Url = product.Url,
-            VariantOptionsKey = product.VariantOptionsKey,
-            HsCode = product.HsCode,
-            PackageConfigurations = product.PackageConfigurations.Select(p => new ProductPackageDto
-            {
-                Weight = p.Weight,
-                LengthCm = p.LengthCm,
-                WidthCm = p.WidthCm,
-                HeightCm = p.HeightCm
-            }).ToList(),
-            ShoppingFeedTitle = product.ShoppingFeedTitle,
-            ShoppingFeedDescription = product.ShoppingFeedDescription,
-            ShoppingFeedColour = product.ShoppingFeedColour,
-            ShoppingFeedMaterial = product.ShoppingFeedMaterial,
-            ShoppingFeedSize = product.ShoppingFeedSize,
-            ShoppingFeedBrand = product.ShoppingFeedBrand,
-            ShoppingFeedCondition = product.ShoppingFeedCondition,
-            ShoppingFeedWidth = product.ShoppingFeedWidth,
-            ShoppingFeedHeight = product.ShoppingFeedHeight,
-            RemoveFromFeed = product.RemoveFromFeed,
-            TotalStock = product.TotalStock,
-            WarehouseStock = product.ProductWarehouses?.Select(pw => new VariantWarehouseStockDto
-            {
-                WarehouseId = pw.WarehouseId,
-                WarehouseName = pw.Warehouse?.Name,
-                Stock = pw.Stock,
-                ReorderPoint = pw.ReorderPoint,
-                ReorderQuantity = pw.ReorderQuantity,
-                TrackStock = pw.TrackStock
-            }).ToList() ?? []
-        };
-    }
+    private static ProductVariantDto MapToVariantDto(Product product, int lowStockThreshold) =>
+        ProductService.MapToProductVariantDto(
+            product,
+            product.ProductRoot?.ProductRootWarehouses ?? [],
+            lowStockThreshold);
 
     private static ProductOptionDto MapToOptionDto(ProductOption option)
     {

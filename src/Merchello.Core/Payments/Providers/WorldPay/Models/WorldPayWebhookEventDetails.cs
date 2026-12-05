@@ -9,4 +9,10 @@ internal class WorldPayWebhookEventDetails
 
     [JsonPropertyName("outcome")]
     public string? Outcome { get; set; }
+
+    [JsonPropertyName("amount")]
+    public WorldPayWebhookAmount? Amount { get; set; }
+
+    [JsonPropertyName("value")]
+    public WorldPayValue? Value { get; set; }
 }

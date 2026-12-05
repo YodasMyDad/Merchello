@@ -84,8 +84,11 @@ public class ManualTaxProvider(
                     stateCode,
                     cancellationToken);
 
-                var lineTotal = item.Amount * item.Quantity;
-                taxAmount = lineTotal.PercentageAmount(taxRate, request.CurrencyCode, currencyService);
+                var lineTotal = currencyService.Round(item.Amount * item.Quantity, request.CurrencyCode);
+                if (taxRate > 0m && lineTotal > 0m)
+                {
+                    taxAmount = lineTotal.PercentageAmount(taxRate, request.CurrencyCode, currencyService);
+                }
             }
 
             lineResults.Add(new LineTaxResult
@@ -218,16 +221,17 @@ public class ManualTaxProvider(
         TaxCalculationRequest request,
         List<LineTaxResult> lineResults)
     {
-        var taxableSubtotal = request.LineItems
-            .Where(li => li.IsTaxable && li.TaxGroupId.HasValue)
-            .Sum(li => li.Amount * li.Quantity);
+        // Include all goods (standard, reduced, zero-rated, and exempt) in proportional denominator
+        // for UK/EU VAT compliance and parity with TaxCalculationService.
+        var goodsSubtotal = request.LineItems
+            .Sum(li => currencyService.Round(li.Amount * li.Quantity, request.CurrencyCode));
 
         var lineItemTax = lineResults.Sum(r => r.TaxAmount);
 
         return taxCalculationService.CalculateProportionalShippingTax(
             request.ShippingAmount,
             lineItemTax,
-            taxableSubtotal,
+            goodsSubtotal,
             request.CurrencyCode);
     }
 }

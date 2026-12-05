@@ -1,3 +1,4 @@
+using System.Globalization;
 using Merchello.Core.Accounting.Extensions;
 using Merchello.Core.Accounting.Models;
 using Merchello.Core.Checkout.Strategies.Interfaces;
@@ -10,8 +11,6 @@ using Merchello.Core.Shipping.Providers;
 using Merchello.Core.Shipping.Providers.Interfaces;
 using Merchello.Core.Shipping.Services.Interfaces;
 using Merchello.Core.Shipping.Services.Parameters;
-using Merchello.Core.Notifications.Interfaces;
-using Merchello.Core.Notifications.OrderGrouping;
 using Merchello.Core.Warehouses.Services.Interfaces;
 using Merchello.Core.Warehouses.Services.Parameters;
 using Merchello.Core.Shared.Extensions;
@@ -33,7 +32,6 @@ public class DefaultOrderGroupingStrategy(
     IShippingQuoteService shippingQuoteService,
     IShippingProviderManager shippingProviderManager,
     IWarehouseProviderConfigService warehouseProviderConfigService,
-    IMerchelloNotificationPublisher notificationPublisher,
     IOptions<MerchelloSettings> settings,
     ILogger<DefaultOrderGroupingStrategy> logger) : IOrderGroupingStrategy
 {
@@ -149,9 +147,7 @@ public class DefaultOrderGroupingStrategy(
                     var warehouse = allocation.Warehouse;
                     var allocatedQuantity = allocation.AllocatedQuantity;
 
-                    // Calculate proportional amount for this allocation
-                    var proportionalAmount = (lineItem.Amount / lineItem.Quantity) * allocatedQuantity;
-
+                    // ShippingLineItem.Amount is always unit price (multiplied by Quantity downstream).
                     AddLineItemToGroup(
                         orderGroups,
                         context,
@@ -165,7 +161,7 @@ public class DefaultOrderGroupingStrategy(
                         productRootName,
                         selectedOptions,
                         allocatedQuantity,
-                        proportionalAmount,
+                        lineItem.Amount,
                         enabledProviderKeys);
                 }
             }
@@ -195,17 +191,6 @@ public class DefaultOrderGroupingStrategy(
             Tax = context.Basket.Tax,
             Total = context.Basket.Total
         };
-
-        // Publish modifying notification (handlers can modify result or cancel)
-        var modifyingNotification = new OrderGroupingModifyingNotification(context, result, Metadata.Key);
-        if (await notificationPublisher.PublishCancelableAsync(modifyingNotification, cancellationToken))
-        {
-            return OrderGroupingResult.Fail(modifyingNotification.CancelReason ?? "Order grouping was cancelled");
-        }
-
-        // Publish completed notification (read-only observation)
-        await notificationPublisher.PublishAsync(
-            new OrderGroupingNotification(context, result, Metadata.Key), cancellationToken);
 
         return result;
     }
@@ -737,7 +722,7 @@ public class DefaultOrderGroupingStrategy(
 
         try
         {
-            return Convert.ToDecimal(value.UnwrapJsonElement());
+            return Convert.ToDecimal(value.UnwrapJsonElement(), CultureInfo.InvariantCulture);
         }
         catch
         {

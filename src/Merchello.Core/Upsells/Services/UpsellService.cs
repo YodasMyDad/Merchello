@@ -1,3 +1,4 @@
+using Merchello.Core.Caching.Services.Interfaces;
 using Merchello.Core.Data;
 using Merchello.Core.Notifications.Interfaces;
 using Merchello.Core.Notifications.UpsellNotifications;
@@ -26,9 +27,11 @@ public class UpsellService(
     IMerchelloNotificationPublisher notificationPublisher,
     IMemoryCache cache,
     IOptions<UpsellSettings> upsellSettings,
-    ILogger<UpsellService> logger) : IUpsellService
+    ILogger<UpsellService> logger,
+    ICacheService? cacheService = null) : IUpsellService
 {
-    private static readonly string CacheKey = "merchello:upsells:active";
+    private const string CacheKey = "merchello:upsells:active";
+    private const string CacheTag = "upsells";
     private const int SqliteLockRetryAttempts = 4;
     private readonly UpsellSettings _settings = upsellSettings.Value;
 
@@ -114,6 +117,12 @@ public class UpsellService(
             return result;
         }
 
+        if (parameters.MaxProducts <= 0)
+        {
+            result.AddErrorMessage("Max products must be greater than 0.");
+            return result;
+        }
+
         if (parameters.EndsAt.HasValue && parameters.StartsAt.HasValue && parameters.EndsAt < parameters.StartsAt)
         {
             result.AddErrorMessage("End date must be after start date.");
@@ -138,7 +147,7 @@ public class UpsellService(
         });
         scope.Complete();
 
-        InvalidateCache();
+        await InvalidateCacheAsync(ct);
 
         await notificationPublisher.PublishAsync(new UpsellRuleCreatedNotification(rule), ct);
 
@@ -161,6 +170,39 @@ public class UpsellService(
         if (rule == null)
         {
             result.AddErrorMessage("Upsell rule not found.");
+            scope.Complete();
+            return result;
+        }
+
+        // Validate updated fields before mutating or notifying
+        if (parameters.Name != null && string.IsNullOrWhiteSpace(parameters.Name))
+        {
+            result.AddErrorMessage("Upsell rule name is required.");
+            scope.Complete();
+            return result;
+        }
+
+        if (parameters.Heading != null && string.IsNullOrWhiteSpace(parameters.Heading))
+        {
+            result.AddErrorMessage("Upsell heading is required.");
+            scope.Complete();
+            return result;
+        }
+
+        if (parameters.MaxProducts.HasValue && parameters.MaxProducts.Value <= 0)
+        {
+            result.AddErrorMessage("Max products must be greater than 0.");
+            scope.Complete();
+            return result;
+        }
+
+        var effectiveStartsAt = parameters.StartsAt ?? rule.StartsAt;
+        var effectiveEndsAt = parameters.ClearEndsAt
+            ? null
+            : parameters.EndsAt ?? rule.EndsAt;
+        if (effectiveEndsAt.HasValue && effectiveEndsAt.Value < effectiveStartsAt)
+        {
+            result.AddErrorMessage("End date must be after start date.");
             scope.Complete();
             return result;
         }
@@ -229,7 +271,7 @@ public class UpsellService(
         });
         scope.Complete();
 
-        InvalidateCache();
+        await InvalidateCacheAsync(ct);
 
         await notificationPublisher.PublishAsync(new UpsellRuleSavedNotification(rule), ct);
 
@@ -272,7 +314,7 @@ public class UpsellService(
         });
         scope.Complete();
 
-        InvalidateCache();
+        await InvalidateCacheAsync(ct);
 
         await notificationPublisher.PublishAsync(new UpsellRuleDeletedNotification(rule), ct);
 
@@ -292,8 +334,14 @@ public class UpsellService(
     {
         return await UpdateStatusAsync(
             upsellRuleId,
-            (rule, now) => rule.StartsAt > now ? UpsellStatus.Scheduled : UpsellStatus.Active,
-            rule => $"Upsell rule '{rule.Name}' activated.",
+            (rule, now) => rule.EndsAt.HasValue && rule.EndsAt.Value <= now
+                ? UpsellStatus.Expired
+                : rule.StartsAt > now
+                    ? UpsellStatus.Scheduled
+                    : UpsellStatus.Active,
+            rule => rule.Status == UpsellStatus.Expired
+                ? $"Upsell rule '{rule.Name}' has already expired."
+                : $"Upsell rule '{rule.Name}' activated.",
             (rule, previousStatus, newStatus) =>
                 logger.LogInformation("Activated upsell rule {UpsellRuleId} from {OldStatus} to {NewStatus}",
                     rule.Id, previousStatus, newStatus),
@@ -328,10 +376,16 @@ public class UpsellService(
 
                 foreach (var rule in scheduledToActivate)
                 {
-                    rule.Status = UpsellStatus.Active;
+                    var nextStatus = rule.EndsAt.HasValue && rule.EndsAt.Value <= now
+                        ? UpsellStatus.Expired
+                        : UpsellStatus.Active;
+                    rule.Status = nextStatus;
                     rule.DateUpdated = now;
                     changedInAttempt = true;
-                    logger.LogInformation("Upsell rule {UpsellRuleId} transitioned from Scheduled to Active", rule.Id);
+                    logger.LogInformation(
+                        "Upsell rule {UpsellRuleId} transitioned from Scheduled to {NewStatus}",
+                        rule.Id,
+                        nextStatus);
                 }
 
                 // Transition Active -> Expired when EndsAt is passed
@@ -360,7 +414,7 @@ public class UpsellService(
         }, ct);
 
         if (changed)
-            InvalidateCache();
+            await InvalidateCacheAsync(ct);
     }
 
     #endregion
@@ -370,9 +424,26 @@ public class UpsellService(
     /// <inheritdoc />
     public async Task<List<UpsellRule>> GetActiveUpsellRulesAsync(CancellationToken ct = default)
     {
+        if (cacheService != null)
+        {
+            return await cacheService.GetOrCreateAsync(
+                CacheKey,
+                LoadActiveUpsellRulesFromDatabaseAsync,
+                TimeSpan.FromSeconds(_settings.CacheDurationSeconds),
+                [CacheTag],
+                ct) ?? [];
+        }
+
         if (cache.TryGetValue(CacheKey, out List<UpsellRule>? cached) && cached != null)
             return cached;
 
+        var rules = await LoadActiveUpsellRulesFromDatabaseAsync(ct);
+        cache.Set(CacheKey, rules, TimeSpan.FromSeconds(_settings.CacheDurationSeconds));
+        return rules;
+    }
+
+    private async Task<List<UpsellRule>> LoadActiveUpsellRulesFromDatabaseAsync(CancellationToken ct)
+    {
         using var scope = efCoreScopeProvider.CreateScope();
         var rules = await scope.ExecuteWithContextAsync(async db =>
             await db.UpsellRules
@@ -381,8 +452,6 @@ public class UpsellService(
                 .OrderBy(r => r.Priority)
                 .ToListAsync(ct));
         scope.Complete();
-
-        cache.Set(CacheKey, rules, TimeSpan.FromSeconds(_settings.CacheDurationSeconds));
         return rules;
     }
 
@@ -437,7 +506,7 @@ public class UpsellService(
         });
         scope.Complete();
 
-        InvalidateCache();
+        await InvalidateCacheAsync(ct);
 
         await notificationPublisher.PublishAsync(
             new UpsellRuleStatusChangedNotification(rule, previousStatus, newStatus), ct);
@@ -502,8 +571,13 @@ public class UpsellService(
     private static TimeSpan GetSqliteLockRetryDelay(int attempt)
         => TimeSpan.FromMilliseconds(Math.Min(1200, 200 * attempt));
 
-    private void InvalidateCache()
+    private async Task InvalidateCacheAsync(CancellationToken ct)
     {
+        if (cacheService != null)
+        {
+            await cacheService.RemoveByTagAsync(CacheTag, ct);
+        }
+
         cache.Remove(CacheKey);
     }
 

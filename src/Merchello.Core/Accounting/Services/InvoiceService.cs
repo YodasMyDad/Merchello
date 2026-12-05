@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Text.Json;
 using Merchello.Core.Accounting.Dtos;
 using Merchello.Core.Accounting.Extensions;
@@ -83,7 +84,9 @@ public class InvoiceService(
     IOptions<MerchelloSettings> settings,
     ILogger<InvoiceService> logger,
     ITaxOrchestrationService? taxOrchestrationService = null,
-    IMerchelloStoreSettingsService? storeSettingsService = null) : IInvoiceService
+    IMerchelloStoreSettingsService? storeSettingsService = null,
+    IDiscountEngine? discountEngine = null,
+    ITaxService? taxService = null) : IInvoiceService
 {
     private readonly MerchelloSettings _settings = settings.Value;
     private readonly IMerchelloStoreSettingsService? _storeSettingsService = storeSettingsService;
@@ -145,31 +148,57 @@ public class InvoiceService(
             return result;
         }
 
-        // Pre-validate stock availability before any further processing
-        // IMPORTANT: Use the allocated quantity from the warehouse group line item (not basket quantity)
-        // For multi-warehouse fulfillment, a single basket line item may be split across multiple orders
+        // Pre-validate stock availability before any further processing.
+        // IMPORTANT: Use the allocated quantity from the warehouse group line item (not basket quantity).
+        // For multi-warehouse fulfillment, a single basket line item may be split across multiple orders.
+        // Exclude reservations currently held by this basket's own prior unpaid invoices, which will be
+        // superseded and released inside the creation transaction before reserving stock for the new invoice.
         var stockValidationItems = shippingResult.WarehouseGroups
             .SelectMany(g => g.LineItems
                 .Select(li => (li, bl: basket.LineItems.FirstOrDefault(bl => bl.Id == li.LineItemId)))
-                .Where(x => x.bl?.ProductId != null)
-                .Select(x => (x.bl!.ProductId!.Value, g.WarehouseId, x.li.Quantity)))
+                .Where(x => x.bl?.ProductId != null && !IsDigitalLineItem(x.bl))
+                .Select(x => (ProductId: x.bl!.ProductId!.Value, g.WarehouseId, x.li.Quantity)))
             .ToList();
 
         if (stockValidationItems.Count > 0)
         {
-            var stockValidation = await inventoryService.ValidateBasketStockAsync(stockValidationItems, cancellationToken);
-            if (!stockValidation.IsValid)
+            var releasableReservations = await GetReleasableUnpaidInvoiceReservationsAsync(basket.Id, cancellationToken);
+            var netStockValidationItems = new List<(Guid ProductId, Guid WarehouseId, int Quantity)>();
+
+            foreach (var item in stockValidationItems)
             {
-                var errorMessages = stockValidation.UnavailableItems
-                    .Select(i => $"{i.ProductName}: requested {i.Requested}, available {i.Available}");
-                result.AddErrorMessage("Stock unavailable: " + string.Join("; ", errorMessages));
-                return result;
+                var key = (item.ProductId, item.WarehouseId);
+                var netQuantity = item.Quantity;
+                if (releasableReservations.TryGetValue(key, out var releasableQty) && releasableQty > 0)
+                {
+                    var offset = Math.Min(netQuantity, releasableQty);
+                    netQuantity -= offset;
+                    releasableReservations[key] = releasableQty - offset;
+                }
+
+                if (netQuantity > 0)
+                {
+                    netStockValidationItems.Add((item.ProductId, item.WarehouseId, netQuantity));
+                }
+            }
+
+            if (netStockValidationItems.Count > 0)
+            {
+                var stockValidation = await inventoryService.ValidateBasketStockAsync(netStockValidationItems, cancellationToken);
+                if (!stockValidation.IsValid)
+                {
+                    var errorMessages = stockValidation.UnavailableItems
+                        .Select(i => $"{i.ProductName}: requested {i.Requested}, available {i.Available}");
+                    result.AddErrorMessage("Stock unavailable: " + string.Join("; ", errorMessages));
+                    return result;
+                }
             }
         }
 
         // Calculate total shipping cost from selected options before refreshing discounts
         // This ensures free shipping discounts have accurate shipping costs to work with
         // Also resolves auto-select fallback early so discounts see the correct shipping total
+        var basketFingerprint = QuotedShippingCost.ComputeBasketFingerprint(basket, checkoutSession.ShippingAddress);
         var totalShippingCost = 0m;
         if (requiresShipping)
         {
@@ -183,9 +212,10 @@ public class InvoiceService(
                 {
                     totalShippingCost += selectedOption.Cost;
                 }
-                else if (checkoutSession.QuotedShippingCosts.TryGetValue(group.GroupId, out var quotedCost))
+                else if (checkoutSession.QuotedShippingCosts.TryGetValue(group.GroupId, out var quotedCost) &&
+                         quotedCost.IsValidFor(selectionKey, basketFingerprint))
                 {
-                    // Fallback to quoted cost for dynamic providers
+                    // Fallback to quoted cost for dynamic providers when quote matches selection and basket
                     totalShippingCost += quotedCost.Cost;
                 }
             }
@@ -202,19 +232,8 @@ public class InvoiceService(
         using var scope = efCoreScopeProvider.CreateScope();
         var (invoice, orders) = await scope.ExecuteWithContextAsync<(Invoice? Invoice, List<Order> Orders)>(async db =>
         {
-            // Generate next invoice number using MAX+1 (unique index prevents duplicates)
-            var maxNumber = await db.Invoices
-                .Select(i => i.InvoiceNumber)
-                .Where(n => n.StartsWith(invoiceNumberPrefix))
-                .Select(n => n.Substring(invoiceNumberPrefix.Length))
-                .ToListAsync(cancellationToken);
-
-            var nextNumber = maxNumber
-                .Select(n => int.TryParse(n, out var num) ? num : 0)
-                .DefaultIfEmpty(0)
-                .Max() + 1;
-
-            var invoiceNumber = $"{invoiceNumberPrefix}{nextNumber:D4}";
+            // Generate next invoice number using bounded SQL MAX+1 (unique index prevents duplicates)
+            var invoiceNumber = await GenerateNextInvoiceNumberAsync(db, invoiceNumberPrefix, cancellationToken);
 
             // Load flat-rate shipping options - parse SelectionKeys to extract Guids
             var shippingOptionIds = new List<Guid>();
@@ -246,6 +265,8 @@ public class InvoiceService(
                 storeCurrency,
                 customer.Id,
                 source,
+                hasAccountTerms: customer.HasAccountTerms,
+                paymentTermsDays: customer.PaymentTermsDays,
                 purchaseOrder: purchaseOrder);
 
             // Persist upsell impressions from checkout session for conversion attribution
@@ -274,7 +295,7 @@ public class InvoiceService(
             // Create one order per warehouse shipping group
             List<Order> orders = [];
 
-            // Load products to capture CostOfGoods at order time for profit calculations
+            // Load products (including ProductRoot for package weight configs) to capture CostOfGoods & weight tiers
             var productIds = basket.LineItems
                 .Where(li => li.ProductId.HasValue)
                 .Select(li => li.ProductId!.Value)
@@ -282,7 +303,9 @@ public class InvoiceService(
                 .ToList();
 
             var products = productIds.Any()
-                ? await db.Products.Where(p => productIds.Contains(p.Id))
+                ? await db.Products
+                    .Include(p => p.ProductRoot)
+                    .Where(p => productIds.Contains(p.Id))
                     .ToDictionaryAsync(p => p.Id, cancellationToken)
                 : new Dictionary<Guid, Product>();
 
@@ -334,8 +357,9 @@ public class InvoiceService(
 
                     orderShippingOptionId = shippingOptionId.Value;
                     orderProviderKey = shippingOption.ProviderKey;
+                    var groupWeightKg = CalculateGroupTotalWeightKg(group, basket, products);
                     baseShippingCost = ConvertToPresentmentCurrency(
-                        CalculateShippingCost(shippingOption, checkoutSession.ShippingAddress),
+                        CalculateShippingCost(shippingOption, checkoutSession.ShippingAddress, groupWeightKg),
                         pricingQuote,
                         presentmentCurrency);
                     isDeliveryDateGuaranteed = shippingOption.IsDeliveryDateGuaranteed;
@@ -352,8 +376,9 @@ public class InvoiceService(
                         .FirstOrDefault(o => o.SelectionKey == selectionKey);
                     orderServiceName = dynamicOption?.ServiceName ?? dynamicOption?.Name;
 
-                    // Use quoted cost from session (captured at selection time)
-                    if (checkoutSession.QuotedShippingCosts.TryGetValue(group.GroupId, out var quoted))
+                    // Use quoted cost from session only when valid for this exact selection, destination, and basket
+                    if (checkoutSession.QuotedShippingCosts.TryGetValue(group.GroupId, out var quoted) &&
+                        quoted.IsValidFor(selectionKey, basketFingerprint))
                     {
                         baseShippingCost = ConvertToPresentmentCurrency(quoted.Cost, pricingQuote, presentmentCurrency);
                         quotedShippingCost = quoted.Cost;
@@ -398,6 +423,12 @@ public class InvoiceService(
 
                 var totalShippingCost = baseShippingCost + (deliveryDateSurcharge ?? 0);
 
+                var order = orderFactory.Create(
+                    newInvoice.Id,
+                    group.WarehouseId,
+                    orderShippingOptionId,
+                    totalShippingCost);
+
                 // Map the basket line items to order line items for this group
                 // IMPORTANT: Use the allocated quantity from shippingLineItem (not basket quantity)
                 // For multi-warehouse fulfillment, a single basket line item may be split across multiple orders
@@ -411,20 +442,26 @@ public class InvoiceService(
                         continue;
                     }
 
-                    // Get cost of goods from product (captured at order time for profit calculations)
+                    // Get cost of goods from product and convert from store currency to presentment currency
                     var cost = 0m;
                     if (basketLineItem.ProductId.HasValue &&
                         products.TryGetValue(basketLineItem.ProductId.Value, out var product))
                     {
-                        cost = product.CostOfGoods;
+                        cost = ConvertToPresentmentCurrency(product.CostOfGoods, pricingQuote, presentmentCurrency);
                     }
 
-                    // Convert line item amount from store currency to presentment currency
+                    // Convert line item amount and original amount from store currency to presentment currency
                     var orderLineItem = lineItemFactory.CreateForOrder(
                         basketLineItem,
                         shippingLineItem.Quantity,
                         ConvertToPresentmentCurrency(shippingLineItem.Amount, pricingQuote, presentmentCurrency),
                         cost);
+                    orderLineItem.OrderId = order.Id;
+                    if (basketLineItem.OriginalAmount.HasValue)
+                    {
+                        orderLineItem.OriginalAmount = ConvertToPresentmentCurrency(
+                            basketLineItem.OriginalAmount.Value, pricingQuote, presentmentCurrency);
+                    }
 
                     orderLineItems.Add(orderLineItem);
 
@@ -435,23 +472,31 @@ public class InvoiceService(
 
                     foreach (var addon in dependentAddons)
                     {
-                        // Convert add-on amount from store currency to presentment currency
+                        // Convert add-on amount, cost, and original amount from store currency to presentment currency
                         var addonOrderLine = lineItemFactory.CreateAddonForOrder(
                             addon,
                             shippingLineItem.Quantity,
                             ConvertToPresentmentCurrency(addon.Amount, pricingQuote, presentmentCurrency));
+                        addonOrderLine.OrderId = order.Id;
+                        addonOrderLine.Cost = ConvertToPresentmentCurrency(addonOrderLine.Cost, pricingQuote, presentmentCurrency);
+                        if (addon.OriginalAmount.HasValue)
+                        {
+                            addonOrderLine.OriginalAmount = ConvertToPresentmentCurrency(
+                                addon.OriginalAmount.Value, pricingQuote, presentmentCurrency);
+                        }
                         addonOrderLine.SetParentLineItemId(orderLineItem.Id);
                         orderLineItems.Add(addonOrderLine);
                     }
 
-                    // Attach any discount line items dependent on this product SKU
-                    // Discounts are stored as LineItems with LineItemType.Discount and linked via DependantLineItemSku
-                    // Only match if both SKUs are non-null/non-empty to avoid accidentally matching order-level discounts
+                    // Attach any discount line items dependent on this product
+                    // Match by ParentLineItemId first, falling back to non-empty DependantLineItemSku
                     var dependentDiscounts = basket.LineItems
                         .Where(li => li.LineItemType == LineItemType.Discount &&
-                                     !string.IsNullOrEmpty(li.DependantLineItemSku) &&
-                                     !string.IsNullOrEmpty(basketLineItem.Sku) &&
-                                     li.DependantLineItemSku == basketLineItem.Sku)
+                                     (li.GetParentLineItemId() == basketLineItem.Id ||
+                                      (!li.GetParentLineItemId().HasValue &&
+                                       !string.IsNullOrEmpty(li.DependantLineItemSku) &&
+                                       !string.IsNullOrEmpty(basketLineItem.Sku) &&
+                                       li.DependantLineItemSku == basketLineItem.Sku)))
                         .ToList();
 
                     foreach (var discountLineItem in dependentDiscounts)
@@ -463,15 +508,18 @@ public class InvoiceService(
                             basketLineItem.Quantity,
                             ConvertToPresentmentCurrency(discountLineItem.Amount, pricingQuote, presentmentCurrency),
                             presentmentCurrency);
+                        discountOrderLine.OrderId = order.Id;
+                        discountOrderLine.SetParentLineItemId(orderLineItem.Id);
+                        if (discountLineItem.OriginalAmount.HasValue)
+                        {
+                            discountOrderLine.OriginalAmount = ConvertToPresentmentCurrency(
+                                discountLineItem.OriginalAmount.Value, pricingQuote, presentmentCurrency);
+                        }
+                        SyncPromotionalFixedDiscountMetadata(discountOrderLine);
                         orderLineItems.Add(discountOrderLine);
                     }
                 }
 
-                var order = orderFactory.Create(
-                    newInvoice.Id,
-                    group.WarehouseId,
-                    orderShippingOptionId,
-                    totalShippingCost);
                 order.RequestedDeliveryDate = requestedDeliveryDate;
                 order.IsDeliveryDateGuaranteed = isDeliveryDateGuaranteed;
                 order.DeliveryDateSurcharge = deliveryDateSurcharge;
@@ -526,7 +574,7 @@ public class InvoiceService(
                     if (basketLineItem.ProductId.HasValue &&
                         products.TryGetValue(basketLineItem.ProductId.Value, out var product))
                     {
-                        cost = product.CostOfGoods;
+                        cost = ConvertToPresentmentCurrency(product.CostOfGoods, pricingQuote, presentmentCurrency);
                     }
 
                     var orderLineItem = lineItemFactory.CreateForOrder(
@@ -534,6 +582,12 @@ public class InvoiceService(
                         basketLineItem.Quantity,
                         ConvertToPresentmentCurrency(basketLineItem.Amount, pricingQuote, presentmentCurrency),
                         cost);
+                    orderLineItem.OrderId = targetOrder.Id;
+                    if (basketLineItem.OriginalAmount.HasValue)
+                    {
+                        orderLineItem.OriginalAmount = ConvertToPresentmentCurrency(
+                            basketLineItem.OriginalAmount.Value, pricingQuote, presentmentCurrency);
+                    }
 
                     targetOrder.LineItems!.Add(orderLineItem);
 
@@ -547,15 +601,24 @@ public class InvoiceService(
                             addon,
                             basketLineItem.Quantity,
                             ConvertToPresentmentCurrency(addon.Amount, pricingQuote, presentmentCurrency));
+                        addonOrderLine.OrderId = targetOrder.Id;
+                        addonOrderLine.Cost = ConvertToPresentmentCurrency(addonOrderLine.Cost, pricingQuote, presentmentCurrency);
+                        if (addon.OriginalAmount.HasValue)
+                        {
+                            addonOrderLine.OriginalAmount = ConvertToPresentmentCurrency(
+                                addon.OriginalAmount.Value, pricingQuote, presentmentCurrency);
+                        }
                         addonOrderLine.SetParentLineItemId(orderLineItem.Id);
                         targetOrder.LineItems.Add(addonOrderLine);
                     }
 
                     var dependentDiscounts = basket.LineItems
                         .Where(li => li.LineItemType == LineItemType.Discount &&
-                                     !string.IsNullOrEmpty(li.DependantLineItemSku) &&
-                                     !string.IsNullOrEmpty(basketLineItem.Sku) &&
-                                     li.DependantLineItemSku == basketLineItem.Sku)
+                                     (li.GetParentLineItemId() == basketLineItem.Id ||
+                                      (!li.GetParentLineItemId().HasValue &&
+                                       !string.IsNullOrEmpty(li.DependantLineItemSku) &&
+                                       !string.IsNullOrEmpty(basketLineItem.Sku) &&
+                                       li.DependantLineItemSku == basketLineItem.Sku)))
                         .ToList();
 
                     foreach (var discountLineItem in dependentDiscounts)
@@ -566,6 +629,14 @@ public class InvoiceService(
                             basketLineItem.Quantity,
                             ConvertToPresentmentCurrency(discountLineItem.Amount, pricingQuote, presentmentCurrency),
                             presentmentCurrency);
+                        discountOrderLine.OrderId = targetOrder.Id;
+                        discountOrderLine.SetParentLineItemId(orderLineItem.Id);
+                        if (discountLineItem.OriginalAmount.HasValue)
+                        {
+                            discountOrderLine.OriginalAmount = ConvertToPresentmentCurrency(
+                                discountLineItem.OriginalAmount.Value, pricingQuote, presentmentCurrency);
+                        }
+                        SyncPromotionalFixedDiscountMetadata(discountOrderLine);
                         targetOrder.LineItems.Add(discountOrderLine);
                     }
                 }
@@ -596,6 +667,13 @@ public class InvoiceService(
                         originalQuantity: 1,
                         ConvertToPresentmentCurrency(discountLineItem.Amount, pricingQuote, presentmentCurrency),
                         presentmentCurrency);
+                    orderDiscountLine.OrderId = orders[0].Id;
+                    if (discountLineItem.OriginalAmount.HasValue)
+                    {
+                        orderDiscountLine.OriginalAmount = ConvertToPresentmentCurrency(
+                            discountLineItem.OriginalAmount.Value, pricingQuote, presentmentCurrency);
+                    }
+                    SyncPromotionalFixedDiscountMetadata(orderDiscountLine);
                     firstOrderLineItems.Add(orderDiscountLine);
                 }
             }
@@ -629,6 +707,11 @@ public class InvoiceService(
                     return (null, []);
                 }
             }
+
+            // Supersede older unpaid checkout invoices for this basket BEFORE reserving stock so the
+            // customer's own prior unpaid attempt does not block purchasing the last unit(s) in stock.
+            // Because this executes inside the same scope transaction, a reservation failure rolls back cleanly.
+            var supersededIds = await SupersedePreviousUnpaidInvoicesAsync(db, newInvoice, cancellationToken);
 
             // Reserve stock BEFORE persisting invoice - prevents orphan invoices if reservation fails
             foreach (var order in orders)
@@ -697,7 +780,7 @@ public class InvoiceService(
             }
 
             // Save invoice, orders, and stock reservations atomically.
-            // Retry with a new invoice number on unique constraint violation (race condition).
+            // Retry with a new invoice number only on InvoiceNumber unique constraint violation (race condition).
             db.Invoices.Add(newInvoice);
             for (var attempt = 0; attempt < 3; attempt++)
             {
@@ -706,32 +789,17 @@ public class InvoiceService(
                     await db.SaveChangesAsync(cancellationToken);
                     break;
                 }
-                catch (DbUpdateException) when (attempt < 2)
+                catch (DbUpdateException ex) when (attempt < 2 && IsInvoiceNumberUniqueViolation(ex))
                 {
                     // Unique constraint on InvoiceNumber - regenerate and retry
-                    var currentMax = await db.Invoices
-                        .Select(i => i.InvoiceNumber)
-                        .Where(n => n.StartsWith(invoiceNumberPrefix))
-                        .Select(n => n.Substring(invoiceNumberPrefix.Length))
-                        .ToListAsync(cancellationToken);
-
-                    var retryNumber = currentMax
-                        .Select(n => int.TryParse(n, out var num) ? num : 0)
-                        .DefaultIfEmpty(0)
-                        .Max() + 1;
-
-                    newInvoice.InvoiceNumber = $"{invoiceNumberPrefix}{retryNumber:D4}";
+                    newInvoice.InvoiceNumber = await GenerateNextInvoiceNumberAsync(db, invoiceNumberPrefix, cancellationToken);
                 }
             }
-
-            // Supersede older unpaid checkout invoices for this basket so
-            // customers do not accumulate "ghost" orders while editing checkout details.
-            var supersededIds = await SupersedePreviousUnpaidInvoicesAsync(db, newInvoice, cancellationToken);
 
             if (supersededIds.Count > 0)
             {
                 logger.LogInformation(
-                    "Superseded {Count} previous unpaid invoice(s) for basket {BasketId} after creating invoice {InvoiceId}",
+                    "Superseded {Count} previous unpaid invoice(s) for basket {BasketId} when creating invoice {InvoiceId}",
                     supersededIds.Count,
                     newInvoice.BasketId,
                     newInvoice.Id);
@@ -820,7 +888,10 @@ public class InvoiceService(
         return result;
     }
 
-    private decimal CalculateShippingCost(ShippingOption shippingOption, Merchello.Core.Locality.Models.Address shippingAddress)
+    private decimal CalculateShippingCost(
+        ShippingOption shippingOption,
+        Merchello.Core.Locality.Models.Address shippingAddress,
+        decimal? totalWeightKg = null)
     {
         var countryCode = shippingAddress.CountryCode;
         if (string.IsNullOrEmpty(countryCode))
@@ -834,17 +905,234 @@ public class InvoiceService(
         var cost = shippingCostResolver.GetTotalShippingCost(
             shippingOption,
             countryCode,
-            regionCode);
+            regionCode,
+            totalWeightKg);
 
         if (cost.HasValue)
         {
-            return cost.Value;
+            return Math.Max(0m, cost.Value);
         }
 
         logger.LogWarning("No shipping cost configured for option {OptionId} to {Country}/{State}",
             shippingOption.Id, countryCode, regionCode);
 
         return 0;
+    }
+
+    private static decimal CalculateGroupTotalWeightKg(
+        WarehouseShippingGroup group,
+        Basket basket,
+        Dictionary<Guid, Product> products)
+    {
+        var totalWeightKg = 0m;
+
+        foreach (var shippingLineItem in group.LineItems)
+        {
+            var basketLineItem = basket.LineItems.FirstOrDefault(li => li.Id == shippingLineItem.LineItemId);
+            if (basketLineItem?.ProductId == null ||
+                !products.TryGetValue(basketLineItem.ProductId.Value, out var product))
+            {
+                continue;
+            }
+
+            var effectivePackages = product.PackageConfigurations.Count > 0
+                ? product.PackageConfigurations
+                : product.ProductRoot?.DefaultPackageConfigurations ?? [];
+            var productWeightPerUnit = effectivePackages.Sum(pkg => pkg.Weight);
+
+            var addonWeightPerUnit = basket.LineItems
+                .Where(li => li.IsAddonLinkedToParent(basketLineItem))
+                .Select(addon => GetDecimalFromExtendedData(addon.ExtendedData, "WeightKg"))
+                .Where(weight => weight > 0m)
+                .Sum();
+
+            var quantity = Math.Max(shippingLineItem.Quantity, 1);
+            totalWeightKg += (productWeightPerUnit + addonWeightPerUnit) * quantity;
+        }
+
+        return totalWeightKg;
+    }
+
+    private static decimal GetDecimalFromExtendedData(Dictionary<string, object> extendedData, string key)
+    {
+        if (!extendedData.TryGetValue(key, out var value))
+        {
+            return 0m;
+        }
+
+        try
+        {
+            return Convert.ToDecimal(value.UnwrapJsonElement(), CultureInfo.InvariantCulture);
+        }
+        catch
+        {
+            return 0m;
+        }
+    }
+
+    private static void SyncPromotionalFixedDiscountMetadata(LineItem discountLineItem)
+    {
+        if (!discountLineItem.ExtendedData.ContainsKey(Constants.ExtendedDataKeys.DiscountId))
+        {
+            return;
+        }
+
+        if (discountLineItem.ExtendedData.TryGetValue(Constants.ExtendedDataKeys.DiscountValueType, out var typeObj) &&
+            string.Equals(typeObj.UnwrapJsonElement()?.ToString(), nameof(DiscountValueType.FixedAmount), StringComparison.OrdinalIgnoreCase))
+        {
+            discountLineItem.ExtendedData[Constants.ExtendedDataKeys.DiscountValue] =
+                Math.Abs(discountLineItem.Amount).ToString(CultureInfo.InvariantCulture);
+        }
+    }
+
+    private async Task<Dictionary<(Guid ProductId, Guid WarehouseId), int>> GetReleasableUnpaidInvoiceReservationsAsync(
+        Guid basketId,
+        CancellationToken cancellationToken)
+    {
+        var releasable = new Dictionary<(Guid ProductId, Guid WarehouseId), int>();
+        if (basketId == Guid.Empty)
+        {
+            return releasable;
+        }
+
+        using var scope = efCoreScopeProvider.CreateScope();
+        var staleInvoices = await scope.ExecuteWithContextAsync<List<Invoice>>(async db =>
+            await db.Invoices
+                .AsNoTracking()
+                .Include(i => i.Payments)
+                .Include(i => i.Orders!)
+                    .ThenInclude(o => o.LineItems)
+                .Where(i => i.BasketId == basketId && !i.IsDeleted && !i.IsCancelled)
+                .ToListAsync(cancellationToken));
+        scope.Complete();
+
+        foreach (var staleInvoice in staleInvoices)
+        {
+            if (HasSuccessfulPayment(staleInvoice.Payments))
+            {
+                continue;
+            }
+
+            var activeOrders = (staleInvoice.Orders ?? [])
+                .Where(o => o.Status != OrderStatus.Cancelled)
+                .ToList();
+
+            if (activeOrders.Any(o => o.Status is OrderStatus.Shipped or OrderStatus.PartiallyShipped or OrderStatus.Completed))
+            {
+                continue;
+            }
+
+            var allCanCancel = true;
+            foreach (var order in activeOrders)
+            {
+                if (!await statusHandler.CanTransitionAsync(order, OrderStatus.Cancelled, cancellationToken))
+                {
+                    allCanCancel = false;
+                    break;
+                }
+            }
+
+            if (!allCanCancel)
+            {
+                continue;
+            }
+
+            foreach (var order in activeOrders)
+            {
+                foreach (var lineItem in (order.LineItems ?? []).Where(li => li.ProductId.HasValue && !IsDigitalLineItem(li)))
+                {
+                    var key = (lineItem.ProductId!.Value, order.WarehouseId);
+                    releasable[key] = releasable.GetValueOrDefault(key) + lineItem.Quantity;
+                }
+            }
+        }
+
+        return releasable;
+    }
+
+    private static async Task<string> GenerateNextInvoiceNumberAsync(
+        MerchelloDbContext db,
+        string invoiceNumberPrefix,
+        CancellationToken cancellationToken)
+    {
+        var maxNumber = 0;
+        var foundNumeric = false;
+        int? cursorLength = null;
+        string? cursorNumber = null;
+
+        // Fetch bounded batches ordered by Length DESC, InvoiceNumber DESC so "INV-10000" sorts after "INV-9999".
+        // In standard production databases the very first row is the max numeric invoice number (single O(1) query).
+        for (var page = 0; page < 5; page++)
+        {
+            IQueryable<Invoice> query = db.Invoices
+                .AsNoTracking()
+                .Where(i => i.InvoiceNumber.StartsWith(invoiceNumberPrefix));
+
+            if (cursorLength.HasValue && cursorNumber != null)
+            {
+                var len = cursorLength.Value;
+                var num = cursorNumber;
+                query = query.Where(i =>
+                    i.InvoiceNumber.Length < len ||
+                    (i.InvoiceNumber.Length == len && string.Compare(i.InvoiceNumber, num) < 0));
+            }
+
+            var batch = await query
+                .OrderByDescending(i => i.InvoiceNumber.Length)
+                .ThenByDescending(i => i.InvoiceNumber)
+                .Select(i => i.InvoiceNumber)
+                .Take(50)
+                .ToListAsync(cancellationToken);
+
+            if (batch.Count == 0)
+            {
+                break;
+            }
+
+            foreach (var invoiceNumber in batch)
+            {
+                if (invoiceNumber.Length > invoiceNumberPrefix.Length &&
+                    int.TryParse(
+                        invoiceNumber.AsSpan(invoiceNumberPrefix.Length),
+                        NumberStyles.None,
+                        CultureInfo.InvariantCulture,
+                        out var parsed) &&
+                    parsed > maxNumber)
+                {
+                    maxNumber = parsed;
+                    foundNumeric = true;
+                }
+            }
+
+            if (foundNumeric || batch.Count < 50)
+            {
+                break;
+            }
+
+            var last = batch[^1];
+            cursorLength = last.Length;
+            cursorNumber = last;
+        }
+
+        return $"{invoiceNumberPrefix}{maxNumber + 1:D4}";
+    }
+
+    private static bool IsInvoiceNumberUniqueViolation(DbUpdateException ex)
+    {
+        var message = ex.InnerException?.Message ?? ex.Message;
+        if (string.IsNullOrWhiteSpace(message))
+        {
+            return false;
+        }
+
+        var isUniqueError =
+            message.Contains("UNIQUE constraint failed", StringComparison.OrdinalIgnoreCase) ||
+            message.Contains("duplicate key", StringComparison.OrdinalIgnoreCase) ||
+            message.Contains("2601", StringComparison.Ordinal) ||
+            message.Contains("2627", StringComparison.Ordinal);
+
+        return isUniqueError &&
+               message.Contains("InvoiceNumber", StringComparison.OrdinalIgnoreCase);
     }
 
     /// <summary>
@@ -1030,9 +1318,11 @@ public class InvoiceService(
         CancellationToken cancellationToken = default)
     {
         var result = new CrudResult<bool>();
+        Order? updatedOrder = null;
+        OrderStatus? previousStatus = null;
 
         using var scope = efCoreScopeProvider.CreateScope();
-        await scope.ExecuteWithContextAsync<bool>(async db =>
+        var saved = await scope.ExecuteWithContextAsync<bool>(async db =>
         {
             var order = await db.Orders
                 .Include(o => o.Invoice)
@@ -1089,26 +1379,42 @@ public class InvoiceService(
             await db.SaveChangesAsync(cancellationToken);
             await statusHandler.OnStatusChangedAsync(order, oldStatus, parameters.NewStatus, cancellationToken);
 
-            // Publish "After" notification
-            await notificationPublisher.PublishAsync(
-                new OrderStatusChangedNotification(order, oldStatus, parameters.NewStatus, parameters.Reason), cancellationToken);
-
-            // Publish aggregate notification
-            if (order.Invoice != null)
-            {
-                await notificationPublisher.PublishAsync(
-                    new InvoiceAggregateChangedNotification(order.Invoice, AggregateChangeType.Updated, AggregateChangeSource.Order, order),
-                    cancellationToken);
-            }
-
             logger.LogInformation("Order {OrderId} status updated from {OldStatus} to {NewStatus}",
                 parameters.OrderId, oldStatus, parameters.NewStatus);
 
+            updatedOrder = order;
+            previousStatus = oldStatus;
             result.ResultObject = true;
             return true;
         });
 
-        scope.Complete();
+        if (saved)
+        {
+            scope.Complete();
+
+            // Publish post-persistence notifications strictly after scope completion
+            if (updatedOrder != null && previousStatus.HasValue)
+            {
+                try
+                {
+                    await notificationPublisher.PublishAsync(
+                        new OrderStatusChangedNotification(updatedOrder, previousStatus.Value, parameters.NewStatus, parameters.Reason),
+                        cancellationToken);
+
+                    if (updatedOrder.Invoice != null)
+                    {
+                        await notificationPublisher.PublishAsync(
+                            new InvoiceAggregateChangedNotification(updatedOrder.Invoice, AggregateChangeType.Updated, AggregateChangeSource.Order, updatedOrder),
+                            cancellationToken);
+                    }
+                }
+                catch (Exception ex)
+                {
+                    logger.LogError(ex, "Error publishing post-status-change notifications for order {OrderId}.", updatedOrder.Id);
+                }
+            }
+        }
+
         return result;
     }
 
@@ -1118,11 +1424,17 @@ public class InvoiceService(
         CancellationToken cancellationToken = default)
     {
         var result = new CrudResult<bool>();
+        Order? cancelledOrder = null;
+        OrderStatus? previousStatus = null;
+        Invoice? autoCancelledInvoice = null;
+        string? autoCancelReason = null;
+        var autoCancelledCount = 0;
 
         using var scope = efCoreScopeProvider.CreateScope();
-        await scope.ExecuteWithContextAsync<bool>(async db =>
+        var saved = await scope.ExecuteWithContextAsync<bool>(async db =>
         {
             var order = await db.Orders
+                .Include(o => o.Invoice)
                 .Include(o => o.LineItems)
                 .FirstOrDefaultAsync(o => o.Id == orderId, cancellationToken);
 
@@ -1158,21 +1470,45 @@ public class InvoiceService(
                 return false;
             }
 
-            // Release stock reservations for all line items
+            // Validate transition BEFORE releasing stock reservations
+            var canTransition = await statusHandler.CanTransitionAsync(order, OrderStatus.Cancelled, cancellationToken);
+            if (!canTransition)
+            {
+                result.Messages.Add(new ResultMessage
+                {
+                    Message = $"Cannot transition order from {order.Status} to {OrderStatus.Cancelled}",
+                    ResultMessageType = ResultMessageType.Error
+                });
+                return false;
+            }
+
+            var oldStatus = order.Status;
+
+            var changingNotification = new OrderStatusChangingNotification(order, oldStatus, OrderStatus.Cancelled, reason);
+            if (await notificationPublisher.PublishCancelableAsync(changingNotification, cancellationToken))
+            {
+                result.Messages.Add(new ResultMessage
+                {
+                    Message = changingNotification.CancelReason ?? "Order cancellation was prevented by a handler",
+                    ResultMessageType = ResultMessageType.Error
+                });
+                return false;
+            }
+
+            // Release stock reservations for all physical product line items
             await ReleaseOrderStockReservationsAsync(order, "order cancellation", cancellationToken);
 
             // Update order status to cancelled
-            var canTransition = await statusHandler.CanTransitionAsync(order, OrderStatus.Cancelled, cancellationToken);
-            if (canTransition)
-            {
-                var oldStatus = order.Status;
-                await statusHandler.OnStatusChangingAsync(order, oldStatus, OrderStatus.Cancelled, cancellationToken);
-                order.Status = OrderStatus.Cancelled;
-                order.CancellationReason = reason;
-                await statusHandler.OnStatusChangedAsync(order, oldStatus, OrderStatus.Cancelled, cancellationToken);
-            }
+            await statusHandler.OnStatusChangingAsync(order, oldStatus, OrderStatus.Cancelled, cancellationToken);
+            order.Status = OrderStatus.Cancelled;
+            order.CancellationReason = reason;
+            order.DateUpdated = DateTime.UtcNow;
+            await statusHandler.OnStatusChangedAsync(order, oldStatus, OrderStatus.Cancelled, cancellationToken);
 
             await db.SaveChangesAsync(cancellationToken);
+
+            cancelledOrder = order;
+            previousStatus = oldStatus;
 
             logger.LogInformation("Order {OrderId} cancelled. Reason: {Reason}", orderId, reason);
 
@@ -1192,6 +1528,7 @@ public class InvoiceService(
                     invoice.DateCancelled = DateTime.UtcNow;
                     invoice.CancellationReason = $"All orders cancelled. Last reason: {reason}";
                     invoice.CancelledBy = "System";
+                    invoice.DateUpdated = DateTime.UtcNow;
 
                     invoice.Notes.Add(new InvoiceNote
                     {
@@ -1203,6 +1540,10 @@ public class InvoiceService(
 
                     await db.SaveChangesAsync(cancellationToken);
 
+                    autoCancelledInvoice = invoice;
+                    autoCancelReason = invoice.CancellationReason;
+                    autoCancelledCount = (invoice.Orders ?? []).Count;
+
                     logger.LogInformation("Invoice {InvoiceId} auto-cancelled - all orders cancelled", invoice.Id);
                 }
             }
@@ -1211,7 +1552,45 @@ public class InvoiceService(
             return true;
         });
 
-        scope.Complete();
+        if (saved)
+        {
+            scope.Complete();
+
+            // Publish post-persistence notifications strictly after scope completion
+            try
+            {
+                if (cancelledOrder != null && previousStatus.HasValue)
+                {
+                    await notificationPublisher.PublishAsync(
+                        new OrderStatusChangedNotification(cancelledOrder, previousStatus.Value, OrderStatus.Cancelled, reason),
+                        cancellationToken);
+
+                    var invoiceForAggregate = autoCancelledInvoice ?? cancelledOrder.Invoice;
+                    if (invoiceForAggregate != null)
+                    {
+                        await notificationPublisher.PublishAsync(
+                            new InvoiceAggregateChangedNotification(
+                                invoiceForAggregate,
+                                AggregateChangeType.Updated,
+                                AggregateChangeSource.Order,
+                                cancelledOrder),
+                            cancellationToken);
+                    }
+                }
+
+                if (autoCancelledInvoice != null)
+                {
+                    await notificationPublisher.PublishAsync(
+                        new InvoiceCancelledNotification(autoCancelledInvoice, autoCancelReason ?? reason, autoCancelledCount),
+                        cancellationToken);
+                }
+            }
+            catch (Exception ex)
+            {
+                logger.LogError(ex, "Error publishing post-cancellation notifications for order {OrderId}.", orderId);
+            }
+        }
+
         return result;
     }
 
@@ -1221,9 +1600,11 @@ public class InvoiceService(
         CancellationToken cancellationToken = default)
     {
         var result = new CrudResult<int>();
+        Invoice? cancelledInvoice = null;
+        List<(Order Order, OrderStatus OldStatus)> cancelledOrders = [];
 
         using var scope = efCoreScopeProvider.CreateScope();
-        await scope.ExecuteWithContextAsync<bool>(async db =>
+        var saved = await scope.ExecuteWithContextAsync<bool>(async db =>
         {
             // Load invoice with orders and line items
             var invoice = await db.Invoices
@@ -1271,11 +1652,9 @@ public class InvoiceService(
                             o.Status != OrderStatus.Cancelled)
                 .ToList();
 
-            // Publish cancelling notification (allows handlers to cancel the operation)
+            // Publish cancelable notification (allows handlers to cancel the operation)
             var cancellingNotification = new InvoiceCancellingNotification(invoice, parameters.Reason);
-            await notificationPublisher.PublishAsync(cancellingNotification, cancellationToken);
-
-            if (cancellingNotification.Cancel)
+            if (await notificationPublisher.PublishCancelableAsync(cancellingNotification, cancellationToken))
             {
                 result.Messages.Add(new ResultMessage
                 {
@@ -1285,25 +1664,27 @@ public class InvoiceService(
                 return false;
             }
 
-            // Cancel each cancellable order (releases stock)
+            // Cancel each cancellable order (releases stock only when transition is allowed)
             var cancelledCount = 0;
             foreach (var order in cancellableOrders)
             {
+                var canTransition = await statusHandler.CanTransitionAsync(order, OrderStatus.Cancelled, cancellationToken);
+                if (!canTransition)
+                {
+                    continue;
+                }
+
                 // Release stock reservations
                 await ReleaseOrderStockReservationsAsync(order, "invoice cancellation", cancellationToken);
 
-                // Update order status
-                var canTransition = await statusHandler.CanTransitionAsync(order, OrderStatus.Cancelled, cancellationToken);
-                if (canTransition)
-                {
-                    var oldStatus = order.Status;
-                    await statusHandler.OnStatusChangingAsync(order, oldStatus, OrderStatus.Cancelled, cancellationToken);
-                    order.Status = OrderStatus.Cancelled;
-                    order.CancellationReason = $"Invoice cancelled: {parameters.Reason}";
-                    order.DateUpdated = DateTime.UtcNow;
-                    await statusHandler.OnStatusChangedAsync(order, oldStatus, OrderStatus.Cancelled, cancellationToken);
-                    cancelledCount++;
-                }
+                var oldStatus = order.Status;
+                await statusHandler.OnStatusChangingAsync(order, oldStatus, OrderStatus.Cancelled, cancellationToken);
+                order.Status = OrderStatus.Cancelled;
+                order.CancellationReason = $"Invoice cancelled: {parameters.Reason}";
+                order.DateUpdated = DateTime.UtcNow;
+                await statusHandler.OnStatusChangedAsync(order, oldStatus, OrderStatus.Cancelled, cancellationToken);
+                cancelledOrders.Add((order, oldStatus));
+                cancelledCount++;
             }
 
             // Update invoice cancellation fields
@@ -1329,16 +1710,46 @@ public class InvoiceService(
                 "Invoice {InvoiceId} cancelled. Reason: {Reason}. Orders cancelled: {Count}",
                 parameters.InvoiceId, parameters.Reason, cancelledCount);
 
-            // Publish cancelled notification
-            await notificationPublisher.PublishAsync(
-                new InvoiceCancelledNotification(invoice, parameters.Reason, cancelledCount),
-                cancellationToken);
-
+            cancelledInvoice = invoice;
             result.ResultObject = cancelledCount;
             return true;
         });
 
-        scope.Complete();
+        if (saved)
+        {
+            scope.Complete();
+
+            // Publish post-persistence notifications strictly after scope completion
+            try
+            {
+                foreach (var (order, oldStatus) in cancelledOrders)
+                {
+                    await notificationPublisher.PublishAsync(
+                        new OrderStatusChangedNotification(order, oldStatus, OrderStatus.Cancelled, order.CancellationReason),
+                        cancellationToken);
+                }
+
+                if (cancelledInvoice != null)
+                {
+                    await notificationPublisher.PublishAsync(
+                        new InvoiceCancelledNotification(cancelledInvoice, parameters.Reason, result.ResultObject),
+                        cancellationToken);
+
+                    await notificationPublisher.PublishAsync(
+                        new InvoiceAggregateChangedNotification(
+                            cancelledInvoice,
+                            AggregateChangeType.Updated,
+                            AggregateChangeSource.Invoice,
+                            cancelledInvoice),
+                        cancellationToken);
+                }
+            }
+            catch (Exception ex)
+            {
+                logger.LogError(ex, "Error publishing post-cancellation notifications for invoice {InvoiceId}.", parameters.InvoiceId);
+            }
+        }
+
         return result;
     }
 
@@ -1781,7 +2192,7 @@ public class InvoiceService(
         string context,
         CancellationToken cancellationToken)
     {
-        foreach (var lineItem in (order.LineItems ?? []).Where(li => li.ProductId.HasValue))
+        foreach (var lineItem in (order.LineItems ?? []).Where(li => li.ProductId.HasValue && !IsDigitalLineItem(li)))
         {
             var releaseResult = await inventoryService.ReleaseReservationAsync(
                 lineItem.ProductId!.Value,
@@ -2252,6 +2663,7 @@ public class InvoiceService(
     /// <summary>
     /// Gets the portion of shipping that should be taxed, excluding shipping from providers
     /// where rates already include tax (RatesIncludeTax = true).
+    /// Handles both flat-rate/option-backed orders and dynamic carrier orders (ShippingOptionId == Guid.Empty).
     /// </summary>
     private async Task<decimal> GetTaxableShippingTotalAsync(
         Invoice invoice,
@@ -2265,9 +2677,24 @@ public class InvoiceService(
         }
 
         var taxInclusiveShipping = 0m;
+        var providerRatesIncludeTaxCache = new Dictionary<string, bool>(StringComparer.OrdinalIgnoreCase);
 
-        // Group orders by shipping option to minimize lookups
+        async Task<bool> DoesProviderIncludeTaxAsync(string providerKey)
+        {
+            if (providerRatesIncludeTaxCache.TryGetValue(providerKey, out var cached))
+            {
+                return cached;
+            }
+
+            var provider = await shippingProviderManager.GetProviderAsync(providerKey, requireEnabled: false, ct);
+            var includesTax = provider?.Metadata.RatesIncludeTax == true;
+            providerRatesIncludeTaxCache[providerKey] = includesTax;
+            return includesTax;
+        }
+
+        // Check flat-rate / option-backed orders
         var shippingOptionIds = invoice.Orders
+            .Where(o => o.ShippingOptionId != Guid.Empty)
             .Select(o => o.ShippingOptionId)
             .Distinct()
             .ToList();
@@ -2275,20 +2702,42 @@ public class InvoiceService(
         foreach (var shippingOptionId in shippingOptionIds)
         {
             var shippingOption = await shippingService.GetShippingOptionByIdAsync(shippingOptionId, ct);
-            if (shippingOption?.ProviderKey == null)
+            var providerKey = shippingOption?.ProviderKey;
+            if (string.IsNullOrWhiteSpace(providerKey))
+            {
+                providerKey = invoice.Orders
+                    .FirstOrDefault(o => o.ShippingOptionId == shippingOptionId && !string.IsNullOrWhiteSpace(o.ShippingProviderKey))
+                    ?.ShippingProviderKey;
+            }
+
+            if (string.IsNullOrWhiteSpace(providerKey))
             {
                 continue;
             }
 
-            // Check if provider has RatesIncludeTax = true
-            var provider = await shippingProviderManager.GetProviderAsync(shippingOption.ProviderKey, requireEnabled: false, ct);
-            if (provider?.Metadata.RatesIncludeTax == true)
+            if (await DoesProviderIncludeTaxAsync(providerKey))
             {
-                // Sum shipping costs from orders using this option
-                var shippingFromProvider = invoice.Orders
+                taxInclusiveShipping += invoice.Orders
                     .Where(o => o.ShippingOptionId == shippingOptionId)
                     .Sum(o => o.ShippingCost);
-                taxInclusiveShipping += shippingFromProvider;
+            }
+        }
+
+        // Check dynamic carrier orders (ShippingOptionId == Guid.Empty, provider stored in ShippingProviderKey)
+        var dynamicProviderKeys = invoice.Orders
+            .Where(o => o.ShippingOptionId == Guid.Empty && !string.IsNullOrWhiteSpace(o.ShippingProviderKey))
+            .Select(o => o.ShippingProviderKey!)
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToList();
+
+        foreach (var providerKey in dynamicProviderKeys)
+        {
+            if (await DoesProviderIncludeTaxAsync(providerKey))
+            {
+                taxInclusiveShipping += invoice.Orders
+                    .Where(o => o.ShippingOptionId == Guid.Empty &&
+                                string.Equals(o.ShippingProviderKey, providerKey, StringComparison.OrdinalIgnoreCase))
+                    .Sum(o => o.ShippingCost);
             }
         }
 
@@ -2350,6 +2799,10 @@ public class InvoiceService(
                 {
                     lineItem.CostInStoreCurrency = currencyService.Round(lineItem.Cost * rate, storeCurrency);
                 }
+                else
+                {
+                    lineItem.CostInStoreCurrency = null;
+                }
 
                 if (lineItem.OriginalAmount.HasValue)
                 {
@@ -2373,6 +2826,23 @@ public class InvoiceService(
     /// <param name="pricingQuote">Exchange rate quote (presentment → store), or null if same currency</param>
     /// <param name="presentmentCurrency">Target currency code (e.g., "GBP")</param>
     /// <returns>Amount converted to presentment currency with proper rounding</returns>
+    private decimal ConvertPresentmentToStoreCurrency(Invoice invoice, decimal presentmentAmount)
+    {
+        var storeCurrency = string.IsNullOrWhiteSpace(invoice.StoreCurrencyCode)
+            ? _settings.StoreCurrencyCode
+            : invoice.StoreCurrencyCode;
+
+        if (string.IsNullOrWhiteSpace(invoice.CurrencyCode) ||
+            string.Equals(invoice.CurrencyCode, storeCurrency, StringComparison.OrdinalIgnoreCase) ||
+            !invoice.PricingExchangeRate.HasValue ||
+            invoice.PricingExchangeRate.Value <= 0m)
+        {
+            return currencyService.Round(presentmentAmount, storeCurrency);
+        }
+
+        return currencyService.Round(presentmentAmount * invoice.PricingExchangeRate.Value, storeCurrency);
+    }
+
     private decimal ConvertToPresentmentCurrency(
         decimal storeCurrencyAmount,
         ExchangeRateQuote? pricingQuote,
@@ -2431,82 +2901,76 @@ public class InvoiceService(
             AcceptsMarketing = false
         }, cancellationToken);
 
+        // Use shipping address if provided, otherwise use billing address
+        var shippingAddress = request.ShippingAddress != null
+            ? MapDtoToAddress(request.ShippingAddress)
+            : CloneAddress(billingAddress);
+
+        // Resolve applicable geographic tax rates via ITaxService outside the write scope
+        var applicableTaxRates = new Dictionary<Guid, decimal>();
+        if (request.CustomItems.Any() &&
+            taxService != null &&
+            !string.IsNullOrWhiteSpace(shippingAddress.CountryCode))
+        {
+            var distinctTaxGroupIds = request.CustomItems
+                .Where(c => c.TaxGroupId.HasValue)
+                .Select(c => c.TaxGroupId!.Value)
+                .Distinct()
+                .ToList();
+
+            foreach (var taxGroupId in distinctTaxGroupIds)
+            {
+                applicableTaxRates[taxGroupId] = await taxService.GetApplicableRateAsync(
+                    taxGroupId,
+                    shippingAddress.CountryCode,
+                    shippingAddress.CountyState?.RegionCode,
+                    cancellationToken);
+            }
+        }
+
+        Invoice? createdInvoice = null;
+        List<Order> createdOrders = [];
+
         using var scope = efCoreScopeProvider.CreateScope();
         var result = await scope.ExecuteWithContextAsync<OperationResult<CreateManualOrderResultDto>>(async db =>
         {
-            // Generate next invoice number using MAX+1 (unique index prevents duplicates)
-            var maxNumbers = await db.Invoices
-                .Select(i => i.InvoiceNumber)
-                .Where(n => n.StartsWith(invoiceNumberPrefix))
-                .Select(n => n.Substring(invoiceNumberPrefix.Length))
-                .ToListAsync(cancellationToken);
-
-            var nextNumber = maxNumbers
-                .Select(n => int.TryParse(n, out var num) ? num : 0)
-                .DefaultIfEmpty(0)
-                .Max() + 1;
-
-            var invoiceNumber = $"{invoiceNumberPrefix}{nextNumber:D4}";
-
-            // Use shipping address if provided, otherwise use billing address
-            var shippingAddress = request.ShippingAddress != null
-                ? MapDtoToAddress(request.ShippingAddress)
-                : CloneAddress(billingAddress);
+            // Generate next invoice number using bounded SQL MAX+1 (unique index prevents duplicates)
+            var invoiceNumber = await GenerateNextInvoiceNumberAsync(db, invoiceNumberPrefix, cancellationToken);
 
             var currencyCode = _settings.StoreCurrencyCode;
 
-            // Calculate totals from custom items (if any)
-            decimal subTotal = 0;
-            decimal tax = 0;
-            Dictionary<Guid, decimal> taxGroups = [];
-
-            if (request.CustomItems.Any())
-            {
-                // Get tax groups for custom items
-                var taxGroupIds = request.CustomItems
-                    .Where(c => c.TaxGroupId.HasValue)
-                    .Select(c => c.TaxGroupId!.Value)
-                    .Distinct()
-                    .ToList();
-
-                taxGroups = taxGroupIds.Count > 0
-                    ? await db.TaxGroups
-                        .Where(tg => taxGroupIds.Contains(tg.Id))
-                        .ToDictionaryAsync(tg => tg.Id, tg => tg.TaxPercentage, cancellationToken)
-                    : [];
-
-                foreach (var item in request.CustomItems)
-                {
-                    var addonTotalPerUnit = GetValidCustomItemAddons(item).Sum(addon => addon.PriceAdjustment);
-                    var itemTotal = (item.Price + addonTotalPerUnit) * item.Quantity;
-                    subTotal += itemTotal;
-
-                    if (item.TaxGroupId.HasValue && taxGroups.TryGetValue(item.TaxGroupId.Value, out var taxRate))
-                    {
-                        tax += itemTotal * (taxRate / 100m);
-                    }
-                }
-            }
-
-            var total = subTotal + tax;
-
-            // Create the invoice
+            // Create the invoice (totals are authoritatively calculated via RecalculateInvoiceTotalsAsync below)
             var invoice = invoiceFactory.CreateManual(
                 invoiceNumber,
                 customer.Id,
                 billingAddress,
                 shippingAddress,
                 currencyCode,
-                subTotal,
-                tax,
-                total,
-                authorName,
-                authorId);
+                subTotal: 0m,
+                tax: 0m,
+                total: 0m,
+                authorName: authorName,
+                authorId: authorId,
+                hasAccountTerms: customer.HasAccountTerms,
+                paymentTermsDays: customer.PaymentTermsDays);
 
             // Only create an order if there are custom items to add
             // Otherwise, orders will be created when products are added via the edit flow
             if (request.CustomItems.Any())
             {
+                var taxGroupIds = request.CustomItems
+                    .Where(c => c.TaxGroupId.HasValue)
+                    .Select(c => c.TaxGroupId!.Value)
+                    .Distinct()
+                    .ToList();
+
+                var existingTaxGroups = taxGroupIds.Count > 0
+                    ? await db.TaxGroups
+                        .AsNoTracking()
+                        .Where(tg => taxGroupIds.Contains(tg.Id))
+                        .ToDictionaryAsync(tg => tg.Id, tg => tg.TaxPercentage, cancellationToken)
+                    : [];
+
                 // Get first warehouse and its first shipping option for custom items
                 var warehouse = await db.Warehouses
                     .Include(w => w.ShippingOptions)
@@ -2531,12 +2995,20 @@ public class InvoiceService(
                 order.Invoice = invoice;
                 order.LineItems = [];
 
-                // Add custom items as line items
+                // Add custom items as line items preserving TaxGroupId
                 foreach (var customItem in request.CustomItems)
                 {
-                    var taxRate = customItem.TaxGroupId.HasValue && taxGroups.TryGetValue(customItem.TaxGroupId.Value, out var rate)
-                        ? rate
-                        : 0m;
+                    Guid? resolvedTaxGroupId = customItem.TaxGroupId.HasValue && existingTaxGroups.ContainsKey(customItem.TaxGroupId.Value)
+                        ? customItem.TaxGroupId.Value
+                        : null;
+                    var isTaxable = resolvedTaxGroupId.HasValue;
+                    var taxRate = 0m;
+                    if (resolvedTaxGroupId.HasValue)
+                    {
+                        taxRate = applicableTaxRates.TryGetValue(resolvedTaxGroupId.Value, out var geoRate)
+                            ? geoRate
+                            : existingTaxGroups[resolvedTaxGroupId.Value];
+                    }
 
                     var lineItem = LineItemFactory.CreateCustomLineItem(
                         orderId: order.Id,
@@ -2545,12 +3017,13 @@ public class InvoiceService(
                         amount: customItem.Price,
                         cost: customItem.Cost,
                         quantity: customItem.Quantity,
-                        isTaxable: customItem.TaxGroupId.HasValue,
+                        isTaxable: isTaxable,
                         taxRate: taxRate,
                         extendedData: new Dictionary<string, object>
                         {
                             [Constants.ExtendedDataKeys.IsPhysicalProduct] = customItem.IsPhysicalProduct
-                        });
+                        },
+                        taxGroupId: resolvedTaxGroupId);
                     lineItem.Order = order;
 
                     order.LineItems.Add(lineItem);
@@ -2562,7 +3035,8 @@ public class InvoiceService(
                         lineItem.Id,
                         customItem,
                         lineItem.IsTaxable,
-                        lineItem.TaxRate);
+                        lineItem.TaxRate,
+                        resolvedTaxGroupId);
                     foreach (var addonLineItem in addonLineItems)
                     {
                         addonLineItem.Order = order;
@@ -2571,8 +3045,18 @@ public class InvoiceService(
                     }
                 }
 
-                invoice.Orders = [order];
+                List<Order> orders = [order];
+                invoice.Orders = orders;
+
+                // Authoritatively calculate totals & taxes via ITaxOrchestrationService / LineItemService
+                var recalcError = await RecalculateInvoiceTotalsAsync(invoice, orders, cancellationToken);
+                if (!string.IsNullOrWhiteSpace(recalcError))
+                {
+                    return OperationResult<CreateManualOrderResultDto>.Fail(recalcError);
+                }
+
                 db.Orders.Add(order);
+                createdOrders = orders;
             }
             else
             {
@@ -2581,9 +3065,26 @@ public class InvoiceService(
                 invoice.Orders = [];
             }
 
+            var invoiceSavingNotification = new InvoiceSavingNotification(invoice);
+            if (await notificationPublisher.PublishCancelableAsync(invoiceSavingNotification, cancellationToken))
+            {
+                return OperationResult<CreateManualOrderResultDto>.Fail(
+                    $"Invoice creation cancelled: {invoiceSavingNotification.CancelReason ?? "Cancelled by handler"}");
+            }
+
+            foreach (var order in createdOrders)
+            {
+                var orderCreatingNotification = new OrderCreatingNotification(order);
+                if (await notificationPublisher.PublishCancelableAsync(orderCreatingNotification, cancellationToken))
+                {
+                    return OperationResult<CreateManualOrderResultDto>.Fail(
+                        $"Order creation cancelled: {orderCreatingNotification.CancelReason ?? "Cancelled by handler"}");
+                }
+            }
+
             db.Invoices.Add(invoice);
 
-            // Retry with a new invoice number on unique constraint violation (race condition)
+            // Retry with a new invoice number only on InvoiceNumber unique constraint violation (race condition)
             for (var attempt = 0; attempt < 3; attempt++)
             {
                 try
@@ -2591,23 +3092,13 @@ public class InvoiceService(
                     await db.SaveChangesAsync(cancellationToken);
                     break;
                 }
-                catch (DbUpdateException) when (attempt < 2)
+                catch (DbUpdateException ex) when (attempt < 2 && IsInvoiceNumberUniqueViolation(ex))
                 {
-                    var currentMax = await db.Invoices
-                        .Select(i => i.InvoiceNumber)
-                        .Where(n => n.StartsWith(invoiceNumberPrefix))
-                        .Select(n => n.Substring(invoiceNumberPrefix.Length))
-                        .ToListAsync(cancellationToken);
-
-                    var retryNumber = currentMax
-                        .Select(n => int.TryParse(n, out var num) ? num : 0)
-                        .DefaultIfEmpty(0)
-                        .Max() + 1;
-
-                    invoice.InvoiceNumber = $"{invoiceNumberPrefix}{retryNumber:D4}";
+                    invoice.InvoiceNumber = await GenerateNextInvoiceNumberAsync(db, invoiceNumberPrefix, cancellationToken);
                 }
             }
 
+            createdInvoice = invoice;
             return OperationResult<CreateManualOrderResultDto>.Ok(new CreateManualOrderResultDto
             {
                 IsSuccessful = true,
@@ -2616,7 +3107,36 @@ public class InvoiceService(
             });
         });
 
-        scope.Complete();
+        if (result.Success && createdInvoice != null)
+        {
+            scope.Complete();
+
+            try
+            {
+                await notificationPublisher.PublishAsync(new InvoiceSavedNotification(createdInvoice), cancellationToken);
+
+                foreach (var order in createdOrders)
+                {
+                    await notificationPublisher.PublishAsync(new OrderCreatedNotification(order), cancellationToken);
+                    await notificationPublisher.PublishAsync(new OrderSavedNotification(order), cancellationToken);
+                }
+
+                await notificationPublisher.PublishAsync(
+                    new InvoiceAggregateChangedNotification(
+                        createdInvoice,
+                        AggregateChangeType.Created,
+                        AggregateChangeSource.Invoice,
+                        createdInvoice),
+                    cancellationToken);
+            }
+            catch (Exception ex)
+            {
+                logger.LogError(ex,
+                    "Error publishing post-save notifications for manual invoice {InvoiceId}. Invoice was saved successfully.",
+                    createdInvoice.Id);
+            }
+        }
+
         return result;
     }
 
@@ -2646,7 +3166,8 @@ public class InvoiceService(
         Guid parentLineItemId,
         AddCustomItemDto customItem,
         bool isTaxable,
-        decimal taxRate)
+        decimal taxRate,
+        Guid? taxGroupId = null)
     {
         var safeParentSku = string.IsNullOrWhiteSpace(parentSku)
             ? $"CUSTOM-{Guid.NewGuid():N}"[..20]
@@ -2681,7 +3202,8 @@ public class InvoiceService(
                     ["CostAdjustment"] = addon.CostAdjustment,
                     ["SkuSuffix"] = addon.SkuSuffix?.Trim() ?? string.Empty,
                     ["IsAddon"] = true
-                });
+                },
+                taxGroupId: taxGroupId);
             addonLineItem.Cost = addon.CostAdjustment;
 
             lineItems.Add(addonLineItem);
@@ -2751,70 +3273,68 @@ public class InvoiceService(
     {
         var result = new CrudResult<Invoice>();
 
-        // Get the discount
+        if (discountEngine == null)
+        {
+            result.AddErrorMessage("Discount engine is not configured.");
+            return result;
+        }
+
+        // Get the discount with all rules
         var discount = await discountService.GetByIdAsync(parameters.DiscountId, cancellationToken);
         if (discount == null)
         {
-            result.Messages.Add(new ResultMessage
-            {
-                Message = "Discount not found",
-                ResultMessageType = ResultMessageType.Error
-            });
+            result.AddErrorMessage("Discount not found");
             return result;
         }
 
-        // Validate discount is active
+        // Validate discount status and active schedule
+        var now = DateTime.UtcNow;
         if (discount.Status != DiscountStatus.Active)
         {
-            result.Messages.Add(new ResultMessage
-            {
-                Message = $"Discount '{discount.Name}' is not active (status: {discount.Status})",
-                ResultMessageType = ResultMessageType.Error
-            });
+            result.AddErrorMessage($"Discount '{discount.Name}' is not active (status: {discount.Status})");
             return result;
         }
 
-        // Check if discount has expired
-        if (discount.EndsAt.HasValue && discount.EndsAt.Value < DateTime.UtcNow)
+        if (discount.StartsAt > now)
         {
-            result.Messages.Add(new ResultMessage
-            {
-                Message = $"Discount '{discount.Name}' has expired",
-                ResultMessageType = ResultMessageType.Error
-            });
+            result.AddErrorMessage($"Discount '{discount.Name}' is not active yet");
             return result;
         }
 
-        // Check usage limits
+        if (discount.EndsAt.HasValue && discount.EndsAt.Value < now)
+        {
+            result.AddErrorMessage($"Discount '{discount.Name}' has expired");
+            return result;
+        }
+
+        // Check total usage limits up front
         if (discount.TotalUsageLimit.HasValue)
         {
             var currentUsageCount = await discountService.GetUsageCountAsync(discount.Id, cancellationToken);
             if (currentUsageCount >= discount.TotalUsageLimit.Value)
             {
-                result.Messages.Add(new ResultMessage
-                {
-                    Message = $"Discount '{discount.Name}' has reached its usage limit",
-                    ResultMessageType = ResultMessageType.Error
-                });
+                result.AddErrorMessage($"Discount '{discount.Name}' has reached its usage limit");
                 return result;
             }
         }
 
         using var scope = efCoreScopeProvider.CreateScope();
-        await scope.ExecuteWithContextAsync<bool>(async db =>
+        var saved = await scope.ExecuteWithContextAsync<bool>(async db =>
         {
             var invoice = await db.Invoices
-                .Include(i => i.Orders)!
-                .ThenInclude(o => o.LineItems)
+                .Include(i => i.Orders!)
+                    .ThenInclude(o => o.LineItems)
                 .FirstOrDefaultAsync(i => i.Id == parameters.InvoiceId && !i.IsDeleted, cancellationToken);
 
             if (invoice == null)
             {
-                result.Messages.Add(new ResultMessage
-                {
-                    Message = "Invoice not found",
-                    ResultMessageType = ResultMessageType.Error
-                });
+                result.AddErrorMessage("Invoice not found");
+                return false;
+            }
+
+            if (invoice.IsCancelled)
+            {
+                result.AddErrorMessage("Cannot apply a discount to a cancelled invoice");
                 return false;
             }
 
@@ -2822,161 +3342,282 @@ public class InvoiceService(
             var (canEdit, cannotEditReason) = CanEditInvoice(orders);
             if (!canEdit)
             {
-                result.Messages.Add(new ResultMessage
-                {
-                    Message = cannotEditReason ?? "Invoice cannot be edited",
-                    ResultMessageType = ResultMessageType.Error
-                });
+                result.AddErrorMessage(cannotEditReason ?? "Invoice cannot be edited");
                 return false;
             }
 
-            // Check if this discount has already been applied
-            var existingDiscountSku = $"PROMO-{discount.Id}";
-            var alreadyApplied = orders
-                .SelectMany(o => o.LineItems ?? [])
-                .Any(li => li.LineItemType == LineItemType.Discount && li.Sku == existingDiscountSku);
-
-            if (alreadyApplied)
-            {
-                result.Messages.Add(new ResultMessage
-                {
-                    Message = $"Discount '{discount.Name}' has already been applied to this invoice",
-                    ResultMessageType = ResultMessageType.Error
-                });
-                return false;
-            }
-
-            // Calculate subtotal for percentage discounts and minimum requirements
-            var productLineItems = orders
-                .SelectMany(o => o.LineItems ?? [])
-                .Where(li => li.LineItemType == LineItemType.Product || li.LineItemType == LineItemType.Custom || li.LineItemType == LineItemType.Addon)
-                .ToList();
-            var subTotal = productLineItems.Sum(li => currencyService.Round(li.Amount * li.Quantity, invoice.CurrencyCode));
-
-            // Check minimum requirements
-            if (discount.RequirementType == DiscountRequirementType.MinimumPurchaseAmount &&
-                discount.RequirementValue.HasValue &&
-                subTotal < discount.RequirementValue.Value)
-            {
-                result.Messages.Add(new ResultMessage
-                {
-                    Message = $"Minimum purchase of {invoice.CurrencySymbol}{discount.RequirementValue.Value} required for discount '{discount.Name}'",
-                    ResultMessageType = ResultMessageType.Error
-                });
-                return false;
-            }
-
-            if (discount.RequirementType == DiscountRequirementType.MinimumQuantity &&
-                discount.RequirementValue.HasValue)
-            {
-                var totalQuantity = productLineItems.Sum(li => li.Quantity);
-                if (totalQuantity < (int)discount.RequirementValue.Value)
-                {
-                    result.Messages.Add(new ResultMessage
-                    {
-                        Message = $"Minimum quantity of {(int)discount.RequirementValue.Value} items required for discount '{discount.Name}'",
-                        ResultMessageType = ResultMessageType.Error
-                    });
-                    return false;
-                }
-            }
-
-            // Calculate the discount amount based on category and value type
-            decimal discountAmount;
-
-            switch (discount.Category)
-            {
-                case DiscountCategory.AmountOffProducts:
-                case DiscountCategory.AmountOffOrder:
-                    discountAmount = discount.ValueType switch
-                    {
-                        DiscountValueType.Percentage => currencyService.Round(subTotal * (discount.Value / 100m), invoice.CurrencyCode),
-                        DiscountValueType.FixedAmount => discount.Value,
-                        DiscountValueType.Free => subTotal,
-                        _ => 0m
-                    };
-                    break;
-
-                case DiscountCategory.FreeShipping:
-                    var shippingTotal = orders.Sum(o => o.ShippingCost);
-                    discountAmount = shippingTotal; // Free shipping = discount equals shipping cost
-                    break;
-
-                default:
-                    // For BuyXGetY and other complex discounts, we'd need the full discount engine
-                    // For now, fallback to simple calculation
-                    discountAmount = discount.ValueType switch
-                    {
-                        DiscountValueType.Percentage => currencyService.Round(subTotal * (discount.Value / 100m), invoice.CurrencyCode),
-                        DiscountValueType.FixedAmount => discount.Value,
-                        _ => 0m
-                    };
-                    break;
-            }
-
-            // Cap discount to prevent negative totals
-            discountAmount = Math.Min(discountAmount, subTotal);
-
-            if (discountAmount <= 0)
-            {
-                result.Messages.Add(new ResultMessage
-                {
-                    Message = "Calculated discount amount is zero or negative",
-                    ResultMessageType = ResultMessageType.Error
-                });
-                return false;
-            }
-
-            // Get first order to attach discount line item
             var targetOrder = orders.FirstOrDefault();
             if (targetOrder == null)
             {
-                result.Messages.Add(new ResultMessage
-                {
-                    Message = "No order found to attach discount to",
-                    ResultMessageType = ResultMessageType.Error
-                });
+                result.AddErrorMessage("No order found to attach discount to");
                 return false;
             }
 
-            // Create the discount line item
-            var discountLineItem = lineItemFactory.CreateDiscountLineItem(
-                name: discount.Code != null ? $"{discount.Name} ({discount.Code})" : discount.Name,
-                sku: existingDiscountSku,
-                amount: -discountAmount,
-                orderId: targetOrder.Id,
-                extendedData: new Dictionary<string, object>
-                {
-                    [Constants.ExtendedDataKeys.DiscountId] = discount.Id.ToString(),
-                    [Constants.ExtendedDataKeys.DiscountValueType] = discount.ValueType.ToString(),
-                    [Constants.ExtendedDataKeys.DiscountValue] = discount.Value,
-                    [Constants.ExtendedDataKeys.VisibleToCustomer] = true,
-                    [Constants.ExtendedDataKeys.ApplyAfterTax] = discount.ApplyAfterTax
-                });
-            discountLineItem.Order = targetOrder;
+            var storeCurrency = string.IsNullOrWhiteSpace(invoice.StoreCurrencyCode)
+                ? _settings.StoreCurrencyCode
+                : invoice.StoreCurrencyCode;
+            var invoiceCurrency = string.IsNullOrWhiteSpace(invoice.CurrencyCode)
+                ? storeCurrency
+                : invoice.CurrencyCode;
+            var isMultiCurrency = !string.Equals(invoiceCurrency, storeCurrency, StringComparison.OrdinalIgnoreCase);
 
-            targetOrder.LineItems ??= [];
-            targetOrder.LineItems.Add(discountLineItem);
-            db.LineItems.Add(discountLineItem);
+            if (isMultiCurrency && (!invoice.PricingExchangeRate.HasValue || invoice.PricingExchangeRate.Value <= 0m))
+            {
+                result.AddErrorMessage("Cannot apply a promotional discount to a multi-currency invoice without a locked pricing exchange rate.");
+                return false;
+            }
+
+            // Check duplicate via ExtendedData[DiscountId] (catches both checkout-applied and admin-applied discounts)
+            var existingDiscountSku = $"PROMO-{discount.Id}";
+            var existingDiscountLineItems = orders
+                .SelectMany(o => o.LineItems ?? [])
+                .Where(li => li.LineItemType == LineItemType.Discount)
+                .ToList();
+
+            var alreadyApplied = existingDiscountLineItems.Any(li =>
+                TryGetDiscountId(li) == discount.Id ||
+                string.Equals(li.Sku, existingDiscountSku, StringComparison.OrdinalIgnoreCase));
+
+            if (alreadyApplied)
+            {
+                result.AddErrorMessage($"Discount '{discount.Name}' has already been applied to this invoice");
+                return false;
+            }
+
+            // Enforce per-customer usage limits (both customer ID and billing email)
+            if (discount.PerCustomerUsageLimit.HasValue)
+            {
+                var customerUsageCount = await discountService.GetCustomerUsageCountAsync(
+                    discount.Id,
+                    invoice.CustomerId,
+                    cancellationToken);
+                if (customerUsageCount >= discount.PerCustomerUsageLimit.Value)
+                {
+                    result.AddErrorMessage($"Customer has already reached the usage limit for discount '{discount.Name}'");
+                    return false;
+                }
+
+                var billingEmail = invoice.BillingAddress?.Email;
+                if (!string.IsNullOrWhiteSpace(billingEmail))
+                {
+                    var emailUsageCount = await discountService.GetCustomerUsageCountByEmailAsync(
+                        discount.Id,
+                        billingEmail,
+                        cancellationToken);
+                    if (emailUsageCount >= discount.PerCustomerUsageLimit.Value)
+                    {
+                        result.AddErrorMessage($"Customer has already reached the usage limit for discount '{discount.Name}'");
+                        return false;
+                    }
+                }
+            }
+
+            // Enforce combination rules against already-applied promotional discounts
+            var appliedDiscountIds = existingDiscountLineItems
+                .Select(TryGetDiscountId)
+                .Where(id => id.HasValue)
+                .Select(id => id!.Value)
+                .Distinct()
+                .ToList();
+
+            if (appliedDiscountIds.Count > 0)
+            {
+                var existingPromos = await discountService.GetByIdsAsync(appliedDiscountIds, cancellationToken);
+                foreach (var existingPromo in existingPromos)
+                {
+                    if (!discountEngine.CanCombine(discount, existingPromo))
+                    {
+                        result.AddErrorMessage($"Discount '{discount.Name}' cannot be combined with '{existingPromo.Name}'");
+                        return false;
+                    }
+                }
+            }
+
+            // Build DiscountContext strictly in store currency so IDiscountEngine evaluates
+            // requirements, fixed amounts, product/collection/filter targeting, and BuyXGetY accurately.
+            decimal ToStoreCurrency(decimal presentmentAmount, decimal? storedStoreAmount = null) =>
+                storedStoreAmount ?? ConvertPresentmentToStoreCurrency(invoice, presentmentAmount);
+
+            decimal ToInvoiceCurrency(decimal storeAmount) =>
+                !isMultiCurrency
+                    ? currencyService.Round(storeAmount, invoiceCurrency)
+                    : currencyService.ConvertToPresentmentCurrency(storeAmount, invoice.PricingExchangeRate!.Value, invoiceCurrency);
+
+            var discountContext = await BuildDiscountContextForInvoiceAsync(
+                db,
+                invoice,
+                orders,
+                storeCurrency,
+                appliedDiscountIds,
+                ToStoreCurrency,
+                cancellationToken);
+
+            var calculationResult = await discountEngine.CalculateAsync(discount, discountContext, cancellationToken);
+            if (!calculationResult.Success || calculationResult.TotalDiscountAmount <= 0m)
+            {
+                result.AddErrorMessage(calculationResult.ErrorMessage ?? $"Discount '{discount.Name}' does not apply to this invoice");
+                return false;
+            }
+
+            var displayName = !string.IsNullOrWhiteSpace(discount.Code)
+                ? $"{discount.Name} ({discount.Code})"
+                : discount.Name;
+
+            var lineItemsById = orders
+                .SelectMany(o => (o.LineItems ?? []).Select(li => (Order: o, LineItem: li)))
+                .ToDictionary(x => x.LineItem.Id);
+
+            var newDiscountLineItems = new List<LineItem>();
+            var totalInvoiceDiscount = 0m;
+
+            if (calculationResult.DiscountedLineItems.Count > 0)
+            {
+                var lineIndex = 0;
+                foreach (var discountedItem in calculationResult.DiscountedLineItems)
+                {
+                    if (discountedItem.TotalDiscount <= 0m)
+                    {
+                        continue;
+                    }
+
+                    var itemDiscountInvoice = ToInvoiceCurrency(discountedItem.TotalDiscount);
+                    if (itemDiscountInvoice <= 0m)
+                    {
+                        continue;
+                    }
+
+                    Order attachOrder = targetOrder;
+                    string? dependantSku = null;
+                    Guid? parentLineItemId = null;
+
+                    if (lineItemsById.TryGetValue(discountedItem.LineItemId, out var matched))
+                    {
+                        attachOrder = matched.Order;
+                        dependantSku = matched.LineItem.Sku;
+                        parentLineItemId = matched.LineItem.Id;
+                        var lineTotal = currencyService.Round(matched.LineItem.Amount * matched.LineItem.Quantity, invoiceCurrency);
+                        itemDiscountInvoice = Math.Min(itemDiscountInvoice, lineTotal);
+                    }
+
+                    if (itemDiscountInvoice <= 0m)
+                    {
+                        continue;
+                    }
+
+                    var sku = lineIndex == 0
+                        ? existingDiscountSku
+                        : $"{existingDiscountSku}-{lineIndex}";
+                    lineIndex++;
+
+                    var discountLineItem = lineItemFactory.CreateDiscountLineItem(
+                        name: displayName,
+                        sku: sku,
+                        amount: -itemDiscountInvoice,
+                        dependantLineItemSku: dependantSku,
+                        orderId: attachOrder.Id,
+                        extendedData: new Dictionary<string, object>
+                        {
+                            [Constants.ExtendedDataKeys.DiscountId] = discount.Id.ToString(),
+                            [Constants.ExtendedDataKeys.DiscountCode] = discount.Code ?? string.Empty,
+                            [Constants.ExtendedDataKeys.DiscountName] = discount.Name,
+                            [Constants.ExtendedDataKeys.DiscountCategory] = discount.Category.ToString(),
+                            [Constants.ExtendedDataKeys.DiscountValueType] = nameof(DiscountValueType.FixedAmount),
+                            [Constants.ExtendedDataKeys.DiscountValue] = itemDiscountInvoice.ToString(CultureInfo.InvariantCulture),
+                            ["PromotionalDiscountValueType"] = discount.ValueType.ToString(),
+                            ["PromotionalDiscountValue"] = discount.Value.ToString(CultureInfo.InvariantCulture),
+                            [Constants.ExtendedDataKeys.VisibleToCustomer] = true,
+                            [Constants.ExtendedDataKeys.ApplyAfterTax] = discount.ApplyAfterTax
+                        });
+                    if (parentLineItemId.HasValue)
+                    {
+                        discountLineItem.SetParentLineItemId(parentLineItemId.Value);
+                    }
+                    discountLineItem.Order = attachOrder;
+
+                    attachOrder.LineItems ??= [];
+                    attachOrder.LineItems.Add(discountLineItem);
+                    db.LineItems.Add(discountLineItem);
+                    newDiscountLineItems.Add(discountLineItem);
+                    totalInvoiceDiscount += itemDiscountInvoice;
+                }
+            }
+
+            if (newDiscountLineItems.Count == 0)
+            {
+                var orderDiscountInvoice = ToInvoiceCurrency(calculationResult.TotalDiscountAmount);
+                var subTotal = orders
+                    .SelectMany(o => o.LineItems ?? [])
+                    .Where(li => li.LineItemType is LineItemType.Product or LineItemType.Custom or LineItemType.Addon)
+                    .Sum(li => currencyService.Round(li.Amount * li.Quantity, invoiceCurrency));
+                var maxAllowed = discount.Category == DiscountCategory.FreeShipping
+                    ? Math.Min(orderDiscountInvoice, orders.Sum(o => o.ShippingCost))
+                    : Math.Min(orderDiscountInvoice, subTotal);
+
+                if (maxAllowed <= 0m)
+                {
+                    result.AddErrorMessage("Calculated discount amount is zero or negative");
+                    return false;
+                }
+
+                var discountLineItem = lineItemFactory.CreateDiscountLineItem(
+                    name: displayName,
+                    sku: existingDiscountSku,
+                    amount: -maxAllowed,
+                    orderId: targetOrder.Id,
+                    extendedData: new Dictionary<string, object>
+                    {
+                        [Constants.ExtendedDataKeys.DiscountId] = discount.Id.ToString(),
+                        [Constants.ExtendedDataKeys.DiscountCode] = discount.Code ?? string.Empty,
+                        [Constants.ExtendedDataKeys.DiscountName] = discount.Name,
+                        [Constants.ExtendedDataKeys.DiscountCategory] = discount.Category.ToString(),
+                        [Constants.ExtendedDataKeys.DiscountValueType] = nameof(DiscountValueType.FixedAmount),
+                        [Constants.ExtendedDataKeys.DiscountValue] = maxAllowed.ToString(CultureInfo.InvariantCulture),
+                        ["PromotionalDiscountValueType"] = discount.ValueType.ToString(),
+                        ["PromotionalDiscountValue"] = discount.Value.ToString(CultureInfo.InvariantCulture),
+                        [Constants.ExtendedDataKeys.VisibleToCustomer] = true,
+                        [Constants.ExtendedDataKeys.ApplyAfterTax] = discount.ApplyAfterTax
+                    });
+                discountLineItem.Order = targetOrder;
+
+                targetOrder.LineItems ??= [];
+                targetOrder.LineItems.Add(discountLineItem);
+                db.LineItems.Add(discountLineItem);
+                newDiscountLineItems.Add(discountLineItem);
+                totalInvoiceDiscount = maxAllowed;
+            }
 
             // Recalculate invoice totals (including shipping tax)
             var recalcError = await RecalculateInvoiceTotalsAsync(invoice, orders, cancellationToken);
             if (!string.IsNullOrWhiteSpace(recalcError))
             {
-                result.Messages.Add(new ResultMessage
-                {
-                    Message = recalcError,
-                    ResultMessageType = ResultMessageType.Error
-                });
+                result.AddErrorMessage(recalcError);
                 return false;
             }
             ApplyPricingRateToStoreAmounts(invoice, orders);
 
+            // Atomically enforce usage limits & record usage in merchelloDiscountUsages
+            var storeUsageAmount = ToStoreCurrency(totalInvoiceDiscount);
+            var usageRecorded = await discountService.TryRecordUsageAsync(
+                discount.Id,
+                invoice.Id,
+                invoice.CustomerId,
+                storeUsageAmount,
+                discount.TotalUsageLimit,
+                discount.PerCustomerUsageLimit,
+                cancellationToken);
+
+            if (!usageRecorded)
+            {
+                result.AddErrorMessage($"Discount '{discount.Name}' has reached its usage limit or has already been recorded for this invoice");
+                return false;
+            }
+
             // Add note to timeline
+            var decimalPlaces = currencyService.GetDecimalPlaces(invoiceCurrency);
             var noteText = $"**Promotional Discount Applied**\n\n" +
                           $"Discount: {discount.Name}\n" +
-                          (discount.Code != null ? $"Code: {discount.Code}\n" : "") +
-                          $"Amount: -{invoice.CurrencySymbol}{discountAmount}";
+                          (!string.IsNullOrWhiteSpace(discount.Code) ? $"Code: {discount.Code}\n" : "") +
+                          $"Amount: -{currencyService.FormatWithSymbol(totalInvoiceDiscount, invoice.CurrencySymbol, decimalPlaces)}";
 
             invoice.Notes.Add(new InvoiceNote
             {
@@ -2991,18 +3632,147 @@ public class InvoiceService(
 
             await db.SaveChangesAsync(cancellationToken);
 
-            // Usage is now tracked via line items - no separate recording needed
-
             logger.LogInformation(
-                "Applied promotional discount '{DiscountName}' ({DiscountId}) to invoice {InvoiceId} for {Amount}",
-                discount.Name, discount.Id, invoice.Id, discountAmount);
+                "Applied promotional discount '{DiscountName}' ({DiscountId}) to invoice {InvoiceId} for {Amount} {Currency}",
+                discount.Name, discount.Id, invoice.Id, totalInvoiceDiscount, invoiceCurrency);
 
             result.ResultObject = invoice;
             return true;
         });
-        scope.Complete();
+
+        if (saved)
+        {
+            scope.Complete();
+        }
 
         return result;
+    }
+
+    private static async Task<DiscountContext> BuildDiscountContextForInvoiceAsync(
+        MerchelloDbContext db,
+        Invoice invoice,
+        List<Order> orders,
+        string storeCurrency,
+        List<Guid> appliedDiscountIds,
+        Func<decimal, decimal?, decimal> toStoreCurrency,
+        CancellationToken cancellationToken)
+    {
+        var eligibleEntries = orders
+            .SelectMany(o => (o.LineItems ?? []).Select(li => (Order: o, LineItem: li)))
+            .Where(x => x.LineItem.LineItemType is LineItemType.Product or LineItemType.Custom or LineItemType.Addon)
+            .ToList();
+
+        var productIds = eligibleEntries
+            .Where(x => x.LineItem.ProductId.HasValue)
+            .Select(x => x.LineItem.ProductId!.Value)
+            .Distinct()
+            .ToList();
+
+        var productLookup = productIds.Count > 0
+            ? await db.Products
+                .AsNoTracking()
+                .Include(p => p.ProductRoot!)
+                    .ThenInclude(pr => pr.Collections)
+                .Include(p => p.Filters)
+                .Where(p => productIds.Contains(p.Id))
+                .ToDictionaryAsync(p => p.Id, cancellationToken)
+            : new Dictionary<Guid, Product>();
+
+        var warehouseIds = orders.Select(o => o.WarehouseId).Where(id => id != Guid.Empty).Distinct().ToList();
+        var warehouseSupplierLookup = warehouseIds.Count > 0
+            ? await db.Warehouses
+                .AsNoTracking()
+                .Where(w => warehouseIds.Contains(w.Id))
+                .ToDictionaryAsync(w => w.Id, w => w.SupplierId, cancellationToken)
+            : new Dictionary<Guid, Guid?>();
+
+        var productEntries = eligibleEntries
+            .Where(x => x.LineItem.LineItemType == LineItemType.Product)
+            .ToList();
+        var productsById = productEntries.ToDictionary(x => x.LineItem.Id, x => x.LineItem);
+        var productsByOrderAndSku = productEntries
+            .Where(x => !string.IsNullOrWhiteSpace(x.LineItem.Sku))
+            .GroupBy(x => (x.Order.Id, Sku: x.LineItem.Sku!))
+            .ToDictionary(g => g.Key, g => g.First().LineItem);
+
+        var contextLineItems = new List<DiscountContextLineItem>();
+        var storeSubTotal = 0m;
+
+        foreach (var (order, lineItem) in eligibleEntries)
+        {
+            var unitPriceStore = toStoreCurrency(lineItem.Amount, lineItem.AmountInStoreCurrency);
+            var lineTotalStore = unitPriceStore * lineItem.Quantity;
+            storeSubTotal += lineTotalStore;
+
+            if (lineItem.LineItemType is not (LineItemType.Product or LineItemType.Addon))
+            {
+                continue;
+            }
+
+            var isAddon = lineItem.LineItemType == LineItemType.Addon;
+            LineItem? parentLineItem = null;
+            if (isAddon)
+            {
+                var parentId = lineItem.GetParentLineItemId();
+                if (parentId.HasValue)
+                {
+                    productsById.TryGetValue(parentId.Value, out parentLineItem);
+                }
+
+                if (parentLineItem == null && !string.IsNullOrWhiteSpace(lineItem.DependantLineItemSku))
+                {
+                    productsByOrderAndSku.TryGetValue((order.Id, lineItem.DependantLineItemSku), out parentLineItem);
+                }
+            }
+
+            var effectiveProductId = lineItem.ProductId ?? parentLineItem?.ProductId;
+            var ctxItem = new DiscountContextLineItem
+            {
+                LineItemId = lineItem.Id,
+                ProductId = effectiveProductId ?? Guid.Empty,
+                Sku = lineItem.Sku ?? string.Empty,
+                Quantity = lineItem.Quantity,
+                UnitPrice = unitPriceStore,
+                LineTotal = lineTotalStore,
+                IsTaxable = lineItem.IsTaxable,
+                TaxRate = lineItem.TaxRate,
+                IsAddon = isAddon,
+                ParentLineItemId = parentLineItem?.Id,
+                WarehouseId = order.WarehouseId,
+                SupplierId = warehouseSupplierLookup.GetValueOrDefault(order.WarehouseId)
+            };
+
+            if (effectiveProductId.HasValue && productLookup.TryGetValue(effectiveProductId.Value, out var product))
+            {
+                ctxItem.ProductRootId = product.ProductRootId;
+                ctxItem.ProductTypeId = product.ProductRoot?.ProductTypeId;
+                ctxItem.CollectionIds = product.ProductRoot?.Collections.Select(c => c.Id).ToList() ?? [];
+                ctxItem.ProductFilterIds = product.Filters.Select(f => f.Id).ToList();
+            }
+
+            contextLineItems.Add(ctxItem);
+        }
+
+        var storeShippingTotal = orders.Sum(o => toStoreCurrency(o.ShippingCost, o.ShippingCostInStoreCurrency));
+        var selectedShippingOptionIds = orders
+            .Where(o => o.ShippingOptionId != Guid.Empty)
+            .Select(o => o.ShippingOptionId)
+            .Distinct()
+            .ToList();
+
+        return new DiscountContext
+        {
+            CustomerId = invoice.CustomerId,
+            CustomerEmail = invoice.BillingAddress?.Email,
+            SubTotal = storeSubTotal,
+            ShippingTotal = storeShippingTotal,
+            CurrencyCode = storeCurrency,
+            ShippingAddress = invoice.ShippingAddress,
+            SelectedShippingOptionId = selectedShippingOptionIds.Count > 0 ? selectedShippingOptionIds[0] : null,
+            SelectedShippingOptionIds = selectedShippingOptionIds,
+            AppliedDiscountIds = appliedDiscountIds,
+            LineItems = contextLineItems
+        };
     }
 
 
@@ -3249,7 +4019,7 @@ public class InvoiceService(
 
             foreach (var order in activeOrders)
             {
-                foreach (var lineItem in (order.LineItems ?? []).Where(li => li.ProductId.HasValue))
+                foreach (var lineItem in (order.LineItems ?? []).Where(li => li.ProductId.HasValue && !IsDigitalLineItem(li)))
                 {
                     var releaseResult = await inventoryService.ReleaseReservationAsync(
                         lineItem.ProductId!.Value,
@@ -3301,45 +4071,32 @@ public class InvoiceService(
 
     /// <summary>
     /// Validates that basket line items match invoice order line items.
-    /// Compares product SKUs and quantities to ensure the invoice hasn't become stale.
+    /// Groups by (ProductId, Sku) summing quantities before comparing so multi-warehouse split orders match.
     /// </summary>
     private static bool BasketMatchesInvoice(Basket basket, Invoice invoice)
     {
-        // Get product line items from basket (excluding discounts, shipping, etc.)
-        var basketProductItems = basket.LineItems
+        var basketProductQuantities = basket.LineItems
             .Where(li => li.LineItemType == LineItemType.Product)
-            .ToList();
+            .GroupBy(li => (li.ProductId, Sku: (li.Sku ?? string.Empty).ToUpperInvariant()))
+            .ToDictionary(g => g.Key, g => g.Sum(li => li.Quantity));
 
-        // Get all product line items from all orders in the invoice
-        var invoiceProductItems = invoice.Orders?
+        var invoiceProductQuantities = (invoice.Orders ?? [])
             .SelectMany(o => o.LineItems ?? [])
             .Where(li => li.LineItemType == LineItemType.Product)
-            .ToList() ?? [];
+            .GroupBy(li => (li.ProductId, Sku: (li.Sku ?? string.Empty).ToUpperInvariant()))
+            .ToDictionary(g => g.Key, g => g.Sum(li => li.Quantity));
 
-        // Quick check: same number of product line items
-        if (basketProductItems.Count != invoiceProductItems.Count)
+        if (basketProductQuantities.Count != invoiceProductQuantities.Count)
         {
             return false;
         }
 
-        // Build lookup of invoice items by SKU for comparison
-        // Group by SKU and sum quantities (in case of multi-warehouse split)
-        var invoiceSkuQuantities = invoiceProductItems
-            .GroupBy(li => li.Sku ?? "")
-            .ToDictionary(g => g.Key, g => g.Sum(li => li.Quantity));
-
-        // Verify each basket item has matching SKU and quantity in invoice
-        foreach (var basketItem in basketProductItems)
+        foreach (var (key, basketQuantity) in basketProductQuantities)
         {
-            var sku = basketItem.Sku ?? "";
-            if (!invoiceSkuQuantities.TryGetValue(sku, out var invoiceQuantity))
+            if (!invoiceProductQuantities.TryGetValue(key, out var invoiceQuantity) ||
+                basketQuantity != invoiceQuantity)
             {
-                return false; // SKU not found in invoice
-            }
-
-            if (basketItem.Quantity != invoiceQuantity)
-            {
-                return false; // Quantity mismatch
+                return false;
             }
         }
 

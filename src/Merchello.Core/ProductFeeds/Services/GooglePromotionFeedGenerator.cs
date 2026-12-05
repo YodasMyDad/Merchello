@@ -1,5 +1,8 @@
 using System.Globalization;
+using System.Text;
+using System.Xml;
 using System.Xml.Linq;
+using Merchello.Core.ExchangeRates.Services.Interfaces;
 using Merchello.Core.ProductFeeds.Models;
 using Merchello.Core.ProductFeeds.Services.Interfaces;
 using Merchello.Core.Settings.Services.Interfaces;
@@ -16,26 +19,41 @@ public class GooglePromotionFeedGenerator(
     ICurrencyService currencyService,
     IOptions<MerchelloSettings> settings,
     ILogger<GooglePromotionFeedGenerator> logger,
-    IMerchelloStoreSettingsService? storeSettingsService = null) : IGooglePromotionFeedGenerator
+    IMerchelloStoreSettingsService? storeSettingsService = null,
+    IExchangeRateCache? exchangeRateCache = null) : IGooglePromotionFeedGenerator
 {
     private readonly IMerchelloStoreSettingsService? _storeSettingsService = storeSettingsService;
 
-    public Task<ProductPromotionFeedGenerationResult> GenerateAsync(
+    public async Task<ProductPromotionFeedGenerationResult> GenerateAsync(
         ProductFeed feed,
         ProductFeedGenerationResult productFeedResult,
         CancellationToken cancellationToken = default)
     {
         cancellationToken.ThrowIfCancellationRequested();
         var warnings = new List<string>();
-        var baseUrl = ResolveBaseUrl();
+        var effectiveStore = await ResolveEffectiveStoreSettingsAsync(cancellationToken);
+        var baseUrl = ResolveBaseUrl(effectiveStore);
+        var storeCurrency = settings.Value.StoreCurrencyCode.Trim().ToUpperInvariant();
         var feedCurrency = feed.CurrencyCode.Trim().ToUpperInvariant();
-        var storeName = ResolveStoreName();
+        var storeName = ResolveStoreName(effectiveStore);
+
+        var conversionRate = 1m;
+        if (!string.Equals(storeCurrency, feedCurrency, StringComparison.OrdinalIgnoreCase) &&
+            exchangeRateCache != null)
+        {
+            conversionRate = await exchangeRateCache.GetRateAsync(storeCurrency, feedCurrency, cancellationToken) ?? 0m;
+            if (conversionRate <= 0m)
+            {
+                throw new InvalidOperationException(
+                    $"Missing exchange rate from {storeCurrency} to {feedCurrency} for promotions feed '{feed.Name}'.");
+            }
+        }
 
         XNamespace g = "http://base.google.com/ns/1.0";
         var channel = new XElement("channel",
-            new XElement("title", $"{storeName} Promotions Feed"),
-            new XElement("link", baseUrl),
-            new XElement("description", $"{storeName} Google Promotions Feed"));
+            new XElement("title", SanitizeXmlText($"{storeName} Promotions Feed")),
+            new XElement("link", SanitizeXmlText(baseUrl)),
+            new XElement("description", SanitizeXmlText($"{storeName} Google Promotions Feed")));
 
         var promotions = productFeedResult.ReferencedPromotions
             .OrderBy(x => x.Priority)
@@ -86,10 +104,10 @@ public class GooglePromotionFeedGenerator(
             }
 
             var item = new XElement("item",
-                new XElement(g + "promotion_id", promotion.PromotionId),
+                new XElement(g + "promotion_id", SanitizeXmlText(promotion.PromotionId)),
                 new XElement(g + "product_applicability", "specific_products"),
                 new XElement(g + "offer_type", isCouponOffer ? "generic_code" : "no_code"),
-                new XElement(g + "long_title", promotion.Name),
+                new XElement(g + "long_title", SanitizeXmlText(promotion.Name)),
                 new XElement(g + "promotion_effective_dates", $"{FormatUtc(startsAtUtc)}/{FormatUtc(endsAtUtc)}"),
                 new XElement(g + "redemption_channel", "online"),
                 new XElement(g + "promotion_destination", "Shopping_ads"),
@@ -99,7 +117,7 @@ public class GooglePromotionFeedGenerator(
 
             if (isCouponOffer)
             {
-                item.Add(new XElement(g + "coupon_code", promotion.CouponCode!.Trim()));
+                item.Add(new XElement(g + "coupon_code", SanitizeXmlText(promotion.CouponCode!.Trim())));
             }
 
             if (hasPercentOff)
@@ -108,8 +126,8 @@ public class GooglePromotionFeedGenerator(
             }
             else
             {
-                var rounded = currencyService.Round(promotion.AmountOff!.Value, feedCurrency);
-                item.Add(new XElement(g + "money_off_amount", $"{rounded:0.00} {feedCurrency}"));
+                var convertedAmount = currencyService.Round(promotion.AmountOff!.Value * conversionRate, feedCurrency);
+                item.Add(new XElement(g + "money_off_amount", $"{convertedAmount.ToString("0.00", CultureInfo.InvariantCulture)} {feedCurrency}"));
             }
 
             channel.Add(item);
@@ -129,30 +147,114 @@ public class GooglePromotionFeedGenerator(
             created,
             warnings.Count);
 
-        return Task.FromResult(new ProductPromotionFeedGenerationResult
+        return new ProductPromotionFeedGenerationResult
         {
             Xml = document.ToString(),
             PromotionCount = created,
             Warnings = warnings
-        });
+        };
     }
 
-    private string ResolveBaseUrl()
+    private string ResolveBaseUrl(StoreSettings effectiveStore)
     {
+        if (TryNormalizeHttpUrl(effectiveStore.WebsiteUrl, out var configuredStoreUrl))
+        {
+            return configuredStoreUrl;
+        }
+
+        if (TryNormalizeHttpUrl(settings.Value.Store?.WebsiteUrl, out var appSettingsUrl))
+        {
+            return appSettingsUrl;
+        }
+
         var request = httpContextAccessor.HttpContext?.Request;
         if (request != null && request.Host.HasValue)
         {
             return $"{request.Scheme}://{request.Host}{request.PathBase}".TrimEnd('/');
         }
 
-        return ResolveStoreWebsiteUrl()?.TrimEnd('/') ?? "https://localhost";
+        return "https://localhost";
     }
 
-    private string ResolveStoreName() =>
-        _storeSettingsService?.GetRuntimeSettings().Merchello.Store.Name ?? settings.Value.Store.Name ?? "Merchello";
+    private async Task<StoreSettings> ResolveEffectiveStoreSettingsAsync(CancellationToken cancellationToken)
+    {
+        var fallback = settings.Value.Store ?? new StoreSettings();
+        if (_storeSettingsService == null)
+        {
+            return fallback;
+        }
 
-    private string? ResolveStoreWebsiteUrl() =>
-        _storeSettingsService?.GetRuntimeSettings().Merchello.Store.WebsiteUrl ?? settings.Value.Store.WebsiteUrl;
+        try
+        {
+            var runtime = await _storeSettingsService.GetRuntimeSettingsAsync(cancellationToken);
+            return runtime.Merchello.Store ?? fallback;
+        }
+        catch (Exception ex)
+        {
+            logger.LogWarning(ex, "Failed to resolve DB-backed store settings for promotion feed generator; falling back to appsettings.");
+            return fallback;
+        }
+    }
+
+    private string ResolveStoreName(StoreSettings effectiveStore) =>
+        !string.IsNullOrWhiteSpace(effectiveStore.Name)
+            ? effectiveStore.Name.Trim()
+            : !string.IsNullOrWhiteSpace(settings.Value.Store?.Name)
+                ? settings.Value.Store!.Name.Trim()
+                : "Merchello";
+
+    private static bool TryNormalizeHttpUrl(string? value, out string normalized)
+    {
+        normalized = string.Empty;
+        if (string.IsNullOrWhiteSpace(value))
+        {
+            return false;
+        }
+
+        if (Uri.TryCreate(value.Trim(), UriKind.Absolute, out var uri) &&
+            (string.Equals(uri.Scheme, Uri.UriSchemeHttp, StringComparison.OrdinalIgnoreCase) ||
+             string.Equals(uri.Scheme, Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase)))
+        {
+            normalized = uri.ToString().TrimEnd('/');
+            return true;
+        }
+
+        return false;
+    }
+
+    private static string SanitizeXmlText(string? value)
+    {
+        if (string.IsNullOrEmpty(value))
+        {
+            return string.Empty;
+        }
+
+        StringBuilder? builder = null;
+        for (var i = 0; i < value.Length; i++)
+        {
+            var c = value[i];
+            if (char.IsHighSurrogate(c) &&
+                i + 1 < value.Length &&
+                char.IsLowSurrogate(value[i + 1]) &&
+                XmlConvert.IsXmlSurrogatePair(value[i + 1], c))
+            {
+                builder?.Append(c);
+                builder?.Append(value[i + 1]);
+                i++;
+                continue;
+            }
+
+            if (XmlConvert.IsXmlChar(c))
+            {
+                builder?.Append(c);
+                continue;
+            }
+
+            builder ??= new StringBuilder(value, 0, i, value.Length);
+        }
+
+        return builder?.ToString() ?? value;
+    }
 
     private static string FormatUtc(DateTime value)
     {

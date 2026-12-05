@@ -1,6 +1,8 @@
 @model CheckoutViewModel
+@using Merchello.Models
+@using Merchello.Core.Checkout.Models
 @{
-    Layout = "~/App_Plugins/Merchello/Views/Checkout/_Layout.cshtml";
+    Layout = "Checkout/_Layout";
 }
 
 <div class="max-w-lg mx-auto text-center py-12" x-data="paymentReturn()" x-init="checkPaymentStatus()">
@@ -40,7 +42,8 @@
         <div class="pt-4">
             <button type="button"
                     @@click="checkPaymentStatus()"
-                    class="px-6 py-2 bg-accent text-white rounded-lg hover:opacity-90 transition-colors">
+                    :disabled="isChecking"
+                    class="px-6 py-2 bg-accent text-white rounded-lg hover:opacity-90 transition-colors disabled:opacity-50 disabled:cursor-not-allowed">
                 Check Status
             </button>
         </div>
@@ -72,14 +75,22 @@
     <script>
         function paymentReturn() {
             return {
-                isChecking: true,
+                isChecking: false,
                 status: null, // 'success', 'pending', 'error'
                 message: '',
                 invoiceId: null,
                 retryCount: 0,
                 maxRetries: 10,
+                retryTimer: null,
 
                 async checkPaymentStatus() {
+                    if (this.isChecking) return;
+
+                    if (this.retryTimer) {
+                        clearTimeout(this.retryTimer);
+                        this.retryTimer = null;
+                    }
+
                     this.isChecking = true;
 
                     try {
@@ -92,16 +103,21 @@
                         const response = await fetch(apiUrl);
                         const result = await response.json();
 
-                        this.invoiceId = result.invoiceId;
+                        this.invoiceId = result.invoiceId || null;
                         this.message = result.message || '';
 
                         if (result.success && result.paymentId) {
-                            // Payment confirmed
-                            this.status = 'success';
-                            // Redirect to confirmation page after a short delay
-                            setTimeout(() => {
-                                window.location.href = `/checkout/confirmation/${this.invoiceId}`;
-                            }, 1500);
+                            if (this.invoiceId) {
+                                // Payment confirmed
+                                this.status = 'success';
+                                // Redirect to confirmation page after a short delay
+                                setTimeout(() => {
+                                    window.location.href = `/checkout/confirmation/${this.invoiceId}`;
+                                }, 1500);
+                            } else {
+                                this.status = 'error';
+                                this.message = this.message || 'Unable to locate your order confirmation. Please contact support.';
+                            }
                         } else if (result.success) {
                             // Payment pending (waiting for webhook)
                             this.status = 'pending';
@@ -109,7 +125,10 @@
 
                             // Auto-retry after a delay if we haven't exceeded max retries
                             if (this.retryCount < this.maxRetries) {
-                                setTimeout(() => this.checkPaymentStatus(), 3000);
+                                this.retryTimer = setTimeout(() => {
+                                    this.retryTimer = null;
+                                    this.checkPaymentStatus();
+                                }, 3000);
                             }
                         } else {
                             // Payment failed

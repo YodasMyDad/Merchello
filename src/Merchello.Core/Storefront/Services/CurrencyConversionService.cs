@@ -1,4 +1,3 @@
-using Merchello.Core.Shared.Extensions;
 using Merchello.Core.Shared.Services.Interfaces;
 using Merchello.Core.Storefront.Services.Interfaces;
 
@@ -41,6 +40,12 @@ public class CurrencyConversionService(ICurrencyService currencyService) : ICurr
     /// <inheritdoc />
     public string Format(decimal amount, string currencySymbol)
     {
-        return amount.FormatWithSymbol(currencySymbol);
+        return currencyService.FormatWithSymbol(amount, currencySymbol);
+    }
+
+    /// <inheritdoc />
+    public string Format(decimal amount, string currencySymbol, int decimalPlaces)
+    {
+        return currencyService.FormatWithSymbol(amount, currencySymbol, decimalPlaces);
     }
 }

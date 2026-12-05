@@ -1,4 +1,5 @@
-﻿using System.Text.Json;
+﻿using System.Globalization;
+using System.Text.Json;
 
 namespace Merchello.Core.Shared.Extensions;
 
@@ -8,7 +9,7 @@ public static class DictionaryExtensions
     {
         if (data.TryGetValue(key, out var value))
         {
-            return value;
+            return value.UnwrapJsonElement();
         }
         return null;
     }
@@ -22,9 +23,8 @@ public static class DictionaryExtensions
     /// <returns></returns>
     public static T? GetDictValue<T>(this Dictionary<string, object> data, string key)
     {
-        if (data.ContainsKey(key))
+        if (data.TryGetValue(key, out var dictValue))
         {
-            var dictValue = data[key];
             return ConvertValue<T>(dictValue);
         }
         return default(T);
@@ -32,57 +32,58 @@ public static class DictionaryExtensions
 
     private static T? ConvertValue<T>(object? value)
     {
-        if (value == null)
+        var unwrapped = value.UnwrapJsonElement();
+        if (unwrapped == null)
         {
             return default(T);
         }
-        /*if (typeof(T) == typeof(JArray))
+
+        if (unwrapped is T directValue)
         {
-            return (T)ReturnAsObject(value)!;
-        }*/
+            return directValue;
+        }
+
         if (typeof(T) == typeof(string))
         {
-            return (T)ReturnAsObject(value)!;
+            return (T)ReturnAsObject(unwrapped.ToString())!;
         }
         if (typeof(T) == typeof(Guid))
         {
-            if (Guid.TryParse(value.ToString(), out var result))
+            if (Guid.TryParse(unwrapped.ToString(), out var result))
             {
                 return (T)ReturnAsObject(result)!;
             }
+            return default(T);
         }
         if (typeof(T) == typeof(decimal))
         {
-            if (value.ToString()!.Equals(""))
+            var stringValue = unwrapped.ToString();
+            if (string.IsNullOrEmpty(stringValue))
             {
                 return (T)ReturnAsObject(0M)!;
             }
-            return (T)Convert.ChangeType(value, typeof(T));
+            return (T)Convert.ChangeType(unwrapped, typeof(T), CultureInfo.InvariantCulture);
         }
         if (typeof(T) == typeof(bool))
         {
-            if (value is bool)
-            {
-                return (T)value;
-            }
-            var returnValue = value.ToBool();
+            var returnValue = unwrapped.ToBool();
             return (T)ReturnAsObject(returnValue)!;
         }
         if (typeof(T) == typeof(List<int>))
         {
-            return (T)StringExtensions.SplitStringUsing<int>(value.ToString());
+            return (T)StringExtensions.SplitStringUsing<int>(unwrapped.ToString());
         }
         if (typeof(T) == typeof(List<string>))
         {
-            var valueString = value.ToString().RemoveAllLineBreaks();
+            var valueString = unwrapped.ToString().RemoveAllLineBreaks();
             return (T)StringExtensions.SplitStringUsing<string>(valueString);
         }
         if (typeof(T) == typeof(List<Guid>))
         {
-            return (T)StringExtensions.SplitStringGuid(value.ToString());
+            return (T)StringExtensions.SplitStringGuid(unwrapped.ToString());
         }
 
-        return (T)Convert.ChangeType(value, typeof(T));
+        return (T)Convert.ChangeType(unwrapped, typeof(T), CultureInfo.InvariantCulture);
     }
 
     /// <summary>
@@ -116,17 +117,44 @@ public static class DictionaryExtensions
     /// <returns>T</returns>
     public static T? Get<T>(this Dictionary<string, object> extendedData, string key)
     {
-        if (extendedData.ContainsKey(key))
+        if (extendedData.TryGetValue(key, out var rawValue))
         {
-            if (extendedData[key] is T)
+            if (rawValue is T direct)
             {
-                return (T)extendedData[key];
+                return direct;
             }
 
-            var value = extendedData[key].ToString();
-            if (value.IsNullOrWhiteSpace())
+            if (rawValue is JsonElement jsonElement)
             {
-                return JsonSerializer.Deserialize<T>(value!);
+                if (typeof(T) == typeof(string))
+                {
+                    var unwrappedStr = jsonElement.UnwrapJsonElement()?.ToString();
+                    return (T?)(object?)unwrappedStr;
+                }
+
+                if (jsonElement.ValueKind == JsonValueKind.String)
+                {
+                    var str = jsonElement.GetString();
+                    if (!string.IsNullOrWhiteSpace(str))
+                    {
+                        return JsonSerializer.Deserialize<T>(str);
+                    }
+                    return default;
+                }
+
+                return jsonElement.Deserialize<T>();
+            }
+
+            var unwrapped = rawValue.UnwrapJsonElement();
+            if (unwrapped is T unwrappedTyped)
+            {
+                return unwrappedTyped;
+            }
+
+            var value = unwrapped?.ToString();
+            if (!string.IsNullOrWhiteSpace(value))
+            {
+                return JsonSerializer.Deserialize<T>(value);
             }
         }
 
@@ -137,7 +165,7 @@ public static class DictionaryExtensions
     {
         if (extendedData.TryGetValue(key, out var value))
         {
-            return value.ToString();
+            return value.UnwrapJsonElement()?.ToString();
         }
 
         return null;

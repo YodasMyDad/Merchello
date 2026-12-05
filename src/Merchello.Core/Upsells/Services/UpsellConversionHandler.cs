@@ -1,6 +1,7 @@
 using System.Text.Json;
 using Merchello.Core.Notifications;
 using Merchello.Core.Notifications.Order;
+using Merchello.Core.Shared.Extensions;
 using Merchello.Core.Upsells.Models;
 using Merchello.Core.Upsells.Services.Interfaces;
 using Merchello.Core.Upsells.Services.Parameters;
@@ -20,6 +21,11 @@ public class UpsellConversionHandler(
     ILogger<UpsellConversionHandler> logger)
     : INotificationAsyncHandler<OrderCreatedNotification>
 {
+    private static readonly JsonSerializerOptions CaseInsensitiveJsonOptions = new()
+    {
+        PropertyNameCaseInsensitive = true
+    };
+
     public async Task HandleAsync(OrderCreatedNotification notification, CancellationToken ct)
     {
         try
@@ -31,12 +37,13 @@ public class UpsellConversionHandler(
             if (extendedData == null || !extendedData.TryGetValue(Constants.ExtendedDataKeys.UpsellImpressions, out var impressionsJson))
                 return;
 
-            if (string.IsNullOrWhiteSpace(impressionsJson?.ToString()))
+            var rawImpressionsJson = impressionsJson?.UnwrapJsonElement()?.ToString();
+            if (string.IsNullOrWhiteSpace(rawImpressionsJson))
                 return;
 
             var impressions = JsonSerializer.Deserialize<List<UpsellImpressionRecord>>(
-                impressionsJson.ToString()!,
-                new JsonSerializerOptions { PropertyNameCaseInsensitive = true });
+                rawImpressionsJson,
+                CaseInsensitiveJsonOptions);
 
             if (impressions == null || impressions.Count == 0)
                 return;
@@ -59,9 +66,10 @@ public class UpsellConversionHandler(
 
                 foreach (var productId in convertedProductIds)
                 {
-                    // Get the line item amount as revenue
-                    var lineItem = order.LineItems?.FirstOrDefault(li => li.ProductId == productId);
-                    var revenue = lineItem?.Amount ?? 0;
+                    // Sum total store-currency revenue across all matching line items (price * quantity)
+                    var revenue = order.LineItems?
+                        .Where(li => li.ProductId == productId)
+                        .Sum(li => (li.AmountInStoreCurrency ?? li.Amount) * li.Quantity) ?? 0m;
 
                     await analyticsService.RecordConversionAsync(new RecordUpsellConversionParameters
                     {
@@ -80,5 +88,4 @@ public class UpsellConversionHandler(
             logger.LogWarning(ex, "Failed to process upsell conversions for order");
         }
     }
-
 }

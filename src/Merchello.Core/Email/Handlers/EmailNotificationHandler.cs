@@ -10,6 +10,8 @@ using Merchello.Core.Notifications.Invoice;
 using Merchello.Core.Notifications.Order;
 using Merchello.Core.Notifications.Payment;
 using Merchello.Core.Notifications.Shipment;
+using Merchello.Core.Payments.Models;
+using Merchello.Core.Payments.Services.Interfaces;
 using Merchello.Core.Shipping.Models;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
@@ -26,7 +28,8 @@ public class EmailNotificationHandler(
     IEmailConfigurationService configurationService,
     IEmailService emailService,
     IOptions<EmailSettings> options,
-    ILogger<EmailNotificationHandler> logger)
+    ILogger<EmailNotificationHandler> logger,
+    IPaymentService? paymentService = null)
     : INotificationAsyncHandler<OrderCreatedNotification>,
       INotificationAsyncHandler<OrderStatusChangedNotification>,
       INotificationAsyncHandler<InvoiceSavedNotification>,
@@ -52,7 +55,7 @@ public class EmailNotificationHandler(
       INotificationAsyncHandler<DigitalProductDeliveredNotification>,
       INotificationAsyncHandler<SupplierOrderNotification>
 {
-    private readonly EmailSettings _settings = options.Value;
+    private readonly IOptions<EmailSettings> _options = options;
 
     #region Orders
 
@@ -87,8 +90,37 @@ public class EmailNotificationHandler(
 
     public async Task HandleAsync(PaymentCreatedNotification notification, CancellationToken ct)
     {
-        // Dispatch to both payment and invoice topics so either configuration works
+        _ = _options;
+
+        // Only send payment emails for successful payment transactions (never failed charges or refunds)
+        if (!notification.Payment.PaymentSuccess || notification.Payment.PaymentType != PaymentType.Payment)
+        {
+            return;
+        }
+
         await ProcessEmailsAsync(Constants.EmailTopics.PaymentCreated, notification, notification.Payment.InvoiceId, "Payment", ct);
+
+        // Only dispatch invoice.paid when the invoice is actually fully paid (never for partial payments)
+        if (paymentService != null)
+        {
+            try
+            {
+                var paymentStatus = await paymentService.GetInvoicePaymentStatusAsync(notification.Payment.InvoiceId, ct);
+                if (paymentStatus != InvoicePaymentStatus.Paid)
+                {
+                    return;
+                }
+            }
+            catch (Exception ex)
+            {
+                logger.LogError(
+                    ex,
+                    "Failed to verify payment status for invoice {InvoiceId} before sending invoice.paid email",
+                    notification.Payment.InvoiceId);
+                return;
+            }
+        }
+
         await ProcessEmailsAsync(Constants.EmailTopics.InvoicePaid, notification, notification.Payment.InvoiceId, "Invoice", ct);
     }
 

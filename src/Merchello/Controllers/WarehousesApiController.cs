@@ -18,6 +18,9 @@ using Merchello.Core.Suppliers.Models;
 using Merchello.Core.Suppliers.Services.Interfaces;
 using Merchello.Core.Suppliers.Services.Parameters;
 using Merchello.Core.Shared.Dtos;
+using Merchello.Core.Shared.Providers;
+using Merchello.Core.Tax.Providers;
+using Merchello.Core.Tax.Providers.Interfaces;
 using Merchello.Core.Warehouses.Dtos;
 using Merchello.Core.Warehouses.Services.Interfaces;
 using Merchello.Core.Warehouses.Services.Parameters;
@@ -35,8 +38,11 @@ public class WarehousesApiController(
     IShippingService shippingService,
     IProductService productService,
     IFtpClientFactory ftpClientFactory,
-    AddressFactory addressFactory) : MerchelloApiControllerBase
+    AddressFactory addressFactory,
+    IProviderSettingsProtector? providerSettingsProtector = null) : MerchelloApiControllerBase
 {
+    private readonly IProviderSettingsProtector _settingsProtector =
+        providerSettingsProtector ?? new PassthroughProviderSettingsProtector();
     #region Warehouses
 
     /// <summary>
@@ -507,19 +513,56 @@ public class WarehousesApiController(
             return BadRequest("FtpSettings.port must be greater than 0.");
         }
 
-        if (string.IsNullOrWhiteSpace(password) && dto.SupplierId.HasValue)
-        {
-            var supplier = await supplierService.GetSupplierByIdAsync(dto.SupplierId.Value, ct);
-            if (supplier == null)
-            {
-                return NotFound("Supplier not found.");
-            }
+        var useSftp = deliveryMethod == SupplierDirectDeliveryMethod.Sftp;
+        var port = dto.FtpSettings.Port ?? (useSftp
+            ? SupplierDirectProviderDefaults.DefaultSftpPort
+            : SupplierDirectProviderDefaults.DefaultFtpPort);
 
-            if (supplier.ExtendedData?.TryGetValue(SupplierDirectExtendedDataKeys.Profile, out var profileObj) == true)
+        var isPasswordMissingOrMasked =
+            string.IsNullOrWhiteSpace(password) || ProviderSettingsMaskingHelper.IsMaskedValue(password);
+
+        if (isPasswordMissingOrMasked)
+        {
+            password = null;
+
+            if (dto.SupplierId.HasValue)
             {
-                var profileJson = profileObj.UnwrapJsonElement()?.ToString();
-                var profile = SupplierDirectProfile.FromJson(profileJson);
-                password = profile?.FtpSettings?.Password;
+                var supplier = await supplierService.GetSupplierByIdAsync(dto.SupplierId.Value, ct);
+                if (supplier == null)
+                {
+                    return NotFound("Supplier not found.");
+                }
+
+                if (supplier.ExtendedData?.TryGetValue(SupplierDirectExtendedDataKeys.Profile, out var profileObj) == true)
+                {
+                    var profileJson = profileObj.UnwrapJsonElement()?.ToString();
+                    var profile = SupplierDirectProfile.FromJson(profileJson);
+                    var storedFtp = profile?.FtpSettings;
+
+                    if (profile != null && storedFtp != null && !string.IsNullOrWhiteSpace(storedFtp.Password))
+                    {
+                        var storedUseSftp = profile.DeliveryMethod == SupplierDirectDeliveryMethod.Sftp;
+                        var storedPort = storedFtp.Port ?? (storedUseSftp
+                            ? SupplierDirectProviderDefaults.DefaultSftpPort
+                            : SupplierDirectProviderDefaults.DefaultFtpPort);
+                        var storedHost = storedFtp.Host?.Trim();
+                        var storedUsername = storedFtp.Username?.Trim();
+
+                        var matchesStoredTarget =
+                            profile.DeliveryMethod == deliveryMethod &&
+                            storedUseSftp == useSftp &&
+                            string.Equals(storedHost, host, StringComparison.OrdinalIgnoreCase) &&
+                            storedPort == port &&
+                            string.Equals(storedUsername, username, StringComparison.Ordinal);
+
+                        if (!matchesStoredTarget)
+                        {
+                            return BadRequest("FtpSettings.password is required when testing a different host, port, protocol, or username than the saved supplier profile.");
+                        }
+
+                        password = _settingsProtector.Unprotect(storedFtp.Password);
+                    }
+                }
             }
         }
 
@@ -528,10 +571,6 @@ public class WarehousesApiController(
             return BadRequest("FtpSettings.password is required.");
         }
 
-        var useSftp = deliveryMethod == SupplierDirectDeliveryMethod.Sftp;
-        var port = dto.FtpSettings.Port ?? (useSftp
-            ? SupplierDirectProviderDefaults.DefaultSftpPort
-            : SupplierDirectProviderDefaults.DefaultFtpPort);
         var remotePath = string.IsNullOrWhiteSpace(dto.FtpSettings.RemotePath)
             ? SupplierDirectProviderDefaults.DefaultRemotePath
             : dto.FtpSettings.RemotePath.Trim();
@@ -693,7 +732,7 @@ public class WarehousesApiController(
         };
     }
 
-    private static SupplierDirectProfile MapFromProfileDto(
+    private SupplierDirectProfile MapFromProfileDto(
         SupplierDirectProfileDto dto,
         SupplierDirectProfile? existingProfile = null)
     {
@@ -709,6 +748,37 @@ public class WarehousesApiController(
             ? method
             : SupplierDirectDeliveryMethod.Email;
 
+        FtpDeliverySettings? ftpSettings = existingProfile?.FtpSettings;
+        if (dto.FtpSettings != null)
+        {
+            var submittedPassword = dto.FtpSettings.Password;
+            var hasNewPassword = !string.IsNullOrWhiteSpace(submittedPassword) &&
+                                 !ProviderSettingsMaskingHelper.IsMaskedValue(submittedPassword);
+            var resolvedPassword = hasNewPassword
+                ? _settingsProtector.Protect(submittedPassword!)
+                : existingProfile?.FtpSettings?.Password is { Length: > 0 } existingPassword
+                    ? _settingsProtector.Protect(existingPassword)
+                    : null;
+
+            ftpSettings = new FtpDeliverySettings
+            {
+                Host = dto.FtpSettings.Host,
+                Port = dto.FtpSettings.Port,
+                Username = dto.FtpSettings.Username,
+                Password = resolvedPassword,
+                RemotePath = dto.FtpSettings.RemotePath,
+                UseSftp = dto.FtpSettings.UseSftp,
+                HostFingerprint = dto.FtpSettings.HostFingerprint
+            };
+        }
+        else if (ftpSettings?.Password is { Length: > 0 } existingStoredPassword)
+        {
+            ftpSettings = ftpSettings with
+            {
+                Password = _settingsProtector.Protect(existingStoredPassword)
+            };
+        }
+
         return new SupplierDirectProfile
         {
             SubmissionTrigger = submissionTrigger,
@@ -720,20 +790,7 @@ public class WarehousesApiController(
                     CcAddresses = dto.EmailSettings.CcAddresses?.ToList()
                 }
                 : existingProfile?.EmailSettings,
-            FtpSettings = dto.FtpSettings != null
-                ? new FtpDeliverySettings
-                {
-                    Host = dto.FtpSettings.Host,
-                    Port = dto.FtpSettings.Port,
-                    Username = dto.FtpSettings.Username,
-                    Password = !string.IsNullOrWhiteSpace(dto.FtpSettings.Password)
-                        ? dto.FtpSettings.Password
-                        : existingProfile?.FtpSettings?.Password,
-                    RemotePath = dto.FtpSettings.RemotePath,
-                    UseSftp = dto.FtpSettings.UseSftp,
-                    HostFingerprint = dto.FtpSettings.HostFingerprint
-                }
-                : existingProfile?.FtpSettings,
+            FtpSettings = ftpSettings,
             CsvSettings = dto.CsvSettings != null
                 ? BuildCsvSettings(dto.CsvSettings)
                 : existingProfile?.CsvSettings

@@ -34,64 +34,40 @@ public class LocationsService(IEFCoreScopeProvider<MerchelloDbContext> efCoreSco
         var warehouses = await scope.ExecuteWithContextAsync(async db =>
             await db.Warehouses
                 .AsNoTracking()
-
                 .ToListAsync(ct));
         scope.Complete();
 
-        HashSet<string> included = new(StringComparer.OrdinalIgnoreCase);
-        HashSet<string> excluded = new(StringComparer.OrdinalIgnoreCase);
-        var hasWildcardInclude = false;
+        if (warehouses.Count == 0)
+        {
+            return [];
+        }
 
+        var allCountries = await catalog.GetCountriesAsync(ct);
+        var countryMap = allCountries.ToDictionary(x => x.Code, x => x.Name, StringComparer.OrdinalIgnoreCase);
+
+        // Candidate country codes = full catalog + any custom explicit country codes on warehouses
+        var candidateCodes = new HashSet<string>(countryMap.Keys, StringComparer.OrdinalIgnoreCase);
         foreach (var w in warehouses)
         {
-            if (w.ServiceRegions == null || w.ServiceRegions.Count == 0)
+            foreach (var r in w.ServiceRegions)
             {
-                // No explicit regions → treat as unrestricted, but we can't enumerate all codes
-                // We'll fallback to warehouse address if set
-                if (!string.IsNullOrWhiteSpace(w.Address?.CountryCode))
+                if (!r.IsExcluded && !string.IsNullOrWhiteSpace(r.CountryCode) && r.CountryCode.Trim() != "*")
                 {
-                    included.Add(w.Address.CountryCode!);
-                }
-                continue;
-            }
-
-            AccumulateCountryRules(w.ServiceRegions, included, excluded, ref hasWildcardInclude);
-        }
-
-        // If wildcard include is present, include all countries from catalog
-        if (hasWildcardInclude)
-        {
-            var all = await catalog.GetCountriesAsync(ct);
-            foreach (var c in all)
-            {
-                included.Add(c.Code);
-            }
-        }
-        else if (included.Count == 0)
-        {
-            // No explicit regions: fallback to warehouse address country codes present.
-            foreach (var w in warehouses)
-            {
-                if (!string.IsNullOrWhiteSpace(w.Address?.CountryCode))
-                {
-                    included.Add(w.Address.CountryCode!);
+                    candidateCodes.Add(r.CountryCode.Trim().ToUpperInvariant());
                 }
             }
         }
 
-        // Remove excluded
-        included.ExceptWith(excluded);
-
-        // Resolve display names via catalog
-        var countryMap = (await catalog.GetCountriesAsync(ct)).ToDictionary(x => x.Code, x => x.Name, StringComparer.OrdinalIgnoreCase);
-
-        var result = included
-            .Distinct(StringComparer.OrdinalIgnoreCase)
+        // Union across warehouses: a country is available if ANY warehouse can serve it
+        var available = candidateCodes
+            .Where(code => warehouses.Any(w => CanWarehouseServeCountry(w, code)))
             .OrderBy(c => countryMap.TryGetValue(c, out var nm) ? nm : c, StringComparer.OrdinalIgnoreCase)
-            .Select(code => new CountryAvailability(code.ToUpperInvariant(), countryMap.TryGetValue(code, out var name) ? name : code.ToUpperInvariant()))
+            .Select(code => new CountryAvailability(
+                code.ToUpperInvariant(),
+                countryMap.TryGetValue(code, out var name) ? name : code.ToUpperInvariant()))
             .ToList();
 
-        return result;
+        return available;
     }
 
     public async Task<IReadOnlyCollection<RegionAvailability>> GetAvailableRegionsAsync(
@@ -104,13 +80,12 @@ public class LocationsService(IEFCoreScopeProvider<MerchelloDbContext> efCoreSco
             return Array.Empty<RegionAvailability>();
         }
 
-        var code = countryCode.ToUpperInvariant();
+        var code = countryCode.Trim().ToUpperInvariant();
 
         var regionsCatalog = await catalog.GetRegionsAsync(code, ct);
-        var regionCatalog = regionsCatalog.ToDictionary(r => r.RegionCode, r => r.Name, StringComparer.OrdinalIgnoreCase);
-        if (regionCatalog.Count == 0)
+        if (regionsCatalog.Count == 0)
         {
-            // No known regions for this country → signal UI to allow free text
+            // No known regions for this country -> signal UI to allow free text
             return Array.Empty<RegionAvailability>();
         }
 
@@ -118,17 +93,19 @@ public class LocationsService(IEFCoreScopeProvider<MerchelloDbContext> efCoreSco
         var warehouses = await scope.ExecuteWithContextAsync(async db =>
             await db.Warehouses
                 .AsNoTracking()
-                
                 .ToListAsync(ct));
         scope.Complete();
 
-        var knownRegionCodes = new HashSet<string>(regionCatalog.Keys, StringComparer.OrdinalIgnoreCase);
-        var allServiceRegions = warehouses.SelectMany(w => w.ServiceRegions);
-        var allowed = ResolveAllowedRegionsForCountry(code, allServiceRegions, knownRegionCodes);
+        if (warehouses.Count == 0)
+        {
+            return Array.Empty<RegionAvailability>();
+        }
 
-        var result = allowed
-            .OrderBy(rc => regionCatalog.TryGetValue(rc, out var nm) ? nm : rc, StringComparer.OrdinalIgnoreCase)
-            .Select(rc => new RegionAvailability(code, rc.ToUpperInvariant(), regionCatalog.TryGetValue(rc, out var name) ? name : rc.ToUpperInvariant()))
+        // Union across warehouses: a region is available if ANY warehouse can serve (country, region)
+        var result = regionsCatalog
+            .Where(r => warehouses.Any(w => w.CanServeRegion(code, r.RegionCode)))
+            .OrderBy(r => r.Name, StringComparer.OrdinalIgnoreCase)
+            .Select(r => new RegionAvailability(code, r.RegionCode.ToUpperInvariant(), r.Name))
             .ToList();
 
         return result;
@@ -143,7 +120,6 @@ public class LocationsService(IEFCoreScopeProvider<MerchelloDbContext> efCoreSco
         var warehouse = await scope.ExecuteWithContextAsync(async db =>
             await db.Warehouses
                 .AsNoTracking()
-                
                 .FirstOrDefaultAsync(w => w.Id == warehouseId, ct));
         scope.Complete();
 
@@ -152,40 +128,24 @@ public class LocationsService(IEFCoreScopeProvider<MerchelloDbContext> efCoreSco
             return [];
         }
 
-        // Get full country list for lookups
         var allCountries = await catalog.GetCountriesAsync(ct);
         var countryMap = allCountries.ToDictionary(x => x.Code, x => x.Name, StringComparer.OrdinalIgnoreCase);
 
-        // If warehouse has no service regions, it's unrestricted - return all countries
-        if (warehouse.ServiceRegions == null || warehouse.ServiceRegions.Count == 0)
+        var candidateCodes = new HashSet<string>(countryMap.Keys, StringComparer.OrdinalIgnoreCase);
+        foreach (var r in warehouse.ServiceRegions)
         {
-            return allCountries
-                .OrderBy(c => c.Name, StringComparer.OrdinalIgnoreCase)
-                .Select(c => new CountryAvailability(c.Code.ToUpperInvariant(), c.Name))
-                .ToList();
-        }
-
-        HashSet<string> included = new(StringComparer.OrdinalIgnoreCase);
-        HashSet<string> excluded = new(StringComparer.OrdinalIgnoreCase);
-        var hasWildcardInclude = false;
-
-        AccumulateCountryRules(warehouse.ServiceRegions, included, excluded, ref hasWildcardInclude);
-
-        // If wildcard include, include all countries
-        if (hasWildcardInclude)
-        {
-            foreach (var c in allCountries)
+            if (!r.IsExcluded && !string.IsNullOrWhiteSpace(r.CountryCode) && r.CountryCode.Trim() != "*")
             {
-                included.Add(c.Code);
+                candidateCodes.Add(r.CountryCode.Trim().ToUpperInvariant());
             }
         }
 
-        // Remove excluded
-        included.ExceptWith(excluded);
-
-        var result = included
+        var result = candidateCodes
+            .Where(code => CanWarehouseServeCountry(warehouse, code))
             .OrderBy(c => countryMap.TryGetValue(c, out var nm) ? nm : c, StringComparer.OrdinalIgnoreCase)
-            .Select(code => new CountryAvailability(code.ToUpperInvariant(), countryMap.TryGetValue(code, out var name) ? name : code.ToUpperInvariant()))
+            .Select(code => new CountryAvailability(
+                code.ToUpperInvariant(),
+                countryMap.TryGetValue(code, out var name) ? name : code.ToUpperInvariant()))
             .ToList();
 
         return result;
@@ -202,13 +162,12 @@ public class LocationsService(IEFCoreScopeProvider<MerchelloDbContext> efCoreSco
             return [];
         }
 
-        var code = countryCode.ToUpperInvariant();
+        var code = countryCode.Trim().ToUpperInvariant();
 
         var regionsCatalog = await catalog.GetRegionsAsync(code, ct);
-        var regionCatalog = regionsCatalog.ToDictionary(r => r.RegionCode, r => r.Name, StringComparer.OrdinalIgnoreCase);
-        if (regionCatalog.Count == 0)
+        if (regionsCatalog.Count == 0)
         {
-            // No known regions for this country → signal UI to allow free text
+            // No known regions for this country -> signal UI to allow free text
             return [];
         }
 
@@ -216,7 +175,6 @@ public class LocationsService(IEFCoreScopeProvider<MerchelloDbContext> efCoreSco
         var warehouse = await scope.ExecuteWithContextAsync(async db =>
             await db.Warehouses
                 .AsNoTracking()
-                
                 .FirstOrDefaultAsync(w => w.Id == warehouseId, ct));
         scope.Complete();
 
@@ -225,128 +183,28 @@ public class LocationsService(IEFCoreScopeProvider<MerchelloDbContext> efCoreSco
             return [];
         }
 
-        // If warehouse has no service regions, it's unrestricted - return all regions
-        if (warehouse.ServiceRegions == null || warehouse.ServiceRegions.Count == 0)
-        {
-            return regionsCatalog
-                .OrderBy(r => r.Name, StringComparer.OrdinalIgnoreCase)
-                .Select(r => new RegionAvailability(code, r.RegionCode.ToUpperInvariant(), r.Name))
-                .ToList();
-        }
-
-        var knownRegionCodes = new HashSet<string>(regionCatalog.Keys, StringComparer.OrdinalIgnoreCase);
-        var allowed = ResolveAllowedRegionsForCountry(code, warehouse.ServiceRegions, knownRegionCodes);
-
-        var result = allowed
-            .OrderBy(rc => regionCatalog.TryGetValue(rc, out var nm) ? nm : rc, StringComparer.OrdinalIgnoreCase)
-            .Select(rc => new RegionAvailability(code, rc.ToUpperInvariant(), regionCatalog.TryGetValue(rc, out var name) ? name : rc.ToUpperInvariant()))
+        var result = regionsCatalog
+            .Where(r => warehouse.CanServeRegion(code, r.RegionCode))
+            .OrderBy(r => r.Name, StringComparer.OrdinalIgnoreCase)
+            .Select(r => new RegionAvailability(code, r.RegionCode.ToUpperInvariant(), r.Name))
             .ToList();
 
         return result;
     }
 
-    private static void AccumulateCountryRules(
-        IEnumerable<WarehouseServiceRegion> serviceRegions,
-        HashSet<string> included,
-        HashSet<string> excluded,
-        ref bool hasWildcardInclude)
+    private static bool CanWarehouseServeCountry(Warehouse warehouse, string countryCode)
     {
-        foreach (var r in serviceRegions)
+        if (warehouse.CanServeRegion(countryCode))
         {
-            // Wildcard rules: only treat as include-all for countries when no specific region code
-            if (string.Equals(r.CountryCode, "*", StringComparison.Ordinal))
-            {
-                if (!r.IsExcluded && string.IsNullOrWhiteSpace(r.RegionCode))
-                {
-                    hasWildcardInclude = true;
-                }
-                continue;
-            }
-
-            // State/province-specific rules should not affect country availability
-            if (!string.IsNullOrWhiteSpace(r.RegionCode))
-            {
-                continue;
-            }
-
-            if (r.IsExcluded)
-            {
-                excluded.Add(r.CountryCode);
-            }
-            else
-            {
-                included.Add(r.CountryCode);
-            }
-        }
-    }
-
-    private static HashSet<string> ResolveAllowedRegionsForCountry(
-        string countryCode,
-        IEnumerable<WarehouseServiceRegion> serviceRegions,
-        HashSet<string> knownRegionCodes)
-    {
-        var includeAll = false; // default allow-all
-        var excludeAll = false; // default deny-all
-        HashSet<string> include = new(StringComparer.OrdinalIgnoreCase);
-        HashSet<string> exclude = new(StringComparer.OrdinalIgnoreCase);
-
-        foreach (var r in serviceRegions)
-        {
-            var appliesToCountry = string.Equals(r.CountryCode, countryCode, StringComparison.OrdinalIgnoreCase) || r.CountryCode == "*";
-            if (!appliesToCountry)
-            {
-                continue;
-            }
-
-            var hasRegion = !string.IsNullOrWhiteSpace(r.RegionCode);
-            if (!hasRegion)
-            {
-                // Country-level rule
-                if (r.IsExcluded)
-                {
-                    excludeAll = true; // default deny all unless re-included below
-                }
-                else
-                {
-                    includeAll = true; // default include all unless excluded below
-                }
-            }
-            else
-            {
-                if (r.IsExcluded)
-                {
-                    exclude.Add(r.RegionCode!);
-                }
-                else
-                {
-                    include.Add(r.RegionCode!);
-                }
-            }
+            return true;
         }
 
-        if (includeAll)
-        {
-            var allowed = new HashSet<string>(knownRegionCodes, StringComparer.OrdinalIgnoreCase);
-            allowed.ExceptWith(exclude);
-            return allowed;
-        }
-
-        if (excludeAll)
-        {
-            // Only explicit includes survive
-            return new HashSet<string>(include.Where(knownRegionCodes.Contains), StringComparer.OrdinalIgnoreCase);
-        }
-
-        // Default: everything known is allowed, minus explicit excludes
-        var defaultAllowed = new HashSet<string>(knownRegionCodes, StringComparer.OrdinalIgnoreCase);
-        if (include.Count > 0)
-        {
-            // If explicit includes exist, use them as base instead
-            defaultAllowed = new HashSet<string>(include.Where(knownRegionCodes.Contains), StringComparer.OrdinalIgnoreCase);
-        }
-
-        defaultAllowed.ExceptWith(exclude);
-        return defaultAllowed;
+        // Also treat a country as available if the warehouse serves at least one specific state/region in that country
+        return warehouse.ServiceRegions.Any(r =>
+            string.Equals(r.CountryCode?.Trim(), countryCode, StringComparison.OrdinalIgnoreCase) &&
+            !string.IsNullOrWhiteSpace(r.RegionCode) &&
+            !r.IsExcluded &&
+            warehouse.CanServeRegion(countryCode, r.RegionCode));
     }
 }
 

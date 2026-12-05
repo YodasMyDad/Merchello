@@ -2,6 +2,7 @@ using System;
 using System.Collections.Immutable;
 using System.Linq;
 using Microsoft.CodeAnalysis;
+using Microsoft.CodeAnalysis.Operations;
 
 namespace Merchello.ArchitectureAnalyzers.Utilities;
 
@@ -163,4 +164,31 @@ internal static class AnalyzerUtilities
 
     public static bool IsTestAssembly(Compilation compilation)
         => compilation.AssemblyName?.EndsWith(".Tests", StringComparison.Ordinal) == true;
+
+    public static IOperation UnwrapConversions(IOperation operation)
+    {
+        var current = operation;
+        while (current is IConversionOperation or IParenthesizedOperation)
+        {
+            current = current switch
+            {
+                IConversionOperation conversion => conversion.Operand,
+                IParenthesizedOperation parenthesized => parenthesized.Operand,
+                _ => current
+            };
+        }
+
+        return current;
+    }
+
+    public static IArgumentOperation? FindEnclosingArgument(IAnonymousFunctionOperation lambdaOperation)
+    {
+        var parent = lambdaOperation.Parent;
+        while (parent is IDelegateCreationOperation or IConversionOperation or IParenthesizedOperation)
+        {
+            parent = parent.Parent;
+        }
+
+        return parent as IArgumentOperation;
+    }
 }

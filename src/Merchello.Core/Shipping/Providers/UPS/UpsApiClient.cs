@@ -1,6 +1,9 @@
+using System.Collections.Concurrent;
+using System.Globalization;
 using System.Net;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
+using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using Merchello.Core.Shipping.Providers.UPS.Models;
@@ -16,6 +19,11 @@ public class UpsApiClient : IDisposable
     private const string SandboxBaseUrl = "https://wwwcie.ups.com";
     private const string ApiVersion = "v2409";
 
+    private sealed record CachedToken(string AccessToken, DateTime ExpiryUtc);
+
+    private static readonly ConcurrentDictionary<string, CachedToken> SharedTokenCache = new(StringComparer.Ordinal);
+    private static readonly ConcurrentDictionary<string, SemaphoreSlim> SharedTokenLocks = new(StringComparer.Ordinal);
+
     private readonly HttpClient _httpClient;
     private readonly bool _ownsHttpClient;
     private readonly string _clientId;
@@ -23,10 +31,7 @@ public class UpsApiClient : IDisposable
     private readonly string _accountNumber;
     private readonly bool _useSandbox;
     private readonly bool _useNegotiatedRates;
-
-    private string? _accessToken;
-    private DateTime _tokenExpiry = DateTime.MinValue;
-    private readonly SemaphoreSlim _tokenLock = new(1, 1);
+    private readonly string _tokenCacheKey;
 
     /// <summary>
     /// Creates a new UPS API client.
@@ -48,6 +53,7 @@ public class UpsApiClient : IDisposable
         _accountNumber = accountNumber;
         _useSandbox = useSandbox;
         _useNegotiatedRates = useNegotiatedRates;
+        _tokenCacheKey = ComputeTokenCacheKey(BaseUrl, clientId, clientSecret);
 
         // Create our own HttpClient with automatic decompression enabled
         var handler = new HttpClientHandler
@@ -82,6 +88,7 @@ public class UpsApiClient : IDisposable
         _accountNumber = accountNumber;
         _useSandbox = useSandbox;
         _useNegotiatedRates = useNegotiatedRates;
+        _tokenCacheKey = ComputeTokenCacheKey(BaseUrl, clientId, clientSecret);
     }
 
     private string BaseUrl => _useSandbox ? SandboxBaseUrl : ProductionBaseUrl;
@@ -96,17 +103,17 @@ public class UpsApiClient : IDisposable
         UpsRateRequestWrapper request,
         CancellationToken cancellationToken = default)
     {
-        await EnsureAuthenticatedAsync(cancellationToken);
+        var accessToken = await GetAccessTokenAsync(cancellationToken);
 
         var url = $"{BaseUrl}/api/rating/{ApiVersion}/Shop";
 
         using var httpRequest = new HttpRequestMessage(HttpMethod.Post, url);
-        httpRequest.Headers.Authorization = new AuthenticationHeaderValue("Bearer", _accessToken);
+        httpRequest.Headers.Authorization = new AuthenticationHeaderValue("Bearer", accessToken);
         httpRequest.Headers.Add("transId", Guid.NewGuid().ToString("N")[..32]);
         httpRequest.Headers.Add("transactionSrc", "Merchello");
         httpRequest.Content = JsonContent.Create(request, options: JsonOptions);
 
-        var response = await _httpClient.SendAsync(httpRequest, cancellationToken);
+        using var response = await _httpClient.SendAsync(httpRequest, cancellationToken);
         var content = await response.Content.ReadAsStringAsync(cancellationToken);
 
         if (!response.IsSuccessStatusCode)
@@ -173,30 +180,33 @@ public class UpsApiClient : IDisposable
     }
 
     /// <summary>
-    /// Ensures we have a valid access token.
+    /// Ensures we have a valid access token using thread-safe shared caching.
     /// </summary>
-    private async Task EnsureAuthenticatedAsync(CancellationToken cancellationToken)
+    private async Task<string> GetAccessTokenAsync(CancellationToken cancellationToken)
     {
-        // Check if we have a valid token (with 5 minute buffer)
-        if (_accessToken != null && DateTime.UtcNow.AddMinutes(5) < _tokenExpiry)
+        if (SharedTokenCache.TryGetValue(_tokenCacheKey, out var cached) &&
+            DateTime.UtcNow.AddMinutes(5) < cached.ExpiryUtc)
         {
-            return;
+            return cached.AccessToken;
         }
 
-        await _tokenLock.WaitAsync(cancellationToken);
+        var tokenLock = SharedTokenLocks.GetOrAdd(_tokenCacheKey, static _ => new SemaphoreSlim(1, 1));
+        await tokenLock.WaitAsync(cancellationToken);
         try
         {
-            // Double-check after acquiring lock
-            if (_accessToken != null && DateTime.UtcNow.AddMinutes(5) < _tokenExpiry)
+            if (SharedTokenCache.TryGetValue(_tokenCacheKey, out cached) &&
+                DateTime.UtcNow.AddMinutes(5) < cached.ExpiryUtc)
             {
-                return;
+                return cached.AccessToken;
             }
 
-            await RefreshTokenAsync(cancellationToken);
+            var refreshed = await RefreshTokenAsync(cancellationToken);
+            SharedTokenCache[_tokenCacheKey] = refreshed;
+            return refreshed.AccessToken;
         }
         finally
         {
-            _tokenLock.Release();
+            tokenLock.Release();
         }
     }
 
@@ -204,7 +214,7 @@ public class UpsApiClient : IDisposable
     /// Refreshes the OAuth access token.
     /// UPS uses HTTP Basic auth for the token endpoint (different from FedEx).
     /// </summary>
-    private async Task RefreshTokenAsync(CancellationToken cancellationToken)
+    private async Task<CachedToken> RefreshTokenAsync(CancellationToken cancellationToken)
     {
         var url = $"{BaseUrl}/security/v1/oauth/token";
 
@@ -220,7 +230,7 @@ public class UpsApiClient : IDisposable
             ["grant_type"] = "client_credentials"
         });
 
-        var response = await _httpClient.SendAsync(request, cancellationToken);
+        using var response = await _httpClient.SendAsync(request, cancellationToken);
         var content = await response.Content.ReadAsStringAsync(cancellationToken);
 
         if (!response.IsSuccessStatusCode)
@@ -235,8 +245,14 @@ public class UpsApiClient : IDisposable
             throw new HttpRequestException("UPS authentication failed: No access token received");
         }
 
-        _accessToken = authResponse.AccessToken;
-        _tokenExpiry = DateTime.UtcNow.AddSeconds(authResponse.ExpiresIn);
+        var expiryUtc = DateTime.UtcNow.AddSeconds(Math.Max(0, authResponse.ExpiresIn));
+        return new CachedToken(authResponse.AccessToken, expiryUtc);
+    }
+
+    private static string ComputeTokenCacheKey(string baseUrl, string clientId, string clientSecret)
+    {
+        var raw = $"{baseUrl}|{clientId}|{clientSecret}";
+        return Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(raw)));
     }
 
     /// <summary>
@@ -312,7 +328,7 @@ public class UpsApiClient : IDisposable
                 PackageBillType = "03", // Non-Document
                 Pickup = new UpsPickup
                 {
-                    Date = DateTime.Now.ToString("yyyyMMdd")
+                    Date = DateTime.UtcNow.ToString("yyyyMMdd", CultureInfo.InvariantCulture)
                 }
             };
         }
@@ -346,7 +362,6 @@ public class UpsApiClient : IDisposable
 
         if (disposing)
         {
-            _tokenLock.Dispose();
             if (_ownsHttpClient)
             {
                 _httpClient.Dispose();

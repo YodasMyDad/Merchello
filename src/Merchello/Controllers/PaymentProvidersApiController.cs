@@ -55,8 +55,9 @@ public class PaymentProvidersApiController(
         List<PaymentProviderSettingDto> result = [];
         foreach (var setting in settings.OrderBy(s => s.SortOrder))
         {
-            var provider = providers.FirstOrDefault(p => p.Metadata.Alias == setting.ProviderAlias);
-            result.Add(MapToSettingDto(setting, provider));
+            var provider = providers.FirstOrDefault(p =>
+                string.Equals(p.Metadata.Alias, setting.ProviderAlias, StringComparison.OrdinalIgnoreCase));
+            result.Add(await MapToSettingDtoAsync(setting, provider, cancellationToken));
         }
 
         return result;
@@ -77,7 +78,7 @@ public class PaymentProvidersApiController(
         }
 
         var provider = await providerManager.GetProviderAsync(setting.ProviderAlias, requireEnabled: false, cancellationToken);
-        return Ok(MapToSettingDto(setting, provider));
+        return Ok(await MapToSettingDtoAsync(setting, provider, cancellationToken));
     }
 
     /// <summary>
@@ -142,7 +143,7 @@ public class PaymentProvidersApiController(
             return BadRequest(result.Messages.FirstOrDefault()?.Message ?? "Failed to create provider setting.");
         }
 
-        return Ok(MapToSettingDto(result.ResultObject!, provider));
+        return Ok(await MapToSettingDtoAsync(result.ResultObject!, provider, cancellationToken));
     }
 
     /// <summary>
@@ -162,6 +163,8 @@ public class PaymentProvidersApiController(
         {
             return NotFound();
         }
+
+        var provider = await providerManager.GetProviderAsync(setting.ProviderAlias, requireEnabled: false, cancellationToken);
 
         if (request.DisplayName != null)
         {
@@ -185,7 +188,17 @@ public class PaymentProvidersApiController(
 
         if (request.Configuration != null)
         {
-            setting.Configuration = JsonSerializer.Serialize(request.Configuration);
+            var fields = provider != null
+                ? await provider.Provider.GetConfigurationFieldsAsync(cancellationToken)
+                : [];
+            var sensitiveKeys = ProviderSettingsMaskingHelper.GetSensitiveKeys(fields);
+            var existingValues = ProviderSettingsMaskingHelper.ParseSettingsAsStrings(setting.Configuration);
+            var mergedValues = ProviderSettingsMaskingHelper.MergeWithExistingSecrets(
+                request.Configuration,
+                existingValues,
+                sensitiveKeys);
+
+            setting.Configuration = JsonSerializer.Serialize(mergedValues);
         }
 
         setting.DateUpdated = DateTime.UtcNow;
@@ -196,8 +209,8 @@ public class PaymentProvidersApiController(
             return BadRequest(result.Messages.FirstOrDefault()?.Message ?? "Failed to update provider setting.");
         }
 
-        var provider = await providerManager.GetProviderAsync(setting.ProviderAlias, requireEnabled: false, cancellationToken);
-        return Ok(MapToSettingDto(result.ResultObject!, provider));
+        provider = await providerManager.GetProviderAsync(setting.ProviderAlias, requireEnabled: false, cancellationToken);
+        return Ok(await MapToSettingDtoAsync(result.ResultObject!, provider, cancellationToken));
     }
 
     /// <summary>
@@ -236,7 +249,7 @@ public class PaymentProvidersApiController(
 
         var setting = await providerManager.GetProviderSettingAsync(id, cancellationToken);
         var provider = await providerManager.GetProviderAsync(setting!.ProviderAlias, requireEnabled: false, cancellationToken);
-        return Ok(MapToSettingDto(setting, provider));
+        return Ok(await MapToSettingDtoAsync(setting, provider, cancellationToken));
     }
 
     /// <summary>
@@ -1089,18 +1102,29 @@ public class PaymentProvidersApiController(
         };
     }
 
-    private static PaymentProviderSettingDto MapToSettingDto(PaymentProviderSetting setting, RegisteredPaymentProvider? provider)
+    private static async Task<PaymentProviderSettingDto> MapToSettingDtoAsync(
+        PaymentProviderSetting setting,
+        RegisteredPaymentProvider? provider,
+        CancellationToken cancellationToken)
     {
         Dictionary<string, string>? config = null;
         if (!string.IsNullOrEmpty(setting.Configuration))
         {
-            try
+            var parsed = ProviderSettingsMaskingHelper.ParseSettingsAsStrings(setting.Configuration);
+            if (parsed.Count > 0)
             {
-                config = JsonSerializer.Deserialize<Dictionary<string, string>>(setting.Configuration);
-            }
-            catch
-            {
-                // Ignore deserialization errors
+                if (provider != null)
+                {
+                    var fields = await provider.Provider.GetConfigurationFieldsAsync(cancellationToken);
+                    var sensitiveKeys = ProviderSettingsMaskingHelper.GetSensitiveKeys(fields);
+                    config = ProviderSettingsMaskingHelper.MaskSensitiveValues(parsed, sensitiveKeys);
+                }
+                else
+                {
+                    // Unknown/unloaded provider: fail closed by masking all non-empty settings
+                    var allKeys = parsed.Keys.ToHashSet(StringComparer.OrdinalIgnoreCase);
+                    config = ProviderSettingsMaskingHelper.MaskSensitiveValues(parsed, allKeys);
+                }
             }
         }
 

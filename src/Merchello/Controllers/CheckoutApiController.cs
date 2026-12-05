@@ -425,10 +425,11 @@ public class CheckoutApiController(
             });
         }
 
-        // Update per-request cache with the updated basket (automatic discounts already refreshed in service)
+        // Persist updated basket to DB and update per-request cache
         var updatedBasket = result.ResultObject;
         if (updatedBasket != null)
         {
+            await checkoutService.SaveBasketAsync(new SaveBasketParameters { Basket = updatedBasket }, ct);
             checkoutSessionService.CacheBasket(updatedBasket);
         }
 
@@ -546,7 +547,7 @@ public class CheckoutApiController(
             Basket = checkoutDtoMapper.MapBasketToDto(initResult.Basket, displayContext),
             ShippingGroups = shippingGroups,
             CombinedShippingTotal = displayCombinedShippingTotal,
-            FormattedCombinedShippingTotal = currencyConversion.Format(displayCombinedShippingTotal, displayCurrencySymbol),
+            FormattedCombinedShippingTotal = currencyConversion.Format(displayCombinedShippingTotal, displayCurrencySymbol, displayContext.DecimalPlaces),
             ShippingAutoSelected = initResult.ShippingAutoSelected,
             CurrencyDecimalPlaces = displayContext.DecimalPlaces
         });
@@ -752,10 +753,11 @@ public class CheckoutApiController(
             });
         }
 
-        // Update per-request cache with the updated basket (automatic discounts already refreshed in service)
+        // Persist updated basket to DB and update per-request cache
         var updatedBasket = result.ResultObject;
         if (updatedBasket != null)
         {
+            await checkoutService.SaveBasketAsync(new SaveBasketParameters { Basket = updatedBasket }, ct);
             checkoutSessionService.CacheBasket(updatedBasket);
         }
 
@@ -775,7 +777,7 @@ public class CheckoutApiController(
     /// <summary>
     /// Render terms/policy content by key.
     /// For "terms" and "privacy", content is sourced from DB-backed store policies.
-    /// Other keys can map to ~/App_Plugins/Merchello/Views/Checkout/{Key}.cshtml (PascalCase).
+    /// Other keys can map to ~/Views/Checkout/{Key}.cshtml (falling back to ~/App_Plugins/Merchello/Views/Checkout/{Key}.cshtml, PascalCase).
     /// </summary>
     [HttpGet("terms/{key}")]
     public async Task<IActionResult> GetTermsContent(
@@ -830,11 +832,10 @@ public class CheckoutApiController(
         }
 
         // Legacy/custom-key fallback: render Razor view for non-policy keys.
-        // PascalCase the key
+        // Uses logical view name so host ~/Views/Checkout/{ViewName}.cshtml overrides App_Plugins fallback.
         var viewName = char.ToUpperInvariant(sanitized[0]) + sanitized[1..].ToLowerInvariant();
-        var viewPath = $"~/App_Plugins/Merchello/Views/Checkout/{viewName}.cshtml";
 
-        var viewResult = razorViewEngine.GetView(null, viewPath, false);
+        var viewResult = razorViewEngine.FindView(ControllerContext, $"Checkout/{viewName}", isMainPage: false);
         if (viewResult.View == null)
         {
             return Ok(new { success = false, message = "No terms view found." });
@@ -957,6 +958,21 @@ public class CheckoutApiController(
             {
                 Success = false,
                 ErrorMessage = "Email and password are required"
+            });
+        }
+
+        // Rate limit by IP and email to mitigate credential stuffing and brute-force attacks
+        var clientIp = HttpContext.Connection.RemoteIpAddress?.ToString() ?? "unknown";
+        var normalizedEmail = request.Email.Trim().ToLowerInvariant();
+        var ipRateLimit = rateLimiter.TryAcquire($"checkout-sign-in-ip:{clientIp}", 30, TimeSpan.FromMinutes(5));
+        var accountRateLimit = rateLimiter.TryAcquire($"checkout-sign-in:{clientIp}:{normalizedEmail}", 10, TimeSpan.FromMinutes(5));
+        if (!ipRateLimit.IsAllowed || !accountRateLimit.IsAllowed)
+        {
+            logger.LogWarning("Checkout sign-in rate limit exceeded for IP {ClientIp}", clientIp);
+            return StatusCode(StatusCodes.Status429TooManyRequests, new SignInResultDto
+            {
+                Success = false,
+                ErrorMessage = "Too many sign-in attempts. Please try again later."
             });
         }
 
@@ -1308,11 +1324,15 @@ public class CheckoutApiController(
             return Ok(new { valid = false, message = "This checkout has already been completed." });
         }
 
+        var formattedRecoveryTotal = !string.IsNullOrWhiteSpace(abandonedCheckout.CurrencyCode)
+            ? currencyService.FormatAmount(abandonedCheckout.BasketTotal, abandonedCheckout.CurrencyCode)
+            : (abandonedCheckout.CurrencySymbol ?? "") + abandonedCheckout.BasketTotal.ToString("N2");
+
         return Ok(new
         {
             valid = true,
             basketTotal = abandonedCheckout.BasketTotal,
-            formattedTotal = (abandonedCheckout.CurrencySymbol ?? "") + abandonedCheckout.BasketTotal.ToString("N2"),
+            formattedTotal = formattedRecoveryTotal,
             itemCount = abandonedCheckout.ItemCount,
             customerEmail = abandonedCheckout.Email
         });
@@ -1320,11 +1340,8 @@ public class CheckoutApiController(
 
     private void EnsureBasketCookie(Basket basket)
     {
-        if (basket.CustomerId.HasValue)
-        {
-            return;
-        }
-
+        // Always set the basket cookie during recovery so logged-out devices (e.g., mobile)
+        // can load a previously logged-in customer's recovered basket.
         Response.Cookies.Append(
             Core.Constants.Cookies.BasketId,
             basket.Id.ToString(),
@@ -1332,7 +1349,7 @@ public class CheckoutApiController(
             {
                 Expires = DateTimeOffset.UtcNow.AddDays(30),
                 HttpOnly = true,
-                Secure = true,
+                Secure = Request.IsHttps,
                 SameSite = SameSiteMode.Lax
             });
     }

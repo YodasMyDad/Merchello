@@ -94,6 +94,7 @@ public sealed class EntityCreationViaFactoryAnalyzer : DiagnosticAnalyzer
             return true;
         }
 
-        return filePath.Contains(@"\Factories\", StringComparison.OrdinalIgnoreCase);
+        return filePath.IndexOf(@"\Factories\", StringComparison.OrdinalIgnoreCase) >= 0
+            || filePath.IndexOf("/Factories/", StringComparison.OrdinalIgnoreCase) >= 0;
     }
 }

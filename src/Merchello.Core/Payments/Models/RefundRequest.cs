@@ -21,6 +21,21 @@ public class RefundRequest
     public decimal? Amount { get; init; }
 
     /// <summary>
+    /// ISO 4217 currency code of the original payment (e.g., "GBP", "USD", "JPY").
+    /// </summary>
+    public string? CurrencyCode { get; init; }
+
+    /// <summary>
+    /// Original payment amount, when known, so providers can distinguish full vs partial refunds.
+    /// </summary>
+    public decimal? OriginalAmount { get; init; }
+
+    /// <summary>
+    /// Whether this refund is a partial refund of the original payment.
+    /// </summary>
+    public bool IsPartialRefund { get; init; }
+
+    /// <summary>
     /// Reason for the refund.
     /// </summary>
     public string? Reason { get; init; }

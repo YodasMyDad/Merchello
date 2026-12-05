@@ -11,6 +11,8 @@ using Merchello.Core.Notifications.Order;
 using Merchello.Core.Notifications.Payment;
 using Merchello.Core.Notifications.Product;
 using Merchello.Core.Notifications.Shipment;
+using Merchello.Core.Payments.Models;
+using Merchello.Core.Payments.Services.Interfaces;
 using Merchello.Core.Webhooks.Models;
 using Merchello.Core.Webhooks.Services.Interfaces;
 using Microsoft.Extensions.Logging;
@@ -27,7 +29,8 @@ namespace Merchello.Core.Webhooks.Handlers;
 public class WebhookNotificationHandler(
     IWebhookService webhookService,
     IOptions<WebhookSettings> options,
-    ILogger<WebhookNotificationHandler> logger)
+    ILogger<WebhookNotificationHandler> logger,
+    IPaymentService? paymentService = null)
     : INotificationAsyncHandler<OrderCreatedNotification>,
       INotificationAsyncHandler<OrderSavedNotification>,
       INotificationAsyncHandler<OrderStatusChangedNotification>,
@@ -136,15 +139,40 @@ public class WebhookNotificationHandler(
 
     #region Payments
 
-    public Task HandleAsync(PaymentCreatedNotification notification, CancellationToken ct)
-        => DispatchAsync(Constants.WebhookTopics.InvoicePaid, new
+    public async Task HandleAsync(PaymentCreatedNotification notification, CancellationToken ct)
+    {
+        var payment = notification.Payment;
+        if (!payment.PaymentSuccess || payment.PaymentType != PaymentType.Payment)
         {
-            notification.Payment.Id,
-            notification.Payment.InvoiceId,
-            notification.Payment.Amount,
-            notification.Payment.PaymentSuccess,
-            notification.Payment.PaymentProviderAlias
-        }, notification.Payment.InvoiceId, "Payment", ct);
+            return;
+        }
+
+        if (paymentService != null)
+        {
+            try
+            {
+                var status = await paymentService.GetInvoicePaymentStatusAsync(payment.InvoiceId, ct);
+                if (status != InvoicePaymentStatus.Paid)
+                {
+                    return;
+                }
+            }
+            catch (Exception ex)
+            {
+                logger.LogError(ex, "Failed to verify invoice payment status before dispatching invoice.paid webhook for invoice {InvoiceId}", payment.InvoiceId);
+                return;
+            }
+        }
+
+        await DispatchAsync(Constants.WebhookTopics.InvoicePaid, new
+        {
+            payment.Id,
+            payment.InvoiceId,
+            payment.Amount,
+            payment.PaymentSuccess,
+            payment.PaymentProviderAlias
+        }, payment.InvoiceId, "Payment", ct);
+    }
 
     public Task HandleAsync(PaymentRefundedNotification notification, CancellationToken ct)
         => DispatchAsync(Constants.WebhookTopics.InvoiceRefunded, new

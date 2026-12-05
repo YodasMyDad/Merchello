@@ -28,6 +28,10 @@ public class ProductFeedService(
 {
     private const string FeedCacheTagPrefix = "merchello:product-feeds:";
     private const string FeedCacheKeyPrefix = "merchello:product-feeds:";
+    private const string AutoDiscountMerchantIdsCacheKey = "merchello:product-feeds:auto-discount-merchant-ids";
+    private const string AutoDiscountMerchantIdsCacheTag = "merchello:product-feeds:auto-discount-merchant-ids";
+    private static readonly TimeSpan AutoDiscountMerchantIdsCacheTtl = TimeSpan.FromMinutes(10);
+    private const int MaxGenerationErrorLength = 4000;
     private const int FeedSlugMaxLength = 200;
     private const int FeedSlugPrefixLength = 8;
     private const int FeedSlugCreateMaxAttempts = 10;
@@ -77,10 +81,39 @@ public class ProductFeedService(
             await db.Set<ProductFeed>()
                 .AsNoTracking()
                 .OrderBy(x => x.Name)
+                .Select(x => new
+                {
+                    x.Id,
+                    x.Name,
+                    x.Slug,
+                    x.IsEnabled,
+                    x.CountryCode,
+                    x.CurrencyCode,
+                    x.LanguageCode,
+                    x.IncludeTaxInPrice,
+                    x.LastGeneratedUtc,
+                    HasProductSnapshot = x.LastSuccessfulProductFeedXml != null && x.LastSuccessfulProductFeedXml != "",
+                    HasPromotionsSnapshot = x.LastSuccessfulPromotionsFeedXml != null && x.LastSuccessfulPromotionsFeedXml != "",
+                    x.LastGenerationError
+                })
                 .ToListAsync(cancellationToken));
         scope.Complete();
 
-        return feeds.Select(MapToListItemDto).ToList();
+        return feeds.Select(feed => new ProductFeedListItemDto
+        {
+            Id = feed.Id,
+            Name = feed.Name,
+            Slug = feed.Slug,
+            IsEnabled = feed.IsEnabled,
+            CountryCode = feed.CountryCode,
+            CurrencyCode = feed.CurrencyCode,
+            LanguageCode = feed.LanguageCode,
+            IncludeTaxInPrice = ResolveIncludeTaxInPrice(feed.CountryCode, feed.IncludeTaxInPrice),
+            LastGeneratedUtc = feed.LastGeneratedUtc,
+            HasProductSnapshot = feed.HasProductSnapshot,
+            HasPromotionsSnapshot = feed.HasPromotionsSnapshot,
+            LastGenerationError = feed.LastGenerationError
+        }).ToList();
     }
 
     public async Task<ProductFeedDetailDto?> GetFeedAsync(Guid id, CancellationToken cancellationToken = default)
@@ -152,6 +185,8 @@ public class ProductFeedService(
         {
             return result;
         }
+
+        await InvalidateAutoDiscountMerchantIdsCacheAsync(cancellationToken);
 
         result.ResultObject = MapToDetailDto(created);
         return result;
@@ -228,6 +263,7 @@ public class ProductFeedService(
         }
 
         await InvalidateFeedCacheAsync(updated.Id, cancellationToken);
+        await InvalidateAutoDiscountMerchantIdsCacheAsync(cancellationToken);
 
         result.ResultObject = MapToDetailDto(updated);
         return result;
@@ -259,19 +295,25 @@ public class ProductFeedService(
         }
 
         await InvalidateFeedCacheAsync(id, cancellationToken);
+        await InvalidateAutoDiscountMerchantIdsCacheAsync(cancellationToken);
         result.ResultObject = true;
         return result;
     }
 
     public async Task<ProductFeedRebuildResultDto?> RebuildAsync(Guid id, CancellationToken cancellationToken = default)
     {
-        using var scope = efCoreScopeProvider.CreateScope();
-        var feed = await scope.ExecuteWithContextAsync(async db =>
-            await db.Set<ProductFeed>().FirstOrDefaultAsync(x => x.Id == id, cancellationToken));
+        ProductFeed? feed;
+        using (var readScope = efCoreScopeProvider.CreateScope())
+        {
+            feed = await readScope.ExecuteWithContextAsync(async db =>
+                await db.Set<ProductFeed>()
+                    .AsNoTracking()
+                    .FirstOrDefaultAsync(x => x.Id == id, cancellationToken));
+            readScope.Complete();
+        }
 
         if (feed == null)
         {
-            scope.Complete();
             return null;
         }
 
@@ -279,44 +321,51 @@ public class ProductFeedService(
         {
             var productResult = await productFeedGenerator.GenerateAsync(feed, cancellationToken);
             var promotionResult = await promotionFeedGenerator.GenerateAsync(feed, productResult, cancellationToken);
+            var generatedAtUtc = DateTime.UtcNow;
 
-            feed.LastSuccessfulProductFeedXml = productResult.Xml;
-            feed.LastSuccessfulPromotionsFeedXml = promotionResult.Xml;
-            feed.LastGeneratedUtc = DateTime.UtcNow;
-            feed.LastGenerationError = null;
-            feed.DateUpdated = DateTime.UtcNow;
-
-            await scope.ExecuteWithContextAsync<bool>(async db =>
+            using (var writeScope = efCoreScopeProvider.CreateScope())
             {
-                await db.SaveChangesAsync(cancellationToken);
-                return true;
-            });
+                await writeScope.ExecuteWithContextAsync<bool>(async db =>
+                {
+                    var tracked = await db.Set<ProductFeed>().FirstOrDefaultAsync(x => x.Id == id, cancellationToken);
+                    if (tracked == null)
+                    {
+                        return false;
+                    }
 
-            scope.Complete();
+                    tracked.LastSuccessfulProductFeedXml = productResult.Xml;
+                    tracked.LastSuccessfulPromotionsFeedXml = promotionResult.Xml;
+                    tracked.LastGeneratedUtc = generatedAtUtc;
+                    tracked.LastGenerationError = null;
+                    tracked.DateUpdated = generatedAtUtc;
+                    await db.SaveChangesAsync(cancellationToken);
+                    return true;
+                });
+                writeScope.Complete();
+            }
+
             await InvalidateFeedCacheAsync(feed.Id, cancellationToken);
 
             return new ProductFeedRebuildResultDto
             {
                 Success = true,
-                GeneratedAtUtc = feed.LastGeneratedUtc.Value,
+                GeneratedAtUtc = generatedAtUtc,
                 ProductItemCount = productResult.ItemCount,
                 PromotionCount = promotionResult.PromotionCount,
                 WarningCount = productResult.Warnings.Count + promotionResult.Warnings.Count,
                 Warnings = [.. productResult.Warnings, .. promotionResult.Warnings]
             };
         }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            throw;
+        }
         catch (Exception ex)
         {
             logger.LogError(ex, "Product feed rebuild failed for feed {FeedId}", id);
-            feed.LastGenerationError = ex.Message;
-            feed.DateUpdated = DateTime.UtcNow;
+            var truncatedError = TruncateError(ex.Message);
 
-            await scope.ExecuteWithContextAsync<bool>(async db =>
-            {
-                await db.SaveChangesAsync(cancellationToken);
-                return true;
-            });
-            scope.Complete();
+            await PersistGenerationErrorAsync(id, truncatedError);
 
             return new ProductFeedRebuildResultDto
             {
@@ -325,7 +374,7 @@ public class ProductFeedService(
                 ProductItemCount = 0,
                 PromotionCount = 0,
                 WarningCount = 0,
-                Error = ex.Message
+                Error = truncatedError
             };
         }
     }
@@ -602,7 +651,7 @@ public class ProductFeedService(
         var cacheKey = BuildCacheKey(feed.Id, "products");
         var cacheTag = BuildCacheTag(feed.Id);
 
-        var xml = await cacheService.GetOrCreateAsync(
+        var xml = await cacheService.GetOrCreateAsync<string?>(
             cacheKey,
             async ct => await GenerateProductsWithFallbackAsync(feed.Id, ct),
             ttl: TimeSpan.FromHours(1),
@@ -623,7 +672,7 @@ public class ProductFeedService(
         var cacheKey = BuildCacheKey(feed.Id, "promotions");
         var cacheTag = BuildCacheTag(feed.Id);
 
-        var xml = await cacheService.GetOrCreateAsync(
+        var xml = await cacheService.GetOrCreateAsync<string?>(
             cacheKey,
             async ct => await GeneratePromotionsWithFallbackAsync(feed.Id, ct),
             ttl: TimeSpan.FromHours(1),
@@ -654,99 +703,160 @@ public class ProductFeedService(
         return Task.FromResult(resolvers);
     }
 
-    private async Task<string> GenerateProductsWithFallbackAsync(Guid feedId, CancellationToken cancellationToken)
+    private async Task<string?> GenerateProductsWithFallbackAsync(Guid feedId, CancellationToken cancellationToken)
     {
-        using var scope = efCoreScopeProvider.CreateScope();
-        var feed = await scope.ExecuteWithContextAsync(async db =>
-            await db.Set<ProductFeed>().FirstOrDefaultAsync(x => x.Id == feedId, cancellationToken));
+        ProductFeed? feed;
+        using (var readScope = efCoreScopeProvider.CreateScope())
+        {
+            feed = await readScope.ExecuteWithContextAsync(async db =>
+                await db.Set<ProductFeed>()
+                    .AsNoTracking()
+                    .FirstOrDefaultAsync(x => x.Id == feedId, cancellationToken));
+            readScope.Complete();
+        }
 
         if (feed == null)
         {
-            scope.Complete();
-            return string.Empty;
+            return null;
         }
 
         try
         {
             var productResult = await productFeedGenerator.GenerateAsync(feed, cancellationToken);
-            feed.LastSuccessfulProductFeedXml = productResult.Xml;
-            feed.LastGeneratedUtc = DateTime.UtcNow;
-            feed.LastGenerationError = null;
-            feed.DateUpdated = DateTime.UtcNow;
+            var generatedAtUtc = DateTime.UtcNow;
 
-            await scope.ExecuteWithContextAsync<bool>(async db =>
+            using (var writeScope = efCoreScopeProvider.CreateScope())
             {
-                await db.SaveChangesAsync(cancellationToken);
-                return true;
-            });
+                await writeScope.ExecuteWithContextAsync<bool>(async db =>
+                {
+                    var tracked = await db.Set<ProductFeed>().FirstOrDefaultAsync(x => x.Id == feedId, cancellationToken);
+                    if (tracked == null)
+                    {
+                        return false;
+                    }
 
-            scope.Complete();
-            return productResult.Xml;
+                    tracked.LastSuccessfulProductFeedXml = productResult.Xml;
+                    tracked.LastGeneratedUtc = generatedAtUtc;
+                    tracked.LastGenerationError = null;
+                    tracked.DateUpdated = generatedAtUtc;
+                    await db.SaveChangesAsync(cancellationToken);
+                    return true;
+                });
+                writeScope.Complete();
+            }
+
+            return string.IsNullOrWhiteSpace(productResult.Xml) ? null : productResult.Xml;
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            throw;
         }
         catch (Exception ex)
         {
             logger.LogError(ex, "Product feed generation failed for feed {FeedId}", feedId);
-            feed.LastGenerationError = ex.Message;
-            feed.DateUpdated = DateTime.UtcNow;
-
-            await scope.ExecuteWithContextAsync<bool>(async db =>
-            {
-                await db.SaveChangesAsync(cancellationToken);
-                return true;
-            });
-
-            scope.Complete();
-            return feed.LastSuccessfulProductFeedXml ?? string.Empty;
+            await PersistGenerationErrorAsync(feedId, TruncateError(ex.Message));
+            return string.IsNullOrWhiteSpace(feed.LastSuccessfulProductFeedXml)
+                ? null
+                : feed.LastSuccessfulProductFeedXml;
         }
     }
 
-    private async Task<string> GeneratePromotionsWithFallbackAsync(Guid feedId, CancellationToken cancellationToken)
+    private async Task<string?> GeneratePromotionsWithFallbackAsync(Guid feedId, CancellationToken cancellationToken)
     {
-        using var scope = efCoreScopeProvider.CreateScope();
-        var feed = await scope.ExecuteWithContextAsync(async db =>
-            await db.Set<ProductFeed>().FirstOrDefaultAsync(x => x.Id == feedId, cancellationToken));
+        ProductFeed? feed;
+        using (var readScope = efCoreScopeProvider.CreateScope())
+        {
+            feed = await readScope.ExecuteWithContextAsync(async db =>
+                await db.Set<ProductFeed>()
+                    .AsNoTracking()
+                    .FirstOrDefaultAsync(x => x.Id == feedId, cancellationToken));
+            readScope.Complete();
+        }
 
         if (feed == null)
         {
-            scope.Complete();
-            return string.Empty;
+            return null;
         }
 
         try
         {
             var productResult = await productFeedGenerator.GenerateAsync(feed, cancellationToken);
             var promotionResult = await promotionFeedGenerator.GenerateAsync(feed, productResult, cancellationToken);
+            var generatedAtUtc = DateTime.UtcNow;
 
-            feed.LastSuccessfulProductFeedXml = productResult.Xml;
-            feed.LastSuccessfulPromotionsFeedXml = promotionResult.Xml;
-            feed.LastGeneratedUtc = DateTime.UtcNow;
-            feed.LastGenerationError = null;
-            feed.DateUpdated = DateTime.UtcNow;
-
-            await scope.ExecuteWithContextAsync<bool>(async db =>
+            using (var writeScope = efCoreScopeProvider.CreateScope())
             {
-                await db.SaveChangesAsync(cancellationToken);
-                return true;
-            });
+                await writeScope.ExecuteWithContextAsync<bool>(async db =>
+                {
+                    var tracked = await db.Set<ProductFeed>().FirstOrDefaultAsync(x => x.Id == feedId, cancellationToken);
+                    if (tracked == null)
+                    {
+                        return false;
+                    }
 
-            scope.Complete();
-            return promotionResult.Xml;
+                    tracked.LastSuccessfulProductFeedXml = productResult.Xml;
+                    tracked.LastSuccessfulPromotionsFeedXml = promotionResult.Xml;
+                    tracked.LastGeneratedUtc = generatedAtUtc;
+                    tracked.LastGenerationError = null;
+                    tracked.DateUpdated = generatedAtUtc;
+                    await db.SaveChangesAsync(cancellationToken);
+                    return true;
+                });
+                writeScope.Complete();
+            }
+
+            return string.IsNullOrWhiteSpace(promotionResult.Xml) ? null : promotionResult.Xml;
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            throw;
         }
         catch (Exception ex)
         {
             logger.LogError(ex, "Promotion feed generation failed for feed {FeedId}", feedId);
-            feed.LastGenerationError = ex.Message;
-            feed.DateUpdated = DateTime.UtcNow;
+            await PersistGenerationErrorAsync(feedId, TruncateError(ex.Message));
+            return string.IsNullOrWhiteSpace(feed.LastSuccessfulPromotionsFeedXml)
+                ? null
+                : feed.LastSuccessfulPromotionsFeedXml;
+        }
+    }
 
-            await scope.ExecuteWithContextAsync<bool>(async db =>
+    private async Task PersistGenerationErrorAsync(Guid feedId, string truncatedError)
+    {
+        try
+        {
+            using var writeScope = efCoreScopeProvider.CreateScope();
+            await writeScope.ExecuteWithContextAsync<bool>(async db =>
             {
-                await db.SaveChangesAsync(cancellationToken);
+                var tracked = await db.Set<ProductFeed>().FirstOrDefaultAsync(x => x.Id == feedId, CancellationToken.None);
+                if (tracked == null)
+                {
+                    return false;
+                }
+
+                tracked.LastGenerationError = truncatedError;
+                tracked.DateUpdated = DateTime.UtcNow;
+                await db.SaveChangesAsync(CancellationToken.None);
                 return true;
             });
-
-            scope.Complete();
-            return feed.LastSuccessfulPromotionsFeedXml ?? string.Empty;
+            writeScope.Complete();
         }
+        catch (Exception persistEx)
+        {
+            logger.LogWarning(persistEx, "Failed to persist generation error for feed {FeedId}", feedId);
+        }
+    }
+
+    private static string TruncateError(string? message)
+    {
+        if (string.IsNullOrEmpty(message))
+        {
+            return string.Empty;
+        }
+
+        return message.Length <= MaxGenerationErrorLength
+            ? message
+            : message[..MaxGenerationErrorLength];
     }
 
     private async Task<ProductFeed?> GetFeedBySlugAsync(string slug, CancellationToken cancellationToken)
@@ -916,28 +1026,14 @@ public class ProductFeedService(
         await cacheService.RemoveByTagAsync(BuildCacheTag(feedId), cancellationToken);
     }
 
+    private async Task InvalidateAutoDiscountMerchantIdsCacheAsync(CancellationToken cancellationToken)
+    {
+        await cacheService.RemoveByTagAsync(AutoDiscountMerchantIdsCacheTag, cancellationToken);
+    }
+
     private static string BuildCacheTag(Guid feedId) => $"{FeedCacheTagPrefix}{feedId}";
 
     private static string BuildCacheKey(Guid feedId, string endpoint) => $"{FeedCacheKeyPrefix}{feedId}:{endpoint}";
-
-    private static ProductFeedListItemDto MapToListItemDto(ProductFeed feed)
-    {
-        return new ProductFeedListItemDto
-        {
-            Id = feed.Id,
-            Name = feed.Name,
-            Slug = feed.Slug,
-            IsEnabled = feed.IsEnabled,
-            CountryCode = feed.CountryCode,
-            CurrencyCode = feed.CurrencyCode,
-            LanguageCode = feed.LanguageCode,
-            IncludeTaxInPrice = ResolveIncludeTaxInPrice(feed.CountryCode, feed.IncludeTaxInPrice),
-            LastGeneratedUtc = feed.LastGeneratedUtc,
-            HasProductSnapshot = !string.IsNullOrWhiteSpace(feed.LastSuccessfulProductFeedXml),
-            HasPromotionsSnapshot = !string.IsNullOrWhiteSpace(feed.LastSuccessfulPromotionsFeedXml),
-            LastGenerationError = feed.LastGenerationError
-        };
-    }
 
     private static ProductFeedDetailDto MapToDetailDto(ProductFeed feed)
     {
@@ -1333,37 +1429,49 @@ public class ProductFeedService(
 
     public async Task<List<string>> GetAutoDiscountMerchantIdsAsync(CancellationToken cancellationToken = default)
     {
-        using var scope = efCoreScopeProvider.CreateScope();
-        var feeds = await scope.ExecuteWithContextAsync(async db =>
-            await db.Set<ProductFeed>()
-                .AsNoTracking()
-                .Where(f => f.IsEnabled && f.AutoDiscountConfigJson != null)
-                .Select(f => f.AutoDiscountConfigJson)
-                .ToListAsync(cancellationToken));
-        scope.Complete();
-
-        var merchantIds = new List<string>();
-        foreach (var json in feeds)
-        {
-            if (string.IsNullOrWhiteSpace(json))
+        var cached = await cacheService.GetOrCreateAsync(
+            AutoDiscountMerchantIdsCacheKey,
+            async ct =>
             {
-                continue;
-            }
+                using var scope = efCoreScopeProvider.CreateScope();
+                var feeds = await scope.ExecuteWithContextAsync(async db =>
+                    await db.Set<ProductFeed>()
+                        .AsNoTracking()
+                        .Where(f => f.IsEnabled && f.AutoDiscountConfigJson != null)
+                        .Select(f => f.AutoDiscountConfigJson)
+                        .ToListAsync(ct));
+                scope.Complete();
 
-            try
-            {
-                var config = JsonSerializer.Deserialize<ProductFeedAutoDiscountConfig>(json, JsonOptions);
-                if (config is { IsEnabled: true } && !string.IsNullOrWhiteSpace(config.GoogleMerchantId))
+                var merchantIds = new List<string>();
+                foreach (var json in feeds)
                 {
-                    merchantIds.Add(config.GoogleMerchantId);
-                }
-            }
-            catch (JsonException ex)
-            {
-                logger.LogWarning(ex, "Failed to deserialize auto discount config JSON.");
-            }
-        }
+                    if (string.IsNullOrWhiteSpace(json))
+                    {
+                        continue;
+                    }
 
-        return merchantIds;
+                    try
+                    {
+                        var config = JsonSerializer.Deserialize<ProductFeedAutoDiscountConfig>(json, JsonOptions);
+                        if (config is { IsEnabled: true } && !string.IsNullOrWhiteSpace(config.GoogleMerchantId))
+                        {
+                            merchantIds.Add(config.GoogleMerchantId);
+                        }
+                    }
+                    catch (JsonException ex)
+                    {
+                        logger.LogWarning(ex, "Failed to deserialize auto discount config JSON.");
+                    }
+                }
+
+                return merchantIds
+                    .Distinct(StringComparer.Ordinal)
+                    .ToList();
+            },
+            ttl: AutoDiscountMerchantIdsCacheTtl,
+            tags: [AutoDiscountMerchantIdsCacheTag],
+            cancellationToken: cancellationToken);
+
+        return cached ?? [];
     }
 }

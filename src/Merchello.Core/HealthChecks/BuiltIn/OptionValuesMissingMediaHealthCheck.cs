@@ -56,6 +56,10 @@ public class OptionValuesMissingMediaHealthCheck(
 
     public async Task<HealthCheckDetailPage> GetDetailPageAsync(int page, int pageSize, CancellationToken ct = default)
     {
+        page = Math.Max(1, page);
+        pageSize = Math.Clamp(pageSize, 1, 200);
+        var skipLong = (long)(page - 1) * pageSize;
+
         using var scope = efCoreScopeProvider.CreateScope();
         var (items, totalCount) = await scope.ExecuteWithContextAsync(async db =>
         {
@@ -82,11 +86,19 @@ public class OptionValuesMissingMediaHealthCheck(
                             Description = $"Option: {o.Name ?? "Unnamed"} | Value: {v.Name ?? "Unnamed"}",
                             EditPath = $"section/merchello/workspace/merchello-products/edit/products/{r.Id}",
                         })))
+                .OrderBy(x => x.Name)
+                .ThenBy(x => x.Description)
+                .ThenBy(x => x.Id)
                 .ToList();
 
             var total = allMissing.Count;
+            if (skipLong >= total)
+            {
+                return (new List<HealthCheckDetailItem>(), total);
+            }
+
             var paged = allMissing
-                .Skip((page - 1) * pageSize)
+                .Skip((int)skipLong)
                 .Take(pageSize)
                 .ToList();
 

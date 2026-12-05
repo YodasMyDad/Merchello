@@ -33,4 +33,14 @@ public interface ICurrencyConversionService
     /// <param name="currencySymbol">The currency symbol to use</param>
     /// <returns>Formatted string with currency symbol</returns>
     string Format(decimal amount, string currencySymbol);
+
+    /// <summary>
+    /// Formats an amount with the currency symbol and specified decimal places.
+    /// </summary>
+    /// <param name="amount">The amount to format</param>
+    /// <param name="currencySymbol">The currency symbol to use</param>
+    /// <param name="decimalPlaces">Number of decimal places for the currency</param>
+    /// <returns>Formatted string with currency symbol</returns>
+    string Format(decimal amount, string currencySymbol, int decimalPlaces)
+        => Format(amount, currencySymbol);
 }

@@ -4,8 +4,14 @@ using Merchello.Core.Shared.Reflection;
 
 namespace Merchello.Core.HealthChecks.Services;
 
-public class HealthCheckService(ExtensionManager extensionManager, IServiceProvider serviceProvider) : IHealthCheckService
+public class HealthCheckService(ExtensionManager extensionManager, IServiceProvider serviceProvider) : IHealthCheckService, IDisposable
 {
+    private const int MaxPageSize = 200;
+
+    private readonly object _lock = new();
+    private List<IHealthCheck>? _cachedChecks;
+    private bool _disposed;
+
     public Task<IReadOnlyList<HealthCheckMetadata>> GetAvailableChecksAsync(CancellationToken ct = default)
     {
         var checks = ResolveChecks();
@@ -27,8 +33,47 @@ public class HealthCheckService(ExtensionManager extensionManager, IServiceProvi
 
     public async Task<HealthCheckDetailPage> GetCheckDetailAsync(string alias, int page, int pageSize, CancellationToken ct = default)
     {
+        var normalizedPage = Math.Max(1, page);
+        var normalizedPageSize = Math.Clamp(pageSize, 1, MaxPageSize);
+
         var check = ResolveCheck(alias);
-        return await check.GetDetailPageAsync(page, pageSize, ct);
+        return await check.GetDetailPageAsync(normalizedPage, normalizedPageSize, ct);
+    }
+
+    public void Dispose()
+    {
+        List<IHealthCheck>? checksToDispose;
+        lock (_lock)
+        {
+            if (_disposed)
+            {
+                return;
+            }
+
+            _disposed = true;
+            checksToDispose = _cachedChecks;
+            _cachedChecks = null;
+        }
+
+        if (checksToDispose != null)
+        {
+            foreach (var check in checksToDispose)
+            {
+                if (check is IDisposable disposable)
+                {
+                    try
+                    {
+                        disposable.Dispose();
+                    }
+                    catch
+                    {
+                        // Ignore disposal errors
+                    }
+                }
+            }
+        }
+
+        GC.SuppressFinalize(this);
     }
 
     private IHealthCheck ResolveCheck(string alias)
@@ -46,12 +91,24 @@ public class HealthCheckService(ExtensionManager extensionManager, IServiceProvi
 
     private List<IHealthCheck> ResolveChecks()
     {
-        return extensionManager.GetInstances<IHealthCheck>(
-                predicate: null,
-                useCaching: true,
-                serviceProvider: serviceProvider)
-            .Where(c => c is not null)
-            .Cast<IHealthCheck>()
-            .ToList();
+        lock (_lock)
+        {
+            ObjectDisposedException.ThrowIf(_disposed, this);
+
+            if (_cachedChecks != null)
+            {
+                return _cachedChecks;
+            }
+
+            _cachedChecks = extensionManager.GetInstances<IHealthCheck>(
+                    predicate: null,
+                    useCaching: true,
+                    serviceProvider: serviceProvider)
+                .Where(c => c is not null)
+                .Cast<IHealthCheck>()
+                .ToList();
+
+            return _cachedChecks;
+        }
     }
 }

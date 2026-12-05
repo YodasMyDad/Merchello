@@ -1,4 +1,4 @@
-using System.Text.RegularExpressions;
+using System.Globalization;
 using Merchello.Core.Shipping.Models;
 using Merchello.Core.Shipping.Providers;
 using Merchello.Core.Shipping.Services.Interfaces;
@@ -20,7 +20,7 @@ public partial class PostcodeMatcher : IPostcodeMatcher
     /// <inheritdoc />
     public bool IsMatch(string postalCode, ShippingPostcodeRuleSnapshot rule)
     {
-        if (string.IsNullOrWhiteSpace(postalCode))
+        if (string.IsNullOrWhiteSpace(postalCode) || string.IsNullOrWhiteSpace(rule.Pattern))
             return false;
 
         var normalized = Normalize(postalCode);
@@ -30,8 +30,8 @@ public partial class PostcodeMatcher : IPostcodeMatcher
         {
             PostcodeMatchType.Prefix => MatchPrefix(normalized, pattern),
             PostcodeMatchType.OutcodeRange => MatchOutcodeRange(normalized, pattern),
-            // For numeric range, use uppercase-only (preserve hyphens for ZIP+4)
-            PostcodeMatchType.NumericRange => MatchNumericRange(postalCode.ToUpperInvariant(), pattern),
+            // For numeric range, trim and uppercase (preserve hyphens for ZIP+4)
+            PostcodeMatchType.NumericRange => MatchNumericRange(postalCode.Trim().ToUpperInvariant(), pattern),
             PostcodeMatchType.Exact => MatchExact(normalized, pattern),
             _ => false
         };
@@ -97,6 +97,9 @@ public partial class PostcodeMatcher : IPostcodeMatcher
     private static bool MatchPrefix(string normalized, string pattern)
     {
         var normalizedPattern = Normalize(pattern);
+        if (string.IsNullOrEmpty(normalizedPattern))
+            return false;
+
         return normalized.StartsWith(normalizedPattern, StringComparison.OrdinalIgnoreCase);
     }
 
@@ -120,15 +123,17 @@ public partial class PostcodeMatcher : IPostcodeMatcher
             if (string.IsNullOrEmpty(outcode))
                 return false;
 
-            // Parse prefix letters and numeric parts
-            var (startPrefix, startNum) = ParseUkOutcode(startOutcode);
-            var (endPrefix, endNum) = ParseUkOutcode(endOutcode);
-
-            // Must have same letter prefix in range
-            if (!string.Equals(startPrefix, endPrefix, StringComparison.OrdinalIgnoreCase))
+            // Parse prefix letters and numeric parts, rejecting invalid outcodes
+            if (!TryParseUkOutcode(startOutcode, out var startPrefix, out var startNum) ||
+                !TryParseUkOutcode(endOutcode, out var endPrefix, out var endNum) ||
+                !TryParseUkOutcode(outcode, out var outcodePrefix, out var outcodeNum))
+            {
                 return false;
+            }
 
-            var (outcodePrefix, outcodeNum) = ParseUkOutcode(outcode);
+            // Must have same letter prefix in range and valid ordering
+            if (!string.Equals(startPrefix, endPrefix, StringComparison.OrdinalIgnoreCase) || startNum > endNum)
+                return false;
 
             // Must match the prefix and be within numeric range
             if (!string.Equals(outcodePrefix, startPrefix, StringComparison.OrdinalIgnoreCase))
@@ -154,16 +159,16 @@ public partial class PostcodeMatcher : IPostcodeMatcher
             if (parts.Length != 2)
                 return false;
 
-            // Extract only numeric portion from postcode (handles formats like "90210-1234")
-            var numericPostcode = ExtractLeadingDigits(normalized);
+            // Extract only numeric portion from trimmed postcode (handles formats like "90210-1234")
+            var numericPostcode = ExtractLeadingDigits(normalized.Trim());
             if (string.IsNullOrEmpty(numericPostcode))
                 return false;
 
-            if (!long.TryParse(numericPostcode, out var postcodeNum))
+            if (!long.TryParse(numericPostcode, NumberStyles.Integer, CultureInfo.InvariantCulture, out var postcodeNum))
                 return false;
-            if (!long.TryParse(parts[0].Trim(), out var startNum))
+            if (!long.TryParse(parts[0].Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out var startNum))
                 return false;
-            if (!long.TryParse(parts[1].Trim(), out var endNum))
+            if (!long.TryParse(parts[1].Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out var endNum))
                 return false;
 
             return postcodeNum >= startNum && postcodeNum <= endNum;
@@ -199,29 +204,54 @@ public partial class PostcodeMatcher : IPostcodeMatcher
     }
 
     /// <summary>
-    /// Parses UK outcode into prefix letters and numeric part.
+    /// Parses a UK outcode into prefix letters and numeric part, rejecting malformed outcodes.
     /// e.g., "IV21" -> ("IV", 21), "SW1A" -> ("SW", 1), "EC1" -> ("EC", 1)
     /// </summary>
-    private static (string Prefix, int Number) ParseUkOutcode(string outcode)
+    private static bool TryParseUkOutcode(string outcode, out string prefix, out int number)
     {
+        prefix = string.Empty;
+        number = 0;
+
+        if (string.IsNullOrWhiteSpace(outcode))
+        {
+            return false;
+        }
+
         // Find where letters end and numbers begin
         var prefixEnd = 0;
         for (var i = 0; i < outcode.Length; i++)
         {
-            if (char.IsLetter(outcode[i]))
+            if (char.IsAsciiLetter(outcode[i]))
                 prefixEnd = i + 1;
             else
                 break;
         }
 
-        var prefix = outcode[..prefixEnd];
+        // UK outcode area is 1-2 letters
+        if (prefixEnd is < 1 or > 2)
+        {
+            return false;
+        }
+
         var remainder = outcode[prefixEnd..];
 
         // Extract just the numeric portion (handles outcodes like "SW1A" where A is after the number)
         var numericPart = ExtractLeadingDigits(remainder);
-        int.TryParse(numericPart, out var number);
+        if (numericPart.Length is < 1 or > 2 ||
+            !int.TryParse(numericPart, NumberStyles.Integer, CultureInfo.InvariantCulture, out number))
+        {
+            return false;
+        }
 
-        return (prefix, number);
+        // Any suffix after digits may only be a single trailing ASCII letter (e.g. SW1A)
+        var trailing = remainder[numericPart.Length..];
+        if (trailing.Length > 1 || (trailing.Length == 1 && !char.IsAsciiLetter(trailing[0])))
+        {
+            return false;
+        }
+
+        prefix = outcode[..prefixEnd];
+        return true;
     }
 
     /// <summary>

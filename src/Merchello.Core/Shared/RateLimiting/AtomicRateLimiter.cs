@@ -6,13 +6,15 @@ namespace Merchello.Core.Shared.RateLimiting;
 
 /// <summary>
 /// Thread-safe rate limiter using ConcurrentDictionary with atomic operations.
-/// Uses a sliding window approach with automatic cleanup of expired entries.
+/// Uses a sliding window approach with automatic cleanup of expired entries and bounded capacity.
 /// </summary>
 public class AtomicRateLimiter : IRateLimiter, IDisposable
 {
+    private const int MaxBuckets = 50_000;
     private readonly ConcurrentDictionary<string, RateLimitBucket> _buckets = new();
     private readonly Timer _cleanupTimer;
-    private bool _disposed;
+    private int _disposed;
+    private int _cleanupRunning;
 
     /// <summary>
     /// Interval at which expired entries are cleaned up.
@@ -21,7 +23,8 @@ public class AtomicRateLimiter : IRateLimiter, IDisposable
 
     public AtomicRateLimiter()
     {
-        // Start background cleanup timer
+        // Start background cleanup timer without capturing ambient ExecutionContext
+        using var suppressFlow = ExecutionContext.SuppressFlow();
         _cleanupTimer = new Timer(CleanupExpiredEntries, null, CleanupInterval, CleanupInterval);
     }
 
@@ -30,20 +33,32 @@ public class AtomicRateLimiter : IRateLimiter, IDisposable
     {
         var now = DateTime.UtcNow;
 
-        // Get or create bucket for this key
-        var bucket = _buckets.GetOrAdd(key, _ => new RateLimitBucket());
-
-        // Atomically increment and get result
-        var (count, expiry) = bucket.IncrementAndGet(now, window);
-
-        // Check if rate limit exceeded
-        if (count > maxAttempts)
+        if (_buckets.Count >= MaxBuckets)
         {
-            var retryAfter = expiry - now;
-            return RateLimitResult.RateLimited(count, maxAttempts, retryAfter > TimeSpan.Zero ? retryAfter : null);
+            EnforceCapacity(now);
         }
 
-        return RateLimitResult.Allowed(count, maxAttempts);
+        // Loop handles the rare case where a bucket was retired by cleanup concurrently with GetOrAdd.
+        for (var attempt = 0; attempt < 4; attempt++)
+        {
+            var bucket = _buckets.GetOrAdd(key, _ => new RateLimitBucket());
+
+            if (bucket.TryIncrementAndGet(now, window, out var count, out var expiry))
+            {
+                if (count > maxAttempts)
+                {
+                    var retryAfter = expiry - now;
+                    return RateLimitResult.RateLimited(count, maxAttempts, retryAfter > TimeSpan.Zero ? retryAfter : null);
+                }
+
+                return RateLimitResult.Allowed(count, maxAttempts);
+            }
+
+            // Bucket was retired concurrently; ensure it is removed before retrying.
+            _buckets.TryRemove(new KeyValuePair<string, RateLimitBucket>(key, bucket));
+        }
+
+        return RateLimitResult.Allowed(1, maxAttempts);
     }
 
     /// <inheritdoc />
@@ -59,29 +74,88 @@ public class AtomicRateLimiter : IRateLimiter, IDisposable
     /// <inheritdoc />
     public void Reset(string key)
     {
-        _buckets.TryRemove(key, out _);
+        if (_buckets.TryRemove(key, out var bucket))
+        {
+            bucket.Retire();
+        }
+    }
+
+    private void EnforceCapacity(DateTime now)
+    {
+        if (Interlocked.CompareExchange(ref _cleanupRunning, 1, 0) != 0)
+        {
+            return;
+        }
+
+        try
+        {
+            SweepExpired(now);
+
+            var excess = _buckets.Count - (MaxBuckets * 9 / 10);
+            if (excess <= 0)
+            {
+                return;
+            }
+
+            var toEvict = _buckets
+                .OrderBy(kvp => kvp.Value.GetExpiry())
+                .Take(excess)
+                .ToList();
+
+            foreach (var kvp in toEvict)
+            {
+                if (_buckets.TryRemove(kvp))
+                {
+                    kvp.Value.Retire();
+                }
+            }
+        }
+        finally
+        {
+            Volatile.Write(ref _cleanupRunning, 0);
+        }
     }
 
     private void CleanupExpiredEntries(object? state)
     {
-        if (_disposed) return;
-
-        var now = DateTime.UtcNow;
-        var keysToRemove = _buckets
-            .Where(kvp => kvp.Value.IsExpired(now))
-            .Select(kvp => kvp.Key)
-            .ToList();
-
-        foreach (var key in keysToRemove)
+        if (Volatile.Read(ref _disposed) != 0)
         {
-            _buckets.TryRemove(key, out _);
+            return;
+        }
+
+        if (Interlocked.CompareExchange(ref _cleanupRunning, 1, 0) != 0)
+        {
+            return;
+        }
+
+        try
+        {
+            SweepExpired(DateTime.UtcNow);
+        }
+        finally
+        {
+            Volatile.Write(ref _cleanupRunning, 0);
+        }
+    }
+
+    private void SweepExpired(DateTime now)
+    {
+        foreach (var kvp in _buckets)
+        {
+            if (kvp.Value.TryRetireIfExpired(now))
+            {
+                _buckets.TryRemove(kvp);
+            }
         }
     }
 
     public void Dispose()
     {
-        if (_disposed) return;
-        _disposed = true;
+        if (Interlocked.Exchange(ref _disposed, 1) != 0)
+        {
+            return;
+        }
+
         _cleanupTimer.Dispose();
         _buckets.Clear();
     }

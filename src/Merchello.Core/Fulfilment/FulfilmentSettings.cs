@@ -41,7 +41,12 @@ public class FulfilmentSettings
     /// </summary>
     public TimeSpan GetNextRetryDelay(int retryCount)
     {
+        if (RetryDelaysMinutes == null || RetryDelaysMinutes.Length == 0)
+        {
+            return TimeSpan.FromMinutes(5);
+        }
+
         var index = Math.Clamp(retryCount, 0, RetryDelaysMinutes.Length - 1);
-        return TimeSpan.FromMinutes(RetryDelaysMinutes[index]);
+        return TimeSpan.FromMinutes(Math.Max(1, RetryDelaysMinutes[index]));
     }
 }

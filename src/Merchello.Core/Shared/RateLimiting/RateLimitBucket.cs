@@ -9,15 +9,23 @@ internal sealed class RateLimitBucket
     private readonly object _lock = new();
     private int _count;
     private DateTime _expiry = DateTime.MinValue;
+    private bool _removed;
 
     /// <summary>
     /// Atomically increments the counter, resetting if the window has expired.
+    /// Returns false if this bucket has already been retired by cleanup.
     /// </summary>
-    /// <returns>The new count and expiry time.</returns>
-    public (int count, DateTime expiry) IncrementAndGet(DateTime now, TimeSpan window)
+    public bool TryIncrementAndGet(DateTime now, TimeSpan window, out int count, out DateTime expiry)
     {
         lock (_lock)
         {
+            if (_removed)
+            {
+                count = 0;
+                expiry = DateTime.MinValue;
+                return false;
+            }
+
             if (now >= _expiry)
             {
                 _count = 1;
@@ -27,7 +35,10 @@ internal sealed class RateLimitBucket
             {
                 _count++;
             }
-            return (_count, _expiry);
+
+            count = _count;
+            expiry = _expiry;
+            return true;
         }
     }
 
@@ -38,18 +49,47 @@ internal sealed class RateLimitBucket
     {
         lock (_lock)
         {
-            return now >= _expiry ? 0 : _count;
+            return _removed || now >= _expiry ? 0 : _count;
         }
     }
 
     /// <summary>
-    /// Checks if this bucket has expired.
+    /// Atomically marks this bucket as removed if it is currently expired.
+    /// Prevents TOCTOU races where cleanup deletes a concurrently renewed bucket.
     /// </summary>
-    public bool IsExpired(DateTime now)
+    public bool TryRetireIfExpired(DateTime now)
     {
         lock (_lock)
         {
-            return now >= _expiry;
+            if (_removed || now < _expiry)
+            {
+                return false;
+            }
+
+            _removed = true;
+            return true;
+        }
+    }
+
+    /// <summary>
+    /// Unconditionally marks this bucket as removed (used for reset or capacity eviction).
+    /// </summary>
+    public void Retire()
+    {
+        lock (_lock)
+        {
+            _removed = true;
+        }
+    }
+
+    /// <summary>
+    /// Gets the current expiry timestamp safely.
+    /// </summary>
+    public DateTime GetExpiry()
+    {
+        lock (_lock)
+        {
+            return _expiry;
         }
     }
 }

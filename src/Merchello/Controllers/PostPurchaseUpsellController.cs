@@ -1,11 +1,16 @@
+using Merchello.Core.Accounting.Services.Interfaces;
+using Merchello.Core.Customers.Services.Interfaces;
 using Merchello.Core.Upsells.Dtos;
 using Merchello.Core.Upsells.Services.Interfaces;
 using Merchello.Core.Upsells.Services.Parameters;
+using Merchello.Services;
+using Microsoft.AspNetCore.DataProtection;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.Extensions.Logging;
 using Umbraco.Cms.Core.Media;
 using Umbraco.Cms.Core.PropertyEditors;
+using Umbraco.Cms.Core.Security;
 using Umbraco.Cms.Core.Services;
 
 namespace Merchello.Controllers;
@@ -19,6 +24,10 @@ public class PostPurchaseUpsellController(
     IPostPurchaseUpsellService postPurchaseService,
     IMediaService mediaService,
     MediaUrlGeneratorCollection mediaUrlGenerators,
+    IDataProtectionProvider dataProtectionProvider,
+    IInvoiceService invoiceService,
+    ICustomerService customerService,
+    IMemberManager memberManager,
     ILogger<PostPurchaseUpsellController> logger) : ControllerBase
 {
     /// <summary>
@@ -28,7 +37,7 @@ public class PostPurchaseUpsellController(
     public async Task<ActionResult<PostPurchaseUpsellsDto>> GetUpsells(
         Guid invoiceId, CancellationToken ct)
     {
-        if (!HasValidConfirmationToken(invoiceId))
+        if (!await IsAuthorizedForInvoiceAsync(invoiceId, ct))
             return StatusCode(StatusCodes.Status403Forbidden, "You do not have permission to access this post-purchase session.");
 
         var result = await postPurchaseService.GetAvailableUpsellsAsync(invoiceId, ct);
@@ -45,7 +54,7 @@ public class PostPurchaseUpsellController(
     public async Task<ActionResult<PostPurchasePreviewDto>> Preview(
         Guid invoiceId, [FromBody] PreviewPostPurchaseDto request, CancellationToken ct)
     {
-        if (!HasValidConfirmationToken(invoiceId))
+        if (!await IsAuthorizedForInvoiceAsync(invoiceId, ct))
             return StatusCode(StatusCodes.Status403Forbidden, "You do not have permission to access this post-purchase session.");
 
         var result = await postPurchaseService.PreviewAddToOrderAsync(
@@ -67,7 +76,7 @@ public class PostPurchaseUpsellController(
     public async Task<ActionResult<PostPurchaseResultDto>> AddToOrder(
         Guid invoiceId, [FromBody] AddPostPurchaseUpsellDto request, CancellationToken ct)
     {
-        if (!HasValidConfirmationToken(invoiceId))
+        if (!await IsAuthorizedForInvoiceAsync(invoiceId, ct))
             return StatusCode(StatusCodes.Status403Forbidden, "You do not have permission to access this post-purchase session.");
 
         var result = await postPurchaseService.AddToOrderAsync(
@@ -91,23 +100,41 @@ public class PostPurchaseUpsellController(
     [HttpPost("{invoiceId:guid}/skip")]
     public async Task<ActionResult> Skip(Guid invoiceId, CancellationToken ct)
     {
-        if (!HasValidConfirmationToken(invoiceId))
+        if (!await IsAuthorizedForInvoiceAsync(invoiceId, ct))
             return StatusCode(StatusCodes.Status403Forbidden, "You do not have permission to access this post-purchase session.");
 
         var result = await postPurchaseService.SkipUpsellsAsync(invoiceId, ct);
         return result.Success ? NoContent() : BadRequest(result.ErrorMessage);
     }
 
-    private bool HasValidConfirmationToken(Guid invoiceId)
+    private async Task<bool> IsAuthorizedForInvoiceAsync(Guid invoiceId, CancellationToken ct)
     {
         var confirmationToken = Request.Cookies[Core.Constants.Cookies.ConfirmationToken];
-        if (!Guid.TryParse(confirmationToken, out var tokenInvoiceId) || tokenInvoiceId != invoiceId)
+        if (!ConfirmationTokenHelper.TryValidateToken(dataProtectionProvider, confirmationToken, invoiceId))
         {
             logger.LogWarning(
-                "Unauthorized post-purchase API access attempt for invoice {InvoiceId}. Token: {Token}",
+                "Unauthorized post-purchase API access attempt for invoice {InvoiceId}. Confirmation token status: {TokenStatus}",
                 invoiceId,
-                confirmationToken ?? "missing");
+                string.IsNullOrWhiteSpace(confirmationToken) ? "missing" : "invalid");
             return false;
+        }
+
+        var currentMember = await memberManager.GetCurrentMemberAsync();
+        if (currentMember != null)
+        {
+            var invoice = await invoiceService.GetInvoiceAsync(invoiceId, ct);
+            if (invoice != null && invoice.CustomerId != Guid.Empty)
+            {
+                var customer = await customerService.GetByMemberKeyAsync(currentMember.Key, ct);
+                if (customer == null || customer.Id != invoice.CustomerId)
+                {
+                    logger.LogWarning(
+                        "Authenticated member {MemberKey} attempted to access post-purchase session for invoice {InvoiceId} owned by another customer",
+                        currentMember.Key,
+                        invoiceId);
+                    return false;
+                }
+            }
         }
 
         return true;

@@ -112,13 +112,24 @@ public class CheckoutSessionService(
             ? parameters.Billing
             : (parameters.Shipping ?? parameters.Billing);
 
-        // If shipping country changed, clear shipping selections as they may no longer be valid
+        // If shipping country changed, clear shipping selections and quotes as they may no longer be valid
         var oldShippingCountry = checkoutSession.ShippingAddress.CountryCode;
         var newShippingCountry = newShippingAddress.CountryCode;
+        var oldShippingRegion = checkoutSession.ShippingAddress.CountyState?.RegionCode;
+        var newShippingRegion = newShippingAddress.CountyState?.RegionCode;
+        var oldShippingPostal = checkoutSession.ShippingAddress.PostalCode;
+        var newShippingPostal = newShippingAddress.PostalCode;
+
         if (!string.Equals(oldShippingCountry, newShippingCountry, StringComparison.OrdinalIgnoreCase))
         {
             checkoutSession.SelectedShippingOptions.Clear();
             checkoutSession.SelectedDeliveryDates.Clear();
+            checkoutSession.QuotedShippingCosts.Clear();
+        }
+        else if (!string.Equals(oldShippingRegion, newShippingRegion, StringComparison.OrdinalIgnoreCase) ||
+                 !string.Equals(oldShippingPostal, newShippingPostal, StringComparison.OrdinalIgnoreCase))
+        {
+            checkoutSession.QuotedShippingCosts.Clear();
         }
 
         checkoutSession.BillingAddress = parameters.Billing;

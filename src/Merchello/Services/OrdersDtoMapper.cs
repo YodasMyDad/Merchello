@@ -58,12 +58,14 @@ public class OrdersDtoMapper(
         var orders = invoice.Orders?.ToList() ?? [];
         var payments = invoice.Payments?.ToList() ?? [];
 
-        // Use centralized payment status calculation from PaymentService
+        // Use centralized payment status calculation from PaymentService (includes store currency balance)
         var paymentDetails = paymentService.CalculatePaymentStatus(new CalculatePaymentStatusParameters
         {
             Payments = payments,
             InvoiceTotal = invoice.Total,
-            CurrencyCode = invoice.CurrencyCode
+            CurrencyCode = invoice.CurrencyCode,
+            InvoiceTotalInStoreCurrency = invoice.TotalInStoreCurrency,
+            StoreCurrencyCode = invoice.StoreCurrencyCode
         });
 
         var itemCount = GetItemCount(orders, li => li.LineItemType != LineItemType.Discount);
@@ -84,6 +86,8 @@ public class OrdersDtoMapper(
             StoreCurrencySymbol = _currencyService.GetCurrency(invoice.StoreCurrencyCode).Symbol,
             Total = invoice.Total,
             TotalInStoreCurrency = invoice.TotalInStoreCurrency,
+            BalanceDue = paymentDetails.BalanceDue,
+            BalanceDueInStoreCurrency = paymentDetails.BalanceDueInStoreCurrency,
             IsMultiCurrency = !string.Equals(invoice.CurrencyCode, invoice.StoreCurrencyCode, StringComparison.OrdinalIgnoreCase),
             PaymentStatus = paymentDetails.Status,
             PaymentStatusDisplay = paymentDetails.StatusDisplay,
@@ -94,7 +98,10 @@ public class OrdersDtoMapper(
             ItemCount = itemCount,
             DeliveryStatus = deliveryStatus,
             DueDate = invoice.DueDate,
-            IsOverdue = invoice.DueDate.HasValue && invoice.DueDate.Value < DateTime.UtcNow && paymentDetails.BalanceDue > 0,
+            IsOverdue = invoice.DueDate.HasValue &&
+                        invoice.DueDate.Value < DateTime.UtcNow &&
+                        paymentDetails.Status != InvoicePaymentStatus.Refunded &&
+                        paymentDetails.BalanceDue > 0,
             DaysUntilDue = invoice.DueDate.HasValue ? (int)(invoice.DueDate.Value.Date - DateTime.UtcNow.Date).TotalDays : null,
             SourceType = invoice.Source?.Type,
             SourceName = invoice.Source?.SourceName ?? invoice.Source?.DisplayName,
@@ -133,7 +140,7 @@ public class OrdersDtoMapper(
             .Where(li => li.LineItemType == LineItemType.Discount)
             .ToList();
 
-        var discountTotal = discountLineItems.Sum(li => Math.Abs(li.Amount));
+        var discountTotal = invoice.Discount;
 
         // Map discount line items to DTOs for display
         var discounts = discountLineItems.Select(d => new DiscountLineItemDto
@@ -355,9 +362,11 @@ public class OrdersDtoMapper(
                                        string.IsNullOrWhiteSpace(order.FulfilmentProviderReference) &&
                                        invoicePaymentStatus == InvoicePaymentStatus.Paid;
 
-        var deliveryMethod = shippingOptionNames.TryGetValue(order.ShippingOptionId, out var name)
-            ? name
-            : "Unknown";
+        var deliveryMethod = !string.IsNullOrWhiteSpace(order.ShippingServiceName)
+            ? order.ShippingServiceName
+            : shippingOptionNames.TryGetValue(order.ShippingOptionId, out var name)
+                ? name
+                : "Unknown";
 
         var lineItems = order.LineItems?
             .Where(li => li.LineItemType == LineItemType.Product

@@ -510,4 +510,28 @@ public class ProductFilterService(
         scope.Complete();
         return result;
     }
+
+    /// <summary>
+    /// Gets product counts per filter ID using a lightweight database aggregation query.
+    /// </summary>
+    public async Task<Dictionary<Guid, int>> GetProductCountsForFiltersAsync(
+        IEnumerable<Guid> filterIds,
+        CancellationToken cancellationToken = default)
+    {
+        var idList = filterIds.Distinct().ToList();
+        if (idList.Count == 0)
+        {
+            return [];
+        }
+
+        using var scope = efCoreScopeProvider.CreateScope();
+        var counts = await scope.ExecuteWithContextAsync(async db =>
+            await db.ProductFilters
+                .AsNoTracking()
+                .Where(f => idList.Contains(f.Id))
+                .Select(f => new { f.Id, Count = f.Products.Count })
+                .ToDictionaryAsync(x => x.Id, x => x.Count, cancellationToken));
+        scope.Complete();
+        return counts;
+    }
 }

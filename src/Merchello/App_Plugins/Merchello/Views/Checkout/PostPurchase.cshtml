@@ -1,6 +1,8 @@
 @model CheckoutViewModel
+@using Merchello.Models
+@using Merchello.Core.Checkout.Models
 @{
-    Layout = "~/App_Plugins/Merchello/Views/Checkout/_Layout.cshtml";
+    Layout = "Checkout/_Layout";
     var invoiceId = ViewData["InvoiceId"] as Guid?;
     var confirmationUrl = ViewData["ConfirmationUrl"] as string ?? "/";
 }

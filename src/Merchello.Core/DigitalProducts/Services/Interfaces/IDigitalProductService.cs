@@ -18,6 +18,14 @@ public interface IDigitalProductService
         CancellationToken ct = default);
 
     /// <summary>
+    /// Creates download links for all digital products in an invoice and indicates
+    /// whether new links were created or existing links were returned.
+    /// </summary>
+    Task<CrudResult<CreateDownloadLinksResult>> CreateDownloadLinksWithStatusAsync(
+        CreateDownloadLinksParameters parameters,
+        CancellationToken ct = default);
+
+    /// <summary>
     /// Validates a download token and returns the download link if valid.
     /// </summary>
     Task<CrudResult<DownloadLink>> ValidateDownloadTokenAsync(

@@ -47,6 +47,7 @@ using Merchello.Core.ProductSync.Services;
 using Merchello.Core.ProductSync.Services.Interfaces;
 using Merchello.Core.Shared.Extensions;
 using Merchello.Core.Shared.Models;
+using Merchello.Core.Shared.Security;
 using Merchello.Core.Shared.Services;
 using Merchello.Core.Shared.Services.Interfaces;
 using Merchello.Core.Caching.Models;
@@ -211,7 +212,7 @@ public static class Startup
                 w.Ignore(SqlServerEventId.SavepointsDisabledBecauseOfMARS);
                 w.Ignore(RelationalEventId.MultipleCollectionIncludeWarning);
             });
-        });
+        }, shareUmbracoConnection: true);
 
         // Core settings (currency, tax, store defaults)
         builder.Services.Configure<MerchelloSettings>(builder.Config.GetSection("Merchello"));
@@ -249,28 +250,41 @@ public static class Startup
 
         builder.Services.AddRateLimiter(options =>
         {
-            options.AddFixedWindowLimiter("downloads", limiterOptions =>
+            options.RejectionStatusCode = StatusCodes.Status429TooManyRequests;
+            options.AddPolicy("downloads", httpContext =>
             {
-                limiterOptions.PermitLimit = 30;
-                limiterOptions.Window = TimeSpan.FromMinutes(1);
-                limiterOptions.QueueProcessingOrder = QueueProcessingOrder.OldestFirst;
-                limiterOptions.QueueLimit = 5;
+                var partitionKey = httpContext.User.Identity?.IsAuthenticated == true &&
+                                   !string.IsNullOrWhiteSpace(httpContext.User.Identity.Name)
+                    ? $"user:{httpContext.User.Identity.Name}"
+                    : $"ip:{httpContext.Connection.RemoteIpAddress?.ToString() ?? "unknown"}";
+
+                return RateLimitPartition.GetFixedWindowLimiter(partitionKey, _ => new FixedWindowRateLimiterOptions
+                {
+                    PermitLimit = 30,
+                    Window = TimeSpan.FromMinutes(1),
+                    QueueProcessingOrder = QueueProcessingOrder.OldestFirst,
+                    QueueLimit = 5
+                });
             });
         });
 
         // Keep Merchello middleware registration internal once the host has opted in.
         builder.Services.AddTransient<IStartupFilter, MerchelloStartupFilter>();
 
-        // Register Merchello SignalR hubs via Umbraco's pipeline filter (no Program.cs changes required).
+        // Register Merchello rate limiter (post-routing so [EnableRateLimiting] metadata is visible)
+        // and SignalR hubs via Umbraco's pipeline filter (no Program.cs changes required).
         builder.Services.Configure<UmbracoPipelineOptions>(options =>
             options.AddFilter(new UmbracoPipelineFilter(
                 "Merchello",
+                postRouting: app => app.UseRateLimiter(),
                 endpoints: app => app.UseEndpoints(endpoints => endpoints.MapMerchelloHubs()))));
 
         builder.Services.Configure<RazorViewEngineOptions>(options =>
         {
             options.ViewLocationFormats.Add("/Views/{1}/{0}.cshtml");
             options.ViewLocationFormats.Add("/Views/Shared/{0}.cshtml");
+            options.ViewLocationFormats.Add("/Views/{0}.cshtml");
+            options.ViewLocationFormats.Add("/App_Plugins/Merchello/Views/{0}.cshtml");
             options.ViewLocationFormats.Add("/Views/Emails/{0}.cshtml");
             options.ViewLocationFormats.Add("/Views/Emails/Shared/{0}.cshtml");
             options.ViewLocationFormats.Add("/App_Plugins/Merchello/Views/Emails/{0}.cshtml");
@@ -307,23 +321,24 @@ public static class Startup
             // Keep client timeout uncapped and disable auto-redirect to revalidate each hop.
             client.Timeout = Timeout.InfiniteTimeSpan;
             client.DefaultRequestHeaders.UserAgent.ParseAdd("Merchello-ProductSync/1.0");
-        }).ConfigurePrimaryHttpMessageHandler(() => new SocketsHttpHandler
-        {
-            AllowAutoRedirect = false,
-            AutomaticDecompression = DecompressionMethods.GZip | DecompressionMethods.Deflate | DecompressionMethods.Brotli
-        });
+        }).ConfigurePrimaryHttpMessageHandler(() => UrlSecurityValidator.CreateSafeSocketsHttpHandler(
+            DecompressionMethods.GZip | DecompressionMethods.Deflate | DecompressionMethods.Brotli));
         builder.Services.AddHttpClient("Webhooks", client =>
         {
             // Per-subscription webhook timeout is enforced via cancellation tokens in WebhookDispatcher.
             // Keep HttpClient timeout uncapped to avoid a hidden global 100s ceiling.
             client.Timeout = Timeout.InfiniteTimeSpan;
-        });
+        }).ConfigurePrimaryHttpMessageHandler(() => UrlSecurityValidator.CreateSafeSocketsHttpHandler());
         builder.Services.AddHttpClient("UcpWebhooks", client =>
         {
-            // Per-request UCP webhook timeout is enforced in UcpOrderWebhookHandler via client.Timeout.
-            // Keep the factory default uncapped so the per-request assignment is the effective ceiling.
+            // Per-request UCP webhook timeout is enforced in UcpOrderWebhookHandler via CancellationToken.
+            // Keep the factory default uncapped so per-request timeouts are the effective ceiling.
             client.Timeout = Timeout.InfiniteTimeSpan;
-        });
+        }).ConfigurePrimaryHttpMessageHandler(() => UrlSecurityValidator.CreateSafeSocketsHttpHandler());
+        builder.Services.AddHttpClient("UcpAgentProfile", client =>
+        {
+            client.Timeout = TimeSpan.FromSeconds(10);
+        }).ConfigurePrimaryHttpMessageHandler(() => UrlSecurityValidator.CreateSafeSocketsHttpHandler());
         builder.Services.AddHttpClient("UcpFlowStrict", client =>
         {
             // Strict UCP flow tester executes real signed HTTP calls to local API routes.
@@ -333,6 +348,32 @@ public static class Startup
         builder.Services.AddHttpClient("GoogleAutoDiscount", client =>
         {
             client.Timeout = TimeSpan.FromSeconds(10);
+        });
+        builder.Services.AddHttpClient("FedEx", client =>
+        {
+            client.Timeout = TimeSpan.FromSeconds(30);
+        }).ConfigurePrimaryHttpMessageHandler(() => new SocketsHttpHandler
+        {
+            AutomaticDecompression = DecompressionMethods.GZip | DecompressionMethods.Deflate
+        });
+        builder.Services.AddHttpClient("UPS", client =>
+        {
+            client.Timeout = TimeSpan.FromSeconds(30);
+        }).ConfigurePrimaryHttpMessageHandler(() => new SocketsHttpHandler
+        {
+            AutomaticDecompression = DecompressionMethods.GZip | DecompressionMethods.Deflate
+        });
+        builder.Services.AddHttpClient("ShipBob", client =>
+        {
+            client.Timeout = TimeSpan.FromSeconds(30);
+        });
+        builder.Services.AddHttpClient("WorldPay", client =>
+        {
+            client.Timeout = TimeSpan.FromSeconds(30);
+        });
+        builder.Services.AddHttpClient("AddressLookup", client =>
+        {
+            client.Timeout = TimeSpan.FromSeconds(15);
         });
 
         // Register Merchello cache refresher for distributed cache invalidation
@@ -408,7 +449,7 @@ public static class Startup
         builder.Services.AddScoped<IOrderStatusHandler, DefaultOrderStatusHandler>();
         builder.Services.AddScoped<IOrderGroupingStrategyResolver, OrderGroupingStrategyResolver>();
         builder.Services.AddScoped<DefaultOrderGroupingStrategy>();
-        builder.Services.AddSingleton<IActionResolver, ActionResolver>();
+        builder.Services.AddScoped<IActionResolver, ActionResolver>();
         builder.Services.AddScoped<IAbandonedCheckoutService, AbandonedCheckoutService>();
 
         // Customers
@@ -532,7 +573,7 @@ public static class Startup
         builder.Services.AddSingleton<IEmailTokenResolver, EmailTokenResolver>();
         builder.Services.AddSingleton<IEmailTemplateDiscoveryService, EmailTemplateDiscoveryService>();
         builder.Services.AddSingleton<IMjmlCompiler, MjmlCompiler>();
-        builder.Services.AddSingleton<IEmailAttachmentResolver, EmailAttachmentResolver>();
+        builder.Services.AddScoped<IEmailAttachmentResolver, EmailAttachmentResolver>();
         builder.Services.AddSingleton<IEmailAttachmentStorageService, EmailAttachmentStorageService>();
         builder.Services.AddScoped<IEmailConfigurationService, EmailConfigurationService>();
         builder.Services.AddScoped<IEmailTemplateRenderer, EmailRazorViewRenderer>();
@@ -555,7 +596,7 @@ public static class Startup
         // Protocols
         builder.Services.AddScoped<ICommerceProtocolManager, CommerceProtocolManager>();
         builder.Services.AddScoped<IPaymentHandlerExporter, PaymentHandlerExporter>();
-        builder.Services.AddScoped<ISigningKeyStore, SigningKeyStore>();
+        builder.Services.AddSingleton<ISigningKeyStore, SigningKeyStore>();
         builder.Services.AddScoped<IWebhookSigner, WebhookSigner>();
         builder.Services.AddScoped<IUcpAgentProfileService, UcpAgentProfileService>();
         builder.Services.AddScoped<IUcpFlowTestService, UcpFlowTestService>();
@@ -579,7 +620,7 @@ public static class Startup
         // Front-End Rendering
         builder.Services.AddScoped<MerchelloPublishedElementFactory>();
         builder.Services.AddScoped<IMerchelloViewModelFactory, MerchelloViewModelFactory>();
-        builder.Services.AddSingleton<IRichTextRenderer, RichTextRenderer>();
+        builder.Services.AddScoped<IRichTextRenderer, RichTextRenderer>();
 
         // =====================================================
         // Background Services (Hosted Services)

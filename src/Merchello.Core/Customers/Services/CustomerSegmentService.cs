@@ -6,8 +6,8 @@ using Merchello.Core.Customers.Services.Interfaces;
 using Merchello.Core.Customers.Services.Parameters;
 using Merchello.Core.Data;
 using Merchello.Core.Notifications;
-using Merchello.Core.Notifications.Interfaces;
 using Merchello.Core.Notifications.CustomerSegmentNotifications;
+using Merchello.Core.Notifications.Interfaces;
 using Merchello.Core.Shared.Extensions;
 using Merchello.Core.Shared.Models;
 using Microsoft.EntityFrameworkCore;
@@ -26,6 +26,9 @@ public class CustomerSegmentService(
     IMerchelloNotificationPublisher notificationPublisher,
     ILogger<CustomerSegmentService> logger) : ICustomerSegmentService
 {
+    private const int SqlInClauseChunkSize = 500;
+    private const int AutomatedStatsPageSize = 1000;
+
     #region CRUD Operations
 
     /// <inheritdoc />
@@ -59,12 +62,23 @@ public class CustomerSegmentService(
         if (segmentIds.Count == 0)
             return [];
 
+        var distinctIds = segmentIds.Distinct().ToList();
         using var scope = efCoreScopeProvider.CreateScope();
         var result = await scope.ExecuteWithContextAsync(async db =>
-            await db.CustomerSegments
-                .AsNoTracking()
-                .Where(s => segmentIds.Contains(s.Id))
-                .ToListAsync(ct));
+        {
+            List<CustomerSegment> segments = [];
+            foreach (var chunk in distinctIds.Chunk(SqlInClauseChunkSize))
+            {
+                var chunkIds = chunk.ToList();
+                var batch = await db.CustomerSegments
+                    .AsNoTracking()
+                    .Where(s => chunkIds.Contains(s.Id))
+                    .ToListAsync(ct);
+                segments.AddRange(batch);
+            }
+
+            return segments;
+        });
         scope.Complete();
         return result;
     }
@@ -295,6 +309,7 @@ public class CustomerSegmentService(
         using var scope = efCoreScopeProvider.CreateScope();
         var result = await scope.ExecuteWithContextAsync(async db =>
             await db.CustomerSegmentMembers
+                .AsNoTracking()
                 .Where(m => m.SegmentId == segmentId)
                 .Select(m => m.CustomerId)
                 .ToListAsync(ct));
@@ -309,6 +324,7 @@ public class CustomerSegmentService(
         var result = await scope.ExecuteWithContextAsync(async db =>
         {
             var query = db.CustomerSegmentMembers
+                .AsNoTracking()
                 .Where(m => m.SegmentId == parameters.SegmentId)
                 .OrderByDescending(m => m.DateAdded);
 
@@ -316,7 +332,6 @@ public class CustomerSegmentService(
             var items = await query
                 .Skip((parameters.Page - 1) * parameters.PageSize)
                 .Take(parameters.PageSize)
-                .AsNoTracking()
                 .ToListAsync(ct);
 
             return new PaginatedList<CustomerSegmentMember>(items, totalCount, parameters.Page, parameters.PageSize);
@@ -336,60 +351,93 @@ public class CustomerSegmentService(
             return result;
         }
 
-        using var scope = efCoreScopeProvider.CreateScope();
+        var distinctCustomerIds = parameters.CustomerIds.Distinct().ToList();
 
-        // Verify segment exists and is manual
-        var segment = await scope.ExecuteWithContextAsync(async db =>
-            await db.CustomerSegments.FirstOrDefaultAsync(s => s.Id == parameters.SegmentId, ct));
-
-        if (segment == null)
+        try
         {
-            result.AddErrorMessage("Segment not found.");
+            using var scope = efCoreScopeProvider.CreateScope();
+
+            // Verify segment exists and is manual
+            var segment = await scope.ExecuteWithContextAsync(async db =>
+                await db.CustomerSegments.AsNoTracking().FirstOrDefaultAsync(s => s.Id == parameters.SegmentId, ct));
+
+            if (segment == null)
+            {
+                result.AddErrorMessage("Segment not found.");
+                scope.Complete();
+                return result;
+            }
+
+            if (segment.SegmentType != CustomerSegmentType.Manual)
+            {
+                result.AddErrorMessage("Cannot add members to automated segments. Membership is determined by criteria.");
+                scope.Complete();
+                return result;
+            }
+
+            // Get existing member IDs to avoid duplicates (chunked for SQL Server parameter limit)
+            var existingMemberIds = await scope.ExecuteWithContextAsync(async db =>
+            {
+                HashSet<Guid> existing = [];
+                foreach (var chunk in distinctCustomerIds.Chunk(SqlInClauseChunkSize))
+                {
+                    var chunkIds = chunk.ToList();
+                    var batch = await db.CustomerSegmentMembers
+                        .AsNoTracking()
+                        .Where(m => m.SegmentId == parameters.SegmentId && chunkIds.Contains(m.CustomerId))
+                        .Select(m => m.CustomerId)
+                        .ToListAsync(ct);
+
+                    foreach (var id in batch)
+                    {
+                        existing.Add(id);
+                    }
+                }
+
+                return existing;
+            });
+
+            var newCustomerIds = distinctCustomerIds.Where(id => !existingMemberIds.Contains(id)).ToList();
+
+            if (newCustomerIds.Count == 0)
+            {
+                result.AddWarningMessage("All specified customers are already members of this segment.");
+                result.ResultObject = true;
+                scope.Complete();
+                return result;
+            }
+
+            // Create membership records
+            var newMembers = newCustomerIds.Select(customerId =>
+                segmentFactory.CreateMember(parameters.SegmentId, customerId, parameters.AddedBy, parameters.Notes)).ToList();
+
+            await scope.ExecuteWithContextAsync<bool>(async db =>
+            {
+                db.CustomerSegmentMembers.AddRange(newMembers);
+                await db.SaveChangesAsync(ct);
+                return true;
+            });
             scope.Complete();
-            return result;
-        }
 
-        if (segment.SegmentType != CustomerSegmentType.Manual)
-        {
-            result.AddErrorMessage("Cannot add members to automated segments. Membership is determined by criteria.");
-            scope.Complete();
-            return result;
-        }
-
-        // Get existing member IDs to avoid duplicates
-        var existingMemberIds = await scope.ExecuteWithContextAsync(async db =>
-            await db.CustomerSegmentMembers
-                .Where(m => m.SegmentId == parameters.SegmentId && parameters.CustomerIds.Contains(m.CustomerId))
-                .Select(m => m.CustomerId)
-                .ToListAsync(ct));
-
-        var newCustomerIds = parameters.CustomerIds.Except(existingMemberIds).ToList();
-
-        if (newCustomerIds.Count == 0)
-        {
-            result.AddWarningMessage("All specified customers are already members of this segment.");
             result.ResultObject = true;
-            scope.Complete();
+            result.AddSuccessMessage($"Added {newMembers.Count} customer(s) to segment '{segment.Name}'.");
+            logger.LogInformation("Added {Count} customers to segment {SegmentId}", newMembers.Count, parameters.SegmentId);
+
             return result;
         }
-
-        // Create membership records
-        var newMembers = newCustomerIds.Select(customerId =>
-            segmentFactory.CreateMember(parameters.SegmentId, customerId, parameters.AddedBy, parameters.Notes)).ToList();
-
-        await scope.ExecuteWithContextAsync<bool>(async db =>
+        catch (DbUpdateException ex) when (IsUniqueConstraintViolation(ex))
         {
-            db.CustomerSegmentMembers.AddRange(newMembers);
-            await db.SaveChangesAsync(ct);
-            return true;
-        });
-        scope.Complete();
-
-        result.ResultObject = true;
-        result.AddSuccessMessage($"Added {newMembers.Count} customer(s) to segment '{segment.Name}'.");
-        logger.LogInformation("Added {Count} customers to segment {SegmentId}", newMembers.Count, parameters.SegmentId);
-
-        return result;
+            logger.LogWarning(ex, "Concurrent duplicate member addition detected for segment {SegmentId}", parameters.SegmentId);
+            result.AddWarningMessage("One or more specified customers were concurrently added to this segment.");
+            result.ResultObject = true;
+            return result;
+        }
+        catch (DbUpdateException ex) when (IsForeignKeyViolation(ex))
+        {
+            logger.LogWarning(ex, "Foreign key violation while adding members to segment {SegmentId}", parameters.SegmentId);
+            result.AddErrorMessage("Segment or one or more specified customers do not exist.");
+            return result;
+        }
     }
 
     /// <inheritdoc />
@@ -403,11 +451,13 @@ public class CustomerSegmentService(
             return result;
         }
 
+        var distinctCustomerIds = customerIds.Distinct().ToList();
+
         using var scope = efCoreScopeProvider.CreateScope();
 
         // Verify segment exists and is manual
         var segment = await scope.ExecuteWithContextAsync(async db =>
-            await db.CustomerSegments.FirstOrDefaultAsync(s => s.Id == segmentId, ct));
+            await db.CustomerSegments.AsNoTracking().FirstOrDefaultAsync(s => s.Id == segmentId, ct));
 
         if (segment == null)
         {
@@ -425,17 +475,27 @@ public class CustomerSegmentService(
 
         var removedCount = await scope.ExecuteWithContextAsync(async db =>
         {
-            var membersToRemove = await db.CustomerSegmentMembers
-                .Where(m => m.SegmentId == segmentId && customerIds.Contains(m.CustomerId))
-                .ToListAsync(ct);
-
-            if (membersToRemove.Count > 0)
+            var totalRemoved = 0;
+            foreach (var chunk in distinctCustomerIds.Chunk(SqlInClauseChunkSize))
             {
-                db.CustomerSegmentMembers.RemoveRange(membersToRemove);
+                var chunkIds = chunk.ToList();
+                var membersToRemove = await db.CustomerSegmentMembers
+                    .Where(m => m.SegmentId == segmentId && chunkIds.Contains(m.CustomerId))
+                    .ToListAsync(ct);
+
+                if (membersToRemove.Count > 0)
+                {
+                    db.CustomerSegmentMembers.RemoveRange(membersToRemove);
+                    totalRemoved += membersToRemove.Count;
+                }
+            }
+
+            if (totalRemoved > 0)
+            {
                 await db.SaveChangesAsync(ct);
             }
 
-            return membersToRemove.Count;
+            return totalRemoved;
         });
         scope.Complete();
 
@@ -463,6 +523,7 @@ public class CustomerSegmentService(
             using var scope = efCoreScopeProvider.CreateScope();
             var isMember = await scope.ExecuteWithContextAsync(async db =>
                 await db.CustomerSegmentMembers
+                    .AsNoTracking()
                     .AnyAsync(m => m.SegmentId == segmentId && m.CustomerId == customerId, ct));
             scope.Complete();
             return isMember;
@@ -481,19 +542,65 @@ public class CustomerSegmentService(
     /// <inheritdoc />
     public async Task<List<Guid>> GetCustomerSegmentIdsAsync(Guid customerId, CancellationToken ct = default)
     {
-        var segments = await GetAllAsync(ct);
-        List<Guid> matchingSegmentIds = [];
+        var activeSegments = (await GetAllAsync(ct))
+            .Where(s => s.IsActive)
+            .ToList();
 
-        foreach (var segment in segments.Where(s => s.IsActive))
+        if (activeSegments.Count == 0)
+            return [];
+
+        var manualSegmentIds = activeSegments
+            .Where(s => s.SegmentType == CustomerSegmentType.Manual)
+            .Select(s => s.Id)
+            .ToHashSet();
+
+        var automatedCriteria = activeSegments
+            .Where(s => s.SegmentType == CustomerSegmentType.Automated)
+            .Select(s => (SegmentId: s.Id, CriteriaSet: ParseCriteria(s)))
+            .Where(x => x.CriteriaSet.Criteria.Count > 0)
+            .ToList();
+
+        var matchingSet = new HashSet<Guid>();
+
+        // Batch check all manual memberships in a single query
+        if (manualSegmentIds.Count > 0)
         {
-            var isInSegment = await IsCustomerInSegmentAsync(segment.Id, customerId, ct);
-            if (isInSegment)
+            using var scope = efCoreScopeProvider.CreateScope();
+            var memberSegmentIds = await scope.ExecuteWithContextAsync(async db =>
+                await db.CustomerSegmentMembers
+                    .AsNoTracking()
+                    .Where(m => m.CustomerId == customerId)
+                    .Select(m => m.SegmentId)
+                    .ToListAsync(ct));
+            scope.Complete();
+
+            foreach (var segmentId in memberSegmentIds)
             {
-                matchingSegmentIds.Add(segment.Id);
+                if (manualSegmentIds.Contains(segmentId))
+                {
+                    matchingSet.Add(segmentId);
+                }
             }
         }
 
-        return matchingSegmentIds;
+        // Batch evaluate all automated segments against one fetched CustomerMetrics instance
+        if (automatedCriteria.Count > 0)
+        {
+            var matchedAutomatedIds = await criteriaEvaluator.EvaluateMultipleAsync(
+                customerId,
+                automatedCriteria,
+                ct);
+
+            foreach (var segmentId in matchedAutomatedIds)
+            {
+                matchingSet.Add(segmentId);
+            }
+        }
+
+        return activeSegments
+            .Where(s => matchingSet.Contains(s.Id))
+            .Select(s => s.Id)
+            .ToList();
     }
 
     /// <inheritdoc />
@@ -532,18 +639,32 @@ public class CustomerSegmentService(
         if (customerIds.Count == 0)
             return [];
 
+        var distinctIds = customerIds.Distinct().ToList();
         using var scope = efCoreScopeProvider.CreateScope();
-        // Fetch data and aggregate client-side to avoid SQLite ef_sum compatibility issue
-        var invoiceData = await scope.ExecuteWithContextAsync(async db =>
-            await db.Invoices
-                .Where(i => customerIds.Contains(i.CustomerId) && !i.IsDeleted && !i.IsCancelled)
-                .Select(i => new { i.CustomerId, Total = i.TotalInStoreCurrency ?? i.Total })
-                .ToListAsync(ct));
+        // Fetch data in chunks and aggregate client-side to avoid SQLite ef_sum and SQL Server 2100-param limits
+        var totals = await scope.ExecuteWithContextAsync(async db =>
+        {
+            Dictionary<Guid, decimal> spends = [];
+            foreach (var chunk in distinctIds.Chunk(SqlInClauseChunkSize))
+            {
+                var chunkIds = chunk.ToList();
+                var invoiceData = await db.Invoices
+                    .AsNoTracking()
+                    .Where(i => chunkIds.Contains(i.CustomerId) && !i.IsDeleted && !i.IsCancelled)
+                    .Select(i => new { i.CustomerId, Total = i.TotalInStoreCurrency ?? i.Total })
+                    .ToListAsync(ct);
+
+                foreach (var group in invoiceData.GroupBy(i => i.CustomerId))
+                {
+                    spends[group.Key] = spends.GetValueOrDefault(group.Key, 0m) + group.Sum(i => i.Total);
+                }
+            }
+
+            return spends;
+        });
         scope.Complete();
 
-        return invoiceData
-            .GroupBy(i => i.CustomerId)
-            .ToDictionary(g => g.Key, g => g.Sum(i => i.Total));
+        return totals;
     }
 
     /// <inheritdoc />
@@ -621,7 +742,7 @@ public class CustomerSegmentService(
         {
             using var scope = efCoreScopeProvider.CreateScope();
             var count = await scope.ExecuteWithContextAsync(async db =>
-                await db.CustomerSegmentMembers.CountAsync(m => m.SegmentId == segmentId, ct));
+                await db.CustomerSegmentMembers.AsNoTracking().CountAsync(m => m.SegmentId == segmentId, ct));
             scope.Complete();
             return count;
         }
@@ -642,15 +763,26 @@ public class CustomerSegmentService(
         if (segmentIds.Count == 0)
             return [];
 
+        var distinctSegmentIds = segmentIds.Distinct().ToList();
         Dictionary<Guid, int> result = [];
 
-        // Get all segments
+        // Get all segments (chunked for SQL Server parameter limit)
         using var scope = efCoreScopeProvider.CreateScope();
         var segments = await scope.ExecuteWithContextAsync(async db =>
-            await db.CustomerSegments
-                .AsNoTracking()
-                .Where(s => segmentIds.Contains(s.Id))
-                .ToListAsync(ct));
+        {
+            List<CustomerSegment> loaded = [];
+            foreach (var chunk in distinctSegmentIds.Chunk(SqlInClauseChunkSize))
+            {
+                var chunkIds = chunk.ToList();
+                var batch = await db.CustomerSegments
+                    .AsNoTracking()
+                    .Where(s => chunkIds.Contains(s.Id))
+                    .ToListAsync(ct);
+                loaded.AddRange(batch);
+            }
+
+            return loaded;
+        });
 
         var manualSegmentIds = segments
             .Where(s => s.SegmentType == CustomerSegmentType.Manual)
@@ -661,15 +793,30 @@ public class CustomerSegmentService(
             .Where(s => s.SegmentType == CustomerSegmentType.Automated)
             .ToList();
 
-        // Batch count for manual segments (single query)
+        // Batch count for manual segments (chunked)
         if (manualSegmentIds.Count > 0)
         {
             var manualCounts = await scope.ExecuteWithContextAsync(async db =>
-                await db.CustomerSegmentMembers
-                    .Where(m => manualSegmentIds.Contains(m.SegmentId))
-                    .GroupBy(m => m.SegmentId)
-                    .Select(g => new { SegmentId = g.Key, Count = g.Count() })
-                    .ToDictionaryAsync(x => x.SegmentId, x => x.Count, ct));
+            {
+                Dictionary<Guid, int> counts = [];
+                foreach (var chunk in manualSegmentIds.Chunk(SqlInClauseChunkSize))
+                {
+                    var chunkIds = chunk.ToList();
+                    var batchCounts = await db.CustomerSegmentMembers
+                        .AsNoTracking()
+                        .Where(m => chunkIds.Contains(m.SegmentId))
+                        .GroupBy(m => m.SegmentId)
+                        .Select(g => new { SegmentId = g.Key, Count = g.Count() })
+                        .ToListAsync(ct);
+
+                    foreach (var entry in batchCounts)
+                    {
+                        counts[entry.SegmentId] = entry.Count;
+                    }
+                }
+
+                return counts;
+            });
 
             foreach (var segmentId in manualSegmentIds)
             {
@@ -679,8 +826,7 @@ public class CustomerSegmentService(
 
         scope.Complete();
 
-        // For automated segments, we still need to evaluate criteria per segment
-        // (each segment has unique criteria)
+        // For automated segments, evaluate criteria per segment
         foreach (var segment in automatedSegments)
         {
             var criteriaSet = ParseCriteria(segment);
@@ -704,7 +850,7 @@ public class CustomerSegmentService(
         if (segment == null)
             return new SegmentStatisticsDto();
 
-        // Get member IDs based on segment type
+        // Get all member IDs based on segment type (paging automated segments so statistics are never silently truncated)
         List<Guid> memberIds;
         int totalMembers;
 
@@ -715,29 +861,66 @@ public class CustomerSegmentService(
         }
         else
         {
-            // For automated segments, get a sample for stats (limit for performance)
-            var matchResult = await GetMatchingCustomerIdsAsync(segmentId, 1, 1000, ct);
-            memberIds = matchResult.Items.ToList();
-            totalMembers = matchResult.TotalItems;
+            var criteriaSet = ParseCriteria(segment);
+            if (criteriaSet.Criteria.Count == 0)
+                return new SegmentStatisticsDto { TotalMembers = 0 };
+
+            memberIds = [];
+            var page = 1;
+            int totalPages;
+            totalMembers = 0;
+
+            do
+            {
+                var matchResult = await criteriaEvaluator.QueryMatchingCustomersAsync(
+                    criteriaSet,
+                    page,
+                    AutomatedStatsPageSize,
+                    ct);
+
+                if (page == 1)
+                {
+                    totalMembers = matchResult.TotalItems;
+                }
+
+                memberIds.AddRange(matchResult.Items);
+                totalPages = matchResult.TotalPages;
+                page++;
+            } while (page <= totalPages);
         }
 
-        if (totalMembers == 0)
-            return new SegmentStatisticsDto { TotalMembers = 0 };
+        if (totalMembers == 0 || memberIds.Count == 0)
+            return new SegmentStatisticsDto { TotalMembers = totalMembers };
 
-        // Fetch invoice data and aggregate client-side to avoid SQLite ef_sum compatibility issue
+        // Fetch invoice data in chunks and aggregate client-side to avoid SQLite ef_sum and SQL Server 2100-param limits
+        var distinctMemberIds = memberIds.Distinct().ToList();
         using var scope = efCoreScopeProvider.CreateScope();
-        var invoiceData = await scope.ExecuteWithContextAsync(async db =>
-            await db.Invoices
-                .Where(i => memberIds.Contains(i.CustomerId))
-                .Where(i => !i.IsDeleted && !i.IsCancelled)
-                .Select(i => new { i.CustomerId, Total = i.TotalInStoreCurrency ?? i.Total })
-                .ToListAsync(ct)) ?? [];
-        scope.Complete();
+        var (totalRevenue, orderCount, activeCustomers) = await scope.ExecuteWithContextAsync(async db =>
+        {
+            decimal revenue = 0m;
+            var orders = 0;
+            HashSet<Guid> activeIds = [];
 
-        // Aggregate client-side
-        var totalRevenue = invoiceData.Sum(i => i.Total);
-        var orderCount = invoiceData.Count;
-        var activeCustomers = invoiceData.Select(i => i.CustomerId).Distinct().Count();
+            foreach (var chunk in distinctMemberIds.Chunk(SqlInClauseChunkSize))
+            {
+                var chunkIds = chunk.ToList();
+                var invoiceData = await db.Invoices
+                    .AsNoTracking()
+                    .Where(i => chunkIds.Contains(i.CustomerId) && !i.IsDeleted && !i.IsCancelled)
+                    .Select(i => new { i.CustomerId, Total = i.TotalInStoreCurrency ?? i.Total })
+                    .ToListAsync(ct);
+
+                foreach (var item in invoiceData)
+                {
+                    revenue += item.Total;
+                    orders++;
+                    activeIds.Add(item.CustomerId);
+                }
+            }
+
+            return (revenue, orders, activeIds.Count);
+        });
+        scope.Complete();
 
         return new SegmentStatisticsDto
         {
@@ -773,6 +956,22 @@ public class CustomerSegmentService(
             // Invalid JSON in criteria - return empty criteria set
             return new SegmentCriteriaSet { Criteria = [], MatchMode = segment.MatchMode };
         }
+    }
+
+    private static bool IsUniqueConstraintViolation(DbUpdateException ex)
+    {
+        var message = ex.InnerException?.Message ?? ex.Message;
+        return message.Contains("UNIQUE", StringComparison.OrdinalIgnoreCase) ||
+               message.Contains("duplicate", StringComparison.OrdinalIgnoreCase) ||
+               message.Contains("IX_", StringComparison.OrdinalIgnoreCase);
+    }
+
+    private static bool IsForeignKeyViolation(DbUpdateException ex)
+    {
+        var message = ex.InnerException?.Message ?? ex.Message;
+        return message.Contains("FOREIGN KEY", StringComparison.OrdinalIgnoreCase) ||
+               message.Contains("REFERENCE constraint", StringComparison.OrdinalIgnoreCase) ||
+               message.Contains("FK_", StringComparison.OrdinalIgnoreCase);
     }
 
     #endregion

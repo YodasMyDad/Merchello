@@ -24,6 +24,16 @@ public class PaymentIdempotencyService(
     private static readonly TimeSpan ProcessingMarkerTtl = TimeSpan.FromMinutes(5);
 
     /// <summary>
+    /// Minimum interval between periodic scans to clean up expired processing markers.
+    /// </summary>
+    private static readonly TimeSpan CleanupInterval = TimeSpan.FromSeconds(30);
+
+    /// <summary>
+    /// UTC ticks of the last expired-marker cleanup scan.
+    /// </summary>
+    private static long _lastCleanupTicks;
+
+    /// <summary>
     /// Concurrent dictionary for processing markers - provides true atomic TryAdd.
     /// Used to prevent concurrent duplicate processing while payment is in-flight
     /// (before the Payment record is created).
@@ -137,7 +147,7 @@ public class PaymentIdempotencyService(
         var now = DateTime.UtcNow;
         var expiry = now.Add(ProcessingMarkerTtl);
 
-        // Clean up any expired markers first
+        // Periodically clean up expired markers without TOCTOU races
         CleanupExpiredMarkers(now);
 
         // Atomic TryAdd - returns true only if this thread successfully added the marker
@@ -196,18 +206,29 @@ public class PaymentIdempotencyService(
     }
 
     /// <summary>
-    /// Removes expired processing markers to prevent memory buildup.
+    /// Periodically removes expired processing markers using atomic value-checked removal
+    /// so active or concurrently refreshed markers are never removed.
     /// </summary>
     private static void CleanupExpiredMarkers(DateTime now)
     {
-        var expiredKeys = _processingMarkers
-            .Where(kvp => now >= kvp.Value)
-            .Select(kvp => kvp.Key)
-            .ToList();
-
-        foreach (var key in expiredKeys)
+        var nowTicks = now.Ticks;
+        var lastTicks = Interlocked.Read(ref _lastCleanupTicks);
+        if (nowTicks - lastTicks < CleanupInterval.Ticks)
         {
-            _processingMarkers.TryRemove(key, out _);
+            return;
+        }
+
+        if (Interlocked.CompareExchange(ref _lastCleanupTicks, nowTicks, lastTicks) != lastTicks)
+        {
+            return;
+        }
+
+        foreach (var kvp in _processingMarkers)
+        {
+            if (now >= kvp.Value)
+            {
+                _processingMarkers.TryRemove(new KeyValuePair<string, DateTime>(kvp.Key, kvp.Value));
+            }
         }
     }
 }

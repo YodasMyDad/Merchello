@@ -15,9 +15,13 @@ public class GoogleAutoDiscountService(
     IOptions<ProductFeedSettings> settings,
     ILogger<GoogleAutoDiscountService> logger) : IGoogleAutoDiscountService
 {
-    private const string CacheKey = "merchello:google-auto-discount:public-key";
+    private const string CacheKey = "merchello:google-auto-discount:public-keys";
     private const string CacheTag = "merchello:google-auto-discount";
     private static readonly TimeSpan KeyCacheTtl = TimeSpan.FromHours(24);
+
+    private sealed record CachedPublicKeySet(
+        Dictionary<string, string> KeysByKid,
+        List<string> AllKeys);
 
     public async Task<GoogleAutoDiscountResult?> ValidateAndParseAsync(
         string pv2Token,
@@ -43,7 +47,33 @@ public class GoogleAutoDiscountService(
                 return null;
             }
 
-            var payload = JsonSerializer.Deserialize<JsonElement>(payloadJson);
+            string? kid;
+            using (var headerDoc = JsonDocument.Parse(headerJson))
+            {
+                var header = headerDoc.RootElement;
+                if (header.ValueKind != JsonValueKind.Object)
+                {
+                    logger.LogDebug("Google auto discount JWT header is not a JSON object.");
+                    return null;
+                }
+
+                var alg = GetStringClaim(header, "alg");
+                if (!string.Equals(alg, "ES256", StringComparison.Ordinal))
+                {
+                    logger.LogDebug("Google auto discount JWT has unsupported alg '{Alg}' (expected ES256).", alg);
+                    return null;
+                }
+
+                kid = GetStringClaim(header, "kid");
+            }
+
+            using var payloadDoc = JsonDocument.Parse(payloadJson);
+            var payload = payloadDoc.RootElement;
+            if (payload.ValueKind != JsonValueKind.Object)
+            {
+                logger.LogDebug("Google auto discount JWT payload is not a JSON object.");
+                return null;
+            }
 
             // Verify merchant ID matches before doing expensive signature verification
             var merchantId = GetStringClaim(payload, "m");
@@ -54,14 +84,13 @@ public class GoogleAutoDiscountService(
                 return null;
             }
 
-            // Check expiration
-            if (!payload.TryGetProperty("exp", out var expElement) || expElement.ValueKind != JsonValueKind.Number)
+            // Check expiration (supports both integer and floating-point JSON NumericDate)
+            if (!TryGetUnixExpiration(payload, out var expUnix))
             {
                 logger.LogDebug("Google auto discount JWT missing or invalid exp claim.");
                 return null;
             }
 
-            var expUnix = expElement.GetInt64();
             var expiresUtc = DateTimeOffset.FromUnixTimeSeconds(expUnix).UtcDateTime;
             if (expiresUtc <= DateTime.UtcNow)
             {
@@ -69,16 +98,10 @@ public class GoogleAutoDiscountService(
                 return null;
             }
 
-            // Verify signature
-            var publicKeyPem = await GetPublicKeyAsync(ct);
-            if (string.IsNullOrWhiteSpace(publicKeyPem))
-            {
-                logger.LogWarning("Failed to retrieve Google auto discount public key.");
-                return null;
-            }
-
+            // Verify signature with JWKS kid selection and single forced cache refresh retry on rotation
             var signedData = Encoding.UTF8.GetBytes($"{parts[0]}.{parts[1]}");
-            if (!VerifyEs256Signature(publicKeyPem, signedData, signature))
+            var verified = await VerifyWithKeyRotationRetryAsync(kid, signedData, signature, ct);
+            if (!verified)
             {
                 logger.LogWarning("Google auto discount JWT signature verification failed.");
                 return null;
@@ -115,39 +138,102 @@ public class GoogleAutoDiscountService(
         }
     }
 
-    private async Task<string?> GetPublicKeyAsync(CancellationToken ct)
+    private async Task<bool> VerifyWithKeyRotationRetryAsync(
+        string? kid,
+        byte[] signedData,
+        byte[] signature,
+        CancellationToken ct)
+    {
+        var keySet = await GetPublicKeySetAsync(forceRefresh: false, ct);
+        if (keySet == null)
+        {
+            logger.LogWarning("Failed to retrieve Google auto discount public keys.");
+            return false;
+        }
+
+        var (verified, shouldRetryWithRefresh) = TryVerifyAgainstKeySet(keySet, kid, signedData, signature);
+        if (verified)
+        {
+            return true;
+        }
+
+        if (!shouldRetryWithRefresh)
+        {
+            return false;
+        }
+
+        logger.LogInformation(
+            "Google auto discount JWT key '{Kid}' not found in cached JWKS; refreshing public keys once.",
+            kid ?? "(none)");
+
+        var refreshedKeySet = await GetPublicKeySetAsync(forceRefresh: true, ct);
+        if (refreshedKeySet == null)
+        {
+            return false;
+        }
+
+        return TryVerifyAgainstKeySet(refreshedKeySet, kid, signedData, signature).Verified;
+    }
+
+    private static (bool Verified, bool ShouldRetryWithRefresh) TryVerifyAgainstKeySet(
+        CachedPublicKeySet keySet,
+        string? kid,
+        byte[] signedData,
+        byte[] signature)
+    {
+        if (!string.IsNullOrWhiteSpace(kid))
+        {
+            if (keySet.KeysByKid.TryGetValue(kid, out var matchedKey))
+            {
+                return (VerifyEs256Signature(matchedKey, signedData, signature), false);
+            }
+
+            // If endpoint returned PEM-only without kids, try all keys before deciding to refresh
+            if (keySet.KeysByKid.Count == 0 && keySet.AllKeys.Count > 0)
+            {
+                foreach (var candidateKey in keySet.AllKeys)
+                {
+                    if (VerifyEs256Signature(candidateKey, signedData, signature))
+                    {
+                        return (true, false);
+                    }
+                }
+            }
+
+            // Unknown kid -> force single JWKS cache refresh
+            return (false, true);
+        }
+
+        foreach (var candidateKey in keySet.AllKeys)
+        {
+            if (VerifyEs256Signature(candidateKey, signedData, signature))
+            {
+                return (true, false);
+            }
+        }
+
+        return (false, true);
+    }
+
+    private async Task<CachedPublicKeySet?> GetPublicKeySetAsync(bool forceRefresh, CancellationToken ct)
     {
         try
         {
+            if (forceRefresh)
+            {
+                await cacheService.RemoveAsync(CacheKey, ct);
+            }
+
             return await cacheService.GetOrCreateAsync(
                 CacheKey,
                 async token =>
                 {
                     var client = httpClientFactory.CreateClient("GoogleAutoDiscount");
-                    var response = await client.GetAsync(settings.Value.GoogleAutoDiscountPublicKeyUrl, token);
+                    using var response = await client.GetAsync(settings.Value.GoogleAutoDiscountPublicKeyUrl, token);
                     response.EnsureSuccessStatusCode();
 
                     var json = await response.Content.ReadAsStringAsync(token);
-                    var doc = JsonDocument.Parse(json);
-
-                    // The key JSON typically contains a "keys" array (JWK set) or a direct PEM.
-                    // Handle both formats.
-                    if (doc.RootElement.TryGetProperty("keys", out var keysArray) &&
-                        keysArray.ValueKind == JsonValueKind.Array &&
-                        keysArray.GetArrayLength() > 0)
-                    {
-                        // Return the first key as raw JSON for JWK processing
-                        return keysArray[0].GetRawText();
-                    }
-
-                    // Try direct PEM key property
-                    if (doc.RootElement.TryGetProperty("key", out var keyProp))
-                    {
-                        return keyProp.GetString();
-                    }
-
-                    // Return the entire response as-is for PEM format
-                    return json;
+                    return ParsePublicKeySet(json);
                 },
                 KeyCacheTtl,
                 [CacheTag],
@@ -155,10 +241,72 @@ public class GoogleAutoDiscountService(
         }
         catch (Exception ex)
         {
-            logger.LogWarning(ex, "Failed to fetch Google auto discount public key from {Url}.",
+            logger.LogWarning(ex, "Failed to fetch Google auto discount public keys from {Url}.",
                 settings.Value.GoogleAutoDiscountPublicKeyUrl);
             return null;
         }
+    }
+
+    private static CachedPublicKeySet? ParsePublicKeySet(string responseBody)
+    {
+        if (string.IsNullOrWhiteSpace(responseBody))
+        {
+            return null;
+        }
+
+        var keysByKid = new Dictionary<string, string>(StringComparer.Ordinal);
+        var allKeys = new List<string>();
+
+        var trimmed = responseBody.TrimStart();
+        if (!trimmed.StartsWith('{'))
+        {
+            allKeys.Add(responseBody);
+            return new CachedPublicKeySet(keysByKid, allKeys);
+        }
+
+        using var doc = JsonDocument.Parse(responseBody);
+        var root = doc.RootElement;
+
+        if (root.TryGetProperty("keys", out var keysArray) &&
+            keysArray.ValueKind == JsonValueKind.Array &&
+            keysArray.GetArrayLength() > 0)
+        {
+            foreach (var keyElement in keysArray.EnumerateArray())
+            {
+                if (keyElement.ValueKind != JsonValueKind.Object)
+                {
+                    continue;
+                }
+
+                var rawKey = keyElement.GetRawText();
+                allKeys.Add(rawKey);
+
+                if (keyElement.TryGetProperty("kid", out var kidProp) &&
+                    kidProp.ValueKind == JsonValueKind.String)
+                {
+                    var keyId = kidProp.GetString();
+                    if (!string.IsNullOrWhiteSpace(keyId))
+                    {
+                        keysByKid[keyId] = rawKey;
+                    }
+                }
+            }
+
+            return allKeys.Count > 0 ? new CachedPublicKeySet(keysByKid, allKeys) : null;
+        }
+
+        if (root.TryGetProperty("key", out var keyProp) && keyProp.ValueKind == JsonValueKind.String)
+        {
+            var pem = keyProp.GetString();
+            if (!string.IsNullOrWhiteSpace(pem))
+            {
+                allKeys.Add(pem);
+                return new CachedPublicKeySet(keysByKid, allKeys);
+            }
+        }
+
+        allKeys.Add(responseBody);
+        return new CachedPublicKeySet(keysByKid, allKeys);
     }
 
     private static bool VerifyEs256Signature(string publicKeyData, byte[] data, byte[] signature)
@@ -170,8 +318,12 @@ public class GoogleAutoDiscountService(
             // Try JWK format first
             if (publicKeyData.TrimStart().StartsWith('{'))
             {
-                var jwk = JsonSerializer.Deserialize<JsonElement>(publicKeyData);
-                if (jwk.TryGetProperty("x", out var xProp) && jwk.TryGetProperty("y", out var yProp))
+                using var jwkDoc = JsonDocument.Parse(publicKeyData);
+                var jwk = jwkDoc.RootElement;
+                if (jwk.TryGetProperty("x", out var xProp) &&
+                    jwk.TryGetProperty("y", out var yProp) &&
+                    xProp.ValueKind == JsonValueKind.String &&
+                    yProp.ValueKind == JsonValueKind.String)
                 {
                     var x = Base64UrlDecodeBytes(xProp.GetString()!);
                     var y = Base64UrlDecodeBytes(yProp.GetString()!);
@@ -201,7 +353,7 @@ public class GoogleAutoDiscountService(
             }
 
             // JWT ES256 uses IEEE P1363 format (r || s, 64 bytes)
-            // If signature is in DER format, convert it
+            // If signature is in DER format, verify with DER format
             if (signature.Length != 64)
             {
                 return ecdsa.VerifyData(data, signature, HashAlgorithmName.SHA256, DSASignatureFormat.Rfc3279DerSequence);
@@ -213,6 +365,32 @@ public class GoogleAutoDiscountService(
         {
             return false;
         }
+    }
+
+    private static bool TryGetUnixExpiration(JsonElement payload, out long expUnix)
+    {
+        expUnix = 0;
+        if (!payload.TryGetProperty("exp", out var expElement) || expElement.ValueKind != JsonValueKind.Number)
+        {
+            return false;
+        }
+
+        if (expElement.TryGetInt64(out expUnix))
+        {
+            return true;
+        }
+
+        if (expElement.TryGetDouble(out var doubleExp) &&
+            !double.IsNaN(doubleExp) &&
+            !double.IsInfinity(doubleExp) &&
+            doubleExp >= long.MinValue &&
+            doubleExp <= long.MaxValue)
+        {
+            expUnix = (long)Math.Floor(doubleExp);
+            return true;
+        }
+
+        return false;
     }
 
     private static string? Base64UrlDecode(string input)

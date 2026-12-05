@@ -44,6 +44,11 @@ public class PaymentRequest
     public string? WebhookUrl { get; init; }
 
     /// <summary>
+    /// Optional Merchello customer ID (used when vaulting a payment method during checkout).
+    /// </summary>
+    public Guid? CustomerId { get; init; }
+
+    /// <summary>
     /// Customer email address (for receipts).
     /// </summary>
     public string? CustomerEmail { get; init; }
@@ -74,4 +79,3 @@ public class PaymentRequest
     /// </summary>
     public bool IsTestMode { get; init; }
 }
-

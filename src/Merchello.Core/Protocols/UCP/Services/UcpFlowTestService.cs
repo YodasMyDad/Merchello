@@ -47,12 +47,13 @@ public class UcpFlowTestService(
         var strictAvailability = await ResolveStrictAvailabilityAsync(ct);
         var agentId = NormalizeAgentId(null);
         var configuredBaseUrl = await ResolveConfiguredPublicBaseUrlAsync(ct);
+        var effectiveUcp = await ResolveEffectiveUcpSettingsAsync(ct);
 
         return new UcpFlowDiagnosticsDto
         {
-            ProtocolVersion = _protocolSettings.Ucp.Version,
-            Capabilities = GetConfiguredCapabilities(),
-            Extensions = GetConfiguredExtensions(),
+            ProtocolVersion = effectiveUcp.Version,
+            Capabilities = GetConfiguredCapabilities(effectiveUcp),
+            Extensions = GetConfiguredExtensions(effectiveUcp),
             RequireHttps = _protocolSettings.RequireHttps,
             MinimumTlsVersion = _protocolSettings.MinimumTlsVersion,
             PublicBaseUrl = NormalizeOriginalBaseUrl(configuredBaseUrl),
@@ -942,21 +943,64 @@ public class UcpFlowTestService(
         return null;
     }
 
-    private List<string> GetConfiguredCapabilities()
+    private async Task<UcpSettings> ResolveEffectiveUcpSettingsAsync(CancellationToken ct)
+    {
+        var cfg = _protocolSettings.Ucp;
+        try
+        {
+            var runtime = await storeSettingsService.GetRuntimeSettingsAsync(ct);
+            var db = runtime?.Ucp;
+            if (db == null)
+            {
+                return cfg;
+            }
+
+            return new UcpSettings
+            {
+                Version = cfg.Version,
+                AllowedAgents = db.AllowedAgents ?? cfg.AllowedAgents,
+                SigningKeyRotationDays = cfg.SigningKeyRotationDays,
+                WebhookTimeoutSeconds = db.WebhookTimeoutSeconds ?? cfg.WebhookTimeoutSeconds,
+                Capabilities = new UcpCapabilitySettings
+                {
+                    Checkout = db.CapabilityCheckout ?? cfg.Capabilities.Checkout,
+                    Order = db.CapabilityOrder ?? cfg.Capabilities.Order,
+                    IdentityLinking = db.CapabilityIdentityLinking ?? cfg.Capabilities.IdentityLinking,
+                    Cart = db.CapabilityCart ?? cfg.Capabilities.Cart,
+                    CatalogSearch = db.CapabilityCatalogSearch ?? cfg.Capabilities.CatalogSearch,
+                    CatalogLookup = db.CapabilityCatalogLookup ?? cfg.Capabilities.CatalogLookup
+                },
+                Extensions = new UcpExtensionSettings
+                {
+                    Discount = db.ExtensionDiscount ?? cfg.Extensions.Discount,
+                    Fulfillment = db.ExtensionFulfillment ?? cfg.Extensions.Fulfillment,
+                    BuyerConsent = db.ExtensionBuyerConsent ?? cfg.Extensions.BuyerConsent,
+                    Ap2Mandates = db.ExtensionAp2Mandates ?? cfg.Extensions.Ap2Mandates
+                }
+            };
+        }
+        catch (Exception ex)
+        {
+            logger.LogWarning(ex, "Failed to resolve DB-backed UCP settings for flow diagnostics; falling back to appsettings.");
+            return cfg;
+        }
+    }
+
+    private static List<string> GetConfiguredCapabilities(UcpSettings ucpSettings)
     {
         List<string> capabilities = [];
 
-        if (_protocolSettings.Ucp.Capabilities.Checkout)
+        if (ucpSettings.Capabilities.Checkout)
         {
             capabilities.Add(UcpCapabilityNames.Checkout);
         }
 
-        if (_protocolSettings.Ucp.Capabilities.Order)
+        if (ucpSettings.Capabilities.Order)
         {
             capabilities.Add(UcpCapabilityNames.Order);
         }
 
-        if (_protocolSettings.Ucp.Capabilities.IdentityLinking)
+        if (ucpSettings.Capabilities.IdentityLinking)
         {
             capabilities.Add(UcpCapabilityNames.IdentityLinking);
         }
@@ -964,26 +1008,26 @@ public class UcpFlowTestService(
         return capabilities;
     }
 
-    private List<string> GetConfiguredExtensions()
+    private static List<string> GetConfiguredExtensions(UcpSettings ucpSettings)
     {
         List<string> extensions = [];
 
-        if (_protocolSettings.Ucp.Extensions.Discount)
+        if (ucpSettings.Extensions.Discount)
         {
             extensions.Add(UcpExtensionNames.Discount);
         }
 
-        if (_protocolSettings.Ucp.Extensions.Fulfillment)
+        if (ucpSettings.Extensions.Fulfillment)
         {
             extensions.Add(UcpExtensionNames.Fulfillment);
         }
 
-        if (_protocolSettings.Ucp.Extensions.BuyerConsent)
+        if (ucpSettings.Extensions.BuyerConsent)
         {
             extensions.Add(UcpExtensionNames.BuyerConsent);
         }
 
-        if (_protocolSettings.Ucp.Extensions.Ap2Mandates)
+        if (ucpSettings.Extensions.Ap2Mandates)
         {
             extensions.Add(UcpExtensionNames.Ap2Mandates);
         }

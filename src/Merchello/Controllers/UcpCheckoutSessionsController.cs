@@ -106,6 +106,12 @@ public class UcpCheckoutSessionsController(
             return NotFound(new { error = "UCP protocol not available" });
         }
 
+        if (Request.Headers.TryGetValue(ProtocolHeaders.IdempotencyKey, out var idempotencyKeyHeader) &&
+            !string.IsNullOrWhiteSpace(idempotencyKeyHeader))
+        {
+            request.IdempotencyKey = idempotencyKeyHeader.ToString().Trim();
+        }
+
         var agent = AgentAuthenticationMiddleware.GetAgentIdentity(HttpContext);
         var response = await adapter.CompleteSessionAsync(sessionId, request, agent, ct);
 

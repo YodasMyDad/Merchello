@@ -16,5 +16,6 @@ public interface IUpsellAnalyticsService
     // Reporting
     Task<UpsellPerformanceDto?> GetPerformanceAsync(GetUpsellPerformanceParameters parameters, CancellationToken ct = default);
     Task<List<UpsellSummaryDto>> GetSummaryAsync(UpsellReportParameters parameters, CancellationToken ct = default);
+    Task<Dictionary<Guid, UpsellSummaryDto>> GetSummariesByRuleIdsAsync(List<Guid> ruleIds, CancellationToken ct = default);
     Task<UpsellDashboardDto> GetDashboardAsync(UpsellDashboardParameters parameters, CancellationToken ct = default);
 }

@@ -190,7 +190,8 @@ public partial class RichTextRenderer(
                 CreateMinimalOwner(),
                 blockItemData,
                 PropertyCacheLevel.None,
-                preview: false);
+                preview: false,
+                owningPropertyCulture: null);
 
             if (contentElement == null)
             {
@@ -216,7 +217,8 @@ public partial class RichTextRenderer(
                     CreateMinimalOwner(),
                     settingsItemData,
                     PropertyCacheLevel.None,
-                    preview: false);
+                    preview: false,
+                    owningPropertyCulture: null);
             }
 
             // Create block item and render via partial view engine

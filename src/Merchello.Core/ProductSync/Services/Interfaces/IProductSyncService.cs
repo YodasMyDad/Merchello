@@ -48,5 +48,7 @@ public interface IProductSyncService
 
     Task<bool> TryProcessNextQueuedRunAsync(CancellationToken cancellationToken = default);
 
+    Task<int> RecoverStaleRunsAsync(bool recoverAllRunning = false, CancellationToken cancellationToken = default);
+
     Task CleanupRunsAsync(CancellationToken cancellationToken = default);
 }

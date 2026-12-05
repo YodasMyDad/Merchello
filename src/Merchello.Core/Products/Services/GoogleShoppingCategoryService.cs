@@ -1,3 +1,4 @@
+using System.Globalization;
 using Merchello.Core.Caching.Services.Interfaces;
 using Merchello.Core.Products.Dtos;
 using Merchello.Core.Products.Models;
@@ -50,12 +51,20 @@ public class GoogleShoppingCategoryService(
         var cacheDurationHours = Math.Clamp(_categorySettings.CacheHours, 1, 24 * 7);
         var cacheTtl = TimeSpan.FromHours(cacheDurationHours);
 
-        return await cacheService.GetOrCreateAsync(
+        var categories = await cacheService.GetOrCreateAsync(
             cacheKey,
             async ct => await FetchCategoriesAsync(countryCode, sourceUrl, ct),
             cacheTtl,
             [Constants.CacheTags.GoogleShoppingTaxonomy],
             cancellationToken);
+
+        // Do not poison the cache for days if a transient HTTP error returned an empty list
+        if (categories.Count == 0)
+        {
+            await cacheService.RemoveAsync(cacheKey, cancellationToken);
+        }
+
+        return categories;
     }
 
     private async Task<List<string>> FetchCategoriesAsync(string countryCode, string sourceUrl, CancellationToken cancellationToken)
@@ -68,6 +77,10 @@ public class GoogleShoppingCategoryService(
 
             var content = await response.Content.ReadAsStringAsync(cancellationToken);
             return ParseTaxonomyContent(content);
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            throw;
         }
         catch (Exception ex)
         {
@@ -97,7 +110,7 @@ public class GoogleShoppingCategoryService(
         }
 
         var idPart = line[..separatorIndex];
-        if (!int.TryParse(idPart, out _))
+        if (!int.TryParse(idPart, NumberStyles.Integer, CultureInfo.InvariantCulture, out _))
         {
             return line;
         }

@@ -14,7 +14,7 @@ public sealed class ShippingSelectionKeyContractAnalyzer : DiagnosticAnalyzer
 {
     // Valid patterns: "so:{guid}" or "dyn:{provider}:{serviceCode}"
     private static readonly Regex FlatRatePattern = new(@"^so:[0-9a-fA-F\-]+$", RegexOptions.Compiled);
-    private static readonly Regex DynamicPattern = new(@"^dyn:[a-zA-Z0-9\-]+:[A-Z0-9_]+$", RegexOptions.Compiled);
+    private static readonly Regex DynamicPattern = new(@"^dyn:[a-zA-Z0-9\-]+:[a-zA-Z0-9_\-]+$", RegexOptions.Compiled);
 
     // Only flag strings that start with known prefixes but have wrong format
     private static readonly string[] SelectionKeyPrefixes = ["so:", "dyn:"];

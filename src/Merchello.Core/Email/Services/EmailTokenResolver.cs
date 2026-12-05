@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using System.Globalization;
 using System.Reflection;
 using System.Text.RegularExpressions;
 using Merchello.Core.Email.Models;
@@ -113,7 +114,7 @@ public partial class EmailTokenResolver(IEmailTopicRegistry topicRegistry) : IEm
 
         foreach (var prop in type.GetProperties(BindingFlags.Public | BindingFlags.Instance))
         {
-            if (!prop.CanRead)
+            if (!prop.CanRead || prop.GetIndexParameters().Length > 0)
                 continue;
 
             var path = string.IsNullOrEmpty(prefix) ? prop.Name : $"{prefix}.{prop.Name}";
@@ -144,27 +145,19 @@ public partial class EmailTokenResolver(IEmailTopicRegistry topicRegistry) : IEm
 
     private static object? GetPropertyValue(object? obj, string propertyName)
     {
-        if (obj == null)
+        if (obj == null || string.IsNullOrWhiteSpace(propertyName))
             return null;
 
         var type = obj.GetType();
+        var properties = type.GetProperties(BindingFlags.Public | BindingFlags.Instance);
 
-        // Try exact match first
-        var property = type.GetProperty(propertyName, BindingFlags.Public | BindingFlags.Instance | BindingFlags.IgnoreCase);
+        // Skip indexed properties (e.g., Item[int]) to prevent TargetParameterCountException / AmbiguousMatchException
+        var property = properties.FirstOrDefault(p =>
+            p.CanRead &&
+            p.GetIndexParameters().Length == 0 &&
+            string.Equals(p.Name, propertyName, StringComparison.OrdinalIgnoreCase));
 
-        if (property != null)
-            return property.GetValue(obj);
-
-        // Try camelCase to PascalCase conversion
-        if (propertyName.Length > 0)
-        {
-            var pascalCase = char.ToUpperInvariant(propertyName[0]) + propertyName[1..];
-            property = type.GetProperty(pascalCase, BindingFlags.Public | BindingFlags.Instance);
-            if (property != null)
-                return property.GetValue(obj);
-        }
-
-        return null;
+        return property?.GetValue(obj);
     }
 
     private static string FormatValue(object value)
@@ -172,10 +165,11 @@ public partial class EmailTokenResolver(IEmailTopicRegistry topicRegistry) : IEm
         return value switch
         {
             null => "",
-            DateTime dt => dt.ToString("yyyy-MM-dd HH:mm:ss"),
-            DateTimeOffset dto => dto.ToString("yyyy-MM-dd HH:mm:ss"),
-            decimal d => d.ToString("0.00"),
-            double dbl => dbl.ToString("0.00"),
+            DateTime dt => dt.ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture),
+            DateTimeOffset dto => dto.ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture),
+            decimal d => d.ToString("0.00", CultureInfo.InvariantCulture),
+            double dbl => dbl.ToString("0.00", CultureInfo.InvariantCulture),
+            float flt => flt.ToString("0.00", CultureInfo.InvariantCulture),
             bool b => b ? "Yes" : "No",
             _ => value.ToString() ?? ""
         };

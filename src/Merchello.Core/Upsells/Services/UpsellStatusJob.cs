@@ -72,6 +72,12 @@ public class UpsellStatusJob(
                         "upsell status update",
                         stoppingToken);
 
+                    await HostedServiceRuntimeGate.ExecuteWithSqliteLockRetryAsync(
+                        () => ReleaseExpiredPostPurchaseHoldsAsync(stoppingToken),
+                        logger,
+                        "post-purchase hold release",
+                        stoppingToken);
+
                     // Run event cleanup once per hour
                     if (DateTime.UtcNow - _lastCleanup > TimeSpan.FromHours(1))
                     {
@@ -111,6 +117,18 @@ public class UpsellStatusJob(
         using var scope = serviceScopeFactory.CreateScope();
         var upsellService = scope.ServiceProvider.GetRequiredService<IUpsellService>();
         await upsellService.UpdateExpiredUpsellsAsync(ct);
+    }
+
+    private async Task ReleaseExpiredPostPurchaseHoldsAsync(CancellationToken ct)
+    {
+        using var scope = serviceScopeFactory.CreateScope();
+        var postPurchaseService = scope.ServiceProvider.GetService<IPostPurchaseUpsellService>();
+        if (postPurchaseService == null)
+            return;
+
+        var released = await postPurchaseService.ReleaseExpiredHoldsAsync(ct);
+        if (released > 0)
+            logger.LogInformation("Released {Count} expired post-purchase fulfillment hold(s)", released);
     }
 
     private async Task CleanupOldEventsAsync(CancellationToken ct)

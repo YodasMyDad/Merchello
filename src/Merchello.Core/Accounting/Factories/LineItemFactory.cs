@@ -1,3 +1,4 @@
+using System.Globalization;
 using Merchello.Core;
 using Merchello.Core.Accounting.Models;
 using Merchello.Core.Products.Models;
@@ -49,7 +50,7 @@ public class LineItemFactory(ICurrencyService currencyService)
             Quantity = 1,
             Amount = amount,
             LineItemType = LineItemType.Product,
-            ExtendedData = extendedData ?? []
+            ExtendedData = extendedData != null ? new Dictionary<string, object>(extendedData) : []
         };
     }
 
@@ -138,7 +139,7 @@ public class LineItemFactory(ICurrencyService currencyService)
             TaxRate = basketLineItem.TaxRate,
             TaxGroupId = basketLineItem.TaxGroupId,
             DependantLineItemSku = basketLineItem.DependantLineItemSku,
-            ExtendedData = basketLineItem.ExtendedData
+            ExtendedData = new Dictionary<string, object>(basketLineItem.ExtendedData)
         };
     }
 
@@ -169,7 +170,7 @@ public class LineItemFactory(ICurrencyService currencyService)
             TaxRate = addonItem.TaxRate,
             TaxGroupId = addonItem.TaxGroupId,
             DependantLineItemSku = addonItem.DependantLineItemSku,
-            ExtendedData = addonItem.ExtendedData
+            ExtendedData = new Dictionary<string, object>(addonItem.ExtendedData)
         };
     }
 
@@ -207,7 +208,7 @@ public class LineItemFactory(ICurrencyService currencyService)
             IsTaxable = false, // Discounts are not taxable
             TaxRate = 0,
             DependantLineItemSku = discountItem.DependantLineItemSku,
-            ExtendedData = discountItem.ExtendedData // Preserves DiscountId, DiscountCode, etc.
+            ExtendedData = new Dictionary<string, object>(discountItem.ExtendedData) // Preserves DiscountId, DiscountCode, etc.
         };
     }
 
@@ -232,7 +233,7 @@ public class LineItemFactory(ICurrencyService currencyService)
             IsTaxable = source.IsTaxable,
             TaxRate = source.TaxRate,
             DependantLineItemSku = source.DependantLineItemSku,
-            ExtendedData = source.ExtendedData
+            ExtendedData = new Dictionary<string, object>(source.ExtendedData)
         };
     }
 
@@ -259,7 +260,7 @@ public class LineItemFactory(ICurrencyService currencyService)
             Quantity = 1,
             IsTaxable = false,
             TaxRate = 0,
-            ExtendedData = extendedData ?? []
+            ExtendedData = extendedData != null ? new Dictionary<string, object>(extendedData) : []
         };
     }
 
@@ -292,7 +293,8 @@ public class LineItemFactory(ICurrencyService currencyService)
         int quantity,
         bool isTaxable,
         decimal taxRate,
-        Dictionary<string, object>? extendedData = null)
+        Dictionary<string, object>? extendedData = null,
+        Guid? taxGroupId = null)
     {
         return new LineItem
         {
@@ -306,7 +308,64 @@ public class LineItemFactory(ICurrencyService currencyService)
             Quantity = quantity,
             IsTaxable = isTaxable,
             TaxRate = taxRate,
-            ExtendedData = extendedData ?? []
+            TaxGroupId = taxGroupId,
+            ExtendedData = extendedData != null ? new Dictionary<string, object>(extendedData) : []
+        };
+    }
+
+    /// <summary>
+    /// Creates a virtual line item for invoice edit preview calculations.
+    /// </summary>
+    public static LineItem CreateVirtualForEditPreview(
+        Guid id,
+        Guid? productId,
+        string? sku,
+        string name,
+        LineItemType lineItemType,
+        decimal amount,
+        int quantity,
+        bool isTaxable,
+        decimal taxRate,
+        Guid? taxGroupId,
+        string? dependantLineItemSku = null)
+    {
+        return new LineItem
+        {
+            Id = id,
+            ProductId = productId,
+            Sku = sku,
+            Name = name,
+            LineItemType = lineItemType,
+            Amount = amount,
+            Quantity = quantity,
+            IsTaxable = isTaxable,
+            TaxRate = taxRate,
+            TaxGroupId = taxGroupId,
+            DependantLineItemSku = dependantLineItemSku
+        };
+    }
+
+    /// <summary>
+    /// Clones an existing discount line item for invoice edit preview calculations.
+    /// </summary>
+    public static LineItem CloneDiscountForPreview(
+        LineItem source,
+        decimal? amountOverride = null,
+        string? dependantLineItemSkuOverride = null)
+    {
+        return new LineItem
+        {
+            Id = source.Id,
+            OrderId = source.OrderId,
+            LineItemType = LineItemType.Discount,
+            Name = source.Name,
+            Sku = source.Sku,
+            DependantLineItemSku = dependantLineItemSkuOverride ?? source.DependantLineItemSku,
+            Quantity = 1,
+            Amount = amountOverride ?? source.Amount,
+            IsTaxable = false,
+            TaxRate = 0,
+            ExtendedData = new Dictionary<string, object>(source.ExtendedData)
         };
     }
 
@@ -362,7 +421,7 @@ public class LineItemFactory(ICurrencyService currencyService)
             IsTaxable = isTaxable,
             TaxRate = taxRate,
             TaxGroupId = product.ProductRoot?.TaxGroupId,
-            ExtendedData = extendedData ?? []
+            ExtendedData = extendedData != null ? new Dictionary<string, object>(extendedData) : []
         };
     }
 
@@ -379,7 +438,8 @@ public class LineItemFactory(ICurrencyService currencyService)
         int quantity,
         bool isTaxable,
         decimal taxRate,
-        Dictionary<string, object>? extendedData = null)
+        Dictionary<string, object>? extendedData = null,
+        Guid? taxGroupId = null)
     {
         return new LineItem
         {
@@ -393,6 +453,7 @@ public class LineItemFactory(ICurrencyService currencyService)
             Quantity = quantity,
             IsTaxable = isTaxable,
             TaxRate = taxRate,
+            TaxGroupId = taxGroupId,
             ExtendedData = BuildAddonExtendedData(extendedData, parentLineItemId)
         };
     }
@@ -401,7 +462,7 @@ public class LineItemFactory(ICurrencyService currencyService)
         Dictionary<string, object>? extendedData,
         Guid? parentLineItemId)
     {
-        var data = extendedData ?? [];
+        var data = extendedData != null ? new Dictionary<string, object>(extendedData) : [];
         if (parentLineItemId.HasValue)
         {
             data[Constants.ExtendedDataKeys.ParentLineItemId] = parentLineItemId.Value.ToString();
@@ -417,7 +478,7 @@ public class LineItemFactory(ICurrencyService currencyService)
     {
         if (!extendedData.TryGetValue(key, out var value))
             return 0m;
-        try { return Convert.ToDecimal(value.UnwrapJsonElement()); }
+        try { return Convert.ToDecimal(value.UnwrapJsonElement(), CultureInfo.InvariantCulture); }
         catch { return 0m; }
     }
 }

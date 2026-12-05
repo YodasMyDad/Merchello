@@ -37,19 +37,22 @@ public class WebhooksApiController(
         [FromQuery] string? sortDirection = null,
         CancellationToken ct = default)
     {
+        var clampedPage = Math.Max(1, page);
+        var clampedPageSize = Math.Clamp(pageSize, 1, 200);
+
         var result = await webhookService.QuerySubscriptionsAsync(new WebhookSubscriptionQueryParameters
         {
             Topic = topic,
             IsActive = isActive,
             SearchTerm = searchTerm,
-            Page = page,
-            PageSize = pageSize,
+            Page = clampedPage,
+            PageSize = clampedPageSize,
             SortBy = sortBy,
             SortDirection = sortDirection
         }, ct);
 
         var items = result.Items.Select(s => MapToDto(s));
-        return new PaginatedList<WebhookSubscriptionDto>(items, result.TotalItems, result.PageIndex, pageSize);
+        return new PaginatedList<WebhookSubscriptionDto>(items, result.TotalItems, result.PageIndex, clampedPageSize);
     }
 
     /// <summary>
@@ -261,18 +264,21 @@ public class WebhooksApiController(
                 ? [status.Value]
                 : null;
 
+        var clampedPage = Math.Max(1, page);
+        var clampedPageSize = Math.Clamp(pageSize, 1, 200);
+
         var result = await webhookService.QueryDeliveriesAsync(new OutboundDeliveryQueryParameters
         {
             ConfigurationId = id,
             DeliveryType = OutboundDeliveryType.Webhook,
             Status = status,
             Statuses = effectiveStatuses,
-            Page = page,
-            PageSize = pageSize
+            Page = clampedPage,
+            PageSize = clampedPageSize
         }, ct);
 
         var items = result.Items.Select(d => MapToDto(d));
-        return new PaginatedList<OutboundDeliveryDto>(items, result.TotalItems, result.PageIndex, pageSize);
+        return new PaginatedList<OutboundDeliveryDto>(items, result.TotalItems, result.PageIndex, clampedPageSize);
     }
 
     /// <summary>
@@ -390,6 +396,7 @@ public class WebhooksApiController(
             IsActive = subscription.IsActive,
             AuthType = subscription.AuthType,
             AuthTypeDisplay = GetAuthTypeDisplay(subscription.AuthType),
+            AuthHeaderName = subscription.AuthHeaderName,
             SuccessCount = subscription.SuccessCount,
             FailureCount = subscription.FailureCount,
             LastTriggeredUtc = subscription.LastTriggeredUtc,

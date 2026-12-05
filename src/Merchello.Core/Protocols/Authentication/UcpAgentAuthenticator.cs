@@ -1,11 +1,13 @@
+using System.Collections.Concurrent;
 using System.Text;
 using Merchello.Core.Protocols.Authentication.Interfaces;
 using Merchello.Core.Protocols.UCP.Models;
 using Merchello.Core.Protocols.UCP.Services.Interfaces;
 using Merchello.Core.Protocols.Webhooks.Interfaces;
 using Microsoft.AspNetCore.Http;
-using Microsoft.IdentityModel.Tokens;
+using Microsoft.Extensions.Caching.Memory;
 using Microsoft.Extensions.Logging;
+using Microsoft.IdentityModel.Tokens;
 
 namespace Merchello.Core.Protocols.Authentication;
 
@@ -15,12 +17,19 @@ namespace Merchello.Core.Protocols.Authentication;
 public class UcpAgentAuthenticator(
     IUcpAgentProfileService agentProfileService,
     IWebhookSigner webhookSigner,
-    ILogger<UcpAgentAuthenticator> logger) : IAgentAuthenticator
+    ILogger<UcpAgentAuthenticator> logger,
+    IMemoryCache? memoryCache = null) : IAgentAuthenticator
 {
+    private static readonly TimeSpan RequestIdReplayWindow = TimeSpan.FromMinutes(10);
+    private const int MaxFallbackReplayEntries = 10_000;
+    private static readonly object ReplayLock = new();
+    private readonly ConcurrentDictionary<string, DateTimeOffset> _fallbackReplayCache = new(StringComparer.Ordinal);
+
     private static readonly string[] TransactionalPathPrefixes =
     [
         "/api/v1/checkout-sessions",
-        "/api/v1/orders"
+        "/api/v1/orders",
+        "/api/v1/carts"
     ];
 
     public string Alias => ProtocolAliases.Ucp;
@@ -96,6 +105,22 @@ public class UcpAgentAuthenticator(
                 "invalid_request_signature");
         }
 
+        if (request.Headers.TryGetValue(ProtocolHeaders.RequestId, out var rawRequestId) &&
+            !string.IsNullOrWhiteSpace(rawRequestId))
+        {
+            var normalizedRequestId = rawRequestId.ToString().Trim();
+            if (!TryRecordRequestId(agentInfo.ProfileUri, normalizedRequestId))
+            {
+                logger.LogWarning(
+                    "Rejected replayed UCP Request-Id {RequestId} for agent {ProfileUri}",
+                    normalizedRequestId,
+                    agentInfo.ProfileUri);
+                return AgentAuthenticationResult.Failure(
+                    "Duplicate Request-Id detected",
+                    "replayed_request_id");
+            }
+        }
+
         return AgentAuthenticationResult.Success(new AgentIdentity
         {
             AgentId = agentInfo.ProfileUri,
@@ -103,6 +128,50 @@ public class UcpAgentAuthenticator(
             Protocol = ProtocolAliases.Ucp,
             Capabilities = capabilityNames
         });
+    }
+
+    private bool TryRecordRequestId(string profileUri, string requestId)
+    {
+        var key = $"ucp:req-id:{profileUri.ToLowerInvariant()}:{requestId.ToLowerInvariant()}";
+        if (memoryCache != null)
+        {
+            lock (ReplayLock)
+            {
+                if (memoryCache.TryGetValue(key, out _))
+                {
+                    return false;
+                }
+
+                memoryCache.Set(key, true, new MemoryCacheEntryOptions
+                {
+                    AbsoluteExpirationRelativeToNow = RequestIdReplayWindow
+                });
+                return true;
+            }
+        }
+
+        var now = DateTimeOffset.UtcNow;
+        lock (ReplayLock)
+        {
+            if (_fallbackReplayCache.Count >= MaxFallbackReplayEntries)
+            {
+                foreach (var entry in _fallbackReplayCache)
+                {
+                    if (entry.Value <= now)
+                    {
+                        _fallbackReplayCache.TryRemove(entry.Key, out _);
+                    }
+                }
+            }
+
+            if (_fallbackReplayCache.TryGetValue(key, out var existingExpiry) && existingExpiry > now)
+            {
+                return false;
+            }
+
+            _fallbackReplayCache[key] = now.Add(RequestIdReplayWindow);
+            return true;
+        }
     }
 
     private static bool IsTransactionalPath(PathString path)

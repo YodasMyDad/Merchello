@@ -38,8 +38,10 @@ public class FulfilmentPollingJob(
             return;
         }
 
+        var pollingIntervalMinutes = Math.Max(1, _settings.PollingIntervalMinutes);
+
         logger.LogInformation("FulfilmentPollingJob started with {Interval} minute polling interval",
-            _settings.PollingIntervalMinutes);
+            pollingIntervalMinutes);
 
         // Wait for migrations to complete before first check
         try
@@ -51,7 +53,7 @@ public class FulfilmentPollingJob(
             return;
         }
 
-        var pollingInterval = TimeSpan.FromMinutes(_settings.PollingIntervalMinutes);
+        var pollingInterval = TimeSpan.FromMinutes(pollingIntervalMinutes);
         using var timer = new PeriodicTimer(pollingInterval);
 
         while (!stoppingToken.IsCancellationRequested)

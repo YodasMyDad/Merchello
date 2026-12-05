@@ -32,10 +32,12 @@ public class ShippingService(
     IShippingProviderManager providerManager,
     IOptions<MerchelloSettings> settings,
     ILogger<ShippingService> logger,
-    IMerchelloStoreSettingsService? storeSettingsService = null) : IShippingService
+    IMerchelloStoreSettingsService? storeSettingsService = null,
+    IShippingCostResolver? shippingCostResolver = null) : IShippingService
 {
     private readonly MerchelloSettings _settings = settings.Value;
     private readonly IMerchelloStoreSettingsService? _storeSettingsService = storeSettingsService;
+    private readonly IShippingCostResolver _shippingCostResolver = shippingCostResolver ?? new ShippingCostResolver();
 
     /// <summary>
     /// Calculates the aggregate stock status based on available stock, track stock setting, and threshold.
@@ -447,12 +449,26 @@ public class ShippingService(
 
             if (optionId.HasValue && shippingOptions.TryGetValue(optionId.Value, out var shippingOption))
             {
-                // Flat-rate option from database
+                // Prefer the calculated option from AvailableShippingOptions (includes destination costs, weight tiers, postcode rules)
+                var matchedOption = warehouseGroup.AvailableShippingOptions
+                    .FirstOrDefault(o =>
+                        string.Equals(o.SelectionKey, selectionKey, StringComparison.OrdinalIgnoreCase) ||
+                        o.ShippingOptionId == optionId.Value);
+
+                var shippingCost = matchedOption?.Cost
+                    ?? _shippingCostResolver.GetTotalShippingCost(
+                        shippingOption,
+                        shippingAddress.CountryCode ?? string.Empty,
+                        shippingAddress.CountyState?.RegionCode)
+                    ?? shippingOption.FixedCost
+                    ?? 0m;
+
                 summary = new ShipmentSummary
                 {
-                    ShippingMethodName = shippingOption.Name ?? string.Empty,
-                    DeliveryTimeDescription = ShippingOptionInfo.FormatDeliveryTime(shippingOption.DaysFrom, shippingOption.DaysTo, shippingOption.IsNextDay),
-                    ShippingCost = shippingOption.FixedCost ?? 0,
+                    ShippingMethodName = matchedOption?.Name ?? shippingOption.Name ?? string.Empty,
+                    DeliveryTimeDescription = matchedOption?.DeliveryTimeDescription
+                        ?? ShippingOptionInfo.FormatDeliveryTime(shippingOption.DaysFrom, shippingOption.DaysTo, shippingOption.IsNextDay),
+                    ShippingCost = shippingCost,
                     LineItems = warehouseGroup.LineItems.Select(li => new ShipmentLineItemSummary
                     {
                         Name = li.Name,
@@ -466,7 +482,7 @@ public class ShippingService(
             {
                 // Dynamic provider option - find in AvailableShippingOptions
                 var dynamicOption = warehouseGroup.AvailableShippingOptions
-                    .FirstOrDefault(o => o.SelectionKey == selectionKey);
+                    .FirstOrDefault(o => string.Equals(o.SelectionKey, selectionKey, StringComparison.OrdinalIgnoreCase));
 
                 if (dynamicOption != null)
                 {

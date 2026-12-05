@@ -14,10 +14,10 @@ public class BasketDbMapping : IEntityTypeConfiguration<Basket>
         builder.HasKey(x => x.Id);
         builder.Property(x => x.Id).IsRequired();
         builder.Property(x => x.LineItems).ToJsonConversion(null);
-        builder.Property(x => x.BillingAddress).ToJsonConversion(500);
-        builder.Property(x => x.ShippingAddress).ToJsonConversion(500);
+        builder.Property(x => x.BillingAddress).ToJsonConversion(null);
+        builder.Property(x => x.ShippingAddress).ToJsonConversion(null);
         builder.Property(x => x.Currency).HasMaxLength(10);
-        builder.Property(x => x.CurrencySymbol).HasMaxLength(3);
+        builder.Property(x => x.CurrencySymbol).HasMaxLength(10);
         builder.Property(x => x.AdjustedSubTotal).HasPrecision(18, 4);
         builder.Property(x => x.Discount).HasPrecision(18, 4);
         builder.Property(x => x.SubTotal).HasPrecision(18, 4);

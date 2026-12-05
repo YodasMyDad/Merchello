@@ -16,18 +16,19 @@ public class TaxCalculationService(ICurrencyService currencyService) : ITaxCalcu
     {
         decimal lineItemTax = 0;
 
+        // Pro-rate unlinked before-tax order discounts across post-linked-discount remaining taxable amounts
+        var totalRemainingTaxable = input.TaxableItems.Sum(i => Math.Max(0m, i.ItemTotal + i.LinkedDiscount));
+
         foreach (var item in input.TaxableItems)
         {
-            // Start with item total
-            var taxableAmount = item.ItemTotal;
+            // Start with remaining amount after linked discount (linked discount is negative)
+            var remainingAfterLinked = Math.Max(0m, item.ItemTotal + item.LinkedDiscount);
+            var taxableAmount = remainingAfterLinked;
 
-            // Subtract linked discount (already negative, so we add it)
-            taxableAmount += item.LinkedDiscount;
-
-            // Pro-rate unlinked before-tax discounts across taxable items
-            if (input.UnlinkedBeforeTaxDiscountTotal < 0 && input.TotalTaxableAmount > 0)
+            // Pro-rate unlinked before-tax discounts across remaining taxable items
+            if (input.UnlinkedBeforeTaxDiscountTotal < 0 && totalRemainingTaxable > 0 && remainingAfterLinked > 0)
             {
-                var proportion = item.ItemTotal / input.TotalTaxableAmount;
+                var proportion = remainingAfterLinked / totalRemainingTaxable;
                 var proRatedDiscount = currencyService.Round(
                     input.UnlinkedBeforeTaxDiscountTotal * proportion, currencyCode);
                 taxableAmount += proRatedDiscount; // proRatedDiscount is negative
@@ -39,24 +40,25 @@ public class TaxCalculationService(ICurrencyService currencyService) : ITaxCalcu
             // Ensure non-negative
             taxableAmount = Math.Max(0m, taxableAmount);
 
-            // Calculate tax
-            lineItemTax += currencyService.Round(taxableAmount * (item.TaxRate / 100m), currencyCode);
+            // Calculate tax only for positive taxable amounts and positive tax rates
+            if (taxableAmount > 0m && item.TaxRate > 0m)
+            {
+                lineItemTax += currencyService.Round(taxableAmount * (item.TaxRate / 100m), currencyCode);
+            }
         }
 
         // Calculate shipping tax if applicable
         decimal shippingTax = 0;
         if (input.IsShippingTaxable && input.ShippingAmount > 0)
         {
-            if (input.ShippingTaxRate == 0m)
+            if (input.ShippingTaxRate.HasValue)
             {
-                // Shipping is explicitly not taxable
-                shippingTax = 0m;
-            }
-            else if (input.ShippingTaxRate.HasValue)
-            {
-                // Use the configured shipping tax rate (from regional override or shipping tax group)
-                shippingTax = currencyService.Round(
-                    input.ShippingAmount * (input.ShippingTaxRate.Value / 100m), currencyCode);
+                if (input.ShippingTaxRate.Value > 0m)
+                {
+                    // Use the configured shipping tax rate (from regional override or shipping tax group)
+                    shippingTax = currencyService.Round(
+                        input.ShippingAmount * (input.ShippingTaxRate.Value / 100m), currencyCode);
+                }
             }
             else
             {
@@ -67,9 +69,12 @@ public class TaxCalculationService(ICurrencyService currencyService) : ITaxCalcu
                 if (totalTaxableAmount > 0)
                 {
                     // Calculate weighted average tax rate from item rates (not affected by discounts)
-                    var weightedTaxRate = input.TaxableItems.Sum(i => i.ItemTotal * i.TaxRate) / totalTaxableAmount;
-                    shippingTax = currencyService.Round(
-                        input.ShippingAmount * (weightedTaxRate / 100m), currencyCode);
+                    var weightedTaxRate = input.TaxableItems.Sum(i => i.ItemTotal * Math.Max(0m, i.TaxRate)) / totalTaxableAmount;
+                    if (weightedTaxRate > 0m)
+                    {
+                        shippingTax = currencyService.Round(
+                            input.ShippingAmount * (weightedTaxRate / 100m), currencyCode);
+                    }
                 }
             }
         }
@@ -105,37 +110,40 @@ public class TaxCalculationService(ICurrencyService currencyService) : ITaxCalcu
             };
         }
 
-        // Calculate total taxable amount (for pro-rating order discount)
-        var totalTaxableAmount = request.LineItems
-            .Where(li => li.IsTaxable)
-            .Sum(li => currencyService.Round(li.Amount * li.Quantity, currencyCode));
-
-        var lineResults = new List<LineItemTaxResult>();
-        var totalTax = 0m;
-
-        foreach (var item in request.LineItems)
+        // Pre-compute line totals and line-level discounts so order discounts pro-rate across remaining taxable amounts
+        var preparedItems = request.LineItems.Select(item =>
         {
             var lineTotal = currencyService.Round(item.Amount * item.Quantity, currencyCode);
-
-            // Calculate line item discount
             var itemDiscountAmount = CalculateLineItemDiscount(
                 lineTotal,
                 item.Quantity,
                 item.DiscountType,
                 item.DiscountValue,
                 currencyCode);
+            var remainingAfterLineDiscount = Math.Max(0m, lineTotal - itemDiscountAmount);
+            return (Item: item, LineTotal: lineTotal, ItemDiscountAmount: itemDiscountAmount, Remaining: remainingAfterLineDiscount);
+        }).ToList();
 
-            // Calculate pro-rated order discount for taxable items
+        var totalRemainingTaxable = preparedItems
+            .Where(x => x.Item.IsTaxable)
+            .Sum(x => x.Remaining);
+
+        var lineResults = new List<LineItemTaxResult>();
+        var totalTax = 0m;
+
+        foreach (var (item, lineTotal, itemDiscountAmount, remaining) in preparedItems)
+        {
+            // Calculate pro-rated order discount for taxable items using post-line-discount remaining value
             var proRatedOrderDiscount = 0m;
-            if (item.IsTaxable && request.OrderDiscountTotal > 0 && totalTaxableAmount > 0)
+            if (item.IsTaxable && request.OrderDiscountTotal > 0 && totalRemainingTaxable > 0 && remaining > 0)
             {
-                var proportion = lineTotal / totalTaxableAmount;
+                var proportion = remaining / totalRemainingTaxable;
                 proRatedOrderDiscount = currencyService.Round(
                     request.OrderDiscountTotal * proportion, currencyCode);
             }
 
             // Calculate taxable amount
-            var taxableAmount = Math.Max(0, lineTotal - itemDiscountAmount - proRatedOrderDiscount);
+            var taxableAmount = Math.Max(0m, remaining - proRatedOrderDiscount);
 
             // Calculate tax
             var taxAmount = 0m;

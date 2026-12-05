@@ -2,9 +2,9 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using Merchello.Core.Caching.Services.Interfaces;
-using Merchello.Core.Shared.Security;
 using Merchello.Core.Protocols.UCP.Models;
 using Merchello.Core.Protocols.UCP.Services.Interfaces;
+using Merchello.Core.Shared.Security;
 using Microsoft.Extensions.Logging;
 
 namespace Merchello.Core.Protocols.UCP.Services;
@@ -15,6 +15,9 @@ namespace Merchello.Core.Protocols.UCP.Services;
 /// </summary>
 public class UcpAgentProfileService : IUcpAgentProfileService
 {
+    private const int MaxProfileResponseBytes = 256 * 1024;
+    private static readonly TimeSpan FetchTimeout = TimeSpan.FromSeconds(10);
+
     private readonly IHttpClientFactory _httpClientFactory;
     private readonly ICacheService _cacheService;
     private readonly ILogger<UcpAgentProfileService> _logger;
@@ -57,14 +60,15 @@ public class UcpAgentProfileService : IUcpAgentProfileService
             return null;
         }
 
-        // Create cache key from hash of the profile URI
+        // Create cache key from hash of the profile URI.
+        // Avoid tagging arbitrary external-URI keys in CacheService tag indices to prevent unbounded tag growth.
         var cacheKey = CreateCacheKey(profileUri);
 
         return await _cacheService.GetOrCreateAsync(
             cacheKey,
             async _ => await FetchProfileAsync(uri, ct),
             ProtocolCacheDurations.AgentProfileCache,
-            ["protocols", "agent-profiles"],
+            tags: null,
             ct);
     }
 
@@ -90,13 +94,15 @@ public class UcpAgentProfileService : IUcpAgentProfileService
             _logger.LogDebug("Fetching agent profile from {ProfileUri}", profileUri);
 
             var client = _httpClientFactory.CreateClient("UcpAgentProfile");
-            client.Timeout = TimeSpan.FromSeconds(10);
 
             using var request = new HttpRequestMessage(HttpMethod.Get, profileUri);
             request.Headers.Accept.Add(new System.Net.Http.Headers.MediaTypeWithQualityHeaderValue("application/json"));
             request.Headers.Add("User-Agent", "Merchello-UCP/1.0");
 
-            using var response = await client.SendAsync(request, ct);
+            using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            timeoutCts.CancelAfter(FetchTimeout);
+
+            using var response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, timeoutCts.Token);
 
             if (!response.IsSuccessStatusCode)
             {
@@ -107,7 +113,26 @@ public class UcpAgentProfileService : IUcpAgentProfileService
                 return null;
             }
 
-            var content = await response.Content.ReadAsStringAsync(ct);
+            if (response.Content.Headers.ContentLength is > MaxProfileResponseBytes)
+            {
+                _logger.LogWarning(
+                    "Rejected UCP agent profile from {ProfileUri} because Content-Length ({Length} bytes) exceeds limit ({MaxBytes} bytes)",
+                    profileUri,
+                    response.Content.Headers.ContentLength,
+                    MaxProfileResponseBytes);
+                return null;
+            }
+
+            var content = await ReadBoundedResponseStringAsync(response.Content, MaxProfileResponseBytes, timeoutCts.Token);
+            if (content == null)
+            {
+                _logger.LogWarning(
+                    "Rejected UCP agent profile from {ProfileUri} because response body exceeded {MaxBytes} bytes",
+                    profileUri,
+                    MaxProfileResponseBytes);
+                return null;
+            }
+
             var profile = JsonSerializer.Deserialize<UcpAgentProfile>(content, JsonOptions);
 
             if (profile != null)
@@ -121,7 +146,7 @@ public class UcpAgentProfileService : IUcpAgentProfileService
 
             return profile;
         }
-        catch (TaskCanceledException)
+        catch (OperationCanceledException) when (!ct.IsCancellationRequested)
         {
             _logger.LogWarning("Timeout fetching agent profile from {ProfileUri}", profileUri);
             return null;
@@ -141,6 +166,36 @@ public class UcpAgentProfileService : IUcpAgentProfileService
             _logger.LogError(ex, "Unexpected error fetching agent profile from {ProfileUri}", profileUri);
             return null;
         }
+    }
+
+    private static async Task<string?> ReadBoundedResponseStringAsync(
+        HttpContent content,
+        int maxBytes,
+        CancellationToken ct)
+    {
+        await using var stream = await content.ReadAsStreamAsync(ct);
+        using var buffer = new MemoryStream();
+        var chunk = new byte[8192];
+        var totalRead = 0;
+
+        while (true)
+        {
+            var read = await stream.ReadAsync(chunk, ct);
+            if (read == 0)
+            {
+                break;
+            }
+
+            totalRead += read;
+            if (totalRead > maxBytes)
+            {
+                return null;
+            }
+
+            buffer.Write(chunk, 0, read);
+        }
+
+        return Encoding.UTF8.GetString(buffer.GetBuffer(), 0, (int)buffer.Length);
     }
 
     private static string CreateCacheKey(string profileUri)

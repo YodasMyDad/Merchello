@@ -25,5 +25,10 @@ public class EditLineItemDto
     /// Discount to apply (creates child discount line item)
     /// </summary>
     public LineItemDiscountDto? Discount { get; set; }
+
+    /// <summary>
+    /// When true, removes any existing linked discount on this line item even if Discount is null.
+    /// </summary>
+    public bool ShouldRemoveDiscount { get; set; }
 }
 

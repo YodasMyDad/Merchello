@@ -1,4 +1,6 @@
+using System.Globalization;
 using System.Net.Http.Json;
+using System.Text.Json;
 using Merchello.Core.ExchangeRates.Models;
 using Merchello.Core.ExchangeRates.Providers.Interfaces;
 using Merchello.Core.Shared.Providers;
@@ -41,7 +43,7 @@ public class FrankfurterExchangeRateProvider(
 
         try
         {
-            var response = await _httpClient.GetAsync(
+            using var response = await _httpClient.GetAsync(
                 $"{BaseUrl}/latest?base={Uri.EscapeDataString(baseCurrency.ToUpperInvariant())}",
                 cancellationToken);
 
@@ -62,19 +64,34 @@ public class FrankfurterExchangeRateProvider(
             }
 
             var timestampUtc = DateTime.UtcNow;
-            if (DateTime.TryParse(data.Date, out var parsedDate))
+            if (DateTime.TryParse(
+                data.Date,
+                CultureInfo.InvariantCulture,
+                DateTimeStyles.AssumeUniversal | DateTimeStyles.AdjustToUniversal,
+                out var parsedDate))
             {
                 timestampUtc = DateTime.SpecifyKind(parsedDate, DateTimeKind.Utc);
+            }
+
+            var normalizedRates = new Dictionary<string, decimal>(StringComparer.OrdinalIgnoreCase);
+            foreach (var kvp in data.Rates)
+            {
+                if (!string.IsNullOrWhiteSpace(kvp.Key) && kvp.Value > 0m)
+                {
+                    normalizedRates[kvp.Key.ToUpperInvariant()] = kvp.Value;
+                }
             }
 
             return new ExchangeRateResult(
                 true,
                 data.Base.ToUpperInvariant(),
-                data.Rates,
+                normalizedRates,
                 timestampUtc,
                 null);
         }
-        catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException or InvalidOperationException)
+        catch (Exception ex) when (
+            ex is HttpRequestException or JsonException or InvalidOperationException ||
+            (ex is TaskCanceledException && !cancellationToken.IsCancellationRequested))
         {
             logger.LogWarning(ex, "Frankfurter GetRatesAsync failed for base {BaseCurrency}", baseCurrency);
             return new ExchangeRateResult(false, baseCurrency.ToUpperInvariant(), new(), DateTime.UtcNow, ex.Message);
@@ -100,7 +117,7 @@ public class FrankfurterExchangeRateProvider(
         {
             var from = Uri.EscapeDataString(fromCurrency.ToUpperInvariant());
             var to = Uri.EscapeDataString(toCurrency.ToUpperInvariant());
-            var response = await _httpClient.GetAsync($"{BaseUrl}/latest?base={from}&symbols={to}", cancellationToken);
+            using var response = await _httpClient.GetAsync($"{BaseUrl}/latest?base={from}&symbols={to}", cancellationToken);
             if (!response.IsSuccessStatusCode)
             {
                 return null;
@@ -112,9 +129,19 @@ public class FrankfurterExchangeRateProvider(
                 return null;
             }
 
-            return data.Rates.GetValueOrDefault(toCurrency.ToUpperInvariant());
+            foreach (var kvp in data.Rates)
+            {
+                if (string.Equals(kvp.Key, toCurrency, StringComparison.OrdinalIgnoreCase))
+                {
+                    return kvp.Value > 0m ? kvp.Value : null;
+                }
+            }
+
+            return null;
         }
-        catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException or InvalidOperationException)
+        catch (Exception ex) when (
+            ex is HttpRequestException or JsonException or InvalidOperationException ||
+            (ex is TaskCanceledException && !cancellationToken.IsCancellationRequested))
         {
             logger.LogWarning(ex, "Frankfurter GetRateAsync failed for {From}->{To}", fromCurrency, toCurrency);
             return null;

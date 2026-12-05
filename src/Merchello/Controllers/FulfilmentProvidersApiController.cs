@@ -25,8 +25,6 @@ public class FulfilmentProvidersApiController(
     IFulfilmentService fulfilmentService,
     IFulfilmentSyncService syncService) : MerchelloApiControllerBase
 {
-    private const string SensitiveMask = "********";
-
     /// <summary>
     /// Get all available fulfilment providers discovered from assemblies.
     /// </summary>
@@ -152,57 +150,35 @@ public class FulfilmentProvidersApiController(
             return NotFound();
         }
 
-        var configuration = provider.Configuration;
-
-        if (request.DisplayName != null)
-        {
-            configuration.DisplayName = request.DisplayName;
-        }
-
-        if (request.IsEnabled.HasValue)
-        {
-            configuration.IsEnabled = request.IsEnabled.Value;
-        }
-
-        if (request.InventorySyncMode.HasValue)
-        {
-            configuration.InventorySyncMode = request.InventorySyncMode.Value;
-        }
+        var existingConfiguration = provider.Configuration;
+        var updatedSettingsJson = existingConfiguration.SettingsJson;
 
         if (request.Configuration != null)
         {
-            // Retain sensitive field values when masked/empty on update
-            if (!string.IsNullOrEmpty(configuration.SettingsJson))
-            {
-                try
-                {
-                    var existingConfig = ParseSettingsAsStrings(configuration.SettingsJson);
-                    var fields = await provider.Provider.GetConfigurationFieldsAsync(cancellationToken);
-                    var sensitiveKeys = fields.Where(f => f.IsSensitive).Select(f => f.Key).ToHashSet();
-
-                    if (existingConfig != null)
-                    {
-                        foreach (var key in sensitiveKeys)
-                        {
-                            var newValue = request.Configuration.GetValueOrDefault(key);
-                            var isMaskedOrEmpty = string.IsNullOrEmpty(newValue) || IsMaskedValue(newValue);
-                            if (isMaskedOrEmpty && existingConfig.TryGetValue(key, out var existingValue))
-                            {
-                                request.Configuration[key] = existingValue;
-                            }
-                        }
-                    }
-                }
-                catch
-                {
-                    // Ignore deserialization errors - proceed with raw update
-                }
-            }
-
-            configuration.SettingsJson = JsonSerializer.Serialize(request.Configuration);
+            var fields = await provider.Provider.GetConfigurationFieldsAsync(cancellationToken);
+            var sensitiveKeys = ProviderSettingsMaskingHelper.GetSensitiveKeys(fields);
+            var existingConfig = ProviderSettingsMaskingHelper.ParseSettingsAsStrings(existingConfiguration.SettingsJson);
+            var mergedConfig = ProviderSettingsMaskingHelper.MergeWithExistingSecrets(
+                request.Configuration,
+                existingConfig,
+                sensitiveKeys);
+            updatedSettingsJson = JsonSerializer.Serialize(mergedConfig);
         }
 
-        await providerManager.SaveConfigurationAsync(configuration, cancellationToken);
+        var updatedConfiguration = new FulfilmentProviderConfiguration
+        {
+            Id = existingConfiguration.Id,
+            ProviderKey = existingConfiguration.ProviderKey,
+            DisplayName = request.DisplayName ?? existingConfiguration.DisplayName,
+            IsEnabled = request.IsEnabled ?? existingConfiguration.IsEnabled,
+            InventorySyncMode = request.InventorySyncMode ?? existingConfiguration.InventorySyncMode,
+            SettingsJson = updatedSettingsJson,
+            SortOrder = existingConfiguration.SortOrder,
+            CreateDate = existingConfiguration.CreateDate,
+            UpdateDate = existingConfiguration.UpdateDate
+        };
+
+        await providerManager.SaveConfigurationAsync(updatedConfiguration, cancellationToken);
 
         var updatedProvider = await providerManager.GetProviderAsync(provider.Metadata.Key, requireEnabled: false, cancellationToken);
         return Ok(MapToProviderDto(updatedProvider!));
@@ -640,22 +616,10 @@ public class FulfilmentProvidersApiController(
         Dictionary<string, string>? config = null;
         if (!string.IsNullOrEmpty(configuration.SettingsJson))
         {
-            config = ParseSettingsAsStrings(configuration.SettingsJson);
-
-            // Mask sensitive field values
-            if (config != null)
-            {
-                var fields = await registered.Provider.GetConfigurationFieldsAsync(cancellationToken);
-                var sensitiveKeys = fields.Where(f => f.IsSensitive).Select(f => f.Key).ToHashSet();
-
-                foreach (var key in config.Keys.Where(k => sensitiveKeys.Contains(k)).ToList())
-                {
-                    if (!string.IsNullOrEmpty(config[key]))
-                    {
-                        config[key] = SensitiveMask;
-                    }
-                }
-            }
+            var parsed = ProviderSettingsMaskingHelper.ParseSettingsAsStrings(configuration.SettingsJson);
+            var fields = await registered.Provider.GetConfigurationFieldsAsync(cancellationToken);
+            var sensitiveKeys = ProviderSettingsMaskingHelper.GetSensitiveKeys(fields);
+            config = ProviderSettingsMaskingHelper.MaskSensitiveValues(parsed, sensitiveKeys);
         }
 
         return new FulfilmentProviderConfigurationDto
@@ -818,60 +782,6 @@ public class FulfilmentProvidersApiController(
             InventorySyncMode.Delta => "Delta",
             _ => "Unknown"
         };
-    }
-    private static bool IsMaskedValue(string value)
-    {
-        if (string.IsNullOrWhiteSpace(value))
-        {
-            return false;
-        }
-
-        if (value == SensitiveMask)
-        {
-            return true;
-        }
-
-        // Backward compatibility for historic bullet masks.
-        var bulletMask = new string('\u2022', 8);
-        var mojibakeBulletMask = string.Concat(Enumerable.Repeat("\u00E2\u20AC\u00A2", 8));
-        return value == bulletMask || value == mojibakeBulletMask;
-    }
-
-    private static Dictionary<string, string>? ParseSettingsAsStrings(string? settingsJson)
-    {
-        if (string.IsNullOrWhiteSpace(settingsJson))
-        {
-            return null;
-        }
-
-        try
-        {
-            using var document = JsonDocument.Parse(settingsJson);
-            if (document.RootElement.ValueKind != JsonValueKind.Object)
-            {
-                return null;
-            }
-
-            Dictionary<string, string> parsed = [];
-            foreach (var property in document.RootElement.EnumerateObject())
-            {
-                parsed[property.Name] = property.Value.ValueKind switch
-                {
-                    JsonValueKind.String => property.Value.GetString() ?? string.Empty,
-                    JsonValueKind.Number => property.Value.GetRawText(),
-                    JsonValueKind.True => "true",
-                    JsonValueKind.False => "false",
-                    JsonValueKind.Null or JsonValueKind.Undefined => string.Empty,
-                    _ => property.Value.GetRawText()
-                };
-            }
-
-            return parsed;
-        }
-        catch (JsonException)
-        {
-            return null;
-        }
     }
 
     private static HttpRequest BuildWebhookRequest(string payload, IDictionary<string, string> headers)

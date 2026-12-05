@@ -12,4 +12,10 @@ public class UcpCompleteSessionRequestDto
 
     [JsonPropertyName("payment_instrument")]
     public UcpPaymentInstrumentDto? PaymentInstrument { get; set; }
+
+    /// <summary>
+    /// Caller-supplied idempotency key populated from the HTTP <c>Idempotency-Key</c> header.
+    /// </summary>
+    [JsonIgnore]
+    public string? IdempotencyKey { get; set; }
 }

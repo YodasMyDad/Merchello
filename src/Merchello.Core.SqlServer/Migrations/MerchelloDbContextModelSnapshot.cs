@@ -17,7 +17,7 @@ namespace Merchello.Core.SqlServer.Migrations
         {
 #pragma warning disable 612, 618
             modelBuilder
-                .HasAnnotation("ProductVersion", "10.0.2")
+                .HasAnnotation("ProductVersion", "10.0.15")
                 .HasAnnotation("Relational:MaxIdentifierLength", 128);
 
             SqlServerModelBuilderExtensions.UseIdentityColumns(modelBuilder);
@@ -824,8 +824,7 @@ namespace Merchello.Core.SqlServer.Migrations
 
                     b.Property<string>("BillingAddress")
                         .IsRequired()
-                        .HasMaxLength(500)
-                        .HasColumnType("nvarchar(500)");
+                        .HasColumnType("nvarchar(max)");
 
                     b.Property<string>("ConcurrencyStamp")
                         .IsConcurrencyToken()
@@ -838,8 +837,8 @@ namespace Merchello.Core.SqlServer.Migrations
                         .HasColumnType("nvarchar(10)");
 
                     b.Property<string>("CurrencySymbol")
-                        .HasMaxLength(3)
-                        .HasColumnType("nvarchar(3)");
+                        .HasMaxLength(10)
+                        .HasColumnType("nvarchar(10)");
 
                     b.Property<Guid?>("CustomerId")
                         .HasColumnType("uniqueidentifier");
@@ -867,8 +866,7 @@ namespace Merchello.Core.SqlServer.Migrations
 
                     b.Property<string>("ShippingAddress")
                         .IsRequired()
-                        .HasMaxLength(500)
-                        .HasColumnType("nvarchar(500)");
+                        .HasColumnType("nvarchar(max)");
 
                     b.Property<decimal>("SubTotal")
                         .HasPrecision(18, 4)
@@ -1120,9 +1118,7 @@ namespace Merchello.Core.SqlServer.Migrations
                         .HasColumnType("uniqueidentifier");
 
                     b.Property<DateTime>("DateCreated")
-                        .ValueGeneratedOnAdd()
-                        .HasColumnType("datetime2")
-                        .HasDefaultValueSql("GETUTCDATE()");
+                        .HasColumnType("datetime2");
 
                     b.Property<int>("DownloadCount")
                         .HasColumnType("int");
@@ -2801,7 +2797,8 @@ namespace Merchello.Core.SqlServer.Migrations
 
                     b.Property<string>("ProviderKey")
                         .IsRequired()
-                        .HasColumnType("nvarchar(max)");
+                        .HasMaxLength(100)
+                        .HasColumnType("nvarchar(100)");
 
                     b.Property<string>("ProviderType")
                         .IsRequired()
@@ -2818,6 +2815,10 @@ namespace Merchello.Core.SqlServer.Migrations
                         .HasColumnType("datetime2");
 
                     b.HasKey("Id");
+
+                    b.HasIndex("ProviderType", "ProviderKey")
+                        .IsUnique()
+                        .HasDatabaseName("IX_merchelloProviderConfigurations_ProviderType_ProviderKey");
 
                     b.ToTable("merchelloProviderConfigurations", (string)null);
 

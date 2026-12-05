@@ -12,12 +12,15 @@ namespace Merchello.Controllers;
 public class ReportingApiController(
     IReportingService reportingService) : MerchelloApiControllerBase
 {
+    private const int MaxDateRangeDays = 730;
+
     /// <summary>
     /// Get analytics summary for KPI cards (gross sales, returning customers, orders fulfilled, total orders)
     /// </summary>
     [HttpGet("reporting/summary")]
     [ProducesResponseType<AnalyticsSummaryDto>(StatusCodes.Status200OK)]
-    public async Task<AnalyticsSummaryDto> GetSummary(
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    public async Task<ActionResult<AnalyticsSummaryDto>> GetSummary(
         [FromQuery] DateTime startDate,
         [FromQuery] DateTime endDate,
         [FromQuery] CompareMode compareMode = CompareMode.Previous,
@@ -25,6 +28,12 @@ public class ReportingApiController(
         [FromQuery] DateTime? comparisonEndDate = null,
         CancellationToken cancellationToken = default)
     {
+        var validationError = ValidateDateRange(startDate, endDate, compareMode, comparisonStartDate, comparisonEndDate);
+        if (validationError != null)
+        {
+            return BadRequest(new { error = validationError });
+        }
+
         return await reportingService.GetAnalyticsSummaryAsync(new AnalyticsQueryParameters
         {
             StartDate = startDate,
@@ -40,14 +49,17 @@ public class ReportingApiController(
     /// </summary>
     [HttpGet("reporting/sales-timeseries")]
     [ProducesResponseType<List<TimeSeriesDataPointDto>>(StatusCodes.Status200OK)]
-    public async Task<List<TimeSeriesDataPointDto>> GetSalesTimeSeries(
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    public async Task<ActionResult<List<TimeSeriesDataPointDto>>> GetSalesTimeSeries(
         [FromQuery] DateTime startDate,
         [FromQuery] DateTime endDate,
         CancellationToken cancellationToken = default)
     {
-        // Enforce maximum date range of 2 years to prevent unbounded queries
-        if ((endDate - startDate).TotalDays > 730)
-            endDate = startDate.AddDays(730);
+        var validationError = ValidateDateRange(startDate, endDate, CompareMode.Previous);
+        if (validationError != null)
+        {
+            return BadRequest(new { error = validationError });
+        }
 
         return await reportingService.GetSalesTimeSeriesAsync(startDate, endDate, cancellationToken);
     }
@@ -57,14 +69,17 @@ public class ReportingApiController(
     /// </summary>
     [HttpGet("reporting/aov-timeseries")]
     [ProducesResponseType<List<TimeSeriesDataPointDto>>(StatusCodes.Status200OK)]
-    public async Task<List<TimeSeriesDataPointDto>> GetAovTimeSeries(
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    public async Task<ActionResult<List<TimeSeriesDataPointDto>>> GetAovTimeSeries(
         [FromQuery] DateTime startDate,
         [FromQuery] DateTime endDate,
         CancellationToken cancellationToken = default)
     {
-        // Enforce maximum date range of 2 years to prevent unbounded queries
-        if ((endDate - startDate).TotalDays > 730)
-            endDate = startDate.AddDays(730);
+        var validationError = ValidateDateRange(startDate, endDate, CompareMode.Previous);
+        if (validationError != null)
+        {
+            return BadRequest(new { error = validationError });
+        }
 
         return await reportingService.GetAverageOrderValueTimeSeriesAsync(startDate, endDate, cancellationToken);
     }
@@ -74,7 +89,8 @@ public class ReportingApiController(
     /// </summary>
     [HttpGet("reporting/breakdown")]
     [ProducesResponseType<SalesBreakdownDto>(StatusCodes.Status200OK)]
-    public async Task<SalesBreakdownDto> GetBreakdown(
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    public async Task<ActionResult<SalesBreakdownDto>> GetBreakdown(
         [FromQuery] DateTime startDate,
         [FromQuery] DateTime endDate,
         [FromQuery] CompareMode compareMode = CompareMode.Previous,
@@ -82,6 +98,12 @@ public class ReportingApiController(
         [FromQuery] DateTime? comparisonEndDate = null,
         CancellationToken cancellationToken = default)
     {
+        var validationError = ValidateDateRange(startDate, endDate, compareMode, comparisonStartDate, comparisonEndDate);
+        if (validationError != null)
+        {
+            return BadRequest(new { error = validationError });
+        }
+
         return await reportingService.GetSalesBreakdownAsync(new AnalyticsQueryParameters
         {
             StartDate = startDate,
@@ -98,7 +120,8 @@ public class ReportingApiController(
     /// </summary>
     [HttpGet("reporting/sales-timeseries-with-totals")]
     [ProducesResponseType<TimeSeriesResultDto>(StatusCodes.Status200OK)]
-    public async Task<TimeSeriesResultDto> GetSalesTimeSeriesWithTotals(
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    public async Task<ActionResult<TimeSeriesResultDto>> GetSalesTimeSeriesWithTotals(
         [FromQuery] DateTime startDate,
         [FromQuery] DateTime endDate,
         [FromQuery] CompareMode compareMode = CompareMode.Previous,
@@ -106,6 +129,12 @@ public class ReportingApiController(
         [FromQuery] DateTime? comparisonEndDate = null,
         CancellationToken cancellationToken = default)
     {
+        var validationError = ValidateDateRange(startDate, endDate, compareMode, comparisonStartDate, comparisonEndDate);
+        if (validationError != null)
+        {
+            return BadRequest(new { error = validationError });
+        }
+
         return await reportingService.GetSalesTimeSeriesWithTotalsAsync(new AnalyticsQueryParameters
         {
             StartDate = startDate,
@@ -122,7 +151,8 @@ public class ReportingApiController(
     /// </summary>
     [HttpGet("reporting/aov-timeseries-with-totals")]
     [ProducesResponseType<TimeSeriesResultDto>(StatusCodes.Status200OK)]
-    public async Task<TimeSeriesResultDto> GetAovTimeSeriesWithTotals(
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    public async Task<ActionResult<TimeSeriesResultDto>> GetAovTimeSeriesWithTotals(
         [FromQuery] DateTime startDate,
         [FromQuery] DateTime endDate,
         [FromQuery] CompareMode compareMode = CompareMode.Previous,
@@ -130,6 +160,12 @@ public class ReportingApiController(
         [FromQuery] DateTime? comparisonEndDate = null,
         CancellationToken cancellationToken = default)
     {
+        var validationError = ValidateDateRange(startDate, endDate, compareMode, comparisonStartDate, comparisonEndDate);
+        if (validationError != null)
+        {
+            return BadRequest(new { error = validationError });
+        }
+
         return await reportingService.GetAverageOrderValueTimeSeriesWithTotalsAsync(new AnalyticsQueryParameters
         {
             StartDate = startDate,
@@ -138,5 +174,57 @@ public class ReportingApiController(
             ComparisonStartDate = comparisonStartDate,
             ComparisonEndDate = comparisonEndDate,
         }, cancellationToken);
+    }
+
+    private static string? ValidateDateRange(
+        DateTime startDate,
+        DateTime endDate,
+        CompareMode compareMode = CompareMode.None,
+        DateTime? comparisonStartDate = null,
+        DateTime? comparisonEndDate = null)
+    {
+        var start = startDate.Date;
+        var end = endDate.Date;
+
+        if (end < start)
+        {
+            return "endDate must be greater than or equal to startDate.";
+        }
+
+        if ((end - start).TotalDays > MaxDateRangeDays)
+        {
+            return $"Date range cannot exceed {MaxDateRangeDays} days.";
+        }
+
+        if (compareMode == CompareMode.PreviousYear && start.Year < 2)
+        {
+            return "startDate is too early for previous-year comparison.";
+        }
+
+        if (compareMode == CompareMode.Previous)
+        {
+            var periodLength = (end - start).Days + 1;
+            if ((start - DateTime.MinValue).TotalDays < periodLength)
+            {
+                return "startDate is too early for previous-period comparison.";
+            }
+        }
+
+        if (compareMode == CompareMode.Custom && comparisonStartDate.HasValue && comparisonEndDate.HasValue)
+        {
+            var compStart = comparisonStartDate.Value.Date;
+            var compEnd = comparisonEndDate.Value.Date;
+            if (compEnd < compStart)
+            {
+                return "comparisonEndDate must be greater than or equal to comparisonStartDate.";
+            }
+
+            if ((compEnd - compStart).TotalDays > MaxDateRangeDays)
+            {
+                return $"Comparison date range cannot exceed {MaxDateRangeDays} days.";
+            }
+        }
+
+        return null;
     }
 }

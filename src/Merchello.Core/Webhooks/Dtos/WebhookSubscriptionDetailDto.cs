@@ -5,6 +5,7 @@ namespace Merchello.Core.Webhooks.Dtos;
 /// </summary>
 public class WebhookSubscriptionDetailDto : WebhookSubscriptionDto
 {
+    public string? AuthHeaderName { get; set; }
     public string? ApiVersion { get; set; }
     public int TimeoutSeconds { get; set; }
     public string? FilterExpression { get; set; }

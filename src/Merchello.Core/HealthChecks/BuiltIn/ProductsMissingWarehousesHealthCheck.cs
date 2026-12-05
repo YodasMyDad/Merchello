@@ -47,6 +47,10 @@ public class ProductsMissingWarehousesHealthCheck(
 
     public async Task<HealthCheckDetailPage> GetDetailPageAsync(int page, int pageSize, CancellationToken ct = default)
     {
+        page = Math.Max(1, page);
+        pageSize = Math.Clamp(pageSize, 1, 200);
+        var skipLong = (long)(page - 1) * pageSize;
+
         using var scope = efCoreScopeProvider.CreateScope();
         var (items, totalCount) = await scope.ExecuteWithContextAsync(async db =>
         {
@@ -54,12 +58,17 @@ public class ProductsMissingWarehousesHealthCheck(
                 .AsNoTracking()
                 .Where(pr => !pr.IsDigitalProduct)
                 .Where(pr => !pr.ProductRootWarehouses.Any())
-                .OrderBy(pr => pr.RootName);
+                .OrderBy(pr => pr.RootName)
+                .ThenBy(pr => pr.Id);
 
             var total = await query.CountAsync(ct);
+            if (skipLong >= total)
+            {
+                return (new List<HealthCheckDetailItem>(), total);
+            }
 
             var results = await query
-                .Skip((page - 1) * pageSize)
+                .Skip((int)skipLong)
                 .Take(pageSize)
                 .Select(pr => new HealthCheckDetailItem
                 {

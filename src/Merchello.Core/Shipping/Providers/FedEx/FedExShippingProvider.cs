@@ -16,11 +16,13 @@ namespace Merchello.Core.Shipping.Providers.FedEx;
 public class FedExShippingProvider(
     IOptions<MerchelloSettings> settings,
     IExchangeRateCache exchangeRateCache,
-    ICurrencyService currencyService) : ShippingProviderBase(currencyService), IDisposable
+    ICurrencyService currencyService,
+    IHttpClientFactory? httpClientFactory = null) : ShippingProviderBase(currencyService), IDisposable
 {
     private readonly MerchelloSettings _settings = settings.Value;
     private readonly IExchangeRateCache _exchangeRateCache = exchangeRateCache;
     private readonly ICurrencyService _currencyService = currencyService;
+    private readonly IHttpClientFactory? _httpClientFactory = httpClientFactory;
 
     private FedExApiClient? _apiClient;
     private bool _disposed;
@@ -281,16 +283,25 @@ public class FedExShippingProvider(
 
             var useSandbox = environment.Equals(Constants.ShippingProviders.Environments.Sandbox, StringComparison.OrdinalIgnoreCase);
 
-            // Create API client with its own HttpClient configured for gzip decompression
-            // (FedEx API returns gzip-compressed responses)
-            _apiClient = new FedExApiClient(
-                clientId,
-                clientSecret,
-                accountNumber,
-                grantType,
-                childKey,
-                childSecret,
-                useSandbox);
+            // Create API client using pooled named HttpClient when available
+            _apiClient = _httpClientFactory != null
+                ? new FedExApiClient(
+                    _httpClientFactory.CreateClient("FedEx"),
+                    clientId,
+                    clientSecret,
+                    accountNumber,
+                    grantType,
+                    childKey,
+                    childSecret,
+                    useSandbox)
+                : new FedExApiClient(
+                    clientId,
+                    clientSecret,
+                    accountNumber,
+                    grantType,
+                    childKey,
+                    childSecret,
+                    useSandbox);
         }
         catch (JsonException)
         {
@@ -349,9 +360,7 @@ public class FedExShippingProvider(
             // Build origin address from warehouse
             var origin = new FedExAddress
             {
-                StreetLines = request.OriginAddress?.AddressOne != null
-                    ? [request.OriginAddress.AddressOne, request.OriginAddress.AddressTwo ?? ""]
-                    : null,
+                StreetLines = BuildStreetLines(request.OriginAddress),
                 City = request.OriginAddress?.TownCity,
                 RegionCode = request.OriginAddress?.CountyState?.RegionCode,
                 PostalCode = request.OriginAddress?.PostalCode ?? "",
@@ -361,9 +370,7 @@ public class FedExShippingProvider(
             // Build destination address
             var destination = new FedExAddress
             {
-                StreetLines = request.DestinationAddress?.AddressOne != null
-                    ? [request.DestinationAddress.AddressOne, request.DestinationAddress.AddressTwo ?? ""]
-                    : null,
+                StreetLines = BuildStreetLines(request.DestinationAddress),
                 City = request.DestinationAddress?.TownCity ?? request.City,
                 RegionCode = request.DestinationAddress?.CountyState?.RegionCode ?? request.RegionCode,
                 PostalCode = request.DestinationAddress?.PostalCode ?? request.PostalCode ?? "",
@@ -394,24 +401,8 @@ public class FedExShippingProvider(
 
             if (response.Output?.RateReplyDetails != null)
             {
-                // Determine FedEx response currency (same for all rates in response)
-                var firstRatedDetail = response.Output.RateReplyDetails
-                    .SelectMany(d => d.RatedShipmentDetails ?? [])
-                    .FirstOrDefault();
-                var fedexCurrency = firstRatedDetail?.Currency
-                    ?? firstRatedDetail?.ShipmentRateDetail?.Currency
-                    ?? "USD";
-
-                // Get exchange rate if FedEx currency differs from request currency
-                decimal? fedexToRequestRate = null;
-                if (!string.Equals(fedexCurrency, requestCurrency, StringComparison.OrdinalIgnoreCase))
-                {
-                    fedexToRequestRate = await _exchangeRateCache.GetRateAsync(fedexCurrency, requestCurrency, cancellationToken);
-                    if (!fedexToRequestRate.HasValue || fedexToRequestRate.Value <= 0m)
-                    {
-                        errors.Add($"No exchange rate available to convert FedEx rates from {fedexCurrency} to {requestCurrency}.");
-                    }
-                }
+                var rateLookup = new Dictionary<string, decimal?>(StringComparer.OrdinalIgnoreCase);
+                var missingCurrencyErrors = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
                 foreach (var detail in response.Output.RateReplyDetails)
                 {
@@ -426,23 +417,37 @@ public class FedExShippingProvider(
 
                     var totalCost = ratedDetail.TotalNetCharge
                         ?? ratedDetail.ShipmentRateDetail?.TotalNetCharge
-                        ?? 0;
+                        ?? 0m;
 
-                    // Convert to request currency if needed
-                    var displayCurrency = requestCurrency;
-                    if (fedexToRequestRate.HasValue)
+                    var fedexCurrency = ratedDetail.Currency
+                        ?? ratedDetail.ShipmentRateDetail?.Currency
+                        ?? "USD";
+
+                    // Convert to request currency if needed; fail closed if exchange rate is missing or invalid
+                    if (!string.Equals(fedexCurrency, requestCurrency, StringComparison.OrdinalIgnoreCase))
                     {
-                        totalCost = _currencyService.Round(totalCost * fedexToRequestRate.Value, requestCurrency);
-                    }
-                    else if (!string.Equals(fedexCurrency, requestCurrency, StringComparison.OrdinalIgnoreCase))
-                    {
-                        // No exchange rate available - use FedEx currency as-is
-                        displayCurrency = fedexCurrency;
+                        if (!rateLookup.TryGetValue(fedexCurrency, out var conversionRate))
+                        {
+                            conversionRate = await _exchangeRateCache.GetRateAsync(fedexCurrency, requestCurrency, cancellationToken);
+                            rateLookup[fedexCurrency] = conversionRate;
+                        }
+
+                        if (!conversionRate.HasValue || conversionRate.Value <= 0m)
+                        {
+                            if (missingCurrencyErrors.Add(fedexCurrency))
+                            {
+                                errors.Add($"No exchange rate available to convert FedEx rates from {fedexCurrency} to {requestCurrency}.");
+                            }
+
+                            continue;
+                        }
+
+                        totalCost = _currencyService.Round(totalCost * conversionRate.Value, requestCurrency);
                     }
 
                     // Parse transit days
                     TimeSpan? transitTime = null;
-                    if (int.TryParse(detail.Commit?.TransitDays, out var days))
+                    if (int.TryParse(detail.Commit?.TransitDays, NumberStyles.Integer, CultureInfo.InvariantCulture, out var days))
                     {
                         transitTime = TimeSpan.FromDays(days);
                     }
@@ -467,7 +472,7 @@ public class FedExShippingProvider(
                         ServiceCode = detail.ServiceType,
                         ServiceName = serviceType?.DisplayName ?? detail.ServiceName ?? detail.ServiceType,
                         TotalCost = totalCost,
-                        CurrencyCode = displayCurrency,
+                        CurrencyCode = requestCurrency,
                         TransitTime = transitTime,
                         EstimatedDeliveryDate = estimatedDelivery,
                         Description = BuildTransitDescription(detail),
@@ -534,10 +539,11 @@ public class FedExShippingProvider(
         if (quote == null)
             return null;
 
-        // Build lookup for service type -> shipping option (for markup)
+        // Build lookup for service type -> shipping option (deduplicated for multi-item baskets)
         var optionsByServiceType = shippingOptions
             .Where(o => !string.IsNullOrEmpty(o.ServiceType))
-            .ToDictionary(o => o.ServiceType!, o => o, StringComparer.OrdinalIgnoreCase);
+            .GroupBy(o => o.ServiceType!, StringComparer.OrdinalIgnoreCase)
+            .ToDictionary(g => g.Key, g => g.First(), StringComparer.OrdinalIgnoreCase);
 
         // Filter to only requested service types and apply markup
         var serviceTypeSet = new HashSet<string>(serviceTypes, StringComparer.OrdinalIgnoreCase);
@@ -560,9 +566,9 @@ public class FedExShippingProvider(
             if (optionsByServiceType.TryGetValue(fedexType, out var option))
             {
                 var markup = GetMarkupFromSettings(option.ProviderSettings);
-                if (markup > 0)
+                if (markup != 0m)
                 {
-                    totalCost = sl.TotalCost * (1 + markup / 100m);
+                    totalCost = Math.Max(0m, sl.TotalCost * (1m + markup / 100m));
                     totalCost = _currencyService.Round(totalCost, sl.CurrencyCode);
                 }
 
@@ -660,9 +666,9 @@ public class FedExShippingProvider(
             var markupPercent = warehouseConfig.GetMarkupForService(serviceCode);
             var totalCost = sl.TotalCost;
 
-            if (markupPercent > 0m)
+            if (markupPercent != 0m)
             {
-                totalCost = sl.TotalCost * (1 + (markupPercent / 100m));
+                totalCost = Math.Max(0m, sl.TotalCost * (1m + (markupPercent / 100m)));
                 totalCost = _currencyService.Round(totalCost, sl.CurrencyCode);
             }
 
@@ -714,6 +720,27 @@ public class FedExShippingProvider(
         }
 
         return 0;
+    }
+
+    private static List<string>? BuildStreetLines(Locality.Models.Address? address)
+    {
+        if (address == null)
+        {
+            return null;
+        }
+
+        List<string> lines = [];
+        if (!string.IsNullOrWhiteSpace(address.AddressOne))
+        {
+            lines.Add(address.AddressOne.Trim());
+        }
+
+        if (!string.IsNullOrWhiteSpace(address.AddressTwo))
+        {
+            lines.Add(address.AddressTwo.Trim());
+        }
+
+        return lines.Count > 0 ? lines : null;
     }
 
     private static List<FedExPackageLineItem> BuildPackages(ShippingQuoteRequest request)

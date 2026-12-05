@@ -1,6 +1,7 @@
 using Merchello.Core;
 using Merchello.Core.Accounting.Models;
 using Merchello.Core.Accounting.Services.Interfaces;
+using Merchello.Core.Customers.Services.Interfaces;
 using Merchello.Core.Products.Extensions;
 using Merchello.Core.Products.Models;
 using Merchello.Core.Products.Services.Interfaces;
@@ -32,7 +33,8 @@ public class UpsellEngine(
     IOptions<MerchelloSettings> merchelloSettings,
     IOptions<UpsellSettings> upsellSettings,
     ILogger<UpsellEngine> logger,
-    IMerchelloStoreSettingsService? storeSettingsService = null) : IUpsellEngine
+    IMerchelloStoreSettingsService? storeSettingsService = null,
+    ICustomerSegmentService? customerSegmentService = null) : IUpsellEngine
 {
     private readonly UpsellSettings _settings = upsellSettings.Value;
     private readonly MerchelloSettings _storeSettings = merchelloSettings.Value;
@@ -145,10 +147,20 @@ public class UpsellEngine(
         var displayContext = ResolveDisplayContext(context);
         var useAbsoluteUrls = context.Location == UpsellDisplayLocation.Email;
 
-        // Step 1: Filter by schedule and eligibility
+        // Step 1: Resolve customer segments if needed, then filter by schedule and eligibility
+        var customerSegmentIds = context.CustomerSegmentIds;
+        if (customerSegmentIds == null &&
+            customerSegmentService != null &&
+            context.CustomerId.HasValue &&
+            context.CustomerId.Value != Guid.Empty &&
+            rules.Any(r => r.EligibilityRules.Any(e => e.EligibilityType == UpsellEligibilityType.CustomerSegments)))
+        {
+            customerSegmentIds = await customerSegmentService.GetCustomerSegmentIdsAsync(context.CustomerId.Value, ct);
+        }
+
         var eligibleRules = rules
             .Where(r => IsWithinSchedule(r, now))
-            .Where(r => IsEligible(r, context))
+            .Where(r => IsEligible(r, context, customerSegmentIds))
             .ToList();
 
         if (eligibleRules.Count == 0)
@@ -300,7 +312,10 @@ public class UpsellEngine(
         return true;
     }
 
-    private static bool IsEligible(UpsellRule rule, UpsellContext context)
+    private static bool IsEligible(
+        UpsellRule rule,
+        UpsellContext context,
+        IReadOnlyCollection<Guid>? customerSegmentIds)
     {
         var eligibilityRules = rule.EligibilityRules;
         if (eligibilityRules.Count == 0) return true;
@@ -314,9 +329,9 @@ public class UpsellEngine(
             if (eligibilityIds.Count == 0) continue;
 
             if (eligibility.EligibilityType == UpsellEligibilityType.CustomerSegments
-                && context.CustomerSegmentIds != null)
+                && customerSegmentIds != null)
             {
-                if (eligibilityIds.Any(id => context.CustomerSegmentIds.Contains(id)))
+                if (eligibilityIds.Any(id => customerSegmentIds.Contains(id)))
                     return true;
             }
 
@@ -338,31 +353,36 @@ public class UpsellEngine(
     private static List<RecommendationCriteria> CollectRecommendationCriteria(
         List<(UpsellRule Rule, List<UpsellContextLineItem> MatchingLineItems, Dictionary<Guid, HashSet<Guid>> ExtractedFilters)> matchedRules)
     {
-        var criteriaByType = new Dictionary<UpsellRecommendationType, RecommendationCriteriaBuilder>();
+        // Partition criteria by (Type, SortedDistinctIds) so large rules/collections do not starve other rules.
+        var criteriaByKey = new Dictionary<string, RecommendationCriteriaBuilder>(StringComparer.Ordinal);
 
         foreach (var (rule, _, _) in matchedRules)
         {
             foreach (var recRule in rule.RecommendationRules)
             {
-                var ids = recRule.GetRecommendationIdsList();
+                var ids = recRule.GetRecommendationIdsList()
+                    .Distinct()
+                    .OrderBy(id => id)
+                    .ToList();
                 if (ids.Count == 0) continue;
 
-                if (!criteriaByType.TryGetValue(recRule.RecommendationType, out var builder))
+                var key = $"{(int)recRule.RecommendationType}:{string.Join(",", ids)}";
+                if (!criteriaByKey.TryGetValue(key, out var builder))
                 {
-                    builder = new RecommendationCriteriaBuilder();
-                    criteriaByType[recRule.RecommendationType] = builder;
+                    builder = new RecommendationCriteriaBuilder(recRule.RecommendationType, ids);
+                    criteriaByKey[key] = builder;
                 }
-
-                foreach (var id in ids)
-                    builder.Ids.Add(id);
 
                 if (rule.SortBy == UpsellSortBy.BestSeller)
                     builder.RequiresPopularity = true;
+
+                if (rule.MaxProducts > builder.MaxProducts)
+                    builder.MaxProducts = rule.MaxProducts;
             }
         }
 
-        return criteriaByType
-            .Select(kvp => new RecommendationCriteria(kvp.Key, kvp.Value.Ids.ToList(), kvp.Value.RequiresPopularity))
+        return criteriaByKey.Values
+            .Select(b => new RecommendationCriteria(b.Type, b.Ids, b.RequiresPopularity, b.MaxProducts))
             .ToList();
     }
 
@@ -375,6 +395,7 @@ public class UpsellEngine(
         CancellationToken ct)
     {
         var result = new Dictionary<UpsellRecommendationType, List<Product>>();
+        var seenProductIdsByType = new Dictionary<UpsellRecommendationType, HashSet<Guid>>();
 
         foreach (var c in criteria)
         {
@@ -389,12 +410,26 @@ public class UpsellEngine(
             try
             {
                 var products = await productService.QueryProducts(queryParams, ct);
-                result[c.Type] = products.Items.ToList();
+                if (!result.TryGetValue(c.Type, out var existing))
+                {
+                    existing = [];
+                    result[c.Type] = existing;
+                    seenProductIdsByType[c.Type] = [];
+                }
+
+                var seenIds = seenProductIdsByType[c.Type];
+                foreach (var product in products.Items)
+                {
+                    if (seenIds.Add(product.Id))
+                    {
+                        existing.Add(product);
+                    }
+                }
             }
             catch (Exception ex)
             {
                 logger.LogWarning(ex, "Failed to fetch recommendation products for type {Type}", c.Type);
-                result[c.Type] = [];
+                result.TryAdd(c.Type, []);
             }
         }
 
@@ -413,9 +448,11 @@ public class UpsellEngine(
             return null;
         }
 
+        var pageSize = Math.Clamp(Math.Max(200, criteria.MaxProducts * 10), 200, 500);
+
         var baseParams = new ProductQueryParameters
         {
-            AmountPerPage = 200,
+            AmountPerPage = pageSize,
             AvailabilityFilter = ProductAvailabilityFilter.Available,
             IncludeProductWarehouses = includeWarehouses,
             IncludeProductRootWarehouses = includeRootWarehouses,

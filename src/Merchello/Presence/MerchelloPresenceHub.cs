@@ -15,12 +15,33 @@ public sealed class MerchelloPresenceHub(
     IPresenceTrackingService presenceService,
     IUserService userService) : Hub
 {
-    public async Task JoinEntity(string entityKey)
+    private const int MaxEntityKeyLength = 128;
+    private const int MaxEntityPrefixLength = 32;
+
+    public override async Task OnConnectedAsync()
     {
+        presenceService.RegisterConnection(Context.ConnectionId);
+        await base.OnConnectedAsync();
+    }
+
+    public async Task JoinEntity(string? entityKey)
+    {
+        if (!IsValidEntityKey(entityKey))
+        {
+            return;
+        }
+
         var userKey = GetUserKey();
-        if (userKey == Guid.Empty) return;
+        if (userKey == Guid.Empty || Context.ConnectionAborted.IsCancellationRequested)
+        {
+            return;
+        }
 
         var (displayName, avatarUrls) = await GetUserInfoAsync(userKey);
+        if (Context.ConnectionAborted.IsCancellationRequested)
+        {
+            return;
+        }
 
         var record = new EntityPresenceRecord(
             userKey,
@@ -29,16 +50,39 @@ public sealed class MerchelloPresenceHub(
             Context.ConnectionId,
             DateTimeOffset.UtcNow);
 
-        presenceService.Join(entityKey, record);
-        await Groups.AddToGroupAsync(Context.ConnectionId, entityKey);
-        await BroadcastPresence(entityKey);
+        // Require the connection to still be active (protects against OnDisconnectedAsync firing during GetUserInfoAsync)
+        // and enforces the per-connection entity cap.
+        if (!presenceService.Join(entityKey!, record, requireActiveConnection: true))
+        {
+            return;
+        }
+
+        await Groups.AddToGroupAsync(Context.ConnectionId, entityKey!);
+
+        if (Context.ConnectionAborted.IsCancellationRequested)
+        {
+            presenceService.Leave(entityKey!, Context.ConnectionId);
+            await Groups.RemoveFromGroupAsync(Context.ConnectionId, entityKey!);
+            return;
+        }
+
+        await BroadcastPresence(entityKey!);
     }
 
-    public async Task LeaveEntity(string entityKey)
+    public async Task LeaveEntity(string? entityKey)
     {
-        presenceService.Leave(entityKey, Context.ConnectionId);
-        await Groups.RemoveFromGroupAsync(Context.ConnectionId, entityKey);
-        await BroadcastPresence(entityKey);
+        if (!IsValidEntityKey(entityKey))
+        {
+            return;
+        }
+
+        var wasPresent = presenceService.Leave(entityKey!, Context.ConnectionId);
+        await Groups.RemoveFromGroupAsync(Context.ConnectionId, entityKey!);
+
+        if (wasPresent)
+        {
+            await BroadcastPresence(entityKey!);
+        }
     }
 
     public Task Heartbeat()
@@ -89,5 +133,41 @@ public sealed class MerchelloPresenceHub(
                     ?? Context.User?.FindFirst(ClaimTypes.NameIdentifier);
 
         return claim is not null && Guid.TryParse(claim.Value, out var key) ? key : Guid.Empty;
+    }
+
+    private static bool IsValidEntityKey(string? entityKey)
+    {
+        if (string.IsNullOrWhiteSpace(entityKey) || entityKey.Length > MaxEntityKeyLength)
+        {
+            return false;
+        }
+
+        var separatorIndex = entityKey.IndexOf(':');
+        if (separatorIndex <= 0 || separatorIndex > MaxEntityPrefixLength || separatorIndex == entityKey.Length - 1)
+        {
+            return false;
+        }
+
+        for (var i = 0; i < entityKey.Length; i++)
+        {
+            if (i == separatorIndex)
+            {
+                continue;
+            }
+
+            var c = entityKey[i];
+            var isValid = (c >= 'a' && c <= 'z') ||
+                          (c >= 'A' && c <= 'Z') ||
+                          (c >= '0' && c <= '9') ||
+                          c == '-' ||
+                          c == '_' ||
+                          (i > separatorIndex && c == '.');
+            if (!isValid)
+            {
+                return false;
+            }
+        }
+
+        return true;
     }
 }

@@ -205,6 +205,7 @@ public class AgentAuthenticationMiddleware(
                     path,
                     authResult.ErrorCode,
                     authResult.ErrorMessage);
+                agentInfo = null;
             }
             else
             {
@@ -212,7 +213,7 @@ public class AgentAuthenticationMiddleware(
             }
         }
 
-        if (agentInfo != null && !IsAgentAllowed(agentInfo, ResolveAllowedAgents(storeSettingsService, protocol)))
+        if (agentInfo != null && !IsAgentAllowed(agentInfo, await ResolveAllowedAgentsAsync(storeSettingsService, protocol, context.RequestAborted)))
         {
             logger.LogWarning("Agent {AgentId} not in allowed list for protocol {Protocol}",
                 agentInfo.AgentId,
@@ -246,14 +247,17 @@ public class AgentAuthenticationMiddleware(
     private static bool RequiresIdempotencyKey(HttpRequest request)
     {
         var path = request.Path.Value?.ToLowerInvariant() ?? string.Empty;
-        if (HttpMethods.IsPut(request.Method) && path.StartsWith("/api/v1/checkout-sessions/", StringComparison.OrdinalIgnoreCase))
+        if (HttpMethods.IsPut(request.Method) &&
+            (path.StartsWith("/api/v1/checkout-sessions/", StringComparison.OrdinalIgnoreCase) ||
+             path.StartsWith("/api/v1/carts/", StringComparison.OrdinalIgnoreCase)))
         {
             return true;
         }
 
         if (HttpMethods.IsPost(request.Method))
         {
-            if (path.Equals("/api/v1/checkout-sessions", StringComparison.OrdinalIgnoreCase))
+            if (path.Equals("/api/v1/checkout-sessions", StringComparison.OrdinalIgnoreCase) ||
+                path.Equals("/api/v1/carts", StringComparison.OrdinalIgnoreCase))
             {
                 return true;
             }
@@ -273,7 +277,8 @@ public class AgentAuthenticationMiddleware(
         var path = request.Path.Value?.ToLowerInvariant() ?? string.Empty;
         if (path.StartsWith("/.well-known/ucp", StringComparison.OrdinalIgnoreCase) ||
             path.StartsWith("/api/v1/checkout-sessions", StringComparison.OrdinalIgnoreCase) ||
-            path.StartsWith("/api/v1/orders", StringComparison.OrdinalIgnoreCase))
+            path.StartsWith("/api/v1/orders", StringComparison.OrdinalIgnoreCase) ||
+            path.StartsWith("/api/v1/carts", StringComparison.OrdinalIgnoreCase))
         {
             return ProtocolAliases.Ucp;
         }
@@ -382,13 +387,17 @@ public class AgentAuthenticationMiddleware(
         return maxVersion;
     }
 
-    private List<string> ResolveAllowedAgents(IMerchelloStoreSettingsService? storeSettingsService, string protocol)
+    private async Task<List<string>> ResolveAllowedAgentsAsync(
+        IMerchelloStoreSettingsService? storeSettingsService,
+        string protocol,
+        CancellationToken ct)
     {
         if (protocol == ProtocolAliases.Ucp && storeSettingsService != null)
         {
             try
             {
-                var dbAgents = storeSettingsService.GetRuntimeSettings().Ucp.AllowedAgents;
+                var runtimeSettings = await storeSettingsService.GetRuntimeSettingsAsync(ct);
+                var dbAgents = runtimeSettings.Ucp.AllowedAgents;
                 if (dbAgents != null)
                 {
                     return dbAgents;
@@ -414,9 +423,68 @@ public class AgentAuthenticationMiddleware(
             return true;
         }
 
-        return allowedAgents.Any(allowed =>
-            agent.ProfileUri?.StartsWith(allowed, StringComparison.OrdinalIgnoreCase) == true ||
-            agent.AgentId.Equals(allowed, StringComparison.OrdinalIgnoreCase));
+        foreach (var rawAllowed in allowedAgents)
+        {
+            var allowed = rawAllowed?.Trim();
+            if (string.IsNullOrEmpty(allowed))
+            {
+                continue;
+            }
+
+            if (agent.AgentId.Equals(allowed, StringComparison.OrdinalIgnoreCase))
+            {
+                return true;
+            }
+
+            if (string.IsNullOrWhiteSpace(agent.ProfileUri))
+            {
+                continue;
+            }
+
+            if (string.Equals(agent.ProfileUri, allowed, StringComparison.OrdinalIgnoreCase))
+            {
+                return true;
+            }
+
+            if (IsProfileUriMatchedByAllowedEntry(agent.ProfileUri, allowed))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private static bool IsProfileUriMatchedByAllowedEntry(string profileUri, string allowedEntry)
+    {
+        if (!Uri.TryCreate(profileUri, UriKind.Absolute, out var agentUri) ||
+            !Uri.TryCreate(allowedEntry, UriKind.Absolute, out var allowedUri))
+        {
+            return false;
+        }
+
+        if (!string.Equals(agentUri.Scheme, allowedUri.Scheme, StringComparison.OrdinalIgnoreCase) ||
+            !string.Equals(agentUri.Host, allowedUri.Host, StringComparison.OrdinalIgnoreCase) ||
+            agentUri.Port != allowedUri.Port)
+        {
+            return false;
+        }
+
+        if (!string.IsNullOrEmpty(allowedUri.Query) &&
+            !string.Equals(agentUri.Query, allowedUri.Query, StringComparison.Ordinal))
+        {
+            return false;
+        }
+
+        var allowedPath = allowedUri.AbsolutePath.TrimEnd('/');
+        if (string.IsNullOrEmpty(allowedPath))
+        {
+            return true;
+        }
+
+        var agentPath = agentUri.AbsolutePath;
+        return string.Equals(agentPath, allowedPath, StringComparison.OrdinalIgnoreCase) ||
+               agentPath.StartsWith(allowedPath + "/", StringComparison.OrdinalIgnoreCase);
     }
 
     private static async Task WriteErrorAsync(

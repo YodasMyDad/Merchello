@@ -82,9 +82,9 @@ public class FulfilmentAutoShipmentHandler(
                 return;
             }
 
-            // Build line items to ship (all product line items)
+            // Build line items to ship (all product and custom line items)
             var lineItemsToShip = orderWithItems.LineItems
-                .Where(li => li.LineItemType == LineItemType.Product)
+                .Where(li => li.LineItemType is LineItemType.Product or LineItemType.Custom)
                 .ToDictionary(li => li.Id, li => li.Quantity);
 
             if (lineItemsToShip.Count == 0)

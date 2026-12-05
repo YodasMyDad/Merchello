@@ -17,7 +17,7 @@ public class DownloadLinkDbMapping : IEntityTypeConfiguration<DownloadLink>
         builder.Property(x => x.Token).HasMaxLength(200).IsRequired();
         builder.Property(x => x.MediaId).HasMaxLength(50).IsRequired();
         builder.Property(x => x.FileName).HasMaxLength(500);
-        builder.Property(x => x.DateCreated).HasDefaultValueSql("GETUTCDATE()");
+        builder.Property(x => x.DateCreated).IsRequired();
 
         // Indexes for efficient lookups
         builder.HasIndex(x => x.Token).IsUnique();

@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Security.Cryptography;
 using System.Text;
 using Merchello.Core.Accounting.Services.Interfaces;
@@ -37,23 +38,65 @@ public class DigitalProductService(
     private readonly MerchelloSettings _settings = settings.Value;
     private readonly IMerchelloStoreSettingsService? _storeSettingsService = storeSettingsService;
 
+    private static readonly ConcurrentDictionary<Guid, InvoiceLockEntry> InvoiceLocks = new();
+    private static readonly Lock InvoiceLockTableGuard = new();
+
+    private sealed class InvoiceLockEntry
+    {
+        public SemaphoreSlim Semaphore { get; } = new(1, 1);
+        public int RefCount;
+    }
+
+    private sealed class InvoiceLockLease(Guid invoiceId, InvoiceLockEntry entry) : IDisposable
+    {
+        private int _disposed;
+
+        public void Dispose()
+        {
+            if (Interlocked.Exchange(ref _disposed, 1) == 0)
+            {
+                ReleaseInvoiceLockReference(invoiceId, entry, releaseSemaphore: true);
+            }
+        }
+    }
+
     /// <inheritdoc />
     public async Task<CrudResult<List<DownloadLink>>> CreateDownloadLinksAsync(
         CreateDownloadLinksParameters parameters,
         CancellationToken ct = default)
     {
-        var result = new CrudResult<List<DownloadLink>>();
+        var statusResult = await CreateDownloadLinksWithStatusAsync(parameters, ct);
+        var result = new CrudResult<List<DownloadLink>>
+        {
+            ResultObject = statusResult.ResultObject?.Links,
+            Messages = statusResult.Messages
+        };
+        return result;
+    }
+
+    /// <inheritdoc />
+    public async Task<CrudResult<CreateDownloadLinksResult>> CreateDownloadLinksWithStatusAsync(
+        CreateDownloadLinksParameters parameters,
+        CancellationToken ct = default)
+    {
+        var result = new CrudResult<CreateDownloadLinksResult>();
+
+        using var invoiceLock = await AcquireInvoiceLockAsync(parameters.InvoiceId, ct);
 
         // Idempotency check - return existing links if already created
-        using var scope = efCoreScopeProvider.CreateScope();
-        var existingLinks = await scope.ExecuteWithContextAsync(async db =>
-            await db.DownloadLinks
-                .Where(l => l.InvoiceId == parameters.InvoiceId)
-                .ToListAsync(ct));
+        List<DownloadLink> existingLinks;
+        using (var readScope = efCoreScopeProvider.CreateScope())
+        {
+            existingLinks = await readScope.ExecuteWithContextAsync(async db =>
+                await db.DownloadLinks
+                    .AsNoTracking()
+                    .Where(l => l.InvoiceId == parameters.InvoiceId)
+                    .ToListAsync(ct));
+            readScope.Complete();
+        }
 
         if (existingLinks.Count > 0)
         {
-            scope.Complete();
             var configError = ValidateConfiguration();
             if (configError != null)
             {
@@ -64,8 +107,13 @@ public class DigitalProductService(
                 });
                 return result;
             }
+
             PopulateDownloadUrls(existingLinks);
-            result.ResultObject = existingLinks;
+            result.ResultObject = new CreateDownloadLinksResult
+            {
+                Links = existingLinks,
+                CreatedNewLinks = false
+            };
             result.Messages.Add(new ResultMessage
             {
                 ResultMessageType = ResultMessageType.Success,
@@ -74,123 +122,45 @@ public class DigitalProductService(
             return result;
         }
 
-        // Load invoice with line items
-        var invoice = await invoiceService.GetInvoiceAsync(parameters.InvoiceId, ct);
-        if (invoice == null)
+        var buildResult = await BuildDownloadLinksForInvoiceAsync(
+            parameters.InvoiceId,
+            parameters.ExpiryDaysOverride,
+            ct);
+
+        if (!buildResult.Success || buildResult.ResultObject == null)
         {
-            scope.Complete();
-            result.Messages.Add(new ResultMessage
-            {
-                ResultMessageType = ResultMessageType.Error,
-                Message = "Invoice not found"
-            });
+            result.Messages = buildResult.Messages;
             return result;
         }
 
-        if (invoice.CustomerId == Guid.Empty)
-        {
-            scope.Complete();
-            result.Messages.Add(new ResultMessage
-            {
-                ResultMessageType = ResultMessageType.Error,
-                Message = "Digital products require a customer account"
-            });
-            return result;
-        }
-
-        var links = new List<DownloadLink>();
-
-        // Process each line item with a product
-        var lineItems = (invoice.Orders?.SelectMany(o => o.LineItems ?? []) ?? []).ToList();
-        var productIds = lineItems
-            .Where(li => li.ProductId.HasValue)
-            .Select(li => li.ProductId!.Value)
-            .Distinct()
-            .ToList();
-
-        // Load products (variants) with their ProductRoot - EFCore scopes are not thread-safe for concurrent access
-        var products = new Dictionary<Guid, ProductRoot>();
-        foreach (var id in productIds)
-        {
-            var product = await productService.GetProduct(
-                new GetProductParameters { ProductId = id, IncludeProductRoot = true }, ct);
-            if (product?.ProductRoot != null)
-                products[id] = product.ProductRoot;
-        }
-
-        foreach (var lineItem in lineItems.Where(li => li.ProductId.HasValue))
-        {
-            if (!products.TryGetValue(lineItem.ProductId!.Value, out var product))
-                continue;
-
-            if (!product.IsDigitalProduct)
-                continue;
-
-            var fileIds = product.GetDigitalFileIds();
-            if (fileIds.Count == 0)
-                continue;
-
-            var expiryDays = product.GetDownloadLinkExpiryDays();
-            var maxDownloads = product.GetMaxDownloadsPerLink();
-
-            foreach (var mediaId in fileIds)
-            {
-                // Get file name from Umbraco media
-                var fileName = "Download";
-                if (Guid.TryParse(mediaId, out var mediaGuid))
-                {
-                    var media = mediaService.GetById(mediaGuid);
-                    if (media != null)
-                    {
-                        fileName = media.Name ?? "Download";
-                    }
-                }
-
-                links.Add(factory.Create(new CreateDownloadLinkParameters
-                {
-                    InvoiceId = invoice.Id,
-                    LineItemId = lineItem.Id,
-                    CustomerId = invoice.CustomerId,
-                    MediaId = mediaId,
-                    FileName = fileName,
-                    ExpiryDays = expiryDays,
-                    MaxDownloads = maxDownloads > 0 ? maxDownloads : null
-                }));
-            }
-        }
-
-        // No digital products in this invoice - return empty success
+        var links = buildResult.ResultObject;
         if (links.Count == 0)
         {
-            scope.Complete();
-            result.ResultObject = [];
-            return result;
-        }
-
-        // Only validate configuration when we actually have digital products to process
-        var linkConfigError = ValidateConfiguration();
-        if (linkConfigError != null)
-        {
-            scope.Complete();
-            result.Messages.Add(new ResultMessage
+            result.ResultObject = new CreateDownloadLinksResult
             {
-                ResultMessageType = ResultMessageType.Error,
-                Message = linkConfigError
-            });
+                Links = [],
+                CreatedNewLinks = false
+            };
             return result;
         }
 
-        // Save all links
-        await scope.ExecuteWithContextAsync<bool>(async db =>
+        using (var writeScope = efCoreScopeProvider.CreateScope())
         {
-            await db.DownloadLinks.AddRangeAsync(links, ct);
-            await db.SaveChangesAsync(ct);
-            return true;
-        });
-        scope.Complete();
+            await writeScope.ExecuteWithContextAsync<bool>(async db =>
+            {
+                await db.DownloadLinks.AddRangeAsync(links, ct);
+                await db.SaveChangesAsync(ct);
+                return true;
+            });
+            writeScope.Complete();
+        }
 
         PopulateDownloadUrls(links);
-        result.ResultObject = links;
+        result.ResultObject = new CreateDownloadLinksResult
+        {
+            Links = links,
+            CreatedNewLinks = true
+        };
         result.Messages.Add(new ResultMessage
         {
             ResultMessageType = ResultMessageType.Success,
@@ -207,6 +177,16 @@ public class DigitalProductService(
     {
         var result = new CrudResult<DownloadLink>();
         const string invalidTokenMessage = "Invalid download token";
+
+        if (string.IsNullOrWhiteSpace(parameters.Token))
+        {
+            result.Messages.Add(new ResultMessage
+            {
+                ResultMessageType = ResultMessageType.Error,
+                Message = invalidTokenMessage
+            });
+            return result;
+        }
 
         // Parse link ID from token
         var parts = parameters.Token.Split('-', 2);
@@ -236,7 +216,7 @@ public class DigitalProductService(
             return result;
         }
 
-        // Validate HMAC signature
+        // Validate HMAC signature (fails closed if secret is unconfigured or < 32 chars)
         if (!ValidateTokenSignature(link, parameters.Token))
         {
             logger.LogWarning("Invalid token signature for download link {LinkId}", linkId);
@@ -313,27 +293,41 @@ public class DigitalProductService(
     public async Task<CrudResult<bool>> RecordDownloadAsync(Guid downloadLinkId, CancellationToken ct = default)
     {
         var result = new CrudResult<bool>();
+        var now = DateTime.UtcNow;
 
         using var scope = efCoreScopeProvider.CreateScope();
-        var link = await scope.ExecuteWithContextAsync(async db =>
-            await db.DownloadLinks.FindAsync([downloadLinkId], ct));
+        var rowsAffected = await scope.ExecuteWithContextAsync(async db =>
+            await db.DownloadLinks
+                .Where(l => l.Id == downloadLinkId &&
+                            (!l.ExpiresUtc.HasValue || l.ExpiresUtc > now) &&
+                            (!l.MaxDownloads.HasValue || l.DownloadCount < l.MaxDownloads))
+                .ExecuteUpdateAsync(s => s
+                    .SetProperty(l => l.DownloadCount, l => l.DownloadCount + 1)
+                    .SetProperty(l => l.LastDownloadUtc, now), ct));
 
-        if (link == null)
+        if (rowsAffected == 0)
         {
+            var existing = await scope.ExecuteWithContextAsync(async db =>
+                await db.DownloadLinks
+                    .AsNoTracking()
+                    .Select(l => new { l.Id, l.ExpiresUtc, l.MaxDownloads, l.DownloadCount })
+                    .FirstOrDefaultAsync(l => l.Id == downloadLinkId, ct));
             scope.Complete();
+
+            var errorMessage = existing == null
+                ? "Download link not found"
+                : existing.ExpiresUtc.HasValue && existing.ExpiresUtc <= now
+                    ? "Download link has expired"
+                    : "Download limit reached";
+
             result.Messages.Add(new ResultMessage
             {
                 ResultMessageType = ResultMessageType.Error,
-                Message = "Download link not found"
+                Message = errorMessage
             });
             return result;
         }
 
-        link.DownloadCount++;
-        link.LastDownloadUtc = DateTime.UtcNow;
-
-        await scope.ExecuteWithContextAsync<bool>(async db =>
-            { await db.SaveChangesAsync(ct); return true; });
         scope.Complete();
 
         result.ResultObject = true;
@@ -396,8 +390,8 @@ public class DigitalProductService(
             productRoots.Add(product?.ProductRoot);
         }
 
-        // Return false if any product is physical (not digital)
-        return productRoots.All(p => p == null || p.IsDigitalProduct);
+        // Fail closed: missing/deleted products must NOT be assumed digital-only
+        return productRoots.All(p => p != null && p.IsDigitalProduct);
     }
 
     /// <inheritdoc />
@@ -407,63 +401,177 @@ public class DigitalProductService(
     {
         var result = new CrudResult<List<DownloadLink>>();
 
-        // Delete existing links (invalidates old tokens)
-        using var scope = efCoreScopeProvider.CreateScope();
-        var oldLinks = await scope.ExecuteWithContextAsync(async db =>
-            await db.DownloadLinks
-                .Where(l => l.InvoiceId == parameters.InvoiceId)
-                .ToListAsync(ct));
+        using var invoiceLock = await AcquireInvoiceLockAsync(parameters.InvoiceId, ct);
 
-        if (oldLinks.Count > 0)
-        {
-            await scope.ExecuteWithContextAsync<bool>(async db =>
-            {
-                db.DownloadLinks.RemoveRange(oldLinks);
-                await db.SaveChangesAsync(ct);
-                return true;
-            });
-            logger.LogInformation(
-                "Invalidated {Count} old download links for invoice {InvoiceId}",
-                oldLinks.Count, parameters.InvoiceId);
-        }
-        scope.Complete();
-
-        // Create fresh links
-        var createResult = await CreateDownloadLinksAsync(
-            new CreateDownloadLinksParameters { InvoiceId = parameters.InvoiceId },
+        // Validate configuration and build replacement links BEFORE deleting any existing links
+        var buildResult = await BuildDownloadLinksForInvoiceAsync(
+            parameters.InvoiceId,
+            parameters.NewExpiryDays,
             ct);
 
-        if (!createResult.Success)
+        if (!buildResult.Success || buildResult.ResultObject == null)
         {
-            result.Messages = createResult.Messages;
+            result.Messages = buildResult.Messages;
             return result;
         }
 
-        // If custom expiry was specified, update the links
-        if (parameters.NewExpiryDays.HasValue && createResult.ResultObject != null)
+        var newLinks = buildResult.ResultObject;
+
+        // Atomically invalidate old links and persist fresh links in a single transaction
+        var invalidatedCount = 0;
+        using (var scope = efCoreScopeProvider.CreateScope())
         {
-            var newExpiry = parameters.NewExpiryDays.Value > 0
-                ? DateTime.UtcNow.AddDays(parameters.NewExpiryDays.Value)
-                : (DateTime?)null;
-
-            foreach (var link in createResult.ResultObject)
+            invalidatedCount = await scope.ExecuteWithContextAsync(async db =>
             {
-                link.ExpiresUtc = newExpiry;
-            }
+                var oldLinks = await db.DownloadLinks
+                    .Where(l => l.InvoiceId == parameters.InvoiceId)
+                    .ToListAsync(ct);
 
-            using var updateScope = efCoreScopeProvider.CreateScope();
-            await updateScope.ExecuteWithContextAsync<bool>(async db =>
-                { await db.SaveChangesAsync(ct); return true; });
-            updateScope.Complete();
+                if (oldLinks.Count > 0)
+                {
+                    db.DownloadLinks.RemoveRange(oldLinks);
+                }
+
+                if (newLinks.Count > 0)
+                {
+                    await db.DownloadLinks.AddRangeAsync(newLinks, ct);
+                }
+
+                await db.SaveChangesAsync(ct);
+                return oldLinks.Count;
+            });
+            scope.Complete();
         }
 
-        result.ResultObject = createResult.ResultObject;
+        if (invalidatedCount > 0)
+        {
+            logger.LogInformation(
+                "Invalidated {Count} old download links for invoice {InvoiceId}",
+                invalidatedCount, parameters.InvoiceId);
+        }
+
+        PopulateDownloadUrls(newLinks);
+        result.ResultObject = newLinks;
         result.Messages.Add(new ResultMessage
         {
             ResultMessageType = ResultMessageType.Success,
-            Message = $"Regenerated {createResult.ResultObject?.Count ?? 0} download link(s)"
+            Message = $"Regenerated {newLinks.Count} download link(s)"
         });
 
+        return result;
+    }
+
+    private async Task<CrudResult<List<DownloadLink>>> BuildDownloadLinksForInvoiceAsync(
+        Guid invoiceId,
+        int? expiryDaysOverride,
+        CancellationToken ct)
+    {
+        var result = new CrudResult<List<DownloadLink>>();
+
+        var invoice = await invoiceService.GetInvoiceAsync(invoiceId, ct);
+        if (invoice == null)
+        {
+            result.Messages.Add(new ResultMessage
+            {
+                ResultMessageType = ResultMessageType.Error,
+                Message = "Invoice not found"
+            });
+            return result;
+        }
+
+        if (invoice.CustomerId == Guid.Empty)
+        {
+            result.Messages.Add(new ResultMessage
+            {
+                ResultMessageType = ResultMessageType.Error,
+                Message = "Digital products require a customer account"
+            });
+            return result;
+        }
+
+        var lineItems = (invoice.Orders?.SelectMany(o => o.LineItems ?? []) ?? []).ToList();
+        var productIds = lineItems
+            .Where(li => li.ProductId.HasValue)
+            .Select(li => li.ProductId!.Value)
+            .Distinct()
+            .ToList();
+
+        // Load products (variants) with their ProductRoot - EFCore scopes are not thread-safe for concurrent access
+        var products = new Dictionary<Guid, ProductRoot>();
+        foreach (var id in productIds)
+        {
+            var product = await productService.GetProduct(
+                new GetProductParameters { ProductId = id, IncludeProductRoot = true }, ct);
+            if (product?.ProductRoot != null)
+                products[id] = product.ProductRoot;
+        }
+
+        var linkSpecs = new List<(Guid LineItemId, string MediaId, int? ExpiryDays, int MaxDownloads)>();
+        foreach (var lineItem in lineItems.Where(li => li.ProductId.HasValue))
+        {
+            if (!products.TryGetValue(lineItem.ProductId!.Value, out var product))
+                continue;
+
+            if (!product.IsDigitalProduct)
+                continue;
+
+            var fileIds = product.GetDigitalFileIds();
+            if (fileIds.Count == 0)
+                continue;
+
+            var expiryDays = expiryDaysOverride ?? product.GetDownloadLinkExpiryDays();
+            var maxDownloads = product.GetMaxDownloadsPerLink();
+
+            foreach (var mediaId in fileIds)
+            {
+                linkSpecs.Add((lineItem.Id, mediaId, expiryDays, maxDownloads));
+            }
+        }
+
+        if (linkSpecs.Count == 0)
+        {
+            result.ResultObject = [];
+            return result;
+        }
+
+        // Validate configuration BEFORE generating HMAC tokens or persisting anything
+        var linkConfigError = ValidateConfiguration();
+        if (linkConfigError != null)
+        {
+            result.Messages.Add(new ResultMessage
+            {
+                ResultMessageType = ResultMessageType.Error,
+                Message = linkConfigError
+            });
+            return result;
+        }
+
+        var links = new List<DownloadLink>(linkSpecs.Count);
+        foreach (var (lineItemId, mediaId, expiryDays, maxDownloads) in linkSpecs)
+        {
+            var fileName = "Download";
+            if (Guid.TryParse(mediaId, out var mediaGuid))
+            {
+                var media = mediaService.GetById(mediaGuid);
+                if (media != null)
+                {
+                    fileName = media.Name ?? "Download";
+                }
+            }
+
+            links.Add(factory.Create(new CreateDownloadLinkParameters
+            {
+                InvoiceId = invoice.Id,
+                LineItemId = lineItemId,
+                CustomerId = invoice.CustomerId,
+                MediaId = mediaId,
+                FileName = fileName,
+                ExpiryDays = expiryDays,
+                MaxDownloads = maxDownloads > 0 ? maxDownloads : null
+            }));
+        }
+
+        result.ResultObject = links;
         return result;
     }
 
@@ -477,7 +585,7 @@ public class DigitalProductService(
         using var scope = efCoreScopeProvider.CreateScope();
         var links = await scope.ExecuteWithContextAsync(async db =>
         {
-            var query = db.DownloadLinks.AsQueryable();
+            var query = db.DownloadLinks.AsNoTracking().AsQueryable();
 
             if (customerId.HasValue)
             {
@@ -519,9 +627,17 @@ public class DigitalProductService(
 
     /// <summary>
     /// Validates the HMAC signature in the token using constant-time comparison.
+    /// Fails closed when DownloadTokenSecret is empty or shorter than 32 characters.
     /// </summary>
     private bool ValidateTokenSignature(DownloadLink link, string providedToken)
     {
+        if (string.IsNullOrEmpty(_settings.DownloadTokenSecret) || _settings.DownloadTokenSecret.Length < 32)
+        {
+            logger.LogError(
+                "Cannot validate download token because Merchello:DownloadTokenSecret is not configured or is shorter than 32 characters");
+            return false;
+        }
+
         // Recompute expected signature
         var payload = $"{link.Id}:{link.CustomerId}:{link.MediaId}";
         using var hmac = new HMACSHA256(Encoding.UTF8.GetBytes(_settings.DownloadTokenSecret));
@@ -581,4 +697,56 @@ public class DigitalProductService(
 
     private string? GetWebsiteUrl() =>
         _storeSettingsService?.GetRuntimeSettings().Merchello.Store.WebsiteUrl ?? _settings.Store.WebsiteUrl;
+
+    private static async Task<IDisposable> AcquireInvoiceLockAsync(Guid invoiceId, CancellationToken ct)
+    {
+        InvoiceLockEntry entry;
+        lock (InvoiceLockTableGuard)
+        {
+            if (!InvoiceLocks.TryGetValue(invoiceId, out entry!))
+            {
+                entry = new InvoiceLockEntry();
+                InvoiceLocks[invoiceId] = entry;
+            }
+
+            entry.RefCount++;
+        }
+
+        try
+        {
+            await entry.Semaphore.WaitAsync(ct);
+            return new InvoiceLockLease(invoiceId, entry);
+        }
+        catch
+        {
+            ReleaseInvoiceLockReference(invoiceId, entry, releaseSemaphore: false);
+            throw;
+        }
+    }
+
+    private static void ReleaseInvoiceLockReference(Guid invoiceId, InvoiceLockEntry entry, bool releaseSemaphore)
+    {
+        if (releaseSemaphore)
+        {
+            entry.Semaphore.Release();
+        }
+
+        var shouldDispose = false;
+        lock (InvoiceLockTableGuard)
+        {
+            entry.RefCount--;
+            if (entry.RefCount == 0 &&
+                InvoiceLocks.TryGetValue(invoiceId, out var current) &&
+                ReferenceEquals(current, entry))
+            {
+                InvoiceLocks.TryRemove(invoiceId, out _);
+                shouldDispose = true;
+            }
+        }
+
+        if (shouldDispose)
+        {
+            entry.Semaphore.Dispose();
+        }
+    }
 }

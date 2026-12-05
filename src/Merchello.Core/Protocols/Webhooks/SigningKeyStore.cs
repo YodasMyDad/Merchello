@@ -1,35 +1,65 @@
 using System.Security.Cryptography;
 using Merchello.Core.Caching.Services.Interfaces;
 using Merchello.Core.Data;
+using Merchello.Core.Protocols.Webhooks.Interfaces;
 using Merchello.Core.Protocols.Webhooks.Models;
+using Merchello.Core.Tax.Providers.Interfaces;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
 using Microsoft.IdentityModel.Tokens;
 using Umbraco.Cms.Persistence.EFCore.Scoping;
 
-using Merchello.Core.Protocols.Webhooks.Interfaces;
-
 namespace Merchello.Core.Protocols.Webhooks;
 
 /// <summary>
 /// Manages ECDSA signing keys for webhook signatures.
-/// Keys are persisted in the database with in-memory caching for performance.
+/// Keys are persisted in the database with Data Protection encryption at rest
+/// and cached as ECParameters in memory so rotation never races with active signing.
 /// </summary>
 public class SigningKeyStore(
     IEFCoreScopeProvider<MerchelloDbContext> efCoreScopeProvider,
     ICacheService cacheService,
-    ILogger<SigningKeyStore> logger) : ISigningKeyStore, IDisposable, IAsyncDisposable
+    ILogger<SigningKeyStore> logger,
+    IProviderSettingsProtector? providerSettingsProtector = null) : ISigningKeyStore, IDisposable, IAsyncDisposable
 {
     private readonly SemaphoreSlim _keyLock = new(1, 1);
 
-    // In-memory cache of loaded ECDsa keys for fast signing operations
-    private readonly Dictionary<string, ECDsa> _keyCache = new();
+    // In-memory cache of imported ECParameters (no shared disposable native ECDsa handles)
+    private readonly Dictionary<string, ECParameters> _keyParametersCache = new(StringComparer.Ordinal);
     private string? _currentKeyId;
-    private bool _initialized;
-    private bool _disposed;
+    private volatile bool _initialized;
+    private volatile bool _disposed;
 
     /// <summary>
-    /// Asynchronously disposes all cached ECDsa keys.
+    /// Clears in-memory cached key material so subsequent operations reload from the database.
+    /// </summary>
+    public void ClearCache()
+    {
+        if (_disposed)
+        {
+            return;
+        }
+
+        _keyLock.Wait();
+        try
+        {
+            if (_disposed)
+            {
+                return;
+            }
+
+            ClearKeyParametersCacheLocked();
+            _currentKeyId = null;
+            _initialized = false;
+        }
+        finally
+        {
+            _keyLock.Release();
+        }
+    }
+
+    /// <summary>
+    /// Asynchronously clears cached key material and disposes synchronization primitives.
     /// </summary>
     public async ValueTask DisposeAsync()
     {
@@ -46,11 +76,7 @@ public class SigningKeyStore(
                 return;
             }
 
-            foreach (var key in _keyCache.Values)
-            {
-                key.Dispose();
-            }
-            _keyCache.Clear();
+            ClearKeyParametersCacheLocked();
             _disposed = true;
         }
         finally
@@ -63,7 +89,7 @@ public class SigningKeyStore(
     }
 
     /// <summary>
-    /// Synchronously disposes all cached ECDsa keys (fallback for non-async contexts).
+    /// Synchronously clears cached key material and disposes synchronization primitives.
     /// </summary>
     public void Dispose()
     {
@@ -80,11 +106,7 @@ public class SigningKeyStore(
                 return;
             }
 
-            foreach (var key in _keyCache.Values)
-            {
-                key.Dispose();
-            }
-            _keyCache.Clear();
+            ClearKeyParametersCacheLocked();
             _disposed = true;
         }
         finally
@@ -96,48 +118,35 @@ public class SigningKeyStore(
         GC.SuppressFinalize(this);
     }
 
-    /// <inheritdoc />
-    public async Task<ECDsa> GetEcdsaPrivateKeyAsync(string keyId, CancellationToken ct = default)
+    /// <summary>
+    /// Signs data using the specified key ID with a short-lived ECDsa instance so rotation cannot race with signing.
+    /// </summary>
+    public async Task<byte[]> SignDataAsync(string keyId, byte[] data, CancellationToken ct = default)
     {
-        ObjectDisposedException.ThrowIf(_disposed, this);
-        await EnsureInitializedAsync(ct);
-
-        await _keyLock.WaitAsync(ct);
+        var parameters = await GetKeyParametersAsync(keyId, ct);
         try
         {
-            // Check in-memory cache first
-            if (_keyCache.TryGetValue(keyId, out var cachedKey))
-            {
-                return cachedKey;
-            }
-
-            // Load from database using scope
-            using var scope = efCoreScopeProvider.CreateScope();
-            var signingKey = await scope.ExecuteWithContextAsync(async db =>
-                await db.SigningKeys
-                    .AsNoTracking()
-                    .FirstOrDefaultAsync(k => k.KeyId == keyId, ct));
-            scope.Complete();
-
-            if (signingKey == null)
-            {
-                throw new KeyNotFoundException($"Signing key '{keyId}' not found");
-            }
-
-            if (signingKey.ExpiredAt.HasValue && signingKey.ExpiredAt.Value < DateTimeOffset.UtcNow)
-            {
-                throw new InvalidOperationException($"Signing key '{keyId}' has expired");
-            }
-
-            // Import and cache the key
-            var key = ImportPrivateKey(signingKey.PrivateKeyPem);
-            _keyCache[keyId] = key;
-
-            return key;
+            using var key = ECDsa.Create(parameters);
+            return key.SignData(data, HashAlgorithmName.SHA256);
         }
         finally
         {
-            _keyLock.Release();
+            ZeroKeyParameters(parameters);
+        }
+    }
+
+    /// <inheritdoc />
+    public async Task<ECDsa> GetEcdsaPrivateKeyAsync(string keyId, CancellationToken ct = default)
+    {
+        var parameters = await GetKeyParametersAsync(keyId, ct);
+        try
+        {
+            // Return an independent ECDsa instance so key rotation never disposes a caller-held key.
+            return ECDsa.Create(parameters);
+        }
+        finally
+        {
+            ZeroKeyParameters(parameters);
         }
     }
 
@@ -203,63 +212,66 @@ public class SigningKeyStore(
         var now = DateTimeOffset.UtcNow;
         var newKeyId = GenerateKeyId();
         var (privateKey, publicKeyX, publicKeyY) = GenerateKeyMaterial();
-
-        using var scope = efCoreScopeProvider.CreateScope();
-        await scope.ExecuteWithContextAsync<bool>(async db =>
-        {
-            // Mark current active key as expiring
-            var currentKey = await db.SigningKeys.FirstOrDefaultAsync(k => k.IsActive, ct);
-            if (currentKey != null)
-            {
-                currentKey.IsActive = false;
-                currentKey.ExpiredAt = now.Add(gracePeriod);
-            }
-
-            // Generate new key
-            var newSigningKey = new SigningKey
-            {
-                KeyId = newKeyId,
-                IsActive = true,
-                CreatedAt = now,
-                ExpiredAt = null,
-                PrivateKeyPem = privateKey,
-                PublicKeyX = publicKeyX,
-                PublicKeyY = publicKeyY
-            };
-
-            db.SigningKeys.Add(newSigningKey);
-            await db.SaveChangesAsync(ct);
-
-            // Clean up old expired keys from database
-            // Note: DateTimeOffset comparisons don't translate well in SQLite provider
-            var allKeysForCleanup = await db.SigningKeys.ToListAsync(ct);
-            var expiredKeys = allKeysForCleanup
-                .Where(k => k.ExpiredAt != null && k.ExpiredAt < now)
-                .ToList();
-
-            if (expiredKeys.Count > 0)
-            {
-                db.SigningKeys.RemoveRange(expiredKeys);
-                await db.SaveChangesAsync(ct);
-            }
-
-            logger.LogInformation("Rotated signing keys. New key: {NewKeyId}, Expired cleaned: {ExpiredCount}",
-                newKeyId, expiredKeys.Count);
-            return true;
-        });
-        scope.Complete();
+        var storedPrivateKeyPem = ProtectPrivateKeyPem(privateKey);
 
         await _keyLock.WaitAsync(ct);
         try
         {
-            _currentKeyId = newKeyId;
+            ObjectDisposedException.ThrowIf(_disposed, this);
 
-            // Dispose and clear in-memory cache for rotated keys
-            foreach (var cachedKey in _keyCache.Values)
+            using var scope = efCoreScopeProvider.CreateScope();
+            await scope.ExecuteWithContextAsync<bool>(async db =>
             {
-                cachedKey.Dispose();
-            }
-            _keyCache.Clear();
+                // Mark ALL currently active keys as expiring (prevents lingering extra active keys)
+                var activeKeys = await db.SigningKeys
+                    .Where(k => k.IsActive)
+                    .ToListAsync(ct);
+
+                foreach (var activeKey in activeKeys)
+                {
+                    activeKey.IsActive = false;
+                    activeKey.ExpiredAt = now.Add(gracePeriod);
+                }
+
+                // Generate new key
+                var newSigningKey = new SigningKey
+                {
+                    KeyId = newKeyId,
+                    IsActive = true,
+                    CreatedAt = now,
+                    ExpiredAt = null,
+                    PrivateKeyPem = storedPrivateKeyPem,
+                    PublicKeyX = publicKeyX,
+                    PublicKeyY = publicKeyY
+                };
+
+                db.SigningKeys.Add(newSigningKey);
+                await db.SaveChangesAsync(ct);
+
+                // Clean up old expired keys from database
+                // Note: DateTimeOffset comparisons don't translate well in SQLite provider
+                var allKeysForCleanup = await db.SigningKeys.ToListAsync(ct);
+                var expiredKeys = allKeysForCleanup
+                    .Where(k => k.ExpiredAt != null && k.ExpiredAt < now)
+                    .ToList();
+
+                if (expiredKeys.Count > 0)
+                {
+                    db.SigningKeys.RemoveRange(expiredKeys);
+                    await db.SaveChangesAsync(ct);
+                }
+
+                logger.LogInformation(
+                    "Rotated signing keys. New key: {NewKeyId}, Deactivated: {DeactivatedCount}, Expired cleaned: {ExpiredCount}",
+                    newKeyId,
+                    activeKeys.Count,
+                    expiredKeys.Count);
+                return true;
+            });
+            scope.Complete();
+
+            _currentKeyId = newKeyId;
+            ClearKeyParametersCacheLocked();
         }
         finally
         {
@@ -286,11 +298,16 @@ public class SigningKeyStore(
         await EnsureInitializedAsync(ct);
 
         using var scope = efCoreScopeProvider.CreateScope();
-        var activeKey = await scope.ExecuteWithContextAsync(async db =>
+        var activeKeys = await scope.ExecuteWithContextAsync(async db =>
             await db.SigningKeys
                 .AsNoTracking()
-                .FirstOrDefaultAsync(k => k.IsActive, ct));
+                .Where(k => k.IsActive)
+                .ToListAsync(ct));
         scope.Complete();
+
+        var activeKey = activeKeys
+            .OrderByDescending(k => k.CreatedAt)
+            .FirstOrDefault();
 
         if (activeKey == null)
         {
@@ -314,6 +331,51 @@ public class SigningKeyStore(
         return true;
     }
 
+    private async Task<ECParameters> GetKeyParametersAsync(string keyId, CancellationToken ct)
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        await EnsureInitializedAsync(ct);
+
+        await _keyLock.WaitAsync(ct);
+        try
+        {
+            ObjectDisposedException.ThrowIf(_disposed, this);
+
+            if (_keyParametersCache.TryGetValue(keyId, out var cachedParameters))
+            {
+                return CloneParameters(cachedParameters);
+            }
+
+            using var scope = efCoreScopeProvider.CreateScope();
+            var signingKey = await scope.ExecuteWithContextAsync(async db =>
+                await db.SigningKeys
+                    .AsNoTracking()
+                    .FirstOrDefaultAsync(k => k.KeyId == keyId, ct));
+            scope.Complete();
+
+            if (signingKey == null)
+            {
+                throw new KeyNotFoundException($"Signing key '{keyId}' not found");
+            }
+
+            if (signingKey.ExpiredAt.HasValue && signingKey.ExpiredAt.Value < DateTimeOffset.UtcNow)
+            {
+                throw new InvalidOperationException($"Signing key '{keyId}' has expired");
+            }
+
+            var plaintextPem = UnprotectPrivateKeyPem(signingKey.PrivateKeyPem);
+            using var importedKey = ImportPrivateKey(plaintextPem);
+            var parameters = importedKey.ExportParameters(includePrivateParameters: true);
+
+            _keyParametersCache[keyId] = parameters;
+            return CloneParameters(parameters);
+        }
+        finally
+        {
+            _keyLock.Release();
+        }
+    }
+
     private async Task EnsureInitializedAsync(CancellationToken ct = default)
     {
         if (_initialized)
@@ -331,10 +393,15 @@ public class SigningKeyStore(
 
             // Check if there's an active key in the database
             using var scope = efCoreScopeProvider.CreateScope();
-            var activeKey = await scope.ExecuteWithContextAsync(async db =>
+            var activeKeys = await scope.ExecuteWithContextAsync(async db =>
                 await db.SigningKeys
                     .AsNoTracking()
-                    .FirstOrDefaultAsync(k => k.IsActive, ct));
+                    .Where(k => k.IsActive)
+                    .ToListAsync(ct));
+
+            var activeKey = activeKeys
+                .OrderByDescending(k => k.CreatedAt)
+                .FirstOrDefault();
 
             if (activeKey != null)
             {
@@ -347,27 +414,53 @@ public class SigningKeyStore(
                 // No active key exists, create initial key
                 var keyId = GenerateKeyId();
                 var (privateKey, publicKeyX, publicKeyY) = GenerateKeyMaterial();
+                var storedPrivateKeyPem = ProtectPrivateKeyPem(privateKey);
 
                 var signingKey = new SigningKey
                 {
                     KeyId = keyId,
                     IsActive = true,
                     CreatedAt = DateTimeOffset.UtcNow,
-                    PrivateKeyPem = privateKey,
+                    PrivateKeyPem = storedPrivateKeyPem,
                     PublicKeyX = publicKeyX,
                     PublicKeyY = publicKeyY
                 };
 
-                await scope.ExecuteWithContextAsync<bool>(async db =>
+                try
                 {
-                    db.SigningKeys.Add(signingKey);
-                    await db.SaveChangesAsync(ct);
-                    return true;
-                });
-                scope.Complete();
+                    await scope.ExecuteWithContextAsync<bool>(async db =>
+                    {
+                        db.SigningKeys.Add(signingKey);
+                        await db.SaveChangesAsync(ct);
+                        return true;
+                    });
+                    scope.Complete();
 
-                _currentKeyId = keyId;
-                logger.LogInformation("SigningKeyStore created initial key {KeyId}", keyId);
+                    _currentKeyId = keyId;
+                    logger.LogInformation("SigningKeyStore created initial key {KeyId}", keyId);
+                }
+                catch (DbUpdateException ex)
+                {
+                    logger.LogWarning(ex, "Concurrent signing key initialization detected; loading existing active key.");
+                    using var retryScope = efCoreScopeProvider.CreateScope();
+                    var existingKeys = await retryScope.ExecuteWithContextAsync(async db =>
+                        await db.SigningKeys
+                            .AsNoTracking()
+                            .Where(k => k.IsActive)
+                            .ToListAsync(ct));
+                    retryScope.Complete();
+
+                    var existingActive = existingKeys
+                        .OrderByDescending(k => k.CreatedAt)
+                        .FirstOrDefault();
+
+                    if (existingActive == null)
+                    {
+                        throw;
+                    }
+
+                    _currentKeyId = existingActive.KeyId;
+                }
             }
 
             _initialized = true;
@@ -375,6 +468,58 @@ public class SigningKeyStore(
         finally
         {
             _keyLock.Release();
+        }
+    }
+
+    private string ProtectPrivateKeyPem(string plaintextPem)
+    {
+        if (providerSettingsProtector == null || providerSettingsProtector.IsProtected(plaintextPem))
+        {
+            return plaintextPem;
+        }
+
+        return providerSettingsProtector.Protect(plaintextPem);
+    }
+
+    private string UnprotectPrivateKeyPem(string storedPrivateKeyPem)
+    {
+        if (providerSettingsProtector != null && providerSettingsProtector.IsProtected(storedPrivateKeyPem))
+        {
+            return providerSettingsProtector.Unprotect(storedPrivateKeyPem);
+        }
+
+        return storedPrivateKeyPem;
+    }
+
+    private void ClearKeyParametersCacheLocked()
+    {
+        foreach (var parameters in _keyParametersCache.Values)
+        {
+            ZeroKeyParameters(parameters);
+        }
+
+        _keyParametersCache.Clear();
+    }
+
+    private static ECParameters CloneParameters(ECParameters source)
+    {
+        return new ECParameters
+        {
+            Curve = source.Curve,
+            D = source.D != null ? (byte[])source.D.Clone() : null,
+            Q = new ECPoint
+            {
+                X = source.Q.X != null ? (byte[])source.Q.X.Clone() : null,
+                Y = source.Q.Y != null ? (byte[])source.Q.Y.Clone() : null
+            }
+        };
+    }
+
+    private static void ZeroKeyParameters(ECParameters parameters)
+    {
+        if (parameters.D != null)
+        {
+            CryptographicOperations.ZeroMemory(parameters.D);
         }
     }
 
@@ -394,8 +539,16 @@ public class SigningKeyStore(
     private static ECDsa ImportPrivateKey(string privateKeyPem)
     {
         var key = ECDsa.Create();
-        key.ImportFromPem(privateKeyPem);
-        return key;
+        try
+        {
+            key.ImportFromPem(privateKeyPem);
+            return key;
+        }
+        catch
+        {
+            key.Dispose();
+            throw;
+        }
     }
 
     private static string GenerateKeyId()

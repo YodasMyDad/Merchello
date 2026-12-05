@@ -9,6 +9,7 @@ using Merchello.Core.AddressLookup.Services.Interfaces;
 using Merchello.Core.Discounts.Services.Interfaces;
 using Merchello.Core.Shared.Extensions;
 using Merchello.Core.Shared.Models;
+using Merchello.Core.Shared.RateLimiting.Interfaces;
 using Merchello.Core.Shared.Services.Interfaces;
 using Merchello.Core.Settings.Models;
 using Merchello.Core.Settings.Services.Interfaces;
@@ -17,6 +18,7 @@ using Merchello.Core.Storefront.Services;
 using Merchello.Core.Storefront.Services.Interfaces;
 using Merchello.Models;
 using Merchello.Services;
+using Microsoft.AspNetCore.DataProtection;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.ViewEngines;
@@ -48,7 +50,9 @@ public class MerchelloCheckoutController(
     IMemberManager memberManager,
     ICheckoutPaymentsOrchestrationService checkoutPaymentsService,
     IAbandonedCheckoutService? abandonedCheckoutService = null,
-    IMerchelloStoreSettingsService? storeSettingsService = null)
+    IMerchelloStoreSettingsService? storeSettingsService = null,
+    IDataProtectionProvider? dataProtectionProvider = null,
+    IRateLimiter? rateLimiter = null)
     : RenderController(logger, compositeViewEngine, umbracoContextAccessor)
 {
     private readonly CheckoutSettings _settings = checkoutSettings.Value;
@@ -87,17 +91,15 @@ public class MerchelloCheckoutController(
             Response.Headers["Pragma"] = "no-cache";
             Response.Headers["Expires"] = "0";
 
-            // Security: Verify the user has permission to view this confirmation
-            // The confirmation token is set when payment succeeds and contains the invoice ID
+            // Security: Verify the Data Protection-signed, time-bound confirmation token cookie
             var confirmationToken = Request.Cookies[Core.Constants.Cookies.ConfirmationToken];
-            if (string.IsNullOrEmpty(confirmationToken) ||
-                !Guid.TryParse(confirmationToken, out var tokenInvoiceId) ||
-                tokenInvoiceId != checkoutPage.InvoiceId.Value)
+            if (dataProtectionProvider == null ||
+                !ConfirmationTokenHelper.TryValidateToken(dataProtectionProvider, confirmationToken, checkoutPage.InvoiceId.Value))
             {
                 logger.LogWarning(
-                    "Unauthorized confirmation access attempt for invoice {InvoiceId}. Token: {Token}",
+                    "Unauthorized confirmation access attempt for invoice {InvoiceId}. TokenState={TokenState}",
                     checkoutPage.InvoiceId.Value,
-                    confirmationToken ?? "missing");
+                    string.IsNullOrEmpty(confirmationToken) ? "missing" : "invalid");
 
                 // Show "order not found" instead of revealing whether the invoice exists
                 var unauthorizedViewModel = new CheckoutViewModel(
@@ -111,7 +113,7 @@ public class MerchelloCheckoutController(
                     shippingGroups: null,
                     confirmation: null);
 
-                return View("~/App_Plugins/Merchello/Views/Checkout/Confirmation.cshtml", unauthorizedViewModel);
+                return View("Checkout/Confirmation", unauthorizedViewModel);
             }
 
             var confirmation = await checkoutService.GetOrderConfirmationAsync(checkoutPage.InvoiceId.Value, ct);
@@ -132,100 +134,52 @@ public class MerchelloCheckoutController(
                 return Redirect(redirectUrl);
             }
 
-            // Enrich confirmation DTO with display currency conversion and tax-inclusive values
+            // Enrich confirmation DTO in its locked invoice currency (the currency actually charged).
+            // Never apply the storefront store->display exchange rate directly to already-converted presentment invoice amounts.
+            var confirmationDecimalPlaces = 2;
             if (confirmation != null)
             {
                 var displayContext = await storefrontContext.GetDisplayContextAsync(ct);
 
-                // Check if invoice currency matches display currency
-                // Invoice amounts are already stored in presentment currency (e.g., GBP)
-                // Only convert if customer is now viewing in a different currency
-                var invoiceCurrency = confirmation.DisplayCurrencyCode;
-                var needsConversion = !string.Equals(
-                    invoiceCurrency,
-                    displayContext.CurrencyCode,
-                    StringComparison.OrdinalIgnoreCase);
+                var currency = string.IsNullOrWhiteSpace(confirmation.DisplayCurrencyCode)
+                    ? merchelloSettings.StoreCurrencyCode
+                    : confirmation.DisplayCurrencyCode;
+                var currencyInfo = currencyService.GetCurrency(currency);
+                var symbol = string.IsNullOrWhiteSpace(confirmation.CurrencySymbol)
+                    ? currencyInfo.Symbol
+                    : confirmation.CurrencySymbol;
+                confirmationDecimalPlaces = currencyInfo.DecimalPlaces;
+                var format = $"N{confirmationDecimalPlaces}";
 
-                var symbol = displayContext.CurrencySymbol;
-                var format = $"N{displayContext.DecimalPlaces}";
-                var currency = displayContext.CurrencyCode;
+                confirmation.ExchangeRate = 1m;
+                confirmation.DisplayCurrencyCode = currency;
+                confirmation.DisplayCurrencySymbol = symbol;
+                confirmation.DisplayPricesIncTax = displayContext.DisplayPricesIncTax;
 
-                if (needsConversion)
+                // Ensure display amounts match the locked invoice amounts directly
+                confirmation.DisplayTotal = confirmation.Total;
+                confirmation.DisplaySubTotal = confirmation.SubTotal;
+                confirmation.DisplayShipping = confirmation.Shipping;
+                confirmation.DisplayTax = confirmation.Tax;
+                confirmation.DisplayDiscount = confirmation.Discount;
+
+                confirmation.FormattedDisplayTotal = $"{symbol}{confirmation.DisplayTotal.ToString(format)}";
+                confirmation.FormattedDisplaySubTotal = $"{symbol}{confirmation.DisplaySubTotal.ToString(format)}";
+                confirmation.FormattedDisplayShipping = $"{symbol}{confirmation.DisplayShipping.ToString(format)}";
+                confirmation.FormattedDisplayTax = $"{symbol}{confirmation.DisplayTax.ToString(format)}";
+                confirmation.FormattedDisplayDiscount = $"{symbol}{confirmation.DisplayDiscount.ToString(format)}";
+
+                if (displayContext.DisplayPricesIncTax && confirmation.DisplayTax > 0)
                 {
-                    // Different currency - apply conversion
-                    // Note: This converts using the current exchange rate from store currency
-                    // A future improvement could convert from invoice currency to display currency
-
-                    // Use invoice's effective shipping tax rate when context rate is null (proportional mode)
-                    // This allows tax-inclusive shipping display even when no specific rate is configured
-                    var effectiveContext = displayContext.ShippingTaxRate.HasValue
-                        ? displayContext
-                        : displayContext with { ShippingTaxRate = confirmation.EffectiveShippingTaxRate };
-
-                    var displayAmounts = DisplayCurrencyExtensions.GetDisplayAmounts(
-                        confirmation.Total,
-                        confirmation.SubTotal,
-                        confirmation.Shipping,
-                        confirmation.Tax,
-                        confirmation.Discount,
-                        effectiveContext,
-                        currencyService);
-
-                    confirmation.ExchangeRate = displayContext.ExchangeRate;
-                    confirmation.DisplayCurrencyCode = displayContext.CurrencyCode;
-                    confirmation.DisplayCurrencySymbol = displayContext.CurrencySymbol;
-                    confirmation.DisplayPricesIncTax = displayAmounts.DisplayPricesIncTax;
-
-                    confirmation.DisplayTotal = displayAmounts.Total;
-                    confirmation.FormattedDisplayTotal = $"{symbol}{displayAmounts.Total.ToString(format)}";
-                    confirmation.DisplaySubTotal = displayAmounts.SubTotal;
-                    confirmation.FormattedDisplaySubTotal = $"{symbol}{displayAmounts.SubTotal.ToString(format)}";
-                    confirmation.DisplayShipping = displayAmounts.Shipping;
-                    confirmation.FormattedDisplayShipping = $"{symbol}{displayAmounts.Shipping.ToString(format)}";
-                    confirmation.DisplayTax = displayAmounts.Tax;
-                    confirmation.FormattedDisplayTax = $"{symbol}{displayAmounts.Tax.ToString(format)}";
-                    confirmation.DisplayDiscount = displayAmounts.Discount;
-                    confirmation.FormattedDisplayDiscount = $"{symbol}{displayAmounts.Discount.ToString(format)}";
-                    confirmation.TaxIncludedMessage = displayAmounts.TaxIncludedMessage;
-
-                    // Convert line item display values
-                    var rate = displayContext.ExchangeRate;
-                    foreach (var li in confirmation.LineItems)
-                    {
-                        li.DisplayUnitPrice = currencyService.Round(li.UnitPrice * rate, currency);
-                        li.DisplayLineTotal = currencyService.Round(li.LineTotal * rate, currency);
-                        li.FormattedDisplayUnitPrice = $"{symbol}{li.DisplayUnitPrice.ToString(format)}";
-                        li.FormattedDisplayLineTotal = $"{symbol}{li.DisplayLineTotal.ToString(format)}";
-                    }
+                    confirmation.TaxIncludedMessage = $"Including {symbol}{confirmation.DisplayTax.ToString(format)} in taxes";
                 }
-                else
+
+                foreach (var li in confirmation.LineItems)
                 {
-                    // Same currency - invoice amounts are already correct, just format them
-                    confirmation.ExchangeRate = 1m;
-                    confirmation.DisplayCurrencyCode = displayContext.CurrencyCode;
-                    confirmation.DisplayCurrencySymbol = displayContext.CurrencySymbol;
-                    confirmation.DisplayPricesIncTax = displayContext.DisplayPricesIncTax;
-
-                    // Use invoice amounts directly (already in correct currency)
-                    confirmation.FormattedDisplayTotal = $"{symbol}{confirmation.DisplayTotal.ToString(format)}";
-                    confirmation.FormattedDisplaySubTotal = $"{symbol}{confirmation.DisplaySubTotal.ToString(format)}";
-                    confirmation.FormattedDisplayShipping = $"{symbol}{confirmation.DisplayShipping.ToString(format)}";
-                    confirmation.FormattedDisplayTax = $"{symbol}{confirmation.DisplayTax.ToString(format)}";
-                    confirmation.FormattedDisplayDiscount = $"{symbol}{confirmation.DisplayDiscount.ToString(format)}";
-
-                    // Generate tax included message if applicable
-                    if (displayContext.DisplayPricesIncTax && confirmation.DisplayTax > 0)
-                    {
-                        confirmation.TaxIncludedMessage = $"Including {symbol}{confirmation.DisplayTax.ToString(format)} in taxes";
-                    }
-
-                    // Line item display values are already set from GetOrderConfirmationAsync
-                    // Just format them
-                    foreach (var li in confirmation.LineItems)
-                    {
-                        li.FormattedDisplayUnitPrice = $"{symbol}{li.DisplayUnitPrice.ToString(format)}";
-                        li.FormattedDisplayLineTotal = $"{symbol}{li.DisplayLineTotal.ToString(format)}";
-                    }
+                    li.DisplayUnitPrice = li.UnitPrice;
+                    li.DisplayLineTotal = li.LineTotal;
+                    li.FormattedDisplayUnitPrice = $"{symbol}{li.DisplayUnitPrice.ToString(format)}";
+                    li.FormattedDisplayLineTotal = $"{symbol}{li.DisplayLineTotal.ToString(format)}";
                 }
 
                 foreach (var li in confirmation.LineItems)
@@ -248,11 +202,8 @@ public class MerchelloCheckoutController(
 
                 if (displayContext.DisplayPricesIncTax)
                 {
-                    // Apply shipping tax if needed (same currency case where it's not already applied)
-                    // Use provider rate if available, otherwise use invoice's effective rate (for proportional mode)
-                    if (displayContext.IsShippingTaxable && confirmation.DisplayShipping > 0 && !needsConversion)
+                    if (displayContext.IsShippingTaxable && confirmation.DisplayShipping > 0)
                     {
-                        // Try to get the shipping tax rate - first from provider, then from invoice's effective rate
                         var shippingTaxRate = displayContext.ShippingTaxRate ?? confirmation.EffectiveShippingTaxRate;
 
                         if (shippingTaxRate.HasValue && shippingTaxRate.Value > 0)
@@ -261,15 +212,11 @@ public class MerchelloCheckoutController(
                                 confirmation.DisplayShipping * (1 + (shippingTaxRate.Value / 100m)),
                                 currency);
 
-                            // Update the displayed shipping to show tax-inclusive value
                             confirmation.DisplayShipping = taxInclusiveShipping;
                             confirmation.FormattedDisplayShipping = $"{symbol}{taxInclusiveShipping.ToString(format)}";
                         }
                     }
 
-                    // Calculate accurate tax-inclusive discount using the correct monetary amount.
-                    // Note: For percentage discounts, DTO.UnitPrice stores the percentage, not the monetary value.
-                    // Use confirmation.DisplayDiscount (correct monetary total) with linked product tax rates.
                     taxInclusiveDiscount = DisplayCurrencyExtensions.CalculateConfirmationTaxInclusiveDiscount(
                         confirmation.LineItems, confirmation.DisplayDiscount, currencyService, currency);
                 }
@@ -299,7 +246,7 @@ public class MerchelloCheckoutController(
                     {
                         item_id = string.IsNullOrEmpty(li.Sku) ? li.Id.ToString() : li.Sku,
                         item_name = li.Name,
-                        price = li.UnitPrice,
+                        price = li.DisplayUnitPrice,
                         quantity = li.Quantity
                     }));
             }
@@ -315,10 +262,11 @@ public class MerchelloCheckoutController(
                 shippingGroups: null,
                 confirmation: confirmation)
             {
-                LineItemsJson = lineItemsJson
+                LineItemsJson = lineItemsJson,
+                CurrencyDecimalPlaces = confirmationDecimalPlaces
             };
 
-            return View("~/App_Plugins/Merchello/Views/Checkout/Confirmation.cshtml", confirmationViewModel);
+            return View("Checkout/Confirmation", confirmationViewModel);
         }
 
         // Handle post-purchase upsell step
@@ -336,38 +284,37 @@ public class MerchelloCheckoutController(
 
             if (!checkoutPage.InvoiceId.HasValue)
             {
-                return View("~/App_Plugins/Merchello/Views/Checkout/PostPurchase.cshtml", postPurchaseViewModel);
+                return View("Checkout/PostPurchase", postPurchaseViewModel);
             }
 
-            // Security: Verify the user has permission to view this post-purchase flow
+            // Security: Verify the Data Protection-signed, time-bound confirmation token cookie
             var confirmationToken = Request.Cookies[Core.Constants.Cookies.ConfirmationToken];
-            if (string.IsNullOrEmpty(confirmationToken) ||
-                !Guid.TryParse(confirmationToken, out var tokenInvoiceId) ||
-                tokenInvoiceId != checkoutPage.InvoiceId.Value)
+            if (dataProtectionProvider == null ||
+                !ConfirmationTokenHelper.TryValidateToken(dataProtectionProvider, confirmationToken, checkoutPage.InvoiceId.Value))
             {
                 logger.LogWarning(
-                    "Unauthorized post-purchase access attempt for invoice {InvoiceId}. Token: {Token}",
+                    "Unauthorized post-purchase access attempt for invoice {InvoiceId}. TokenState={TokenState}",
                     checkoutPage.InvoiceId.Value,
-                    confirmationToken ?? "missing");
+                    string.IsNullOrEmpty(confirmationToken) ? "missing" : "invalid");
 
-                return View("~/App_Plugins/Merchello/Views/Checkout/PostPurchase.cshtml", postPurchaseViewModel);
+                return View("Checkout/PostPurchase", postPurchaseViewModel);
             }
 
             ViewData["InvoiceId"] = checkoutPage.InvoiceId.Value;
             ViewData["ConfirmationUrl"] = $"/checkout/confirmation/{checkoutPage.InvoiceId.Value}";
 
-            return View("~/App_Plugins/Merchello/Views/Checkout/PostPurchase.cshtml", postPurchaseViewModel);
+            return View("Checkout/PostPurchase", postPurchaseViewModel);
         }
 
         // Handle payment return/cancel steps
         if (checkoutPage.Step == CheckoutStep.PaymentReturn)
         {
-            return View("~/App_Plugins/Merchello/Views/Checkout/Return.cshtml", new CheckoutViewModel(checkoutPage.Step, checkoutSettings, merchelloSettings.Store));
+            return View("Checkout/Return", new CheckoutViewModel(checkoutPage.Step, checkoutSettings, merchelloSettings.Store));
         }
 
         if (checkoutPage.Step == CheckoutStep.PaymentCancelled)
         {
-            return View("~/App_Plugins/Merchello/Views/Checkout/Cancel.cshtml", new CheckoutViewModel(checkoutPage.Step, checkoutSettings, merchelloSettings.Store));
+            return View("Checkout/Cancel", new CheckoutViewModel(checkoutPage.Step, checkoutSettings, merchelloSettings.Store));
         }
 
         // For all other steps (Information, Shipping, Payment), render single-page checkout
@@ -523,7 +470,7 @@ public class MerchelloCheckoutController(
             ExpressCheckoutConfig = expressConfig
         };
 
-        return View("~/App_Plugins/Merchello/Views/Checkout/SinglePage.cshtml", viewModel);
+        return View("Checkout/SinglePage", viewModel);
     }
 
     private async Task<MerchelloStoreRuntimeSettings> GetRuntimeSettingsAsync(CancellationToken ct)
@@ -566,6 +513,17 @@ public class MerchelloCheckoutController(
 
     private async Task<IActionResult> HandleRecoveryLinkAsync(string token, CancellationToken ct)
     {
+        if (rateLimiter != null)
+        {
+            var clientIp = HttpContext.Connection.RemoteIpAddress?.ToString() ?? "unknown";
+            var rateLimitResult = rateLimiter.TryAcquire($"cart-recovery:{clientIp}", 10, TimeSpan.FromMinutes(1));
+            if (!rateLimitResult.IsAllowed)
+            {
+                logger.LogWarning("Rate limit exceeded for checkout recovery link from IP {ClientIp}", clientIp);
+                return StatusCode(StatusCodes.Status429TooManyRequests);
+            }
+        }
+
         if (abandonedCheckoutService == null)
         {
             logger.LogWarning("Abandoned checkout service unavailable for recovery token route.");
@@ -589,11 +547,8 @@ public class MerchelloCheckoutController(
 
     private void EnsureBasketCookie(Basket basket)
     {
-        if (basket.CustomerId.HasValue)
-        {
-            return;
-        }
-
+        // Always set the basket cookie during recovery so logged-out devices (e.g., mobile)
+        // can load a previously logged-in customer's recovered basket.
         Response.Cookies.Append(
             Core.Constants.Cookies.BasketId,
             basket.Id.ToString(),
@@ -601,7 +556,7 @@ public class MerchelloCheckoutController(
             {
                 Expires = DateTimeOffset.UtcNow.AddDays(30),
                 HttpOnly = true,
-                Secure = true,
+                Secure = Request.IsHttps,
                 SameSite = SameSiteMode.Lax
             });
     }
@@ -644,7 +599,7 @@ public class MerchelloCheckoutController(
                         }).ToList(),
                     Quantity = li.Quantity,
                     Amount = displayLineTotal,
-                    FormattedAmount = displayLineTotal.FormatWithSymbol(currencySymbol)
+                    FormattedAmount = currencyService.FormatWithSymbol(displayLineTotal, currencySymbol, displayContext.DecimalPlaces)
                 };
             }).ToList(),
             ShippingOptions = group.AvailableShippingOptions.Select(opt =>
@@ -659,7 +614,7 @@ public class MerchelloCheckoutController(
                     DaysTo = opt.DaysTo,
                     IsNextDay = opt.IsNextDay,
                     Cost = displayCost,
-                    FormattedCost = displayCost.FormatWithSymbol(currencySymbol),
+                    FormattedCost = currencyService.FormatWithSymbol(displayCost, currencySymbol, displayContext.DecimalPlaces),
                     DeliveryDescription = opt.DeliveryTimeDescription,
                     ProviderKey = opt.ProviderKey,
                     SelectionKey = opt.SelectionKey,

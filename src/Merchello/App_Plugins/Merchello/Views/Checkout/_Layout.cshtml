@@ -1,8 +1,30 @@
 @model CheckoutViewModel
+@using System.Text.Json
+@using Merchello.Models
+@using Merchello.Core.Checkout.Models
+@using Merchello.Core.Accounting.Models
+@using Merchello.Core.Shared.Extensions
 @{
     Layout = null;
     var settings = Model.Settings;
     var store = Model.Store;
+
+    static string SanitizeCssFontFamily(string? value, string fallback = "system-ui")
+    {
+        if (string.IsNullOrWhiteSpace(value))
+        {
+            return fallback;
+        }
+
+        // Whitelist safe CSS font-family characters to prevent </style> breakout and CSS injection.
+        var sanitized = new string(value.Where(c =>
+            char.IsLetterOrDigit(c) || c is ' ' or ',' or '-' or '_').ToArray()).Trim();
+
+        return string.IsNullOrWhiteSpace(sanitized) ? fallback : sanitized;
+    }
+
+    var headingFontFamily = SanitizeCssFontFamily(settings.HeadingFontFamily);
+    var bodyFontFamily = SanitizeCssFontFamily(settings.BodyFontFamily);
 }
 <!DOCTYPE html>
 <html lang="en">
@@ -35,8 +57,8 @@
             --color-primary: @settings.PrimaryColor;
             --color-accent: @settings.AccentColor;
             --color-error: @settings.ErrorColor;
-            --font-heading: @Html.Raw(settings.HeadingFontFamily), system-ui, sans-serif;
-            --font-body: @Html.Raw(settings.BodyFontFamily), system-ui, sans-serif;
+            --font-heading: @headingFontFamily, system-ui, sans-serif;
+            --font-body: @bodyFontFamily, system-ui, sans-serif;
         }
 
         [x-cloak] { display: none !important; }
@@ -195,33 +217,39 @@
     <!-- Checkout data for analytics -->
     @if (Model.Basket != null)
     {
+        var hasDisplayCurrency = !string.IsNullOrEmpty(Model.DisplayCurrencyCode);
+        var analyticsRate = hasDisplayCurrency && Model.ExchangeRate > 0 ? Model.ExchangeRate : 1m;
+        var analyticsDecimals = hasDisplayCurrency ? Model.CurrencyDecimalPlaces : 2;
+        var analyticsData = new
+        {
+            currency = hasDisplayCurrency ? Model.DisplayCurrencyCode : Model.Basket.Currency,
+            value = hasDisplayCurrency ? Model.DisplayTotal : Model.Basket.Total,
+            subtotal = hasDisplayCurrency ? Model.DisplaySubTotal : Model.Basket.SubTotal,
+            tax = hasDisplayCurrency ? Model.DisplayTax : Model.Basket.Tax,
+            shipping = hasDisplayCurrency ? Model.DisplayShipping : Model.Basket.Shipping,
+            discount = hasDisplayCurrency ? Model.DisplayDiscount : Model.Basket.Discount,
+            item_count = Model.Basket.LineItems?.Count(li => li.LineItemType == LineItemType.Product || li.LineItemType == LineItemType.Addon) ?? 0,
+            coupon = Model.Basket.LineItems?.FirstOrDefault(li => li.LineItemType == LineItemType.Discount)?.ExtendedData?.GetValueOrDefault("DiscountCode")?.UnwrapJsonElement()?.ToString() ?? "",
+            items = Model.Basket.LineItems?
+                .Where(li => li.LineItemType == LineItemType.Product || li.LineItemType == LineItemType.Addon)
+                .Select(li => new
+                {
+                    item_id = li.Sku ?? li.Id.ToString(),
+                    item_name = li.Name,
+                    price = Math.Round(li.Amount * analyticsRate, analyticsDecimals, MidpointRounding.AwayFromZero),
+                    quantity = li.Quantity,
+                    discount = li.OriginalAmount.HasValue
+                        ? Math.Round((li.OriginalAmount.Value - li.Amount) * analyticsRate, analyticsDecimals, MidpointRounding.AwayFromZero)
+                        : 0m
+                }) ?? Enumerable.Empty<object>()
+        };
         <script>
-            window.merchelloCheckoutData = {
-                currency: '@Model.Basket.Currency',
-                value: @Model.Basket.Total,
-                subtotal: @Model.Basket.SubTotal,
-                tax: @Model.Basket.Tax,
-                shipping: @Model.Basket.Shipping,
-                discount: @Model.Basket.Discount,
-                item_count: @(Model.Basket.LineItems?.Count(li => li.LineItemType == Merchello.Core.Accounting.Models.LineItemType.Product || li.LineItemType == Merchello.Core.Accounting.Models.LineItemType.Addon) ?? 0),
-                coupon: '@(Model.Basket.LineItems?.FirstOrDefault(li => li.LineItemType == Merchello.Core.Accounting.Models.LineItemType.Discount)?.ExtendedData?.GetValueOrDefault("DiscountCode")?.ToString() ?? "")',
-                items: @Html.Raw(System.Text.Json.JsonSerializer.Serialize(
-                    Model.Basket.LineItems?
-                        .Where(li => li.LineItemType == Merchello.Core.Accounting.Models.LineItemType.Product || li.LineItemType == Merchello.Core.Accounting.Models.LineItemType.Addon)
-                        .Select(li => new {
-                            item_id = li.Sku ?? li.Id.ToString(),
-                            item_name = li.Name,
-                            price = li.Amount,
-                            quantity = li.Quantity,
-                            discount = li.OriginalAmount.HasValue ? li.OriginalAmount.Value - li.Amount : 0
-                        }) ?? Enumerable.Empty<object>()
-                ))
-            };
+            window.merchelloCheckoutData = @Html.Raw(JsonSerializer.Serialize(analyticsData));
 
-            // Emit checkout:begin on page load (only on first checkout step)
+            // Emit checkout:begin on page load (multi-page first step only; single-page checkout emits via MerchelloSinglePageAnalytics.trackBegin)
             document.addEventListener('DOMContentLoaded', function() {
                 if (window.MerchelloCheckout && window.merchelloCheckoutData) {
-                    @if (Model.Step == CheckoutStep.Information)
+                    @if (Model.Step == CheckoutStep.Information && !Model.IsSinglePageCheckout)
                     {
                         <text>window.MerchelloCheckout.emit('checkout:begin', window.merchelloCheckoutData);</text>
                     }

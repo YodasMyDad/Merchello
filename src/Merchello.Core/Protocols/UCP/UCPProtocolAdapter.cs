@@ -1,3 +1,7 @@
+using System.Collections.Concurrent;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using System.Text.Json.Serialization;
 using Merchello.Core.Accounting.Factories;
 using Merchello.Core.Accounting.Models;
 using Merchello.Core.Accounting.Services.Interfaces;
@@ -32,12 +36,11 @@ using Merchello.Core.Shared.Extensions;
 using Merchello.Core.Shared.Security;
 using Merchello.Core.Shared.Models;
 using Merchello.Core.Shared.Models.Enums;
+using Merchello.Core.Shared.Services.Interfaces;
 using Merchello.Core.Shipping.Models;
+using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
-using System.Text.Json;
-using System.Text.Json.Nodes;
-using System.Text.Json.Serialization;
 
 namespace Merchello.Core.Protocols.UCP;
 
@@ -47,6 +50,14 @@ namespace Merchello.Core.Protocols.UCP;
 /// </summary>
 public class UCPProtocolAdapter : ICommerceProtocolAdapter
 {
+    private const string UcpOwnerAgentIdKey = "UcpAgentId";
+    private const string UcpOwnerProtocolKey = "UcpProtocol";
+    private static readonly TimeSpan OwnershipCacheTtl = TimeSpan.FromHours(24);
+    private const int MaxTrackedBasketOwners = 50_000;
+    private static readonly ConcurrentDictionary<Guid, UcpBasketOwner> BasketOwners = new();
+
+    private sealed record UcpBasketOwner(string AgentId, string Protocol, DateTimeOffset ExpiresAtUtc);
+
     private readonly ICheckoutService _checkoutService;
     private readonly ICheckoutSessionService _checkoutSessionService;
     private readonly ICheckoutDiscountService _checkoutDiscountService;
@@ -62,6 +73,8 @@ public class UCPProtocolAdapter : ICommerceProtocolAdapter
     private readonly ProtocolSettings _protocolSettings;
     private readonly MerchelloSettings _merchelloSettings;
     private readonly IMerchelloStoreSettingsService? _storeSettingsService;
+    private readonly ICurrencyService? _currencyService;
+    private readonly IHttpContextAccessor? _httpContextAccessor;
 
     public UCPProtocolAdapter(
         ICheckoutService checkoutService,
@@ -78,7 +91,9 @@ public class UCPProtocolAdapter : ICommerceProtocolAdapter
         ILogger<UCPProtocolAdapter> logger,
         IOptions<ProtocolSettings> protocolSettings,
         IOptions<MerchelloSettings> merchelloSettings,
-        IMerchelloStoreSettingsService? storeSettingsService = null)
+        IMerchelloStoreSettingsService? storeSettingsService = null,
+        ICurrencyService? currencyService = null,
+        IHttpContextAccessor? httpContextAccessor = null)
     {
         _checkoutService = checkoutService;
         _checkoutSessionService = checkoutSessionService;
@@ -95,6 +110,8 @@ public class UCPProtocolAdapter : ICommerceProtocolAdapter
         _protocolSettings = protocolSettings.Value;
         _merchelloSettings = merchelloSettings.Value;
         _storeSettingsService = storeSettingsService;
+        _currencyService = currencyService;
+        _httpContextAccessor = httpContextAccessor;
     }
 
     /// <inheritdoc />
@@ -114,7 +131,8 @@ public class UCPProtocolAdapter : ICommerceProtocolAdapter
     /// <inheritdoc />
     public async Task<object> GenerateManifestAsync(CancellationToken ct = default)
     {
-        var capabilities = BuildCapabilities();
+        var runtimeSettings = await GetRuntimeSettingsSafeAsync(ct);
+        var capabilities = BuildCapabilities(runtimeSettings);
         var paymentHandlers = await _paymentHandlerExporter.ExportHandlersAsync(
             ProtocolAliases.Ucp, null, ct);
         var signingKeys = await _signingKeyStore.GetPublicKeysAsync(ct);
@@ -130,7 +148,7 @@ public class UCPProtocolAdapter : ICommerceProtocolAdapter
                     {
                         Rest = new UcpRestEndpoint
                         {
-                            Endpoint = BuildAbsoluteUrl("/api/v1"),
+                            Endpoint = BuildAbsoluteUrl("/api/v1", runtimeSettings),
                             Schema = "https://ucp.dev/services/shopping/rest.openapi.json"
                         }
                     }
@@ -183,6 +201,13 @@ public class UCPProtocolAdapter : ICommerceProtocolAdapter
 
                 var existingBasket = await _checkoutService.GetBasketByIdAsync(
                     new GetBasketByIdParameters { BasketId = cartBasketId }, ct);
+                var ownershipFailure = await VerifyBasketOwnershipAsync(
+                    cartBasketId, existingBasket, agentIdentity, "Cart", ucpRequest.CartId, ct);
+                if (ownershipFailure != null)
+                {
+                    return ownershipFailure;
+                }
+
                 if (existingBasket == null)
                 {
                     return ProtocolResponse.NotFound($"Cart '{ucpRequest.CartId}' not found");
@@ -195,8 +220,8 @@ public class UCPProtocolAdapter : ICommerceProtocolAdapter
                 // Determine currency - use request currency or store default
                 var currency = ucpRequest?.Currency ?? _merchelloSettings.StoreCurrencyCode;
 
-                // Create a new basket
-                basket = _checkoutService.CreateBasket(currency, _merchelloSettings.CurrencySymbol);
+                // Create a new basket with the symbol matching the selected currency
+                basket = _checkoutService.CreateBasket(currency, ResolveCurrencySymbol(currency));
 
                 // Add line items if provided
                 if (ucpRequest?.LineItems != null)
@@ -206,6 +231,8 @@ public class UCPProtocolAdapter : ICommerceProtocolAdapter
                         await AddLineItemToBasketAsync(basket, lineItem, ct);
                     }
                 }
+
+                RegisterBasketOwner(basket, agentIdentity);
 
                 // Save basket first - must exist in DB before applying buyer info or discounts
                 // because SaveAddressesAsync and ApplyDiscountCodeAsync use Update()
@@ -239,7 +266,7 @@ public class UCPProtocolAdapter : ICommerceProtocolAdapter
         catch (Exception ex)
         {
             _logger.LogError(ex, "Failed to create UCP checkout session");
-            return ProtocolResponse.BadRequest(ex.Message);
+            return ProtocolResponse.BadRequest("Failed to create checkout session");
         }
     }
 
@@ -252,6 +279,13 @@ public class UCPProtocolAdapter : ICommerceProtocolAdapter
         if (!Guid.TryParse(sessionId, out var basketId))
         {
             return ProtocolResponse.BadRequest("Invalid session ID format");
+        }
+
+        var ownershipFailure = await VerifyBasketOwnershipAsync(
+            basketId, loadedBasket: null, agentIdentity, "Session", sessionId, ct);
+        if (ownershipFailure != null)
+        {
+            return ownershipFailure;
         }
 
         var sessionState = await _checkoutService.GetSessionStateAsync(
@@ -293,6 +327,13 @@ public class UCPProtocolAdapter : ICommerceProtocolAdapter
             var basket = await _checkoutService.GetBasketByIdAsync(
                 new GetBasketByIdParameters { BasketId = basketId },
                 ct);
+            var ownershipFailure = await VerifyBasketOwnershipAsync(
+                basketId, basket, agentIdentity, "Session", sessionId, ct);
+            if (ownershipFailure != null)
+            {
+                return ownershipFailure;
+            }
+
             if (basket == null)
             {
                 return ProtocolResponse.NotFound($"Session '{sessionId}' not found");
@@ -363,6 +404,8 @@ public class UCPProtocolAdapter : ICommerceProtocolAdapter
                 }
             }
 
+            RegisterBasketOwner(basket, agentIdentity);
+
             // Save basket and return updated state
             await _checkoutService.SaveBasketAsync(new SaveBasketParameters { Basket = basket }, ct);
 
@@ -384,7 +427,7 @@ public class UCPProtocolAdapter : ICommerceProtocolAdapter
         catch (Exception ex)
         {
             _logger.LogError(ex, "Failed to update UCP checkout session {SessionId}", sessionId);
-            return ProtocolResponse.BadRequest(ex.Message);
+            return ProtocolResponse.BadRequest("Failed to update checkout session");
         }
     }
 
@@ -415,6 +458,13 @@ public class UCPProtocolAdapter : ICommerceProtocolAdapter
             var basket = await _checkoutService.GetBasketByIdAsync(
                 new GetBasketByIdParameters { BasketId = basketId },
                 ct);
+            var ownershipFailure = await VerifyBasketOwnershipAsync(
+                basketId, basket, agentIdentity, "Session", sessionId, ct);
+            if (ownershipFailure != null)
+            {
+                return ownershipFailure;
+            }
+
             if (basket == null)
             {
                 return ProtocolResponse.NotFound($"Session '{sessionId}' not found");
@@ -540,6 +590,9 @@ public class UCPProtocolAdapter : ICommerceProtocolAdapter
                 return ProtocolResponse.BadRequest("Redirect parameters are required for redirect handlers");
             }
 
+            var callerIdempotencyKey = ResolveCallerIdempotencyKey(completeRequest);
+            var paymentIdempotencyKey = BuildPaymentIdempotencyKey(sessionId, agentIdentity?.AgentId, callerIdempotencyKey);
+
             // Build payment request
             var processRequest = new ProcessPaymentRequest
             {
@@ -562,9 +615,7 @@ public class UCPProtocolAdapter : ICommerceProtocolAdapter
                 CustomerEmail = basket.BillingAddress?.Email,
                 CustomerName = basket.BillingAddress?.Name,
                 CurrencyCode = invoice.CurrencyCode,
-                IdempotencyKey = agentIdentity != null
-                    ? $"ucp:{sessionId}:{agentIdentity.AgentId}"
-                    : $"ucp:{sessionId}"
+                IdempotencyKey = paymentIdempotencyKey
             };
 
             // Process payment
@@ -609,6 +660,7 @@ public class UCPProtocolAdapter : ICommerceProtocolAdapter
             if (completionStatus == ProtocolSessionStatuses.Completed)
             {
                 await _checkoutService.DeleteBasket(basketId, ct);
+                BasketOwners.TryRemove(basketId, out _);
 
                 // Publish "Completed" notification
                 await _notificationPublisher.PublishAsync(
@@ -616,26 +668,27 @@ public class UCPProtocolAdapter : ICommerceProtocolAdapter
                         sessionState, invoice.Id.ToString(), ProtocolAliases.Ucp, agentIdentity), ct);
             }
 
+            var runtimeSettings = await GetRuntimeSettingsSafeAsync(ct);
             var completionData = new
             {
                 id = sessionId,
                 status = completionStatus,
                 order_id = invoice.Id.ToString(),
                 order_number = invoice.InvoiceNumber,
-                permalink_url = BuildAbsoluteUrl($"/order/{invoice.Id}"),
+                permalink_url = BuildAbsoluteUrl($"/order/{invoice.Id}", runtimeSettings),
                 totals = BuildTotalsArray(
                     invoice.CurrencyCode,
-                    ("subtotal", ToMinorUnits(invoice.SubTotal)),
-                    ("tax", ToMinorUnits(invoice.Tax)),
-                    ("total", ToMinorUnits(invoice.Total)))
+                    ("subtotal", ToMinorUnits(invoice.SubTotal, invoice.CurrencyCode)),
+                    ("tax", ToMinorUnits(invoice.Tax, invoice.CurrencyCode)),
+                    ("total", ToMinorUnits(invoice.Total, invoice.CurrencyCode)))
             };
 
-            return ProtocolResponse.Ok(WrapDataInEnvelope(completionData));
+            return ProtocolResponse.Ok(WrapDataInEnvelope(completionData, runtimeSettings));
         }
         catch (Exception ex)
         {
             _logger.LogError(ex, "UCP: Failed to complete session {SessionId}", sessionId);
-            return ProtocolResponse.BadRequest(ex.Message);
+            return ProtocolResponse.BadRequest("Failed to complete checkout session");
         }
     }
 
@@ -656,12 +709,20 @@ public class UCPProtocolAdapter : ICommerceProtocolAdapter
             var basket = await _checkoutService.GetBasketByIdAsync(
                 new GetBasketByIdParameters { BasketId = basketId },
                 ct);
+            var ownershipFailure = await VerifyBasketOwnershipAsync(
+                basketId, basket, agentIdentity, "Session", sessionId, ct);
+            if (ownershipFailure != null)
+            {
+                return ownershipFailure;
+            }
+
             if (basket == null)
             {
                 return ProtocolResponse.NotFound($"Session '{sessionId}' not found");
             }
 
             await _checkoutService.DeleteBasket(basketId, ct);
+            BasketOwners.TryRemove(basketId, out _);
 
             var cancelData = new
             {
@@ -669,12 +730,13 @@ public class UCPProtocolAdapter : ICommerceProtocolAdapter
                 status = ProtocolSessionStatuses.Canceled
             };
 
-            return ProtocolResponse.Ok(WrapDataInEnvelope(cancelData));
+            var runtimeSettings = await GetRuntimeSettingsSafeAsync(ct);
+            return ProtocolResponse.Ok(WrapDataInEnvelope(cancelData, runtimeSettings));
         }
         catch (Exception ex)
         {
             _logger.LogError(ex, "Failed to cancel session {SessionId}", sessionId);
-            return ProtocolResponse.BadRequest(ex.Message);
+            return ProtocolResponse.BadRequest("Failed to cancel checkout session");
         }
     }
 
@@ -689,6 +751,11 @@ public class UCPProtocolAdapter : ICommerceProtocolAdapter
             return ProtocolResponse.BadRequest("Invalid order ID format");
         }
 
+        if (string.IsNullOrWhiteSpace(agentIdentity?.AgentId))
+        {
+            return ProtocolResponse.Unauthorized("Agent authentication required");
+        }
+
         var invoice = await _invoiceService.GetInvoiceAsync(invoiceId, ct);
         if (invoice == null)
         {
@@ -700,20 +767,21 @@ public class UCPProtocolAdapter : ICommerceProtocolAdapter
             return ProtocolResponse.NotFound($"Order '{orderId}' not found");
         }
 
-        if (!string.IsNullOrWhiteSpace(agentIdentity?.AgentId) &&
-            !string.IsNullOrWhiteSpace(invoice.Source?.SourceId) &&
+        if (string.IsNullOrWhiteSpace(invoice.Source.SourceId) ||
             !string.Equals(invoice.Source.SourceId, agentIdentity.AgentId, StringComparison.OrdinalIgnoreCase))
         {
             return ProtocolResponse.NotFound($"Order '{orderId}' not found");
         }
 
-        // Map invoice to UCP order format
-        var ucpOrder = MapInvoiceToUcpOrder(invoice);
+        var runtimeSettings = await GetRuntimeSettingsSafeAsync(ct);
 
-        return ProtocolResponse.Ok(WrapDataInEnvelope(ucpOrder));
+        // Map invoice to UCP order format
+        var ucpOrder = MapInvoiceToUcpOrder(invoice, runtimeSettings);
+
+        return ProtocolResponse.Ok(WrapDataInEnvelope(ucpOrder, runtimeSettings));
     }
 
-    private object MapInvoiceToUcpOrder(Invoice invoice)
+    private object MapInvoiceToUcpOrder(Invoice invoice, MerchelloStoreRuntimeSettings? runtimeSettings)
     {
         // Determine overall fulfillment status from orders
         var fulfillmentStatus = DetermineFulfillmentStatus(invoice.Orders);
@@ -736,8 +804,8 @@ public class UCPProtocolAdapter : ICommerceProtocolAdapter
                 },
                 totals = BuildTotalsArray(
                     invoice.CurrencyCode,
-                    ("subtotal", ToMinorUnits(li.Amount * li.Quantity)),
-                    ("total", ToMinorUnits(li.Amount * li.Quantity))),
+                    ("subtotal", ToMinorUnits(li.Amount * li.Quantity, invoice.CurrencyCode)),
+                    ("total", ToMinorUnits(li.Amount * li.Quantity, invoice.CurrencyCode))),
                 status = GetLineItemStatus(li, invoice.Orders)
             })
             .ToList() ?? [];
@@ -766,13 +834,13 @@ public class UCPProtocolAdapter : ICommerceProtocolAdapter
         {
             id = invoice.Id.ToString(),
             checkout_id = invoice.Source?.SessionId,
-            permalink_url = BuildAbsoluteUrl($"/order/{invoice.Id}"),
+            permalink_url = BuildAbsoluteUrl($"/order/{invoice.Id}", runtimeSettings),
             line_items = lineItems,
             totals = BuildTotalsArray(
                 invoice.CurrencyCode,
-                ("subtotal", ToMinorUnits(invoice.SubTotal)),
-                ("tax", ToMinorUnits(invoice.Tax)),
-                ("total", ToMinorUnits(invoice.Total))),
+                ("subtotal", ToMinorUnits(invoice.SubTotal, invoice.CurrencyCode)),
+                ("tax", ToMinorUnits(invoice.Tax, invoice.CurrencyCode)),
+                ("total", ToMinorUnits(invoice.Total, invoice.CurrencyCode))),
             fulfillment = new
             {
                 status = fulfillmentStatus,
@@ -831,7 +899,145 @@ public class UCPProtocolAdapter : ICommerceProtocolAdapter
         _ => "unpaid"
     };
 
-    private static long ToMinorUnits(decimal amount) => (long)Math.Round(amount * 100);
+    private long ToMinorUnits(decimal amount, string? currencyCode)
+    {
+        var effectiveCurrency = string.IsNullOrWhiteSpace(currencyCode)
+            ? _merchelloSettings.StoreCurrencyCode
+            : currencyCode;
+
+        return _currencyService != null
+            ? _currencyService.ToMinorUnits(amount, effectiveCurrency)
+            : (long)Math.Round(amount * 100m, MidpointRounding.AwayFromZero);
+    }
+
+    private string ResolveCurrencySymbol(string currencyCode)
+    {
+        if (_currencyService != null)
+        {
+            return _currencyService.GetCurrency(currencyCode).Symbol;
+        }
+
+        return string.Equals(currencyCode, _merchelloSettings.StoreCurrencyCode, StringComparison.OrdinalIgnoreCase)
+            ? _merchelloSettings.CurrencySymbol
+            : currencyCode;
+    }
+
+    private string? ResolveCallerIdempotencyKey(UcpCompleteSessionRequestDto completeRequest)
+    {
+        if (!string.IsNullOrWhiteSpace(completeRequest.IdempotencyKey))
+        {
+            return completeRequest.IdempotencyKey.Trim();
+        }
+
+        if (_httpContextAccessor?.HttpContext?.Request.Headers.TryGetValue(ProtocolHeaders.IdempotencyKey, out var headerValue) == true &&
+            !string.IsNullOrWhiteSpace(headerValue))
+        {
+            return headerValue.ToString().Trim();
+        }
+
+        return null;
+    }
+
+    private static string BuildPaymentIdempotencyKey(string sessionId, string? agentId, string? callerKey)
+    {
+        var prefix = !string.IsNullOrWhiteSpace(agentId)
+            ? $"ucp:{sessionId}:{agentId}"
+            : $"ucp:{sessionId}";
+
+        return !string.IsNullOrWhiteSpace(callerKey)
+            ? $"{prefix}:{callerKey}"
+            : prefix;
+    }
+
+    private static void RegisterBasketOwner(Basket basket, AgentIdentity? agentIdentity)
+    {
+        if (string.IsNullOrWhiteSpace(agentIdentity?.AgentId))
+        {
+            return;
+        }
+
+        var agentId = agentIdentity.AgentId.Trim();
+        foreach (var lineItem in basket.LineItems)
+        {
+            lineItem.ExtendedData[UcpOwnerProtocolKey] = ProtocolAliases.Ucp;
+            lineItem.ExtendedData[UcpOwnerAgentIdKey] = agentId;
+        }
+
+        var now = DateTimeOffset.UtcNow;
+        if (BasketOwners.Count >= MaxTrackedBasketOwners)
+        {
+            foreach (var entry in BasketOwners)
+            {
+                if (entry.Value.ExpiresAtUtc <= now)
+                {
+                    BasketOwners.TryRemove(entry.Key, out _);
+                }
+            }
+        }
+
+        BasketOwners[basket.Id] = new UcpBasketOwner(agentId, ProtocolAliases.Ucp, now.Add(OwnershipCacheTtl));
+    }
+
+    private async Task<ProtocolResponse?> VerifyBasketOwnershipAsync(
+        Guid basketId,
+        Basket? loadedBasket,
+        AgentIdentity? agentIdentity,
+        string resourceLabel,
+        string resourceId,
+        CancellationToken ct)
+    {
+        if (string.IsNullOrWhiteSpace(agentIdentity?.AgentId))
+        {
+            return ProtocolResponse.Unauthorized("Agent authentication required");
+        }
+
+        var requestingAgentId = agentIdentity.AgentId.Trim();
+        var now = DateTimeOffset.UtcNow;
+
+        if (BasketOwners.TryGetValue(basketId, out var owner) && owner.ExpiresAtUtc > now)
+        {
+            if (string.Equals(owner.Protocol, ProtocolAliases.Ucp, StringComparison.OrdinalIgnoreCase) &&
+                string.Equals(owner.AgentId, requestingAgentId, StringComparison.OrdinalIgnoreCase))
+            {
+                return null;
+            }
+
+            return ProtocolResponse.NotFound($"{resourceLabel} '{resourceId}' not found");
+        }
+
+        var basket = loadedBasket ?? await _checkoutService.GetBasketByIdAsync(
+            new GetBasketByIdParameters { BasketId = basketId },
+            ct);
+
+        if (basket == null)
+        {
+            return ProtocolResponse.NotFound($"{resourceLabel} '{resourceId}' not found");
+        }
+
+        foreach (var lineItem in basket.LineItems)
+        {
+            if (lineItem.ExtendedData.TryGetValue(UcpOwnerProtocolKey, out var protocolObj) &&
+                lineItem.ExtendedData.TryGetValue(UcpOwnerAgentIdKey, out var agentIdObj))
+            {
+                var persistedProtocol = protocolObj.UnwrapJsonElement()?.ToString();
+                var persistedAgentId = agentIdObj.UnwrapJsonElement()?.ToString();
+                if (string.Equals(persistedProtocol, ProtocolAliases.Ucp, StringComparison.OrdinalIgnoreCase) &&
+                    !string.IsNullOrWhiteSpace(persistedAgentId))
+                {
+                    BasketOwners[basketId] = new UcpBasketOwner(
+                        persistedAgentId,
+                        ProtocolAliases.Ucp,
+                        now.Add(OwnershipCacheTtl));
+
+                    return string.Equals(persistedAgentId, requestingAgentId, StringComparison.OrdinalIgnoreCase)
+                        ? null
+                        : ProtocolResponse.NotFound($"{resourceLabel} '{resourceId}' not found");
+                }
+            }
+        }
+
+        return ProtocolResponse.NotFound($"{resourceLabel} '{resourceId}' not found");
+    }
 
     private static string MapShipmentStatusToEventType(ShipmentStatus status)
     {
@@ -854,6 +1060,7 @@ public class UCPProtocolAdapter : ICommerceProtocolAdapter
 
         return orders
             .SelectMany(o => o.Shipments ?? [])
+            .Where(s => s.Status != ShipmentStatus.Cancelled)
             .SelectMany(s => s.LineItems ?? [])
             .Where(li => li.Id == lineItem.Id)
             .Sum(li => li.Quantity);
@@ -1543,10 +1750,10 @@ public class UCPProtocolAdapter : ICommerceProtocolAdapter
 
     #endregion
 
-    private List<UcpCapability> BuildCapabilities()
+    private List<UcpCapability> BuildCapabilities(MerchelloStoreRuntimeSettings? runtimeSettings)
     {
         var capabilities = new List<UcpCapability>();
-        var settings = GetEffectiveUcp();
+        var settings = GetEffectiveUcp(runtimeSettings);
 
         if (settings.Capabilities.Checkout)
         {
@@ -1670,24 +1877,25 @@ public class UCPProtocolAdapter : ICommerceProtocolAdapter
         CheckoutSessionState session,
         CancellationToken ct)
     {
+        var runtimeSettings = await GetRuntimeSettingsSafeAsync(ct);
         var handlers = await _paymentHandlerExporter.ExportHandlersAsync(
             ProtocolAliases.Ucp,
             session.SessionId,
             ct);
 
-        var ucpSession = MapSessionToUcpSession(session);
+        var ucpSession = MapSessionToUcpSession(session, runtimeSettings);
 
         var ucp = new UcpMetadata
         {
             Version = _protocolSettings.Ucp.Version,
-            Capabilities = GetActiveCapabilities(),
+            Capabilities = GetActiveCapabilities(runtimeSettings),
             PaymentHandlers = handlers
         };
 
         return MergeWithUcpMetadata(ucpSession, ucp);
     }
 
-    private object MapSessionToUcpSession(CheckoutSessionState session)
+    private object MapSessionToUcpSession(CheckoutSessionState session, MerchelloStoreRuntimeSettings? runtimeSettings)
     {
         return new
         {
@@ -1705,8 +1913,8 @@ public class UCPProtocolAdapter : ICommerceProtocolAdapter
             fulfillment = MapSessionFulfillment(session.Fulfillment),
             continue_url = string.IsNullOrWhiteSpace(session.ContinueUrl)
                 ? null
-                : BuildAbsoluteUrl(session.ContinueUrl),
-            links = BuildLegalLinks()
+                : BuildAbsoluteUrl(session.ContinueUrl, runtimeSettings),
+            links = BuildLegalLinks(runtimeSettings)
         };
     }
 
@@ -1918,18 +2126,18 @@ public class UCPProtocolAdapter : ICommerceProtocolAdapter
         };
     }
 
-    private IReadOnlyList<object> BuildLegalLinks()
+    private IReadOnlyList<object> BuildLegalLinks(MerchelloStoreRuntimeSettings? runtimeSettings)
     {
         var links = new List<object>();
-        var store = GetEffectiveStoreSettings();
+        var store = GetEffectiveStoreSettings(runtimeSettings);
 
-        var termsUrl = NormalizeAbsoluteUrl(store.TermsUrl);
+        var termsUrl = NormalizeAbsoluteUrl(store.TermsUrl, runtimeSettings);
         if (!string.IsNullOrWhiteSpace(termsUrl))
         {
             links.Add(new { rel = "terms", href = termsUrl });
         }
 
-        var privacyUrl = NormalizeAbsoluteUrl(store.PrivacyUrl);
+        var privacyUrl = NormalizeAbsoluteUrl(store.PrivacyUrl, runtimeSettings);
         if (!string.IsNullOrWhiteSpace(privacyUrl))
         {
             links.Add(new { rel = "privacy", href = privacyUrl });
@@ -1938,7 +2146,7 @@ public class UCPProtocolAdapter : ICommerceProtocolAdapter
         return links;
     }
 
-    private string BuildAbsoluteUrl(string? path)
+    private string BuildAbsoluteUrl(string? path, MerchelloStoreRuntimeSettings? runtimeSettings)
     {
         if (string.IsNullOrWhiteSpace(path))
         {
@@ -1949,7 +2157,7 @@ public class UCPProtocolAdapter : ICommerceProtocolAdapter
         // Treat rooted values as app-relative so they always resolve against public base URL.
         if (path.StartsWith('/'))
         {
-            var rootedBaseUri = ResolvePublicBaseUri();
+            var rootedBaseUri = ResolvePublicBaseUri(runtimeSettings);
             return new Uri(rootedBaseUri, path).ToString().TrimEnd('/');
         }
 
@@ -1963,23 +2171,23 @@ public class UCPProtocolAdapter : ICommerceProtocolAdapter
             return secureBuilder.Uri.ToString().TrimEnd('/');
         }
 
-        var baseUri = ResolvePublicBaseUri();
+        var baseUri = ResolvePublicBaseUri(runtimeSettings);
         return new Uri(baseUri, path).ToString().TrimEnd('/');
     }
 
-    private string? NormalizeAbsoluteUrl(string? value)
+    private string? NormalizeAbsoluteUrl(string? value, MerchelloStoreRuntimeSettings? runtimeSettings)
     {
         if (string.IsNullOrWhiteSpace(value))
         {
             return null;
         }
 
-        return BuildAbsoluteUrl(value);
+        return BuildAbsoluteUrl(value, runtimeSettings);
     }
 
-    private Uri ResolvePublicBaseUri()
+    private Uri ResolvePublicBaseUri(MerchelloStoreRuntimeSettings? runtimeSettings)
     {
-        var ucpStore = GetEffectiveUcpStoreSettings();
+        var ucpStore = GetEffectiveUcpStoreSettings(runtimeSettings);
         if (TryResolveConfiguredPublicBaseUri(ucpStore.PublicBaseUrl, out var dbUri))
         {
             return dbUri;
@@ -1990,7 +2198,7 @@ public class UCPProtocolAdapter : ICommerceProtocolAdapter
             return configured;
         }
 
-        var store = GetEffectiveStoreSettings();
+        var store = GetEffectiveStoreSettings(runtimeSettings);
         if (TryResolveConfiguredPublicBaseUri(store.WebsiteUrl, out var storeWebsite))
         {
             return storeWebsite;
@@ -1999,25 +2207,28 @@ public class UCPProtocolAdapter : ICommerceProtocolAdapter
         return new Uri("https://localhost");
     }
 
-    private StoreSettings GetEffectiveStoreSettings()
+    private async Task<MerchelloStoreRuntimeSettings?> GetRuntimeSettingsSafeAsync(CancellationToken ct)
     {
-        var fallback = _merchelloSettings.Store ?? new StoreSettings();
         if (_storeSettingsService == null)
         {
-            return fallback;
+            return null;
         }
 
         try
         {
-            var runtime = _storeSettingsService.GetRuntimeSettings();
-            return runtime.Merchello.Store ?? fallback;
+            return await _storeSettingsService.GetRuntimeSettingsAsync(ct);
         }
         catch (Exception ex)
         {
             _logger.LogWarning(ex,
                 "Failed to resolve DB-backed store settings for UCP adapter, falling back to appsettings.");
-            return fallback;
+            return null;
         }
+    }
+
+    private StoreSettings GetEffectiveStoreSettings(MerchelloStoreRuntimeSettings? runtimeSettings)
+    {
+        return runtimeSettings?.Merchello?.Store ?? _merchelloSettings.Store ?? new StoreSettings();
     }
 
     private static bool TryResolveConfiguredPublicBaseUri(string? configuredValue, out Uri uri)
@@ -2062,22 +2273,22 @@ public class UCPProtocolAdapter : ICommerceProtocolAdapter
         return dataNode;
     }
 
-    private object WrapDataInEnvelope(object data)
+    private object WrapDataInEnvelope(object data, MerchelloStoreRuntimeSettings? runtimeSettings)
     {
         var ucp = new UcpMetadata
         {
             Version = _protocolSettings.Ucp.Version,
-            Capabilities = GetActiveCapabilities(),
+            Capabilities = GetActiveCapabilities(runtimeSettings),
             PaymentHandlers = null
         };
 
         return MergeWithUcpMetadata(data, ucp);
     }
 
-    private IReadOnlyList<UcpResponseCapability> GetActiveCapabilities()
+    private IReadOnlyList<UcpResponseCapability> GetActiveCapabilities(MerchelloStoreRuntimeSettings? runtimeSettings)
     {
         var capabilities = new List<UcpResponseCapability>();
-        var settings = GetEffectiveUcp();
+        var settings = GetEffectiveUcp(runtimeSettings);
 
         if (settings.Capabilities.Checkout)
         {
@@ -2129,7 +2340,7 @@ public class UCPProtocolAdapter : ICommerceProtocolAdapter
                 ?? ucpRequest?.Context?.Currency
                 ?? _merchelloSettings.StoreCurrencyCode;
 
-            var basket = _checkoutService.CreateBasket(currency, _merchelloSettings.CurrencySymbol);
+            var basket = _checkoutService.CreateBasket(currency, ResolveCurrencySymbol(currency));
 
             if (ucpRequest?.LineItems != null)
             {
@@ -2138,6 +2349,8 @@ public class UCPProtocolAdapter : ICommerceProtocolAdapter
                     await AddLineItemToBasketAsync(basket, lineItem, ct);
                 }
             }
+
+            RegisterBasketOwner(basket, agentIdentity);
 
             await _checkoutService.SaveBasketAsync(new SaveBasketParameters { Basket = basket }, ct);
 
@@ -2163,13 +2376,14 @@ public class UCPProtocolAdapter : ICommerceProtocolAdapter
             await _notificationPublisher.PublishAsync(
                 new ProtocolCartCreatedNotification(sessionState, ProtocolAliases.Ucp, agentIdentity), ct);
 
-            var envelope = WrapCartInEnvelope(sessionState, ucpRequest?.Context, ucpRequest?.Signals);
+            var runtimeSettings = await GetRuntimeSettingsSafeAsync(ct);
+            var envelope = WrapCartInEnvelope(sessionState, ucpRequest?.Context, ucpRequest?.Signals, runtimeSettings);
             return ProtocolResponse.Created(envelope);
         }
         catch (Exception ex)
         {
             _logger.LogError(ex, "Failed to create UCP cart");
-            return ProtocolResponse.BadRequest(ex.Message);
+            return ProtocolResponse.BadRequest("Failed to create cart");
         }
     }
 
@@ -2184,6 +2398,13 @@ public class UCPProtocolAdapter : ICommerceProtocolAdapter
             return ProtocolResponse.BadRequest("Invalid cart ID format");
         }
 
+        var ownershipFailure = await VerifyBasketOwnershipAsync(
+            basketId, loadedBasket: null, agentIdentity, "Cart", cartId, ct);
+        if (ownershipFailure != null)
+        {
+            return ownershipFailure;
+        }
+
         var sessionState = await _checkoutService.GetSessionStateAsync(
             new GetSessionStateParameters { BasketId = basketId },
             ct);
@@ -2192,7 +2413,8 @@ public class UCPProtocolAdapter : ICommerceProtocolAdapter
             return ProtocolResponse.NotFound($"Cart '{cartId}' not found");
         }
 
-        var envelope = WrapCartInEnvelope(sessionState, null, null);
+        var runtimeSettings = await GetRuntimeSettingsSafeAsync(ct);
+        var envelope = WrapCartInEnvelope(sessionState, null, null, runtimeSettings);
         return ProtocolResponse.Ok(envelope);
     }
 
@@ -2223,6 +2445,13 @@ public class UCPProtocolAdapter : ICommerceProtocolAdapter
             var basket = await _checkoutService.GetBasketByIdAsync(
                 new GetBasketByIdParameters { BasketId = basketId },
                 ct);
+            var ownershipFailure = await VerifyBasketOwnershipAsync(
+                basketId, basket, agentIdentity, "Cart", cartId, ct);
+            if (ownershipFailure != null)
+            {
+                return ownershipFailure;
+            }
+
             if (basket == null)
             {
                 return ProtocolResponse.NotFound($"Cart '{cartId}' not found");
@@ -2230,7 +2459,7 @@ public class UCPProtocolAdapter : ICommerceProtocolAdapter
 
             if (ucpRequest?.LineItems != null)
             {
-                await ApplyLineItemsAsync(basket, ucpRequest.LineItems, ct);
+                await ReplaceCartLineItemsAsync(basket, ucpRequest.LineItems, ct);
             }
 
             if (ucpRequest?.Context != null)
@@ -2242,6 +2471,8 @@ public class UCPProtocolAdapter : ICommerceProtocolAdapter
             {
                 await ApplyBuyerInfoAsync(basket, ucpRequest.Buyer, ct);
             }
+
+            RegisterBasketOwner(basket, agentIdentity);
 
             await _checkoutService.SaveBasketAsync(new SaveBasketParameters { Basket = basket }, ct);
 
@@ -2256,13 +2487,14 @@ public class UCPProtocolAdapter : ICommerceProtocolAdapter
             await _notificationPublisher.PublishAsync(
                 new ProtocolCartUpdatedNotification(sessionState, ProtocolAliases.Ucp, agentIdentity), ct);
 
-            var envelope = WrapCartInEnvelope(sessionState, ucpRequest?.Context, ucpRequest?.Signals);
+            var runtimeSettings = await GetRuntimeSettingsSafeAsync(ct);
+            var envelope = WrapCartInEnvelope(sessionState, ucpRequest?.Context, ucpRequest?.Signals, runtimeSettings);
             return ProtocolResponse.Ok(envelope);
         }
         catch (Exception ex)
         {
             _logger.LogError(ex, "Failed to update UCP cart {CartId}", cartId);
-            return ProtocolResponse.BadRequest(ex.Message);
+            return ProtocolResponse.BadRequest("Failed to update cart");
         }
     }
 
@@ -2282,12 +2514,20 @@ public class UCPProtocolAdapter : ICommerceProtocolAdapter
             var basket = await _checkoutService.GetBasketByIdAsync(
                 new GetBasketByIdParameters { BasketId = basketId },
                 ct);
+            var ownershipFailure = await VerifyBasketOwnershipAsync(
+                basketId, basket, agentIdentity, "Cart", cartId, ct);
+            if (ownershipFailure != null)
+            {
+                return ownershipFailure;
+            }
+
             if (basket == null)
             {
                 return ProtocolResponse.NotFound($"Cart '{cartId}' not found");
             }
 
             await _checkoutService.DeleteBasket(basketId, ct);
+            BasketOwners.TryRemove(basketId, out _);
 
             await _notificationPublisher.PublishAsync(
                 new ProtocolCartCanceledNotification(cartId, ProtocolAliases.Ucp, agentIdentity), ct);
@@ -2298,12 +2538,58 @@ public class UCPProtocolAdapter : ICommerceProtocolAdapter
                 status = ProtocolSessionStatuses.Canceled
             };
 
-            return ProtocolResponse.Ok(WrapDataInEnvelope(cancelData));
+            var runtimeSettings = await GetRuntimeSettingsSafeAsync(ct);
+            return ProtocolResponse.Ok(WrapDataInEnvelope(cancelData, runtimeSettings));
         }
         catch (Exception ex)
         {
             _logger.LogError(ex, "Failed to cancel UCP cart {CartId}", cartId);
-            return ProtocolResponse.BadRequest(ex.Message);
+            return ProtocolResponse.BadRequest("Failed to cancel cart");
+        }
+    }
+
+    private async Task ReplaceCartLineItemsAsync(
+        Basket basket,
+        IReadOnlyList<UcpLineItemRequestDto> lineItems,
+        CancellationToken ct)
+    {
+        var countryCode = basket.ShippingAddress?.CountryCode
+            ?? _merchelloSettings.DefaultShippingCountry
+            ?? "US";
+
+        var retainedIds = new HashSet<Guid>();
+        var positiveItems = new List<UcpLineItemRequestDto>();
+
+        foreach (var lineItem in lineItems)
+        {
+            if (lineItem.Quantity <= 0)
+            {
+                continue;
+            }
+
+            positiveItems.Add(lineItem);
+            var existing = FindExistingLineItem(basket, lineItem);
+            if (existing != null)
+            {
+                retainedIds.Add(existing.Id);
+            }
+        }
+
+        var existingProductItems = basket.LineItems
+            .Where(li => li.LineItemType == LineItemType.Product)
+            .ToList();
+
+        foreach (var existing in existingProductItems)
+        {
+            if (!retainedIds.Contains(existing.Id))
+            {
+                await _checkoutService.RemoveFromBasketAsync(basket, existing.Id, countryCode, ct);
+            }
+        }
+
+        if (positiveItems.Count > 0)
+        {
+            await ApplyLineItemsAsync(basket, positiveItems, ct);
         }
     }
 
@@ -2361,14 +2647,15 @@ public class UCPProtocolAdapter : ICommerceProtocolAdapter
     private object WrapCartInEnvelope(
         CheckoutSessionState session,
         UcpCartContextDto? context,
-        UcpCartSignalsDto? signals)
+        UcpCartSignalsDto? signals,
+        MerchelloStoreRuntimeSettings? runtimeSettings)
     {
-        var cartResponse = MapCartToUcpResponse(session, context, signals);
+        var cartResponse = MapCartToUcpResponse(session, context, signals, runtimeSettings);
 
         var ucp = new UcpMetadata
         {
             Version = _protocolSettings.Ucp.Version,
-            Capabilities = GetActiveCapabilities(),
+            Capabilities = GetActiveCapabilities(runtimeSettings),
             PaymentHandlers = null
         };
 
@@ -2381,7 +2668,8 @@ public class UCPProtocolAdapter : ICommerceProtocolAdapter
     private object MapCartToUcpResponse(
         CheckoutSessionState session,
         UcpCartContextDto? context,
-        UcpCartSignalsDto? signals)
+        UcpCartSignalsDto? signals,
+        MerchelloStoreRuntimeSettings? runtimeSettings)
     {
         return new
         {
@@ -2395,33 +2683,20 @@ public class UCPProtocolAdapter : ICommerceProtocolAdapter
             messages = session.Messages.Select(MapSessionMessage).ToList(),
             continue_url = string.IsNullOrWhiteSpace(session.ContinueUrl)
                 ? null
-                : BuildAbsoluteUrl(session.ContinueUrl),
+                : BuildAbsoluteUrl(session.ContinueUrl, runtimeSettings),
             expires_at = session.ExpiresAt,
-            links = BuildLegalLinks()
+            links = BuildLegalLinks(runtimeSettings)
         };
     }
 
-    private MerchelloStoreUcpSettings GetEffectiveUcpStoreSettings()
+    private static MerchelloStoreUcpSettings GetEffectiveUcpStoreSettings(MerchelloStoreRuntimeSettings? runtimeSettings)
     {
-        if (_storeSettingsService == null)
-        {
-            return new MerchelloStoreUcpSettings();
-        }
-
-        try
-        {
-            return _storeSettingsService.GetRuntimeSettings().Ucp;
-        }
-        catch (Exception ex)
-        {
-            _logger.LogWarning(ex, "Failed to resolve UCP store settings, falling back to appsettings.");
-            return new MerchelloStoreUcpSettings();
-        }
+        return runtimeSettings?.Ucp ?? new MerchelloStoreUcpSettings();
     }
 
-    private UcpSettings GetEffectiveUcp()
+    private UcpSettings GetEffectiveUcp(MerchelloStoreRuntimeSettings? runtimeSettings)
     {
-        var db = GetEffectiveUcpStoreSettings();
+        var db = GetEffectiveUcpStoreSettings(runtimeSettings);
         var cfg = _protocolSettings.Ucp;
 
         return new UcpSettings

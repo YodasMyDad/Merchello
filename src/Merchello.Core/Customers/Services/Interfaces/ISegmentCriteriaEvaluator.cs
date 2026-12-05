@@ -18,6 +18,18 @@ public interface ISegmentCriteriaEvaluator
     Task<bool> EvaluateAsync(Guid customerId, SegmentCriteriaSet criteriaSet, CancellationToken ct = default);
 
     /// <summary>
+    /// Evaluates multiple segment criteria sets for a single customer in a single metrics lookup.
+    /// </summary>
+    /// <param name="customerId">The customer to evaluate.</param>
+    /// <param name="segments">The segment IDs and criteria sets to evaluate.</param>
+    /// <param name="ct">Cancellation token.</param>
+    /// <returns>The IDs of the segments whose criteria match the customer.</returns>
+    Task<List<Guid>> EvaluateMultipleAsync(
+        Guid customerId,
+        IReadOnlyList<(Guid SegmentId, SegmentCriteriaSet CriteriaSet)> segments,
+        CancellationToken ct = default);
+
+    /// <summary>
     /// Gets all available criteria fields with their metadata.
     /// </summary>
     List<CriteriaFieldMetadata> GetAvailableFields();

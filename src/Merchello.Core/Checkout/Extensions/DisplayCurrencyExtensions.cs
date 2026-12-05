@@ -1,3 +1,4 @@
+using System.Globalization;
 using Merchello.Core.Accounting.Models;
 using Merchello.Core.Accounting.Extensions;
 using Merchello.Core.Checkout.Dtos;
@@ -411,7 +412,7 @@ public static class DisplayCurrencyExtensions
 
         var discountValue = discountItem.ExtendedData.TryGetValue(
             Constants.ExtendedDataKeys.DiscountValue, out var dvObj)
-            ? Convert.ToDecimal(dvObj.UnwrapJsonElement())
+            ? Convert.ToDecimal(dvObj.UnwrapJsonElement(), CultureInfo.InvariantCulture)
             : Math.Abs(discountItem.Amount);
 
         return discountValueType switch
@@ -505,7 +506,11 @@ public static class DisplayCurrencyExtensions
 
         if (discountLineItems.Count == 0) return displayDiscount;
 
-        // Find tax rates for discount-linked products
+        // Determine if any discounts are truly order-level (no linked product)
+        var hasOrderLevelDiscounts = discountLineItems
+            .Any(dli => string.IsNullOrEmpty(dli.DependantLineItemSku));
+
+        // Find tax rates for all discount-linked products (including 0%-rated / non-taxable items)
         var linkedTaxRates = discountLineItems
             .Where(dli => !string.IsNullOrEmpty(dli.DependantLineItemSku))
             .Select(dli =>
@@ -513,25 +518,21 @@ public static class DisplayCurrencyExtensions
                 var linked = lineItems.FirstOrDefault(p => p.Sku == dli.DependantLineItemSku);
                 return linked is { IsTaxable: true, TaxRate: > 0 } ? linked.TaxRate : 0m;
             })
-            .Where(r => r > 0)
             .Distinct()
             .ToList();
 
-        // Determine if any discounts are truly order-level (no linked product)
-        var hasOrderLevelDiscounts = discountLineItems
-            .Any(dli => string.IsNullOrEmpty(dli.DependantLineItemSku));
-
-        if (linkedTaxRates.Count == 1)
+        if (!hasOrderLevelDiscounts && linkedTaxRates.Count == 1)
         {
-            // All linked discounts at same rate - exact calculation
-            return currencyService.Round(
-                displayDiscount * TaxMultiplier(linkedTaxRates[0]), currency);
+            // All linked discounts share the exact same tax rate (including 0% for non-taxable items)
+            return linkedTaxRates[0] > 0
+                ? currencyService.Round(displayDiscount * TaxMultiplier(linkedTaxRates[0]), currency)
+                : displayDiscount;
         }
 
-        if (linkedTaxRates.Count > 1 || hasOrderLevelDiscounts)
+        if (hasOrderLevelDiscounts || linkedTaxRates.Any(r => r > 0))
         {
-            // Multiple rates or order-level discounts: use weighted effective
-            // tax rate from product line items directly.
+            // Multiple rates (including mix of taxable & 0%-rated) or order-level discounts:
+            // prorate using weighted effective tax rate from product line items directly.
             var weightedTaxRate = lineItems.GetWeightedEffectiveTaxRate();
 
             return weightedTaxRate > 0

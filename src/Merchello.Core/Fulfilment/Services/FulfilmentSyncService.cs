@@ -231,39 +231,115 @@ public class FulfilmentSyncService(
 
             var syncMode = config?.InventorySyncMode ?? InventorySyncMode.Full;
 
-            // Apply inventory updates
+            // Apply inventory updates in batch (scoped strictly to warehouses linked to this provider config)
             var succeeded = 0;
             var failed = 0;
             var errors = new List<string>();
 
             using (var scope = efCoreScopeProvider.CreateScope())
             {
-                foreach (var level in inventoryLevels)
-                {
-                    try
-                    {
-                        var updated = await ApplyInventoryLevelInternalAsync(scope, level, syncMode, cancellationToken);
-                        if (updated)
-                        {
-                            succeeded++;
-                        }
-                        else
-                        {
-                            // SKU not found - not necessarily an error, just skip
-                            logger.LogDebug("SKU {Sku} not found in database, skipping inventory update", level.Sku);
-                        }
-                    }
-                    catch (Exception ex)
-                    {
-                        failed++;
-                        var errorMsg = $"Failed to update inventory for SKU {level.Sku}: {ex.Message}";
-                        errors.Add(errorMsg);
-                        logger.LogWarning(ex, "Failed to update inventory for SKU {Sku}", level.Sku);
-                    }
-                }
-
                 await scope.ExecuteWithContextAsync<bool>(async db =>
-                    { await db.SaveChangesAsync(cancellationToken); return true; });
+                {
+                    var linkedWarehouseIds = await db.Warehouses
+                        .Where(w => w.FulfilmentProviderConfigurationId == providerConfigId ||
+                                    (w.FulfilmentProviderConfigurationId == null &&
+                                     w.Supplier != null &&
+                                     w.Supplier.DefaultFulfilmentProviderConfigurationId == providerConfigId))
+                        .Select(w => w.Id)
+                        .ToListAsync(cancellationToken);
+
+                    if (linkedWarehouseIds.Count == 0)
+                    {
+                        logger.LogWarning(
+                            "No warehouses are linked to fulfilment provider configuration {ConfigId}; skipping inventory updates.",
+                            providerConfigId);
+                        return true;
+                    }
+
+                    var normalizedSkus = inventoryLevels
+                        .Select(l => l.Sku?.Trim())
+                        .Where(s => !string.IsNullOrWhiteSpace(s))
+                        .Distinct(StringComparer.OrdinalIgnoreCase)
+                        .ToList();
+
+                    var productsBySku = new Dictionary<string, Guid>(StringComparer.OrdinalIgnoreCase);
+                    var productWarehousesByProductId = new Dictionary<Guid, List<ProductWarehouse>>();
+
+                    if (normalizedSkus.Count > 0)
+                    {
+                        foreach (var skuBatch in normalizedSkus.Chunk(500))
+                        {
+                            var batchList = skuBatch.ToList();
+                            var products = await db.Products
+                                .Where(p => p.Sku != null && batchList.Contains(p.Sku))
+                                .Select(p => new { p.Id, p.Sku })
+                                .AsNoTracking()
+                                .ToListAsync(cancellationToken);
+
+                            foreach (var p in products)
+                            {
+                                if (!string.IsNullOrWhiteSpace(p.Sku))
+                                {
+                                    productsBySku.TryAdd(p.Sku.Trim(), p.Id);
+                                }
+                            }
+                        }
+
+                        var productIds = productsBySku.Values.Distinct().ToList();
+                        foreach (var productIdBatch in productIds.Chunk(500))
+                        {
+                            var batchIds = productIdBatch.ToList();
+                            var productWarehouses = await db.ProductWarehouses
+                                .Include(pw => pw.Warehouse)
+                                .Where(pw => batchIds.Contains(pw.ProductId) &&
+                                             linkedWarehouseIds.Contains(pw.WarehouseId))
+                                .ToListAsync(cancellationToken);
+
+                            foreach (var pw in productWarehouses)
+                            {
+                                if (!productWarehousesByProductId.TryGetValue(pw.ProductId, out var list))
+                                {
+                                    list = [];
+                                    productWarehousesByProductId[pw.ProductId] = list;
+                                }
+
+                                list.Add(pw);
+                            }
+                        }
+                    }
+
+                    foreach (var level in inventoryLevels)
+                    {
+                        try
+                        {
+                            var updated = ApplyInventoryLevel(
+                                level,
+                                syncMode,
+                                productsBySku,
+                                productWarehousesByProductId);
+                            if (updated)
+                            {
+                                succeeded++;
+                            }
+                            else
+                            {
+                                logger.LogDebug("SKU {Sku} not matched to a warehouse linked to provider {ConfigId}, skipping inventory update",
+                                    level.Sku, providerConfigId);
+                            }
+                        }
+                        catch (Exception ex)
+                        {
+                            failed++;
+                            var errorMsg = $"Failed to update inventory for SKU {level.Sku}: {ex.Message}";
+                            errors.Add(errorMsg);
+                            logger.LogWarning(ex, "Failed to update inventory for SKU {Sku}", level.Sku);
+                        }
+                    }
+
+                    await db.SaveChangesAsync(cancellationToken);
+                    return true;
+                });
+
                 scope.Complete();
             }
 
@@ -345,18 +421,22 @@ public class FulfilmentSyncService(
                 query = query.Where(l => l.StartedAt <= parameters.ToDate.Value);
             }
 
+            // Clamp pagination parameters
+            var page = Math.Max(1, parameters.Page);
+            var pageSize = Math.Clamp(parameters.PageSize, 1, 200);
+
             // Get total count
             var totalCount = await query.CountAsync(cancellationToken);
 
             // Apply ordering and pagination
             var items = await query
                 .OrderByDescending(l => l.StartedAt)
-                .Skip((parameters.Page - 1) * parameters.PageSize)
-                .Take(parameters.PageSize)
+                .Skip((page - 1) * pageSize)
+                .Take(pageSize)
                 .AsNoTracking()
                 .ToListAsync(cancellationToken);
 
-            return new PaginatedList<FulfilmentSyncLog>(items, totalCount, parameters.Page, parameters.PageSize);
+            return new PaginatedList<FulfilmentSyncLog>(items, totalCount, page, pageSize);
         });
         scope.Complete();
         return result;
@@ -449,16 +529,20 @@ public class FulfilmentSyncService(
     }
 
     /// <summary>
-    /// Applies an inventory level update from the fulfilment provider.
+    /// Applies an inventory level update from the fulfilment provider against preloaded provider-linked warehouses.
     /// </summary>
-    /// <returns>True if the SKU was found and updated, false otherwise.</returns>
-    private async Task<bool> ApplyInventoryLevelInternalAsync(
-        IEfCoreScope<MerchelloDbContext> scope,
+    /// <returns>True if the SKU was matched to a linked warehouse and handled, false otherwise.</returns>
+    private bool ApplyInventoryLevel(
         FulfilmentInventoryLevel level,
         InventorySyncMode syncMode,
-        CancellationToken cancellationToken)
+        Dictionary<string, Guid> productsBySku,
+        Dictionary<Guid, List<ProductWarehouse>> productWarehousesByProductId)
     {
-        // Validate incoming quantity
+        if (string.IsNullOrWhiteSpace(level.Sku))
+        {
+            return false;
+        }
+
         if (level.AvailableQuantity < 0)
         {
             logger.LogWarning("Received negative inventory quantity {Qty} for SKU {Sku}, skipping",
@@ -466,33 +550,30 @@ public class FulfilmentSyncService(
             return false;
         }
 
-        // Find product by SKU
-        var product = await scope.ExecuteWithContextAsync(async db =>
-            await db.Products.FirstOrDefaultAsync(p => p.Sku == level.Sku, cancellationToken));
-
-        if (product == null)
+        if (!productsBySku.TryGetValue(level.Sku.Trim(), out var productId) ||
+            !productWarehousesByProductId.TryGetValue(productId, out var linkedWarehouses) ||
+            linkedWarehouses.Count == 0)
         {
             return false;
         }
 
-        // Find the product-warehouse record
-        // If WarehouseCode is provided, try to match by warehouse code
-        // Otherwise, update the first matching warehouse record
         ProductWarehouse? productWarehouse;
-
-        if (!string.IsNullOrEmpty(level.WarehouseCode))
+        if (!string.IsNullOrWhiteSpace(level.WarehouseCode))
         {
-            productWarehouse = await scope.ExecuteWithContextAsync(async db =>
-                await db.ProductWarehouses
-                    .Include(pw => pw.Warehouse)
-                    .FirstOrDefaultAsync(pw => pw.ProductId == product.Id &&
-                        pw.Warehouse.Code == level.WarehouseCode, cancellationToken));
+            productWarehouse = linkedWarehouses.FirstOrDefault(pw =>
+                string.Equals(pw.Warehouse?.Code, level.WarehouseCode.Trim(), StringComparison.OrdinalIgnoreCase));
+        }
+        else if (linkedWarehouses.Count == 1)
+        {
+            productWarehouse = linkedWarehouses[0];
         }
         else
         {
-            productWarehouse = await scope.ExecuteWithContextAsync(async db =>
-                await db.ProductWarehouses
-                    .FirstOrDefaultAsync(pw => pw.ProductId == product.Id, cancellationToken));
+            logger.LogWarning(
+                "Ambiguous warehouse match for SKU {Sku}: {Count} warehouses are linked to provider and no WarehouseCode was supplied. Skipping.",
+                level.Sku,
+                linkedWarehouses.Count);
+            return false;
         }
 
         if (productWarehouse == null)
@@ -500,39 +581,31 @@ public class FulfilmentSyncService(
             return false;
         }
 
-        // Skip if stock tracking is disabled for this product-warehouse
         if (!productWarehouse.TrackStock)
         {
             logger.LogDebug("Stock tracking disabled for product {ProductId} at warehouse {WarehouseId}, skipping update",
-                product.Id, productWarehouse.WarehouseId);
-            return true; // Return true since we processed it, just didn't need to update
+                productId, productWarehouse.WarehouseId);
+            return true;
         }
 
-        // Apply update based on sync mode
+        // Apply update based on sync mode.
+        // Providers report absolute available quantities; preserve local ReservedStock invariant (Stock = Available + Reserved).
         switch (syncMode)
         {
             case InventorySyncMode.Full:
-                // Full mode: Preserve reserved stock so available quantity remains accurate.
-                productWarehouse.Stock = level.AvailableQuantity + productWarehouse.ReservedStock;
+                var fullTargetStock = Math.Max(productWarehouse.ReservedStock, level.AvailableQuantity + productWarehouse.ReservedStock);
+                productWarehouse.Stock = fullTargetStock;
                 logger.LogDebug("Full sync: Set stock for SKU {Sku} to {Stock} (available {Available}, reserved {Reserved})",
                     level.Sku, productWarehouse.Stock, level.AvailableQuantity, productWarehouse.ReservedStock);
                 break;
 
             case InventorySyncMode.Delta:
-                // Delta mode: Calculate adjustment based on current vs provider stock
-                // Note: This assumes the provider is reporting absolute values
-                // and we need to calculate the delta
                 var currentAvailable = productWarehouse.Stock - productWarehouse.ReservedStock;
                 var adjustment = level.AvailableQuantity - currentAvailable;
 
                 if (adjustment != 0)
                 {
-                    productWarehouse.Stock += adjustment;
-                    // Ensure stock doesn't go negative
-                    if (productWarehouse.Stock < 0)
-                    {
-                        productWarehouse.Stock = 0;
-                    }
+                    productWarehouse.Stock = Math.Max(productWarehouse.ReservedStock, productWarehouse.Stock + adjustment);
                     logger.LogDebug("Delta sync: Adjusted stock for SKU {Sku} by {Adjustment} to {Stock}",
                         level.Sku, adjustment, productWarehouse.Stock);
                 }

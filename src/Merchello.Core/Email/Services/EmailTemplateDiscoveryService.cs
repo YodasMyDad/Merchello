@@ -7,11 +7,11 @@ namespace Merchello.Core.Email.Services;
 
 /// <summary>
 /// Discovers email templates from the file system based on configured view locations.
+/// Enforces strict canonical containment inside configured TemplateViewLocations (.cshtml only).
 /// </summary>
 public class EmailTemplateDiscoveryService : IEmailTemplateDiscoveryService
 {
     private readonly EmailSettings _settings;
-    private readonly string _webRootPath;
     private readonly string _contentRootPath;
 
     public EmailTemplateDiscoveryService(
@@ -19,8 +19,7 @@ public class EmailTemplateDiscoveryService : IEmailTemplateDiscoveryService
         IHostEnvironment hostEnvironment)
     {
         _settings = settings.Value;
-        _contentRootPath = hostEnvironment.ContentRootPath;
-        _webRootPath = Path.Combine(hostEnvironment.ContentRootPath, "wwwroot");
+        _contentRootPath = Path.GetFullPath(hostEnvironment.ContentRootPath);
     }
 
     public IReadOnlyList<EmailTemplateInfo> GetAvailableTemplates()
@@ -78,7 +77,7 @@ public class EmailTemplateDiscoveryService : IEmailTemplateDiscoveryService
         {
             Path = templatePath,
             FullPath = fullPath,
-            DisplayName = FormatDisplayName(Path.GetFileNameWithoutExtension(templatePath)),
+            DisplayName = FormatDisplayName(Path.GetFileNameWithoutExtension(fullPath)),
             LastModified = fileInfo.LastWriteTimeUtc
         };
     }
@@ -88,62 +87,141 @@ public class EmailTemplateDiscoveryService : IEmailTemplateDiscoveryService
         if (string.IsNullOrWhiteSpace(templatePath))
             return null;
 
-        // If it's already an absolute path, check if it exists
-        if (Path.IsPathRooted(templatePath) && File.Exists(templatePath))
-            return templatePath;
+        var trimmed = templatePath.Trim();
 
-        // Normalize the template path
-        var normalizedPath = templatePath.Replace("/", Path.DirectorySeparatorChar.ToString())
-                                          .Replace("\\", Path.DirectorySeparatorChar.ToString());
-
-        // Strip leading directory separators
-        normalizedPath = normalizedPath.TrimStart(Path.DirectorySeparatorChar);
-
-        // Try each configured location
-        foreach (var location in _settings.TemplateViewLocations)
+        // Reject null bytes, drive/colon prefixes, UNC prefixes, and traversal segments
+        if (trimmed.Contains('\0') ||
+            trimmed.Contains(':') ||
+            trimmed.StartsWith(@"\\", StringComparison.Ordinal) ||
+            trimmed.StartsWith("//", StringComparison.Ordinal))
         {
-            var directory = GetTemplateDirectory(location);
-            if (directory == null)
-                continue;
+            return null;
+        }
 
-            // Try with the template name in the format string
-            var templateName = Path.GetFileNameWithoutExtension(normalizedPath);
-            var formattedPath = string.Format(location, templateName)
-                .Replace("~", "")
-                .TrimStart('/');
+        var segments = trimmed.Split(['/', '\\'], StringSplitOptions.RemoveEmptyEntries);
+        if (segments.Length == 0 || segments.Any(s => s is "." or ".."))
+        {
+            return null;
+        }
 
-            var fullPath = Path.Combine(_contentRootPath, formattedPath);
-            if (File.Exists(fullPath))
-                return fullPath;
+        // Only .cshtml templates (or extensionless template names) are permitted
+        var extension = Path.GetExtension(trimmed);
+        if (!string.IsNullOrEmpty(extension) && !string.Equals(extension, ".cshtml", StringComparison.OrdinalIgnoreCase))
+        {
+            return null;
+        }
 
-            // Try direct path in directory
-            fullPath = Path.Combine(directory, normalizedPath);
-            if (File.Exists(fullPath))
-                return fullPath;
+        var allowedDirectories = GetAllowedTemplateDirectories();
+        if (allowedDirectories.Count == 0)
+        {
+            return null;
+        }
 
-            // Try with .cshtml extension
-            if (!normalizedPath.EndsWith(".cshtml", StringComparison.OrdinalIgnoreCase))
+        // App-relative virtual paths (e.g., "/Views/Emails/OrderConfirmation.cshtml" or "~/Views/Emails/...")
+        // are ONLY permitted if their canonical filesystem path is strictly inside a configured template directory.
+        if (trimmed.StartsWith("~/", StringComparison.Ordinal) || trimmed.StartsWith('/'))
+        {
+            var virtualRelative = trimmed
+                .TrimStart('~')
+                .TrimStart('/')
+                .Replace('/', Path.DirectorySeparatorChar)
+                .Replace('\\', Path.DirectorySeparatorChar);
+
+            if (!virtualRelative.EndsWith(".cshtml", StringComparison.OrdinalIgnoreCase))
             {
-                fullPath = Path.Combine(directory, normalizedPath + ".cshtml");
-                if (File.Exists(fullPath))
-                    return fullPath;
+                virtualRelative += ".cshtml";
+            }
+
+            var candidate = Path.GetFullPath(Path.Combine(_contentRootPath, virtualRelative));
+            if (IsStrictlyInsideAnyDirectory(candidate, allowedDirectories) && File.Exists(candidate))
+            {
+                return candidate;
+            }
+
+            return null;
+        }
+
+        // Reject OS-rooted filesystem paths (e.g., C:\..., \etc\...)
+        if (Path.IsPathRooted(trimmed) || trimmed.StartsWith('\\'))
+        {
+            return null;
+        }
+
+        var normalizedRelative = trimmed
+            .Replace('/', Path.DirectorySeparatorChar)
+            .Replace('\\', Path.DirectorySeparatorChar);
+
+        if (!normalizedRelative.EndsWith(".cshtml", StringComparison.OrdinalIgnoreCase))
+        {
+            normalizedRelative += ".cshtml";
+        }
+
+        foreach (var allowedDir in allowedDirectories)
+        {
+            var candidate = Path.GetFullPath(Path.Combine(allowedDir, normalizedRelative));
+            if (IsStrictlyInsideDirectory(candidate, allowedDir) &&
+                candidate.EndsWith(".cshtml", StringComparison.OrdinalIgnoreCase) &&
+                File.Exists(candidate))
+            {
+                return candidate;
             }
         }
 
         return null;
     }
 
+    private List<string> GetAllowedTemplateDirectories()
+    {
+        var dirs = new List<string>();
+        foreach (var location in _settings.TemplateViewLocations)
+        {
+            var dir = GetTemplateDirectory(location);
+            if (!string.IsNullOrWhiteSpace(dir))
+            {
+                dirs.Add(Path.GetFullPath(dir));
+            }
+        }
+
+        return dirs;
+    }
+
+    private static bool IsStrictlyInsideAnyDirectory(string candidateFullPath, List<string> allowedDirectories) =>
+        allowedDirectories.Any(dir => IsStrictlyInsideDirectory(candidateFullPath, dir));
+
+    private static bool IsStrictlyInsideDirectory(string candidateFullPath, string directoryFullPath)
+    {
+        var normalizedDir = directoryFullPath.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+        var dirPrefix = normalizedDir + Path.DirectorySeparatorChar;
+        var comparison = OperatingSystem.IsWindows()
+            ? StringComparison.OrdinalIgnoreCase
+            : StringComparison.Ordinal;
+
+        return candidateFullPath.StartsWith(dirPrefix, comparison) &&
+               candidateFullPath.Length > dirPrefix.Length;
+    }
+
     private string? GetTemplateDirectory(string locationPattern)
     {
+        if (string.IsNullOrWhiteSpace(locationPattern))
+            return null;
+
         // Remove format placeholder and extension to get directory
         var directory = locationPattern
             .Replace("{0}.cshtml", "")
             .Replace("{0}", "")
             .Replace("~", "")
-            .TrimStart('/')
-            .TrimEnd('/');
+            .TrimStart('/', '\\')
+            .TrimEnd('/', '\\')
+            .Replace('/', Path.DirectorySeparatorChar)
+            .Replace('\\', Path.DirectorySeparatorChar);
 
-        var fullPath = Path.Combine(_contentRootPath, directory);
+        if (string.IsNullOrWhiteSpace(directory))
+            return null;
+
+        var fullPath = Path.GetFullPath(Path.Combine(_contentRootPath, directory));
+        if (!IsStrictlyInsideDirectory(fullPath, _contentRootPath))
+            return null;
+
         return fullPath;
     }
 

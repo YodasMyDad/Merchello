@@ -15,7 +15,7 @@ namespace Merchello.Core.Sqlite.Migrations
         protected override void BuildModel(ModelBuilder modelBuilder)
         {
 #pragma warning disable 612, 618
-            modelBuilder.HasAnnotation("ProductVersion", "10.0.2");
+            modelBuilder.HasAnnotation("ProductVersion", "10.0.15");
 
             modelBuilder.Entity("Merchello.Core.Accounting.Models.Invoice", b =>
                 {
@@ -817,7 +817,6 @@ namespace Merchello.Core.Sqlite.Migrations
 
                     b.Property<string>("BillingAddress")
                         .IsRequired()
-                        .HasMaxLength(500)
                         .HasColumnType("TEXT");
 
                     b.Property<string>("ConcurrencyStamp")
@@ -831,7 +830,7 @@ namespace Merchello.Core.Sqlite.Migrations
                         .HasColumnType("TEXT");
 
                     b.Property<string>("CurrencySymbol")
-                        .HasMaxLength(3)
+                        .HasMaxLength(10)
                         .HasColumnType("TEXT");
 
                     b.Property<Guid?>("CustomerId")
@@ -860,7 +859,6 @@ namespace Merchello.Core.Sqlite.Migrations
 
                     b.Property<string>("ShippingAddress")
                         .IsRequired()
-                        .HasMaxLength(500)
                         .HasColumnType("TEXT");
 
                     b.Property<decimal>("SubTotal")
@@ -1113,9 +1111,7 @@ namespace Merchello.Core.Sqlite.Migrations
                         .HasColumnType("TEXT");
 
                     b.Property<DateTime>("DateCreated")
-                        .ValueGeneratedOnAdd()
-                        .HasColumnType("TEXT")
-                        .HasDefaultValueSql("GETUTCDATE()");
+                        .HasColumnType("TEXT");
 
                     b.Property<int>("DownloadCount")
                         .HasColumnType("INTEGER");
@@ -2794,6 +2790,7 @@ namespace Merchello.Core.Sqlite.Migrations
 
                     b.Property<string>("ProviderKey")
                         .IsRequired()
+                        .HasMaxLength(100)
                         .HasColumnType("TEXT");
 
                     b.Property<string>("ProviderType")
@@ -2811,6 +2808,10 @@ namespace Merchello.Core.Sqlite.Migrations
                         .HasColumnType("TEXT");
 
                     b.HasKey("Id");
+
+                    b.HasIndex("ProviderType", "ProviderKey")
+                        .IsUnique()
+                        .HasDatabaseName("IX_merchelloProviderConfigurations_ProviderType_ProviderKey");
 
                     b.ToTable("merchelloProviderConfigurations", (string)null);
 
