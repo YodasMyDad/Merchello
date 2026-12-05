@@ -1,0 +1,62 @@
+# Umbraco.AI Integration
+
+Merchello integrates natively with [Umbraco.AI](https://github.com/umbraco/Umbraco.AI) on Umbraco v17+, so editors and merchants can use Umbraco's AI **Prompts**, **TipTap AI toolbar**, **Contextual Copilot**, and **Knowledge Sets** directly on Merchello products, orders, customer segments, discounts, emails, and upsells — using the exact same UX as native Umbraco CMS content.
+
+## Architecture Overview
+
+Integration is split cleanly into two layers so core Merchello has **zero runtime dependency** on Umbraco.AI:
+
+1. **`Umbraco.Community.Merchello` (Built-in Frontend Support):**
+   - Ships native `uaiEntityAdapter` backoffice manifests (`Products`, `Orders`, `Customer Segments`, `Discounts`, `Emails`, `Upsells`).
+   - Exposes Umbraco 17.8+ reactive workspace identity (`unique`, `name`, `UmbEntityContext`) and `UMB_CONTENT_WORKSPACE_CONTEXT` / `UMB_PROPERTY_STRUCTURE_WORKSPACE_CONTEXT` primitives on the Product workspace so `Umbraco.AI.Prompt` attaches to product fields and TipTap descriptions automatically.
+   - Provides `en` localization labels and descriptions for Merchello's AI tool scopes.
+2. **`Umbraco.Community.Merchello.AI` (Optional Companion NuGet Package):**
+   - Registers 6 backend `IAIEntityAdapter` implementations (including Product Type subtypes for Prompt scoping).
+   - Auto-registers 5 read-only `AIToolScopeBase` tool scopes and 11 permission-gated read-only `AIToolBase` commerce tools for Copilot & Agents.
+   - Auto-registers the `MerchelloKnowledgeSet` (`AIKnowledgeSetBase`) supplying Merchello's domain model, pricing/multi-currency, and SEO authoring guidance to LLMs on demand.
+
+## Installation
+
+Install `Umbraco.Community.Merchello.AI` alongside `Umbraco.Community.Merchello` and the Umbraco.AI packages you want to use:
+
+```bash
+dotnet add package Umbraco.Community.Merchello.AI
+dotnet add package Umbraco.AI
+dotnet add package Umbraco.AI.Prompt
+dotnet add package Umbraco.AI.Agent.Copilot
+```
+
+No manual `Program.cs` wiring is needed — `MerchelloAIComposer` automatically registers backend entity adapters and authorization services, while Umbraco.AI discovers tools, tool scopes, and the knowledge set via `IDiscoverable`.
+
+## Supported Entities & Capabilities
+
+| Entity | Entity Type Alias | Contextual Read | Staged AI Edits & Save | Prompt Subtypes |
+| --- | --- | --- | --- | --- |
+| Products | `merchello-products` | Yes (root, description, SEO, options, variants, Element Type properties) | Yes (including TipTap description & custom Element Type fields) | Yes (Merchello Product Types) |
+| Orders / Invoices | `merchello-orders` | Yes (totals, statuses, fulfillment orders, line items — no payment secrets) | Read-only | — |
+| Customer Segments | `merchello-customers` | Yes (criteria, member count, type) | Read-only | — |
+| Discounts | `merchello-discounts` | Yes (rules, schedule, limits) | Yes (name, description, code, value, feed name) | — |
+| Emails | `merchello-emails` | Yes (topic, template, stats) | Yes (name, subject expression, description) | — |
+| Upsells | `merchello-upsells` | Yes (rules, placement, status) | Yes (name, heading, message, description) | — |
+
+## Built-in Copilot Tools & Tool Scopes
+
+All Merchello tools are **read-only**, follow the `merchello_*` naming convention, and verify that the current authenticated backoffice user has access to the `Merchello.Section` section via `IMerchelloAIToolAuthorizer`.
+
+| Scope ID | Tools |
+| --- | --- |
+| `merchello-analytics-read` | `merchello_get_store_overview`, `merchello_get_sales_analytics` |
+| `merchello-catalog-read` | `merchello_search_products`, `merchello_get_product`, `merchello_get_stock_alerts` |
+| `merchello-orders-read` | `merchello_search_orders`, `merchello_get_order`, `merchello_get_abandoned_checkouts` |
+| `merchello-customers-read` | `merchello_search_customers`, `merchello_get_customer` |
+| `merchello-discounts-read` | `merchello_get_discounts` |
+
+Because Merchello read scopes are not restricted to a single entity type, editors can ask Copilot commerce questions from any workspace (for example, summarizing top products while authoring an Umbraco CMS landing page).
+
+## Knowledge Set
+
+`MerchelloKnowledgeSet` (`id: "merchello"`) is automatically surfaced by Umbraco.AI's knowledge set resolver and provides on-demand reference context covering:
+
+- Catalog structure (`ProductRoot` vs `Product` variants, variant options vs add-on options, digital products, SEO/TipTap conventions)
+- Orders, invoices, multi-warehouse fulfillment, payment status, and inventory lifecycle
+- Store vs presentment multi-currency pricing, tax groups, discounts, upsells, and transactional emails

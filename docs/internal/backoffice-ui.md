@@ -80,3 +80,11 @@ Controls (`uui-button`, `uui-select`, `uui-toggle`, `uui-checkbox`, `uui-textare
 
 - Use UUI tokens only (no ad-hoc pixel systems): `--uui-size-layout-1`/`2`, `--uui-size-space-1`..`6` (most used: `layout-1`, `space-2`..`5`), `--uui-color-border`, `--uui-color-divider`, `--uui-color-surface`, `--uui-color-text-alt`.
 - Typography: token-driven (`uui-font`, `uui-text`, `uui-lead`, `uui-css.css`); avoid custom admin font stacks.
+
+## 10. Umbraco 17.8+ Workspace & Umbraco.AI Integration Contract
+
+- **Auth & SignalR credentials:** Umbraco 17+ defaults to cookie-backed auth tokens (`__Host-umbAccessToken`). Default API credentials to `"include"` in `entrypoints/entrypoint.ts` and configure SignalR hubs with `withCredentials: true`.
+- **Reactive workspace identity:** Every routable entity workspace MUST expose a reactive RxJS `readonly unique: Observable<string | undefined>` (emitting `id` on edit, `"new"` on create, `undefined` on list views) and keep `UmbEntityContext.setUnique(...)` synchronized (`id` on edit, `null` on create, collection root unique on list views) so Umbraco and `Umbraco.AI`'s `UaiWorkspaceRegistryContext` track the active entity accurately.
+- **Content workspace surface (Products):** `MerchelloProductsWorkspaceContext` exposes `IS_CONTENT_WORKSPACE_CONTEXT = true`, `structure` (`variesByCulture: of(false)`, `variesBySegment: of(false)`, `contentTypeAliases` observable, `getContentTypeProperties`, `getPropertyStructureByAlias`), and `propertyStructureById`, allowing built-in Umbraco property editors (TipTap, Block List) and `Umbraco.AI.Prompt` to attach natively without hard coupling.
+- **Zero-coupling `uaiEntityAdapter` manifests (`src/ai/`):** Register `type: "uaiEntityAdapter"` manifests in `src/ai/manifest.ts` using local interface mirrors (`src/ai/types/uai-entity-adapter.types.ts`) — never add `@umbraco-ai/*` to `package.json`. When `Umbraco.AI` is not installed, Umbraco's extension registry safely ignores the extension type.
+- **Localization (`src/localization/`):** Provide `en` localization entries including `uaiToolScope_{scopeId}Label` and `uaiToolScope_{scopeId}Description` for every Merchello AI tool scope.

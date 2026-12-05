@@ -9,12 +9,17 @@ Internal architectural reference verified against `src/`. For rules and coding s
 | `src/Merchello.Core` | Domain models, `MerchelloDbContext`, services, factories, providers, notifications, jobs (no web/ASP.NET UI coupling) |
 | `src/Merchello.Core.Sqlite` | SQLite EF Core migrations, `SqliteMigrationProvider` (enables WAL mode), `EFCoreSqliteComposer` |
 | `src/Merchello.Core.SqlServer` | SQL Server EF Core migrations, `SqlServerMigrationProvider`, `EFCoreSqlServerComposer` |
-| `src/Merchello` | Razor Class Library / NuGet host: `Startup.AddMerchello()`, controllers, Razor checkout/email views, SignalR presence hub, backoffice client (`Client/` → `wwwroot/App_Plugins/Merchello/`) |
-| `src/Merchello.Site` | Example Umbraco v17 storefront & starter site template source |
+| `src/Merchello` | Razor Class Library / NuGet host: `Startup.AddMerchello()` + modular `DependencyInjection/`, `MerchelloAuthorizationPolicies.SectionAccessMerchello`, controllers, Razor checkout/email views, SignalR presence hub, backoffice client (`Client/` → `wwwroot/App_Plugins/Merchello/`) including zero-coupling `uaiEntityAdapter` manifests |
+| `src/Merchello.AI` | Optional companion NuGet package (`Umbraco.Community.Merchello.AI`): native Umbraco.AI backend `IAIEntityAdapter`s, permission-gated read-only `AIToolBase` tools, `AIToolScopeBase` scopes, and `MerchelloKnowledgeSet` (auto-wired via `MerchelloAIComposer`) |
+| `src/Merchello.Site` | Example Umbraco v17 storefront & starter site template source (keeps inline package versions for `Merchello.StarterSite.Template`) |
 | `src/Merchello.ActionExamples` | Example `IMerchelloAction` plugin package (`Client/` + C#) |
 | `src/Merchello.ArchitectureAnalyzers` | Roslyn analyzers enforcing architecture rules across projects |
 | `src/Merchello.StarterSite.Template` | `dotnet new` starter template package |
 | `src/Merchello.Tests` | xUnit + Moq + Shouldly unit & SQLite integration test suite |
+
+**Build & Packaging Hygiene:**
+- Central Package Management (`src/Directory.Packages.props`) pins Umbraco CMS to `[17.8.2, 18.0.0)` and `Umbraco.AI.Core` to `[17.9.0, 18.0.0)` (disabled for `Merchello.Site` and `Merchello.StarterSite.Template`).
+- Shared metadata, deterministic SourceLink/snupkg symbols, and local `NugetSource/` packaging live in `src/Directory.Build.props`.
 
 **Explicit host opt-in (`Startup.AddMerchello`):**
 ```csharp
@@ -25,7 +30,8 @@ builder.CreateUmbracoBuilder()
     .AddMerchello(pluginAssemblies) // optional external plugin assemblies
     .Build();
 ```
-- Registers `MerchelloDbContext` via `AddUmbracoDbContext` + `UseUmbracoDatabaseProvider`, 14 `IOptions<T>` sections, `MerchelloStartupFilter`, SignalR presence hubs (`MapMerchelloHubs()`), `"downloads"` rate limiter (30/min, queue 5), Swagger docs (`merchello`, `merchello-storefront`), 27 singleton domain factories, scoped services, 15 `BackgroundService` jobs, notification handlers, startup handlers (`RunMerchMigration`, `EnsureBuiltInPaymentProvidersHandler`, `InitializeMerchelloDataTypesHandler`), and optional content finders (`ProductContentFinder`, `CheckoutContentFinder` gated by `Merchello:EnableProductRendering` and `Merchello:EnableCheckout`).
+- Modularized across `src/Merchello/DependencyInjection/MerchelloBuilderExtensions.*.cs` (`Configuration`, `Host`, `HttpClients`, `Services`, `BackgroundJobs`, `Notifications`) with an idempotency guard (`MerchelloRegistrationMarker`).
+- Registers `MerchelloDbContext` via `AddUmbracoDbContext` + `UseUmbracoDatabaseProvider`, dedicated `MerchelloAuthorizationPolicies.SectionAccessMerchello` authorization policy (requiring `Constants.Sections.Merchello`), collision-free OpenAPI operation IDs (`CustomOperationHandler` delegating to `UmbracoOperationId`), 14 `IOptions<T>` sections, `MerchelloStartupFilter`, SignalR presence hubs (`MapMerchelloHubs()`), `"downloads"` rate limiter (30/min, queue 5), Swagger docs (`merchello`, `merchello-storefront`), 27 singleton domain factories, scoped services, 15 `BackgroundService` jobs, notification handlers, startup handlers (`RunMerchMigration`, `EnsureBuiltInPaymentProvidersHandler`, `InitializeMerchelloDataTypesHandler`), and optional content finders (`ProductContentFinder`, `CheckoutContentFinder` gated by `Merchello:EnableProductRendering` and `Merchello:EnableCheckout`).
 - **Layering:** `Controllers` (HTTP only, no `DbContext`, no business math) → `Services` (business logic, `EFCoreScope`, RORO parameters, `CrudResult<T>`) → `Factories` (stateless singletons; all entity creation).
 
 ## 2. Domain Model & Entity Relationships

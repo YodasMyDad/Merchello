@@ -175,6 +175,9 @@ nav:
   - UCP:
     - Universal Commerce Protocol: ucp/ucp-overview.md
 
+  - AI Integration:
+    - Umbraco.AI Integration: ai/umbraco-ai.md
+
   - Health Checks:
     - Health Checks: health-checks/health-checks.md
 
