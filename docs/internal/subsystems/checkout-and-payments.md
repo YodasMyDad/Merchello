@@ -9,15 +9,15 @@ See also: [Architecture](../architecture.md), [Services & APIs](../services-and-
 
 ### Routing & RCL Views
 - `CheckoutContentFinder` (`src/Merchello/Routing/CheckoutContentFinder.cs`) runs after Umbraco's `ContentFinderByUrl`, intercepts `/checkout/*`, and assigns a virtual `MerchelloCheckoutPage(step, invoiceId)` with ContentType alias `"MerchelloCheckout"`.
-- `MerchelloCheckoutController` (`RenderController`, `src/Merchello/Controllers/MerchelloCheckoutController.cs`) hijacks `"MerchelloCheckout"` and renders fixed Razor Class Library views from `src/Merchello/App_Plugins/Merchello/Views/Checkout/`.
+- `MerchelloCheckoutController` (`RenderController`, `src/Merchello/Controllers/MerchelloCheckoutController.cs`) hijacks `"MerchelloCheckout"` and renders logical `"Checkout/*"` view names (`"Checkout/SinglePage"`, `"Checkout/_Layout"`, `"Checkout/_OrderSummary"`, etc.). `Startup.cs` registers `"/Views/{0}.cshtml"` ahead of `"/App_Plugins/Merchello/Views/{0}.cshtml"` so host overrides in `~/Views/Checkout/` (or legacy `~/App_Plugins/Merchello/Views/Checkout/`) take precedence over the RCL defaults without colliding with `/Views/Shared/_Layout.cshtml`.
 
 | Route | `CheckoutStep` | View / Behavior |
 | --- | --- | --- |
-| `/checkout`, `/checkout/information`, `/checkout/shipping`, `/checkout/payment` | `Information=0`, `Shipping=1`, `Payment=2` | Renders `SinglePage.cshtml` (all steps live in one view). |
-| `/checkout/confirmation/{invoiceId}` | `Confirmation=3` | Requires `Merchello.ConfirmationToken` cookie == `invoiceId`; sets `Cache-Control: no-store`; clears `MerchBasketId` cookie & `HttpContext.Items["merchello:Basket"]`; optionally redirects to `ConfirmationRedirectUrl?invoiceId=&invoiceNumber=`. |
-| `/checkout/post-purchase/{invoiceId}` (alias `/checkout/postpurchase/{invoiceId}`) | `PostPurchase=6` | Requires `Merchello.ConfirmationToken` cookie == `invoiceId`; renders `PostPurchase.cshtml` or redirects to confirmation if window invalid. |
-| `/checkout/return` | `PaymentReturn=4` | Renders `Return.cshtml` (polls `GET /api/merchello/checkout/return` every 3s, up to 10 retries). |
-| `/checkout/cancel` | `PaymentCancelled=5` | Renders `Cancel.cshtml`. |
+| `/checkout`, `/checkout/information`, `/checkout/shipping`, `/checkout/payment` | `Information=0`, `Shipping=1`, `Payment=2` | Renders `Checkout/SinglePage` (all steps live in one view). |
+| `/checkout/confirmation/{invoiceId}` | `Confirmation=3` | Requires Data Protection-signed `Merchello.ConfirmationToken` cookie (`ct1:...`, validated via `ConfirmationTokenHelper`) bound to `invoiceId`; sets `Cache-Control: no-store`; clears `MerchBasketId` cookie & `HttpContext.Items["merchello:Basket"]`; optionally redirects to `ConfirmationRedirectUrl?invoiceId=&invoiceNumber=`. |
+| `/checkout/post-purchase/{invoiceId}` (alias `/checkout/postpurchase/{invoiceId}`) | `PostPurchase=6` | Requires Data Protection-signed `Merchello.ConfirmationToken` cookie bound to `invoiceId`; renders `Checkout/PostPurchase` or redirects to confirmation if window invalid. |
+| `/checkout/return` | `PaymentReturn=4` | Renders `Checkout/Return` (polls `GET /api/merchello/checkout/return` every 3s, up to 10 retries). |
+| `/checkout/cancel` | `PaymentCancelled=5` | Renders `Checkout/Cancel`. |
 | `/checkout/recover/{token}` | — | Restores abandoned basket from recovery token and redirects to `/checkout/information`. |
 
 All checkout views (`SinglePage`, `Confirmation`, `Return`, `Cancel`, `PostPurchase`, `ResetPassword`, `Terms`, `Privacy`, `_Layout`, `_OrderSummary`, `_AddressForm`, `_ExpressCheckout`, `_ViewImports`) live in `src/Merchello/App_Plugins/Merchello/Views/Checkout/`.
@@ -146,7 +146,7 @@ Providers inherit `PaymentProviderBase` (`src/Merchello.Core/Payments/Providers/
 ## 5. Persistence, Webhooks, Idempotency, Refunds & Payment Links
 
 ### Database Tables & Unique Constraints
-- **`merchelloProviderConfigurations` (`ProviderConfigurationDbMapping`):** TPH table shared across provider types; `PaymentProviderSetting` uses discriminator `ProviderType = "payment"`. Defaults: `IsTestMode = true`, `IsVaultingEnabled = false`; per-method overrides serialize to `MethodSettingsJson`.
+- **`merchelloProviderConfigurations` (`ProviderConfigurationDbMapping`):** TPH table shared across provider types with a unique index on `(ProviderType, ProviderKey)`; `PaymentProviderSetting` uses discriminator `ProviderType = "payment"`. Defaults: `IsTestMode = true`, `IsVaultingEnabled = false`; per-method overrides serialize to `MethodSettingsJson`. `SettingsJson` is encrypted at rest via `IProviderSettingsProtector` (`dp::v1::`) and sensitive fields are masked (`********`) / preserved on masked updates via `ProviderSettingsMaskingHelper`.
 - **`merchelloPayments` (`PaymentDbMapping`):** Filtered unique indexes on `TransactionId`, `IdempotencyKey`, and `WebhookEventId`. Refunds are stored as `Payment` rows with **negative `Amount`**, `PaymentType` (`Payment`, `Refund`, `PartialRefund`), `ParentPaymentId` (`DeleteBehavior.Restrict`), and required `RefundReason`.
 - **`merchelloSavedPaymentMethods` (`SavedPaymentMethodDbMapping`):** Cascade delete on `CustomerId`, unique index on `(CustomerId, ProviderAlias, ProviderMethodId)`, explicit UTC `DateTime` conversion on read, unbounded JSON `ExtendedData`, plus `ConsentDateUtc` and `ConsentIpAddress`.
 
@@ -180,7 +180,7 @@ Inherits `MerchelloApiControllerBase` (`[BackOfficeRoute("api/v{version:apiVersi
   - `SaveFromCheckoutAsync` — persists vaulted token returned during checkout (`SavePaymentMethod = true`).
   - `SetDefaultAsync` — flips `IsDefault` exclusively across the customer's methods.
   - `DeleteAsync` — deletes at provider first using `requireEnabled: false`; logs and continues local DB deletion if the provider call fails.
-  - `ChargeAsync` — guarded by `IPaymentIdempotencyService`, clears in-flight marker if charge fails or throws, updates `DateLastUsed`.
+  - `ChargeAsync` — validates invoice ownership (`invoice.CustomerId == savedMethod.CustomerId`), guarded by `IPaymentIdempotencyService`, returns `CrudResult.Success == false` (and clears in-flight marker) when the provider declines or throws, updates `DateLastUsed`.
 - **Notifications:** `SavedPaymentMethodCreatingNotification`, `SavedPaymentMethodCreatedNotification`, `SavedPaymentMethodDeletingNotification`, `SavedPaymentMethodDeletedNotification`.
 
 ### Checkout Off-Session Charging & Security
@@ -192,9 +192,9 @@ Inherits `MerchelloApiControllerBase` (`[BackOfficeRoute("api/v{version:apiVersi
 - Charges via `SavedPaymentMethodService.ChargeAsync`, records payment with deterministic fallback Tx ID `saved_{sha256[..16]}` (`{invoiceId}:{savedMethodId}:{idempotencyKey}`), issues `Merchello.ConfirmationToken`, clears the basket, and redirects to `/checkout/post-purchase/{invoiceId}` if eligible or `/checkout/confirmation/{invoiceId}`.
 
 ### Post-Purchase One-Click Upsells
-- **Endpoints (`PostPurchaseUpsellController`, `api/merchello/checkout/post-purchase`):** `GET {invoiceId}`, `POST {invoiceId}/preview`, `POST {invoiceId}/add`, `POST {invoiceId}/skip` — every endpoint validates `Merchello.ConfirmationToken` cookie == `invoiceId` (returns `403` otherwise).
-- **Hold window (`PostPurchaseUpsellService`):** Requires `UpsellSettings.EnablePostPurchase` (default `true`), authenticated customer, vault-enabled provider + saved method, and matching `Confirmation`/`PostPurchase` rules. Places orders `OnHold` for `PostPurchaseFulfillmentHoldMinutes` (default **5 min**) and writes `PostPurchaseEligible`, `PostPurchaseWindowStartUtc`, `PostPurchaseWindowEndsUtc`, `PostPurchaseProviderAlias`, `PostPurchaseSavedMethodId`, and `PostPurchaseOriginalOrderStatus` to `Invoice.ExtendedData`.
-- **Fail-closed charging (`AddToOrderAsync`):** Charges saved method → records payment via `PaymentService.RecordPaymentAsync`. If recording fails, logs `Critical`, releases the hold, and returns an error **without** editing the invoice (prevents unrecorded charges adding inventory/line items). Hold is released on completion, skip, or window expiry.
+- **Endpoints (`PostPurchaseUpsellController`, `api/merchello/checkout/post-purchase`):** `GET {invoiceId}`, `POST {invoiceId}/preview`, `POST {invoiceId}/add`, `POST {invoiceId}/skip` — every endpoint validates the Data Protection-signed `Merchello.ConfirmationToken` cookie against `invoiceId` (returns `403` otherwise).
+- **Hold window (`PostPurchaseUpsellService`):** Requires `UpsellSettings.EnablePostPurchase` (default `true`), authenticated customer, vault-enabled provider + saved method, and matching `Confirmation`/`PostPurchase` rules. Places orders `OnHold` for `PostPurchaseFulfillmentHoldMinutes` (default **5 min**) and writes `PostPurchaseEligible`, `PostPurchaseWindowStartUtc`, `PostPurchaseWindowEndsUtc`, `PostPurchaseProviderAlias`, `PostPurchaseSavedMethodId`, and `PostPurchaseOriginalOrderStatus` to `Invoice.ExtendedData`. Expired holds are also swept automatically by `UpsellStatusJob`.
+- **Fail-closed charging (`AddToOrderAsync`):** Validates `UpsellRuleId` + `ProductId` eligibility against active post-purchase offers → charges saved method → records payment via `PaymentService.RecordPaymentAsync`. If recording fails, logs `Critical`, releases the hold, and returns an error **without** editing the invoice (prevents unrecorded charges adding inventory/line items). Hold is released on completion, skip, or window expiry.
 
 ### Vault API Routes
 - **Storefront (`StorefrontSavedPaymentMethodsController`, `api/merchello/storefront/payment-methods`):** `GET ""`, `POST setup`, `POST confirm`, `POST {id}/set-default`, `DELETE {id}`, `GET providers` — all require logged-in member and enforce `method.CustomerId == customer.Id`.

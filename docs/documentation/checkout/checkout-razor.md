@@ -1,6 +1,6 @@
 # Customizing Checkout Views
 
-Checkout views ship inside the Merchello RCL under `~/App_Plugins/Merchello/Views/Checkout/`. Most stores only need branding configuration (`StoreSettings` + `CheckoutSettings`) or `ConfirmationRedirectUrl` — override views only for custom markup.
+Checkout views ship inside the Merchello RCL under `~/App_Plugins/Merchello/Views/Checkout/` and are resolved via logical view names (`"Checkout/..."`) so host overrides in `~/Views/Checkout/` take priority automatically. Most stores only need branding configuration (`StoreSettings` + `CheckoutSettings`) or `ConfirmationRedirectUrl` — override views only for custom markup.
 
 ## Rendering & Views
 
@@ -34,15 +34,21 @@ Checkout views ship inside the Merchello RCL under `~/App_Plugins/Merchello/View
 
 ### Option 1: Host Project Override
 
-Because `MerchelloCheckoutController` and `CheckoutPasswordResetController` return explicit app-relative paths (`View("~/App_Plugins/Merchello/Views/Checkout/SinglePage.cshtml", ...)`), place overrides at the **same `App_Plugins` path** in your web project so ASP.NET Core resolves them ahead of the RCL:
+`MerchelloCheckoutController`, `CheckoutPasswordResetController`, `CheckoutApiController.GetTermsContent` (custom-key fallback), and all built-in checkout layouts/partials use logical view names (`"Checkout/SinglePage"`, `"Checkout/_Layout"`, `"Checkout/_AddressForm"`, etc.). Merchello registers `/Views/{0}.cshtml` **before** `/App_Plugins/Merchello/Views/{0}.cshtml`, so ASP.NET Core checks your host project first and falls back automatically to the RCL views:
+
+1. `YourProject/Views/Checkout/{ViewName}.cshtml` **(Recommended)**
+2. `YourProject/App_Plugins/Merchello/Views/Checkout/{ViewName}.cshtml` *(legacy override location, still supported)*
+3. Merchello RCL embedded view (`~/App_Plugins/Merchello/Views/Checkout/{ViewName}.cshtml`)
 
 ```text
-YourProject/App_Plugins/Merchello/Views/Checkout/
-  SinglePage.cshtml      <-- overrides RCL view
-  Confirmation.cshtml    <-- overrides RCL view
+YourProject/Views/Checkout/
+  _Layout.cshtml         <-- overrides checkout layout without colliding with /Views/Shared/_Layout.cshtml
+  SinglePage.cshtml      <-- overrides single-page checkout view
+  _OrderSummary.cshtml   <-- overrides order summary partial only
+  Confirmation.cshtml    <-- overrides confirmation view
 ```
 
-Overridden views do not receive future Merchello markup or Alpine.js updates automatically — keep overrides minimal.
+You can override a single view, layout, or partial in `~/Views/Checkout/` while inheriting the remaining RCL views untouched. Overridden views do not receive future Merchello markup or Alpine.js updates automatically — keep overrides minimal.
 
 ### Option 2: Custom Confirmation Redirect
 
@@ -83,4 +89,4 @@ Bound from `appsettings.json` (`Merchello:Store` → [`StoreSettings`](https://g
 ## Recovery Links & Security
 
 - **Recovery links:** `/checkout/recover/{token}` is handled automatically by `MerchelloCheckoutController` (validates token, restores basket, sets guest cookie, redirects to `/checkout/information`).
-- **Controller protections:** Confirmation and post-purchase views validate the `ConfirmationToken` cookie against `invoiceId`, emit `Cache-Control: no-store, no-cache, must-revalidate, max-age=0`, and clear `BasketId` + `merchello:Basket` cache automatically on valid confirmation.
+- **Controller protections:** Confirmation and post-purchase views validate a Data Protection-signed, time-bound `ConfirmationToken` cookie (`ct1:...`) bound to `invoiceId`, emit `Cache-Control: no-store, no-cache, must-revalidate, max-age=0`, and clear `BasketId` + `merchello:Basket` cache automatically on valid confirmation.

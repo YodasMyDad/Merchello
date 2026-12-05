@@ -76,7 +76,7 @@ All DB-accessing jobs MUST follow the `HostedServiceRuntimeGate` pattern (see [e
 | --- | --- | --- |
 | `ExchangeRateRefreshJob` | `ExchangeRates/Services/` | Refreshes exchange rates on schedule; publishes refreshed/failed notifications |
 | `DiscountStatusJob` | `Discounts/Services/` | Transitions `Scheduled → Active → Expired` discounts |
-| `UpsellStatusJob` | `Upsells/Services/` | Transitions `Scheduled → Active → Expired` upsell rules; cleans up old `UpsellEvent` rows |
+| `UpsellStatusJob` | `Upsells/Services/` | Transitions `Scheduled → Active → Expired` upsell rules, releases expired post-purchase `OnHold` orders, and cleans up old `UpsellEvent` rows |
 | `OutboundDeliveryJob` | `Webhooks/Services/` | Processes webhook & email retry queues; purges expired completed/abandoned logs |
 | `UcpSigningKeyRotationJob` | `Protocols/Webhooks/` | Rotates UCP ES256 webhook signing keys per policy |
 | `InvoiceReminderJob` | `Accounting/Services/` | Dispatches due-soon (`InvoiceReminderNotification`) and overdue (`InvoiceOverdueNotification`) notices |
@@ -93,7 +93,7 @@ All DB-accessing jobs MUST follow the `HostedServiceRuntimeGate` pattern (see [e
 ## 4. Caching & Rate Limiting
 
 ### Distributed Caching (`ICacheService` + `MerchelloCacheRefresher`)
-Wraps Umbraco `AppCaches` with `GetOrCreateAsync(key, factory, ttl, tags)`, `RemoveAsync(key)`, `RemoveByTagAsync(tag)`, and distributed invalidation via `MerchelloCacheRefresher`.
+Wraps Umbraco `AppCaches` with `GetOrCreateAsync(key, factory, ttl, tags)` (async per-key semaphore stampede coalescing — no sync-over-async), bounded TTL-aware tag tracking (`MaxTrackedKeys = 50_000`), `RemoveAsync(key)`, `RemoveByTagAsync(tag)`, and distributed invalidation via `MerchelloCacheRefresher` + `DistributedCache`.
 
 **Verified keys & prefixes (`Constants.CacheKeys` & services):**
 - `merchello:exchange-rates:` (tag `merchello-exchange-rates`)
@@ -107,5 +107,5 @@ Wraps Umbraco `AppCaches` with `GetOrCreateAsync(key, factory, ttl, tags)`, `Rem
 - `MerchelloCheckout_` (checkout session prefix) and per-request `HttpContext.Items` keys (`merchello:Basket`, `merchello:DisplayContext`, `merchello:ShippingLocation`, `merchello:CurrencyOverride`, `merchello:AvailableCountries`, etc.)
 
 ### Rate Limiting
-- **ASP.NET Core Rate Limiter (`Startup.cs`):** Fixed-window `"downloads"` policy (30 req/min, queue 5, oldest-first) applied to `DownloadsController`.
-- **Application-level (`IRateLimiter` / `AtomicRateLimiter`):** Singleton thread-safe fixed-window per-key rate limiter used across 8 built-in call sites (checkout discount codes, forgot-password, address lookup, cart recovery, checkout log, payment session creation, payment webhooks via `IWebhookSecurityService`). See [rate-limiting-v2.md](../future/rate-limiting-v2.md) for planned centralized middleware.
+- **ASP.NET Core Rate Limiter (`Startup.cs`):** Partitioned fixed-window `"downloads"` policy (30 req/min per user/IP, queue 5, oldest-first, `429 TooManyRequests`) mounted in `UmbracoPipelineFilter.PostRouting` and applied to `DownloadsController`.
+- **Application-level (`IRateLimiter` / `AtomicRateLimiter`):** Singleton thread-safe bounded (`MaxBuckets = 50_000`) fixed-window per-key rate limiter used across 8 built-in call sites (checkout discount codes, forgot-password, address lookup, cart recovery, checkout log, payment session creation, payment webhooks via `IWebhookSecurityService`). See [rate-limiting-v2.md](../future/rate-limiting-v2.md) for planned centralized middleware.
