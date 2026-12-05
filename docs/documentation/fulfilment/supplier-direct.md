@@ -1,78 +1,50 @@
 # Supplier Direct Fulfilment
 
-Supplier Direct is a built-in fulfilment provider for transmitting orders directly to suppliers via email, FTP, or SFTP. Instead of integrating with a 3PL API, it generates a CSV file of the order and delivers it to the supplier through their preferred channel.
-
-This is ideal for drop-shipping scenarios, suppliers without API integrations, or any workflow where you need to send order data as files.
+The built-in **Supplier Direct** provider (`key: "supplier-direct"`, [`SupplierDirectFulfilmentProvider.cs`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Fulfilment/Providers/SupplierDirect/SupplierDirectFulfilmentProvider.cs)) transmits orders directly to dropship or non-API suppliers via **Email**, **FTP**, or **SFTP** (generating a CSV file for FTP/SFTP). Enable or disable registration via `Merchello:Fulfilment:SupplierDirect:Enabled` (default: `true`).
 
 ## Capabilities
 
-| Feature | Supported |
-| ------- | --------- |
-| Order submission | Yes |
-| Order cancellation | No (you cannot "unsend" an email or file) |
-| Webhook status updates | No |
-| Status polling | No |
-| Product sync | No |
-| Inventory sync | No |
-| Shipment on submission | Yes (creates shipment record immediately) |
+Supports **order submission** only (`SupportsOrderCancellation`, `SupportsWebhooks`, `SupportsPolling`, `SupportsProductSync`, `SupportsInventorySync` are all `false`). `CreatesShipmentOnSubmission` is `true`, so a `Preparing` shipment is auto-created on submission.
+
+There are **no provider-level delivery defaults** — each supplier must have a configured Supplier Direct profile or submission fails fast.
 
 ## Delivery Methods
 
-Supplier Direct supports three delivery methods, configured per supplier:
+| Method | Behavior & Defaults | Provider Reference |
+| ------ | ------------------- | ------------------ |
+| `Email` | Queues delivery for all enabled email configs on topic `fulfilment.supplier_order` (default subject `"New Order: {OrderNumber}"`; supports `{OrderNumber}` and `{SupplierName}` placeholders). Recipient priority: explicit `SupplierDirect:OrderEmail` > profile `recipientEmail` > `Supplier.ContactEmail`. Supports `ccAddresses` and sends store copy. | `email:{deliveryId}` |
+| `Ftp` | Uploads UTF-8 (with BOM) CSV file. Default port `21`, passive mode and TLS enabled, 30 s timeout, default path `/orders`. | `ftp:{remoteFilePath}` |
+| `Sftp` | Uploads UTF-8 (with BOM) CSV over SSH (default port `22`, 30 s timeout). Supports `hostFingerprint` verification; recommended over FTP. | `sftp:{remoteFilePath}` |
 
-- **Email** -- Sends the order as a formatted email using the configured MJML template. Recipient can be set explicitly, via supplier profile, or from the supplier's contact email. Supports CC addresses and uses the standard Merchello email queue and retry system.
-- **FTP** -- Uploads a CSV file to the supplier's FTP server. Default port 21, passive mode and TLS enabled by default.
-- **SFTP** -- Uploads a CSV file via SFTP (port 22). Supports host key fingerprint validation. Recommended over plain FTP.
+### File Naming & Idempotency (FTP/SFTP)
+
+Filenames are deterministic: `{OrderNumber}-{OrderId:N}.csv` (e.g., `sftp:/orders/incoming/ORD-0001-a1b2c3d4e5f6...csv`), sanitized by `CsvSanitizer` against path traversal and CSV formula injection. Overwrite is disabled by default — if the file already exists on the remote server during a retry, upload succeeds idempotently.
 
 ## Trigger Policies
 
-Supplier Direct supports two trigger policies that control when orders are sent to suppliers. This is a strategic choice that affects your integration workflow:
+Configured per supplier via `SupplierDirectSubmissionTrigger`:
 
-### OnPaid (Default)
+- **`OnPaid` (default):** Submits automatically when full payment is confirmed (`FulfilmentSubmissionSource.PaymentCreated`).
+- **`ExplicitRelease` (Supplier Direct only):** Holds the order until staff explicitly release it after full payment via:
 
-Orders are automatically submitted when payment is confirmed (`FulfilmentSubmissionSource.PaymentCreated`). No intervention required.
-
-### ExplicitRelease
-
-Staff must manually release the order before it is sent. This gives a chance to review or modify the order first. The order must be fully paid before it can be released. This trigger is exclusive to Supplier Direct and does not affect other fulfilment providers.
-
-## Submission Workflow
-
-### Email Delivery
-
-1. The provider resolves the target email address (explicit > profile > supplier contact)
-2. Builds the email subject using the template: `"Order {OrderNumber} for {SupplierName}"`
-3. Looks up all enabled email configurations for the `fulfilment.supplier-order` topic
-4. Queues a delivery for each configuration
-5. Returns a reference like `email:{deliveryId}`
-
-### File Transfer (FTP/SFTP)
-
-1. The provider resolves connection settings from the supplier profile
-2. Validates that host, username, and password are configured
-3. Generates a CSV file from the order data using the column mapping
-4. Builds a deterministic file name from the order number
-5. Uploads the file to the remote path
-6. Returns a reference like `sftp:/orders/incoming/ORD-0001.csv`
-
-### Idempotency
-
-For file transfers, if the file already exists on the server and overwrite is disabled (the default), the provider treats it as a successful idempotent retry -- it does not fail. This is important because the retry job may attempt redelivery.
+```text
+POST /umbraco/api/v1/orders/{orderId}/fulfillment/release
+```
 
 ## Supplier Profile Configuration
 
-Each supplier needs a delivery profile stored in their extended data:
+Configure per-supplier delivery settings via the Suppliers Admin API (`POST /umbraco/api/v1/suppliers` or `PUT /umbraco/api/v1/suppliers/{id}` using `supplierDirectProfile`). The controller maps `SupplierDirectProfileDto` to `SupplierDirectProfile` and stores it in `Supplier.ExtendedData["Fulfilment:SupplierDirect:Profile"]`:
 
 ```json
 {
   "submissionTrigger": "OnPaid",
-  "deliveryMethod": "Email",
+  "deliveryMethod": "Sftp",
   "emailSettings": {
     "recipientEmail": "orders@supplier.com",
     "ccAddresses": ["warehouse@supplier.com"]
   },
   "ftpSettings": {
-    "host": "ftp.supplier.com",
+    "host": "sftp.supplier.com",
     "port": 22,
     "username": "merchello",
     "password": "***",
@@ -81,7 +53,7 @@ Each supplier needs a delivery profile stored in their extended data:
     "hostFingerprint": "ssh-rsa 2048 xx:xx:xx..."
   },
   "csvSettings": {
-    "columns": { "OrderNumber": "PO Number", "Sku": "Item Code" },
+    "columns": { "OrderNumber": "PO Number", "Sku": "Item Code", "Quantity": "Qty" },
     "staticColumns": { "AccountNumber": "MERCH-001" }
   }
 }
@@ -89,18 +61,19 @@ Each supplier needs a delivery profile stored in their extended data:
 
 ## CSV Column Mapping
 
-The CSV generator uses a configurable column mapping:
+[`CsvColumnMapping`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Fulfilment/Providers/SupplierDirect/Csv/CsvColumnMapping.cs) defines:
 
-- **Columns** -- Map internal field names to supplier-specific column headers
-- **Static columns** -- Add fixed values to every row (e.g., account numbers)
+- **`columns`** — Ordered map of internal field key → CSV header. Defaults to 14 columns: `OrderNumber`, `Sku`, `ProductName`, `Quantity`, `UnitPrice`, `RecipientName`, `Company`, `AddressOne`, `AddressTwo`, `TownCity`, `CountyState`, `PostalCode`, `CountryCode`, `Phone`. Additional built-in keys: `CustomerEmail`, `CustomerPhone`, `RequestedDeliveryDate`, `InternalNotes`, `ShippingServiceCode`, `Weight`, `Barcode`; any other key resolves from line-item then order `ExtendedData`.
+- **`staticColumns`** — Fixed `Header: Value` pairs appended to every row.
 
-If no custom mapping is provided, a default mapping is used.
+## Error Handling & Secret Redaction
 
-## Error Handling
+[`SupplierDirectErrorClassifier`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Fulfilment/Providers/SupplierDirect/SupplierDirectErrorClassifier.cs) maps failures to `ErrorClassification`:
 
-Errors are classified by `SupplierDirectErrorClassifier` into categories like `ConfigurationError`, `ConnectionError`, etc. This determines retry behavior: connection errors are retried, configuration errors fail immediately.
+- **Retryable:** `TransientNetwork`, `TransientAuth`, `Unknown` — retried by `FulfilmentRetryJob`.
+- **Non-retryable (fail fast → `OrderStatus.FulfilmentFailed`):** `ConfigurationError`, `PermissionError`.
 
-All error messages are run through `SupplierDirectSecretRedactor` to ensure passwords, tokens, and other sensitive data never appear in logs or error responses.
+All error messages pass through `SupplierDirectSecretRedactor` so passwords, tokens, and credentials are never written to logs or error responses.
 
 ## Related Topics
 

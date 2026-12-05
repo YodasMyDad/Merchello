@@ -1,88 +1,34 @@
 # Health Checks
 
-Merchello includes a set of built-in health checks that help you identify common data quality issues in your store. Health checks scan your product catalog for problems like missing images, missing warehouse assignments, and unpublished products.
-
-## How Health Checks Work
-
-Each health check implements the `IHealthCheck` interface:
-
-```csharp
-public interface IHealthCheck
-{
-    HealthCheckMetadata Metadata { get; }
-    Task<HealthCheckResult> ExecuteAsync(CancellationToken ct = default);
-    Task<HealthCheckDetailPage> GetDetailPageAsync(int page, int pageSize, CancellationToken ct = default);
-}
-```
-
-When you run a health check, it returns:
-- A **status** (`Success`, `Warning`, or `Error`)
-- A **summary** message describing the result
-- An **affected count** (how many items have the issue)
-
-You can then drill into the details to see exactly which products are affected, with direct links to edit them in the backoffice.
+Merchello ships built-in catalog health checks that detect data quality issues (missing warehouses, unavailable products, missing images, and missing option media) and link directly to the affected backoffice editors.
 
 ## Built-In Health Checks
 
-### Products Missing Images
+All checks run from the **Health Checks** dashboard in the Merchello backoffice section (`SortOrder` ascending):
 
-**Alias:** `products-missing-images`
+| Alias | Name | Sort | Failure Status | What It Checks |
+| --- | --- | ---: | --- | --- |
+| `products-missing-warehouses` | Products Missing Warehouses | `100` | `Error` | Physical products (`!IsDigitalProduct`) with no warehouse assigned |
+| `unpublished-products` | Unpublished Products | `200` | `Warning` | Products/variants where `!AvailableForPurchase \|\| !CanPurchase` (links directly to the variant) |
+| `products-missing-images` | Products Missing Images | `300` | `Warning` | Product roots with no `RootImages` and no variant `Images` |
+| `option-values-missing-media` | Option Values Missing Images | `400` | `Warning` | Options with `OptionUiAlias == "image"` whose values have `MediaKey == null` |
 
-Finds products that have no images at either the root or variant level. Products without images may display poorly on the storefront.
+**Statuses (`HealthCheckStatus`):** `Success` (no issues), `Warning` (non-critical quality issue), `Error` (critical store functionality issue).
 
-- Checks root-level images first
-- For roots with no images, checks if any variant has images
-- Only flags products where neither root nor any variant has an image
+!!! tip "When to run"
+    Run health checks after bulk CSV imports, migrations, or large catalog updates to catch configuration gaps early.
 
-### Products Missing Warehouses
+## Backoffice API
 
-**Alias:** `products-missing-warehouses`
+All endpoints require an authenticated Umbraco backoffice session (`SectionAccessContent`). Source: [HealthChecksApiController.cs](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello/Controllers/HealthChecksApiController.cs).
 
-Finds products that are not assigned to any warehouse. Without warehouse assignments, products cannot be fulfilled or have shipping calculated.
+| Method | Endpoint | Description |
+| --- | --- | --- |
+| `GET` | `/umbraco/api/v1/health-checks` | List metadata for all discovered health checks (`alias`, `name`, `description`, `icon`, `sortOrder`) |
+| `POST` | `/umbraco/api/v1/health-checks/{alias}/run` | Execute a check and return status, summary, and `affectedCount` (`404` if unknown alias) |
+| `GET` | `/umbraco/api/v1/health-checks/{alias}/details?page=1&pageSize=25` | Paginated list of affected items (`page`/`pageSize` clamp `< 1` to `1`/`25`) |
 
-### Unpublished Products
-
-**Alias:** `unpublished-products`
-
-Finds products that exist in the database but are not published. These products are invisible to customers on the storefront.
-
-### Option Values Missing Media
-
-**Alias:** `option-values-missing-media`
-
-Finds product option values (like color swatches) that are missing their associated media. This can cause broken images in option selectors on the storefront.
-
-## Running Health Checks
-
-### List Available Checks
-
-```
-GET /umbraco/api/v1/health-checks
-```
-
-> **Auth:** All health check endpoints require an authenticated Umbraco backoffice session (content section access).
-
-Returns metadata for all registered health checks:
-
-```json
-[
-  {
-    "alias": "products-missing-images",
-    "name": "Products Missing Images",
-    "description": "Products without any images may display poorly on the storefront.",
-    "icon": "icon-picture",
-    "sortOrder": 300
-  }
-]
-```
-
-### Run a Check
-
-```
-POST /umbraco/api/v1/health-checks/{alias}/run
-```
-
-Returns the check result:
+Example `POST /umbraco/api/v1/health-checks/products-missing-images/run` response:
 
 ```json
 {
@@ -96,13 +42,7 @@ Returns the check result:
 }
 ```
 
-### Get Check Details
-
-```
-GET /umbraco/api/v1/health-checks/{alias}/details?page=1&pageSize=25
-```
-
-Returns a paginated list of affected items:
+Example `GET /umbraco/api/v1/health-checks/products-missing-images/details?page=1&pageSize=25` response:
 
 ```json
 {
@@ -110,7 +50,9 @@ Returns a paginated list of affected items:
     {
       "id": "a1b2c3d4-...",
       "name": "Blue Widget",
-      "editPath": "section/merchello/workspace/merchello-products/edit/products/a1b2c3d4-..."
+      "description": null,
+      "editPath": "section/merchello/workspace/merchello-products/edit/products/a1b2c3d4-...",
+      "imageUrl": null
     }
   ],
   "page": 1,
@@ -120,24 +62,18 @@ Returns a paginated list of affected items:
 }
 ```
 
-The `editPath` field gives you a direct link to fix the issue in the backoffice.
-
-## Interpreting Results
-
-| Status | Meaning |
-|---|---|
-| `Success` | No issues found -- everything looks good |
-| `Warning` | Non-critical issues found -- your store works but could be improved |
-| `Error` | Critical issues found -- these may affect store functionality |
-
-> **Tip:** Run health checks after bulk imports, migrations, or major product catalog changes to catch data quality issues early.
-
 ## Building a Custom Health Check
 
-You can create your own health checks by implementing `IHealthCheck`:
+Implement [`IHealthCheck`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/HealthChecks/Interfaces/IHealthCheck.cs) (`Merchello.Core.HealthChecks.Interfaces`). Model types (`HealthCheckMetadata`, `HealthCheckResult`, `HealthCheckDetailPage`, `HealthCheckDetailItem`, `HealthCheckStatus`) live in namespace `Merchello.Core.HealthChecks`.
 
 ```csharp
-public class ProductsWithoutDescriptionHealthCheck : IHealthCheck
+using Merchello.Core.Data;
+using Merchello.Core.HealthChecks;
+using Merchello.Core.HealthChecks.Interfaces;
+using Umbraco.Cms.Persistence.EFCore.Scoping;
+
+public class ProductsWithoutDescriptionHealthCheck(
+    IEFCoreScopeProvider<MerchelloDbContext> efCoreScopeProvider) : IHealthCheck
 {
     public HealthCheckMetadata Metadata => new()
     {
@@ -145,51 +81,38 @@ public class ProductsWithoutDescriptionHealthCheck : IHealthCheck
         Name = "Products Without Description",
         Description = "Products missing a description may perform poorly in search.",
         Icon = "icon-document",
-        SortOrder = 400,
+        SortOrder = 500,
     };
 
     public async Task<HealthCheckResult> ExecuteAsync(CancellationToken ct = default)
     {
-        // Query your data and return the result
-        var count = await CountProductsWithoutDescription(ct);
-
+        var count = await CountMissingDescriptionsAsync(ct);
         return count == 0
-            ? new HealthCheckResult
-            {
-                Status = HealthCheckStatus.Success,
-                Summary = "All products have descriptions."
-            }
-            : new HealthCheckResult
-            {
-                Status = HealthCheckStatus.Warning,
-                Summary = $"{count} product(s) without descriptions.",
-                AffectedCount = count
-            };
+            ? new HealthCheckResult { Status = HealthCheckStatus.Success, Summary = "All products have descriptions." }
+            : new HealthCheckResult { Status = HealthCheckStatus.Warning, Summary = $"{count} product(s) without descriptions.", AffectedCount = count };
     }
 
-    public async Task<HealthCheckDetailPage> GetDetailPageAsync(
-        int page, int pageSize, CancellationToken ct = default)
+    public async Task<HealthCheckDetailPage> GetDetailPageAsync(int page, int pageSize, CancellationToken ct = default)
     {
-        // Return paginated details for affected items
+        // Query affected items and return paginated HealthCheckDetailItem records with EditPath
     }
 }
 ```
 
-Register it in your DI container and it will appear automatically in the health checks UI.
+**Auto-discovery (no DI registration needed):** [`HealthCheckService`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/HealthChecks/Services/HealthCheckService.cs) resolves all `IHealthCheck` implementations through [`ExtensionManager`](../extending/extension-manager.md) (with constructor DI via `IServiceProvider`). If your check lives in an external assembly not yet loaded at startup, pass that assembly to `AddMerchello(pluginAssemblies)`.
 
 ## Key Files
 
-| File | Description |
-|---|---|
-| `Merchello.Core/HealthChecks/Interfaces/IHealthCheck.cs` | Interface implemented by every check |
-| `Merchello.Core/HealthChecks/Models/HealthCheckMetadata.cs` | Metadata record |
-| `Merchello.Core/HealthChecks/Models/HealthCheckResult.cs` | Result model (status + summary + count) |
-| `Merchello.Core/HealthChecks/Models/HealthCheckStatus.cs` | Status enum (`Success`, `Warning`, `Error`) |
-| `Merchello.Core/HealthChecks/Services/HealthCheckService.cs` | Resolves and runs registered checks |
-| `Merchello.Core/HealthChecks/BuiltIn/` | Built-in checks (`ProductsMissingImages`, `ProductsMissingWarehouses`, `UnpublishedProducts`, `OptionValuesMissingMedia`) |
-| `Merchello/Controllers/HealthChecksApiController.cs` | Admin API (`GET/POST /umbraco/api/v1/health-checks`) |
+| File | Role |
+| --- | --- |
+| `src/Merchello.Core/HealthChecks/Interfaces/IHealthCheck.cs` | Health check contract |
+| `src/Merchello.Core/HealthChecks/Models/` | `HealthCheckMetadata`, `HealthCheckResult`, `HealthCheckDetailPage`, `HealthCheckDetailItem`, `HealthCheckStatus` |
+| `src/Merchello.Core/HealthChecks/Services/HealthCheckService.cs` | Discovers and runs checks via `ExtensionManager` |
+| `src/Merchello.Core/HealthChecks/BuiltIn/` | Built-in catalog checks |
+| `src/Merchello/Controllers/HealthChecksApiController.cs` | Admin API (`/umbraco/api/v1/health-checks`) |
 
 ## Related Topics
 
-- [Products](../products/)
-- [Store Configuration](../store-configuration/)
+- [Products Overview](../products/products-overview.md)
+- [Store Settings](../store-configuration/store-settings.md)
+- [Extension Manager](../extending/extension-manager.md)

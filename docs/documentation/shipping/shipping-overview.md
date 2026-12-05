@@ -1,58 +1,44 @@
 # Shipping System Overview
 
-Merchello's shipping system supports both flat-rate configured shipping and dynamic real-time carrier rates. This guide covers the architecture, how the pieces fit together, and the key concepts you need to understand.
+Merchello supports flat-rate destination-based shipping and dynamic real-time carrier rates, organized around warehouses and order groups.
 
-## Key Concepts
+## Provider Types & Built-in Providers
 
-### Flat-Rate vs Dynamic Providers
+| Provider | Key | Type | Live Rates | Delivery Dates | Tracking | International |
+| -------- | --- | ---- | ---------- | -------------- | -------- | ------------- |
+| [Flat Rate](flat-rate-shipping.md) | `flat-rate` | Static (DB lookup) | No | Yes | No | Yes |
+| [FedEx](dynamic-shipping-providers.md#fedex) | `fedex` | Dynamic (REST API) | Yes | No | Yes | Yes |
+| [UPS](dynamic-shipping-providers.md#ups) | `ups` | Dynamic (REST API) | Yes | No | Yes | Yes |
 
-Merchello has two types of shipping providers:
+- **Flat-rate providers** resolve pre-configured costs from `ShippingOption`, `ShippingCost`, weight tiers, and postcode rules with no external API calls.
+- **Dynamic providers** (`ConfigCapabilities.UsesLiveRates = true`) fetch live rates from carrier APIs using package weights, dimensions, and origin/destination addresses. They discover services dynamically per route (filtered and marked up via `WarehouseProviderConfig`) or by configured `ServiceType`.
 
-**Flat-rate providers** use pre-configured destination-based costs:
-- You set up shipping options with costs per country/state
-- Costs are looked up from the database at checkout
-- No external API calls needed
-- Example: "Standard Shipping: $5.99 to US, $12.99 to UK"
-
-**Dynamic providers** fetch live rates from carrier APIs:
-- Real-time quotes from FedEx, UPS, etc.
-- Rates vary by package weight, dimensions, and destination
-- Requires API credentials and network access
-- Example: "FedEx Ground: $8.47 (calculated by FedEx)"
-
-### Shipping Options
-
-A shipping option represents a service level (e.g., "Standard Shipping", "Express Delivery"). For flat-rate providers, each option has associated costs by destination. For dynamic providers, shipping options are created per carrier service type.
-
-### Shipping Groups
-
-At checkout, basket items are grouped by warehouse. Each group has its own set of available shipping options. This handles the common scenario where items ship from different warehouses.
-
----
+!!! important "Never mix live-rate providers with fixed costs"
+    Dynamic providers (`UsesLiveRates = true`) must not rely on fixed-cost entries in the database. If you want a carrier-named option at a fixed price (e.g., "FedEx Ground $8.99"), create it with `ProviderKey = "flat-rate"`.
 
 ## Architecture
 
-Shipping functionality is split across three services:
+Shipping is split across three core services:
 
-| Service | Purpose | Source |
-|---------|---------|--------|
-| `IShippingService` | Business logic and orchestration for basket/product shipping | [IShippingService.cs](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Shipping/Services/Interfaces/IShippingService.cs) |
-| `IShippingQuoteService` | Fetches quotes from shipping providers (FedEx, UPS, flat-rate) | [IShippingQuoteService.cs](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Shipping/Services/Interfaces/IShippingQuoteService.cs) |
-| `IShippingCostResolver` | Resolves costs from flat-rate shipping option configurations | [ShippingCostResolver.cs](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Shipping/Services/ShippingCostResolver.cs) |
+| Service | Responsibility | Source |
+| ------- | -------------- | ------ |
+| `IShippingService` | Basket/product shipping orchestration; calls the active `IOrderGroupingStrategy` | [IShippingService.cs](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Shipping/Services/Interfaces/IShippingService.cs) |
+| `IShippingQuoteService` | Quote retrieval and 10-minute caching (`shipping-quote:` prefix, `shipping-quotes` tag) | [IShippingQuoteService.cs](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Shipping/Services/Interfaces/IShippingQuoteService.cs) |
+| `IShippingCostResolver` | Single source of truth for flat-rate base cost and weight-tier resolution | [ShippingCostResolver.cs](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Shipping/Services/ShippingCostResolver.cs) |
 
-> **Invariant (CLAUDE.md):** `IShippingService.GetShippingOptionsForBasket()` is the basket-level entry point; it uses the active `IOrderGroupingStrategy` internally. `IShippingQuoteService.GetQuotes*()` is the source of truth for quote retrieval. `ShippingCostResolver.ResolveBaseCost()` is the single source of truth for the flat-rate fallback chain -- do not reimplement the match logic anywhere else.
+!!! important "Single sources of truth"
+    Always call `IShippingService.GetShippingOptionsForBasket()` for basket options, `IShippingQuoteService.GetQuotes*()` for quotes, and `IShippingCostResolver.ResolveBaseCost()` for flat-rate fallback resolution. Do not reimplement cost-matching logic elsewhere.
 
-### Cost Resolution Priority
+### Flat-Rate Cost Resolution Priority
 
-For flat-rate shipping, costs are resolved in this strict priority order by [`ShippingCostResolver.ResolveBaseCost()`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Shipping/Services/ShippingCostResolver.cs):
+[`ShippingCostResolver.ResolveBaseCost()`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Shipping/Services/ShippingCostResolver.cs) evaluates destination costs in strict order:
 
-1. **State/Region** -- A cost entry matching the exact country + state/province code
-2. **Country** -- A cost entry matching the country code with no region
-3. **Universal** -- A cost entry with country code `*` (wildcard, no region)
-4. **Fixed Cost** -- The shipping option's fallback `FixedCost` (normalized to `0` for flat-rate when null)
+1. **State/Region** — exact country + region code (e.g., `US` + `CA`)
+2. **Country** — country code with no region (e.g., `US`)
+3. **Universal** — wildcard `*` with no region
+4. **Fixed Cost** — option's `FixedCost` fallback (normalized to `0` for `flat-rate` when `null`)
 
 ```csharp
-// IShippingCostResolver resolves in priority order
 decimal? cost = shippingCostResolver.ResolveBaseCost(
     costs: shippingOption.ShippingCosts,
     countryCode: "US",
@@ -60,122 +46,77 @@ decimal? cost = shippingCostResolver.ResolveBaseCost(
     fixedCostFallback: shippingOption.FixedCost);
 ```
 
-> **Dynamic providers (`UsesLiveRates = true`) must NOT rely on fixed-cost entries.** Carrier rates are fetched live from the provider API at checkout. If you need a flat-rate option named after a carrier (e.g., "FedEx Ground" at a fixed $8.99), create it with `ProviderKey = "flat-rate"` rather than `ProviderKey = "fedex"`.
+### Warehouse-Based Allocation
 
-### Warehouse-Based Shipping
+Each warehouse defines serviceable countries/regions, assigned shipping options, optional dynamic provider configs (`WarehouseProviderConfig`), and stock priority. At checkout, items are allocated to warehouses in order:
 
-Shipping is warehouse-centric. Each warehouse:
-
-- Has service regions (countries/states it can ship to)
-- Has shipping options assigned to it
-- Can have dynamic provider configurations (FedEx, UPS)
-- Has priority ordering for stock allocation
-
-At checkout, items are allocated to warehouses based on:
-1. `ProductRootWarehouse` priority ordering
-2. Service region eligibility (can this warehouse ship there?)
+1. `ProductRootWarehouse.PriorityOrder`
+2. Service region eligibility (`Warehouse.CanServeRegion()`)
 3. Stock availability (`Stock - Reserved >= quantity`)
-
----
 
 ## Shipping vs Fulfilment
 
-Merchello keeps shipping (customer-facing rate quoting) strictly separate from fulfilment (back-of-house 3PL workflow). This is a CLAUDE.md invariant:
+Merchello keeps customer-facing rate quoting strictly separate from back-of-house logistics:
 
-| Concern | Shipping | Fulfilment |
-|---------|----------|------------|
-| Purpose | Customer-facing rates and delivery options | 3PL submission, status tracking, inventory sync |
-| When | At checkout (before payment) | After payment (order processing) |
-| Who sees it | The customer | The warehouse/3PL |
+| Concern | Shipping (`IShippingProvider`) | Fulfilment (`IFulfilmentProvider`) |
+| ------- | ------------------------------ | ---------------------------------- |
+| Purpose | Checkout rates and delivery options | 3PL submission, status tracking, inventory sync |
+| Lifecycle | Checkout (before payment) | Post-payment order processing |
 | Built-in providers | Flat Rate, FedEx, UPS | ShipBob, Supplier Direct |
-| Interfaces | `IShippingProvider` | `IFulfilmentProvider` |
 
-**Never mix carrier quoting logic (shipping) with warehouse submission logic (fulfilment).** The shipping service category inferred at checkout (`Standard`, `Express`, `Overnight`, `Economy`) is passed to fulfilment providers, which map it to their own method names -- that is the only bridge. See [Fulfilment Overview](../fulfilment/fulfilment-overview.md).
+Never mix carrier quoting logic with warehouse submission logic. The only bridge is the inferred `ShippingServiceCategory` (`Standard`, `Express`, `Overnight`, `Economy`), which fulfilment providers map to their own shipping method names. See [Fulfilment Overview](../fulfilment/fulfilment-overview.md).
 
----
+## Checkout Flow & Selection Key Contract
 
-## Checkout Flow
+1. Customer enters a shipping address (country/region).
+2. `IShippingService.GetShippingOptionsForBasket()` delegates to the active `IOrderGroupingStrategy` to group shippable items by warehouse.
+3. Each group resolves flat-rate options (including grouped package weight tiers) and live carrier quotes (unless blocked).
+4. Customer selects one option per group; totals recalculate and selections + dynamic `QuotedCosts` are saved to the checkout session.
 
-Here's how shipping works during checkout:
+Shipping selections use a stable wire-protocol key contract parsed by [`SelectionKeyExtensions.TryParse()`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Shipping/Extensions/SelectionKeyExtensions.cs):
 
-1. **Customer enters address** -- the checkout initializes with their country/state
-2. **Order grouping** -- items are grouped by warehouse based on stock and service regions
-3. **Quote fetching** -- each group gets shipping options:
-   - Flat-rate: costs looked up from `ShippingCost` table
-   - Dynamic: live rates fetched from carrier APIs
-4. **Customer selects shipping** -- one option per group
-5. **Totals calculated** -- shipping costs added to the basket total
-6. **Selection stored** -- shipping selections saved in the checkout session
+| Type | Format | Example | Parsed Output |
+| ---- | ------ | ------- | ------------- |
+| Flat-rate | `so:{guid}` | `so:a1b2c3d4-...` | `shippingOptionId` (legacy plain GUID also accepted) |
+| Dynamic | `dyn:{provider}:{serviceCode}` | `dyn:fedex:FEDEX_GROUND` | `providerKey`, `serviceCode` |
 
-### Selection Key Contract
+During order creation, parsed keys populate `Order.ShippingProviderKey`, `Order.ShippingServiceCode`, and `Order.ShippingServiceName`. Preserve `QuotedCosts` in the checkout session so dynamic rates shown at selection time match what the customer pays.
 
-Shipping selections use a stable key format that must remain unchanged:
+### Product Shipping Restrictions
 
-| Type | Format | Example |
-|------|--------|---------|
-| Flat-rate | `so:{guid}` | `so:abc12345-...` |
-| Dynamic | `dyn:{provider}:{serviceCode}` | `dyn:fedex:FEDEX_GROUND` |
-
-These keys are parsed by [`SelectionKeyExtensions.TryParse()`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Shipping/Extensions/SelectionKeyExtensions.cs) into order fields (`ShippingProviderKey`, `ShippingServiceCode`, `ShippingServiceName`) and must remain stable across the checkout flow and any custom grouping strategies.
-
-> **Invariant (CLAUDE.md):** Treat this contract as wire-protocol. Checkout, order edit, notifications, and fulfilment all rely on it. Keep the parsed rate in `QuotedCosts` so dynamic rates seen at selection time are what the customer pays.
-
----
-
-## Product Shipping Restrictions
-
-Products can be restricted from certain shipping methods:
-
-- **`ProductRoot.AllowExternalCarrierShipping = false`** blocks dynamic carrier options for those products (only flat-rate options are shown)
-- **Non-shippable products** (digital, services) are excluded from shipping groups entirely
-- **Weight and dimensions** from the product's package configuration are sent to carrier APIs
-
----
-
-## Built-in Providers
-
-| Provider | Type | Live Rates | Tracking | International |
-|----------|------|------------|----------|---------------|
-| Flat Rate | Static | No | No | Yes |
-| FedEx | Dynamic | Yes | Yes | Yes |
-| UPS | Dynamic | Yes | Yes | Yes |
-
-See [Flat Rate Shipping](flat-rate-shipping.md) and [Dynamic Shipping Providers](dynamic-shipping-providers.md) for detailed setup guides.
-
----
+- **`ProductRoot.AllowExternalCarrierShipping = false`** — suppresses dynamic carrier options for the entire shipping group containing that product (flat-rate only).
+- **`ProductRoot.IsDigitalProduct = true`** — excluded from shipping groups entirely.
+- **Allow/Exclude Lists** — `Product.ShippingRestrictionMode` (`None`, `AllowList`, `ExcludeList`) filters `AllowedShippingOptions` / `ExcludedShippingOptions`.
+- **Package Configuration** — weights and dimensions drive weight tiers and live carrier quotes.
 
 ## IShippingService Reference
 
 Defined in [`IShippingService.cs`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Shipping/Services/Interfaces/IShippingService.cs):
 
 | Method | Purpose |
-|--------|---------|
-| `GetShippingOptionsForBasket(parameters, ct)` | Get grouped shipping options for the basket (uses the active `IOrderGroupingStrategy` internally) |
-| `GetShippingSummaryForReview(basket, address, selections, ct)` | Get shipping summary for order review |
-| `GetRequiredWarehouses(basket, address, ct)` | Determine which warehouses are needed to fulfill the basket |
-| `GetAllShippingOptions(ct)` | List all shipping options in the system |
-| `GetShippingOptionsForProductAsync(productId, country, region, ct)` | Get options for a product detail page |
-| `GetShippingOptionByIdAsync(id, ct)` | Get a specific shipping option |
-| `GetShippingOptionsForWarehouseAsync(warehouseId, country, state, ct)` | Get options for a warehouse to a destination |
-| `GetFulfillmentOptionsForProductAsync(productId, country, state, ct)` | Get best warehouse for a product at a destination |
-| `GetDefaultFulfillingWarehouseAsync(productId, ct)` | Get default warehouse for a product when no address is known |
-
----
+| ------ | ------- |
+| `GetShippingOptionsForBasket(parameters, ct)` | Grouped shipping options for a basket via the active `IOrderGroupingStrategy` |
+| `GetShippingSummaryForReview(basket, address, selections, ct)` | Shipping summary for order review |
+| `GetRequiredWarehouses(basket, address, ct)` | Warehouses required to fulfil the basket |
+| `GetAllShippingOptions(ct)` | All configured shipping options |
+| `GetShippingOptionsForProductAsync(productId, country, region, ct)` | Product-page delivery estimates |
+| `GetShippingOptionByIdAsync(id, ct)` | Single shipping option by ID |
+| `GetShippingOptionsForWarehouseAsync(warehouseId, country, state, ct)` | Eligible options for a warehouse to a destination |
+| `GetFulfillmentOptionsForProductAsync(productId, country, state, ct)` | Best fulfilling warehouse and stock status for a destination |
+| `GetDefaultFulfillingWarehouseAsync(productId, ct)` | Default highest-priority warehouse with stock when no address is known |
 
 ## Shipping Tax
 
-Shipping can be taxable depending on jurisdiction. Merchello supports four shipping tax modes:
+Shipping tax configuration is queried from [`ITaxProviderManager.GetShippingTaxConfigurationAsync(countryCode, stateCode)`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Tax/Providers/Interfaces/ITaxProviderManager.cs) as a [`ShippingTaxConfigurationResult`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Tax/Providers/Models/ShippingTaxConfigurationResult.cs):
 
 | Mode | Behavior |
-|------|----------|
-| `NotTaxed` | Shipping is not taxable |
-| `FixedRate` | Apply the returned fixed tax rate to shipping |
-| `Proportional` | Tax rate is a weighted average of basket item tax rates (EU/UK VAT) |
-| `ProviderCalculated` | Tax provider determines from full order context (e.g., Avalara) |
+| ---- | -------- |
+| `NotTaxed` | Shipping is exempt from tax |
+| `FixedRate` | Applies the returned fixed tax rate to shipping |
+| `Proportional` | Weighted average of basket item tax rates (EU/UK VAT) via [`ITaxCalculationService.CalculateProportionalShippingTax()`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Tax/Services/Interfaces/ITaxCalculationService.cs) |
+| `ProviderCalculated` | Active tax provider calculates shipping tax from full order context (e.g., Avalara) |
 
-The shipping tax configuration is queried via [`ITaxProviderManager.GetShippingTaxConfigurationAsync(countryCode, stateCode)`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Tax/Providers/Interfaces/ITaxProviderManager.cs) and returned as a [`ShippingTaxConfigurationResult`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Tax/Providers/Models/ShippingTaxConfigurationResult.cs). Proportional math is centralized in [`ITaxCalculationService.CalculateProportionalShippingTax()`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Tax/Services/Interfaces/ITaxCalculationService.cs). See [Shipping Tax](../tax/shipping-tax.md) for the full model.
-
-> **Invariant (CLAUDE.md):** Never hardcode shipping tax rates. Always query the tax provider. Never reimplement the proportional formula outside `ITaxCalculationService`.
+Never hardcode shipping tax rates or reimplement the proportional formula outside `ITaxCalculationService`. See [Shipping Tax](../tax/shipping-tax.md).
 
 ## Related Topics
 
@@ -183,8 +124,8 @@ The shipping tax configuration is queried via [`ITaxProviderManager.GetShippingT
 - [Dynamic Shipping Providers](dynamic-shipping-providers.md)
 - [Order Grouping Strategies](order-grouping.md)
 - [Package Configuration](package-configuration.md)
-- [Shipments (Fulfilment Records)](shipments.md)
-- [Checkout -- Shipping Selection](../checkout/checkout-shipping.md)
+- [Shipments](shipments.md)
+- [Checkout Shipping Selection](../checkout/checkout-shipping.md)
 - [Fulfilment Overview](../fulfilment/fulfilment-overview.md)
 - [Tax Overview](../tax/tax-overview.md)
 - [Creating Shipping Providers](../extending/creating-shipping-providers.md)

@@ -1,147 +1,95 @@
 # Product Import and Export
 
-Merchello supports bulk product import and export through CSV files in the backoffice. The CSV format is compatible with Shopify, making it straightforward to migrate from a Shopify store or use familiar spreadsheet tools like Excel and Google Sheets.
+Merchello supports asynchronous bulk CSV import and export using a Shopify-compatible schema. Runs execute in the background via `ProductSyncWorkerJob`, with artifact and run cleanup handled by `ProductSyncCleanupJob`.
 
-## Import and Export in the Backoffice
+## Backoffice Workflow and API
 
-Go to the **Product Import/Export** section in the Umbraco backoffice to import or export products. The workflow is:
+Open **Product Import/Export** in the Umbraco backoffice (backed by `/umbraco/api/v1/product-sync/*` endpoints: `POST /imports/validate`, `POST /imports/start`, `POST /exports/start`, `GET /runs`, `GET /runs/{id}`, `GET /runs/{id}/issues`, `GET /runs/{id}/download`):
 
-1. **Import:** Upload a CSV, validate it, then start the import. It runs in the background.
-2. **Export:** Choose a profile and click export. Once complete, download the CSV from the run history.
+1. **Import:** Upload a CSV, run validation, then start the import. Only one import may be queued or running at a time (concurrent requests return `409 Conflict`).
+2. **Export:** Select a profile and start an export, then download the generated CSV from run history once `Completed`.
 
-Only one import runs at a time. A run history section shows progress and any issues.
+## Profiles
 
-## Import Profiles
+| Profile | Use Case | Add-on Option Behavior on Update |
+|---------|----------|----------------------------------|
+| **Shopify Strict** (`ShopifyStrict`) | Migrating from Shopify or editing standard Shopify CSVs | Preserves existing Merchello add-on options on matched products |
+| **Merchello Extended** (`MerchelloExtended`) | Full Merchello CSV round-trips; adds 4 `Merchello:*` JSON columns | Replaces add-on options from `Merchello:AddonOptionsJson` |
 
-There are two CSV profiles:
+## CSV Structure
 
-| Profile | When to use |
-|---------|-------------|
-| **Shopify Strict** | Migrating from Shopify, or working with standard Shopify-format CSV files. Uses only standard Shopify columns. |
-| **Merchello Extended** | Full Merchello round-trips. Includes everything in Shopify Strict plus additional columns for add-on options, option type mappings, and extended data. |
-
-If you are coming from Shopify, use **Shopify Strict**. If you are exporting from Merchello and re-importing later (for example, bulk editing in a spreadsheet), use **Merchello Extended** to preserve all Merchello-specific data.
-
-## CSV Format
-
-### How products are structured
-
-Each row represents a single **variant**. Products with multiple variants use multiple rows sharing the same `Handle` value. The first row for each handle carries product-level information (title, description, images). Subsequent rows only need variant-specific columns filled in.
-
-**Example: A t-shirt with two sizes**
+Each row represents a **variant**. Multi-variant products share the same `Handle`; the first row supplies product-level fields (`Title`, `Body (HTML)`, `Image Src`), and subsequent rows supply variant fields:
 
 | Handle | Title | Option1 Name | Option1 Value | Variant SKU | Variant Price |
-|--------|-------|---------------|---------------|-------------|---------------|
-| classic-tee | Classic T-Shirt | Size | Small | TEE-SM | 19.99 |
-| classic-tee | | Size | Large | TEE-LG | 19.99 |
+|--------|-------|--------------|---------------|-------------|---------------|
+| `classic-tee` | Classic T-Shirt | Size | Small | `TEE-SM` | `19.99` |
+| `classic-tee` | | Size | Large | `TEE-LG` | `19.99` |
 
-**Example: A simple product with no variants**
+Simple products use a single row with no option columns (`Handle`, `Title`, `Variant SKU`, `Variant Price`).
 
-| Handle | Title | Variant SKU | Variant Price |
-|--------|-------|-------------|---------------|
-| leather-wallet | Leather Wallet | WALLET-01 | 49.99 |
+## Column Reference
 
-### Column reference
+### Mapped Product and Variant Columns
 
-#### Required columns
+| Column | Import Behavior |
+|--------|-----------------|
+| `Handle` *(required)* | Matches `ProductRoot.RootUrl` (case-insensitive) and sets URL slug for new products |
+| `Title` | Sets `ProductRoot.RootName` (falls back to existing name or `Handle`; warning if empty on first row) |
+| `Body (HTML)` | Stored as TipTap JSON on `ProductRoot.Description` |
+| `Vendor` | Sets `ProductRoot.ShoppingFeedBrand` and `ExtendedData["Shopify:Vendor"]` |
+| `Type` | Matches existing `ProductType` by name or creates it; falls back to existing type or creates `"Default"` |
+| `Tags` / `Product Category` | Stored in `ProductRoot.ExtendedData` (`Shopify:Tags`, `Shopify:ProductCategory`) |
+| `Published` | Accepts `TRUE`/`FALSE`/`1`/`0` (default `true`); sets `AvailableForPurchase` and `CanPurchase` |
+| `Option1–3 Name` & `Value` | Up to 3 variant options (`IsVariant = true`); `OptionTypeAlias` inferred from name unless mapped |
+| `Variant SKU` / `Variant Barcode` | Sets `Product.Sku` / `Product.Gtin` |
+| `Variant Price` / `Cost per item` | Sets `Product.Price` / `Product.CostOfGoods` |
+| `Variant Compare At Price` | When greater than `Variant Price`, sets `OnSale = true` and `PreviousPrice` |
+| `Variant Tax Code` | Matches existing `TaxGroup` by name; unknown or missing codes fall back to auto-created 0% `"No Tax"` (warning for unknown codes) |
+| `Image Src` / `Variant Image` | Downloads public HTTP/HTTPS image URLs into Umbraco Media Library for root / variant images |
 
-| Column | Description |
-|--------|-------------|
-| `Handle` | A URL-friendly identifier for the product (e.g. `classic-tee`). All variant rows for the same product must share the same handle. |
+### Merchello Extended Columns (`MerchelloExtended` Only)
 
-#### Product columns
+| Column | Behavior |
+|--------|----------|
+| `Merchello:AddonOptionsJson` | JSON array of add-on (`IsVariant = false`) options to save on the product root |
+| `Merchello:OptionTypeMapJson` | JSON object mapping option names to `OptionTypeAlias` values (falls back to inference if invalid) |
+| `Merchello:RootExtendedDataJson` | JSON object merged into `ProductRoot.ExtendedData` |
+| `Merchello:VariantExtendedDataJson` | Ignored on import (`variant_extended_data_ignored` warning); exported empty |
 
-These are set on the first row for each handle.
+### Accepted Shopify Compatibility Columns (Not Mapped on Import)
 
-| Column | Description |
-|--------|-------------|
-| `Title` | The product name. |
-| `Body (HTML)` | Product description. Supports HTML. |
-| `Vendor` | The vendor or brand name. |
-| `Type` | Product type or category label. |
-| `Tags` | Comma-separated tags (e.g. `summer, cotton, sale`). |
-| `Published` | Whether the product is visible on the storefront. Use `TRUE` or `FALSE`. |
-| `Image Src` | A public URL to the main product image. Merchello downloads this and adds it to the Umbraco media library. |
-| `Image Position` | Numeric position for ordering multiple images. |
-| `Image Alt Text` | Alt text for the product image. |
-| `Collection` | Collection name. Mapped during import but collections are not created automatically. |
+The schema accepts standard Shopify columns so raw Shopify exports validate cleanly, though these fields are **not** written to Merchello entities:
 
-#### Variant columns
+- **`Collection`** — emits a `collection_ignored` warning; raw string is stored only in `ExtendedData["Shopify:Collection"]` and is **not** assigned to `ProductCollection`.
+- **`Variant Inventory Qty`** — emits an `inventory_qty_ignored` warning; ignored on import (no warehouse assignment) and blank on export.
+- **`Status`** — emits a `status_ignored` warning (`Published` controls availability; export writes `active`/`draft`).
+- **`Metafield:*`** — passes validation so Shopify exports with metafield columns do not fail, but values are not persisted (use `Merchello:RootExtendedDataJson` for custom root metadata).
+- **Other Shopify columns** — `Image Position`, `Image Alt Text`, `Variant Grams`, `Variant Weight Unit`, `Variant Requires Shipping`, `Variant Taxable`, `Gift Card`, `SEO Title`, `SEO Description`, `Google Shopping / *`, and market columns are accepted during validation without mapping.
 
-These are set per row (per variant).
+## Product Matching and Updates
 
-| Column | Description |
-|--------|-------------|
-| `Option1 Name` / `Option1 Value` | First variant option, e.g. Name: `Size`, Value: `Large`. Up to 3 options supported. |
-| `Option2 Name` / `Option2 Value` | Second variant option. |
-| `Option3 Name` / `Option3 Value` | Third variant option. |
-| `Variant SKU` | The SKU for this variant. |
-| `Variant Price` | The selling price. |
-| `Variant Compare At Price` | The original or "compare at" price (used for showing discounts). |
-| `Cost per item` | Your cost price for this variant. |
-| `Variant Inventory Qty` | Stock quantity. Note: this is recorded but not assigned to specific warehouses during import. |
-| `Variant Barcode` | Barcode or UPC. |
-| `Variant Image` | A public URL to a variant-specific image. |
-| `Variant Grams` | Weight in grams. |
-| `Variant Weight Unit` | Weight unit (`g`, `kg`, `lb`, `oz`). |
-| `Variant Tax Code` | Tax code for this variant. |
-| `Variant Requires Shipping` | Whether the variant needs shipping (`TRUE` / `FALSE`). |
-| `Variant Taxable` | Whether the variant is taxable (`TRUE` / `FALSE`). |
+For each distinct `Handle`, Merchello resolves an existing product root in order:
 
-#### Merchello Extended columns
+1. **Handle match:** Case-insensitive match against `ProductRoot.RootUrl`.
+2. **SKU fallback:** Matches `Variant SKU` values against `Product.Sku`. If SKUs match multiple different product roots, the handle fails with `ambiguous_sku_match`.
 
-These additional columns are only available with the **Merchello Extended** profile.
+Matched products are updated; unmatched handles create a new `ProductRoot`.
 
-| Column | Description |
-|--------|-------------|
-| `Merchello:AddonOptionsJson` | JSON defining add-on (non-variant) options for the product. |
-| `Merchello:OptionTypeMapJson` | JSON mapping option names to Merchello option type aliases. |
-| `Merchello:RootExtendedDataJson` | JSON containing product root extended data (custom metadata). |
-| `Merchello:VariantExtendedDataJson` | JSON containing variant extended data. Currently read-only during export; not applied during import. |
+> **Warning:** Updating an existing product replaces its variant options and variant matrix to match the CSV. Include every variant you want to keep.
 
-#### Metafield columns
+## Image Handling and Settings
 
-Both profiles support custom metadata columns using the `Metafield:` prefix. For example, `Metafield:custom.care_instructions` would store care instructions as product metadata.
+- Images are downloaded only from public HTTP/HTTPS URLs (SSRF-validated on initial URL and redirects), verified by content type and magic bytes (JPEG, PNG, GIF, WebP, BMP, TIFF, AVIF), deduplicated per handle, and saved under `{MediaImportRootFolderName}/{handle}` (default `Products/{handle}`).
+- **Continue on image failure** (`ContinueOnImageFailure`): `false` (default) fails the handle on any image error; `true` logs a warning and imports the product without the failed image.
+- Configure limits under `Merchello:ProductSync` (`ProductSyncSettings`): `MaxCsvBytes` (`15728640` / 15 MB), `MaxImageBytes` (`20971520` / 20 MB), `ImageDownloadTimeoutSeconds` (`30`), `MaxImageRedirects` (`5`), `MaxValidationIssuesReturned` (`1000`), `WorkerIntervalSeconds` (`10`), `RunRetentionDays` (`90`), `ArtifactRetentionDays` (`30`), `MediaImportRootFolderName` (`"Products"`).
 
-## How Product Matching Works
+## Shopify Migration and Limitations
 
-When importing, Merchello checks whether products already exist before creating new ones:
+To migrate from Shopify: export products as CSV from Shopify Admin (**Products > Export**), upload under **Product Import/Export** with the **Shopify Strict** profile, validate, and import.
 
-1. **Handle match**: The CSV `Handle` is matched against existing product slugs.
-2. **SKU fallback**: If no handle match is found, the `Variant SKU` is checked against existing variants.
+Current limitations:
 
-- If a match is found, the existing product is **updated** with the CSV data.
-- If no match is found, a **new product** is created.
-
-> **Important**: When updating an existing product, the variant structure is **replaced to match the CSV file**. Any variants that exist in Merchello but are not in the CSV will be removed. Make sure your CSV contains all variants you want to keep.
-
-## How Images Are Handled
-
-When your CSV includes image URLs (`Image Src` or `Variant Image` columns), Merchello downloads each image and stores it in the Umbraco media library.
-
-- Images are only downloaded from public HTTP/HTTPS URLs.
-- If the same image URL appears multiple times, it is only downloaded once.
-- Images are organised by product handle in the media library.
-
-If an image fails to download, the result depends on the **Continue on image failure** setting in the import dialog:
-
-- **Off** (default): The product is flagged as failed.
-- **On**: The product is created without the image. You can add images manually later.
-
-## Shopify Migration
-
-If you are migrating from Shopify, the process is:
-
-1. Export your products from Shopify as CSV (Shopify admin > Products > Export).
-2. In the Merchello backoffice, go to Product Import/Export.
-3. Select the **Shopify Strict** profile.
-4. Upload, validate, and import.
-
-The Shopify CSV format maps directly to Merchello's product structure. Handle, title, options, variants, pricing, images, and tags all carry across.
-
-## Current Limitations
-
-- **Product filter mapping**: Filters are not created or assigned from CSV data.
-- **Collection creation**: Collection names in the CSV are mapped to existing collections but new collections are not created automatically.
-- **Warehouse assignment**: Inventory quantities are recorded but not assigned to specific warehouses.
-- **Variant extended data import**: The `Merchello:VariantExtendedDataJson` column is included in exports but not applied during import.
+- **Collections & filters:** Neither `ProductCollection` memberships nor `ProductFilter` assignments are imported from CSV.
+- **Warehouses & stock:** `Variant Inventory Qty` is ignored; assign warehouses and stock levels after import.
+- **Variant option cap:** Shopify CSV supports at most 3 variant options (`Option1`–`Option3`); exporting a product with more than 3 variant options truncates to the first 3 with a `variant_options_truncated` warning.
+- **Variant extended data & metafields:** `Merchello:VariantExtendedDataJson` and `Metafield:*` values are not imported.

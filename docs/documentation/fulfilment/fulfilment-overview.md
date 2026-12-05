@@ -1,111 +1,73 @@
 # Fulfilment System Overview
 
-Merchello separates **shipping** (customer-facing rates and delivery options) from **fulfilment** (the behind-the-scenes logistics of actually getting products to the customer). Shipping providers determine what the customer sees at checkout, while fulfilment providers handle 3PL submission, tracking, and inventory sync after the order is placed.
+Merchello keeps **shipping** (customer-facing checkout rates) strictly separate from **fulfilment** (post-payment 3PL order submission, tracking, and inventory sync). This lets you quote rates from one carrier while fulfilling through any 3PL, mix self-fulfilment with 3PLs, or assign different providers per supplier/warehouse.
 
-## Why the Separation Matters
+## Built-in Providers
 
-Your customer picks "Express Shipping" at checkout -- that is the **shipping** system. Once the order is paid, someone needs to pick, pack, and ship it. That is the **fulfilment** system.
-
-This separation means you can:
-
-- Use one carrier for customer-facing rates but fulfil through a different 3PL
-- Have multiple fulfilment providers for different product lines
-- Mix self-fulfilment with 3PL fulfilment in the same store
+| Provider | Key | API Style | Shipments Created | Capabilities |
+| -------- | --- | --------- | ----------------- | ------------ |
+| [ShipBob](shipbob.md) | `shipbob` | `Rest` | Via webhook | Submission, cancellation, webhooks, polling, product & inventory sync |
+| [Supplier Direct](supplier-direct.md) | `supplier-direct` | `Sftp` | On submission | Email/FTP/SFTP order transmission (CSV for FTP/SFTP) |
 
 ## Provider Architecture
 
-Fulfilment providers implement `IFulfilmentProvider` (or extend `FulfilmentProviderBase` for sensible defaults). Providers are discovered automatically through `ExtensionManager`.
+Fulfilment providers implement [`IFulfilmentProvider`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Fulfilment/Providers/Interfaces/IFulfilmentProvider.cs) (or extend [`FulfilmentProviderBase`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Fulfilment/Providers/FulfilmentProviderBase.cs)) and are discovered automatically by `ExtensionManager`.
 
-Every provider declares its capabilities through `FulfilmentProviderMetadata`:
+### Capabilities (`FulfilmentProviderMetadata`)
 
-| Capability | Description |
-| ---------- | ----------- |
-| `SupportsOrderSubmission` | Can submit orders to the 3PL |
-| `SupportsOrderCancellation` | Can cancel orders at the 3PL |
-| `SupportsWebhooks` | Can receive real-time status updates |
-| `SupportsPolling` | Can poll for status changes |
-| `SupportsProductSync` | Can push product catalog to the 3PL |
-| `SupportsInventorySync` | Can pull inventory levels from the 3PL |
-| `CreatesShipmentOnSubmission` | Creates a shipment record immediately (vs. waiting for webhook) |
+| Property | Purpose |
+| -------- | ------- |
+| `SupportsOrderSubmission` / `SupportsOrderCancellation` | Submit or cancel orders at the 3PL |
+| `SupportsWebhooks` / `SupportsPolling` | Real-time inbound webhooks / background status polling |
+| `SupportsProductSync` / `SupportsInventorySync` | Push catalog to 3PL / pull stock levels from 3PL |
+| `CreatesShipmentOnSubmission` | Auto-creates a `Preparing` shipment via `FulfilmentAutoShipmentHandler` on submission (`true` for Supplier Direct, `false` for webhook-driven 3PLs like ShipBob) |
+| `ApiStyle` | `FulfilmentApiStyle`: `Rest` (`0`), `GraphQL` (`1`), or `Sftp` (`2`) |
 
-### API Styles
+### `IFulfilmentProvider` Contract
 
-Providers declare their communication style via `FulfilmentApiStyle`:
+| Group | Methods |
+| ----- | ------- |
+| Configuration & health | `Metadata`, `GetConfigurationFieldsAsync(ct)`, `ConfigureAsync(config, ct)`, `TestConnectionAsync(ct)` |
+| Orders | `SubmitOrderAsync(request, ct)`, `CancelOrderAsync(providerReference, ct)` |
+| Webhooks & testing | `ValidateWebhookAsync(httpRequest, ct)`, `ProcessWebhookAsync(httpRequest, ct)`, `GetWebhookEventTemplatesAsync(ct)`, `GenerateTestWebhookPayloadAsync(request, ct)` |
+| Polling & sync | `PollOrderStatusAsync(providerReferences, ct)`, `SyncProductsAsync(products, ct)`, `GetInventoryLevelsAsync(ct)` |
 
-- **Rest** -- REST API (e.g., ShipBob)
-- **GraphQL** -- GraphQL API
-- **Sftp** -- File-based integration (e.g., Supplier Direct)
+## Order Submission & Trigger Policies
 
-### Key Interfaces
+Provider resolution is hierarchical: **warehouse override > supplier default** (`IFulfilmentService.ResolveProviderForWarehouseAsync()`). Shipping methods map to 3PL method names in priority order: **category mapping (`ServiceCategoryMapping_{Category}`) → `DefaultShippingMethod` → raw `Order.ShippingServiceCode`**.
 
-```csharp
-public interface IFulfilmentProvider
-{
-    FulfilmentProviderMetadata Metadata { get; }
-    Task<FulfilmentOrderResult> SubmitOrderAsync(FulfilmentOrderRequest request, CancellationToken ct);
-    Task<FulfilmentCancelResult> CancelOrderAsync(string providerReference, CancellationToken ct);
-    Task<bool> ValidateWebhookAsync(HttpRequest request, CancellationToken ct);
-    Task<FulfilmentWebhookResult> ProcessWebhookAsync(HttpRequest request, CancellationToken ct);
-    Task<IReadOnlyList<FulfilmentStatusUpdate>> PollOrderStatusAsync(
-        IEnumerable<string> providerReferences, CancellationToken ct);
-    Task<FulfilmentSyncResult> SyncProductsAsync(IEnumerable<FulfilmentProduct> products, CancellationToken ct);
-    Task<IReadOnlyList<FulfilmentInventoryLevel>> GetInventoryLevelsAsync(CancellationToken ct);
-}
-```
+Submission flow:
 
-## Order Submission Flow
+1. `IFulfilmentSubmissionService` checks idempotency (`Order.FulfilmentProviderReference`), trigger policy, and paid-invoice rules, then publishes cancelable `FulfilmentSubmittingNotification`.
+2. `IFulfilmentService` builds a `FulfilmentOrderRequest` (`OrderId`, `OrderNumber`, `LineItems`, `ShippingAddress`, `BillingAddress`, `CustomerEmail`, `CustomerPhone`, `ShippingServiceCode`, `RequestedDeliveryDate`, `InternalNotes`, `ExtendedData`) and calls `SubmitOrderAsync()`.
+3. On success, `ProviderReference` is saved and `FulfilmentSubmittedNotification` fires (triggering `FulfilmentAutoShipmentHandler` at priority `1900`, timeline logging, emails, and webhooks).
 
-When an order is submitted to a fulfilment provider:
+### Trigger Policies
 
-1. A `FulfilmentOrderRequest` is built from the order data (line items, shipping address, customer info)
-2. The provider's `SubmitOrderAsync()` sends it to the 3PL
-3. On success, a `FulfilmentOrderResult` returns with a `ProviderReference` (the 3PL's order ID)
-4. A `FulfilmentSubmittedNotification` fires, which downstream handlers use for timeline logging, email, and webhooks
+- **`OnPaid`** (default) — `FulfilmentOrderSubmissionHandler` (priority `1800`) submits automatically when `PaymentCreatedNotification` confirms full payment.
+- **`ExplicitRelease`** (Supplier Direct only) — Staff release paid orders manually via `POST /umbraco/api/v1/orders/{orderId}/fulfillment/release`.
 
-```csharp
-public record FulfilmentOrderRequest
-{
-    public required Guid OrderId { get; init; }
-    public required string OrderNumber { get; init; }
-    public required IReadOnlyList<FulfilmentLineItem> LineItems { get; init; }
-    public required FulfilmentAddress ShippingAddress { get; init; }
-    public string? ShippingServiceCode { get; init; }
-    public Dictionary<string, object> ExtendedData { get; init; } = [];
-}
-```
+## Status Updates: Webhooks & Polling
 
-### Submission Trigger Policies
+### Inbound Webhooks
 
-Orders can be submitted via two trigger policies:
-
-- **OnPaid** -- Automatically submits when payment is confirmed. The default for most 3PLs.
-- **ExplicitRelease** -- Staff must manually release the order before submission. The order must be paid first. This policy is exclusive to the Supplier Direct provider and does not affect other providers.
-
-The trigger policy is a strategic decision that affects your integration code: `OnPaid` requires no intervention, while `ExplicitRelease` means you need to call the release endpoint or build a staff workflow around it.
-
-## Status Updates
-
-### Webhooks (Real-Time)
-
-When a 3PL sends a webhook, it hits:
+3PLs post real-time updates to:
 
 ```text
 POST /umbraco/merchello/webhooks/fulfilment/{providerKey}
 ```
 
-The controller validates the webhook signature via `ValidateWebhookAsync()`, checks for duplicate webhooks (idempotency via message ID), and calls `ProcessWebhookAsync()` to parse the payload. The result can contain:
+[`FulfilmentWebhookController`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello/Controllers/FulfilmentWebhookController.cs) validates signatures with `ValidateWebhookAsync()`, enforces atomic idempotency via `IFulfilmentService.TryLogWebhookAsync()` (using `webhook-id`, `X-Webhook-Id`, `X-Shiphero-Message-ID`, `X-Request-Id`, or a SHA-256 payload hash fallback), and applies returned status and shipment updates via `ProcessWebhookAsync()`. (Webhook inventory updates are logged; inventory synchronization runs through `IFulfilmentSyncService`.)
 
-- **Status updates** -- Order status changes (e.g., shipped, delivered, cancelled)
-- **Shipment updates** -- Tracking numbers, carrier info, shipped items
-- **Inventory updates** -- Stock level changes from the 3PL
+### Background Jobs & Retry Configuration
 
-### Polling (Background Job)
+Three hosted jobs run automatically:
 
-The `FulfilmentPollingJob` runs on a configurable interval (default: every 15 minutes) and calls `PollOrderStatusAsync()` for providers that support it. Useful as a fallback when webhooks are unreliable.
+- **`FulfilmentPollingJob`** — Polls providers with `SupportsPolling = true` for `Processing`, `PartiallyShipped`, and `Shipped` orders (fallback when webhooks fail).
+- **`FulfilmentRetryJob`** — Checks every minute and retries failed submissions using exponential backoff; non-retryable errors fail fast to `OrderStatus.FulfilmentFailed`. Publishes `FulfilmentSubmissionAttemptFailedNotification` per retryable failure and `FulfilmentSubmissionFailedNotification` on terminal failure.
+- **`FulfilmentCleanupJob`** — Purges expired `FulfilmentSyncLog` and `FulfilmentWebhookLog` records daily.
 
-## Retries and Error Handling
-
-Failed submissions are retried by the `FulfilmentRetryJob` with exponential backoff. Configuration in `appsettings.json`:
+Configuration in `appsettings.json` (`FulfilmentSettings`):
 
 ```json
 {
@@ -115,36 +77,26 @@ Failed submissions are retried by the `FulfilmentRetryJob` with exponential back
       "MaxRetryAttempts": 5,
       "RetryDelaysMinutes": [5, 15, 30, 60, 120],
       "SyncLogRetentionDays": 30,
-      "WebhookLogRetentionDays": 7
+      "WebhookLogRetentionDays": 7,
+      "SupplierDirect": {
+        "Enabled": true
+      }
     }
   }
 }
 ```
 
-After all retry attempts are exhausted, a `FulfilmentSubmissionFailedNotification` fires so you can alert staff via email or webhook.
+## Product & Inventory Sync
 
-## Product and Inventory Sync
-
-Providers that support it can:
-
-- **Push products** to the 3PL via `SyncProductsAsync()` -- sends SKU, name, barcode, dimensions, weight, cost, and HS code
-- **Pull inventory** from the 3PL via `GetInventoryLevelsAsync()` -- returns available, reserved, and incoming quantities per SKU and warehouse
-
-The `FulfilmentCleanupJob` periodically cleans up old sync and webhook logs based on retention settings.
-
-## Built-In Providers
-
-| Provider | Key | Style | Description |
-| -------- | --- | ----- | ----------- |
-| [ShipBob](shipbob.md) | `shipbob` | REST | Full 3PL integration with orders, webhooks, products, and inventory |
-| [Supplier Direct](supplier-direct.md) | `supplier-direct` | SFTP | CSV-based order transmission via email, FTP, or SFTP |
+- **Product sync (`SyncProductsAsync`):** Sends `FulfilmentProduct` records (`ProductId`, `Sku`, `Name`, `Barcode`, `Weight`, `Length`, `Width`, `Height`, `Cost`, `CountryOfOrigin`, `HsCode`, `ExtendedData`).
+- **Inventory sync (`GetInventoryLevelsAsync`):** Returns `FulfilmentInventoryLevel` entries (`Sku`, `WarehouseCode`, `AvailableQuantity`, `ReservedQuantity`, `IncomingQuantity`, `LastUpdated`).
 
 ## Building a Custom Provider
 
-Create a class extending `FulfilmentProviderBase`, set `Metadata` with your provider's capabilities, and override the methods you need. The provider is automatically discovered by `ExtensionManager`.
+Extend `FulfilmentProviderBase`, declare `Metadata`, and override only the operations you support. `ExtensionManager` discovers the class automatically (pass external assemblies to `AddMerchello(pluginAssemblies)` if not loaded at startup):
 
 ```csharp
-public class MyWarehouseProvider : FulfilmentProviderBase
+public class MyWarehouseProvider(IMyWarehouseClient client) : FulfilmentProviderBase
 {
     public override FulfilmentProviderMetadata Metadata => new()
     {
@@ -152,16 +104,15 @@ public class MyWarehouseProvider : FulfilmentProviderBase
         DisplayName = "My Warehouse",
         SupportsOrderSubmission = true,
         SupportsWebhooks = true,
-        CreatesShipmentOnSubmission = false, // Shipment data comes from webhooks
+        CreatesShipmentOnSubmission = false,
         ApiStyle = FulfilmentApiStyle.Rest
     };
 
     public override async Task<FulfilmentOrderResult> SubmitOrderAsync(
         FulfilmentOrderRequest request,
-        CancellationToken cancellationToken = default)
+        CancellationToken ct = default)
     {
-        var response = await _client.PostOrderAsync(request);
-
+        var response = await client.PostOrderAsync(request, ct);
         return response.Success
             ? FulfilmentOrderResult.Succeeded(response.OrderId)
             : FulfilmentOrderResult.Failed(response.Error);
@@ -169,11 +120,10 @@ public class MyWarehouseProvider : FulfilmentProviderBase
 }
 ```
 
-Set `CreatesShipmentOnSubmission = false` if your provider receives shipment/tracking data via webhooks (like ShipBob). Set it to `true` if your provider creates a shipment record immediately when the order is submitted (like Supplier Direct).
-
 ## Related Topics
 
 - [ShipBob Integration](shipbob.md)
 - [Supplier Direct Fulfilment](supplier-direct.md)
+- [Creating Fulfilment Providers](../extending/creating-fulfilment-providers.md)
 - [Background Jobs](../background-jobs/background-jobs.md)
 - [Notification System](../notifications/notification-system.md)

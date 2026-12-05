@@ -1,192 +1,107 @@
 # Email System
 
-Merchello's email system handles all transactional emails -- order confirmations, shipment notifications, abandoned cart recovery, password resets, and more. It is built around three ideas: **topic-based routing**, **MJML templates**, and a **reliable delivery queue** with retry support.
+Merchello's transactional email pipeline connects internal [notifications](../notifications/notification-system.md) to Razor/MJML templates and a database-backed delivery queue with automatic retries.
 
-## How It Works
+## Pipeline
 
-The email system connects internal Merchello [notifications](../notifications/notification-system.md) to email templates through a topic registry. When something happens in the system (an order is created, a shipment ships, a cart is abandoned), a notification fires. The [`EmailNotificationHandler`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Email/Handlers/EmailNotificationHandler.cs) picks it up, finds all email configurations for that topic, and queues a delivery for each one.
-
+```text
+Notification -> EmailNotificationHandler (priority 2100)
+  -> Resolve enabled configs for topic -> Render Razor/MJML & attachments
+  -> Queue OutboundDelivery (Pending) -> OutboundDeliveryJob -> Umbraco IEmailSender
 ```
-Notification fires -> EmailNotificationHandler (priority 2100) -> Find configs for topic -> Queue deliveries
-```
 
-This means you can have multiple email configurations for the same topic. For example, you might send an order confirmation to the customer and a different notification to your warehouse team -- both triggered by the same `order.created` topic.
+- Multiple email configurations can subscribe to the same topic (e.g., customer order confirmation + warehouse alert on `order.created`).
+- [`EmailNotificationHandler`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Email/Handlers/EmailNotificationHandler.cs#L194) catches and logs all errors without rethrowing so email failures never break the triggering business operation.
+- Priority **2100** runs after business logic (`1000`), timeline logging (`2000`), and upsell email enrichment (`2050`), and before outbound webhooks (`2200`). See [Notification System — Priority Ranges](../notifications/notification-system.md#priority-ranges).
 
-> **CLAUDE.md invariant:** The handler swallows (catch/log) all dispatch errors and never rethrows. An email delivery failure must never break the business operation that triggered it. See [EmailNotificationHandler.cs:ProcessEmailsAsync](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Email/Handlers/EmailNotificationHandler.cs#L194).
+## Email Configurations & Tokens
 
-## Email Configurations
-
-An email configuration maps a topic to a template with recipient rules. You create these in the backoffice under **Settings** > **Email**.
-
-Each configuration has:
+Manage configurations in the backoffice under **Merchello > Emails**.
 
 | Field | Description |
-|---|---|
-| `Name` | Display name (e.g., "Order Confirmation to Customer") |
-| `Topic` | The notification topic that triggers this email |
-| `TemplatePath` | Relative path to the Razor/MJML template |
-| `ToExpression` | Recipient address, supports `{{token}}` syntax |
-| `CcExpression` | CC recipients (optional) |
-| `BccExpression` | BCC recipients (optional) |
-| `FromExpression` | Sender address (falls back to default settings) |
-| `SubjectExpression` | Email subject, supports `{{token}}` syntax |
-| `AttachmentAliases` | Which attachments to include (e.g., `invoice-saved-pdf`) |
-| `Enabled` | Toggle on/off without deleting |
+| --- | --- |
+| `Name` | Display name (e.g., "Order Confirmation") |
+| `Topic` | Triggering notification topic |
+| `TemplatePath` | Relative `.cshtml` template path (e.g., `OrderConfirmation.cshtml`) |
+| `ToExpression` | Recipient address(es), supports `{{token}}` syntax (`,` or `;` delimited) |
+| `CcExpression` / `BccExpression` | Optional CC / BCC expressions |
+| `FromExpression` | Optional sender expression (falls back to `DefaultFromAddress`, then `Store.Email`) |
+| `SubjectExpression` | Subject line with `{{token}}` syntax |
+| `AttachmentAliases` | Attachment aliases to include (e.g., `["invoice-saved-pdf"]`) |
+| `Enabled` | Toggle delivery without deleting |
 
-### Token Replacement
+`IEmailTokenResolver` resolves `{{path.to.property}}` expressions against the triggering notification and `EmailStoreContext` (`store.*`):
 
-Subject and recipient fields support token syntax. Tokens come from the notification that triggered the email:
+```text
+# Topic: invoice.created (InvoiceSavedNotification)
+Subject: "Order #{{invoice.invoiceNumber}} Confirmed"
+To: "{{invoice.billingAddress.email}}"
 
+# Topic: order.created (OrderCreatedNotification)
+Subject: "Order #{{order.invoice.invoiceNumber}} Confirmed"
+To: "{{order.invoice.billingAddress.email}}"
 ```
-Subject: "Order #{{order.orderNumber}} Confirmed"
-To: "{{order.customerEmail}}"
-```
 
-Available tokens vary by topic and are listed in the backoffice when you edit an email configuration.
+## Email Topics (29 Across 9 Categories)
 
-## Email Topics
+Registered in [`IEmailTopicRegistry`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Email/Services/EmailTopicRegistry.cs) with constants in [`Constants.EmailTopics`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Constants.cs#L303). Always reference `Constants.EmailTopics` rather than raw strings.
 
-Topics are registered in `IEmailTopicRegistry` and defined as constants in [Constants.cs:EmailTopics](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Constants.cs#L303). Each topic maps to a notification type and lists its available tokens. Here are the built-in topics by category:
-
-### Orders
-- `order.created` -- New order placed
-- `order.status_changed` -- Order status updated
-- `order.cancelled` -- Order cancelled (dispatched from `InvoiceCancelledNotification`)
-
-### Invoices
-- `invoice.created` -- Invoice generated
-- `invoice.paid` -- Invoice fully paid (dispatched alongside `payment.created`)
-- `invoice.refunded` -- Refund processed (dispatched alongside `payment.refunded`)
-- `invoice.deleted` -- Invoice deleted
-- `invoice.reminder` -- Payment reminder (from `InvoiceReminderJob`)
-- `invoice.overdue` -- Invoice overdue (from `InvoiceReminderJob`)
-
-### Payments
-- `payment.created` -- Payment received
-- `payment.refunded` -- Payment refunded
-
-### Customers
-- `customer.created` -- New customer registered
-- `customer.updated` -- Customer profile changed
-- `customer.password_reset` -- Password reset requested
-
-### Shipments
-- `shipment.created` -- Shipment created
-- `shipment.preparing` -- Shipment being prepared (bridged from `ShipmentCreatedNotification`)
-- `shipment.updated` -- Shipment details changed
-- `shipment.shipped` -- Shipment dispatched with tracking
-- `shipment.delivered` -- Shipment delivered
-- `shipment.cancelled` -- Shipment cancelled
-
-### Checkout Recovery
-- `checkout.abandoned` -- Cart abandoned (general)
-- `checkout.abandoned.first` -- First recovery email due
-- `checkout.abandoned.reminder` -- Reminder email due
-- `checkout.abandoned.final` -- Final recovery email due
-- `checkout.recovered` -- Abandoned cart recovered
-- `checkout.converted` -- Recovery converted to order
-
-### Inventory
-- `inventory.low_stock` -- Stock below threshold
-
-### Digital Products
-- `digital.delivered` -- Download links ready
-
-### Fulfilment
-- `fulfilment.supplier_order` -- Order sent to supplier (Supplier Direct)
-
-> **Topic naming convention:** Topic keys use dots as category separators and underscores within a single word (`order.status_changed`, `inventory.low_stock`). Avoid inventing your own format; always use the constants in `Constants.EmailTopics`.
+| Category | Topics |
+| --- | --- |
+| **Orders** | `order.created`, `order.status_changed`, `order.cancelled` *(from `InvoiceCancelledNotification`)* |
+| **Invoices** | `invoice.created` *(from `InvoiceSavedNotification`)*, `invoice.paid` *(from `PaymentCreatedNotification`)*, `invoice.refunded` *(from `PaymentRefundedNotification`)*, `invoice.deleted`, `invoice.reminder` *(from `InvoiceReminderJob`)*, `invoice.overdue` *(from `InvoiceReminderJob`)* |
+| **Payments** | `payment.created`, `payment.refunded` |
+| **Shipping** | `shipment.created`, `shipment.preparing` *(both from `ShipmentCreatedNotification`)*, `shipment.updated`, `shipment.shipped`, `shipment.delivered`, `shipment.cancelled` *(status-routed from `ShipmentStatusChangedNotification`)* |
+| **Customers** | `customer.created`, `customer.updated` *(from `CustomerSavedNotification`)*, `customer.password_reset` |
+| **Checkout** | `checkout.abandoned`, `checkout.abandoned.first`, `checkout.abandoned.reminder`, `checkout.abandoned.final`, `checkout.recovered`, `checkout.converted` |
+| **Inventory** | `inventory.low_stock` |
+| **Digital Products** | `digital.delivered` |
+| **Fulfilment** | `fulfilment.supplier_order` *(Supplier Direct)* |
 
 ## MJML Templates
 
-Merchello uses [MJML](https://mjml.io) for email templates. MJML is a markup language that compiles to responsive HTML email. You write simple markup and it generates the complex table-based HTML that email clients need.
+Templates are Razor (`.cshtml`) views strongly typed to `EmailModel<TNotification>` whose output is compiled to responsive HTML by [`IMjmlCompiler`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Email/Services/MjmlCompiler.cs). Mix `@Html.Mjml()` helpers (`Merchello.Email.Extensions`) with raw MJML elements. Theme colors and fonts come from [`EmailThemeSettings`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Email/EmailThemeSettings.cs); store name, contact email, and `LogoUrl` come from `Model.Store` (`EmailStoreContext`).
 
-Templates are Razor (`.cshtml`) files whose rendered output is compiled to HTML by the `IMjmlCompiler` ([MjmlCompiler.cs](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Email/Services/MjmlCompiler.cs)) and support theme settings (colors, fonts, logo) from `EmailThemeSettings` ([EmailThemeSettings.cs](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Email/EmailThemeSettings.cs)). The provided HTML helpers live in `Merchello.Email.Extensions` so you can mix helpers (`@Html.Mjml().EmailStart(...)`) with raw MJML elements.
+Sample templates live in [`src/Merchello.Site/Views/Emails/`](https://github.com/YodasMyDad/Merchello/tree/main/src/Merchello.Site/Views/Emails) (`OrderConfirmation.cshtml`, `AbandonedCartFirst.cshtml`, `AbandonedCartReminder.cshtml`, `AbandonedCartFinal.cshtml`, `DigitalProductDelivered.cshtml`, `PasswordReset.cshtml`, `SupplierOrder.cshtml`).
 
-Sample templates ship in the example site at [src/Merchello.Site/Views/Emails/](https://github.com/YodasMyDad/Merchello/tree/main/src/Merchello.Site/Views/Emails) (`OrderConfirmation.cshtml`, `AbandonedCartFirst.cshtml`, `AbandonedCartReminder.cshtml`, `AbandonedCartFinal.cshtml`, `DigitalProductDelivered.cshtml`, `PasswordReset.cshtml`, `SupplierOrder.cshtml`). Copy one as a starting point — they already demonstrate the strongly-typed `EmailModel<TNotification>` pattern.
+Default template search order ([`EmailSettings.TemplateViewLocations`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Email/EmailSettings.cs#L12)):
 
-### Template Locations
+1. `/App_Plugins/Merchello/Views/Emails/{0}.cshtml`
+2. `/Views/Emails/{0}.cshtml`
 
-Templates are resolved from the view locations configured in [EmailSettings.TemplateViewLocations](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Email/EmailSettings.cs#L12) (in order):
+## Attachments
 
-1. `/App_Plugins/Merchello/Views/Emails/{template}.cshtml`
-2. `/Views/Emails/{template}.cshtml`
+Built-in `IEmailAttachment<TNotification>` implementations (auto-discovered via [`ExtensionManager`](../extending/extension-manager.md)):
 
-You can customize these paths in settings:
+| Alias | Notification | Output |
+| --- | --- | --- |
+| `invoice-saved-pdf` | `InvoiceSavedNotification` | PDF invoice (`Invoice-{number}.pdf`) |
+| `order-invoice-pdf` | `OrderCreatedNotification` | Order confirmation PDF (`Order-{number}.pdf`) |
+| `order-line-items-csv` | `OrderCreatedNotification` | Order line items CSV (`Order-{number}-Items.csv`) |
+
+Limits default to **10 MB** per attachment (`MaxAttachmentSizeBytes`) and **25 MB** total per email (`MaxTotalAttachmentSizeBytes`); oversized attachments are logged and skipped without failing the email. Generated attachments are written to `AttachmentStoragePath` at queue time, deleted on completion or permanent failure, and orphaned folders are purged every 6 hours by `EmailAttachmentCleanupJob` after `AttachmentRetentionHours` (default `72`).
+
+## Delivery Queue & Retries
+
+Email and [webhook](../webhooks/webhooks-overview.md) deliveries share the [`OutboundDelivery`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Webhooks/Models/OutboundDelivery.cs) table (`DeliveryType`: `Webhook = 0`, `Email = 1`) and [`OutboundDeliveryJob`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Webhooks/Services/OutboundDeliveryJob.cs).
+
+- **Queue-time rendering:** `EmailService.QueueDeliveryAsync` resolves tokens, renders the MJML template, and generates attachments when queueing. Template render errors create a terminal `Failed` delivery immediately; otherwise the row starts `Pending`.
+- **Retries:** `OutboundDeliveryJob` sends pending/retrying emails in batches of 50 via Umbraco's `IEmailSender`. Send failures move to `Retrying` using `RetryDelaysSeconds` (`[60, 300, 900]`) while `AttemptNumber < MaxRetries` (default `3`), then transition to terminal **`Failed`** (note: webhooks use `Abandoned` on retry exhaustion, whereas emails use `Failed`).
+- **Statuses:** `Pending`, `Sending`, `Succeeded`, `Failed`, `Retrying`, `Abandoned`.
+- **Cleanup:** `OutboundDeliveryJob` deletes non-active email delivery rows (`Succeeded`/`Failed`/`Abandoned`) older than `DeliveryRetentionDays` (default `30`).
+
+## Configuration
+
+Binds from `Merchello:Email` (`EmailSettings`):
 
 ```json
 {
   "Merchello": {
     "Email": {
       "TemplateViewLocations": [
-        "/Views/Emails/{0}.cshtml",
-        "/App_Plugins/Merchello/Views/Emails/{0}.cshtml"
-      ]
-    }
-  }
-}
-```
-
-## Attachments
-
-Email configurations can include attachments by specifying attachment aliases. Built-in attachment types include:
-
-- `invoice-saved-pdf` -- PDF of the invoice
-- `order-invoice-pdf` -- Generated invoice PDF for the order
-- `order-line-items-csv` -- CSV of order line items
-
-Attachments have size limits:
-- Single attachment: 10 MB (configurable via `MaxAttachmentSizeBytes`)
-- Total attachments per email: 25 MB (configurable via `MaxTotalAttachmentSizeBytes`)
-
-The `EmailAttachmentCleanupJob` removes orphaned attachment files after 72 hours (configurable).
-
-## Delivery Queue and Retries
-
-Emails are not sent immediately. They are queued as `OutboundDelivery` records ([OutboundDelivery.cs](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Webhooks/Models/OutboundDelivery.cs)) and processed by the `OutboundDeliveryJob` background service ([OutboundDeliveryJob.cs](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Webhooks/Services/OutboundDeliveryJob.cs)). Email and [webhook](../webhooks/webhooks-overview.md) deliveries share the same queue and job; the `DeliveryType` column distinguishes them (`Webhook = 0`, `Email = 1`).
-
-This means:
-
-- Emails do not block the main request
-- Failed emails are automatically retried
-- You get a full delivery log in the backoffice
-- Payloads render lazily at send time, so template tokens always reflect the latest entity state
-
-### Retry Policy
-
-```json
-{
-  "Merchello": {
-    "Email": {
-      "MaxRetries": 3,
-      "RetryDelaysSeconds": [60, 300, 900],
-      "DeliveryRetentionDays": 30
-    }
-  }
-}
-```
-
-Failed deliveries retry at 1 minute, 5 minutes, and 15 minutes. After all attempts are exhausted, the delivery is marked as `Abandoned`.
-
-### Delivery Statuses
-
-| Status | Description |
-|---|---|
-| `Pending` | Queued, waiting to be sent |
-| `Sending` | Currently being sent |
-| `Succeeded` | Delivered successfully |
-| `Failed` | Last attempt failed, will retry |
-| `Retrying` | Waiting for next retry attempt |
-| `Abandoned` | All retries exhausted |
-
-## Configuration
-
-Full email settings in `appsettings.json`:
-
-```json
-{
-  "Merchello": {
-    "Email": {
+        "/App_Plugins/Merchello/Views/Emails/{0}.cshtml",
+        "/Views/Emails/{0}.cshtml"
+      ],
       "DefaultFromAddress": "store@example.com",
       "DefaultFromName": "My Store",
       "MaxRetries": 3,
@@ -197,41 +112,42 @@ Full email settings in `appsettings.json`:
       "AttachmentStoragePath": "App_Data/Email_Attachments",
       "AttachmentRetentionHours": 72,
       "Theme": {
-        "PrimaryColor": "#2563eb",
-        "LogoUrl": "/img/logo.png"
+        "PrimaryColor": "#007bff",
+        "TextColor": "#333333",
+        "SecondaryTextColor": "#666666",
+        "BackgroundColor": "#f4f4f4",
+        "ContentBackgroundColor": "#ffffff",
+        "FontFamily": "'Helvetica Neue', Helvetica, Arial, sans-serif"
       }
     }
   }
 }
 ```
 
-> **Tip:** If `DefaultFromAddress` is not set, Merchello falls back to the SMTP sender configured in Umbraco's settings.
+!!! tip "Sender fallback"
+    If `FromExpression` and `DefaultFromAddress` are unset, `EmailService` falls back to `Store.Email` (and Umbraco's SMTP `From` address if empty). DB-backed store/email settings override `appsettings.json` when configured in the backoffice.
 
 ## Backoffice API
 
-Routes are relative to the Umbraco management API prefix. Source: [EmailConfigurationApiController.cs](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello/Controllers/EmailConfigurationApiController.cs), [EmailMetadataApiController.cs](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello/Controllers/EmailMetadataApiController.cs).
+Requires an authenticated Umbraco backoffice session (`SectionAccessContent`). Source: [EmailConfigurationApiController.cs](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello/Controllers/EmailConfigurationApiController.cs), [EmailMetadataApiController.cs](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello/Controllers/EmailMetadataApiController.cs).
 
-| Endpoint | Method | Description |
-|---|---|---|
-| `/api/v1/emails` | GET | List email configurations (paginated, filterable) |
-| `/api/v1/emails/{id}` | GET | Get configuration detail |
-| `/api/v1/emails` | POST | Create configuration |
-| `/api/v1/emails/{id}` | PUT | Update configuration |
-| `/api/v1/emails/{id}` | DELETE | Delete configuration |
-| `/api/v1/emails/{id}/toggle` | POST | Enable/disable |
-| `/api/v1/emails/{id}/test` | POST | Send a test email |
-| `/api/v1/emails/{id}/preview` | GET | Preview rendered email |
-| `/api/v1/emails/topics` | GET | List available topics |
-| `/api/v1/emails/topics/categories` | GET | Topics grouped by category |
-| `/api/v1/emails/topics/{topic}/tokens` | GET | List tokens for a topic |
-| `/api/v1/emails/topics/{topic}/attachments` | GET | Attachments compatible with a topic |
-| `/api/v1/emails/templates` | GET | Discover available `.cshtml` templates |
-| `/api/v1/emails/templates/exists` | GET | Check whether a template path resolves |
-| `/api/v1/emails/attachments` | GET | List all registered attachment aliases |
-
-## Handler Priority
-
-The `EmailNotificationHandler` runs at priority **2100**, which means it executes after business logic handlers (1000), timeline logging (2000), and upsell email enrichment (2050) but before outbound webhooks (2200). This ordering ensures all data is finalized before the email template is rendered. See [Notification System - Priority Ranges](../notifications/notification-system.md#priority-ranges).
+| Method | Endpoint | Description |
+| --- | --- | --- |
+| `GET` | `/umbraco/api/v1/emails` | List configurations (paginated, filterable by `topic`, `category`, `enabled`, `searchTerm`) |
+| `GET` | `/umbraco/api/v1/emails/{id}` | Get configuration detail |
+| `POST` | `/umbraco/api/v1/emails` | Create configuration |
+| `PUT` | `/umbraco/api/v1/emails/{id}` | Update configuration |
+| `DELETE` | `/umbraco/api/v1/emails/{id}` | Delete configuration |
+| `POST` | `/umbraco/api/v1/emails/{id}/toggle` | Toggle enabled state |
+| `GET` | `/umbraco/api/v1/emails/{id}/preview` | Preview rendered email using sample notification |
+| `POST` | `/umbraco/api/v1/emails/{id}/test` | Send test email (`[TEST]` subject prefix) |
+| `GET` | `/umbraco/api/v1/emails/topics` | List topics with available tokens |
+| `GET` | `/umbraco/api/v1/emails/topics/categories` | Topics grouped by category |
+| `GET` | `/umbraco/api/v1/emails/topics/{topic}/tokens` | Available tokens for a topic |
+| `GET` | `/umbraco/api/v1/emails/topics/{topic}/attachments` | Attachments compatible with a topic |
+| `GET` | `/umbraco/api/v1/emails/templates` | Discover available `.cshtml` templates |
+| `GET` | `/umbraco/api/v1/emails/templates/exists?path=...` | Check whether a template resolves |
+| `GET` | `/umbraco/api/v1/emails/attachments` | List all registered attachment aliases |
 
 ## Related Topics
 
@@ -239,4 +155,4 @@ The `EmailNotificationHandler` runs at priority **2100**, which means it execute
 - [Outbound Webhooks](../webhooks/webhooks-overview.md)
 - [Background Jobs](../background-jobs/background-jobs.md)
 - [Abandoned Cart Recovery](../checkout/abandoned-cart.md)
-- [Developer reference - docs/EmailSystem.md](https://github.com/YodasMyDad/Merchello/blob/main/docs/EmailSystem.md) (internal guide, not shipped as documentation)
+- [Internal Email & Digital Reference](https://github.com/YodasMyDad/Merchello/blob/main/docs/internal/subsystems/digital-email-actions-feeds.md)

@@ -1,18 +1,21 @@
 # Rate Limiting
 
-Merchello includes a built-in rate limiter for protecting sensitive endpoints from abuse. It uses a sliding-window approach with atomic operations, making it thread-safe and suitable for high-traffic scenarios.
+Merchello uses two rate-limiting mechanisms to protect sensitive endpoints:
 
-## When Rate Limiting Is Used
+1. **ASP.NET Core Rate Limiter (`"downloads"` policy)** — fixed-window HTTP middleware policy protecting digital download endpoints.
+2. **`IRateLimiter` (`AtomicRateLimiter`)** — singleton in-memory rate limiter for fine-grained per-key throttling inside services and controllers.
 
-Rate limiting is applied to endpoints and operations that could be abused:
+## ASP.NET Core `"downloads"` Policy
 
-- **Digital product download links** -- prevents excessive downloads
-- **Discount code validation** -- prevents brute-force code guessing
-- **Webhook endpoints** -- prevents flood attacks
+Registered in `Startup.cs` via `AddRateLimiter` and applied with `[EnableRateLimiting("downloads")]` on `DownloadsController.Download` (`GET /api/merchello/downloads/{token}`):
 
-## The IRateLimiter Interface
+- **Algorithm:** Fixed window
+- **Permit limit:** `30` requests per `1 minute`
+- **Queue:** `5` requests (`QueueProcessingOrder.OldestFirst`)
 
-The rate limiter is available via dependency injection as `IRateLimiter`:
+## Application Rate Limiter (`IRateLimiter`)
+
+Registered as a singleton (`IRateLimiter` → `AtomicRateLimiter`):
 
 ```csharp
 public interface IRateLimiter
@@ -23,150 +26,71 @@ public interface IRateLimiter
 }
 ```
 
-### TryAcquire
-
-The main method. It atomically checks whether the request is within the rate limit and increments the counter in a single operation. There is no race condition between checking and incrementing.
-
-```csharp
-var result = rateLimiter.TryAcquire(
-    key: $"download:{linkId}",
-    maxAttempts: 10,
-    window: TimeSpan.FromHours(1));
-
-if (!result.IsAllowed)
-{
-    // Rate limit exceeded
-    return StatusCode(429, new
-    {
-        message = "Too many download attempts. Please try again later.",
-        retryAfterSeconds = result.RetryAfter?.TotalSeconds
-    });
-}
-
-// Proceed with the download...
-```
-
-### GetCurrentCount
-
-Reads the current attempt count for a key without incrementing. Useful for displaying remaining attempts to the user.
-
-```csharp
-var currentCount = rateLimiter.GetCurrentCount($"discount-code:{basketId}");
-var remaining = maxAttempts - currentCount;
-```
-
-### Reset
-
-Clears the rate limit for a key. Use this when a successful action should reset the counter (e.g., after a successful discount code application).
-
-```csharp
-rateLimiter.Reset($"discount-code:{basketId}");
-```
-
-## RateLimitResult
-
-The result from `TryAcquire` tells you everything you need to know:
+### `RateLimitResult`
 
 | Property | Type | Description |
-|---|---|---|
-| `IsAllowed` | `bool` | Whether the request is within the rate limit |
-| `CurrentCount` | `int` | The number of attempts so far (including this one) |
-| `MaxAttempts` | `int` | The maximum allowed attempts |
-| `RetryAfter` | `TimeSpan?` | Time until the rate limit window resets (only set when rate limited) |
+| --- | --- | --- |
+| `IsAllowed` | `bool` | Whether the permit was acquired |
+| `CurrentCount` | `int` | Attempt count in the current window (including this call) |
+| `MaxAttempts` | `int` | Configured window limit |
+| `RetryAfter` | `TimeSpan?` | Time remaining until the window resets (set only when denied) |
 
-## Key Design
+### Internal Design
 
-The rate limiter consists of three pieces:
+- **`AtomicRateLimiter`:** Manages a `ConcurrentDictionary<string, RateLimitBucket>` and runs a background `Timer` every **5 minutes** to purge expired buckets.
+- **`RateLimitBucket`:** Uses a per-bucket `lock` for atomic check-and-increment without global contention. Implements a **fixed window per key**: when `DateTime.UtcNow >= expiry`, the count resets to `1` and a new window starts (`now + window`); otherwise the count increments.
 
-### AtomicRateLimiter
+!!! note "In-Memory Scope"
+    `AtomicRateLimiter` stores buckets in process memory. In multi-instance deployments, limits are enforced per server instance.
 
-The `AtomicRateLimiter` is registered as a singleton and manages a `ConcurrentDictionary` of rate limit buckets. Each unique key gets its own bucket.
+## Built-In `IRateLimiter` Usage
 
-```csharp
-// Registration (done automatically by Merchello)
-services.AddSingleton<IRateLimiter, AtomicRateLimiter>();
-```
+| Flow | Component | Key Pattern | Limit |
+| --- | --- | --- | --- |
+| Discount code validation | `CheckoutDiscountService` | `discount-code-attempts:{basketId}` | 5 / 1 min |
+| Payment session creation | `PaymentService` | `payment_rate_{invoiceId}` | 10 / 1 min |
+| Payment webhooks | `WebhookSecurityService` | `webhook_rate_{providerAlias}_{ip}` | 60 / 1 min |
+| Address lookup suggestions | `CheckoutApiController` | `address-lookup:suggestions:{ip}` | 30 / 1 min |
+| Address lookup resolve | `CheckoutApiController` | `address-lookup:resolve:{ip}` | 20 / 1 min |
+| Password reset requests | `CheckoutApiController` | `forgot-password:{ip}` | 5 / 15 min |
+| Abandoned cart recovery | `CheckoutApiController` | `cart-recovery:{ip}` | 10 / 1 min |
+| Client checkout logging | `CheckoutLogApiController` | `checkout-log:{ip}` | 20 / 1 min |
 
-### RateLimitBucket
-
-Each bucket uses a per-bucket lock for thread safety. When the sliding window expires, the counter resets:
-
-- If the current time is past the bucket's expiry, the counter resets to 1 and a new window starts.
-- If the current time is within the window, the counter increments.
-
-### Automatic Cleanup
-
-A background timer runs every 5 minutes to remove expired buckets from memory. This prevents memory growth from abandoned rate limit keys (e.g., old basket IDs that are no longer active).
-
-## Usage Examples
-
-### Protecting a Download Endpoint
+## Custom Usage Example
 
 ```csharp
-[HttpGet("download/{token}")]
-public async Task<IActionResult> Download(string token, CancellationToken ct)
+[HttpPost("verify-code")]
+public IActionResult VerifyCode(string code, Guid sessionId)
 {
-    // Validate the download token
-    var link = await downloadService.ValidateTokenAsync(token, ct);
-    if (link == null)
-        return NotFound();
+    var key = $"verify-code:{sessionId}";
+    var limit = rateLimiter.TryAcquire(key, maxAttempts: 5, window: TimeSpan.FromMinutes(15));
 
-    // Rate limit by link ID
-    var rateResult = rateLimiter.TryAcquire(
-        key: $"download:{link.Id}",
-        maxAttempts: link.MaxDownloads,
-        window: TimeSpan.FromHours(24));
-
-    if (!rateResult.IsAllowed)
+    if (!limit.IsAllowed)
     {
-        Response.Headers["Retry-After"] = rateResult.RetryAfter?.TotalSeconds.ToString("F0") ?? "3600";
-        return StatusCode(429, "Download limit exceeded.");
-    }
-
-    // Serve the file...
-}
-```
-
-### Protecting Discount Code Validation
-
-```csharp
-public async Task<DiscountValidationResult> ValidateCodeAsync(
-    string code, Guid basketId, CancellationToken ct)
-{
-    var rateResult = rateLimiter.TryAcquire(
-        key: $"discount-code:{basketId}",
-        maxAttempts: 5,
-        window: TimeSpan.FromMinutes(15));
-
-    if (!rateResult.IsAllowed)
-    {
-        return new DiscountValidationResult
+        Response.Headers.RetryAfter = Math.Ceiling(limit.RetryAfter?.TotalSeconds ?? 60).ToString("F0");
+        return StatusCode(StatusCodes.Status429TooManyRequests, new
         {
-            IsValid = false,
-            Message = "Too many attempts. Please wait before trying again."
-        };
+            message = "Too many attempts. Please try again later.",
+            retryAfterSeconds = limit.RetryAfter?.TotalSeconds
+        });
     }
 
-    // Validate the code...
+    // Optional: clear counter after a valid submission
+    if (IsValid(code))
+        rateLimiter.Reset(key);
+
+    return Ok();
 }
 ```
 
-### Key Naming Conventions
-
-Use descriptive, scoped keys to keep rate limits isolated:
-
-| Pattern | Example | Scope |
-|---|---|---|
-| `download:{linkId}` | `download:a1b2c3d4` | Per download link |
-| `discount-code:{basketId}` | `discount-code:e5f6g7h8` | Per basket session |
-| `webhook:{provider}:{ip}` | `webhook:stripe:1.2.3.4` | Per provider per IP |
-| `api:{userId}` | `api:user-abc-123` | Per authenticated user |
+Use `rateLimiter.GetCurrentCount(key)` to inspect the active count without consuming an attempt.
 
 ## Key Files
 
 | File | Description |
-|---|---|
-| `Merchello.Core/Shared/RateLimiting/Interfaces/IRateLimiter.cs` | The interface |
-| `Merchello.Core/Shared/RateLimiting/AtomicRateLimiter.cs` | Singleton implementation |
-| `Merchello.Core/Shared/RateLimiting/Models/RateLimitResult.cs` | Result model |
-| `Merchello.Core/Shared/RateLimiting/RateLimitBucket.cs` | Per-key bucket with sliding window |
+| --- | --- |
+| `src/Merchello.Core/Shared/RateLimiting/Interfaces/IRateLimiter.cs` | Rate limiter contract |
+| `src/Merchello.Core/Shared/RateLimiting/AtomicRateLimiter.cs` | Singleton implementation & 5-min cleanup |
+| `src/Merchello.Core/Shared/RateLimiting/RateLimitBucket.cs` | Per-key lock and fixed-window counter |
+| `src/Merchello.Core/Shared/RateLimiting/Models/RateLimitResult.cs` | Result model (`Allowed` / `RateLimited`) |
+| `src/Merchello/Startup.cs` | `"downloads"` policy & `IRateLimiter` registration |

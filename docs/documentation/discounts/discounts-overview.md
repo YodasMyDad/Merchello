@@ -1,119 +1,76 @@
 # Discounts
 
-Merchello supports percentage discounts, fixed amount off, buy-X-get-Y (BOGO-style) promotions, and free shipping. Discounts can be triggered by codes the customer enters, or applied automatically when basket conditions are met. All discount rules are configured in the Merchello backoffice.
+Merchello supports code-based and automatic discounts across four categories: product discounts, order discounts, Buy-X-Get-Y (BOGO), and free shipping. Rules are configured in the backoffice and evaluated server-side during basket calculation. For service-level basket integration (`ICheckoutDiscountService`), see [Checkout Discounts](../checkout/checkout-discounts.md).
 
-This page covers the storefront surface: the API, how discounts appear in the basket, and how they interact with [customer segments](../customers/customer-segments.md) and [multi-currency](../multi-currency/multi-currency-overview.md). For the checkout-service integration layer, see [Checkout Discounts](../checkout/checkout-discounts.md).
+## Categories, Methods, and Value Types
 
-## Discount Categories
+| Enum | Values | Source |
+| --- | --- | --- |
+| `DiscountCategory` | `AmountOffProducts`, `AmountOffOrder`, `BuyXGetY`, `FreeShipping` | [`DiscountCategory.cs`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Discounts/Models/DiscountCategory.cs) |
+| `DiscountMethod` | `Code` (customer enters at checkout), `Automatic` (evaluated automatically) | [`DiscountMethod.cs`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Discounts/Models/DiscountMethod.cs) |
+| `DiscountValueType` | `FixedAmount`, `Percentage`, `Free` (100% off, used by `BuyXGetY`) | [`DiscountValueType.cs`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Accounting/Models/DiscountValueType.cs) |
+| `DiscountRequirementType` | `None`, `MinimumPurchaseAmount`, `MinimumQuantity` | [`DiscountRequirementType.cs`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Discounts/Models/DiscountRequirementType.cs) |
 
-Four `DiscountCategory` values ([`DiscountCategory.cs`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Discounts/Models/DiscountCategory.cs)):
+!!! note "Tax-aware math (`ApplyAfterTax`)"
+    Setting `ApplyAfterTax = true` on a discount calculates the saving against the tax-inclusive total and reverse-calculates the pre-tax discount amount (e.g. 10% off £120 inc. tax = £12 saved). Default is `false` (applied to pre-tax subtotal).
 
-| Category | Description | Notes |
-| -------- | ----------- | ----- |
-| `AmountOffProducts` | Discount on specific products, collections, or product types | Targeted via `DiscountTargetRule` (SKUs, collections, product types, tags) |
-| `AmountOffOrder` | Discount on the entire order subtotal | Applied at order level; honors `RequirementType` / `RequirementValue` |
-| `BuyXGetY` | Buy qualifying items, get other items free or discounted | Uses `DiscountBuyXGetYConfig` and [`IBuyXGetYCalculator`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Discounts/Services/Interfaces/IBuyXGetYCalculator.cs); respects `PerOrderUsageLimit` |
-| `FreeShipping` | Free or discounted shipping | Uses `DiscountFreeShippingConfig`; free-shipping allow-lists validate against all selected shipping groups (`DiscountContext.SelectedShippingOptionIds`) |
+### Category Rules & Stacking
 
-Each discount has a **method** that controls how it activates ([`DiscountMethod.cs`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Discounts/Models/DiscountMethod.cs)):
+- **`AmountOffProducts`** — applied line by line to matching items via `DiscountTargetRule` (`IsExclusion` supported). Valid [`DiscountTargetType`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Discounts/Models/DiscountTargetType.cs) values: `AllProducts`, `SpecificProducts` (matches `ProductId` or `ProductRootId`), `Collections`, `ProductFilters`, `ProductTypes`, `Suppliers`, and `Warehouses`.
+- **`AmountOffOrder`** — applied to the running order subtotal (fixed or percentage).
+- **`BuyXGetY`** — calculated by [`IBuyXGetYCalculator`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Discounts/Services/Interfaces/IBuyXGetYCalculator.cs) using `DiscountBuyXGetYConfig`: trigger (`BuyXTriggerType`: `MinimumQuantity` or `MinimumPurchaseAmount`), buy/get target rules (`DiscountTargetType` + target GUIDs), reward value (`DiscountValueType`), selection (`BuyXGetYSelectionMethod`: `Cheapest` or `MostExpensive`), and `PerOrderUsageLimit`.
+- **`FreeShipping`** — uses `DiscountFreeShippingConfig` (`FreeShippingCountryScope`: `AllCountries`, `SelectedCountries`, `ExcludedCountries`; optional `ExcludeRatesOverAmount`/`ExcludeRatesOverValue`; optional `AllowedShippingOptionIds`). When a basket has multiple shipping groups, every entry in `DiscountContext.SelectedShippingOptionIds` must be allowed — partial matches do not qualify.
+- **Priority & stacking** — combinable discounts are sorted by `Priority` (lower runs first, default `1000`) and applied sequentially against a running subtotal. Two discounts stack only when **both** allow combining with each other's category (`CanCombineWithProductDiscounts`, `CanCombineWithOrderDiscounts`, `CanCombineWithShippingDiscounts`).
 
-- `Code` -- customer enters a code at checkout
-- `Automatic` -- applied whenever conditions are met, no code needed
+## Storefront Checkout API
 
-And a **value type** ([`DiscountValueType.cs`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Accounting/Models/DiscountValueType.cs)):
+Endpoints live on [`CheckoutApiController.cs`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello/Controllers/CheckoutApiController.cs).
 
-- `FixedAmount` -- e.g. £5 off
-- `Percentage` -- e.g. 10% off
-- `Free` -- 100% off, used by BuyXGetY
+| Method | Route | Behavior |
+| --- | --- | --- |
+| `POST` | `/api/merchello/checkout/discount/apply` | Validates and applies `{ "code": "SAVE10" }`; refreshes automatic discounts |
+| `DELETE` | `/api/merchello/checkout/discount/{discountId}` | Removes a promotional discount; refreshes automatic discounts |
 
-> **Tax-aware math.** Set `ApplyAfterTax = true` on the discount to calculate the discount against the tax-inclusive total, then reverse-calculate the pre-tax discount. This is the behavior customers usually expect when prices are displayed inc. tax (e.g. "10% off £120 = £12 saved"). Default is `false`.
-
-## Applying a Discount Code
-
-Use the checkout API to apply a discount code to the current basket ([`CheckoutApiController.cs:383`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello/Controllers/CheckoutApiController.cs#L383)):
-
-```http
-POST /api/merchello/checkout/discount/apply
-Content-Type: application/json
-
-{
-    "code": "SAVE10"
-}
-```
-
-**Success response:**
+Both endpoints return `ApplyDiscountResponseDto`:
 
 ```json
 {
     "success": true,
     "message": "Discount applied successfully.",
-    "basket": { ... },
+    "basket": { "...": "..." },
     "discountDelta": 5.00
 }
 ```
 
-The `discountDelta` shows how much the discount total changed (in display currency), useful for showing a toast or animation.
+On failure (HTTP `400`), `success` is `false` and `message` explains why (expired, minimum requirement not met, usage limit reached, customer ineligible, etc.). `discountDelta` reports the absolute change in `displayDiscount` (display currency).
 
-**Failure response:**
+### Checkout Runtime JavaScript
 
-```json
-{
-    "success": false,
-    "message": "This discount code has expired."
-}
-```
-
-Common failure reasons include expired codes, minimum order value not met, and per-customer usage limits exceeded.
-
-### Removing a Discount
-
-```http
-DELETE /api/merchello/checkout/discount/{discountId}
-```
-
-Returns the same response shape with the updated basket and `discountDelta`. See [`CheckoutApiController.cs:719`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello/Controllers/CheckoutApiController.cs#L719).
-
-### JavaScript Example (Checkout Runtime)
-
-The checkout runtime JS at `/App_Plugins/Merchello/js/checkout/services/api.js` exposes these methods (source of truth: [`Client/public/js/checkout/services/api.js`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello/Client/public/js/checkout/services/api.js)):
+`/App_Plugins/Merchello/js/checkout/services/api.js` (source: [`Client/public/js/checkout/services/api.js`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello/Client/public/js/checkout/services/api.js)) exports `checkoutApi`:
 
 ```js
-// Apply a code
-const result = await api.applyDiscount("SAVE10");
-if (result.success) {
-    // result.basket contains updated totals
-    // result.discountDelta shows the change in discount amount
+const applied = await checkoutApi.applyDiscount("SAVE10");
+if (applied.success) {
+    // applied.basket has updated totals; applied.discountDelta has display-currency delta
 }
-
-// Remove a discount
-await api.removeDiscount(discountId);
+await checkoutApi.removeDiscount(discountId);
 ```
 
-## How Each Discount Category Applies
+## Automatic Discounts & Checkout Lifecycle
 
-Each category has distinct application rules once a discount passes eligibility / target matching:
+Automatic discounts require no storefront API call — `ICheckoutDiscountService` (implemented via [`ICheckoutDiscountService.cs`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Checkout/Services/Interfaces/ICheckoutDiscountService.cs) and [`IDiscountEngine.cs`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Discounts/Services/Interfaces/IDiscountEngine.cs)) re-evaluates them on every basket-affecting change:
 
-- **`AmountOffProducts`** (fixed or percentage) -- applied line by line to matching products. `DiscountTargetRule`s decide which line items are eligible (by product type, collection, product filter, SKU, supplier, warehouse). Respects `MinimumPurchaseAmount` / `MinimumQuantity` via `RequirementType`.
-- **`AmountOffOrder`** -- applied once to the order subtotal after product-level discounts. `CanCombineWithProductDiscounts` must be `true` to stack.
-- **`BuyXGetY`** -- calculated by `IBuyXGetYCalculator`. Trigger (`BuyXTriggerType`) and reward SKUs come from `DiscountBuyXGetYConfig`. Selection method (`BuyXGetYSelectionMethod`) picks which reward lines receive the discount when multiple candidates qualify. `PerOrderUsageLimit` caps the number of times the trigger can repeat in one order.
-- **`FreeShipping`** -- applied to the shipping line after shipping quotes resolve. Country scope comes from `FreeShippingCountryScope`. If the customer has multiple shipping groups (e.g. per-warehouse), the discount validates every `DiscountContext.SelectedShippingOptionIds` entry -- a partial match does not apply.
+1. **Basket changes** (add/remove/quantity) — evaluates automatic discounts and applies any active [Google Auto Discount](../advanced/google-auto-discount.md).
+2. **Addresses saved** — refreshes location-dependent discounts.
+3. **Shipping selected** — refreshes shipping-dependent discounts (e.g. `FreeShipping`).
+4. **Code applied/removed** — validates the code and refreshes automatic discounts.
+5. **Invoice creation** — freezes discounts as negative-amount line items on the invoice and records usage atomically via `IDiscountService.TryRecordUsageAsync()` (enforcing `TotalUsageLimit` and `PerCustomerUsageLimit`).
 
-## How Automatic Discounts Work
+If a basket change invalidates an applied discount (e.g. dropping below `MinimumPurchaseAmount`), it is automatically removed with a warning message. `DiscountStatusJob` transitions scheduled discounts (`Scheduled` → `Active` → `Expired`).
 
-Automatic discounts require no customer action. The checkout service evaluates all active automatic discounts after every basket-affecting change:
+## Basket & Confirmation Display
 
-- Adding or removing items
-- Changing quantities
-- Saving addresses (some discounts are location-dependent)
-- Selecting shipping options
-
-If a customer adds a fourth item and triggers a "Buy 3 Get 1 Free" promotion, the discount appears automatically. If they remove an item and no longer qualify, the discount is removed and a warning is included in the response.
-
-You do not need to call any API to trigger automatic discount evaluation -- it happens internally whenever basket state changes. See [`ICheckoutDiscountService`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Discounts/Services/Interfaces/IDiscountEngine.cs) and [Checkout Discounts](../checkout/checkout-discounts.md) for the service-level contract.
-
-## How Discounts Appear in the Basket
-
-Discounts are stored as line items with **negative amounts**. The basket DTO includes several discount-related fields:
+Discounts are stored on the basket as negative-amount line items and surfaced on `CheckoutBasketDto` (and matching summary fields on `OrderConfirmationDto`):
 
 ```json
 {
@@ -123,7 +80,7 @@ Discounts are stored as line items with **negative amounts**. The basket DTO inc
     "shipping": 5.99,
     "total": 135.59,
     "formattedDiscount": "$12.00",
-    "formattedDisplayDiscount": "12.00",
+    "formattedDisplayDiscount": "$12.00",
     "appliedDiscounts": [
         {
             "id": "3fa85f64-5717-4562-b3fc-2c963f66afa6",
@@ -137,28 +94,17 @@ Discounts are stored as line items with **negative amounts**. The basket DTO inc
 }
 ```
 
-Key fields for storefront display:
-
-| Field | Description |
-| ------- | ------------- |
-| `discount` / `formattedDiscount` | Total discount in store currency |
-| `displayDiscount` / `formattedDisplayDiscount` | Total discount in display currency (for multi-currency stores) |
-| `taxInclusiveDisplayDiscount` / `formattedTaxInclusiveDisplayDiscount` | Tax-inclusive discount (when displaying prices inc. tax) |
-| `appliedDiscounts` | Array of individual discounts with name, code, amount, and whether automatic |
-
-### Displaying "You Saved" on the Storefront
-
-Use the `appliedDiscounts` array or the aggregate `formattedDisplayDiscount` field:
+| Field | Use Case |
+| --- | --- |
+| `discount` / `formattedDiscount` | Store-currency total (calculations/reporting) |
+| `displayDiscount` / `formattedDisplayDiscount` | Customer display currency (tax-exclusive) |
+| `taxInclusiveDisplayDiscount` / `formattedTaxInclusiveDisplayDiscount` | Customer display currency when `DisplayPricesIncTax` is enabled |
+| `appliedDiscounts` | Individual discount rows (`code` is `null` and `isAutomatic: true` for automatic discounts) |
 
 ```html
-<!-- Show total savings -->
 <template x-if="formattedDisplayDiscount && discount > 0">
-    <div class="text-success">
-        You saved <span x-text="formattedDisplayDiscount"></span>
-    </div>
+    <div class="text-success">You saved <span x-text="formattedDisplayDiscount"></span></div>
 </template>
-
-<!-- List individual discounts -->
 <template x-for="d in appliedDiscounts" :key="d.id">
     <div class="d-flex justify-content-between">
         <span x-text="d.code ? d.name + ' (' + d.code + ')' : d.name"></span>
@@ -167,56 +113,21 @@ Use the `appliedDiscounts` array or the aggregate `formattedDisplayDiscount` fie
 </template>
 ```
 
-Code-based discounts have a `code` value (e.g. `"SAVE10"`); automatic discounts have `code: null` and `isAutomatic: true`.
-
-## Discount Lifecycle During Checkout
-
-1. **Add to basket** -- Automatic discounts are evaluated. Google auto-discounts are applied if the customer arrived via a Google Shopping promotion.
-2. **Save addresses** -- Automatic discounts are refreshed (some may be location-dependent).
-3. **Save shipping** -- Automatic discounts are refreshed (some may be shipping-dependent, e.g. free shipping).
-4. **Apply discount code** -- Code is validated and applied. Automatic discounts are refreshed at the same time.
-5. **Payment** -- All discounts are frozen onto the invoice as discount line items, and usage counts are recorded via `IDiscountService.TryRecordUsageAsync()`.
-
-At each stage, if a previously valid discount becomes invalid (e.g. the customer removed items below a `MinimumPurchaseAmount`), it is automatically removed and a warning message is included in the response.
-
 ## Segment Targeting
 
-A discount's `EligibilityType` ([`DiscountEligibilityType.cs`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Discounts/Models/DiscountEligibilityType.cs)) decides who qualifies:
+Each rule in `Discount.EligibilityRules` uses [`DiscountEligibilityType`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Discounts/Models/DiscountEligibilityType.cs):
 
-- `AllCustomers` -- no restriction
-- `CustomerSegments` -- only members of one or more [customer segments](../customers/customer-segments.md) (manual or automated)
-- `SpecificCustomers` -- an explicit customer allow-list
+- `AllCustomers` — no restriction
+- `CustomerSegments` — members of specified [customer segments](../customers/customer-segments.md) (manual or automated), checked internally via `ICustomerSegmentService.IsCustomerInSegmentAsync()`
+- `SpecificCustomers` — explicit customer ID allow-list
 
-Segment membership is resolved at discount-evaluation time via `ICustomerSegmentService.IsCustomerInSegmentAsync(...)`, which transparently handles both manual and automated segments. No storefront code is required -- the discount engine queries segment membership internally.
+## Multi-Currency Invariants
 
-## Order Confirmation
-
-The order confirmation DTO includes the same discount fields so you can display savings on the confirmation page:
-
-- `formattedDisplayDiscount` -- the total discount (in display currency)
-- `formattedTaxInclusiveDisplayDiscount` -- the tax-inclusive discount (when `ApplyAfterTax = true` or prices are shown inc. tax)
-
-## Multi-Currency Stores
-
-> **Currency invariants.** See [Multi-Currency Overview](../multi-currency/multi-currency-overview.md). Basket amounts -- including discount totals -- are stored in **store currency** and NEVER change when the display currency changes. Display values are calculated on the fly (`amount * rate`). At invoice creation, the rate is locked onto the invoice and the discount is frozen in the presentment currency with a parallel `DiscountInStoreCurrency` for reporting.
-
-Field selection when rendering on the storefront:
-
-| Use case | Field |
-| -------- | ----- |
-| Display in customer's currency (tax-exclusive) | `formattedDisplayDiscount` |
-| Display in customer's currency (tax-inclusive) | `formattedTaxInclusiveDisplayDiscount` |
-| Store-currency value for reporting | `discount` / `formattedDiscount` |
-
-Never hand-convert between these by multiplying/dividing yourself -- `amount * rate` for display and `amount / rate` for invoice creation are the only sanctioned directions, and Merchello does them for you.
-
-## Backoffice Configuration
-
-Discount rules are created and managed in the Merchello backoffice. Configuration includes targeting rules (which products), eligibility rules (which customers), minimum requirements, usage limits, scheduling, combination rules, and priority ordering (lower `Priority` = applied first). See the backoffice for full configuration options.
+Basket amounts — including discounts — stay in **store currency** regardless of display currency. Display fields are computed on the fly (`amount * rate`); invoice creation converts to presentment currency (`amount / rate`), locks the exchange rate, and stores `DiscountInStoreCurrency` for reporting. Always render DTO-provided display fields rather than hand-converting. See [Multi-Currency Overview](../multi-currency/multi-currency-overview.md).
 
 ## Related Topics
 
-- [Checkout Discounts](../checkout/checkout-discounts.md) -- service-level integration (`ICheckoutDiscountService`)
-- [Customer Segments](../customers/customer-segments.md) -- how segments gate discount eligibility
-- [Multi-Currency Overview](../multi-currency/multi-currency-overview.md) -- currency invariants that affect discount math
-- [Architecture-Diagrams Section 2.9](https://github.com/YodasMyDad/Merchello/blob/main/docs/Architecture-Diagrams.md) -- discount service map and calculator notes
+- [Checkout Discounts](../checkout/checkout-discounts.md) — `ICheckoutDiscountService` usage
+- [Customer Segments](../customers/customer-segments.md) — segment-gated eligibility
+- [Multi-Currency Overview](../multi-currency/multi-currency-overview.md) — exchange-rate invariants
+- [Services & APIs Reference](https://github.com/YodasMyDad/Merchello/blob/main/docs/internal/services-and-apis.md) — internal discount service catalog

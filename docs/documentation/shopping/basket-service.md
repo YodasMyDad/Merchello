@@ -1,39 +1,33 @@
 # Basket / Shopping Cart
 
-The basket (shopping cart) is at the heart of the shopping experience. Merchello exposes basket operations on [`ICheckoutService`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Checkout/Services/Interfaces/ICheckoutService.cs) -- adding items, updating quantities, removing items, and calculating totals.
+[`ICheckoutService`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Checkout/Services/Interfaces/ICheckoutService.cs) manages basket retrieval, line item mutations, currency preferences, and total calculation.
 
-> **Invariant:** Basket totals are calculated by `CheckoutService.CalculateBasketAsync()` -- never duplicate that math in controllers, views, or JS. Basket amounts are stored in store currency; display currency is applied on-the-fly. See [Storefront Context](../storefront/storefront-context.md) for the currency rules.
+> **Invariant:** Always let `ICheckoutService.CalculateBasketAsync()` compute basket totals — never duplicate pricing or tax math in controllers, views, or JS. Stored basket amounts remain in **store currency**; display currency is applied on the fly. See [Storefront Context](../storefront/storefront-context.md).
 
 ## Core Concepts
 
-### Basket Storage
-
-- All amounts are stored in the **store currency** (your base currency). Display currency conversions happen on-the-fly and never modify stored amounts.
-- The basket is identified by a cookie (`BasketId`). Both anonymous and logged-in users get baskets.
-- Each basket has a `Currency` property that tracks the customer's selected display currency.
-
-### Line Items
-
-A basket contains line items. Each line item represents a product variant with a quantity, price, and optional add-on adjustments. Discount line items (negative amounts) can also appear.
+- **Store currency storage:** `Basket.SubTotal`, `Discount`, `AdjustedSubTotal`, `Tax`, `Shipping`, `Total`, and line item amounts are always persisted in store currency. `Basket.Currency` and `Basket.CurrencySymbol` track the customer's display currency preference.
+- **Identification and merging:** Anonymous baskets are linked via the `MerchBasketId` cookie (30-day expiry, `HttpOnly`, `Secure`, `SameSite=Lax`). Passing `CustomerId` to `GetBasket` automatically merges an anonymous cookie basket into the customer's basket.
+- **Concurrency:** Basket writes update `ConcurrencyStamp` and automatically retry `DbUpdateConcurrencyException` up to 3 times.
+- **Line items:** Baskets hold product variants, custom items, linked add-on items (`LineItemType.Addon`), and discount items (`LineItemType.Discount`, negative amounts).
 
 ## Getting the Basket
 
 ```csharp
-var basket = await checkoutService.GetBasket(new GetBasketParameters(), cancellationToken);
-
+var basket = await checkoutService.GetBasket(new GetBasketParameters(), ct);
 if (basket == null || basket.LineItems.Count == 0)
 {
     // Empty basket
 }
 ```
 
-`GetBasketParameters` uses the current HTTP context to identify the basket via cookie. Returns `null` if no basket exists.
+`GetBasket` checks `HttpContext.Items` first (per-request cache), then queries by `CustomerId` and/or the `MerchBasketId` cookie. Returns `null` if no basket exists.
 
 ## Adding Items
 
 ### Add with Add-Ons (Recommended)
 
-This is the recommended approach for storefront use. It handles product validation, stock checking, and add-on line item creation:
+Use `AddProductWithAddonsAsync` for storefront add-to-cart flows. It validates `Quantity > 0`, product existence, `AvailableForPurchase`, and add-on option selections, creates the main product and linked add-on line items, persists the basket, and recalculates totals and discounts. (Full warehouse stock validation and reservation occur at checkout via `IInventoryService`.)
 
 ```csharp
 var result = await checkoutService.AddProductWithAddonsAsync(
@@ -41,103 +35,77 @@ var result = await checkoutService.AddProductWithAddonsAsync(
     {
         ProductId = variantId,
         Quantity = 1,
-        Addons = [
-            new AddonSelectionDto { OptionId = giftWrapOptionId, ValueId = yesValueId }
-        ]
-    },
-    cancellationToken);
+        Addons = [new AddonSelectionDto { OptionId = giftWrapOptionId, ValueId = yesValueId }]
+    }, ct);
 
 if (result.Success)
 {
     var updatedBasket = result.Basket;
-    var addedLineItem = result.ProductLineItem;
+    var addedItem = result.ProductLineItem;
 }
 else
 {
-    var errorMessage = result.ErrorMessage;
+    var error = result.ErrorMessage;
 }
 ```
 
-This method:
-- Validates the product exists and is available for purchase
-- Checks stock availability
-- Creates the main product line item
-- Creates separate line items for any selected add-ons with price adjustments
-- Recalculates basket totals
+### Low-Level Add
 
-### Simple Add
-
-If you already have the basket loaded and a line item ready:
+For programmatic adds where you build the `LineItem` yourself:
 
 ```csharp
 var lineItem = checkoutService.CreateLineItem(product, quantity: 2);
-await checkoutService.AddToBasketAsync(basket, lineItem, countryCode, cancellationToken);
+
+// Automatically loads/creates basket, persists with concurrency retry, and sets MerchBasketId cookie:
+await checkoutService.AddToBasket(new AddToBasketParameters { ItemToAdd = lineItem }, ct);
+
+// Or mutate an already-loaded basket in memory (caller saves):
+await checkoutService.AddToBasketAsync(basket, lineItem, countryCode, ct);
 ```
 
-## Updating Quantities
+## Updating, Removing, and Clearing
 
 ```csharp
-await checkoutService.UpdateLineItemQuantity(
-    lineItemId,
-    newQuantity: 3,
-    countryCode: null,
-    cancellationToken);
+// Update quantity (recalculates totals & discounts; quantity <= 0 removes the line item)
+await checkoutService.UpdateLineItemQuantity(lineItemId, quantity: 3, countryCode: null, ct);
+
+// Remove a line item AND any dependent add-ons or linked discounts
+await checkoutService.RemoveLineItem(lineItemId, countryCode: null, ct);
+
+// Permanently delete the basket (fires cancelable BasketClearingNotification + BasketClearedNotification)
+await checkoutService.DeleteBasket(basketId, ct);
 ```
 
-Setting quantity to `0` does not remove the item -- use `RemoveLineItem` for that.
+> **Note:** While `UpdateLineItemQuantity(..., 0)` removes that single line item (publishing `BasketItemRemovingNotification` / `BasketItemRemovedNotification`), always use `RemoveLineItem` when removing a parent product so linked add-ons and product discounts are cleaned up too.
 
-## Removing Items
+## Display Currency Preference
 
-```csharp
-await checkoutService.RemoveLineItem(lineItemId, countryCode: null, cancellationToken);
-```
-
-## Clearing the Basket
-
-```csharp
-await checkoutService.DeleteBasket(basketId, cancellationToken);
-```
-
-Permanently deletes the basket and all its line items.
-
-## Currency Conversion
-
-When a customer changes their display currency:
+When a customer switches display currency:
 
 ```csharp
 var result = await checkoutService.ConvertBasketCurrencyAsync(
-    new ConvertBasketCurrencyParameters
-    {
-        NewCurrencyCode = "EUR"
-    },
-    cancellationToken);
+    new ConvertBasketCurrencyParameters { NewCurrencyCode = "EUR" }, ct);
 
 if (!result.Success)
 {
-    // Exchange rate unavailable or conversion cancelled
+    // Exchange rate unavailable or cancelled by a BasketCurrencyChangingNotification handler
 }
 ```
 
-This fires `BasketCurrencyChangingNotification` (cancellable) before conversion and `BasketCurrencyChangedNotification` after.
+`ConvertBasketCurrencyAsync` validates that an exchange rate exists, fires `BasketCurrencyChangingNotification` (cancelable) and `BasketCurrencyChangedNotification`, and updates `Basket.Currency` / `CurrencySymbol` **without mutating stored amounts**. For silent synchronization before invoice or payment creation (no notifications), use `EnsureBasketCurrencyAsync`.
 
-## Digital Products in Basket
+## Checking for Digital Products
 
-Check whether the basket contains digital products before proceeding to checkout:
+Digital products require a customer account (no guest checkout). Pass the loaded basket in `BasketHasDigitalProductsParameters`:
 
 ```csharp
 bool hasDigital = await checkoutService.BasketHasDigitalProductsAsync(
-    new BasketHasDigitalProductsParameters(),
-    cancellationToken);
-
-if (hasDigital)
-{
-    // Enforce account creation -- digital products require login
-}
+    new BasketHasDigitalProductsParameters { Basket = basket }, ct);
 ```
 
-## MVC Example: The .Site Basket Page
+## MVC Example (Starter Site)
 
-The starter site's [BasketController.cs](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Site/Basket/Controllers/BasketController.cs) (paired with [Basket.cshtml](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Site/Views/Basket.cshtml)) shows how to render a basket page with availability data:
+From [BasketController.cs](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Site/Basket/Controllers/BasketController.cs) (view: [Basket.cshtml](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Site/Views/Basket.cshtml)):
 
 ```csharp
 public async Task<IActionResult> Basket(
@@ -149,31 +117,14 @@ public async Task<IActionResult> Basket(
 
     if (basket == null || basket.LineItems.Count == 0)
     {
-        ViewBag.BasketData = storefrontDtoMapper.MapBasket(null, displayContext, settings.CurrencySymbol);
+        ViewBag.BasketData = storefrontDtoMapper.MapBasket(null, displayContext, _settings.CurrencySymbol);
     }
     else
     {
-        // Check availability for all items at once
-        var availability = await storefrontContext.GetBasketAvailabilityAsync(
-            basket.LineItems, ct: ct);
-
-        ViewBag.BasketData = storefrontDtoMapper.MapBasket(
-            basket, displayContext, settings.CurrencySymbol, availability);
+        var availability = await storefrontContext.GetBasketAvailabilityAsync(basket.LineItems, ct: ct);
+        ViewBag.BasketData = storefrontDtoMapper.MapBasket(basket, displayContext, _settings.CurrencySymbol, availability);
     }
 
     return CurrentTemplate(model);
 }
 ```
-
-Key points from this example:
-- Use `GetDisplayContextAsync` to get the customer's currency and exchange rate context.
-- Use `GetBasketAvailabilityAsync` to check stock and shipping availability for all items in one call.
-- Use `storefrontDtoMapper.MapBasket` to convert the basket into a frontend-ready DTO with formatted display amounts.
-
-## Key Points
-
-- Basket amounts are always stored in **store currency**. Display currency is applied on-the-fly.
-- Use `AddProductWithAddonsAsync` for storefront add-to-cart -- it handles validation, availability, and add-ons.
-- Never calculate totals manually -- the checkout service handles this automatically when items are added, updated, or removed.
-- The basket is cookie-based. Anonymous users get baskets, and baskets can be associated with customers.
-- Baskets support both product line items and discount line items (negative amounts).

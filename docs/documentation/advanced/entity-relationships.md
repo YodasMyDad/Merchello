@@ -1,230 +1,139 @@
 # Entity Relationships
 
-This page maps out how the major entities in Merchello relate to each other. Understanding these relationships will help you navigate the codebase, write queries, and build extensions.
+`MerchelloDbContext` registers 51 `DbSet<T>` tables across Merchello's domains. For the full internal architecture reference, see [architecture.md](https://github.com/YodasMyDad/Merchello/blob/main/docs/internal/architecture.md).
 
-## Entity Relationship Overview
+## Relationship Overview
 
-Below is a text-based diagram showing the core entities and their relationships. Read the arrows as "has many" or "belongs to".
+```text
+Supplier ──1:M──> Warehouse ──1:M──> ShippingOption
+Warehouse ──M:M──> ProductRoot (via ProductRootWarehouse, PriorityOrder)
+Warehouse ──M:M──> Product (via ProductWarehouse, Stock / ReservedStock)
 
-```
-Supplier ──1:M──> ProductRoot (via ExtendedData VendorId)
-
+ProductType ──1:M──> ProductRoot
+TaxGroup ──1:M──> ProductRoot
 ProductRoot ──1:M──> Product (variants)
-ProductRoot ──M:M──> ProductCollection
-ProductRoot ──M:M──> ProductFilter
-ProductRoot ──1:1──> ProductType
-ProductRoot ──1:1──> TaxGroup
-ProductRoot ──M:M──> Warehouse (via ProductRootWarehouse)
-
-Product ──M:M──> Warehouse (via ProductWarehouse - stock levels)
+ProductRoot ──M:M──> ProductCollection (join: merchelloProductRootCollections)
+ProductFilterGroup ──1:M──> ProductFilter ──M:M──> Product (join: merchelloProductFiltersProducts)
 
 Customer ──1:M──> Invoice
-Customer ──1:M──> Basket
-Customer ──1:M──> CustomerAddress
-Customer ──M:M──> CustomerSegment (via CustomerSegmentMember)
+Customer ──1:M──> SavedPaymentMethod
+Customer ──1:M──> DownloadLink
+Customer ──M:M──> CustomerSegment (via CustomerSegmentMember, manual segments)
 
-Basket ──1:M──> LineItem
-
-Invoice ──1:M──> Order
+Invoice ──1:M──> Order ──1:M──> LineItem (table: merchelloLineItems)
+Order ──1:M──> Shipment (LineItems stored as JSON)
+Order ──N:1──> Warehouse
 Invoice ──1:M──> Payment
+Invoice ──1:M──> DownloadLink
 
-Order ──1:M──> LineItem
-Order ──1:M──> Shipment
-Order ──1:1──> Warehouse
-
-Shipment ──1:M──> LineItem
-
-Payment ──1:1──> Invoice
-
+Basket (LineItems stored as JSON; optional CustomerId)
 TaxGroup ──1:M──> TaxGroupRate
-TaxGroup ──1:M──> ShippingTaxOverride
-
-Warehouse ──1:M──> ShippingOption
-
+TaxGroup ──1:M──> ShippingTaxOverride (optional FK, SetNull on delete)
 Discount ──1:M──> DiscountUsage
+UpsellRule ──1:M──> UpsellEvent
+ProductSyncRun ──1:M──> ProductSyncIssue
 ```
 
-## Core Entities
+## Core Entities by Domain
 
-### Products
-
-The product system uses a **root/variant** pattern:
+### Products, Feeds & Sync
 
 | Entity | Purpose |
-|---|---|
-| `ProductRoot` | Parent-level configuration. Holds the product name, tax group, product type, option definitions, collections, images, and package defaults. |
-| `Product` | A specific variant (e.g., "Blue / Large"). Holds SKU, price, cost, stock levels, and optional package overrides. |
-| `ProductType` | Categorization (e.g., "Clothing", "Electronics"). Each product root has exactly one type. |
-| `ProductCollection` | Grouping for merchandising (e.g., "Summer Sale"). Many-to-many with product roots. |
-| `ProductOption` | An option like "Size" or "Colour" with values. Controls variant generation when `IsVariant = true`. |
-| `ProductFilter` / `ProductFilterGroup` | Faceted filtering for storefront browsing (e.g., filter by colour, price range). |
+| --- | --- |
+| `ProductRoot` | Parent product: name, URL, `TaxGroupId`, `ProductTypeId`, `Collections`, `DefaultPackageConfigurations`, `AllowExternalCarrierShipping`, optional Element Type JSON, digital `ExtendedData`, and JSON-serialized `ProductOptions`. |
+| `Product` | Purchasable variant (SKU, price, COGS, `HsCode`, optional package overrides). A root with no variant options has one default `Product`. |
+| `ProductType` | Categorization (`1:M` to `ProductRoot`). |
+| `ProductCollection` | Merchandising groups (`M:M` with `ProductRoot`). |
+| `ProductFilterGroup` / `ProductFilter` | Faceted browsing (`1:M` group-to-filter; `M:M` between `ProductFilter` and `Product` variants). |
+| `ProductFeed` | Google Shopping product and promotion XML feed configuration. |
+| `ProductSyncRun` / `ProductSyncIssue` | Queued CSV import/export runs and per-row validation/processing issues. |
 
-> **Note:** The `ProductRoot` is the "parent" that customers browse. Each `Product` is a purchasable variant. A product root with no variant options has a single default product.
-
-### Inventory
-
-| Entity | Purpose |
-|---|---|
-| `Warehouse` | A physical location that holds stock and defines shipping origins. |
-| `ProductWarehouse` | Join table linking a `Product` (variant) to a `Warehouse` with `Stock` and `Reserved` quantities. |
-| `ProductRootWarehouse` | Links a `ProductRoot` to a `Warehouse` with a `Priority` value for warehouse selection order. |
-
-Stock lifecycle for tracked inventory:
-1. **Reserve** -- when a customer checks out: `Reserved += qty`
-2. **Allocate** -- when an order is shipped: `Stock -= qty`, `Reserved -= qty`
-3. **Cancel/Release** -- if the order is cancelled: `Reserved -= qty`
-
-### Suppliers
+### Warehouses, Inventory & Suppliers
 
 | Entity | Purpose |
-|---|---|
-| `Supplier` | A vendor/supplier entity. Linked to products through `ExtendedData["VendorId"]` on `ProductRoot`. Used for vendor-based order grouping and supplier-direct fulfilment. |
+| --- | --- |
+| `Supplier` | Vendor/supplier (`1:M` to `Warehouse`, optional `DefaultFulfilmentProviderConfigurationId`). Custom vendor grouping strategies may also read `ProductRoot.ExtendedData["VendorId"]`. |
+| `Warehouse` | Physical stock location and shipping origin (`ServiceRegions`, `ShippingOptions`, per-provider configs, optional `FulfilmentProviderConfigurationId`). |
+| `ProductRootWarehouse` | Links `ProductRoot` to `Warehouse` with `PriorityOrder` for warehouse selection. |
+| `ProductWarehouse` | Links `Product` (variant) to `Warehouse` with `Stock`, `ReservedStock`, `TrackStock`, `ReorderPoint`, `ReorderQuantity`, and `RowVersion` (optimistic concurrency). |
 
-### Customers
+Tracked stock lifecycle (`TrackStock = true`):
+1. **Reserve** on order creation: `ReservedStock += qty` (when `Stock - ReservedStock >= qty`)
+2. **Allocate** on shipment: `Stock -= qty`, `ReservedStock -= qty`
+3. **Release** on cancellation: `ReservedStock -= qty`
 
-| Entity | Purpose |
-|---|---|
-| `Customer` | A buyer. Linked to Umbraco members via `MemberKey`. Holds email, name, marketing preferences, and account terms (for B2B). |
-| `CustomerAddress` | Saved addresses for a customer (billing and shipping). |
-| `CustomerSegment` | A group of customers (e.g., "VIP", "Wholesale"). Can be manual or criteria-based. |
-| `CustomerSegmentMember` | Join table linking customers to segments. |
-
-### Checkout
-
-| Entity | Purpose |
-|---|---|
-| `Basket` | A shopping basket. Holds line items, currency info, and is linked to a customer (optional for guest checkout). |
-| `AbandonedCheckout` | Tracks baskets that entered checkout but were not completed. |
-| `LineItem` | A single item in a basket, order, or shipment. Polymorphic -- the `LineItemType` enum distinguishes Product, Addon, Shipping, Discount, Tax, and Custom types. |
-
-### Accounting
+### Customers & Checkout
 
 | Entity | Purpose |
-|---|---|
-| `Invoice` | The financial document created at checkout. Links a customer to their orders and payments. Contains billing/shipping addresses, currency info, totals, and source tracking. |
-| `Order` | A fulfilment unit within an invoice. An invoice can have multiple orders (e.g., when items ship from different warehouses). Each order is linked to one warehouse. |
-| `Payment` | A payment attempt against an invoice. Tracks amount, provider, success/failure, idempotency keys, and risk scores. |
-| `TaxGroup` | A tax classification (e.g., "Standard Rate 20%"). Products are assigned to tax groups via their product root. |
-| `TaxGroupRate` | Country/region-specific tax rates within a tax group. |
-| `ShippingTaxOverride` | Overrides for shipping tax behavior by country/region. |
+| --- | --- |
+| `Customer` | Buyer linked to Umbraco members via `MemberKey`; stores email, name, marketing opt-in, and B2B account terms/credit limit. |
+| `CustomerSegment` / `CustomerSegmentMember` | Manual (explicit join rows) or automated (criteria JSON) customer segments. |
+| `Basket` | Shopping cart storing addresses, store-currency totals, concurrency stamp, and JSON-serialized `LineItems`. |
+| `AbandonedCheckout` | Tracks baskets that entered checkout without completing and drives 3-stage recovery emails. |
 
-> **Tip:** An invoice can have multiple payments (partial payments, failed attempts followed by a success). The `PaymentService.CalculatePaymentStatus()` method computes the aggregate status from all payments.
-
-### Shipping
+### Accounting, Payments, Shipping & Tax
 
 | Entity | Purpose |
-|---|---|
-| `ShippingOption` | A configured shipping method (e.g., "Standard UK Delivery"). Linked to a warehouse and optionally to a shipping provider. |
-| `Shipment` | A physical shipment against an order. Contains tracking info and shipped line items. An order can have multiple shipments (partial fulfilment). |
-| `ProviderConfiguration` | Configuration for shipping, payment, tax, and exchange rate providers. Shared table with a `ProviderType` discriminator. |
+| --- | --- |
+| `Invoice` | Financial record linking `Customer`, `Orders`, and `Payments`; stores owned billing/shipping addresses, presentment & `*InStoreCurrency` totals, locked exchange rate, and `Invoice.Source`. |
+| `Order` | Fulfilment unit within an invoice (`N:1` to `Warehouse`); owns `LineItems`, `Shipments`, shipping provider/service metadata, and fulfilment provider state. |
+| `LineItem` | Polymorphic item in `merchelloLineItems` (FK to `Order`), or JSON-serialized on `Basket` and `Shipment`. `LineItemType` values: `Product`, `Custom`, `Shipping`, `Discount`, `Addon`. |
+| `Payment` | Payment or refund transaction on an invoice (`IdempotencyKey`, `WebhookEventId`, risk score). Aggregate status is computed synchronously via `IPaymentService.CalculatePaymentStatus()`. |
+| `SavedPaymentMethod` | Tokenized customer payment methods (vaulted cards/accounts). |
+| `ShippingOption` | Configured shipping method linked to a `Warehouse` and provider (`ProviderKey`). |
+| `Shipment` | Physical shipment against an `Order` (`N:1` to `Warehouse`) with tracking fields and JSON-serialized `LineItems` for partial fulfilment. |
+| `TaxGroup` / `TaxGroupRate` | Tax classifications and country/region rate overrides. |
+| `ShippingTaxOverride` | Country/region shipping tax overrides (`ShippingTaxGroupId = null` forces `NotTaxed`). |
 
-### Fulfilment
-
-| Entity | Purpose |
-|---|---|
-| `FulfilmentSyncLog` | Tracks 3PL fulfilment provider sync operations. |
-| `FulfilmentWebhookLog` | Logs incoming webhooks from fulfilment providers for deduplication. |
-
-### Payments
-
-| Entity | Purpose |
-|---|---|
-| `SavedPaymentMethod` | Tokenized payment methods saved for a customer (e.g., saved cards). |
-
-### Discounts
+### Providers, Fulfilment, Marketing & Platform
 
 | Entity | Purpose |
-|---|---|
-| `Discount` | A discount rule with targeting, eligibility, scheduling, and combination controls. |
-| `DiscountUsage` | Tracks each use of a discount for enforcing usage limits. |
+| --- | --- |
+| `ProviderConfiguration` | Consolidated table (`ProviderType` discriminator) for 6 provider types: `Shipping`, `Payment`, `Fulfilment`, `Tax`, `ExchangeRate`, and `AddressLookup`. |
+| `FulfilmentSyncLog` / `FulfilmentWebhookLog` | 3PL sync history and inbound webhook deduplication. |
+| `Discount` / `DiscountUsage` | Discount rules (JSON target/eligibility/BXGY/free-shipping configs) and usage tracking. |
+| `UpsellRule` / `UpsellEvent` | Upsell/cross-sell rules and impression/conversion analytics. |
+| `DownloadLink` | HMAC-signed digital download links linked to `Invoice`, `LineItem`, and `Customer`. |
+| `WebhookSubscription` | Configured outbound webhook endpoints and topic subscriptions. |
+| `EmailConfiguration` | Maps notification topics (e.g., `order.created`) to Razor/MJML templates, `{{token}}` expressions, and attachment aliases (SMTP transport uses Umbraco's `IEmailSender`). |
+| `OutboundDelivery` | Unified retry queue for webhooks (`DeliveryType.Webhook`) and emails (`DeliveryType.Email`). |
+| `SigningKey` | ES256 cryptographic keys for UCP protocol webhook signing. |
+| `MerchelloStore` | Runtime store configuration overrides. |
 
-### Upsells
+## The Invoice–Order–Shipment Flow
 
-| Entity | Purpose |
-|---|---|
-| `UpsellRule` | Configuration for upsell/cross-sell suggestions. |
-| `UpsellEvent` | Tracks upsell impressions and conversions for analytics. |
-
-### Digital Products
-
-| Entity | Purpose |
-|---|---|
-| `DownloadLink` | HMAC-signed download links for digital product delivery. Tracks download counts and expiry. |
-
-### Webhooks and Email
-
-| Entity | Purpose |
-|---|---|
-| `WebhookSubscription` | Outbound webhook subscriptions configured by store admins. |
-| `OutboundDelivery` | Queued outbound messages (webhooks and emails) with retry tracking. |
-| `EmailConfiguration` | SMTP/email provider configuration. |
-| `SigningKey` | Cryptographic signing keys for protocol webhook verification. |
-
-### Audit
-
-| Entity | Purpose |
-|---|---|
-| `AuditTrailEntry` | Audit log entries tracking who did what and when. |
-
-### Store Settings
-
-| Entity | Purpose |
-|---|---|
-| `MerchelloStore` | Runtime store settings (name, address, currency, etc.). |
-
-## The Invoice-Order-Shipment Flow
-
-This is the most important relationship chain to understand:
-
-```
-Customer places order
-    |
-    v
-Invoice (financial record)
-    |
-    |--> Order 1 (Warehouse A)
-    |       |--> LineItem (Product X, qty 2)
-    |       |--> LineItem (Shipping)
-    |       |--> Shipment 1
-    |       |       |--> LineItem (Product X, qty 1)  -- partial ship
-    |       |--> Shipment 2
-    |               |--> LineItem (Product X, qty 1)  -- remaining
-    |
-    |--> Order 2 (Warehouse B)
-    |       |--> LineItem (Product Y, qty 1)
-    |       |--> LineItem (Discount, -5.00)
-    |       |--> Shipment 1
-    |               |--> LineItem (Product Y, qty 1)
-    |
-    |--> Payment 1 (card, success)
-    |--> Payment 2 (refund, partial)
+```text
+Invoice (financial record, rate locked)
+  ├── Order 1 (Warehouse A)
+  │     ├── LineItem (Product X, qty 2)
+  │     ├── LineItem (Shipping)
+  │     ├── Shipment 1 ──> LineItem (Product X, qty 1)  [partial]
+  │     └── Shipment 2 ──> LineItem (Product X, qty 1)  [remaining]
+  ├── Order 2 (Warehouse B)
+  │     ├── LineItem (Product Y, qty 1)
+  │     ├── LineItem (Discount, -5.00)
+  │     └── Shipment 1 ──> LineItem (Product Y, qty 1)
+  ├── Payment 1 (card, success)
+  └── Payment 2 (partial refund, negative amount)
 ```
 
-Key points:
-- One invoice can have **multiple orders** when items ship from different warehouses.
-- One order can have **multiple shipments** for partial fulfilment.
-- Line items are **copied** (not shared) between basket, order, and shipment using the `LineItemFactory`.
-- Discounts flow as `LineItemType.Discount` line items on orders, scaled proportionally when split across warehouses.
-
-## Product Feeds and Sync
-
-| Entity | Purpose |
-|---|---|
-| `ProductFeed` | Configuration for product data feeds (e.g., Google Shopping). |
-| `ProductSyncRun` | Tracks external product sync/import operations. |
-| `ProductSyncIssue` | Individual issues found during a product sync run. |
+- One invoice splits into **multiple orders** when items ship from different warehouses or grouping partitions.
+- One order supports **multiple shipments** for partial fulfilment.
+- Line items are **copied** (never shared) across basket, order, and shipment via `LineItemFactory`; discounts scale proportionally across split orders as `LineItemType.Discount` rows.
 
 ## Planned Feature Entities
 
-These entities have database tables but no service layer yet. See the [Planned Features](../planned/planned-features.md) page for details.
+These tables and models exist in `MerchelloDbContext` without a service layer yet (see [Planned Features](../planned/planned-features.md)):
 
 | Entity | Purpose |
-|---|---|
+| --- | --- |
+| `AuditTrailEntry` | Audit log entries tracking administrative changes. |
+| `CustomerAddress` | Saved customer address book entries. |
 | `GiftCard` / `GiftCardTransaction` | Gift card balances and transaction history. |
-| `Subscription` / `SubscriptionInvoice` | Recurring billing subscriptions linked to payment providers. |
+| `Subscription` / `SubscriptionInvoice` | Recurring billing subscriptions. |
 | `Return` / `ReturnLineItem` / `ReturnReason` | Returns/RMA workflow. |
 | `SearchProviderSetting` | Pluggable product search provider configuration. |
 
 ## Key File
 
-The `MerchelloDbContext` at `Merchello.Core/Data/Context/MerchelloDbContext.cs` is the single source of truth for all entity registrations and their EF Core mappings. Entity configurations are applied via `modelBuilder.ApplyConfigurationsFromAssembly()` from mapping classes in each feature's `Mapping/` folder.
+`src/Merchello.Core/Data/Context/MerchelloDbContext.cs` registers all 51 `DbSet<T>` properties and applies `IEntityTypeConfiguration<T>` mappings via `modelBuilder.ApplyConfigurationsFromAssembly()` from each feature's `Mapping/` folder.

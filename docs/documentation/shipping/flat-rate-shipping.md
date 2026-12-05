@@ -1,24 +1,19 @@
 # Flat Rate Shipping
 
-Flat rate shipping lets you configure fixed shipping costs based on destination country, state/province, and package weight. No external API calls are needed -- costs are stored in your database and looked up at checkout.
+Flat-rate shipping calculates checkout costs from database-configured destination rates, weight-tier surcharges, and postcode rules — no external carrier API calls required.
 
 ## How It Works
 
-The flat-rate provider ([`FlatRateShippingProvider`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Shipping/Providers/BuiltIn/FlatRateShippingProvider.cs), key `flat-rate`) uses `ShippingOption` records with associated `ShippingCost` entries to determine the shipping price. You create shipping options (like "Standard Shipping" or "Express Delivery") and then add cost entries for each destination you ship to.
+[`FlatRateShippingProvider`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Shipping/Providers/BuiltIn/FlatRateShippingProvider.cs) (key: `flat-rate`) evaluates `ShippingOption` records assigned to a warehouse. Base destination lookup and weight-tier calculation live in [`ShippingCostResolver`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Shipping/Services/ShippingCostResolver.cs), while postcode evaluation lives in [`PostcodeMatcher`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Shipping/Services/PostcodeMatcher.cs).
 
-Cost lookup is delegated to [`ShippingCostResolver`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Shipping/Services/ShippingCostResolver.cs) -- the single source of truth for flat-rate matching. `FlatRateShippingProvider` never duplicates the match logic; it consumes a pre-resolved `DestinationCost`.
+Total flat-rate cost = **base destination cost** + **weight-tier surcharge** + **postcode surcharge** (unless excluded by destination exclusion or a `Block` postcode rule).
 
-> **Invariant (CLAUDE.md):** Only flat-rate options carry fixed costs in the DB. Dynamic providers (`UsesLiveRates = true`) must NOT use fixed-cost entries. If you want a carrier-named option at a fixed price, create it as `ProviderKey = "flat-rate"`.
-
----
+!!! important "Flat-rate vs dynamic provider keys"
+    Only `flat-rate` options carry fixed costs in the database. Dynamic providers (`UsesLiveRates = true`) must not use fixed-cost entries — to offer a fixed-price carrier option (e.g., "FedEx Ground $8.99"), create it with `providerKey: "flat-rate"`.
 
 ## Creating a Shipping Option
 
-Shipping options are created in the backoffice under **Shipping > Shipping Options** or via the API:
-
-```
-POST /umbraco/api/v1/shipping-options
-```
+Create options in the backoffice under **Shipping > Shipping Options** or via `POST /umbraco/api/v1/shipping-options`:
 
 ```json
 {
@@ -32,50 +27,36 @@ POST /umbraco/api/v1/shipping-options
 }
 ```
 
-### Configuration Fields
+Key fields on `CreateShippingOptionDto`:
 
-| Field | Description |
-|-------|-------------|
-| `name` | Display name shown to customers (e.g., "Standard Shipping") |
-| `fixedCost` | Fallback cost when no destination-specific rate matches (0 = free shipping) |
-| `daysFrom` | Minimum delivery days (shown as estimated range) |
-| `daysTo` | Maximum delivery days |
-| `isNextDay` | Flag for next-day delivery options |
-
----
+| Field | Default | Description |
+| ----- | ------- | ----------- |
+| `name` | *(required)* | Customer-facing method name |
+| `warehouseId` | *(required)* | Owning warehouse (only options on the fulfilling warehouse appear at checkout) |
+| `providerKey` | `"flat-rate"` | Provider key |
+| `fixedCost` | `null` | Fallback cost when no destination rate matches (`null` normalizes to `0` for `flat-rate`; `0` = free shipping) |
+| `daysFrom` / `daysTo` | `3` / `5` | Estimated delivery window shown at checkout |
+| `isNextDay` / `nextDayCutOffTime` | `false` / `null` | Next-day delivery flag and optional UTC cutoff `TimeSpan` |
+| `allowsDeliveryDateSelection` | `false` | Enables customer delivery-date picker (with optional `minDeliveryDays`, `maxDeliveryDays`, `allowedDaysOfWeek`, `isDeliveryDateGuaranteed`) |
+| `excludedRegions` | `null` | Countries/regions where this option is unavailable (`GetTotalShippingCost()` returns `null`) |
 
 ## Destination-Based Costs
 
-Each shipping option can have multiple cost entries for different destinations. Costs are looked up using a priority system:
+`ShippingCostResolver.ResolveBaseCost()` resolves costs in priority order:
 
-### Priority Order
+1. **State/Region** — exact `countryCode` + `regionCode` (e.g., `US` + `CA`)
+2. **Country** — `countryCode` with no `regionCode` (e.g., `US`)
+3. **Universal** — wildcard `*` with no `regionCode`
+4. **Fixed cost fallback** — `ShippingOption.FixedCost` (`0` when `null` on `flat-rate`)
 
-1. **State/Region match** -- e.g., cost for "US-CA" (California)
-2. **Country match** -- e.g., cost for "US" (United States)
-3. **Universal match** -- cost with country code `*` (applies to all destinations)
-4. **Fixed cost fallback** -- the shipping option's `fixedCost` value
+| Country | Region | Cost | Matches |
+| ------- | ------ | ---- | ------- |
+| `US` | `CA` | $3.99 | California |
+| `US` | *(empty)* | $5.99 | All other US states |
+| `GB` | *(empty)* | $12.99 | United Kingdom |
+| `*` | *(empty)* | $19.99 | All other countries (catch-all) |
 
-### Example Setup
-
-| Destination | Country | Region | Cost |
-|------------|---------|--------|------|
-| California | US | CA | $3.99 |
-| United States (other) | US | | $5.99 |
-| United Kingdom | GB | | $12.99 |
-| All other countries | * | | $19.99 |
-
-With this setup:
-- A customer in California pays **$3.99**
-- A customer in New York pays **$5.99** (matches US country)
-- A customer in London pays **$12.99** (matches GB)
-- A customer in Australia pays **$19.99** (matches universal `*`)
-- If none matched and no `*` exists, the **fixedCost** is used
-
-### Adding Costs via API
-
-```
-POST /umbraco/api/v1/shipping-options/{id}/costs
-```
+Add via `POST /umbraco/api/v1/shipping-options/{optionId}/costs`:
 
 ```json
 {
@@ -85,126 +66,89 @@ POST /umbraco/api/v1/shipping-options/{id}/costs
 }
 ```
 
----
-
 ## Weight Tiers
 
-For products with varying weights, you can add weight-based surcharges to shipping options. Weight tiers add a surcharge on top of the base destination cost.
+Weight tiers add a surcharge on top of the base destination cost based on the shipping group's combined package weight (in kilograms). `minWeightKg` is **inclusive** (`weight >= minWeightKg`) and `maxWeightKg` is **exclusive** (`weight < maxWeightKg`, or unbounded when `null`). Location priority matches destination costs: **State > Country > Universal (`*`)**.
 
-### How Weight Tiers Work
+Define non-overlapping ranges per location so the intended tier matches cleanly:
 
-Each tier specifies a weight threshold (in kilograms) and a surcharge amount. The surcharge from the matching tier is added to the base shipping cost.
+| Country | Region | `minWeightKg` | `maxWeightKg` | Surcharge |
+| ------- | ------ | ------------- | ------------- | --------- |
+| `US` | | `5.0` | `10.0` | $2.00 |
+| `US` | | `10.0` | `20.0` | $5.00 |
+| `US` | | `20.0` | `null` | $10.00 |
+| `*` | | `5.0` | `10.0` | $3.00 |
+| `*` | | `10.0` | `null` | $7.00 |
 
-| Weight From (kg) | Country | Region | Surcharge |
-|------------------|---------|--------|-----------|
-| 5.0 | US | | $2.00 |
-| 10.0 | US | | $5.00 |
-| 20.0 | US | | $10.00 |
-| 5.0 | * | | $3.00 |
-| 10.0 | * | | $7.00 |
+Example: a 12 kg US group pays $5.99 base + $5.00 (`10.0 <= 12 < 20.0`) = **$10.99**.
 
-For a 12kg package shipping to the US:
-- Base cost: $5.99 (from destination costs)
-- Weight surcharge: $5.00 (matches the 10kg tier for US)
-- **Total: $10.99**
-
-Weight tiers use the same priority matching as destination costs (State > Country > Universal).
-
-### Adding Weight Tiers via API
-
-```
-POST /umbraco/api/v1/shipping-options/{id}/weight-tiers
-```
+Add via `POST /umbraco/api/v1/shipping-options/{optionId}/weight-tiers`:
 
 ```json
 {
-  "weightFromKg": 5.0,
   "countryCode": "US",
   "regionCode": null,
+  "minWeightKg": 5.0,
+  "maxWeightKg": 10.0,
   "surcharge": 2.00
 }
 ```
 
----
+## Postcode Rules
 
-## Postcode-Based Rules
+[`IPostcodeMatcher`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Shipping/Services/PostcodeMatcher.cs) evaluates country-scoped postcode rules to either **block** delivery (`Action = "Block"`) or add a **flat surcharge** (`Action = "Surcharge"`) on top of base + weight costs. Postcodes are normalized (uppercase, spaces/hyphens stripped except numeric ranges).
 
-Flat-rate shipping supports postcode matching for more granular pricing. Postcode rules can use:
+| `matchType` | Value | Pattern Example | Behavior | Specificity |
+| ----------- | ----- | --------------- | -------- | ----------- |
+| `Exact` | `30` | `SW1A 1AA` | Exact normalized postcode match | `100` (highest) |
+| `OutcodeRange` | `10` | `IV21-IV28` | UK outcode numeric range (same letter prefix) | `50` |
+| `NumericRange` | `20` | `90001-90099` | Numeric ZIP/postal code range (handles `ZIP+4`) | `50` |
+| `Prefix` | `0` | `SW1` | Starts-with match (no `*` wildcard) | `10 + pattern.Length` |
 
-- **Exact match**: `SW1A 1AA`
-- **Prefix match**: `SW1*` (matches all postcodes starting with SW1)
-- **Range match**: `90001-90099` (matches US zip codes in range)
+When multiple rules match, the **most specific** rule wins; ties break with `Block` before `Surcharge`.
 
-The `IPostcodeMatcher` service handles matching logic. Postcode rules are evaluated during cost resolution and can override country/state-level costs.
+Add via `POST /umbraco/api/v1/shipping-options/{optionId}/postcode-rules`:
 
----
-
-## Assigning to Warehouses
-
-Shipping options are assigned to specific warehouses. Each warehouse can have different shipping options and costs. This supports scenarios like:
-
-- Warehouse A (domestic) offers Standard and Express shipping
-- Warehouse B (international) offers International Standard only
-- Different warehouses have different costs for the same destination
-
-At checkout, when items are grouped by warehouse, only the shipping options assigned to that warehouse appear.
-
----
+```json
+{
+  "countryCode": "GB",
+  "pattern": "IV21-IV28",
+  "matchType": "OutcodeRange",
+  "action": "Surcharge",
+  "surcharge": 15.00,
+  "description": "Scottish Highlands surcharge"
+}
+```
 
 ## Currency Conversion
 
-Shipping costs are stored in the **store currency**. When a customer views prices in a different display currency:
-
-1. The exchange rate is looked up from the `IExchangeRateCache`
-2. The cost is converted using the display rate
-3. Tax-inclusive adjustments are applied if configured
-
-This happens automatically -- you don't need to store costs in multiple currencies.
-
----
+All flat-rate costs, weight surcharges, and postcode surcharges are stored in the **store currency**. When quoting or displaying in another currency, rates are fetched from `IExchangeRateCache`, multiplied by the display rate, rounded via `ICurrencyService`, and adjusted for tax-inclusive display if configured.
 
 ## Backoffice API Reference
 
-### Shipping Options
+All routes are relative to `/umbraco/api/v1` (see [`ShippingOptionsApiController.cs`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello/Controllers/ShippingOptionsApiController.cs)):
 
 | Method | Endpoint | Description |
-|--------|----------|-------------|
-| GET | `/shipping-options` | List all shipping options |
-| GET | `/shipping-options/{id}` | Get option with costs and tiers |
-| POST | `/shipping-options` | Create a shipping option |
-| PUT | `/shipping-options/{id}` | Update a shipping option |
-| DELETE | `/shipping-options/{id}` | Delete a shipping option |
-
-### Costs
-
-| Method | Endpoint | Description |
-|--------|----------|-------------|
-| POST | `/shipping-options/{id}/costs` | Add a cost entry |
-| PUT | `/shipping-options/{id}/costs/{costId}` | Update a cost entry |
-| DELETE | `/shipping-options/{id}/costs/{costId}` | Remove a cost entry |
-
-### Weight Tiers
-
-| Method | Endpoint | Description |
-|--------|----------|-------------|
-| POST | `/shipping-options/{id}/weight-tiers` | Add a weight tier |
-| PUT | `/shipping-options/{id}/weight-tiers/{tierId}` | Update a weight tier |
-| DELETE | `/shipping-options/{id}/weight-tiers/{tierId}` | Remove a weight tier |
-
----
-
-## Tips
-
-> **Tip:** Use the universal (`*`) destination as a catch-all. Without it, customers in countries without a specific cost entry will only see the `fixedCost` fallback.
-
-> **Tip:** Set `fixedCost` to `0` for free shipping as a fallback. For flat-rate options, a null `FixedCost` is normalized to `0` in [`ShippingCostResolver.GetTotalShippingCost()`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Shipping/Services/ShippingCostResolver.cs) so the option always resolves.
-
-> **Tip:** The delivery day range (`daysFrom`/`daysTo`) is displayed to customers at checkout. Keep these realistic -- they set customer expectations.
+| ------ | -------- | ----------- |
+| `GET` | `/shipping-options` | List all shipping options |
+| `GET` | `/shipping-options/{id}` | Get option detail (costs, tiers, postcode rules, exclusions) |
+| `POST` | `/shipping-options` | Create a shipping option |
+| `PUT` | `/shipping-options/{id}` | Update a shipping option |
+| `DELETE` | `/shipping-options/{id}` | Delete a shipping option |
+| `POST` | `/shipping-options/{optionId}/costs` | Add a destination cost |
+| `PUT` | `/shipping-costs/{costId}` | Update a destination cost |
+| `DELETE` | `/shipping-costs/{costId}` | Delete a destination cost |
+| `POST` | `/shipping-options/{optionId}/weight-tiers` | Add a weight tier |
+| `PUT` | `/shipping-weight-tiers/{tierId}` | Update a weight tier |
+| `DELETE` | `/shipping-weight-tiers/{tierId}` | Delete a weight tier |
+| `POST` | `/shipping-options/{optionId}/postcode-rules` | Add a postcode rule |
+| `PUT` | `/shipping-postcode-rules/{ruleId}` | Update a postcode rule |
+| `DELETE` | `/shipping-postcode-rules/{ruleId}` | Delete a postcode rule |
 
 ## Related Topics
 
 - [Shipping Overview](shipping-overview.md)
-- [Dynamic Shipping Providers](dynamic-shipping-providers.md) -- live carrier rates (cannot be combined with fixed costs)
+- [Dynamic Shipping Providers](dynamic-shipping-providers.md)
 - [Order Grouping Strategies](order-grouping.md)
-- [Package Configuration](package-configuration.md) -- weight-tier inputs
+- [Package Configuration](package-configuration.md)
 - [Shipping Tax](../tax/shipping-tax.md)

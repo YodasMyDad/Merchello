@@ -1,146 +1,97 @@
 # Variants, Options, and Add-ons
 
-Merchello's product option system serves two purposes: generating purchasable variants (like "Blue / Large") and defining add-on modifiers (like "Gift Wrapping" or "Extended Warranty"). The key distinction is controlled by a single flag: `IsVariant`.
+Merchello's option system handles both **variant generation** (distinct SKUs like `"Red - S"`) and **add-on modifiers** (optional extras like `"Gift Wrap"`), controlled by `ProductOption.IsVariant`.
 
-> **Invariant:** `ProductOption.IsVariant` defaults to `true` and controls variant generation. Setting it to `false` turns the option into an add-on that applies to every variant via `PriceAdjustment`, `CostAdjustment`, `SkuSuffix`, and `WeightKg`. Digital products cannot use variant options -- only add-ons.
+> **Invariant:** `ProductOption.IsVariant` defaults to `true`. Setting `IsVariant = false` creates an add-on applied to any variant via `PriceAdjustment`, `CostAdjustment`, `SkuSuffix`, and `WeightKg`. Digital products cannot use variant options (`IsVariant = true`) — only add-ons.
 
-## Understanding the Two Types
+## Variant Options vs Add-on Options
 
-### Variant Options (IsVariant = true)
+| Aspect | Variant Option (`IsVariant = true`) | Add-on Option (`IsVariant = false`) |
+|--------|-------------------------------------|-------------------------------------|
+| Generates `Product` SKUs? | Yes (Cartesian product of values) | No |
+| Pricing & Inventory | Independent `Price`, `Sku`, and warehouse stock per variant | Modifies base product via `PriceAdjustment`, `CostAdjustment`, `SkuSuffix`, `WeightKg` |
+| `IsMultiSelect` / `IsRequired` | Ignored | Controls multi-select and required selection on storefront |
+| Allowed on Digital Products | No (rejected by `SaveProductOptions`) | Yes |
 
-When `IsVariant` is `true` (the default), the option **generates variants**. Each combination of variant option values creates a separate `Product` entity with its own SKU, price, stock, and images.
+## Models
 
-Example: A t-shirt with Color (Red, Blue) and Size (S, M, L) generates 6 variants:
-- Red / S
-- Red / M
-- Red / L
-- Blue / S
-- Blue / M
-- Blue / L
-
-Each of these is a distinct `Product` record that customers choose between.
-
-### Add-on Options (IsVariant = false)
-
-When `IsVariant` is `false`, the option is treated as an **add-on or modifier**. It does not generate variants. Instead, it represents optional extras that customers can add to any variant:
-
-- Gift wrapping (+$5.00)
-- Extended warranty (+$29.99)
-- Monogramming (+$15.00)
-
-Add-on values can adjust price, cost, SKU, and weight.
-
-## The ProductOption Model
-
-Source: [ProductOption.cs](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Products/Models/ProductOption.cs), values in [ProductOptionValue.cs](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Products/Models/ProductOptionValue.cs).
+Source: [ProductOption.cs](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Products/Models/ProductOption.cs) and [ProductOptionValue.cs](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Products/Models/ProductOptionValue.cs).
 
 ```csharp
 public class ProductOption
 {
-    public Guid Id { get; set; }
-    public string? Name { get; set; }             // "Colour", "Size", "Gift Wrap"
-    public string? Alias { get; set; }            // "colour", "size", "gift-wrap"
-    public int SortOrder { get; set; }            // Display order
-    public string? OptionTypeAlias { get; set; }  // "colour", "size", "material", "pattern"
-    public string? OptionUiAlias { get; set; }    // "dropdown", "colour", "image", "checkbox"
-    public bool IsVariant { get; set; } = true;   // true = generates variants
-    public bool IsMultiSelect { get; set; } = true;  // Add-on: allow multiple values
-    public bool IsRequired { get; set; }          // Add-on: require at least one
+    public Guid Id { get; set; } = Guid.NewGuid();
+    public string? Name { get; set; }                 // "Colour", "Size", "Gift Wrap"
+    public string? Alias { get; set; }                // "colour", "size", "gift-wrap"
+    public int SortOrder { get; set; }
+    public string? OptionTypeAlias { get; set; }      // Semantic type: "colour", "size", ...
+    public string? OptionUiAlias { get; set; }        // UI control: "dropdown", "colour", ...
+    public bool IsVariant { get; set; } = true;       // true = variants, false = add-on
+    public bool IsMultiSelect { get; set; } = true;   // Add-ons only
+    public bool IsRequired { get; set; }              // Add-ons only
     public List<ProductOptionValue> ProductOptionValues { get; set; } = [];
+}
+
+public class ProductOptionValue
+{
+    public Guid Id { get; set; } = Guid.NewGuid();
+    public string? Name { get; set; }                 // "Red", "Large", "Gift Wrap"
+    public string? FullName { get; set; }             // "Colour: Red"
+    public int SortOrder { get; set; }
+    public string? HexValue { get; set; }             // "#FF0000" (colour UI)
+    public Guid? MediaKey { get; set; }               // Umbraco media key (image UI)
+
+    // Add-on only (ignored when parent IsVariant == true)
+    public decimal PriceAdjustment { get; set; }
+    public decimal CostAdjustment { get; set; }
+    public string? SkuSuffix { get; set; }
+    public decimal? WeightKg { get; set; }
 }
 ```
 
 ### Option Type vs Option UI
 
-These are two separate concepts:
-
-- **OptionTypeAlias** -- what the option *represents*: `"colour"`, `"size"`, `"material"`, `"pattern"`, `"misc"`. This is semantic metadata.
-- **OptionUiAlias** -- how the option is *displayed* to customers:
+- **`OptionTypeAlias`** — semantic attribute metadata. `MerchelloSettings` defaults to `["colour", "size", "material", "pattern"]` (extendable in `appsettings.json`, e.g., adding `"misc"`).
+- **`OptionUiAlias`** — storefront rendering mode:
 
 | UI Alias | Display |
 |----------|---------|
 | `dropdown` | Standard select dropdown |
-| `colour` | Color swatches using hex values |
-| `image` | Thumbnails using media keys |
+| `colour` | Colour swatches using `HexValue` |
+| `image` | Thumbnails using `MediaKey` |
 | `checkbox` | Multi-select checkboxes |
 | `radiobutton` | Single-select radio buttons |
-
-The available aliases are configured in `appsettings.json`:
 
 ```json
 {
   "Merchello": {
     "OptionTypeAliases": ["colour", "size", "material", "pattern", "misc"],
-    "OptionUiAliases": ["dropdown", "colour", "image", "checkbox", "radiobutton"]
-  }
-}
-```
-
-## The ProductOptionValue Model
-
-```csharp
-public class ProductOptionValue
-{
-    public Guid Id { get; set; }
-    public string? Name { get; set; }             // "Red", "Large", "Gift Wrap"
-    public string? FullName { get; set; }         // "Colour: Red" (for variant names)
-    public int SortOrder { get; set; }
-    public string? HexValue { get; set; }         // "#FF0000" (for colour swatches)
-    public Guid? MediaKey { get; set; }           // Umbraco media key (for image UI)
-
-    // Add-on specific (only used when parent IsVariant == false)
-    public decimal PriceAdjustment { get; set; }  // +/- price change
-    public decimal CostAdjustment { get; set; }   // +/- internal cost change
-    public string? SkuSuffix { get; set; }        // Appended to SKU
-    public decimal? WeightKg { get; set; }        // Additional weight for shipping
-}
-```
-
-> **Note:** `PriceAdjustment`, `CostAdjustment`, `SkuSuffix`, and `WeightKg` are only meaningful when the parent option has `IsVariant = false`. For variant options, each variant has its own independent price and SKU.
-
-## Variant Generation
-
-When you add variant options to a product root, Merchello automatically generates the full variant matrix. For example:
-
-**Options added:**
-- Colour: Red, Blue, Green
-- Size: S, M, L, XL
-
-**Result:** 3 x 4 = 12 variants are created, each with:
-- A unique `VariantOptionsKey` (comma-separated value IDs identifying the combination)
-- An auto-generated name like "Red / S"
-- An auto-generated URL slug like "red-s"
-
-### Limits
-
-To prevent exponential explosion, there are configurable limits:
-
-```json
-{
-  "Merchello": {
+    "OptionUiAliases": ["dropdown", "colour", "image", "checkbox", "radiobutton"],
     "MaxProductOptions": 5,
     "MaxOptionValuesPerOption": 20
   }
 }
 ```
 
-With 5 options of 20 values each, the theoretical maximum is 3.2 million variants -- so be thoughtful about your option design.
+## Variant Generation and Limits
+
+Saving options via `IProductService.SaveProductOptions()` computes the Cartesian product of all `IsVariant = true` options (ordered by `SortOrder`, then `Id`):
+
+- Example: Colour (Red, Blue, Green) x Size (S, M, L, XL) produces 12 `Product` variants.
+- Each variant gets a comma-separated `VariantOptionsKey` of its option value GUIDs, an auto-generated `Name` formatted with `" - "` (e.g., `"Red - S"`), and a slugified `Url` (e.g., `"red-s"`).
+- Adding or removing values on existing options updates variants surgically (preserving surviving variants); adding or removing entire variant options regenerates the variant set.
+- `MaxProductOptions` (default `5`) and `MaxOptionValuesPerOption` (default `20`) are exposed to the backoffice UI via settings to guard against exponential variant growth.
 
 ## Rendering Options in Views
 
-The `MerchelloProductViewModel` separates variant and add-on options for you:
+`MerchelloProductViewModel` separates options into two read-only lists:
 
 ```csharp
-// In MerchelloProductViewModel:
-public IReadOnlyList<ProductOption> VariantOptions { get; }  // IsVariant == true
-public IReadOnlyList<ProductOption> AddOnOptions { get; }    // IsVariant == false
+viewModel.VariantOptions // ProductOptions where IsVariant == true
+viewModel.AddOnOptions   // ProductOptions where IsVariant == false
 ```
 
-### Variant Selectors
-
-The starter site renders variant options as interactive selectors. When a customer selects different option values, the page updates to show the matching variant's price, stock, and images.
-
-The [Default.cshtml product view](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Site/Views/Products/Default.cshtml) passes a JSON configuration object to the frontend JavaScript (see the `variantOptions` block, [Default.cshtml:127](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Site/Views/Products/Default.cshtml#L127)):
+The starter site's [Default.cshtml](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Site/Views/Products/Default.cshtml) serializes both lists to JSON for client-side selection ([variantOptions](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Site/Views/Products/Default.cshtml#L127)):
 
 ```csharp
 variantOptions = viewModel.VariantOptions
@@ -149,7 +100,7 @@ variantOptions = viewModel.VariantOptions
     {
         id = o.Id.ToString(),
         name = o.Name,
-        alias = o.Alias,
+        alias = o.Alias ?? o.Id.ToString(),
         uiType = o.OptionUiAlias ?? "dropdown",
         values = o.ProductOptionValues.Select(v => new
         {
@@ -160,19 +111,8 @@ variantOptions = viewModel.VariantOptions
                 ? MediaCache.GetById(v.MediaKey.Value)?.GetCropUrl(width: 800)
                 : null
         }).ToList()
-    }).ToList()
-```
+    }).ToList(),
 
-This enables the UI to render:
-- **Dropdowns** for size selection
-- **Color swatches** showing hex values
-- **Image thumbnails** for visual options
-
-### Add-on Rendering
-
-Add-on options are rendered separately with their price adjustments:
-
-```csharp
 addonOptions = viewModel.AddOnOptions
     .OrderBy(o => o.SortOrder)
     .Select(o => new
@@ -186,49 +126,44 @@ addonOptions = viewModel.AddOnOptions
         {
             id = v.Id.ToString(),
             name = v.Name,
-            priceAdjustment = v.PriceAdjustment,
-            formattedDisplayPriceAdjustment = "+$5.00" // formatted with currency
+            priceAdjustment = v.PriceAdjustment
         }).ToList()
     }).ToList()
 ```
 
-## Determining the Selected Variant
+### Pre-Selecting the Active Variant
 
-When a product page loads, the selected variant is determined from the URL:
-
-- `/mesh-office-chair` -- selects the default variant
-- `/mesh-office-chair/blue-large` -- selects the "blue-large" variant by matching `Product.Url`
-
-The `VariantOptionsKey` on each variant identifies which option values created it. The starter site uses this to pre-select the correct options in the UI ([Default.cshtml:51-67](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Site/Views/Products/Default.cshtml#L51)):
+On load, `/mesh-office-chair` selects the default variant and `/mesh-office-chair/blue-large` matches `Product.Url`. Parse `SelectedVariant.VariantOptionsKey` to initialize selected option values ([Default.cshtml#L51](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Site/Views/Products/Default.cshtml#L51)):
 
 ```csharp
-var selectedValueIds = viewModel.SelectedVariant.VariantOptionsKey
-    .Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
-    .ToHashSet();
-
-foreach (var option in viewModel.VariantOptions)
+var selectedOptions = new Dictionary<string, string>();
+if (!string.IsNullOrEmpty(viewModel.SelectedVariant.VariantOptionsKey))
 {
-    var matchingValue = option.ProductOptionValues
-        .FirstOrDefault(v => selectedValueIds.Contains(v.Id.ToString()));
-    if (matchingValue != null)
+    var selectedValueIds = viewModel.SelectedVariant.VariantOptionsKey
+        .Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+        .ToHashSet(StringComparer.OrdinalIgnoreCase);
+
+    foreach (var option in viewModel.VariantOptions)
     {
-        selectedOptions[option.Alias] = matchingValue.Id.ToString();
+        var match = option.ProductOptionValues
+            .FirstOrDefault(v => selectedValueIds.Contains(v.Id.ToString()));
+        if (match != null)
+        {
+            selectedOptions[option.Alias ?? option.Id.ToString()] = match.Id.ToString();
+        }
     }
 }
 ```
 
-## Best Practices
+## Design Guidelines
 
-1. **Use variant options for attributes that affect price, stock, or SKU** -- things like color, size, and material that need independent inventory tracking.
-
-2. **Use add-on options for optional extras** -- things like gift wrapping, engraving, or warranties that modify the base product.
-
-3. **Keep variant option counts reasonable** -- 2-3 variant options with 5-10 values each is typical. More than that and the variant matrix grows quickly.
-
-4. **Choose appropriate UI types** -- color swatches (`colour`) are much better UX than a dropdown for color selection. Image thumbnails (`image`) work well for pattern or style options.
+- Use **variant options** for attributes needing separate SKU, price, or inventory (colour, size, material).
+- Use **add-on options** for modifiers that apply across variants (gift wrap, engraving, warranty).
+- Keep variant option matrices small (typically 2–3 options with 5–10 values each).
+- Use `colour` swatches or `image` thumbnails instead of dropdowns for visual attributes.
 
 ## Next Steps
 
-- [Products Overview](./products-overview.md) -- the full product data model
-- [Building Product Views](./product-views.md) -- rendering options in Razor
-- [Product Routing](./product-routing.md) -- how variant URLs work
+- [Products Overview](./products-overview.md) -- product root and variant data model
+- [Building Product Views](./product-views.md) -- rendering prices, images, and availability
+- [Product Page Routing](./product-routing.md) -- variant URL resolution

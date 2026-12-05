@@ -1,137 +1,51 @@
 # Outbound Webhooks
 
-Merchello can send HTTP webhooks to external systems when events happen in your store. When an order is placed, a product is updated, or a shipment ships, Merchello posts a JSON payload to your configured URL. This lets you integrate with ERPs, marketing tools, analytics platforms, or any system that can receive HTTP requests.
+Merchello posts signed JSON (or form-encoded) HTTP webhooks to external endpoints whenever store events fire. Subscriptions are driven by the [notification pipeline](../notifications/notification-system.md) and share the `OutboundDelivery` queue and [`OutboundDeliveryJob`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Webhooks/Services/OutboundDeliveryJob.cs) with the [email system](../email/email-overview.md).
 
-Webhooks are driven by the same [notification pipeline](../notifications/notification-system.md) as the [email system](../email/email-overview.md). The [`WebhookNotificationHandler`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Webhooks/Handlers/WebhookNotificationHandler.cs) runs at priority **2200** and queues an `OutboundDelivery` row for each active subscription whose topic and filter match.
+## Pipeline
 
-```
-Notification -> WebhookNotificationHandler (2200) -> IWebhookService.QueueDeliveryAsync
-    -> OutboundDelivery (Pending) -> OutboundDeliveryJob -> WebhookDispatcher.SendAsync
-    -> persist (Succeeded / Retrying / Abandoned)
-```
-
-> **CLAUDE.md invariant:** The handler catches and logs all dispatch errors; it never rethrows. A failed webhook must never break the business operation that triggered it.
-
-## Key Features
-
-- **36 event topics** across 11 categories (see [WebhookTopicRegistry.cs](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Webhooks/Services/WebhookTopicRegistry.cs))
-- **HMAC-SHA256 / SHA512 signing** for payload verification
-- **Multiple auth types** (HMAC, Bearer Token, API Key, Basic Auth, None)
-- **Automatic retry** with configurable backoff and stale-send recovery
-- **Full delivery history** with request/response logging
-- **Test webhooks** and URL ping for development
-- **Filter expressions** for conditional delivery
-- **SSRF protection** — private/internal IPs are rejected before sending
-
-## Event Topics
-
-Webhooks are organized by category. Here are all the available topics:
-
-### Orders
-| Topic | Description |
-|---|---|
-| `order.created` | New order placed |
-| `order.updated` | Order modified |
-| `order.status_changed` | Order status changed |
-| `order.cancelled` | Order cancelled |
-
-### Invoices
-| Topic | Description |
-|---|---|
-| `invoice.created` | Invoice created |
-| `invoice.paid` | Invoice fully paid |
-| `invoice.refunded` | Refund processed |
-| `invoice.deleted` | Invoice deleted |
-
-### Products
-| Topic | Description |
-|---|---|
-| `product.created` | Product created |
-| `product.updated` | Product modified |
-| `product.deleted` | Product deleted |
-
-### Inventory
-| Topic | Description |
-|---|---|
-| `inventory.adjusted` | Stock levels adjusted |
-| `inventory.low_stock` | Stock below threshold |
-| `inventory.reserved` | Stock reserved for order |
-| `inventory.allocated` | Stock allocated for shipment |
-
-### Customers
-| Topic | Description |
-|---|---|
-| `customer.created` | Customer registered |
-| `customer.updated` | Customer modified |
-| `customer.deleted` | Customer deleted |
-
-### Shipments
-| Topic | Description |
-|---|---|
-| `shipment.created` | Shipment created |
-| `shipment.updated` | Shipment modified |
-
-### Discounts
-| Topic | Description |
-|---|---|
-| `discount.created` | Discount created |
-| `discount.updated` | Discount modified |
-| `discount.deleted` | Discount deleted |
-
-### Checkout Recovery
-| Topic | Description |
-|---|---|
-| `checkout.abandoned` | Cart abandoned |
-| `checkout.abandoned.first` | First recovery email due |
-| `checkout.abandoned.reminder` | Recovery reminder due |
-| `checkout.abandoned.final` | Final recovery notice due |
-| `checkout.recovered` | Abandoned cart recovered |
-| `checkout.converted` | Recovery converted to order |
-
-### Baskets
-| Topic | Description |
-|---|---|
-| `basket.created` | Basket created |
-| `basket.updated` | Basket modified |
-
-### Digital Products
-| Topic | Description |
-|---|---|
-| `digital.delivered` | Download links ready |
-
-### Fulfilment
-| Topic | Description |
-|---|---|
-| `fulfilment.submitted` | Order submitted to 3PL |
-| `fulfilment.failed` | Fulfilment submission failed |
-| `fulfilment.inventory_updated` | Inventory synced from 3PL |
-| `fulfilment.product_synced` | Products synced to 3PL |
-
-> **Topic naming:** Keys use dots as category separators and underscores within a word. Always reference the constants in [Constants.cs:WebhookTopics](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Constants.cs#L239) rather than copy/pasting strings.
-
-## Creating a Webhook Subscription
-
-### Via the Backoffice
-
-Go to **Settings** > **Webhooks** and click "Add Subscription". You will need:
-
-1. **Name** -- A descriptive name (e.g., "Order sync to ERP")
-2. **Topic** -- Which event to subscribe to
-3. **Target URL** -- Where to send the webhook
-4. **Auth Type** -- How to authenticate the request
-
-### Via the API
-
-```
-POST /api/v1/webhooks
+```text
+Notification -> WebhookNotificationHandler (priority 2200)
+  -> IWebhookService.QueueDeliveryAsync -> persist OutboundDelivery (Pending)
+  -> immediate DeliverAsync (atomic Pending/Retrying -> Sending)
+  -> WebhookDispatcher.SendAsync -> persist Succeeded / Retrying / Abandoned
+  -> OutboundDeliveryJob retries due rows & recovers stale Sending rows
 ```
 
-```json
+- [`WebhookNotificationHandler`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Webhooks/Handlers/WebhookNotificationHandler.cs) handles 39 notifications across 11 categories, catching and logging all errors without rethrowing so webhook failures never break the triggering operation.
+- Subscriptions match by `Topic` and `IsActive = true`. *(Note: `FilterExpression` is persisted on `WebhookSubscription` and exposed via the API, but is not evaluated during runtime dispatch.)*
+
+## Event Topics (36 Across 11 Categories)
+
+Registered in [`WebhookTopicRegistry`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Webhooks/Services/WebhookTopicRegistry.cs) with constants in [`Constants.WebhookTopics`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Constants.cs#L239) (`test.ping` is internal-only for subscription test deliveries).
+
+| Category | Topics |
+| --- | --- |
+| **Orders** | `order.created`, `order.updated`, `order.status_changed`, `order.cancelled` *(from `InvoiceCancelledNotification`)* |
+| **Invoices** | `invoice.created` *(from `InvoiceSavedNotification`)*, `invoice.paid` *(from `PaymentCreatedNotification`)*, `invoice.refunded` *(from `PaymentRefundedNotification`)*, `invoice.deleted` |
+| **Products** | `product.created`, `product.updated`, `product.deleted` |
+| **Inventory** | `inventory.adjusted`, `inventory.low_stock`, `inventory.reserved`, `inventory.allocated` |
+| **Customers** | `customer.created`, `customer.updated` *(from `CustomerSavedNotification`)*, `customer.deleted` |
+| **Shipments** | `shipment.created`, `shipment.updated` |
+| **Discounts** | `discount.created`, `discount.updated`, `discount.deleted` |
+| **Checkout** | `checkout.abandoned`, `checkout.abandoned.first`, `checkout.abandoned.reminder`, `checkout.abandoned.final`, `checkout.recovered`, `checkout.converted` |
+| **Baskets** | `basket.created`, `basket.updated` *(from item add/remove/quantity-change & basket clear)* |
+| **Digital Products** | `digital.delivered` |
+| **Fulfilment** | `fulfilment.submitted`, `fulfilment.failed`, `fulfilment.inventory_updated`, `fulfilment.product_synced` |
+
+## Creating a Subscription
+
+Create subscriptions in the backoffice under **Merchello > Webhooks**, or via the Admin API:
+
+```http
+POST /umbraco/api/v1/webhooks
+Content-Type: application/json
+
 {
-  "name": "Order Created -> My ERP",
+  "name": "Order Created -> ERP",
   "topic": "order.created",
   "targetUrl": "https://my-erp.example.com/webhooks/merchello",
-  "authType": "HmacSha256",
+  "authType": 1,
   "timeoutSeconds": 30,
   "headers": {
     "X-Source": "merchello"
@@ -139,75 +53,64 @@ POST /api/v1/webhooks
 }
 ```
 
-## Authentication Types
+`TimeoutSeconds` is clamped to `1–300` seconds (defaults to `DefaultTimeoutSeconds`).
 
-| Type | Value | Description |
-|---|---|---|
-| None | `0` | No authentication |
-| HMAC-SHA256 | `1` | Signature in `X-Merchello-Hmac-SHA256` header |
-| HMAC-SHA512 | `2` | Signature in `X-Merchello-Hmac-SHA512` header |
-| Bearer Token | `3` | Token in `Authorization: Bearer {token}` header |
-| API Key | `4` | Key in a custom header |
-| Basic Auth | `5` | Credentials in `Authorization: Basic {encoded}` header |
+## Payload Envelope & Standard Headers
 
-### HMAC Signing
+JSON payloads are wrapped in an envelope (`camelCase` properties):
 
-When you create a subscription with HMAC auth, Merchello generates a secret key. Each webhook delivery includes a signature header computed from the UTF-8 bytes of the raw request body, Base64-encoded (see [WebhookDispatcher.AddSignature](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Webhooks/Services/WebhookDispatcher.cs#L236)):
-
-```
-X-Merchello-Hmac-SHA256: {base64-encoded-signature}
+```json
+{
+  "id": "0194...",
+  "topic": "order.created",
+  "timestamp": "2026-01-15T12:00:00Z",
+  "api_version": "2024-01",
+  "data": { }
+}
 ```
 
-Every delivery also includes these standard headers for replay/correlation:
+Every delivery includes these headers:
 
-- `X-Merchello-Topic` — the topic key (for example `order.created`)
-- `X-Merchello-Delivery-Id` — the `OutboundDelivery.Id` GUID (use for idempotent receiving)
-- `X-Merchello-Timestamp` — Unix timestamp (seconds) when the request was built
-- `User-Agent: Merchello-Webhooks/1.0`
+| Header | Value |
+| --- | --- |
+| `X-Merchello-Topic` | Topic key (e.g., `order.created`) |
+| `X-Merchello-Delivery-Id` | `OutboundDelivery.Id` GUID (use for idempotency) |
+| `X-Merchello-Timestamp` | Unix timestamp in seconds |
+| `User-Agent` | `Merchello-Webhooks/1.0` |
 
-To verify on your end:
+## Authentication & HMAC Verification
+
+| `WebhookAuthType` | Value | Behavior |
+| --- | ---: | --- |
+| `None` | `0` | No auth header |
+| `HmacSha256` *(default)* | `1` | Base64 HMAC-SHA256 in `X-Merchello-Hmac-SHA256` |
+| `HmacSha512` | `2` | Base64 HMAC-SHA512 in `X-Merchello-Hmac-SHA512` |
+| `BearerToken` | `3` | `Authorization: Bearer {authHeaderValue}` |
+| `ApiKey` | `4` | Custom header (`authHeaderName`, default `X-Api-Key`) |
+| `BasicAuth` | `5` | `Authorization: Basic {base64(authHeaderValue)}` |
+
+Signatures are computed over the UTF-8 bytes of the raw request body using the subscription's generated 32-byte Base64 secret ([`WebhookDispatcher.AddSignature`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Webhooks/Services/WebhookDispatcher.cs#L236)). Always compare using constant-time equality:
 
 ```csharp
-// Compute HMAC of the raw request body using the shared secret
 using var hmac = new HMACSHA256(Encoding.UTF8.GetBytes(secret));
-var hash = hmac.ComputeHash(Encoding.UTF8.GetBytes(requestBody));
-var expected = Convert.ToBase64String(hash);
-
-// Compare with the header value (constant-time comparison!)
-var valid = CryptographicOperations.FixedTimeEquals(
+var expected = Convert.ToBase64String(hmac.ComputeHash(Encoding.UTF8.GetBytes(rawBody)));
+var isValid = CryptographicOperations.FixedTimeEquals(
     Encoding.UTF8.GetBytes(expected),
     Encoding.UTF8.GetBytes(headerValue));
 ```
 
-You can regenerate the secret at any time:
+Rotate a subscription's secret anytime via `POST /umbraco/api/v1/webhooks/{id}/regenerate-secret`.
 
-```
-POST /api/v1/webhooks/{id}/regenerate-secret
-```
+## Delivery, Retries & Security
 
-## Delivery and Retries
+- **Statuses:** `Pending` (queued), `Sending` (atomically claimed), `Succeeded` (HTTP 2xx), `Failed`, `Retrying` (waiting for `NextRetryUtc`), `Abandoned` (terminal: retries exhausted, payload > `MaxPayloadSizeBytes`, or missing subscription).
+- **Retry schedule:** Retries occur while `AttemptNumber < MaxRetries` using `RetryDelaysSeconds` (defaults: `1m, 5m, 15m, 1h, 4h`), then transition to `Abandoned`.
+- **Stale recovery:** `OutboundDeliveryJob` processes up to 100 due rows per cycle and requeues `Sending` rows older than `360s` (`300s` max timeout + `60s` grace).
+- **Log retention:** Non-active rows (`Succeeded`/`Failed`/`Abandoned`) older than `DeliveryLogRetentionDays` are purged automatically; active rows (`Pending`/`Retrying`/`Sending`) are preserved. Response bodies are truncated to 10,000 characters.
+- **SSRF protection:** [`UrlSecurityValidator.TryValidatePublicHttpUrl`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Shared/Security/UrlSecurityValidator.cs) runs on create, update, ping, and every delivery attempt, allowing public HTTP/HTTPS URLs and blocking private/internal IP ranges.
+- **Timeouts:** The named `Webhooks` `HttpClient` uses `Timeout.InfiniteTimeSpan`; per-subscription `TimeoutSeconds` is enforced via a linked `CancellationTokenSource` (URL ping uses a fixed `10s` timeout).
 
-Webhooks are delivered asynchronously through the [`OutboundDeliveryJob`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Webhooks/Services/OutboundDeliveryJob.cs) background service, which also processes [email](../email/email-overview.md) deliveries. This means:
-
-- Webhook dispatch never blocks the main operation
-- Failed deliveries are automatically retried
-- Every delivery attempt is logged
-- Orphaned `Pending` rows and stale `Sending` rows (past the timeout window) are automatically requeued
-
-### Delivery Statuses
-
-| Status | Description |
-|---|---|
-| Pending | Queued for delivery |
-| Sending | Currently being delivered (atomic claim) |
-| Succeeded | HTTP 2xx response received |
-| Failed | Delivery failed, will retry |
-| Retrying | Waiting for next retry attempt |
-| Abandoned | All retries exhausted (terminal) |
-
-### Retry Policy
-
-Configurable via [`WebhookSettings`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Webhooks/Models/WebhookSettings.cs) (binds from `Merchello:Webhooks`):
+### Configuration (`Merchello:Webhooks` -> `WebhookSettings`)
 
 ```json
 {
@@ -224,89 +127,31 @@ Configurable via [`WebhookSettings`](https://github.com/YodasMyDad/Merchello/blo
 }
 ```
 
-Default retry schedule: 1 min, 5 min, 15 min, 1 hr, 4 hr. After `MaxRetries` the delivery is marked `Abandoned`.
+## Backoffice API
 
-Payloads exceeding `MaxPayloadSizeBytes` are recorded as terminal `Abandoned` rows without dispatch.
+Requires an authenticated Umbraco backoffice session (`SectionAccessContent`). Source: [WebhooksApiController.cs](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello/Controllers/WebhooksApiController.cs).
 
-The delivery job also purges delivery logs older than `DeliveryLogRetentionDays` while excluding active rows (`Pending`, `Retrying`, `Sending`).
-
-## Testing Webhooks
-
-### Send a Test Webhook
-
-```
-POST /api/v1/webhooks/{id}/test
-```
-
-This sends a sample payload to the configured URL and returns the response details (status code, body, duration).
-
-### Ping a URL
-
-```
-POST /api/v1/webhooks/ping
-```
-
-```json
-{
-  "url": "https://my-erp.example.com/webhooks/merchello"
-}
-```
-
-Tests basic connectivity to a URL without sending a real webhook payload.
-
-## Delivery History
-
-Every webhook delivery is logged with full request/response details:
-
-| Endpoint | Description |
-|---|---|
-| `GET /api/v1/webhooks/{id}/deliveries` | List deliveries for a subscription |
-| `GET /api/v1/webhooks/deliveries/{id}` | Get delivery detail (headers, body, response) |
-| `POST /api/v1/webhooks/deliveries/{id}/retry` | Manually retry a failed delivery |
-
-The detail view includes: target URL, request body, request headers, response body, response headers, status code, duration, and attempt number.
-
-## Statistics
-
-```
-GET /api/v1/webhooks/stats?from=2025-01-01&to=2025-12-31
-```
-
-Returns aggregate statistics for webhook deliveries: success count, failure count, and other metrics for the specified period.
-
-## URL Security
-
-Webhook target URLs are validated before delivery by [`UrlSecurityValidator.TryValidatePublicHttpUrl`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Shared/Security/UrlSecurityValidator.cs). Enforced rules:
-- Must be a valid HTTP/HTTPS URL
-- Private/internal IP addresses are blocked (SSRF protection)
-- The URL validation runs on every delivery attempt, not just at subscription creation
-- The `Webhooks` named `HttpClient` has infinite timeout; the per-subscription `TimeoutSeconds` is enforced via linked `CancellationTokenSource` inside the dispatcher
-
-## Backoffice API Summary
-
-Source: [WebhooksApiController.cs](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello/Controllers/WebhooksApiController.cs).
-
-| Endpoint | Method | Description |
-|---|---|---|
-| `/api/v1/webhooks` | GET | List subscriptions (paginated, filterable) |
-| `/api/v1/webhooks/{id}` | GET | Get subscription detail |
-| `/api/v1/webhooks` | POST | Create subscription |
-| `/api/v1/webhooks/{id}` | PUT | Update subscription |
-| `/api/v1/webhooks/{id}` | DELETE | Delete subscription |
-| `/api/v1/webhooks/{id}/test` | POST | Send test webhook |
-| `/api/v1/webhooks/{id}/regenerate-secret` | POST | Regenerate HMAC secret |
-| `/api/v1/webhooks/topics` | GET | List all topics |
-| `/api/v1/webhooks/topics/by-category` | GET | Topics grouped by category |
-| `/api/v1/webhooks/ping` | POST | Test URL connectivity |
-| `/api/v1/webhooks/stats` | GET | Delivery statistics |
-| `/api/v1/webhooks/{id}/deliveries` | GET | Recent delivery history for a subscription (supports `?status=` and `?statuses=` filters) |
-| `/api/v1/webhooks/deliveries/{id}` | GET | Delivery detail (request + response) |
-| `/api/v1/webhooks/deliveries/{id}/retry` | POST | Manually retry a failed delivery |
+| Method | Endpoint | Description |
+| --- | --- | --- |
+| `GET` | `/umbraco/api/v1/webhooks` | List subscriptions (paginated, filterable by `topic`, `isActive`, `searchTerm`) |
+| `GET` | `/umbraco/api/v1/webhooks/{id}` | Subscription detail + 10 most recent deliveries |
+| `POST` | `/umbraco/api/v1/webhooks` | Create subscription |
+| `PUT` | `/umbraco/api/v1/webhooks/{id}` | Update subscription |
+| `DELETE` | `/umbraco/api/v1/webhooks/{id}` | Delete subscription |
+| `POST` | `/umbraco/api/v1/webhooks/{id}/test` | Send a `test.ping` delivery and return response details |
+| `POST` | `/umbraco/api/v1/webhooks/{id}/regenerate-secret` | Regenerate HMAC signing secret |
+| `GET` | `/umbraco/api/v1/webhooks/topics` | List all 36 topics |
+| `GET` | `/umbraco/api/v1/webhooks/topics/by-category` | Topics grouped by category |
+| `POST` | `/umbraco/api/v1/webhooks/ping` | Connectivity test (`{ "url": "https://..." }`, `X-Merchello-Topic: ping`) |
+| `GET` | `/umbraco/api/v1/webhooks/stats` | Aggregate metrics (`?from=&to=`, success rate, avg response time) |
+| `GET` | `/umbraco/api/v1/webhooks/{id}/deliveries` | Delivery history (supports `?status=` or repeated `?statuses=`) |
+| `GET` | `/umbraco/api/v1/webhooks/deliveries/{id}` | Full delivery detail (request/response headers & body, duration, attempt) |
+| `POST` | `/umbraco/api/v1/webhooks/deliveries/{id}/retry` | Reset to `Pending` and immediately retry delivery |
 
 ## Related Topics
 
 - [Notification System](../notifications/notification-system.md)
 - [Email System](../email/email-overview.md)
 - [Background Jobs](../background-jobs/background-jobs.md)
-- [UCP Protocol](../ucp/ucp-overview.md) (uses a separate ES256-signed webhook stream for agents)
-- [Architecture Diagrams - Webhooks](https://github.com/YodasMyDad/Merchello/blob/main/docs/Architecture-Diagrams.md)
+- [UCP Protocol](../ucp/ucp-overview.md) *(uses a separate ES256-signed webhook stream for agents)*
+- [Internal Events, Jobs & Caching Reference](https://github.com/YodasMyDad/Merchello/blob/main/docs/internal/events-jobs-caching.md)

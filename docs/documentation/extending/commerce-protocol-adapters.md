@@ -1,88 +1,66 @@
 # Creating Commerce Protocol Adapters
 
-Commerce protocol adapters translate between external commerce protocols and Merchello's internal models. The primary use case is UCP (Universal Commerce Protocol), which enables AI agents and external systems to interact with your store programmatically.
+Commerce protocol adapters bridge external agent/marketplace protocols (such as UCP — Universal Commerce Protocol) and Merchello's checkout, cart, catalog, and order services. Implement `ICommerceProtocolAdapter` in a referenced assembly and `ExtensionManager` discovers it automatically.
 
-## What Is a Protocol Adapter?
-
-A protocol adapter is a bridge between an external protocol's data format and Merchello's checkout, catalog, and order systems. Think of it as a translator:
-
-```
-External Agent (AI shopping bot, marketplace, etc.)
-    -> Sends protocol-specific request (e.g., UCP JSON)
-    -> Protocol Adapter translates to Merchello models
-    -> Merchello processes the request (checkout, catalog search, etc.)
-    -> Protocol Adapter translates response back to protocol format
-    -> External Agent receives protocol-specific response
-```
-
-## Quick Overview
-
-To create a protocol adapter:
-
-1. Create a class that implements `ICommerceProtocolAdapter`
-2. Implement `Metadata`, session management, and at least one capability
-3. Merchello discovers it automatically via `ExtensionManager`
-
-## The Interface
+## `ICommerceProtocolAdapter` Contract
 
 ```csharp
 public interface ICommerceProtocolAdapter
 {
-    // Identity and capabilities
     CommerceProtocolAdapterMetadata Metadata { get; }
     bool IsEnabled { get; }
 
-    // Discovery
     Task<object> GenerateManifestAsync(CancellationToken ct = default);
 
-    // Checkout session lifecycle
-    Task<ProtocolResponse> CreateSessionAsync(object request, AgentIdentity? agent, CancellationToken ct = default);
-    Task<ProtocolResponse> GetSessionAsync(string sessionId, AgentIdentity? agent, CancellationToken ct = default);
-    Task<ProtocolResponse> UpdateSessionAsync(string sessionId, object request, AgentIdentity? agent, CancellationToken ct = default);
-    Task<ProtocolResponse> CompleteSessionAsync(string sessionId, object paymentData, AgentIdentity? agent, CancellationToken ct = default);
-    Task<ProtocolResponse> CancelSessionAsync(string sessionId, AgentIdentity? agent, CancellationToken ct = default);
+    // Checkout sessions
+    Task<ProtocolResponse> CreateSessionAsync(object request, AgentIdentity? agentIdentity, CancellationToken ct = default);
+    Task<ProtocolResponse> GetSessionAsync(string sessionId, AgentIdentity? agentIdentity, CancellationToken ct = default);
+    Task<ProtocolResponse> UpdateSessionAsync(string sessionId, object request, AgentIdentity? agentIdentity, CancellationToken ct = default);
+    Task<ProtocolResponse> CompleteSessionAsync(string sessionId, object paymentData, AgentIdentity? agentIdentity, CancellationToken ct = default);
+    Task<ProtocolResponse> CancelSessionAsync(string sessionId, AgentIdentity? agentIdentity, CancellationToken ct = default);
 
-    // Orders
-    Task<ProtocolResponse> GetOrderAsync(string orderId, AgentIdentity? agent, CancellationToken ct = default);
-
-    // Payment handlers
+    // Orders & payment handlers
+    Task<ProtocolResponse> GetOrderAsync(string orderId, AgentIdentity? agentIdentity, CancellationToken ct = default);
     Task<object> GetPaymentHandlersAsync(string? sessionId, CancellationToken ct = default);
 
-    // Cart (draft spec)
-    Task<ProtocolResponse> CreateCartAsync(object request, AgentIdentity? agent, CancellationToken ct = default);
-    Task<ProtocolResponse> GetCartAsync(string cartId, AgentIdentity? agent, CancellationToken ct = default);
-    Task<ProtocolResponse> UpdateCartAsync(string cartId, object request, AgentIdentity? agent, CancellationToken ct = default);
-    Task<ProtocolResponse> CancelCartAsync(string cartId, AgentIdentity? agent, CancellationToken ct = default);
+    // Cart & catalog (draft specs)
+    Task<ProtocolResponse> CreateCartAsync(object request, AgentIdentity? agentIdentity, CancellationToken ct = default);
+    Task<ProtocolResponse> GetCartAsync(string cartId, AgentIdentity? agentIdentity, CancellationToken ct = default);
+    Task<ProtocolResponse> UpdateCartAsync(string cartId, object request, AgentIdentity? agentIdentity, CancellationToken ct = default);
+    Task<ProtocolResponse> CancelCartAsync(string cartId, AgentIdentity? agentIdentity, CancellationToken ct = default);
+    Task<ProtocolResponse> SearchCatalogAsync(object request, AgentIdentity? agentIdentity, CancellationToken ct = default);
+    Task<ProtocolResponse> LookupCatalogItemAsync(string itemId, AgentIdentity? agentIdentity, CancellationToken ct = default);
 
-    // Catalog (draft spec)
-    Task<ProtocolResponse> SearchCatalogAsync(object request, AgentIdentity? agent, CancellationToken ct = default);
-    Task<ProtocolResponse> LookupCatalogItemAsync(string itemId, AgentIdentity? agent, CancellationToken ct = default);
-
-    // Capability negotiation
+    // Server-selects capability negotiation
     Task<object?> NegotiateCapabilitiesAsync(object fullManifest, IReadOnlyList<string> agentCapabilities, CancellationToken ct = default);
 }
 ```
 
-## Metadata
+### Metadata & Responses
+
+`CommerceProtocolAdapterMetadata` defines `Alias` (case-insensitive), `DisplayName`, `Version` (`YYYY-MM-DD`), optional `Icon`, `Description`, `SupportsIdentityLinking`, `SupportsOrderWebhooks`, and `SetupInstructions`.
+
+Return standardized results using `ProtocolResponse` static factories:
+
+| Factory | HTTP Status | Error Code |
+|---|---:|---|
+| `ProtocolResponse.Ok(data)` | 200 | — |
+| `ProtocolResponse.Created(data)` | 201 | — |
+| `ProtocolResponse.BadRequest(message, code?)` | 400 | `code ?? "bad_request"` |
+| `ProtocolResponse.VersionUnsupported(requested, supported)` | 400 | `"version_unsupported"` |
+| `ProtocolResponse.Unauthorized(message)` | 401 | `"unauthorized"` |
+| `ProtocolResponse.NotFound(message)` | 404 | `"not_found"` |
+| `ProtocolResponse.Conflict(message)` | 409 | `"conflict"` |
+
+When completing checkout sessions, populate `Invoice.Source` using `Constants.InvoiceSources` (e.g., `ucp`, `api`, `other`) so reporting and downstream handlers can identify the order origin.
+
+## Minimal Adapter Skeleton
+
+Use your own options class (or return `true` as `UCPProtocolAdapter` does) to control `IsEnabled`. (`ProtocolSettings` covers shared protocol infrastructure: `ManifestCacheDurationMinutes`, `PublicBaseUrl`, `RequireHttps`, `MinimumTlsVersion`, and `Ucp`.)
 
 ```csharp
-public record CommerceProtocolAdapterMetadata(
-    string Alias,                    // e.g., "ucp", "shopify-api"
-    string DisplayName,              // e.g., "Universal Commerce Protocol"
-    string Version,                  // Protocol version (YYYY-MM-DD format)
-    string? Icon = null,
-    string? Description = null,
-    bool SupportsIdentityLinking = false,  // Can link agent identity to customers?
-    bool SupportsOrderWebhooks = false,    // Can send order lifecycle webhooks?
-    string? SetupInstructions = null
-);
-```
-
-## Example: Minimal Adapter
-
-Here's a skeleton adapter for a hypothetical "SimpleCommerce" protocol:
-
-```csharp
+using Merchello.Core.Checkout.Services.Interfaces;
+using Merchello.Core.Products.Services.Interfaces;
 using Merchello.Core.Protocols;
 using Merchello.Core.Protocols.Authentication;
 using Merchello.Core.Protocols.Interfaces;
@@ -91,26 +69,20 @@ using Microsoft.Extensions.Options;
 public class SimpleCommerceAdapter(
     ICheckoutService checkoutService,
     IProductService productService,
-    ILogger<SimpleCommerceAdapter> logger,
-    IOptions<ProtocolSettings> settings) : ICommerceProtocolAdapter
+    IOptions<SimpleCommerceSettings> settings) : ICommerceProtocolAdapter
 {
-    private readonly ProtocolSettings _settings = settings.Value;
-
     public CommerceProtocolAdapterMetadata Metadata => new(
         Alias: "simple-commerce",
         DisplayName: "Simple Commerce Protocol",
         Version: "2025-01-01",
-        Description: "A minimal commerce protocol for basic integrations"
-    );
+        Description: "Minimal commerce protocol adapter");
 
-    public bool IsEnabled => _settings.EnabledProtocols?.Contains("simple-commerce") ?? false;
+    public bool IsEnabled => settings.Value.Enabled;
 
-    // Generate a discovery manifest describing your store's capabilities
-    public async Task<object> GenerateManifestAsync(CancellationToken ct = default)
-    {
-        return new
+    public Task<object> GenerateManifestAsync(CancellationToken ct = default) =>
+        Task.FromResult<object>(new
         {
-            protocol = "simple-commerce",
+            protocol = Metadata.Alias,
             version = Metadata.Version,
             capabilities = new[] { "checkout", "catalog" },
             endpoints = new
@@ -118,142 +90,85 @@ public class SimpleCommerceAdapter(
                 sessions = "/api/simple-commerce/sessions",
                 catalog = "/api/simple-commerce/catalog"
             }
-        };
-    }
+        });
 
-    // Create a checkout session
     public async Task<ProtocolResponse> CreateSessionAsync(
-        object request, AgentIdentity? agent, CancellationToken ct = default)
+        object request, AgentIdentity? agentIdentity, CancellationToken ct = default)
     {
-        // Parse the protocol-specific request
-        // Translate to Merchello's checkout models
-        // Create a checkout session
-        // Return the session in protocol format
-
-        return ProtocolResponse.Success(new { sessionId = "..." });
+        // Translate protocol request -> Merchello checkout models -> create session
+        return ProtocolResponse.Created(new { sessionId = "..." });
     }
 
-    // ... implement other methods ...
-}
-```
+    public Task<object?> NegotiateCapabilitiesAsync(
+        object fullManifest, IReadOnlyList<string> agentCapabilities, CancellationToken ct = default)
+    {
+        var storeCapabilities = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "checkout", "catalog" };
+        var common = agentCapabilities.Where(storeCapabilities.Contains).ToList();
+        return Task.FromResult<object?>(common.Count == 0 ? null : new { capabilities = common });
+    }
 
-## Capability Negotiation
-
-The `NegotiateCapabilitiesAsync` method implements a "server-selects" model. When an agent connects, it declares what it supports. Your adapter returns the intersection of agent and store capabilities:
-
-```csharp
-public async Task<object?> NegotiateCapabilitiesAsync(
-    object fullManifest,
-    IReadOnlyList<string> agentCapabilities,
-    CancellationToken ct = default)
-{
-    // Agent says it supports: ["checkout", "catalog", "payments"]
-    // Your store supports: ["checkout", "catalog"]
-    // Return manifest filtered to: ["checkout", "catalog"]
-
-    var storeCapabilities = new HashSet<string> { "checkout", "catalog" };
-    var common = agentCapabilities
-        .Where(c => storeCapabilities.Contains(c))
-        .ToList();
-
-    if (common.Count == 0)
-        return null; // No common capabilities
-
-    // Return a filtered manifest
-    return new { capabilities = common };
+    // Implement remaining session, order, payment handler, cart, and catalog methods...
 }
 ```
 
 ## Agent Identity
 
-Every request includes an optional `AgentIdentity` which identifies the calling agent:
+Authenticated requests pass an `AgentIdentity` for access control, capability negotiation, auditing, and per-agent throttling:
 
-```csharp
-public class AgentIdentity
-{
-    public string AgentId { get; set; }     // Unique agent identifier
-    public string? AgentName { get; set; }  // Human-readable name
-    public string? OrganizationId { get; set; }
-}
-```
-
-Use this for:
-- Access control (which agents can access which features)
-- Audit logging (who initiated the transaction)
-- Rate limiting (per-agent throttling)
+| Property | Type | Description |
+|---|---|---|
+| `AgentId` | `string` *(required)* | Unique agent identifier |
+| `Protocol` | `string` *(required)* | Protocol alias (e.g., `"ucp"`) |
+| `ProfileUri` | `string?` | Agent profile URI (from `UCP-Agent` header) |
+| `Capabilities` | `IReadOnlyList<string>` | Capabilities declared by the agent |
+| `ExpiresAt` | `DateTimeOffset?` | Identity expiration timestamp, if applicable |
+| `Claims` | `IReadOnlyDictionary<string, object>?` | Additional authentication claims |
 
 ## Webhook Signing
 
-If your protocol needs to send webhooks to external agents, use `IWebhookSigner`:
+Use `IWebhookSigner` (RFC 7797 detached JWT signing) and `ProtocolHeaders.RequestSignature` (`"Request-Signature"`) to sign outbound webhooks:
 
 ```csharp
-public class SimpleCommerceAdapter(
-    IWebhookSigner webhookSigner,
-    // ... other deps
-) : ICommerceProtocolAdapter
-{
-    private async Task SendWebhookAsync(string url, object payload, CancellationToken ct)
-    {
-        var json = JsonSerializer.Serialize(payload);
-        var signature = await webhookSigner.SignAsync(json, signingKeyId, ct);
+var json = JsonSerializer.Serialize(payload);
+var signature = await webhookSigner.SignAsync(json, signingKeyId, ct);
 
-        // Send with signature header
-        var request = new HttpRequestMessage(HttpMethod.Post, url);
-        request.Content = new StringContent(json, Encoding.UTF8, "application/json");
-        request.Headers.Add("X-Webhook-Signature", signature);
-    }
-}
+using var request = new HttpRequestMessage(HttpMethod.Post, url)
+{
+    Content = new StringContent(json, Encoding.UTF8, "application/json")
+};
+request.Headers.Add(ProtocolHeaders.RequestSignature, signature);
 ```
 
-## The Protocol Manager
+## Protocol Manager
 
-Your adapter is managed by `ICommerceProtocolManager`, which handles:
+`ICommerceProtocolManager` handles adapter discovery via `ExtensionManager`, manifest caching (`merchello:protocols:manifest:{alias}`), alias routing, and capability negotiation:
 
-- Discovery via `ExtensionManager`
-- Caching manifests
-- Routing requests to the correct adapter by alias
-- Capability negotiation between agents and adapters
+- `Task<IReadOnlyList<ICommerceProtocolAdapter>> GetAdaptersAsync(CancellationToken ct = default)`
+- `IReadOnlyList<ICommerceProtocolAdapter> Adapters { get; }`
+- `ICommerceProtocolAdapter? GetAdapter(string alias)`
+- `bool IsProtocolSupported(string alias)` / `IReadOnlyList<string> GetEnabledProtocols()`
+- `Task<object?> GetCachedManifestAsync(string alias, CancellationToken ct = default)`
+- `Task<object?> GetNegotiatedManifestAsync(string alias, AgentIdentity? agent, CancellationToken ct = default)`
 
-```csharp
-public interface ICommerceProtocolManager
-{
-    IReadOnlyList<ICommerceProtocolAdapter> Adapters { get; }
-    Task<IReadOnlyList<ICommerceProtocolAdapter>> GetAdaptersAsync(CancellationToken ct = default);
-    ICommerceProtocolAdapter? GetAdapter(string alias);
-    bool IsProtocolSupported(string alias);
-    IReadOnlyList<string> GetEnabledProtocols();
-    Task<object?> GetCachedManifestAsync(string alias, CancellationToken ct = default);
-    Task<object?> GetNegotiatedManifestAsync(string alias, AgentIdentity? agent, CancellationToken ct = default);
-}
-```
+> **Warning:** Call `GetAdaptersAsync()` before accessing `Adapters`, `GetAdapter()`, `IsProtocolSupported()`, `GetEnabledProtocols()`, `GetCachedManifestAsync()`, or `GetNegotiatedManifestAsync()`. All of them require prior initialization and throw `InvalidOperationException` otherwise.
 
-> **Warning:** You must call `GetAdaptersAsync()` before using `Adapters`, `GetAdapter()`, `IsProtocolSupported()`, or `GetEnabledProtocols()`. These synchronous methods throw `InvalidOperationException` if called before initialization.
+## Protocol Notifications
 
-## Notifications
-
-Protocol adapters have their own notification events:
-
-| Notification | When |
-|---|---|
-| `ProtocolSessionCreatingNotification` | Before a protocol session is created |
-| `ProtocolSessionCreatedNotification` | After a protocol session is created |
-| `ProtocolSessionUpdatingNotification` | Before a session update |
-| `ProtocolSessionUpdatedNotification` | After a session update |
-| `ProtocolSessionCompletingNotification` | Before session completion (payment) |
-| `ProtocolSessionCompletedNotification` | After session completion |
-| `AgentAuthenticatingNotification` | Before agent authentication |
-| `AgentAuthenticatedNotification` | After agent authentication |
-| `ProtocolWebhookSendingNotification` | Before sending a protocol webhook |
-| `ProtocolWebhookSentNotification` | After sending a protocol webhook |
-
-## Dependency Injection
-
-> **Warning:** Use **constructor injection only**. `ExtensionManager` activates commerce protocol adapters via `ActivatorUtilities.CreateInstance`; setter injection and post-construction configuration hooks are not supported. See [Extension Manager](extension-manager.md).
-
-## Built-in Adapter for Reference
-
-| Adapter | Location | Notes |
+| Notification | Stage | Cancelable? |
 |---|---|---|
-| UCP | [UCPProtocolAdapter.cs](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Protocols/UCP/UCPProtocolAdapter.cs) | Full UCP implementation with checkout, catalog, payments, capability negotiation |
+| `AgentAuthenticatingNotification` / `AgentAuthenticatedNotification` | Agent authentication | Before: Yes |
+| `ProtocolSessionCreatingNotification` / `ProtocolSessionCreatedNotification` | Checkout session creation | Before: Yes |
+| `ProtocolSessionUpdatingNotification` / `ProtocolSessionUpdatedNotification` | Checkout session update | Before: Yes |
+| `ProtocolSessionCompletingNotification` / `ProtocolSessionCompletedNotification` | Session completion (payment) | Before: Yes |
+| `ProtocolCartCreatingNotification` / `ProtocolCartCreatedNotification` | Cart creation | Before: Yes |
+| `ProtocolCartUpdatingNotification` / `ProtocolCartUpdatedNotification` | Cart update | Before: Yes |
+| `ProtocolCartCanceledNotification` | Cart cancellation | No |
+| `ProtocolWebhookSendingNotification` / `ProtocolWebhookSentNotification` | Outbound protocol webhook | Before: Yes |
 
-Interface: [ICommerceProtocolAdapter.cs](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Protocols/Interfaces/ICommerceProtocolAdapter.cs). For deeper UCP-specific protocol internals see [`docs/UCP.md`](https://github.com/YodasMyDad/Merchello/blob/main/docs/UCP.md).
+> **Warning:** Use **constructor injection only**. `ExtensionManager` activates protocol adapters via `ActivatorUtilities.CreateInstance`; setter injection and post-construction hooks are not supported. See [Extension Manager](extension-manager.md).
+
+## Reference
+
+- Built-in UCP adapter: [UCPProtocolAdapter.cs](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Protocols/UCP/UCPProtocolAdapter.cs)
+- Interface: [ICommerceProtocolAdapter.cs](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Protocols/Interfaces/ICommerceProtocolAdapter.cs)
+- UCP guide: [Universal Commerce Protocol](../ucp/ucp-overview.md)

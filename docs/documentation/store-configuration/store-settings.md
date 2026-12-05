@@ -1,75 +1,63 @@
 # Store Settings
 
-Store settings control how your storefront displays prices, stock levels, and currency. These are the settings you will interact with most when building storefront views.
+Store settings control base currency, tax-inclusive display, stock visibility, and store identity. Settings exist in two layers:
 
-## Settings That Affect Your Storefront
+1. **`appsettings.json` (`Merchello`):** binds to [MerchelloSettings.cs](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Shared/Models/MerchelloSettings.cs). Owns structural settings like `StoreCurrencyCode` and `DefaultShippingCountry`.
+2. **Backoffice Store Configuration (`MerchelloStore`):** edited on the **Merchello** root workspace and stored in the database via `IMerchelloStoreSettingsService`. Takes precedence at runtime over `appsettings.json` for store identity, display flags, checkout branding/terms, abandoned checkout timings, invoice reminders, email sender/theme, policies, and UCP toggles.
 
-These settings are configured in `appsettings.json` under the `Merchello` key and bind to [MerchelloSettings.cs](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Shared/Models/MerchelloSettings.cs):
+## Core Storefront Settings
 
-```json
-{
-  "Merchello": {
-    "StoreCurrencyCode": "GBP",
-    "DisplayPricesIncTax": true,
-    "ShowStockLevels": false,
-    "LowStockThreshold": 10
-  }
-}
-```
+| Setting | `MerchelloSettings` Default | `MerchelloStore` (DB) Default | Controls |
+| --- | --- | --- | --- |
+| `StoreCurrencyCode` | `"USD"` | *(appsettings only)* | ISO 4217 base currency for all stored prices and baskets. |
+| `DisplayPricesIncTax` | `false` | `true` | Displays storefront prices including applicable tax; DB prices stay net. |
+| `ShowStockLevels` | `false` | `true` | Shows exact counts (`true`) or status only (`false`). |
+| `LowStockThreshold` | `10` | `5` | Stock `<= threshold` (and `> 0`) is flagged as Low Stock. |
+| `InvoiceNumberPrefix` | `"INV-"` | `"INV-"` | Prefix applied to generated invoice numbers. |
 
-| Setting | What it controls |
-|---------|-----------------|
-| `StoreCurrencyCode` | Base currency for all pricing and transactions (ISO 4217). All product prices are stored in this currency. |
-| `DisplayPricesIncTax` | When `true`, storefront prices include applicable tax (VAT/GST). Products are always stored as net prices -- tax is calculated on-the-fly for display. |
-| `ShowStockLevels` | When `true`, show exact stock counts ("In Stock (50 available)"). When `false`, show only status ("In Stock" / "Out of Stock"). |
-| `LowStockThreshold` | Stock at or below this number (but greater than 0) is flagged as "Low Stock". Default: `5`. |
-
-> **Warning:** `StoreCurrencyCode` is the base currency for all transactions. Changing it after products have been created requires re-pricing everything.
+> **Warning:** Changing `StoreCurrencyCode` after products and orders exist is not supported — all stored prices are denominated in this base currency.
 
 ## Reading Settings in Code
 
-For `appsettings.json` values, inject `IOptions<MerchelloSettings>`:
+### Recommended for Storefront Views: `IStorefrontContextService`
+
+Most views should call `GetDisplayContextAsync()`, which returns `StorefrontDisplayContext` (11 fields: display currency, exchange rate, `StoreCurrencyCode`, `DisplayPricesIncTax`, customer tax location, `IsShippingTaxable`, `ShippingTaxRate`, and `ShippingTaxMode`):
 
 ```csharp
-public class ProductController(IOptions<MerchelloSettings> options) : Controller
-{
-    private readonly MerchelloSettings _settings = options.Value;
-
-    public IActionResult Index()
-    {
-        var currencyCode = _settings.StoreCurrencyCode;   // e.g., "GBP"
-        var currencySymbol = _settings.CurrencySymbol;    // e.g., "£"
-        var showStock = _settings.ShowStockLevels;
-    }
-}
+var displayContext = await storefrontContext.GetDisplayContextAsync(ct);
 ```
 
-For persisted store settings (configured in the backoffice), inject `IMerchelloStoreSettingsService`:
+### Runtime Settings (DB Overlaid on `appsettings.json`): `IMerchelloStoreSettingsService`
+
+Use [IMerchelloStoreSettingsService](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Settings/Services/Interfaces/IMerchelloStoreSettingsService.cs) when reading settings that can be overridden in the backoffice:
 
 ```csharp
 public class MyService(IMerchelloStoreSettingsService storeSettings)
 {
     public async Task DoSomethingAsync(CancellationToken ct)
     {
-        var store = await storeSettings.GetStoreAsync(ct);
-        var storeName = store.StoreName;
-        var invoicePrefix = store.InvoiceNumberPrefix;
+        var runtime = await storeSettings.GetRuntimeSettingsAsync(ct);
+        var storeName = runtime.Merchello.Store.Name;
+        var invoicePrefix = runtime.Merchello.InvoiceNumberPrefix;
+        var primaryColor = runtime.Checkout.PrimaryColor;
     }
 }
 ```
 
-In most storefront views, you will not need to inject settings directly. The [Storefront Context](../storefront/storefront-context.md) bundles these into `StorefrontDisplayContext`, which includes `DisplayPricesIncTax`, currency details, and tax rates in a single call:
+Use `GetStoreConfigurationAsync(ct)` / `SaveStoreConfigurationAsync(dto, ct)` when reading or updating the backoffice configuration DTO directly (saving invalidates the `merchello:store-settings` cache tag).
+
+### Static `appsettings.json` Only: `IOptions<MerchelloSettings>`
 
 ```csharp
-var displayContext = await storefrontContext.GetDisplayContextAsync(ct);
+public class ProductController(IOptions<MerchelloSettings> options) : Controller
+{
+    private readonly MerchelloSettings _settings = options.Value;
+    // _settings.StoreCurrencyCode, _settings.CurrencySymbol, _settings.DefaultShippingCountry
+}
 ```
-
-## Other Settings
-
-Additional settings -- store identity (name, logo, address), checkout theme, email configuration, invoice reminders, abandoned cart recovery, and policies -- are managed in the Merchello backoffice. When both `appsettings.json` and backoffice settings exist for the same value, the backoffice (database-persisted) value takes precedence at runtime.
 
 ## Next Steps
 
-- [Storefront Context](../storefront/storefront-context.md) -- the recommended way to access display settings in views
-- [Configuration Reference](../getting-started/configuration-reference.md) -- complete list of all settings
-- [Countries and Regions](./countries-and-regions.md) -- locality data for shipping and tax
+- [Storefront Context](../storefront/storefront-context.md) — display context, currency, and tax flags for views
+- [Configuration Reference](../getting-started/configuration-reference.md) — all 14 `appsettings.json` sections
+- [Countries and Regions](./countries-and-regions.md) — locality catalog for shipping and tax

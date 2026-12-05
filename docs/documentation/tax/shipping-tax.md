@@ -1,139 +1,99 @@
 # Shipping Tax
 
-Taxing shipping costs is surprisingly complex. Different jurisdictions have different rules -- some don't tax shipping at all, some apply a fixed rate, and some (like EU/UK VAT) require a proportional rate based on the products being shipped. Merchello handles all of these through a 4-tier priority system.
+Jurisdictions tax shipping differently: exempt, fixed rate, EU/UK proportional VAT, or determined dynamically by an external tax engine. Merchello centralizes shipping tax configuration through `ITaxProviderManager.GetShippingTaxConfigurationAsync(countryCode, stateCode)`.
 
-## The 4-Tier Shipping Tax Model
+## Shipping Tax Modes
 
-When Merchello needs to determine how shipping should be taxed for a given destination, it queries the active tax provider via `ITaxProviderManager.GetShippingTaxConfigurationAsync(countryCode, stateCode)`. The provider returns a `ShippingTaxConfigurationResult` with a **mode** and optionally a **rate**:
+`GetShippingTaxConfigurationAsync` returns a `ShippingTaxConfigurationResult` containing a `ShippingTaxMode` and optional `Rate`:
 
-| Mode | Description | Rate |
-|------|-------------|------|
-| `NotTaxed` | Shipping is explicitly not taxable | 0% |
-| `FixedRate` | Apply the returned fixed rate | e.g., 20% |
-| `Proportional` | Calculate weighted average from line item tax rates | Calculated |
-| `ProviderCalculated` | External provider determines from full order context | Provider decides |
+| `ShippingTaxMode` | `Rate` | Behavior |
+| --- | --- | --- |
+| `NotTaxed` | `0m` | Shipping is explicitly non-taxable. |
+| `FixedRate` | `0`–`100` | Applies the returned fixed percentage (resolved from the configured tax group for that destination). |
+| `Proportional` | `null` | Computes a weighted average from taxable line items via `ITaxCalculationService.CalculateProportionalShippingTax()`. Required for mixed-rate EU/UK VAT baskets. |
+| `ProviderCalculated` | `null` | External provider (e.g., Avalara) determines shipping tax from full order context; centralized fallback uses proportional calculation. |
 
-### How the modes work
+## Manual Provider Priority (5 Tiers)
 
-**NotTaxed** -- The simplest case. Shipping has no tax applied. Many US states don't tax shipping, and some products (like digital goods) have no shipping at all.
+`ManualTaxProvider.GetShippingTaxConfigurationAsync()` evaluates rules in strict order:
 
-**FixedRate** -- A specific tax rate is applied to the shipping amount. For example, in the UK you might apply the standard 20% VAT to shipping. The rate comes from a configured shipping tax group.
+1. **State-specific `ShippingTaxOverride`** (`CountryCode` + `RegionCode`): `ShippingTaxGroupId == null` → `NotTaxed`; otherwise `FixedRate` using `ITaxService.GetApplicableRateAsync(groupId, countryCode, stateCode)`.
+2. **Country-level `ShippingTaxOverride`** (`CountryCode`, `RegionCode == null`): same `NotTaxed` or `FixedRate` resolution.
+3. **Global `isShippingTaxable == false`** (default) → `NotTaxed`.
+4. **Global `isShippingTaxable == true` + `shippingTaxGroupId` set** → `FixedRate` using `ITaxService.GetApplicableRateAsync(groupId, countryCode, stateCode)`.
+5. **Global `isShippingTaxable == true` + no `shippingTaxGroupId`** → `Proportional`.
 
-**Proportional** -- Used extensively in the EU/UK. The shipping tax rate is calculated as a weighted average of the tax rates on the products being shipped. If your basket has items at 20% and items at 5%, the shipping tax rate is proportionally calculated using `ITaxCalculationService.CalculateProportionalShippingTax()`.
-
-**ProviderCalculated** -- For external providers like Avalara that determine shipping taxability from the full order context, destination, and their own tax rules database.
-
-## Priority Resolution (Manual Tax Provider)
-
-The Manual Tax Provider resolves shipping tax configuration in this order:
-
-```
-1. Regional Override (state-specific)
-   └── Found? Use its tax group's rate (FixedRate) or NotTaxed if no group assigned
-
-2. Regional Override (country-level)
-   └── Found? Use its tax group's rate (FixedRate) or NotTaxed if no group assigned
-
-3. Provider Setting: "isShippingTaxable"
-   └── false? → NotTaxed
-   └── true? → Check next step
-
-4. Provider Setting: "shippingTaxGroupId"
-   └── Has value? → FixedRate with that group's rate
-   └── Empty? → Proportional (weighted average)
-```
-
-> **Tip:** Regional overrides always take precedence. This lets you set a global "tax shipping" rule but exempt specific countries or states.
+Regional overrides always beat global settings, allowing global taxable shipping with state/country exemptions (or vice versa).
 
 ## Shipping Tax Overrides
 
-Shipping tax overrides are geographic rules that control shipping tax behavior for specific locations. Each override has:
+Each `ShippingTaxOverride` defines a location rule:
 
 | Property | Description |
-|----------|-------------|
-| `CountryCode` | ISO country code (required) |
-| `RegionCode` | State/province code (optional -- country-wide if null) |
-| `ShippingTaxGroupId` | Tax group to use for shipping tax (null = shipping not taxed) |
+| --- | --- |
+| `CountryCode` | Required ISO 3166-1 alpha-2 code (normalized uppercase) |
+| `RegionCode` | Optional ISO 3166-2 state/province code (`null` = country-wide) |
+| `ShippingTaxGroupId` | Tax group whose geographic rate applies to shipping (`null` = shipping not taxed) |
 
-### Override lookup priority
+### Admin API (`/umbraco/api/v1/shipping-tax-overrides`)
 
-Just like product tax rates, overrides follow a state-first lookup:
-
-1. **State-specific override** -- e.g., `US-CA`
-2. **Country-level override** -- e.g., `US` (no state)
-3. **No override found** -- falls back to provider-level settings
-
-### Managing overrides via API
+Supports `GET`, `GET /{id}`, `POST`, `PUT /{id}`, and `DELETE /{id}`:
 
 ```http
 POST /umbraco/api/v1/shipping-tax-overrides
 Content-Type: application/json
 
-{
-  "countryCode": "GB",
-  "shippingTaxGroupId": "guid-of-standard-rate-group"
-}
+{ "countryCode": "GB", "shippingTaxGroupId": "guid-of-standard-rate-group" }
 ```
 
-To make shipping tax-free for a specific country:
+Exempt a specific state by setting `shippingTaxGroupId` to `null`:
 
 ```http
 POST /umbraco/api/v1/shipping-tax-overrides
 Content-Type: application/json
 
-{
-  "countryCode": "US",
-  "regionCode": "MT",
-  "shippingTaxGroupId": null
-}
+{ "countryCode": "US", "regionCode": "MT", "shippingTaxGroupId": null }
 ```
 
-## Proportional Shipping Tax Calculation
+## Proportional Shipping Tax
 
-The proportional method calculates a weighted average tax rate for shipping based on the taxable products in the basket. This is the approach required by EU/UK VAT rules when a basket contains products at different tax rates.
+`ITaxCalculationService.CalculateProportionalShippingTax(shippingAmount, lineItemTax, taxableSubtotal, currencyCode)` computes:
 
-The formula used by `ITaxCalculationService.CalculateProportionalShippingTax()`:
-
-```
-Weighted Rate = (Total Line Item Tax / Taxable Subtotal)
-Shipping Tax  = Shipping Amount * Weighted Rate
+```text
+effectiveRate = lineItemTax / taxableSubtotal
+shippingTax   = Round(shippingAmount * effectiveRate, currencyCode)
 ```
 
-For example, with a basket containing:
-- Product A: 50.00 at 20% = 10.00 tax
-- Product B: 30.00 at 5% = 1.50 tax
-- Shipping: 8.00
+Returns `0m` if `shippingAmount`, `lineItemTax`, or `taxableSubtotal` is `<= 0`.
 
+**Example** (Product A: `50.00` @ 20% = `10.00` tax; Product B: `30.00` @ 5% = `1.50` tax; Shipping: `8.00`):
+
+```text
+effectiveRate = (10.00 + 1.50) / (50.00 + 30.00) = 0.14375 (14.375%)
+shippingTax   = Round(8.00 * 0.14375)            = 1.15
 ```
-Weighted Rate = (10.00 + 1.50) / (50.00 + 30.00) = 0.14375 (14.375%)
-Shipping Tax  = 8.00 * 0.14375 = 1.15
-```
 
-> **Warning:** Never reimplement the proportional formula outside `ITaxCalculationService`. The centralized calculation handles currency rounding correctly.
+!!! warning
+    Never duplicate proportional shipping tax math or hardcode shipping tax rates outside `ITaxCalculationService` and `ITaxProviderManager.GetShippingTaxConfigurationAsync()`.
 
-## Where Shipping Tax Is Calculated
+## Required Entry Points
 
-Shipping tax is calculated at three key entry points:
+Shipping tax configuration is queried at three entry points:
 
-1. **Checkout** -- `CheckoutService.CalculateBasketAsync()` includes shipping tax in basket totals.
-2. **Storefront display** -- `StorefrontContextService.GetDisplayContextAsync()` shows tax-inclusive prices.
-3. **Invoice recalculation** -- When invoices are edited, shipping tax is recalculated.
-
-In all cases, the system queries `ITaxProviderManager.GetShippingTaxConfigurationAsync()` to determine the mode and rate.
+1. **Checkout totals:** `CheckoutService.CalculateBasketAsync()`
+2. **Storefront display:** `StorefrontContextService.GetDisplayContextAsync()` (populates `StorefrontDisplayContext.IsShippingTaxable`, `ShippingTaxRate`, and `ShippingTaxMode`)
+3. **Invoice recalculation:** `InvoiceService` and `InvoiceEditService` when creating or editing invoices
 
 ## Notifications
 
-Shipping tax override operations fire notifications:
-
 | Operation | Before (Cancelable) | After |
-|-----------|---------------------|-------|
+| --- | --- | --- |
 | Create | `ShippingTaxOverrideCreatingNotification` | `ShippingTaxOverrideCreatedNotification` |
 | Update | `ShippingTaxOverrideSavingNotification` | `ShippingTaxOverrideSavedNotification` |
 | Delete | `ShippingTaxOverrideDeletingNotification` | `ShippingTaxOverrideDeletedNotification` |
 
 ## Best Practices
 
-1. **Start with overrides** -- if you sell internationally, set up country-level shipping tax overrides for your primary markets.
-2. **Use proportional for EU/UK** -- don't assign a fixed shipping tax group for EU countries. Let the proportional calculation handle mixed-rate baskets correctly.
-3. **Test with mixed baskets** -- verify shipping tax is correct when a basket contains items at different tax rates.
-4. **Don't hardcode rates** -- always query via `ITaxProviderManager.GetShippingTaxConfigurationAsync()`.
+- Configure country/state overrides for primary markets rather than relying solely on global flags.
+- Leave `shippingTaxGroupId` empty for EU/UK VAT stores so mixed-rate baskets use `Proportional` shipping tax.
+- Test checkout and invoice edits with mixed-rate baskets (e.g., standard + reduced + zero-rated items).

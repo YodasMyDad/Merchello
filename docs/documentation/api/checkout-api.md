@@ -1,10 +1,9 @@
 # Checkout API Reference
 
-The Checkout API handles the entire checkout flow, from basket retrieval through address entry, shipping selection, discount codes, and payment processing. It also covers account management during checkout (sign-in, registration, password reset) and abandoned checkout recovery.
+End-to-end JSON API for checkout: basket state, addresses, address lookup, shipping groups, discounts, member accounts, abandoned checkout recovery, payments, express checkout, client logging, and post-purchase upsells.
 
-**Base URL:** `/api/merchello/checkout`
-
-All endpoints are anonymous (no authentication required) unless noted. Responses are JSON.
+**Base URL:** `/api/merchello/checkout`  
+**Authentication:** Anonymous unless noted.
 
 ---
 
@@ -12,71 +11,44 @@ All endpoints are anonymous (no authentication required) unless noted. Responses
 
 ### GET `/basket`
 
-Get the current basket with formatted totals and currency context for the checkout page.
-
-**Response (200):**
+Current basket with store-currency and display-currency totals (`CheckoutBasketDto`). When empty, returns `isEmpty: true` with currency context fields only.
 
 ```json
 {
+  "id": "...",
   "isEmpty": false,
-  "lineItems": [ /* ... */ ],
+  "lineItems": [],
   "subTotal": 89.97,
+  "discount": 0,
+  "adjustedSubTotal": 89.97,
   "tax": 18.00,
   "shipping": 5.99,
-  "discount": 0,
   "total": 113.96,
-  "currencySymbol": "\u00a3",
+  "currency": "GBP",
+  "currencySymbol": "£",
+  "displayTotal": 113.96,
+  "formattedDisplayTotal": "£113.96",
   "displayCurrencyCode": "GBP",
-  "displayCurrencySymbol": "\u00a3",
-  "exchangeRate": 1.0
+  "displayCurrencySymbol": "£",
+  "exchangeRate": 1.0,
+  "displayPricesIncTax": false,
+  "billingAddress": null,
+  "shippingAddress": null,
+  "appliedDiscounts": [],
+  "errors": []
 }
 ```
 
-When the basket is empty, `isEmpty` is `true` and only currency fields are returned.
-
 ---
 
-## Countries and Regions
+## Countries & Regions
 
-### GET `/shipping/countries`
-
-Get countries available for shipping. This list is filtered by your warehouse service region configuration -- only countries you actually ship to appear here.
-
-**Response (200):**
-
-```json
-[
-  { "code": "GB", "name": "United Kingdom" },
-  { "code": "US", "name": "United States" }
-]
-```
-
----
-
-### GET `/shipping/regions/{countryCode}`
-
-Get regions (states/provinces) available for shipping within a country.
-
-**Response (200):**
-
-```json
-[
-  { "regionCode": "CA", "name": "California" },
-  { "regionCode": "NY", "name": "New York" }
-]
-```
-
----
-
-### GET `/billing/countries`
-
-Get all countries for the billing address dropdown. Unlike shipping countries, this is not restricted by warehouse configuration.
-
----
-
-### GET `/billing/regions/{countryCode}`
-
-Get all regions for a billing country.
+| Method | Route | Response | Notes |
+| --- | --- | --- | --- |
+| `GET` | `/shipping/countries` | `CountryDto[]` (`code`, `name`) | Filtered by warehouse service regions |
+| `GET` | `/shipping/regions/{countryCode}` | `RegionDto[]` (`regionCode`, `name`) | Filtered by warehouse service regions |
+| `GET` | `/billing/countries` | `CountryDto[]` | All countries (unrestricted) |
+| `GET` | `/billing/regions/{countryCode}` | `RegionDto[]` | All regions for country |
 
 ---
 
@@ -84,141 +56,56 @@ Get all regions for a billing country.
 
 ### POST `/addresses`
 
-Save billing and shipping addresses. This is typically the first step of checkout after the basket.
-
-**Request body:**
+Validate and save billing/shipping addresses (`SaveAddressesRequestDto`). When `shippingSameAsBilling` is `true`, billing is copied to shipping. Supply `password` to create and link an Umbraco member account during checkout.
 
 ```json
 {
   "email": "customer@example.com",
   "billingAddress": {
-    "firstName": "Jane",
-    "lastName": "Doe",
+    "name": "Jane Doe",
+    "company": null,
     "addressOne": "123 High Street",
+    "addressTwo": null,
     "townCity": "London",
     "countyState": "Greater London",
+    "regionCode": null,
     "postalCode": "EC1A 1BB",
-    "countryCode": "GB"
+    "country": "United Kingdom",
+    "countryCode": "GB",
+    "phone": "+44 20 7946 0958"
   },
-  "shippingAddress": {
-    "firstName": "Jane",
-    "lastName": "Doe",
-    "addressOne": "123 High Street",
-    "townCity": "London",
-    "countyState": "Greater London",
-    "postalCode": "EC1A 1BB",
-    "countryCode": "GB"
-  },
+  "shippingAddress": null,
   "shippingSameAsBilling": true,
   "acceptsMarketing": false,
   "password": null
 }
 ```
 
-**Response (200):**
-
-```json
-{
-  "success": true,
-  "message": "Addresses saved successfully.",
-  "basket": { /* updated basket with recalculated totals */ }
-}
-```
-
-**Response (400):** Validation errors or no basket found.
-
-> **Note:** When `shippingSameAsBilling` is `true`, the billing address is copied to shipping. The `password` field is used when the customer opts to create an account during checkout.
+**Responses:**
+- `200`: `{ "success": true, "message": "Addresses saved successfully.", "basket": { /* CheckoutBasketDto */ } }`
+- `400`: `{ "success": false, "message": "...", "errors": { "billing.name": "Name is required." } }` (missing basket or validation errors; required address fields: `name`, `addressOne`, `townCity`, `countryCode`, `postalCode`, plus `phone` on billing if `BillingPhoneRequired` is enabled).
 
 ---
 
 ## Address Lookup
 
-Merchello supports address autocomplete providers (e.g., Loqate, Google Places). These endpoints power the typeahead address fields in checkout.
+Powers checkout address autocomplete (built-in `GetAddressLookupProvider` for getAddress.io, or any custom `IAddressLookupProvider`).
 
-### GET `/address-lookup/config`
-
-Get the client-side configuration for the active address lookup provider. This tells the frontend which provider SDK to load and how to configure it.
-
----
-
-### POST `/address-lookup/suggestions`
-
-Search for address suggestions as the customer types.
-
-**Request body:**
-
-```json
-{
-  "query": "123 High",
-  "countryCode": "GB",
-  "limit": 5,
-  "sessionId": "abc-123"
-}
-```
-
-**Response (200):**
-
-```json
-{
-  "success": true,
-  "suggestions": [
-    {
-      "id": "provider-address-id",
-      "label": "123 High Street, London",
-      "description": "EC1A 1BB"
-    }
-  ]
-}
-```
-
-Rate limited to 30 requests per minute per IP.
+| Method | Route | Rate limit | Request / Response |
+| --- | --- | --- | --- |
+| `GET` | `/address-lookup/config` | None | Returns `AddressLookupClientConfigDto` (`isEnabled`, `providerAlias`, `providerName`, `supportedCountries`, `minQueryLength`, `maxSuggestions`) |
+| `POST` | `/address-lookup/suggestions` | 30 req/min/IP (`429`) | Req: `{ "query", "countryCode", "limit", "sessionId" }` → Res: `{ "success", "errorMessage", "suggestions": [{ "id", "label", "description" }] }` |
+| `POST` | `/address-lookup/resolve` | 20 req/min/IP (`429`) | Req: `{ "id", "countryCode", "sessionId" }` → Res: `{ "success", "errorMessage", "address": { "company", "addressOne", "addressTwo", "townCity", "countyState", "regionCode", "postalCode", "country", "countryCode" } }` |
 
 ---
 
-### POST `/address-lookup/resolve`
-
-Resolve a suggestion into a full structured address.
-
-**Request body:**
-
-```json
-{
-  "id": "provider-address-id",
-  "countryCode": "GB",
-  "sessionId": "abc-123"
-}
-```
-
-**Response (200):**
-
-```json
-{
-  "success": true,
-  "address": {
-    "addressOne": "123 High Street",
-    "addressTwo": "",
-    "townCity": "London",
-    "countyState": "Greater London",
-    "regionCode": "",
-    "postalCode": "EC1A 1BB",
-    "country": "United Kingdom",
-    "countryCode": "GB",
-    "company": ""
-  }
-}
-```
-
-Rate limited to 20 requests per minute per IP.
-
----
-
-## Checkout Initialization
+## Checkout Initialization & Shipping
 
 ### POST `/initialize`
 
-Initialize single-page checkout. Auto-calculates shipping options and selects the cheapest option for each warehouse group. This is the recommended starting point for single-page and express checkout flows.
+Recommended entry point for single-page and express checkouts. Sets shipping country/state, syncs basket display currency, groups items by warehouse/grouping strategy, and optionally auto-selects shipping.
 
-**Request body:**
+**Request (`InitializeCheckoutRequestDto`):**
 
 ```json
 {
@@ -230,85 +117,67 @@ Initialize single-page checkout. Auto-calculates shipping options and selects th
 }
 ```
 
-**Response (200):**
+**Response (`200` — `InitializeCheckoutResponseDto`):**
 
 ```json
 {
   "success": true,
-  "basket": { /* updated basket */ },
+  "basket": { /* CheckoutBasketDto */ },
   "shippingGroups": [
     {
-      "groupId": "...",
+      "groupId": "3fa85f64-5717-4562-b3fc-2c963f66afa6",
       "groupName": "Main Warehouse",
-      "lineItems": [ /* items in this group */ ],
+      "warehouseId": "...",
+      "lineItems": [],
       "shippingOptions": [
         {
-          "id": "so:...",
+          "id": "11111111-1111-1111-1111-111111111111",
+          "selectionKey": "so:11111111-1111-1111-1111-111111111111",
           "name": "Standard Delivery",
           "cost": 5.99,
-          "formattedCost": "\u00a35.99",
-          "isSelected": true
+          "formattedCost": "£5.99",
+          "providerKey": "flat-rate",
+          "serviceCode": null,
+          "isFallbackRate": false
         }
-      ]
+      ],
+      "selectedShippingOptionId": "so:11111111-1111-1111-1111-111111111111",
+      "hasFallbackRates": false
     }
   ],
   "combinedShippingTotal": 5.99,
-  "formattedCombinedShippingTotal": "\u00a35.99",
+  "formattedCombinedShippingTotal": "£5.99",
   "shippingAutoSelected": true,
   "currencyDecimalPlaces": 2
 }
 ```
 
-**Response (422):** Returned when items cannot ship to the chosen country, with item-level error details in the basket.
-
-> **Tip:** Set `autoSelectShipping: true` for single-page checkouts. The cheapest option per group is pre-selected, and the customer can change it later.
-
----
-
-## Shipping
+Returns `400` if `countryCode` is missing or the basket is empty; `422` when items cannot ship to the destination (with item-level `basket.errors`).
 
 ### GET `/shipping-groups`
 
-Get shipping groups with available shipping options. Items are grouped by warehouse/fulfillment source.
-
-**Response (200):**
-
-```json
-{
-  "success": true,
-  "basket": { /* ... */ },
-  "shippingGroups": [ /* same format as initialize response */ ]
-}
-```
-
----
+Get current shipping groups and options (`SelectShippingResponseDto`: `success`, `basket`, `shippingGroups`). Returns `400` if no basket exists or `422` if grouping fails.
 
 ### POST `/shipping`
 
-Save shipping selections for each warehouse group.
-
-**Request body:**
+Save shipping selections per group (`SelectShippingRequestDto`). All dictionaries are keyed by `groupId` (Guid). Selection values follow the stable contract: `so:{guid}` (flat-rate) or `dyn:{provider}:{serviceCode}` (dynamic carrier).
 
 ```json
 {
   "selections": {
-    "group-id-1": "so:shipping-option-guid",
-    "group-id-2": "dyn:carrier:service-code"
+    "3fa85f64-5717-4562-b3fc-2c963f66afa6": "so:11111111-1111-1111-1111-111111111111",
+    "7c9e6679-7425-40de-944b-e07fc1f90ae7": "dyn:ups:03"
   },
   "quotedCosts": {
-    "dyn:carrier:service-code": 12.50
+    "7c9e6679-7425-40de-944b-e07fc1f90ae7": 12.50
   },
   "deliveryDates": {
-    "so:shipping-option-guid": "2026-04-02"
+    "3fa85f64-5717-4562-b3fc-2c963f66afa6": "2026-04-02"
   }
 }
 ```
 
-**Response (200):** Returns the updated basket and shipping groups with selections applied.
-
-**Response (422):** Not all groups have valid shipping selections.
-
-> **Note:** The selection keys follow a stable contract: `so:{guid}` for flat-rate options, `dyn:{provider}:{serviceCode}` for dynamic carrier rates.
+Returns `200` with updated `basket` and `shippingGroups`, `400` if no basket exists, or `422` if any group lacks a valid selection.
 
 ---
 
@@ -316,385 +185,247 @@ Save shipping selections for each warehouse group.
 
 ### POST `/discount/apply`
 
-Apply a discount code to the basket.
+Apply a promotional code.
 
-**Request body:**
-
-```json
-{
-  "code": "SUMMER20"
-}
-```
-
-**Response (200):**
+**Request:** `{ "code": "SUMMER20" }`  
+**Response (`200` — `ApplyDiscountResponseDto`):**
 
 ```json
 {
   "success": true,
   "message": "Discount applied successfully.",
-  "basket": { /* updated basket */ },
+  "basket": { /* CheckoutBasketDto */ },
   "discountDelta": 17.99
 }
 ```
 
-The `discountDelta` field shows how much the discount changed (in display currency), which is useful for analytics tracking.
-
-**Response (400):** Invalid or expired code, minimum spend not met, etc.
-
----
+`discountDelta` is the absolute change in `displayDiscount` (display currency) for analytics. Returns `400` for invalid/expired codes or unmet rules.
 
 ### DELETE `/discount/{discountId}`
 
-Remove a specific discount from the basket.
-
-**Response (200):** Returns the updated basket with the discount removed.
+Remove a promotional discount (`discountId`: Guid). Returns `200` (`ApplyDiscountResponseDto`) or `400`.
 
 ---
 
-## Terms and Policies
+## Terms & Policies
 
 ### GET `/terms/{key}`
 
-Render terms or policy content. The `key` parameter determines what content is shown:
+Render policy HTML (keys are sanitized to letters only):
 
-- `terms` -- Returns Terms & Conditions from store settings
-- `privacy` -- Returns Privacy Policy from store settings
-- Any other key -- Attempts to render a Razor view at `~/App_Plugins/Merchello/Views/Checkout/{Key}.cshtml`
+- `terms` / `privacy` — rendered from DB-backed store policy settings
+- Any other key — renders `~/App_Plugins/Merchello/Views/Checkout/{Key}.cshtml` (PascalCase)
 
-**Response (200):**
-
-```json
-{
-  "success": true,
-  "html": "<h2>Terms and Conditions</h2><p>...</p>"
-}
-```
+**Response (`200`):** `{ "success": true, "html": "<p>...</p>" }` (or `{ "success": false, "message": "..." }`).
 
 ---
 
-## Member Account Endpoints
+## Member Accounts
 
-These endpoints handle account creation, sign-in, and password management during checkout.
-
-### POST `/check-email`
-
-Check if an email has an existing member account. For security, this always returns `false` to prevent user enumeration.
-
----
-
-### POST `/credit-check`
-
-Check if a customer has exceeded their credit limit. Used when Purchase Order payment is selected. Requires authentication.
-
-**Request body:** `{ "email": "customer@example.com" }`
-
-**Response (200):**
-
-```json
-{
-  "hasCreditLimit": true,
-  "creditLimitExceeded": false
-}
-```
-
----
-
-### POST `/validate-password`
-
-Validate a password against Umbraco's configured requirements. Used for real-time validation during account creation.
-
-**Request body:** `{ "password": "MyStr0ngP@ss!" }`
-
-**Response (200):**
-
-```json
-{
-  "isValid": true,
-  "errors": []
-}
-```
-
----
-
-### POST `/sign-in`
-
-Sign in with an existing member account during checkout.
-
----
-
-### POST `/sign-out`
-
-Sign out the current member during checkout.
-
----
-
-### POST `/forgot-password`
-
-Initiate a password reset flow.
-
----
-
-### POST `/validate-reset-token`
-
-Validate a password reset token.
-
----
-
-### POST `/reset-password`
-
-Reset a password using a valid token.
+| Method | Route | Request | Behavior / Response |
+| --- | --- | --- | --- |
+| `POST` | `/check-email` | `{ "email" }` | Always returns `200` `{ "hasExistingAccount": false }` (prevents user enumeration) |
+| `POST` | `/credit-check` | `{ "email" }` | Checks Purchase Order credit limit. Returns `{ "hasCreditLimit", "creditLimitExceeded" }`; returns both `false` when anonymous or email does not match signed-in member |
+| `POST` | `/validate-password` | `{ "password" }` | Validates against Umbraco password policy → `{ "isValid", "errors": [] }` |
+| `POST` | `/sign-in` | `{ "email", "password" }` | Signs in member and links customer record → `SignInResultDto` |
+| `POST` | `/sign-out` | — | Signs out current member → `{ "success": true }` |
+| `POST` | `/forgot-password` | `{ "email", "resetBaseUrl"? }` | Rate-limited (5 req / 15 min / IP); always returns `200` to prevent email enumeration |
+| `POST` | `/validate-reset-token` | `{ "email", "token" }` | Validates reset token → `{ "isValid", "errorMessage" }` |
+| `POST` | `/reset-password` | `{ "email", "token", "newPassword" }` | Completes reset (`400` if any field is empty) → `ResetPasswordResultDto` |
 
 ---
 
 ## Abandoned Checkout Recovery
 
-### POST `/capture-email`
-
-Capture the customer's email early in checkout for abandoned checkout recovery emails.
-
----
-
-### POST `/capture-address`
-
-Capture address data for abandoned checkout tracking.
+| Method | Route | Rate limit | Behavior |
+| --- | --- | --- | --- |
+| `POST` | `/capture-email` | None | Saves `{ "email" }` to session/basket and starts abandoned checkout tracking (`400` if invalid email or empty basket) |
+| `POST` | `/capture-address` | None | Partial save of `SaveAddressesRequestDto` (`isPartial: true`) without recalculation |
+| `GET` | `/recover/{token}` | 10 req/min/IP (`429`) | Restores basket, sets `MerchBasketId` cookie for guests, checks stock/shipping availability → `{ "success", "message", "basket", "hasUnavailableItems", "unavailableItems" }`. Returns `404` if invalid or `503` if recovery service is unavailable |
+| `GET` | `/recover/{token}/validate` | 10 req/min/IP (`429`) | Validates token without restoring → `{ "valid": true, "basketTotal", "formattedTotal", "itemCount", "customerEmail" }` or `{ "valid": false, "message" }` |
 
 ---
 
-### GET `/recover/{token}`
-
-Load a recovered checkout session from an abandoned checkout email link. Restores the basket and any saved checkout state.
-
----
-
-### GET `/recover/{token}/validate`
-
-Validate a recovery token without loading the session. Use this to check if a recovery link is still valid before redirecting the customer.
-
----
-
-## Payment Endpoints
-
-**Base URL:** `/api/merchello/checkout`
+## Payments
 
 ### GET `/payment-methods`
 
-Get available payment methods for checkout.
-
-**Response (200):**
+Available checkout payment methods (`PaymentMethodDto[]`):
 
 ```json
 [
   {
-    "alias": "stripe",
+    "providerAlias": "stripe",
+    "methodAlias": "cards",
     "displayName": "Credit/Debit Card",
-    "methodAlias": "card",
-    "iconHtml": "<svg>...</svg>"
+    "iconHtml": "<svg>...</svg>",
+    "checkoutIconHtml": "<svg>...</svg>",
+    "integrationType": 10,
+    "supportsVaulting": true,
+    "isExpressCheckout": false,
+    "methodType": "cards"
   }
 ]
 ```
 
----
+`integrationType` (`PaymentIntegrationType`) values: `0` (`Redirect`), `10` (`HostedFields`), `20` (`Widget`), `30` (`DirectForm`).
 
 ### GET `/payment-options`
 
-Get comprehensive payment options including standard methods, express checkout methods, and saved payment methods (if authenticated).
+Returns standard checkout methods (`providers`), the signed-in customer's `savedPaymentMethods`, `hasSavedPaymentMethods`, and `canSavePaymentMethods` (`CheckoutPaymentOptionsDto`). For express methods, use `GET /express-methods` or `GET /express-config`.
 
----
+### POST `/pay` and POST `/{invoiceId}/pay`
 
-### POST `/pay`
+Create a payment session. `POST /pay` creates the invoice from the basket first; `POST /{invoiceId}/pay` creates a session for an existing invoice (e.g., retry).
 
-Initiate a payment session. This is the primary payment entry point that creates an invoice and starts the payment flow.
-
-**Request body:**
+**Request (`InitiatePaymentDto`):**
 
 ```json
 {
   "providerAlias": "stripe",
-  "methodAlias": "card",
+  "methodAlias": "cards",
   "returnUrl": "https://example.com/checkout/confirmation",
   "cancelUrl": "https://example.com/checkout/payment",
-  "acceptTerms": true
+  "savePaymentMethod": false
 }
 ```
 
-**Response (200):**
+**Response (`200` — `PaymentSessionResultDto`):**
 
 ```json
 {
   "success": true,
-  "redirectUrl": null,
-  "clientSecret": "pi_..._secret_...",
   "invoiceId": "...",
-  "sdkConfig": { /* provider-specific config */ }
+  "sessionId": "...",
+  "integrationType": 10,
+  "redirectUrl": null,
+  "clientToken": null,
+  "clientSecret": "pi_..._secret_...",
+  "javaScriptSdkUrl": "https://js.stripe.com/clover/stripe.js",
+  "sdkConfiguration": {},
+  "adapterUrl": "/App_Plugins/Merchello/js/checkout/adapters/stripe-payment-adapter.js",
+  "providerAlias": "stripe",
+  "methodAlias": "cards",
+  "formFields": null
 }
 ```
 
----
-
-### POST `/{invoiceId}/pay`
-
-Create a payment session for a specific invoice (e.g., retry after failure, or pay an existing invoice).
-
----
+Returns `400` on validation/stock failure (includes `correlationId` and optional `unavailableItems`) or `404` on `/{invoiceId}/pay` when the invoice is missing.
 
 ### POST `/process-payment`
 
-Process a payment after the customer completes the provider-side flow (e.g., after Stripe.js confirms the PaymentIntent).
+Complete a client-tokenized payment (e.g., Stripe Elements, Braintree Drop-in).
 
-**Request body:**
+**Request (`ProcessPaymentDto`):**
 
 ```json
 {
   "invoiceId": "...",
   "providerAlias": "stripe",
-  "transactionId": "pi_...",
-  "paymentMethodToken": "pm_..."
+  "methodAlias": "cards",
+  "paymentMethodToken": "pm_...",
+  "formData": {},
+  "savePaymentMethod": false,
+  "setAsDefaultMethod": false
 }
 ```
 
-**Response (200):**
+**Response (`200` — `ProcessPaymentResultDto`):**
 
 ```json
 {
   "success": true,
-  "confirmationUrl": "/checkout/confirmation/...",
-  "invoiceId": "..."
+  "invoiceId": "...",
+  "paymentId": "...",
+  "transactionId": "pi_...",
+  "redirectUrl": "/checkout/confirmation/...",
+  "paymentMethodSaved": false
 }
 ```
 
----
-
 ### POST `/process-direct-payment`
 
-Process a direct payment (e.g., Purchase Order, manual payment) that doesn't require a provider redirect.
-
----
+Process a `DirectForm` payment (e.g., Purchase Order or manual payment) using `ProcessDirectPaymentDto` (`invoiceId` optional, `providerAlias`, `methodAlias`, `formData`). Returns `ProcessPaymentResultDto`.
 
 ### POST `/process-saved-payment`
 
-Pay using a saved payment method (requires authentication).
+Charge a vaulted payment method (requires Umbraco member authentication; returns `401` if unauthenticated, `404` if method/invoice not found).
 
-**Request body:**
+**Request (`ProcessSavedPaymentMethodDto`):**
 
 ```json
 {
   "invoiceId": "...",
   "savedPaymentMethodId": "...",
-  "providerAlias": "stripe"
+  "idempotencyKey": "unique-key-123"
 }
 ```
 
----
+Returns `ProcessPaymentResultDto`.
 
-### GET `/return`
+### GET `/return` and GET `/cancel`
 
-Handle the return from a payment provider redirect (e.g., PayPal, Worldpay).
-
-**Query parameters:** Provider-specific query parameters appended by the payment provider.
-
----
-
-### GET `/cancel`
-
-Handle cancellation from a payment provider redirect.
+Handle provider redirect callbacks (`PaymentReturnQueryDto` query parameters: `invoiceId`, `transactionId`, `sessionId`, `provider`). Return `PaymentReturnResultDto` (`success`, `message`, `invoiceId`, `paymentId`).
 
 ---
 
 ## Express Checkout
 
-### GET `/express-methods`
-
-Get available express checkout methods (e.g., Apple Pay, Google Pay, PayPal Express).
-
----
-
-### GET `/express-config`
-
-Get express checkout configuration for initializing provider SDKs on the frontend.
-
----
-
-### POST `/express`
-
-Process an express checkout flow (e.g., Apple Pay, Google Pay).
+| Method | Route | Purpose |
+| --- | --- | --- |
+| `GET` | `/express-methods` | Enabled express checkout methods (`ExpressCheckoutMethodDto[]`, e.g., Apple Pay, Google Pay, PayPal) |
+| `GET` | `/express-config` | Frontend SDK initialization config (`ExpressCheckoutConfigDto`) |
+| `POST` | `/express` | Process express checkout (`ExpressCheckoutRequestDto` → `ExpressCheckoutResponseDto`) |
+| `POST` | `/express-payment-intent` | Create a payment intent prior to express confirmation |
+| `POST` | `/{providerAlias}/create-order` | Create a widget order (e.g., PayPal Smart Buttons) |
+| `POST` | `/{providerAlias}/capture-order` | Capture an approved widget order |
+| `POST` | `/worldpay/apple-pay-validate` | Validate a Worldpay Apple Pay merchant session |
 
 ---
 
-### POST `/express-payment-intent`
+## Client Logging
 
-Create a payment intent for express checkout flows that need one before the customer confirms.
+### POST `/log`
 
----
+Ingests batched client-side checkout log entries (`CheckoutLogBatchDto`) into server `ILogger`.
 
-### POST `/{providerAlias}/create-order`
-
-Create a widget order (e.g., PayPal Smart Buttons). Provider-specific.
-
----
-
-### POST `/{providerAlias}/capture-order`
-
-Capture a widget order after the customer approves it.
-
----
-
-### POST `/worldpay/apple-pay-validate`
-
-Validate a Worldpay Apple Pay merchant session.
+- **Limits:** max 25 entries/batch, 32 KB request body, 20 requests/min/IP (rate-limited silently).
+- **Entry fields:** `level` (`debug`/`info`/`warning`/`error`/`critical`), `message` (max 500 chars), `category` (`payment`/`shipping`/`address`/`validation`/`api`/`adapter`/`init`/`general`), `errorCode`, `checkoutStep`, `url`, `sessionId`, `timestamp`, `userAgent`.
+- **Response:** Always `204 No Content`.
 
 ---
 
 ## Post-Purchase Upsells
 
-**Base URL:** `/api/merchello/checkout/post-purchase`
-
-These endpoints power the post-purchase upsell flow that appears on the order confirmation page. They require a valid confirmation token cookie.
+**Base URL:** `/api/merchello/checkout/post-purchase`  
+**Authentication:** Requires the `Merchello.ConfirmationToken` cookie matching `invoiceId` (returns `403 Forbidden` otherwise).
 
 ### GET `/{invoiceId}`
 
-Get available post-purchase upsell offers for an invoice.
-
-**Response (200):**
+Get post-purchase offers for an invoice (`PostPurchaseUpsellsDto`). Returns `404` if no post-purchase session exists.
 
 ```json
 {
-  "suggestions": [
-    {
-      "upsellRuleId": "...",
-      "heading": "Add this to your order",
-      "products": [ /* ... */ ]
-    }
-  ],
-  "expiresUtc": "2026-03-28T15:30:00Z",
-  "originalInvoiceTotal": 113.96
+  "invoiceId": "...",
+  "invoiceNumber": "INV-0042",
+  "suggestions": [{ "upsellRuleId": "...", "heading": "Add this to your order", "products": [] }],
+  "savedPaymentMethod": { "id": "...", "displayLabel": "Visa ending in 4242" },
+  "timeRemainingSeconds": 285,
+  "windowExpired": false
 }
 ```
-
-**Response (403):** Invalid or missing confirmation token.
-
----
 
 ### POST `/{invoiceId}/preview`
 
-Preview adding a post-purchase upsell item. Returns calculated price, tax, and shipping without committing.
-
-**Request body:**
+Preview price, tax, and shipping impact without charging (`PreviewPostPurchaseDto` → `PostPurchasePreviewDto` or `404`):
 
 ```json
-{
-  "productId": "...",
-  "quantity": 1,
-  "addons": []
-}
+{ "productId": "...", "quantity": 1, "addons": [] }
 ```
-
----
 
 ### POST `/{invoiceId}/add`
 
-Add a post-purchase upsell item to the order and charge the saved payment method.
-
-**Request body:**
+Add the item to the order and charge the saved payment method (`AddPostPurchaseUpsellDto` → `PostPurchaseResultDto` or `400`).
 
 ```json
 {
@@ -707,12 +438,8 @@ Add a post-purchase upsell item to the order and charge the saved payment method
 }
 ```
 
-> **Warning:** The `idempotencyKey` prevents duplicate charges if the request is retried. Always generate a unique key per user action.
-
----
+> **Warning:** Always generate a unique `idempotencyKey` per user action to prevent duplicate charges on retries.
 
 ### POST `/{invoiceId}/skip`
 
-Skip post-purchase upsells and release the fulfillment hold. After calling this, the order proceeds to fulfillment immediately.
-
-**Response (204):** No content.
+Skip post-purchase offers and immediately release the fulfillment hold. Returns `204 No Content` (or `400` on error).

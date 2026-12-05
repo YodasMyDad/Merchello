@@ -1,264 +1,140 @@
 # Basket Storefront API
 
-The storefront API provides REST endpoints for basket operations at `/api/merchello/storefront`. These endpoints are designed for JavaScript-driven storefronts -- you can build your entire shopping cart experience with these APIs.
+[`StorefrontApiController`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello/Controllers/StorefrontApiController.cs) exposes cookie-backed REST endpoints at `/api/merchello/storefront` for headless and JavaScript-driven storefronts. No authentication is required — anonymous baskets are identified by the `MerchBasketId` cookie.
 
-Source: [StorefrontApiController.cs](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello/Controllers/StorefrontApiController.cs). For the service-level basket contract behind these endpoints, see [Basket Service](./basket-service.md).
+For the underlying service contract, see [Basket Service](./basket-service.md).
 
-## Base URL
+## Basket Mutation Endpoints
 
-All endpoints are at: `/api/merchello/storefront`
-
-No authentication is required for basket operations (baskets are identified by cookie).
-
-## Add to Basket
-
-**`POST /basket/add`**
-
-Adds a product to the basket. Handles product validation, availability checking, add-on creation, and Google auto-discount application.
-
-**Request:**
+All four basket mutations return `BasketOperationResultDto` (summary count and store-currency total, **not** the full line-item list). Call `GET /basket` when you need updated line items and display amounts.
 
 ```json
 {
-    "productId": "variant-guid",
-    "quantity": 1,
-    "addons": [
-        {
-            "optionId": "option-guid",
-            "valueId": "value-guid"
-        }
-    ]
+  "success": true,
+  "message": "Added to basket",
+  "itemCount": 1,
+  "total": 29.99,
+  "formattedTotal": "$29.99"
 }
 ```
 
-- `productId` -- the product variant ID (not the product root ID).
-- `quantity` -- defaults to 1.
-- `addons` -- optional list of selected add-on option values.
+### Add to Basket — `POST /basket/add`
 
-**Response (success):**
+Validates the product variant, `AvailableForPurchase`, and add-ons, adds product + linked add-on line items, and applies an active Google auto-discount if present.
 
 ```json
 {
-    "success": true,
-    "message": "Added to basket",
-    "basket": { ... }
+  "productId": "variant-guid",
+  "quantity": 1,
+  "addons": [
+    { "optionId": "option-guid", "valueId": "value-guid" }
+  ]
 }
 ```
 
-**Response (failure):**
+- `productId`: product **variant** ID (not `ProductRoot.Id`).
+- `quantity`: defaults to `1` (must be `> 0`).
+- `addons`: optional non-variant option selections.
+
+On validation failure, returns **`400 Bad Request`** with `BasketOperationResultDto`:
 
 ```json
 {
-    "success": false,
-    "message": "Insufficient stock. Available: 2, Requested: 5",
-    "basket": null
+  "success": false,
+  "message": "This product is currently out of stock",
+  "itemCount": 0,
+  "total": 0,
+  "formattedTotal": "$0.00"
 }
 ```
 
-## Get Basket
-
-**`GET /basket`**
-
-Returns the full basket with all line items and totals.
-
-**Query parameters:**
-- `includeAvailability` (bool, default `false`) -- when `true`, includes per-item availability data.
-- `countryCode` (string, optional) -- country code for availability checking.
-- `regionCode` (string, optional) -- region code for availability checking.
-
-**Response:**
-
-The basket response includes line items, subtotal, tax, discount, shipping, and total amounts in both store currency and the customer's display currency.
-
-## Get Basket Count
-
-**`GET /basket/count`**
-
-Returns just the item count and formatted total -- useful for updating a mini-cart in the header.
-
-## Update Quantity
-
-**`POST /basket/update`**
-
-Updates the quantity of a line item in the basket.
-
-**Request:**
+### Update Quantity — `POST /basket/update`
 
 ```json
 {
-    "lineItemId": "line-item-guid",
-    "quantity": 3
+  "lineItemId": "line-item-guid",
+  "quantity": 3
 }
 ```
 
-**Response:** Returns the updated basket (same format as `GET /basket`).
+Setting `quantity <= 0` removes that line item. Returns `200 OK` with `BasketOperationResultDto` (`"Quantity updated"`).
 
-## Remove Item
+### Remove Item — `DELETE /basket/{lineItemId}`
 
-**`DELETE /basket/{lineItemId}`**
+Removes the line item and any linked add-on or product discount line items. Returns `200 OK` with `BasketOperationResultDto` (`"Item removed"`).
 
-Removes a line item from the basket.
+### Clear Basket — `POST /basket/clear`
 
-**Response:** Returns the updated basket.
+Deletes the current basket if one exists. Returns `200 OK` with `BasketOperationResultDto` (`"Basket cleared"`, `itemCount: 0`, `total: 0`).
 
-## Clear Basket
+## Basket Read Endpoints
 
-**`POST /basket/clear`**
+### Get Basket — `GET /basket`
 
-Removes all items from the basket and deletes it.
+Returns `StorefrontBasketDto` with line items, store-currency totals, display-currency totals, tax-inclusive display totals (when `DisplayPricesIncTax` is enabled), `isTaxEstimated`, and optional per-item availability.
 
-**Response:**
+| Query Param | Type | Default | Purpose |
+|-------------|------|---------|---------|
+| `includeAvailability` | `bool` | `false` | Include `allItemsAvailable` and `itemAvailability` (keyed by line item ID) in the same call |
+| `countryCode` | `string?` | Current location | Country override for availability check |
+| `regionCode` | `string?` | Current location | Region/state override for availability check |
+
+### Get Basket Count — `GET /basket/count`
+
+Lightweight mini-cart endpoint returning `BasketCountDto` (`{ itemCount, total, formattedTotal }`).
+
+### Estimated Shipping — `GET /basket/estimated-shipping`
+
+Query params: `countryCode?`, `regionCode?` (defaults to current customer location). Auto-selects the cheapest option per warehouse group and returns `200 OK` with `EstimatedShippingDto`:
+
+- **Success:** `success: true`, store/display/tax-inclusive shipping, updated `displayTax`, updated `displayTotal` (use directly rather than adding shipping to a previous total), and `groupCount`.
+- **Failure:** `200 OK` with `{ "success": false, "message": "No shipping location available" }` (or `"Basket is empty"` / grouping error).
+
+## Availability Endpoints
+
+### Product Availability — `GET /products/{productId}/availability`
+
+Query params: `countryCode?`, `regionCode?`, `quantity` (default `1`). Returns `404 Not Found` (`{ "message": "Product not found" }`) if the variant does not exist, or `200 OK` with `ProductAvailabilityDto`:
 
 ```json
 {
-    "success": true,
-    "message": "Basket cleared",
-    "basket": null
+  "canShipToLocation": true,
+  "hasStock": true,
+  "availableStock": 15,
+  "message": "In Stock",
+  "showStockLevels": true
 }
 ```
 
-## Check Product Availability
+### Basket Availability — `GET /basket/availability`
 
-**`GET /products/{productId}/availability`**
+Query params: `countryCode?`, `regionCode?`. Returns `BasketAvailabilityDto` (`{ allItemsAvailable, items: [{ lineItemId, productId, canShipToLocation, hasStock, message }] }`).
 
-Checks whether a product is available to ship to a given location.
+## Context, Country, and Currency Endpoints
 
-**Query parameters:**
-- `countryCode` (string, optional) -- defaults to customer's current location.
-- `regionCode` (string, optional) -- state/province code.
-- `quantity` (int, default `1`) -- quantity to check.
+| Method | Endpoint | Request / Behavior | Response DTO |
+|--------|----------|--------------------|--------------|
+| `GET` | `/context` | Single-call storefront bootstrap | `StorefrontContextDto` (`country`, `regionCode`, `regionName`, `currency`, `basket`) |
+| `GET` | `/shipping/countries` | Available shipping countries + current selection | `ShippingCountriesDto` (`countries`, `current`, `currentRegionCode`, `currentRegionName`, `currency`) |
+| `GET` | `/shipping/country` | Current shipping country preference | `CountryDto` (`code`, `name`) |
+| `POST` | `/shipping/country` | `{ countryCode, regionCode? }`; sets location & mapped currency cookies and updates basket currency preference | `SetCountryResultDto` (`countryCode`, `countryName`, `currencyCode`, `currencySymbol`) |
+| `GET` | `/shipping/countries/{countryCode}/regions` | Available shipping regions for a country | `RegionDto[]` (`countryCode`, `regionCode`, `name`) |
+| `GET` | `/currency` | Current display currency | `StorefrontCurrencyDto` (`currencyCode`, `currencySymbol`, `decimalPlaces`) |
+| `POST` | `/currency` | `{ currencyCode }`; updates basket display currency preference and writes `Merchello.Currency` cookie | `StorefrontCurrencyDto` |
 
-**Response:**
-
-```json
-{
-    "canShipToLocation": true,
-    "hasStock": true,
-    "availableStock": 15,
-    "statusMessage": "In Stock",
-    "showStockLevels": true
-}
-```
-
-## Check Basket Availability
-
-**`GET /basket/availability`**
-
-Checks availability for all items in the basket at a specific location.
-
-**Query parameters:**
-- `countryCode` (string, optional) -- defaults to customer's current location.
-- `regionCode` (string, optional) -- state/province code.
-
-**Response:** Returns per-item availability information, highlighting items that cannot ship to the location or are out of stock.
-
-## Get Estimated Shipping
-
-**`GET /basket/estimated-shipping`**
-
-Gets an estimated shipping cost for the basket. Auto-selects the cheapest shipping option per warehouse group.
-
-**Query parameters:**
-- `countryCode` (string, optional) -- defaults to customer's current location.
-- `regionCode` (string, optional) -- state/province code.
-
-**Response (success):**
-
-Returns the combined shipping total, group count, and basket totals including the estimated shipping. Amounts are shown in the customer's display currency with tax-inclusive pricing applied if configured.
-
-**Response (failure):**
-
-```json
-{
-    "success": false,
-    "message": "No shipping location available"
-}
-```
-
-> **Tip:** This endpoint is great for showing "Estimated shipping: $5.99" on the basket page before the customer enters checkout.
-
-## Country and Currency Endpoints
-
-### Get Shipping Countries
-
-**`GET /shipping/countries`**
-
-Returns available shipping countries with the customer's current selection.
-
-### Set Shipping Country
-
-**`POST /shipping/country`**
-
-```json
-{
-    "countryCode": "US",
-    "regionCode": "CA"
-}
-```
-
-Sets the customer's shipping country. Also automatically updates the currency based on country-to-currency mapping and converts basket amounts to the new currency.
-
-### Get Regions
-
-**`GET /shipping/countries/{countryCode}/regions`**
-
-Returns available regions (states/provinces) for a country.
-
-### Get Current Currency
-
-**`GET /currency`**
-
-Returns the customer's current display currency.
-
-### Set Currency
-
-**`POST /currency`**
-
-```json
-{
-    "currencyCode": "EUR"
-}
-```
-
-Overrides the customer's display currency and converts basket amounts.
-
-## Bootstrap Context
-
-**`GET /context`**
-
-Returns location, currency, and basket summary in a single call. Ideal for initializing a JavaScript storefront:
+> **Note:** `POST /shipping/country` and `POST /currency` update the basket's display currency preference (`Basket.Currency` / `CurrencySymbol`) after verifying an exchange rate exists — stored basket amounts always remain in store currency.
 
 ```javascript
-// On page load, get everything in one call
 const ctx = await fetch('/api/merchello/storefront/context').then(r => r.json());
-
-// ctx.location  -- { countryCode: "GB", countryName: "United Kingdom" }
-// ctx.currency  -- { currencyCode: "GBP", currencySymbol: "£" }
-// ctx.basket    -- { itemCount: 3, formattedTotal: "£45.00" }
+// ctx.country   -> { code: "GB", name: "United Kingdom" }
+// ctx.currency  -> { currencyCode: "GBP", currencySymbol: "£", decimalPlaces: 2 }
+// ctx.basket    -> { itemCount: 3, total: 45.00, formattedTotal: "£45.00" }
 ```
 
-## Error Handling
+## Status Codes
 
-All endpoints return consistent error responses:
-
-- **400 Bad Request** -- validation errors or business rule violations (e.g. insufficient stock).
-- **404 Not Found** -- product not found.
-- **200 OK** -- always includes a `success` boolean and `message` string.
-
-The basket operation endpoints (`add`, `update`, `remove`, `clear`) all return the same response shape:
-
-```json
-{
-    "success": true|false,
-    "message": "Human-readable message",
-    "basket": { ... } | null
-}
-```
-
-## Key Points
-
-- All basket endpoints use cookie-based identification -- no authentication needed.
-- The `addons` array in `POST /basket/add` is for non-variant options (add-ons with price adjustments).
-- Use `GET /basket?includeAvailability=true` to get availability data bundled with the basket (saves an extra API call).
-- Setting the shipping country via `POST /shipping/country` automatically converts basket currency.
-- The `GET /context` endpoint is the most efficient way to bootstrap a JavaScript storefront.
+| Status | When | Body Shape |
+|--------|------|------------|
+| `200 OK` | Request succeeded (or `basket/estimated-shipping` soft failure) | Endpoint-specific DTO (`BasketOperationResultDto` and `EstimatedShippingDto` include `success` and `message`) |
+| `400 Bad Request` | `POST /basket/add`, `POST /shipping/country`, or `POST /currency` failed validation or rate lookup | `BasketOperationResultDto` for `basket/add`; `{ "message": "..." }` for country/currency |
+| `404 Not Found` | Unknown `productId` on `GET /products/{productId}/availability` | `{ "message": "Product not found" }` |

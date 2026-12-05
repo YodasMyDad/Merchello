@@ -1,201 +1,47 @@
 # Checkout Authentication
 
-Customer authentication during checkout -- how Merchello handles email checks, sign-in, sign-up, guest checkout, password validation, and password resets.
+Wraps Umbraco's member system (`IMemberManager`, `IMemberSignInManager`) via `ICheckoutMemberService` to support guest checkout, member sign-in, inline sign-up, password validation, and password resets inside the checkout UI.
 
-**What it is:** A thin layer over Umbraco's member system scoped to the checkout flow. It creates/authenticates members, links them to the basket, and manages password-reset tokens — without forcing customers to leave the checkout page.
+Source: [ICheckoutMemberService.cs](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Checkout/Services/Interfaces/ICheckoutMemberService.cs) · [CheckoutMemberService.cs](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello/Services/CheckoutMemberService.cs) · [CheckoutApiController.cs](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello/Controllers/CheckoutApiController.cs) · [CheckoutPasswordResetController.cs](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello/Controllers/CheckoutPasswordResetController.cs)
 
-**Why it exists:** Standard ecommerce flows need all three of guest / sign-in / sign-up from one screen, plus a password-reset path that doesn't dump users back to a generic Umbraco login page. Merchello keeps these inside the checkout UI so conversion isn't broken by authentication detours.
+## Customer States
 
-Source: [ICheckoutMemberService.cs](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Checkout/Services/Interfaces/ICheckoutMemberService.cs), [CheckoutApiController.cs](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello/Controllers/CheckoutApiController.cs), [CheckoutPasswordResetController.cs](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello/Controllers/CheckoutPasswordResetController.cs).
+- **Guest:** Email only; a `Customer` record is auto-created at order creation with no Umbraco member.
+- **Sign in:** Authenticates an existing Umbraco member via `POST /sign-in`.
+- **Sign up:** Including `password` on `POST /addresses` creates (or password-verifies) an Umbraco member and signs them in.
 
-## Overview
+!!! warning "Digital products require an account"
+    When a basket contains digital products, guest checkout is disabled (`CheckoutViewModel.HasDigitalProducts = true`). Enforced server-side via `ICheckoutService.BasketHasDigitalProductsAsync()` in both `InitializeCheckoutAsync` and `InitiatePaymentAsync`.
 
-Merchello's checkout supports three customer states:
+## API Endpoints (`/api/merchello/checkout`)
 
-1. **Guest checkout** -- the customer provides an email but does not create an account.
-2. **Sign in** -- the customer has an existing Umbraco member account and signs in during checkout.
-3. **Sign up** -- the customer creates a new account during checkout.
+| Method | Endpoint | Request | Behaviour / Response |
+|--------|----------|---------|----------------------|
+| `POST` | `/check-email` | `{ "email" }` | Unconditionally returns `200 OK` `{ "hasExistingAccount": false }` (anti-enumeration; no DB lookup) |
+| `POST` | `/validate-password` | `{ "password" }` | Validates against Umbraco Identity rules → `{ "isValid", "errors" }` |
+| `POST` | `/sign-in` | `{ "email", "password" }` | Signs in with lockout (`lockoutOnFailure: true`), links `MemberKey` onto `Customer`, returns `SignInResultDto` (`failedAttempts`, `showForgotPassword` once `>= 3`) |
+| `POST` | `/sign-out` | — | Signs out current member → `{ "success": true }` |
+| `POST` | `/addresses` | `SaveAddressesRequestDto` with `password` | Ensures `DefaultMemberGroup`; if member exists, verifies password before linking/signing in; else creates member (`DefaultMemberTypeAlias`), signs in, and links `MemberKey` to `Customer` (failures log warning only) |
+| `POST` | `/forgot-password` | `{ "email", "resetBaseUrl"? }` | Always returns `200 OK` (`ForgotPasswordResultDto`); if member exists, publishes `CustomerPasswordResetRequestedNotification` |
+| `POST` | `/validate-reset-token` | `{ "email", "token" }` | Verifies Umbraco Identity password reset token → `{ "isValid", "email", "errorMessage" }` |
+| `POST` | `/reset-password` | `{ "email", "token", "newPassword" }` | Re-validates password rules and resets password → `ResetPasswordResultDto` |
 
-All authentication operations are handled by `ICheckoutMemberService` and exposed through the checkout API.
+## Password Reset & Security
 
-> **Digital products always require an account.** If the basket contains digital products, guest checkout is disabled (`CheckoutViewModel.HasDigitalProducts = true`) and the customer must sign in or create an account. This is enforced server-side in `CheckoutService.BasketHasDigitalProductsAsync()` — do not rely on UI checks alone.
+- **`resetBaseUrl` validation:** Defaults to `{MerchelloSettings.Store.WebsiteUrl}/checkout/reset-password`. Custom values must be absolute HTTP/HTTPS URLs matching `Store.WebsiteUrl`'s scheme, host, and port (otherwise falls back to default to prevent token leakage).
+- **Reset page:** `GET /checkout/reset-password?email=...&token=...` (`CheckoutPasswordResetController`) validates the token and renders `~/App_Plugins/Merchello/Views/Checkout/ResetPassword.cshtml` with `PasswordResetViewModel` (`Email`, `Token`, `TokenValid`, `ErrorMessage`).
+- **Logged-in detection:** `MerchelloCheckoutController` sets `CheckoutViewModel.IsLoggedIn` and `MemberEmail`, syncs stale basket emails, and `CheckoutApiController` enforces the signed-in member's canonical email on address/capture requests.
+- **Rate limits:** `POST /forgot-password` is limited to **5 req / 15 min per IP** (`forgot-password:{ip}`), still returning `200 OK` when throttled to prevent enumeration. `POST /check-email` is not rate-limited (no DB hit). See [Rate Limiting](../advanced/rate-limiting.md).
 
----
-
-## How It Works
-
-### Email Check
-
-When a customer enters their email address at checkout, the frontend calls the check-email endpoint. For security, this endpoint **always returns `false`** for `hasExistingAccount` to prevent email enumeration attacks. The UI shows both sign-in and create-account options regardless.
-
-```
-POST /api/merchello/checkout/check-email
-```
-
-```json
-{
-  "email": "customer@example.com"
-}
-```
-
-```json
-{
-  "hasExistingAccount": false
-}
-```
-
-> **Tip:** Even though the API doesn't reveal whether an account exists, the sign-in form will surface errors if the credentials are wrong. This is the standard approach to prevent attackers from discovering which emails have accounts.
-
-### Sign In
-
-Customers with an existing Umbraco member account can sign in during checkout:
-
-```
-POST /api/merchello/checkout/sign-in
-```
-
-```json
-{
-  "email": "customer@example.com",
-  "password": "their-password"
-}
-```
-
-The service calls `ICheckoutMemberService.SignInAsync()` which authenticates against Umbraco's member system. On success, the customer's member key is associated with the basket.
-
-### Sign Up (Create Account)
-
-New customers can create an account during checkout. The account is created as an Umbraco member and the customer is automatically signed in:
-
-```
-POST /api/merchello/checkout/addresses
-```
-
-When the address save request includes a `password` field, the service:
-
-1. Validates the password against Umbraco's configured password requirements
-2. Creates a new Umbraco member via `ICheckoutMemberService.CreateMemberAsync()`
-3. Assigns the member to the default checkout customer group
-4. Signs in the new member automatically
-
-### Guest Checkout
-
-If the customer does not provide a password, they proceed as a guest. The email is saved with the basket for order communication, but no member account is created.
-
-> **Warning:** Guest checkout is automatically disabled when the basket contains digital products. The UI should check `hasDigitalProducts` on the `CheckoutViewModel` and enforce account creation.
-
----
-
-## Password Validation
-
-Before creating an account, you can validate the password against Umbraco's rules:
-
-```
-POST /api/merchello/checkout/validate-password
-```
-
-```json
-{
-  "password": "proposed-password"
-}
-```
-
-The response includes whether the password is valid and any specific errors (too short, missing special characters, etc.). This lets you give real-time feedback as the customer types.
-
----
-
-## Password Reset
-
-Merchello includes a complete password reset flow for customers who forget their password during checkout.
-
-### Step 1: Request a Reset
-
-```
-POST /api/merchello/checkout/forgot-password
-```
-
-```json
-{
-  "email": "customer@example.com"
-}
-```
-
-This calls `ICheckoutMemberService.InitiatePasswordResetAsync()`. The endpoint **always returns success** to prevent email enumeration -- even if the email doesn't exist, no error is shown.
-
-If the email matches a member account, a reset token is generated and a notification is published (which triggers a reset email via your configured email handler).
-
-### Step 2: Validate the Token
-
-When the customer clicks the reset link, they land on `/checkout/reset-password?email=...&token=...`. The `CheckoutPasswordResetController` validates the token on page load:
-
-```csharp
-// The controller validates automatically on GET
-var validation = await checkoutMemberService.ValidateResetTokenAsync(email, token, ct);
-viewModel.TokenValid = validation.IsValid;
-```
-
-The reset page renders at `~/App_Plugins/Merchello/Views/Checkout/ResetPassword.cshtml`.
-
-### Step 3: Submit New Password
-
-```
-POST /api/merchello/checkout/reset-password
-```
-
-```json
-{
-  "email": "customer@example.com",
-  "token": "the-reset-token",
-  "newPassword": "new-secure-password"
-}
-```
-
-On success, the password is updated and the customer can sign in with their new credentials.
-
----
-
-## Logged-In Member Detection
-
-When the checkout page loads, `MerchelloCheckoutController` checks if the customer is already logged in:
-
-```csharp
-var currentMember = await memberManager.GetCurrentMemberAsync();
-var isLoggedIn = currentMember != null;
-```
-
-The `CheckoutViewModel` exposes:
-
-- `IsLoggedIn` -- `true` if the customer is already authenticated
-- `MemberEmail` -- the logged-in member's email (auto-populates the email field)
-
-If the customer is logged in, the UI should hide the "Create an account" and "Sign in" options since they're already authenticated.
-
----
-
-## ICheckoutMemberService Reference
-
-The service interface provides all authentication operations:
+## ICheckoutMemberService
 
 | Method | Purpose |
 |--------|---------|
-| `CheckEmailAsync(email)` | Check if an email has an existing account |
-| `ValidatePasswordAsync(password)` | Validate password against Umbraco rules |
-| `SignInAsync(email, password)` | Sign in with existing account |
-| `CreateMemberAsync(parameters)` | Create a new member and sign in |
-| `GetOrEnsureMemberGroupAsync()` | Get/create the default customer member group |
-| `GetMemberKeyByEmailAsync(email)` | Look up a member by email |
-| `InitiatePasswordResetAsync(email)` | Start password reset flow |
-| `ValidateResetTokenAsync(email, token)` | Validate a reset token |
-| `ResetPasswordAsync(parameters)` | Complete password reset |
-| `SignOutAsync()` | Sign out the current member |
-
----
-
-## Rate Limiting
-
-Authentication endpoints are rate-limited to prevent abuse:
-
-- **Check email:** 10 requests per minute per IP
-- **Password reset:** 10 requests per minute per IP
-
-If the limit is exceeded, the API returns `429 Too Many Requests`.
+| `CheckEmailAsync(email, ct)` | Service-level member existence check (HTTP endpoint always returns `false`) |
+| `ValidatePasswordAsync(password, ct)` | Validates against Umbraco Identity password rules |
+| `SignInAsync(email, password, ct)` | Password sign-in with lockout and session failed-attempt tracking |
+| `CreateMemberAsync(parameters, ct)` | Creates (or password-verifies) member, assigns `DefaultMemberGroup`, signs in |
+| `GetOrEnsureMemberGroupAsync(ct)` / `GetMemberKeyByEmailAsync(email, ct)` | Group management and email lookup |
+| `InitiatePasswordResetAsync(email, resetBaseUrl?, ct)` | Generates reset token + publishes `CustomerPasswordResetRequestedNotification` |
+| `ValidateResetTokenAsync(email, token, ct)` / `ResetPasswordAsync(parameters, ct)` | Verifies token and updates password |
+| `SignOutAsync(ct)` | Signs out current member |

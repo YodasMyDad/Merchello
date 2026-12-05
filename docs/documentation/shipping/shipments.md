@@ -1,25 +1,25 @@
 # Shipments
 
-Once an order is placed and paid for, the next step is fulfilling it -- picking, packing, and shipping. Merchello tracks this through **Shipments**. Each order can have one or more shipments, supporting both full and partial fulfillment workflows.
+Shipments track physical fulfilment of an order — picking, packing, carrier handoff, and delivery. Each order supports one or more shipments for full or partial fulfilment.
 
 ## Shipment Lifecycle
 
-A shipment moves through four statuses:
+[`ShipmentStatus`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Shipping/Models/ShipmentStatus.cs) moves through four states validated by [`ShipmentStatusExtensions.CanTransitionTo()`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Shipping/Extensions/ShipmentStatusExtensions.cs):
 
-| Status | Value | Description |
-|--------|-------|-------------|
-| **Preparing** | 0 | Shipment created, warehouse is picking/packing |
-| **Shipped** | 10 | Handed to the carrier, tracking info may be available |
-| **Delivered** | 20 | Delivered to the customer |
-| **Cancelled** | 30 | Shipment was cancelled |
+| Status | Value | Allowed Next States | Notes |
+| ------ | ----- | ------------------- | ----- |
+| `Preparing` | `0` | `Shipped`, `Cancelled` | Created; warehouse is picking/packing |
+| `Shipped` | `10` | `Delivered`, `Cancelled` | Handed to carrier; sets `ShippedDate` |
+| `Delivered` | `20` | *(terminal)* | Delivered to customer; sets `ActualDeliveryDate` |
+| `Cancelled` | `30` | *(terminal)* | Shipment cancelled |
 
-Status transitions follow a defined path. You cannot jump from `Preparing` directly to `Delivered` -- you must go through `Shipped` first.
+You cannot jump directly from `Preparing` to `Delivered`, and terminal states (`Delivered`, `Cancelled`) cannot transition further.
 
 ## Creating Shipments
 
-### Single shipment (most common)
+### Single Shipment (Standard & Partial)
 
-Use `IShipmentService.CreateShipmentAsync()` to create a shipment for specific line items:
+Use `IShipmentService.CreateShipmentAsync()` for specific line items and quantities (returns `CrudResult<Shipment>`):
 
 ```csharp
 var result = await shipmentService.CreateShipmentAsync(new CreateShipmentParameters
@@ -27,146 +27,99 @@ var result = await shipmentService.CreateShipmentAsync(new CreateShipmentParamet
     OrderId = orderId,
     LineItems = new Dictionary<Guid, int>
     {
-        { lineItemId1, 2 },  // Ship 2 of this item
-        { lineItemId2, 1 }   // Ship 1 of this item
+        [lineItemId1] = 2,
+        [lineItemId2] = 1
     },
+    Carrier = "UPS",
     TrackingNumber = "1Z999AA10123456784",
-    TrackingUrl = "https://tracking.ups.com/...",
-    Carrier = "UPS"
-}, cancellationToken);
+    TrackingUrl = "https://tracking.ups.com/..."
+}, ct);
 ```
 
-The service validates:
-- The order exists and is not cancelled or already fully shipped
-- Each line item exists in the order
-- The quantity does not exceed the remaining unshipped amount
-- Only shippable line items (Product or Custom type) are included
+Validates that the order exists, each line item belongs to the order, each item is shippable (`LineItemType.Product` or `LineItemType.Custom`), and requested quantities do not exceed remaining unshipped quantities.
 
-### Batch shipments
+### Batch Shipments by Warehouse
 
-Use `CreateShipmentsFromOrderAsync()` to create shipments for all items in an order, automatically grouped by warehouse:
+Use `IShipmentService.CreateShipmentsFromOrderAsync()` to ship all (or specified) items grouped by warehouse and allocate inventory automatically:
 
 ```csharp
-var shipments = await shipmentService.CreateShipmentsFromOrderAsync(
-    new CreateShipmentsParameters
-    {
-        OrderId = orderId,
-        TrackingNumber = "TRACK123",
-        ShippingAddress = shippingAddress
-    },
-    cancellationToken);
+var shipments = await shipmentService.CreateShipmentsFromOrderAsync(new CreateShipmentsParameters
+{
+    OrderId = orderId,
+    ShippingAddress = shippingAddress,
+    TrackingNumber = "TRACK123"
+}, ct);
 ```
 
-This is useful for "ship everything" scenarios where you want Merchello to figure out the warehouse grouping.
+Throws `InvalidOperationException` if the order does not exist, is `Cancelled`, or is already `Shipped`/`Completed`. For each shipped product item, it calls `IInventoryService.AllocateStockAsync()` (`Stock -= qty`, `Reserved -= qty`); insufficient stock logs a warning without aborting shipment creation. (`CreateShipmentAsync()` does not allocate stock directly.)
 
-## Partial Shipments
+## Automatic Order Status Updates
 
-You don't have to ship everything at once. If a customer orders 5 items but only 3 are in stock, create a shipment for the 3 available items. The order status will automatically update to `PartiallyShipped`.
+Shipments start in `Preparing` status, and `IShipmentService` keeps `Order.Status` synchronized automatically:
 
-When you ship the remaining 2 items later, the order transitions to `Shipped`.
+| Shipment Event | Resulting Order Status |
+| -------------- | ---------------------- |
+| First shipment created (`Preparing`) on `Pending` / `ReadyToFulfill` order | `Processing` |
+| Partial shipment marked `Shipped` (some shippable items still unshipped) | `PartiallyShipped` |
+| All shippable quantities in `Shipped` or `Delivered` shipments | `Shipped` (sets `Order.ShippedDate`) |
+| All shipments `Delivered` (or all have `ActualDeliveryDate` while order is `Shipped`) | `Completed` (sets `Order.CompletedDate`) |
+| Shipment deleted | Recalculates to `Shipped`, `PartiallyShipped`, `Processing` (if `Preparing` shipments remain), or `ReadyToFulfill` (clears `ShippedDate`/`CompletedDate`) |
 
-## How Shipments Affect Order Status
+For partial fulfilment (e.g., shipping 3 of 5 units now), create a shipment for 3 units (order enters `Processing`), then mark it `Shipped` (order enters `PartiallyShipped`). Once the remaining 2 units are shipped, the order moves to `Shipped`.
 
-Merchello automatically manages order status based on shipment activity:
-
-| Shipment Activity | Order Status |
-|-------------------|-------------|
-| First shipment created (Preparing) | `Processing` |
-| Some items shipped, not all | `PartiallyShipped` |
-| All items shipped | `Shipped` |
-| All shipments delivered | `Completed` |
-| Shipment deleted, reverting full shipment | Back to `PartiallyShipped` or `ReadyToFulfill` |
-
-This happens automatically -- you don't need to manually update the order status when creating or updating shipments.
-
-## Updating Shipments
-
-### Update tracking info
+## Updating & Deleting Shipments
 
 ```csharp
-var result = await shipmentService.UpdateShipmentAsync(
-    new UpdateShipmentParameters
-    {
-        ShipmentId = shipmentId,
-        TrackingNumber = "NEW_TRACKING_123",
-        TrackingUrl = "https://carrier.com/track/NEW_TRACKING_123",
-        Carrier = "FedEx"
-    },
-    cancellationToken);
+// Update tracking details (null fields are left unchanged; auto-completes order if all shipments have ActualDeliveryDate)
+await shipmentService.UpdateShipmentAsync(new UpdateShipmentParameters
+{
+    ShipmentId = shipmentId,
+    Carrier = "FedEx",
+    TrackingNumber = "NEW_TRACKING_123",
+    TrackingUrl = "https://carrier.com/track/NEW_TRACKING_123"
+}, ct);
+
+// Advance status (sets ShippedDate on Shipped, ActualDeliveryDate on Delivered)
+await shipmentService.UpdateShipmentStatusAsync(new UpdateShipmentStatusParameters
+{
+    ShipmentId = shipmentId,
+    NewStatus = ShipmentStatus.Shipped,
+    Carrier = "Royal Mail",
+    TrackingNumber = "TRACK_456"
+}, ct);
+
+// Delete shipment and recalculate order status
+var deleted = await shipmentService.DeleteShipmentAsync(shipmentId, ct);
 ```
 
-### Update status (mark as shipped)
+## Fulfillment Summary & Backoffice API
 
-```csharp
-var result = await shipmentService.UpdateShipmentStatusAsync(
-    new UpdateShipmentStatusParameters
-    {
-        ShipmentId = shipmentId,
-        NewStatus = ShipmentStatus.Shipped,
-        TrackingNumber = "TRACK_456",
-        Carrier = "Royal Mail"
-    },
-    cancellationToken);
-```
+`IShipmentService.GetFulfillmentSummaryAsync(invoiceId, ct)` returns a `FulfillmentSummaryDto` with overall invoice fulfilment status, per-order warehouse/delivery-method breakdown, per-line-item `OrderedQuantity`/`ShippedQuantity`/`PreparingQuantity`, and shipment details.
 
-When marked as `Shipped`, the `ShippedDate` is automatically set. When marked as `Delivered`, the `ActualDeliveryDate` is set.
+Admin API endpoints under `/umbraco/api/v1` ([`OrdersApiController.cs`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello/Controllers/OrdersApiController.cs)):
 
-### Auto-completion
-
-When all shipments on an order have `ActualDeliveryDate` set and the order is in `Shipped` status, the order automatically transitions to `Completed`. If you later clear a delivery date, the order reverts to `Shipped`.
-
-## Deleting Shipments
-
-Shipments can be deleted, which recalculates the order status:
-
-```csharp
-var success = await shipmentService.DeleteShipmentAsync(shipmentId, cancellationToken);
-```
-
-If deleting a shipment means no items are shipped anymore, the order goes back to `ReadyToFulfill`.
-
-## Stock Allocation
-
-When a shipment is created, Merchello automatically **allocates stock** for the shipped items. This means:
-
-- `Stock -= quantity` (reduces available stock)
-- `Reserved -= quantity` (releases the reservation made during checkout)
-
-If stock allocation fails (insufficient stock), the shipment is still created but a warning is logged.
-
-## Fulfillment Summary
-
-To get a complete picture of an invoice's fulfillment status, use `GetFulfillmentSummaryAsync()`:
-
-```csharp
-var summary = await shipmentService.GetFulfillmentSummaryAsync(invoiceId, cancellationToken);
-```
-
-This returns a `FulfillmentSummaryDto` containing:
-- Overall fulfillment status across all orders
-- Per-order breakdown with warehouse names and delivery methods
-- Per-line-item quantities: ordered, shipped, and preparing
-- Per-shipment details with tracking info and status
-
-> **Tip:** The fulfillment summary is what powers the backoffice order detail view. It gives you everything you need to show the customer or admin the current state of their order.
+| Method | Endpoint | Action |
+| ------ | -------- | ------ |
+| `GET` | `/orders/{invoiceId}/fulfillment-summary` | Get invoice fulfilment summary |
+| `POST` | `/orders/{orderId}/shipments` | Create shipment |
+| `PUT` | `/shipments/{shipmentId}` | Update tracking/delivery info |
+| `PUT` | `/shipments/{shipmentId}/status` | Transition shipment status |
+| `DELETE` | `/shipments/{shipmentId}` | Delete shipment |
 
 ## Notifications
 
-Shipment operations fire notifications you can hook into:
+| Notification | Timing | Cancelable |
+| ------------ | ------ | ---------- |
+| `ShipmentCreatingNotification` / `ShipmentCreatedNotification` | Before / after create | Yes / No |
+| `ShipmentSavingNotification` / `ShipmentSavedNotification` | Before / after update | Yes / No |
+| `ShipmentStatusChangingNotification` / `ShipmentStatusChangedNotification` | Before / after status change | Yes / No |
+| `InvoiceAggregateChangedNotification` | After create or status change | No |
 
-| Notification | When | Cancelable? |
-|-------------|------|-------------|
-| `ShipmentCreatingNotification` | Before shipment is saved | Yes |
-| `ShipmentCreatedNotification` | After shipment is saved | No |
-| `ShipmentSavingNotification` | Before shipment update | Yes |
-| `ShipmentSavedNotification` | After shipment update | No |
-| `ShipmentStatusChangingNotification` | Before status change | Yes |
-| `ShipmentStatusChangedNotification` | After status change | No |
-| `InvoiceAggregateChangedNotification` | After shipment affects invoice | No |
+!!! warning "Post-scope notification publishing"
+    After-notifications (`Created`, `Saved`, `StatusChanged`, `InvoiceAggregateChanged`) are published **after** the `EFCoreScope` completes to avoid nested-scope conflicts when handlers perform DB queries.
 
-> **Warning:** Notifications are published **after** the database scope completes to avoid nested scope issues. Keep this in mind if your handler needs to make further DB calls.
-
-> **Shipping vs Fulfilment:** Shipments are the record of what physically leaves the warehouse. Fulfilment providers (ShipBob, Supplier Direct) can create shipments automatically via webhook or on submission -- see [Fulfilment Overview](../fulfilment/fulfilment-overview.md).
+!!! note "Shipping vs Fulfilment"
+    Shipments record physical dispatch from a warehouse. Fulfilment providers can create them automatically via webhook (e.g., ShipBob) or on submission (e.g., Supplier Direct). See [Fulfilment Overview](../fulfilment/fulfilment-overview.md).
 
 ## Related Topics
 

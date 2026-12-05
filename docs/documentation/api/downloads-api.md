@@ -1,27 +1,20 @@
 # Downloads API Reference
 
-The Downloads API provides secure file download endpoints for digital products. Customers use these endpoints to access purchased digital files using HMAC-signed download tokens.
+Secure file download endpoints for purchased [digital products](../products/digital-products.md) using HMAC-SHA256 signed download tokens.
 
-**Base URL:** `/api/merchello/downloads`
-
+**Base URL:** `/api/merchello/downloads`  
 **Authentication:** All endpoints require Umbraco member authentication (`[Authorize]`). Customers can only access their own downloads.
 
 ---
 
-## How Digital Downloads Work
+## How Downloads Work
 
-When a customer purchases a digital product, Merchello generates secure download links with HMAC-signed tokens. Each link has:
+On payment, Merchello generates customer-bound download links using `ProductRoot.ExtendedData` settings (`DownloadLinkExpiryDays` and `MaxDownloadsPerLink`; `0` = unlimited):
 
-- An **expiry date** (configurable per product via `DownloadLinkExpiryDays`)
-- A **maximum download count** (configurable per product via `MaxDownloadsPerLink`)
-- A **customer ownership check** (the token is bound to the customer who purchased the product)
-
-The download flow:
-
-1. Customer visits their account or order confirmation page
-2. Frontend calls `GET /customer` or `GET /invoice/{invoiceId}` to get download links
-3. Customer clicks a download link, which calls `GET /{token}`
-4. Merchello validates the token, checks expiry/limits, streams the file, and records the download
+1. Customer opens their account or order confirmation page.
+2. Frontend fetches links via `GET /customer` or `GET /invoice/{invoiceId}`.
+3. Clicking a link requests `GET /{token}`.
+4. Merchello verifies authentication, HMAC signature, customer ownership, expiry, download limit, and `wwwroot` path containment, then records the download and streams the file.
 
 ---
 
@@ -29,29 +22,14 @@ The download flow:
 
 ### GET `/{token}`
 
-Download a file using a secure token.
+Stream a purchased file using its HMAC-signed token (`token`: string).
 
-**Path parameters:**
+**Rate limiting:** Protected by the `"downloads"` fixed-window policy (**30 requests/minute**, queue limit **5**, oldest-first; see [Rate Limiting](../advanced/rate-limiting.md)).
 
-| Parameter | Type | Description |
-|-----------|------|-------------|
-| `token` | string | The HMAC-signed download token |
+**Response (`200`):** Streams the file with `Content-Disposition` filename and MIME type:
 
-**Rate limiting:** This endpoint uses the `downloads` rate limiting policy to prevent abuse.
-
-**Security checks performed:**
-
-1. Customer must be authenticated
-2. Token is validated via `ValidateDownloadTokenAsync` (HMAC signature, expiry, customer ownership)
-3. Download count is checked against the maximum
-4. File path is validated to prevent path traversal attacks (must stay within `wwwroot`)
-
-**Response (200):** The file is streamed with the appropriate content type and filename.
-
-**Supported content types:**
-
-| Extension | Content Type |
-|-----------|-------------|
+| Extension | Content-Type |
+| --- | --- |
 | `.pdf` | `application/pdf` |
 | `.zip` | `application/zip` |
 | `.mp3` | `audio/mpeg` |
@@ -70,25 +48,21 @@ Download a file using a secure token.
 **Error responses:**
 
 | Status | Reason |
-|--------|--------|
-| `401` | Customer not authenticated |
-| `403` | Download limit reached |
-| `404` | Invalid/expired token, or file not found on disk |
-| `400` | Other validation failure |
-
----
+| --- | --- |
+| `401` | Member not authenticated or has no linked customer record |
+| `403` | Download limit reached (`{ "error": "Download limit reached" }`), or resolved file path escapes `wwwroot` |
+| `404` | Invalid signature, token owned by another customer, expired link, or media/file missing on disk |
+| `400` | Other token validation failure |
 
 ### GET `/customer`
 
-Get all download links for the current authenticated customer.
+List all download links for the authenticated customer.
 
-**Query parameters:**
+| Query parameter | Type | Default | Description |
+| --- | --- | --- | --- |
+| `includeExpired` | bool | `false` | Include expired links (useful for full download history) |
 
-| Parameter | Type | Default | Description |
-|-----------|------|---------|-------------|
-| `includeExpired` | bool | `false` | Include expired download links |
-
-**Response (200):**
+**Response (`200` — `DownloadLinkDto[]`):**
 
 ```json
 [
@@ -108,62 +82,27 @@ Get all download links for the current authenticated customer.
 ]
 ```
 
-**Error responses:**
-
-| Status | Reason |
-|--------|--------|
-| `401` | Customer not authenticated |
-| `404` | Customer not found |
-
-> **Tip:** Use `includeExpired=true` to show customers their full download history, even for links that have expired. You can then display a "Contact support" message next to expired downloads.
-
----
+`expiresUtc`, `maxDownloads`, `remainingDownloads`, and `lastDownloadUtc` are `null` when unlimited or not yet downloaded. Returns `401` if unauthenticated or `404` if no customer record is linked to the member.
 
 ### GET `/invoice/{invoiceId}`
 
-Get all download links for a specific invoice. This is typically shown on the order confirmation page or order detail page.
+List download links for a specific invoice (`invoiceId`: Guid). Returns `DownloadLinkDto[]`.
 
-**Path parameters:**
-
-| Parameter | Type | Description |
-|-----------|------|-------------|
-| `invoiceId` | Guid | The invoice ID |
-
-**Response (200):** Same format as the customer downloads endpoint.
-
-**Security:** The endpoint verifies that the authenticated customer owns the invoice. If the invoice belongs to a different customer, a `403 Forbidden` is returned.
-
-**Error responses:**
-
-| Status | Reason |
-|--------|--------|
-| `401` | Customer not authenticated |
-| `403` | Invoice belongs to a different customer |
-| `404` | Customer or invoice not found |
+**Error responses:** `401` (unauthenticated), `403` (invoice belongs to another customer), `404` (customer or invoice not found).
 
 ---
 
-## Frontend Integration Example
-
-Here is a simple example of how you might display downloads on a customer account page:
+## Frontend Example
 
 ```javascript
-// Fetch customer downloads
-const response = await fetch('/api/merchello/downloads/customer', {
-  credentials: 'include' // important: send auth cookies
-});
-const downloads = await response.json();
+const res = await fetch('/api/merchello/downloads/customer', { credentials: 'include' });
+const downloads = await res.json();
 
-downloads.forEach(download => {
-  if (download.isExpired) {
-    // Show "Link expired" message
-  } else if (download.isDownloadLimitReached) {
-    // Show "Download limit reached" message
-  } else {
-    // Show download button linking to download.downloadUrl
-    // Display: "Downloaded 2 of 5 times"
-  }
-});
+for (const d of downloads) {
+  if (d.isExpired) renderExpired(d);
+  else if (d.isDownloadLimitReached) renderLimitReached(d);
+  else renderDownloadLink(d.downloadUrl, d.fileName, d.downloadCount, d.maxDownloads);
+}
 ```
 
-> **Warning:** Digital products require a customer account -- guest checkout is not supported for digital products. Make sure your checkout flow requires sign-in or account creation when the basket contains digital items.
+> **Warning:** Digital products require a customer account — guest checkout is not supported. Require sign-in or account creation whenever the basket contains digital items.

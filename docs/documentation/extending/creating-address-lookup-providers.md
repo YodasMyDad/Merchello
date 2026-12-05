@@ -1,30 +1,21 @@
 # Creating Custom Address Lookup Providers
 
-Address lookup providers power the address autocomplete and validation features in Merchello's checkout. Merchello ships with a built-in getAddress.io provider for UK addresses, but you can create your own for services like Google Places, Loqate, SmartyStreets, or any regional address API.
+Address lookup providers power checkout address autocomplete and resolution. Merchello ships with a built-in getAddress.io provider (`getaddress`) for UK addresses; implement a custom provider to integrate Google Places, Loqate, SmartyStreets, or regional APIs.
 
-## Quick Overview
+## Implementation Steps
 
-To create an address lookup provider, you need to:
+Extend `AddressLookupProviderBase` (implements `IAddressLookupProvider`) and override:
 
-1. Create a class that extends `AddressLookupProviderBase`
-2. Implement `Metadata`, `GetSuggestionsAsync()`, and `GetAddressAsync()`
-3. Optionally implement `ValidateConfigurationAsync()` to test API credentials
-
-## How It Works
-
-The address lookup flow is a two-step process:
-
-```
-1. Customer types in the address box
-   -> GetSuggestionsAsync() returns a list of matching suggestions
-
-2. Customer selects a suggestion
-   -> GetAddressAsync() resolves the selected suggestion into a full address
-```
+1. `Metadata` — unique immutable `Alias`, display details, `RequiresApiCredentials`, optional `SupportedCountries` (`null`, empty, or `["*"]` = all countries), `SetupInstructions`, and optional `IconSvg`.
+2. `GetConfigurationFieldsAsync()` — admin UI settings fields (e.g., API keys).
+3. `GetSuggestionsAsync()` — autocomplete lookup as the customer types (`Query`, `CountryCode`, `Limit`, optional `SessionId`).
+4. `GetAddressAsync()` — resolves a selected suggestion (`Id`, `CountryCode`, optional `SessionId`) into a normalized `AddressLookupAddress`.
+5. `ValidateConfigurationAsync()` *(optional)* — tests saved credentials from the backoffice.
 
 ## Full Example
 
 ```csharp
+using System.Net.Http.Json;
 using Merchello.Core.AddressLookup.Providers;
 using Merchello.Core.AddressLookup.Providers.Models;
 using Merchello.Core.Shared.Providers;
@@ -36,22 +27,18 @@ public class AcmeAddressProvider(
 {
     private readonly HttpClient _httpClient = httpClientFactory.CreateClient();
 
-    // 1. Metadata
     public override AddressLookupProviderMetadata Metadata => new(
-        Alias: "acme-address",                // Unique, immutable
+        Alias: "acme-address",
         DisplayName: "Acme Address Lookup",
         Icon: "icon-map-location",
         Description: "Address autocomplete powered by Acme",
         RequiresApiCredentials: true,
-        SupportedCountries: null,              // null = all countries, or ["US", "CA"]
-        SetupInstructions: "Enter your Acme API key to enable address lookup."
-    );
+        SupportedCountries: null, // null, empty, or ["*"] = all countries; or ["US", "CA"]
+        SetupInstructions: "Enter your Acme API key to enable address lookup.");
 
-    // 2. Configuration fields
     public override ValueTask<IEnumerable<ProviderConfigurationField>> GetConfigurationFieldsAsync(
-        CancellationToken cancellationToken = default)
-    {
-        return ValueTask.FromResult<IEnumerable<ProviderConfigurationField>>(
+        CancellationToken cancellationToken = default) =>
+        ValueTask.FromResult<IEnumerable<ProviderConfigurationField>>(
         [
             new ProviderConfigurationField
             {
@@ -63,9 +50,7 @@ public class AcmeAddressProvider(
                 Placeholder = "your-api-key"
             }
         ]);
-    }
 
-    // 3. Get suggestions (autocomplete)
     public override async Task<AddressLookupSuggestionsResult> GetSuggestionsAsync(
         AddressLookupSuggestionsRequest request,
         CancellationToken cancellationToken = default)
@@ -76,96 +61,84 @@ public class AcmeAddressProvider(
         try
         {
             var apiKey = GetRequiredConfigValue("apiKey");
-            var url = $"https://api.acme.com/suggest?q={Uri.EscapeDataString(request.Query)}&key={apiKey}";
-
-            if (request.Limit.HasValue)
-                url += $"&limit={request.Limit.Value}";
-
-            if (!string.IsNullOrEmpty(request.CountryCode))
-                url += $"&country={request.CountryCode}";
+            var url = $"https://api.acme.com/suggest?q={Uri.EscapeDataString(request.Query)}&key={Uri.EscapeDataString(apiKey)}";
+            if (request.Limit.HasValue) url += $"&limit={request.Limit.Value}";
+            if (!string.IsNullOrEmpty(request.CountryCode)) url += $"&country={request.CountryCode}";
+            if (!string.IsNullOrEmpty(request.SessionId)) url += $"&session={Uri.EscapeDataString(request.SessionId)}";
 
             var response = await _httpClient.GetAsync(url, cancellationToken);
             if (!response.IsSuccessStatusCode)
                 return AddressLookupSuggestionsResult.Fail($"API returned {response.StatusCode}");
 
-            var data = await response.Content.ReadFromJsonAsync<AcmeSuggestResponse>(
-                cancellationToken: cancellationToken);
-
-            var suggestions = data!.Results
-                .Select(r => new AddressLookupSuggestion(
-                    Id: r.PlaceId,             // Unique ID to resolve later
-                    DisplayText: r.Description  // Shown in the dropdown
-                ))
+            var data = await response.Content.ReadFromJsonAsync<AcmeSuggestResponse>(cancellationToken: cancellationToken);
+            var suggestions = (data?.Results ?? [])
+                .Select(r => new AddressLookupSuggestion(id: r.PlaceId, label: r.Label, description: r.SecondaryText))
                 .ToList();
 
             return AddressLookupSuggestionsResult.Ok(suggestions);
         }
-        catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException)
+        catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException or InvalidOperationException)
         {
             logger.LogWarning(ex, "Address suggestions failed for query {Query}", request.Query);
             return AddressLookupSuggestionsResult.Fail(ex.Message);
         }
     }
 
-    // 4. Resolve a suggestion into a full address
     public override async Task<AddressLookupAddressResult> GetAddressAsync(
         AddressLookupResolveRequest request,
         CancellationToken cancellationToken = default)
     {
         if (string.IsNullOrWhiteSpace(request.Id))
-            return AddressLookupAddressResult.Fail("Address ID is required.");
+            return AddressLookupAddressResult.Fail("Address id is required.");
 
         try
         {
             var apiKey = GetRequiredConfigValue("apiKey");
-            var url = $"https://api.acme.com/resolve/{Uri.EscapeDataString(request.Id)}?key={apiKey}";
+            var url = $"https://api.acme.com/resolve/{Uri.EscapeDataString(request.Id)}?key={Uri.EscapeDataString(apiKey)}";
 
             var response = await _httpClient.GetAsync(url, cancellationToken);
             if (!response.IsSuccessStatusCode)
                 return AddressLookupAddressResult.Fail($"API returned {response.StatusCode}");
 
-            var data = await response.Content.ReadFromJsonAsync<AcmeAddressResponse>(
-                cancellationToken: cancellationToken);
+            var data = await response.Content.ReadFromJsonAsync<AcmeAddressResponse>(cancellationToken: cancellationToken);
+            if (data == null)
+                return AddressLookupAddressResult.Fail("Invalid response from provider.");
 
-            // Map to Merchello's canonical address field names
-            var address = new AddressLookupAddress
+            return AddressLookupAddressResult.Ok(new AddressLookupAddress
             {
-                AddressOne = data!.Line1,           // NOT "address1" or "street"
-                AddressTwo = data.Line2,             // NOT "line2"
-                TownCity = data.City,                // NOT "city" or "locality"
-                CountyState = data.State,            // NOT "state" or "province"
+                Company = data.Organization,
+                AddressOne = data.Line1,
+                AddressTwo = data.Line2,
+                TownCity = data.City,
+                CountyState = data.State,
+                RegionCode = data.StateCode,
                 PostalCode = data.PostalCode,
                 Country = data.CountryName,
-                CountryCode = request.CountryCode    // Pass through from the request
-            };
-
-            return AddressLookupAddressResult.Ok(address);
+                CountryCode = data.CountryCode ?? request.CountryCode
+            });
         }
-        catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException)
+        catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException or InvalidOperationException)
         {
             logger.LogWarning(ex, "Address resolve failed for id {Id}", request.Id);
             return AddressLookupAddressResult.Fail(ex.Message);
         }
     }
 
-    // 5. Validate configuration (optional but recommended)
     public override async Task<AddressLookupProviderValidationResult> ValidateConfigurationAsync(
         CancellationToken cancellationToken = default)
     {
         try
         {
             var apiKey = GetRequiredConfigValue("apiKey");
+            var response = await _httpClient.GetAsync(
+                $"https://api.acme.com/suggest?q=test&key={Uri.EscapeDataString(apiKey)}&limit=1",
+                cancellationToken);
 
-            // Make a lightweight test call
-            var url = $"https://api.acme.com/suggest?q=test&key={apiKey}&limit=1";
-            var response = await _httpClient.GetAsync(url, cancellationToken);
-
-            if (!response.IsSuccessStatusCode)
-                return AddressLookupProviderValidationResult.Invalid($"API returned {response.StatusCode}");
-
-            return AddressLookupProviderValidationResult.Valid();
+            return response.IsSuccessStatusCode
+                ? AddressLookupProviderValidationResult.Valid()
+                : AddressLookupProviderValidationResult.Invalid($"API returned {response.StatusCode}");
         }
-        catch (Exception ex)
+        catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException or InvalidOperationException)
         {
             return AddressLookupProviderValidationResult.Invalid(ex.Message);
         }
@@ -173,56 +146,45 @@ public class AcmeAddressProvider(
 }
 ```
 
-## Address Field Naming
+## Canonical `AddressLookupAddress` Fields
 
-When mapping external API responses to `AddressLookupAddress`, use Merchello's canonical field names:
+Map external API responses to Merchello's canonical field names to avoid backend/frontend contract mismatches (`IAddressLookupService` fills `CountryCode` from the request and resolves `Country` via `ILocalityCatalog` when omitted):
 
-| Merchello Field | What It Means | NOT |
+| Field | Meaning | Do NOT Use |
 |---|---|---|
-| `AddressOne` | First line of street address | `address1`, `line1`, `street` |
-| `AddressTwo` | Second line (apt, suite, etc.) | `address2`, `line2` |
-| `TownCity` | City/town name | `city`, `locality` |
-| `CountyState` | State, county, or province | `state`, `county`, `province` |
-| `PostalCode` | ZIP/postal code | `zip`, `zipCode` |
-| `Country` | Full country name | -- |
-| `CountryCode` | ISO 2-letter code | -- |
-
-> **Warning:** Using incorrect field names will cause mismatches between backend and frontend. Always use the canonical names from the table above.
+| `Company` | Organization / company name | `organization`, `business` |
+| `AddressOne` | Street address line 1 | `address1`, `line1`, `street` |
+| `AddressTwo` | Apt, suite, secondary lines | `address2`, `line2` |
+| `TownCity` | City or town | `city`, `locality` |
+| `CountyState` | State, county, or province name | `state`, `county`, `province` |
+| `RegionCode` | ISO region/state code (e.g., `CA`) | `stateCode`, `provinceCode` |
+| `PostalCode` | Postal / ZIP code | `zip`, `zipCode` |
+| `Country` | Full country name | — |
+| `CountryCode` | ISO 2-letter country code | — |
 
 ## Base Class Helpers
 
-`AddressLookupProviderBase` provides these helper methods for working with configuration:
+`AddressLookupProviderBase` exposes typed configuration readers backed by `Configuration` (set via `ConfigureAsync`):
 
-```csharp
-// Get a config value (returns null if missing)
-var value = GetConfigValue("apiKey");
+| Helper | Behavior |
+|---|---|
+| `GetConfigValue(key)` | Returns `string?` (`null` if missing) |
+| `GetRequiredConfigValue(key)` | Returns `string`; throws `InvalidOperationException` if null/whitespace |
+| `GetConfigBool(key, defaultValue = false)` | Parses `bool` with fallback |
+| `GetConfigInt(key, defaultValue = 0)` | Parses `int` with fallback |
 
-// Get a required value (throws if missing)
-var required = GetRequiredConfigValue("apiKey");
+## API Endpoints & Runtime Behavior
 
-// Get typed values
-var enabled = GetConfigBool("enabled", defaultValue: true);
-var limit = GetConfigInt("maxResults", defaultValue: 10);
-```
+You do not need to add controllers; Merchello wires your provider into two controllers automatically:
 
-## API Controller
-
-Merchello exposes address lookup functionality through `AddressLookupProvidersApiController`, which handles:
-
-- Listing available providers and their configuration
-- Proxying suggestion and resolve requests to the active provider
-- Provider configuration management
-
-You don't need to create any controllers -- your provider is called automatically.
-
-## Dependency Injection
-
-> **Warning:** Use **constructor injection only**. `ExtensionManager` activates address lookup providers via `ActivatorUtilities.CreateInstance`; setter injection and post-construction configuration hooks are not supported. See [Extension Manager](extension-manager.md).
-
-## Built-in Provider for Reference
-
-| Provider | Location | Notes |
+| Controller | Route Base | Responsibility |
 |---|---|---|
-| getAddress | [GetAddressLookupProvider.cs](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/AddressLookup/Providers/BuiltIn/GetAddressLookupProvider.cs) | UK address lookup, uses getAddress.io API |
+| `AddressLookupProvidersApiController` | `/umbraco/api/v1/address-lookup-providers` | Backoffice management: list providers, fetch active provider & fields, activate/deactivate (only one provider active at a time), save settings, and test credentials (`POST /{alias}/test`). |
+| `CheckoutApiController` | `/api/merchello/checkout/address-lookup` | Storefront endpoints (`GET /config`, `POST /suggestions`, `POST /resolve`) routed through `IAddressLookupService`. Rate-limited per IP (30 suggestions/min, 20 resolves/min); enforces minimum query length of 3 and caps suggestions at 20 (default 6). |
 
-Base class: [AddressLookupProviderBase.cs](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/AddressLookup/Providers/AddressLookupProviderBase.cs). Interface: [IAddressLookupProvider.cs](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/AddressLookup/Providers/Interfaces/IAddressLookupProvider.cs).
+> **Warning:** Use **constructor injection only**. `ExtensionManager` activates providers via `ActivatorUtilities.CreateInstance`; setter injection and post-construction hooks are not supported. See [Extension Manager](extension-manager.md).
+
+## Reference
+
+- Built-in provider: [GetAddressLookupProvider.cs](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/AddressLookup/Providers/BuiltIn/GetAddressLookupProvider.cs) (UK getAddress.io)
+- Base class & interface: [AddressLookupProviderBase.cs](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/AddressLookup/Providers/AddressLookupProviderBase.cs), [IAddressLookupProvider.cs](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/AddressLookup/Providers/Interfaces/IAddressLookupProvider.cs)
