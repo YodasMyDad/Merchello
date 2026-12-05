@@ -2,6 +2,7 @@ using System.Text.RegularExpressions;
 using Merchello.Controllers;
 using Merchello.Core.Checkout.Dtos;
 using Merchello.Core.Checkout.Services.Interfaces;
+using Merchello.Tests.TestInfrastructure;
 using Microsoft.AspNetCore.Mvc;
 using Moq;
 using Shouldly;
@@ -37,10 +38,7 @@ public class MerchelloCheckoutViewOverrideTests
     [Fact]
     public void Startup_RegistersHostViewsFolderBeforeAppPluginsViewsFolder()
     {
-        var startupPath = Path.Combine(RepoRoot, "src", "Merchello", "Startup.cs");
-        File.Exists(startupPath).ShouldBeTrue($"Expected Startup.cs at {startupPath}");
-
-        var source = File.ReadAllText(startupPath);
+        var source = StartupSourceReader.ReadAllRegistrationSources();
         var hostViewsIndex = source.IndexOf("\"/Views/{0}.cshtml\"", StringComparison.Ordinal);
         var appPluginsViewsIndex = source.IndexOf("\"/App_Plugins/Merchello/Views/{0}.cshtml\"", StringComparison.Ordinal);
 

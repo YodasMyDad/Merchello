@@ -1,5 +1,6 @@
 using System.Text.RegularExpressions;
 using Merchello.Core.Webhooks.Handlers;
+using Merchello.Tests.TestInfrastructure;
 using Shouldly;
 using Umbraco.Cms.Core.Events;
 using Xunit;
@@ -18,8 +19,7 @@ public class WebhookStartupRegistrationDriftTests
             .Distinct(StringComparer.Ordinal)
             .ToHashSet(StringComparer.Ordinal);
 
-        var startupFilePath = ResolveStartupPath();
-        var startupText = File.ReadAllText(startupFilePath);
+        var startupText = StartupSourceReader.ReadAllRegistrationSources();
 
         var registrationPattern = new Regex(
             @"AddNotificationAsyncHandler<\s*(?<notification>[^,>]+)\s*,\s*WebhookNotificationHandler\s*>",
@@ -42,8 +42,7 @@ public class WebhookStartupRegistrationDriftTests
     [Fact]
     public void Startup_ShouldConfigureNamedWebhooksHttpClientWithInfiniteTimeout()
     {
-        var startupFilePath = ResolveStartupPath();
-        var startupText = File.ReadAllText(startupFilePath);
+        var startupText = StartupSourceReader.ReadAllRegistrationSources();
 
         var clientConfigurationPattern = new Regex(
             @"AddHttpClient\(\s*""Webhooks""[\s\S]*?Timeout\s*=\s*Timeout\.InfiniteTimeSpan",
@@ -51,23 +50,6 @@ public class WebhookStartupRegistrationDriftTests
 
         clientConfigurationPattern.IsMatch(startupText).ShouldBeTrue(
             "Startup must configure a named Webhooks HttpClient with Timeout.InfiniteTimeSpan so subscription timeouts are enforced by per-request cancellation.");
-    }
-
-    private static string ResolveStartupPath()
-    {
-        var current = new DirectoryInfo(AppContext.BaseDirectory);
-        while (current != null)
-        {
-            var startupPath = Path.Combine(current.FullName, "src", "Merchello", "Startup.cs");
-            if (File.Exists(startupPath))
-            {
-                return startupPath;
-            }
-
-            current = current.Parent;
-        }
-
-        throw new FileNotFoundException("Unable to locate src/Merchello/Startup.cs from test base directory.");
     }
 
     private static string ExtractTypeName(string typeExpression)

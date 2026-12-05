@@ -7,6 +7,42 @@ public static class Constants
     public const string StorefrontApiName = "merchello-storefront";
     public const string FallbackCountryCode = "US";
 
+    /// <summary>
+    /// Umbraco backoffice section aliases registered by Merchello.
+    /// </summary>
+    public static class Sections
+    {
+        public const string Merchello = "Merchello.Section";
+    }
+
+    /// <summary>
+    /// Umbraco backoffice entity type aliases registered by Merchello.
+    /// Shared across backoffice workspaces and Umbraco.AI entity adapters.
+    /// </summary>
+    public static class EntityTypes
+    {
+        public const string Root = "merchello-root";
+        public const string Orders = "merchello-orders";
+        public const string Products = "merchello-products";
+        public const string Customers = "merchello-customers";
+        public const string Collections = "merchello-collections";
+        public const string Filters = "merchello-filters";
+        public const string ProductTypes = "merchello-product-types";
+        public const string ProductFeed = "merchello-product-feed";
+        public const string ProductImportExport = "merchello-product-import-export";
+        public const string Analytics = "merchello-analytics";
+        public const string Discounts = "merchello-discounts";
+        public const string Suppliers = "merchello-suppliers";
+        public const string Warehouses = "merchello-warehouses";
+        public const string Emails = "merchello-emails";
+        public const string Providers = "merchello-providers";
+        public const string Webhooks = "merchello-webhooks";
+        public const string Outstanding = "merchello-outstanding";
+        public const string AbandonedCheckouts = "merchello-abandoned-checkouts";
+        public const string Notifications = "merchello-notifications";
+        public const string Upsells = "merchello-upsells";
+    }
+
     public static class Cookies
     {
         public const string BasketId = "MerchBasketId";

@@ -1,0 +1,84 @@
+using Merchello.AI.Constants;
+using Merchello.AI.Security;
+using Merchello.Core.Checkout.Models;
+using Merchello.Core.Checkout.Services.Interfaces;
+using Merchello.Core.Checkout.Services.Parameters;
+using Umbraco.AI.Core.Tools;
+
+namespace Merchello.AI.Tools;
+
+/// <summary>
+/// Lists abandoned checkouts with recovery status, basket totals, and email send counts.
+/// </summary>
+[AITool(
+    MerchelloAIConstants.Tools.GetAbandonedCheckouts,
+    "Get Merchello Abandoned Checkouts",
+    ScopeId = MerchelloAIConstants.ToolScopes.OrdersRead,
+    Tags = ["merchello", "checkout", "abandoned", "recovery"])]
+public sealed class GetAbandonedCheckoutsTool(
+    IMerchelloAIToolAuthorizer authorizer,
+    IAbandonedCheckoutService abandonedCheckoutService) : AIToolBase<GetAbandonedCheckoutsArgs>
+{
+    public override string Description =>
+        "Gets Merchello abandoned checkouts with customer contact, basket value, item count, recovery status, and recovery emails sent.";
+
+    protected override string? DescribeInvocation(GetAbandonedCheckoutsArgs args)
+        => "Querying Merchello abandoned checkouts";
+
+    protected override async Task<object> ExecuteAsync(
+        GetAbandonedCheckoutsArgs args,
+        CancellationToken cancellationToken = default)
+    {
+        if (!authorizer.CanAccessMerchello())
+        {
+            return MerchelloAIToolResults.Unauthorized();
+        }
+
+        AbandonedCheckoutStatus? statusFilter = null;
+        if (!string.IsNullOrWhiteSpace(args.Status))
+        {
+            if (!Enum.TryParse<AbandonedCheckoutStatus>(args.Status, ignoreCase: true, out var parsedStatus))
+            {
+                return MerchelloAIToolResults.InvalidArgument(
+                    $"Invalid status '{args.Status}'. Valid values: Active, Abandoned, Recovered, Converted, Expired.");
+            }
+
+            statusFilter = parsedStatus;
+        }
+
+        var page = Math.Max(1, args.Page);
+        var pageSize = Math.Clamp(args.PageSize, 1, 50);
+
+        var result = await abandonedCheckoutService.GetPagedAsync(
+            new AbandonedCheckoutQueryParameters
+            {
+                Search = args.Search,
+                Status = statusFilter,
+                MinValue = args.MinValue,
+                Page = page,
+                PageSize = pageSize
+            },
+            cancellationToken);
+
+        return new
+        {
+            page = result.CurrentPage,
+            totalPages = result.TotalPages,
+            totalItems = result.TotalItems,
+            items = result.Items.Select(a => new
+            {
+                id = a.Id,
+                customerEmail = a.CustomerEmail,
+                customerName = a.CustomerName,
+                basketTotal = a.BasketTotal,
+                formattedTotal = a.FormattedTotal,
+                currencyCode = a.CurrencyCode,
+                itemCount = a.ItemCount,
+                status = a.StatusDisplay,
+                lastActivityUtc = a.LastActivityUtc,
+                dateAbandonedUtc = a.DateAbandoned,
+                recoveryEmailsSent = a.RecoveryEmailsSent
+            }).ToList()
+        };
+    }
+}

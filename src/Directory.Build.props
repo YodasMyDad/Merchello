@@ -1,8 +1,31 @@
 <Project>
 
   <PropertyGroup>
-    <Version Condition="'$(Version)' == ''">1.0.0</Version>
+    <Version Condition="'$(Version)' == ''">2.0.0-dev</Version>
+    <Authors>Lee Messenger</Authors>
+    <Copyright>Copyright © $([System.DateTime]::UtcNow.ToString('yyyy')) Lee Messenger</Copyright>
+    <PackageProjectUrl>https://github.com/YodasMyDad/Merchello</PackageProjectUrl>
+    <RepositoryUrl>https://github.com/YodasMyDad/Merchello</RepositoryUrl>
+    <RepositoryType>git</RepositoryType>
+    <PackageLicenseExpression>MIT</PackageLicenseExpression>
+    <PublishRepositoryUrl>true</PublishRepositoryUrl>
+    <EmbedUntrackedSources>true</EmbedUntrackedSources>
+    <LocalNugetSource>$(MSBuildThisFileDirectory)..\NugetSource</LocalNugetSource>
   </PropertyGroup>
+
+  <PropertyGroup Condition="'$(GeneratePackageOnBuild)' == 'true'">
+    <IncludeSymbols>true</IncludeSymbols>
+    <SymbolPackageFormat>snupkg</SymbolPackageFormat>
+  </PropertyGroup>
+
+  <Target Name="CopyNuGetPackage" AfterTargets="Pack" Condition="'$(GeneratePackageOnBuild)' == 'true'">
+    <PropertyGroup>
+      <PackageOutputDir>$(OutputPath)..\</PackageOutputDir>
+      <GeneratedPackage>$(PackageOutputDir)\$(PackageId).$(Version).nupkg</GeneratedPackage>
+    </PropertyGroup>
+    <MakeDir Directories="$(LocalNugetSource)" Condition="!Exists('$(LocalNugetSource)')" />
+    <Copy SourceFiles="$(GeneratedPackage)" DestinationFolder="$(LocalNugetSource)" Condition="Exists('$(GeneratedPackage)')" />
+  </Target>
 
   <ItemGroup Condition="'$(MSBuildProjectName)' != 'Merchello.ArchitectureAnalyzers' AND '$(MSBuildProjectName)' != 'Merchello.StarterSite.Template'">
     <ProjectReference Include="$(MSBuildThisFileDirectory)Merchello.ArchitectureAnalyzers\Merchello.ArchitectureAnalyzers.csproj"

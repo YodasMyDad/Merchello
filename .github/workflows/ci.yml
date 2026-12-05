@@ -142,6 +142,7 @@ jobs:
         run: |
           set -euo pipefail
           dotnet build src/Merchello/Merchello.csproj -c Release /p:Version=${{ steps.version.outputs.version }}
+          dotnet build src/Merchello.AI/Merchello.AI.csproj -c Release /p:Version=${{ steps.version.outputs.version }}
 
       - name: Prepare and pack starter site template
         shell: bash

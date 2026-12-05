@@ -1,4 +1,5 @@
 using System.Text.RegularExpressions;
+using Merchello.Tests.TestInfrastructure;
 using Shouldly;
 using Xunit;
 
@@ -9,8 +10,7 @@ public class ContentFinderStartupRegistrationDriftTests
     [Fact]
     public void Startup_ShouldGateContentFinderRegistrationWithHeadlessToggles()
     {
-        var startupFilePath = ResolveStartupPath();
-        var startupText = File.ReadAllText(startupFilePath);
+        var startupText = StartupSourceReader.ReadAllRegistrationSources();
 
         var productRenderingConditionPattern = new Regex(
             @"if\s*\(\s*.*EnableProductRendering\s*\)",
@@ -37,8 +37,7 @@ public class ContentFinderStartupRegistrationDriftTests
     [Fact]
     public void Startup_ShouldRegisterContentFindersWithExpectedAnchors()
     {
-        var startupFilePath = ResolveStartupPath();
-        var startupText = File.ReadAllText(startupFilePath);
+        var startupText = StartupSourceReader.ReadAllRegistrationSources();
 
         var productAfterUmbracoPattern = new Regex(
             @"InsertAfter<\s*ContentFinderByUrlNew\s*,\s*ProductContentFinder\s*>",
@@ -60,22 +59,5 @@ public class ContentFinderStartupRegistrationDriftTests
 
         checkoutAfterUmbracoPattern.IsMatch(startupText).ShouldBeTrue(
             "Startup must register CheckoutContentFinder after ContentFinderByUrlNew when product rendering is disabled.");
-    }
-
-    private static string ResolveStartupPath()
-    {
-        var current = new DirectoryInfo(AppContext.BaseDirectory);
-        while (current != null)
-        {
-            var startupPath = Path.Combine(current.FullName, "src", "Merchello", "Startup.cs");
-            if (File.Exists(startupPath))
-            {
-                return startupPath;
-            }
-
-            current = current.Parent;
-        }
-
-        throw new FileNotFoundException("Unable to locate src/Merchello/Startup.cs from test base directory.");
     }
 }

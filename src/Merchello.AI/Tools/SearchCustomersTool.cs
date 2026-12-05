@@ -1,0 +1,72 @@
+using Merchello.AI.Constants;
+using Merchello.AI.Security;
+using Merchello.Core.Customers.Services.Interfaces;
+using Merchello.Core.Customers.Services.Parameters;
+using Umbraco.AI.Core.Tools;
+
+namespace Merchello.AI.Tools;
+
+/// <summary>
+/// Searches Merchello customers by name or email address.
+/// </summary>
+[AITool(
+    MerchelloAIConstants.Tools.SearchCustomers,
+    "Search Merchello Customers",
+    ScopeId = MerchelloAIConstants.ToolScopes.CustomersRead,
+    Tags = ["merchello", "customers", "search"])]
+public sealed class SearchCustomersTool(
+    IMerchelloAIToolAuthorizer authorizer,
+    ICustomerService customerService) : AIToolBase<SearchCustomersArgs>
+{
+    public override string Description =>
+        "Searches Merchello customers by name or email address. Returns customer IDs, names, emails, order counts, tags, marketing consent, and B2B account terms.";
+
+    protected override string? DescribeInvocation(SearchCustomersArgs args)
+        => string.IsNullOrWhiteSpace(args.Search)
+            ? "Listing Merchello customers"
+            : $"Searching Merchello customers for '{args.Search}'";
+
+    protected override async Task<object> ExecuteAsync(
+        SearchCustomersArgs args,
+        CancellationToken cancellationToken = default)
+    {
+        if (!authorizer.CanAccessMerchello())
+        {
+            return MerchelloAIToolResults.Unauthorized();
+        }
+
+        var page = Math.Max(1, args.Page);
+        var pageSize = Math.Clamp(args.PageSize, 1, 50);
+
+        var result = await customerService.GetPagedAsync(
+            new CustomerQueryParameters
+            {
+                Search = args.Search,
+                Page = page,
+                PageSize = pageSize
+            },
+            cancellationToken);
+
+        return new
+        {
+            page = result.Page,
+            totalPages = result.TotalPages,
+            totalItems = result.TotalItems,
+            items = result.Items.Select(c => new
+            {
+                customerId = c.Id,
+                email = c.Email,
+                firstName = c.FirstName,
+                lastName = c.LastName,
+                orderCount = c.OrderCount,
+                tags = c.Tags,
+                isFlagged = c.IsFlagged,
+                acceptsMarketing = c.AcceptsMarketing,
+                hasAccountTerms = c.HasAccountTerms,
+                paymentTermsDays = c.PaymentTermsDays,
+                creditLimit = c.CreditLimit,
+                dateCreatedUtc = c.DateCreated
+            }).ToList()
+        };
+    }
+}

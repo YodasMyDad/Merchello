@@ -1,0 +1,81 @@
+using Merchello.AI.Constants;
+using Merchello.AI.Security;
+using Merchello.Core.Customers.Services.Interfaces;
+using Merchello.Core.Discounts.Models;
+using Merchello.Core.Discounts.Services.Interfaces;
+using Merchello.Core.Discounts.Services.Parameters;
+using Merchello.Core.Products.Services.Interfaces;
+using Merchello.Core.Settings.Services.Interfaces;
+using Merchello.Core.Warehouses.Services.Interfaces;
+using Umbraco.AI.Core.Tools;
+
+namespace Merchello.AI.Tools;
+
+/// <summary>
+/// Returns a high-level snapshot of the Merchello store configuration, catalog size, warehouses, and active promotions.
+/// </summary>
+[AITool(
+    MerchelloAIConstants.Tools.GetStoreOverview,
+    "Get Merchello Store Overview",
+    ScopeId = MerchelloAIConstants.ToolScopes.AnalyticsRead,
+    Tags = ["merchello", "store", "overview", "analytics"])]
+public sealed class GetStoreOverviewTool(
+    IMerchelloAIToolAuthorizer authorizer,
+    IMerchelloStoreSettingsService storeSettingsService,
+    IProductService productService,
+    ICustomerService customerService,
+    IWarehouseService warehouseService,
+    IDiscountService discountService) : AIToolBase
+{
+    public override string Description =>
+        "Gets a high-level overview of the Merchello store including store identity, currency, tax display settings, product count, customer count, warehouse count, low-stock count, and active discount count.";
+
+    protected override async Task<object> ExecuteAsync(CancellationToken cancellationToken = default)
+    {
+        if (!authorizer.CanAccessMerchello())
+        {
+            return MerchelloAIToolResults.Unauthorized();
+        }
+
+        var config = await storeSettingsService.GetStoreConfigurationAsync(cancellationToken);
+        var runtime = await storeSettingsService.GetRuntimeSettingsAsync(cancellationToken);
+        var productCount = await productService.GetProductCountAsync(cancellationToken);
+        var customerCount = await customerService.GetCountAsync(cancellationToken);
+        var warehouses = await warehouseService.GetWarehouses(cancellationToken);
+        var lowStockItems = await warehouseService.GetLowStockProducts(cancellationToken: cancellationToken);
+        var activeDiscounts = await discountService.QueryAsync(
+            new DiscountQueryParameters
+            {
+                Status = DiscountStatus.Active,
+                Page = 1,
+                PageSize = 1
+            },
+            cancellationToken);
+
+        return new
+        {
+            storeName = config.Store.Name,
+            websiteUrl = config.Store.WebsiteUrl,
+            storeCurrencyCode = runtime.Merchello.StoreCurrencyCode,
+            defaultShippingCountry = runtime.Merchello.DefaultShippingCountry,
+            displayPricesIncTax = config.Store.DisplayPricesIncTax,
+            showStockLevels = config.Store.ShowStockLevels,
+            lowStockThreshold = config.Store.LowStockThreshold,
+            invoiceNumberPrefix = config.Store.InvoiceNumberPrefix,
+            counts = new
+            {
+                products = productCount,
+                customers = customerCount,
+                warehouses = warehouses.Count,
+                lowStockVariants = lowStockItems.Count,
+                activeDiscounts = activeDiscounts.TotalItems
+            },
+            warehouses = warehouses.Select(w => new
+            {
+                id = w.Id,
+                name = w.Name,
+                code = w.Code
+            }).ToList()
+        };
+    }
+}

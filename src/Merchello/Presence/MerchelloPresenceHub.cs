@@ -1,4 +1,5 @@
 using System.Security.Claims;
+using Merchello.Authorization;
 using Merchello.Presence.Dtos;
 using Merchello.Presence.Models;
 using Merchello.Presence.Services.Interfaces;
@@ -6,11 +7,10 @@ using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.SignalR;
 using Umbraco.Cms.Core;
 using Umbraco.Cms.Core.Services;
-using Umbraco.Cms.Web.Common.Authorization;
 
 namespace Merchello.Presence;
 
-[Authorize(Policy = AuthorizationPolicies.SectionAccessContent)]
+[Authorize(Policy = MerchelloAuthorizationPolicies.SectionAccessMerchello)]
 public sealed class MerchelloPresenceHub(
     IPresenceTrackingService presenceService,
     IUserService userService) : Hub

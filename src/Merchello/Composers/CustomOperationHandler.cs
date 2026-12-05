@@ -6,7 +6,10 @@ using Umbraco.Cms.Api.Common.OpenApi;
 
 namespace Merchello.Composers;
 
-// Generates concise operation IDs in the generated OpenAPI document.
+/// <summary>
+/// Generates collision-free OpenAPI operation IDs for Merchello API controllers
+/// using Umbraco's standard route-and-verb operation ID convention.
+/// </summary>
 public class CustomOperationHandler(IOptions<ApiVersioningOptions> apiVersioningOptions)
     : OperationIdHandler(apiVersioningOptions)
 {
@@ -18,5 +21,5 @@ public class CustomOperationHandler(IOptions<ApiVersioningOptions> apiVersioning
     }
 
     public override string Handle(ApiDescription apiDescription)
-        => $"{apiDescription.ActionDescriptor.RouteValues["action"]}";
+        => UmbracoOperationId(apiDescription);
 }

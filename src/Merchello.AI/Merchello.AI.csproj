@@ -1,0 +1,34 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <GeneratePackageOnBuild>true</GeneratePackageOnBuild>
+    <PackageId>Umbraco.Community.Merchello.AI</PackageId>
+    <Title>Merchello AI</Title>
+    <Description>Native Umbraco.AI integration for Merchello ecommerce on Umbraco v17+. Provides backend entity adapters, permission-gated read-only commerce tools, tool scopes, and a Merchello commerce knowledge set for Prompts and Copilot.</Description>
+    <PackageTags>umbraco;umbraco-ai;umbraco-marketplace;ecommerce;commerce;merchello;ai;copilot</PackageTags>
+    <PackageReadmeFile>README.md</PackageReadmeFile>
+    <PackageIcon>merchello.png</PackageIcon>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="Merchello.Tests" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Umbraco.AI.Core" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\Merchello.Core\Merchello.Core.csproj" />
+    <ProjectReference Include="..\Merchello\Merchello.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <None Include="README.md" Pack="true" PackagePath="\" />
+    <None Include="..\Merchello\Client\public\img\merchello.png" Pack="true" PackagePath="\" />
+  </ItemGroup>
+
+</Project>
