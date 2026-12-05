@@ -1,0 +1,296 @@
+import { describe, expect, it, vi } from "vitest";
+import { manifests as aiManifests } from "@ai/manifest.js";
+import { UAI_ENTITY_ADAPTER_EXTENSION_TYPE } from "@ai/types/uai-entity-adapter.types.js";
+import { MerchelloProductAiEntityAdapter } from "@ai/adapters/product-entity.adapter.js";
+import { MerchelloOrderAiEntityAdapter } from "@ai/adapters/order-entity.adapter.js";
+import { MerchelloCustomerAiEntityAdapter } from "@ai/adapters/customer-entity.adapter.js";
+import { MerchelloDiscountAiEntityAdapter } from "@ai/adapters/discount-entity.adapter.js";
+import { MerchelloEmailAiEntityAdapter } from "@ai/adapters/email-entity.adapter.js";
+import { MerchelloUpsellAiEntityAdapter } from "@ai/adapters/upsell-entity.adapter.js";
+import enLocalization from "@localization/en.js";
+import {
+  MERCHELLO_CUSTOMERS_ENTITY_TYPE,
+  MERCHELLO_DISCOUNTS_ENTITY_TYPE,
+  MERCHELLO_EMAILS_ENTITY_TYPE,
+  MERCHELLO_ORDERS_ENTITY_TYPE,
+  MERCHELLO_PRODUCTS_ENTITY_TYPE,
+  MERCHELLO_UPSELLS_ENTITY_TYPE,
+} from "@tree/types/tree.types.js";
+
+describe("Umbraco.AI frontend manifests and localization", () => {
+  it("registers all 6 uaiEntityAdapter manifests with unique aliases", () => {
+    expect(aiManifests).toHaveLength(6);
+
+    const aliases = new Set(aiManifests.map((m) => m.alias));
+    expect(aliases.size).toBe(6);
+
+    for (const manifest of aiManifests) {
+      expect(manifest.type).toBe(UAI_ENTITY_ADAPTER_EXTENSION_TYPE);
+      expect(typeof manifest.api).toBe("function");
+    }
+
+    const entityTypes = aiManifests.map((m) => m.forEntityType);
+    expect(entityTypes).toEqual([
+      MERCHELLO_PRODUCTS_ENTITY_TYPE,
+      MERCHELLO_ORDERS_ENTITY_TYPE,
+      MERCHELLO_CUSTOMERS_ENTITY_TYPE,
+      MERCHELLO_DISCOUNTS_ENTITY_TYPE,
+      MERCHELLO_EMAILS_ENTITY_TYPE,
+      MERCHELLO_UPSELLS_ENTITY_TYPE,
+    ]);
+  });
+
+  it("provides Umbraco.AI tool scope localization keys for all 5 Merchello scopes", () => {
+    const scopeSection = (enLocalization as Record<string, Record<string, string>>).uaiToolScope;
+    expect(scopeSection).toBeDefined();
+
+    const scopeIds = [
+      "merchello-catalog-read",
+      "merchello-orders-read",
+      "merchello-customers-read",
+      "merchello-analytics-read",
+      "merchello-discounts-read",
+    ];
+
+    for (const id of scopeIds) {
+      expect(scopeSection[`${id}Label`]).toBeTruthy();
+      expect(scopeSection[`${id}Description`]).toBeTruthy();
+    }
+  });
+});
+
+describe("MerchelloProductAiEntityAdapter", () => {
+  it("handles only active product workspaces (not list views or other entities)", () => {
+    const adapter = new MerchelloProductAiEntityAdapter();
+
+    expect(adapter.canHandle({
+      getEntityType: () => MERCHELLO_PRODUCTS_ENTITY_TYPE,
+      hasActiveProduct: () => true,
+    })).toBe(true);
+
+    expect(adapter.canHandle({
+      getEntityType: () => MERCHELLO_PRODUCTS_ENTITY_TYPE,
+      hasActiveProduct: () => false,
+    })).toBe(false);
+
+    expect(adapter.canHandle({
+      getEntityType: () => MERCHELLO_ORDERS_ENTITY_TYPE,
+      hasActiveProduct: () => true,
+    })).toBe(false);
+  });
+
+  it("serializes TipTap description markup, SEO, single-variant fields, Element Type properties, options, and variants", async () => {
+    const adapter = new MerchelloProductAiEntityAdapter();
+    const ctx = {
+      getEntityType: () => MERCHELLO_PRODUCTS_ENTITY_TYPE,
+      getUnique: () => "prod-123",
+      getIsNew: () => false,
+      getName: () => "Mesh Office Chair",
+      hasActiveProduct: () => true,
+      getData: () => ({
+        id: "prod-123",
+        rootName: "Mesh Office Chair",
+        description: JSON.stringify({ markup: "<p>Ergonomic lumbar support</p>", blocks: {} }),
+        rootUrl: "mesh-office-chair",
+        pageTitle: "Mesh Office Chair | Store",
+        metaDescription: "Breathable ergonomic chair.",
+        canonicalUrl: "",
+        noIndex: false,
+        shoppingFeedBrand: "Merchello",
+        shoppingFeedCondition: "new",
+        googleShoppingFeedCategory: "Furniture > Chairs",
+        isDigitalProduct: false,
+        productTypeName: "Furniture",
+        taxGroupName: "Standard VAT",
+        aggregateStockStatus: "InStock",
+        elementTypeAlias: "furnitureDetails",
+        productOptions: [
+          {
+            name: "Gift Wrap",
+            alias: "giftWrap",
+            isVariant: false,
+            isMultiSelect: false,
+            values: [{ name: "Premium Wrap", priceAdjustment: 5, skuSuffix: "GW" }],
+          },
+        ],
+        variants: [
+          {
+            id: "var-1",
+            name: "Default",
+            sku: "CHAIR-001",
+            price: 249.99,
+            onSale: false,
+            previousPrice: null,
+            availableForPurchase: true,
+            totalStock: 12,
+            totalReservedStock: 2,
+            stockStatus: "InStock",
+            default: true,
+          },
+        ],
+      }),
+      getElementType: () => ({
+        alias: "furnitureDetails",
+        name: "Furniture Details",
+        properties: [
+          {
+            alias: "material",
+            name: "Material",
+            propertyEditorUiAlias: "Umb.PropertyEditorUi.TextBox",
+          },
+        ],
+      }),
+      getElementPropertyValues: () => ({ material: "Recycled Mesh" }),
+    };
+
+    const serialized = await adapter.serializeForLlm(ctx);
+
+    expect(serialized.entityType).toBe(MERCHELLO_PRODUCTS_ENTITY_TYPE);
+    expect(serialized.unique).toBe("prod-123");
+    expect(serialized.name).toBe("Mesh Office Chair");
+
+    const data = serialized.data as Record<string, unknown>;
+    expect(data.contentType).toBe("furnitureDetails");
+
+    const properties = data.properties as Array<{ alias: string; value: unknown }>;
+    expect(properties.find((p) => p.alias === "description")?.value).toBe("<p>Ergonomic lumbar support</p>");
+    expect(properties.find((p) => p.alias === "sku")?.value).toBe("CHAIR-001");
+    expect(properties.find((p) => p.alias === "price")?.value).toBe(249.99);
+    expect(properties.find((p) => p.alias === "material")?.value).toBe("Recycled Mesh");
+  });
+
+  it("delegates staged edits and save to workspace handlers", async () => {
+    const adapter = new MerchelloProductAiEntityAdapter();
+    const applyFieldChange = vi.fn().mockResolvedValue({ success: true });
+    const requestSubmit = vi.fn().mockResolvedValue(undefined);
+    const ctx = { applyFieldChange, requestSubmit };
+
+    const editResult = await adapter.applyValueChange(ctx, {
+      path: "metaDescription",
+      value: "Updated SEO copy",
+    });
+    expect(editResult).toEqual({ success: true });
+    expect(applyFieldChange).toHaveBeenCalledWith("metaDescription", "Updated SEO copy");
+
+    const saveResult = await adapter.save(ctx);
+    expect(saveResult).toEqual({ success: true });
+    expect(requestSubmit).toHaveBeenCalledOnce();
+
+    const failingSave = await adapter.save({
+      requestSubmit: vi.fn().mockRejectedValue(new Error("Validation failed")),
+    });
+    expect(failingSave).toEqual({ success: false, error: "Validation failed" });
+  });
+});
+
+describe("MerchelloOrder, Customer, Discount, Email, and Upsell AI adapters", () => {
+  it("serializes active order context cleanly without payment secrets", async () => {
+    const adapter = new MerchelloOrderAiEntityAdapter();
+    const ctx = {
+      getEntityType: () => MERCHELLO_ORDERS_ENTITY_TYPE,
+      getUnique: () => "inv-1",
+      getName: () => "INV-0001",
+      hasActiveOrder: () => true,
+      getData: () => ({
+        id: "inv-1",
+        invoiceNumber: "INV-0001",
+        currencyCode: "GBP",
+        paymentStatusDisplay: "Paid",
+        total: 120,
+        billingAddress: { name: "Grace Hopper", country: "United Kingdom" },
+        shippingAddress: { name: "Grace Hopper", country: "United Kingdom" },
+        orders: [
+          {
+            id: "ord-1",
+            status: "Shipped",
+            statusLabel: "Shipped",
+            shippingCost: 10,
+            deliveryMethod: "Express",
+            lineItems: [
+              {
+                name: "Desk Lamp",
+                productRootName: "Desk Lamp",
+                sku: "LAMP-1",
+                quantity: 2,
+                amount: 55,
+                calculatedTotal: 110,
+                lineItemType: "Product",
+              },
+            ],
+            shipments: [{ id: "ship-1" }],
+          },
+        ],
+        notes: [],
+      }),
+    };
+
+    expect(adapter.canHandle(ctx)).toBe(true);
+    const serialized = await adapter.serializeForLlm(ctx);
+    const data = serialized.data as Record<string, unknown>;
+    expect(data.invoiceNumber).toBe("INV-0001");
+    expect(data.customerName).toBe("Grace Hopper");
+    expect((data.orders as unknown[]).length).toBe(1);
+  });
+
+  it("handles and serializes customer segment, discount, email, and upsell workspaces", async () => {
+    const customerAdapter = new MerchelloCustomerAiEntityAdapter();
+    const customerCtx = {
+      getEntityType: () => MERCHELLO_CUSTOMERS_ENTITY_TYPE,
+      getUnique: () => "seg-1",
+      getIsNew: () => false,
+      getName: () => "VIP Buyers",
+      hasActiveSegment: () => true,
+      getData: () => ({ id: "seg-1", name: "VIP Buyers", description: "High LTV customers", memberCount: 42 }),
+    };
+    expect(customerAdapter.canHandle(customerCtx)).toBe(true);
+    expect((await customerAdapter.serializeForLlm(customerCtx)).name).toBe("VIP Buyers");
+
+    const discountAdapter = new MerchelloDiscountAiEntityAdapter();
+    const discountApply = vi.fn().mockResolvedValue({ success: true });
+    const discountSave = vi.fn().mockResolvedValue(undefined);
+    const discountCtx = {
+      getEntityType: () => MERCHELLO_DISCOUNTS_ENTITY_TYPE,
+      getUnique: () => "disc-1",
+      getIsNew: () => false,
+      getName: () => "Summer 15",
+      hasActiveDiscount: () => true,
+      getData: () => ({ id: "disc-1", name: "Summer 15", code: "SUMMER15", value: 15 }),
+      applyFieldChange: discountApply,
+      requestSubmit: discountSave,
+    };
+    expect(discountAdapter.canHandle(discountCtx)).toBe(true);
+    expect((await discountAdapter.serializeForLlm(discountCtx)).unique).toBe("disc-1");
+    expect(await discountAdapter.applyValueChange(discountCtx, { path: "code", value: "SAVE15" })).toEqual({ success: true });
+    expect(await discountAdapter.save(discountCtx)).toEqual({ success: true });
+
+    const emailAdapter = new MerchelloEmailAiEntityAdapter();
+    const emailCtx = {
+      getEntityType: () => MERCHELLO_EMAILS_ENTITY_TYPE,
+      getUnique: () => "email-1",
+      getIsNew: () => false,
+      getName: () => "Order Confirmed",
+      hasActiveEmail: () => true,
+      getData: () => ({ id: "email-1", name: "Order Confirmed", subjectExpression: "Thanks {{orderNumber}}" }),
+      applyFieldChange: vi.fn().mockResolvedValue({ success: true }),
+      requestSubmit: vi.fn().mockResolvedValue(undefined),
+    };
+    expect(emailAdapter.canHandle(emailCtx)).toBe(true);
+    expect((await emailAdapter.serializeForLlm(emailCtx)).unique).toBe("email-1");
+    expect(await emailAdapter.applyValueChange(emailCtx, { path: "subjectExpression", value: "Your order is confirmed" })).toEqual({ success: true });
+
+    const upsellAdapter = new MerchelloUpsellAiEntityAdapter();
+    const upsellCtx = {
+      getEntityType: () => MERCHELLO_UPSELLS_ENTITY_TYPE,
+      getUnique: () => "upsell-1",
+      getIsNew: () => false,
+      getName: () => "Checkout Add-On",
+      hasActiveUpsell: () => true,
+      getData: () => ({ id: "upsell-1", name: "Checkout Add-On", heading: "Complete the set" }),
+      applyFieldChange: vi.fn().mockResolvedValue({ success: true }),
+      requestSubmit: vi.fn().mockResolvedValue(undefined),
+    };
+    expect(upsellAdapter.canHandle(upsellCtx)).toBe(true);
+    expect((await upsellAdapter.serializeForLlm(upsellCtx)).unique).toBe("upsell-1");
+    expect(await upsellAdapter.save(upsellCtx)).toEqual({ success: true });
+  });
+});

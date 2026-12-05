@@ -63,6 +63,10 @@ export class MerchelloDiscountDetailElement extends UmbElementMixin(LitElement) 
     this.consumeContext(UMB_WORKSPACE_CONTEXT, (context) => {
       this.#workspaceContext = context as MerchelloDiscountsWorkspaceContext;
       if (!this.#workspaceContext) return;
+      this.#workspaceContext.registerEditorBridge(
+        (path, value) => this._applyAiFieldChange(path, value),
+        () => this._handleWorkspaceSubmit(),
+      );
       this._isNew = this.#workspaceContext.isNew;
 
       this.observe(this.#workspaceContext.discount, (discount) => {
@@ -92,11 +96,58 @@ export class MerchelloDiscountDetailElement extends UmbElementMixin(LitElement) 
 
   override disconnectedCallback(): void {
     super.disconnectedCallback();
+    this.#workspaceContext?.unregisterEditorBridge();
     // Clear debounce timeout to prevent memory leak
     if (this.#codeCheckDebounce) {
       clearTimeout(this.#codeCheckDebounce);
       this.#codeCheckDebounce = undefined;
     }
+  }
+
+  override updated(changedProperties: Map<string, unknown>): void {
+    super.updated(changedProperties);
+    if (changedProperties.has("_discount")) {
+      this.#workspaceContext?.syncDraft(this._discount);
+    }
+  }
+
+  private _applyAiFieldChange(path: string, value: unknown): { success: boolean; error?: string } {
+    if (!this._discount) {
+      return { success: false, error: "No discount is loaded." };
+    }
+    const normalized = path.trim();
+    switch (normalized) {
+      case "name":
+        this._discount = { ...this._discount, name: typeof value === "string" ? value : "" };
+        return { success: true };
+      case "description":
+        this._discount = { ...this._discount, description: typeof value === "string" ? value : null };
+        return { success: true };
+      case "code":
+        this._discount = { ...this._discount, code: typeof value === "string" ? value.trim() : null };
+        return { success: true };
+      case "feedPromotionName":
+        this._discount = { ...this._discount, feedPromotionName: typeof value === "string" ? value : null };
+        return { success: true };
+      case "value": {
+        const numeric = typeof value === "number" ? value : Number(value);
+        if (Number.isNaN(numeric) || numeric < 0) {
+          return { success: false, error: "Discount value must be a non-negative number." };
+        }
+        this._discount = { ...this._discount, value: numeric };
+        return { success: true };
+      }
+      default:
+        return { success: false, error: `Unsupported discount field "${normalized}".` };
+    }
+  }
+
+  private async _handleWorkspaceSubmit(): Promise<void> {
+    if (!this._discount || !this._validate()) {
+      const errors = Array.from(this._validationErrors.values());
+      throw new Error(errors.join("; ") || "Discount validation failed.");
+    }
+    await this._handleSave();
   }
 
   private async _loadSettings(): Promise<void> {

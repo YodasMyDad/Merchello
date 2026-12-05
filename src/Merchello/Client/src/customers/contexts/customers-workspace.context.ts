@@ -1,12 +1,13 @@
 import { UmbContextBase } from "@umbraco-cms/backoffice/class-api";
+import { UmbContextToken } from "@umbraco-cms/backoffice/context-api";
 import { UmbEntityContext } from "@umbraco-cms/backoffice/entity";
-import type { UmbRoutableWorkspaceContext } from "@umbraco-cms/backoffice/workspace";
+import type { UmbRoutableWorkspaceContext, UmbWorkspaceContext } from "@umbraco-cms/backoffice/workspace";
 import {
   UMB_WORKSPACE_CONTEXT,
   UmbWorkspaceRouteManager,
 } from "@umbraco-cms/backoffice/workspace";
 import type { UmbControllerHost } from "@umbraco-cms/backoffice/controller-api";
-import { UmbObjectState } from "@umbraco-cms/backoffice/observable-api";
+import { UmbObjectState, UmbStringState } from "@umbraco-cms/backoffice/observable-api";
 import { MERCHELLO_CUSTOMERS_ENTITY_TYPE } from "@tree/types/tree.types.js";
 import { MerchelloTreeExpansionController } from "@tree/services/tree-expansion.controller.js";
 import type { CustomerSegmentDetailDto } from "@customers/types/segment.types.js";
@@ -16,7 +17,7 @@ export const MERCHELLO_CUSTOMERS_WORKSPACE_ALIAS = "Merchello.Customers.Workspac
 
 /**
  * Unified workspace context for customers - handles both list and segment detail views.
- * Uses single entity type for consistent tree selection.
+ * Propagates reactive entity identity for Umbraco and Umbraco.AI integration.
  */
 export class MerchelloCustomersWorkspaceContext
   extends UmbContextBase
@@ -26,6 +27,12 @@ export class MerchelloCustomersWorkspaceContext
   readonly routes: UmbWorkspaceRouteManager;
 
   #entityContext = new UmbEntityContext(this);
+
+  #unique = new UmbStringState<string | undefined>(undefined);
+  readonly unique = this.#unique.asObservable();
+
+  #name = new UmbStringState<string | undefined>(undefined);
+  readonly name = this.#name.asObservable();
 
   // Segment detail state
   #segmentId?: string;
@@ -53,7 +60,11 @@ export class MerchelloCustomersWorkspaceContext
         setup: () => {
           this.#isNew = true;
           this.#segmentId = undefined;
-          this.#segment.setValue(this._createEmptySegment());
+          const empty = this._createEmptySegment();
+          this.#segment.setValue(empty);
+          this.#name.setValue("New Customer Segment");
+          this.#entityContext.setUnique(null);
+          this.#unique.setValue("new");
         },
       },
       // Segment detail route
@@ -63,6 +74,7 @@ export class MerchelloCustomersWorkspaceContext
         setup: (_component, info) => {
           this.#isNew = false;
           const id = info.match.params.id;
+          this.#setActiveIdentity(id);
           this.loadSegment(id);
         },
       },
@@ -75,6 +87,9 @@ export class MerchelloCustomersWorkspaceContext
           this.#segmentId = undefined;
           this.#segment.setValue(undefined);
           this.#isNew = false;
+          this.#name.setValue(undefined);
+          this.#entityContext.setUnique("customers");
+          this.#unique.setValue(undefined);
         },
       },
       // Default redirect
@@ -90,22 +105,41 @@ export class MerchelloCustomersWorkspaceContext
   }
 
   getUnique(): string | undefined {
-    return this.#segmentId ?? "customers";
+    if (this.#segmentId) return this.#segmentId;
+    if (this.#isNew) return "new";
+    return "customers";
   }
 
   get isNew(): boolean {
     return this.#isNew;
   }
 
+  getIsNew(): boolean {
+    return this.#isNew;
+  }
+
+  getName(): string {
+    return this.#segment.getValue()?.name || (this.#isNew ? "New Customer Segment" : "Customer Segment");
+  }
+
+  hasActiveSegment(): boolean {
+    return this.#isNew || Boolean(this.#segment.getValue());
+  }
+
+  getData(): CustomerSegmentDetailDto | undefined {
+    return this.#segment.getValue();
+  }
+
   // Segment loading and management
 
   async loadSegment(unique: string): Promise<void> {
-    this.#segmentId = unique;
+    this.#setActiveIdentity(unique);
     const { data, error } = await MerchelloApi.getCustomerSegment(unique);
     if (error) {
       return;
     }
     this.#segment.setValue(data);
+    this.#name.setValue(data?.name || "Customer Segment");
   }
 
   async reloadSegment(): Promise<void> {
@@ -116,10 +150,17 @@ export class MerchelloCustomersWorkspaceContext
 
   updateSegment(segment: CustomerSegmentDetailDto): void {
     this.#segment.setValue(segment);
-    if (segment.id && this.#isNew) {
-      this.#segmentId = segment.id;
+    this.#name.setValue(segment.name || "Customer Segment");
+    if (segment.id && (this.#isNew || this.#segmentId !== segment.id)) {
       this.#isNew = false;
+      this.#setActiveIdentity(segment.id);
     }
+  }
+
+  #setActiveIdentity(id: string): void {
+    this.#segmentId = id;
+    this.#entityContext.setUnique(id);
+    this.#unique.setValue(id);
   }
 
   private _createEmptySegment(): CustomerSegmentDetailDto {
@@ -138,5 +179,15 @@ export class MerchelloCustomersWorkspaceContext
     };
   }
 }
+
+export const MERCHELLO_CUSTOMERS_WORKSPACE_CONTEXT = new UmbContextToken<
+  UmbWorkspaceContext,
+  MerchelloCustomersWorkspaceContext
+>(
+  "UmbWorkspaceContext",
+  undefined,
+  (context): context is MerchelloCustomersWorkspaceContext =>
+    context.getEntityType?.() === MERCHELLO_CUSTOMERS_ENTITY_TYPE,
+);
 
 export { MerchelloCustomersWorkspaceContext as api };

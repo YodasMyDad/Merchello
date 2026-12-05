@@ -209,6 +209,10 @@ export class MerchelloProductDetailElement extends UmbElementMixin(LitElement) {
     this.consumeContext(UMB_WORKSPACE_CONTEXT, (context) => {
       this.#workspaceContext = context as MerchelloProductsWorkspaceContext;
       if (this.#workspaceContext) {
+        this.#workspaceContext.registerEditorBridge(
+          (path, value) => this._applyAiFieldChange(path, value),
+          () => this._handleWorkspaceSubmit(),
+        );
         this.observe(this.#workspaceContext.product, (product) => {
           this._product = product ?? null;
           if (product) {
@@ -265,6 +269,134 @@ export class MerchelloProductDetailElement extends UmbElementMixin(LitElement) {
   override disconnectedCallback(): void {
     super.disconnectedCallback();
     this.#isConnected = false;
+    this.#workspaceContext?.unregisterEditorBridge();
+  }
+
+  override updated(changedProperties: Map<string, unknown>): void {
+    super.updated(changedProperties);
+    if (
+      changedProperties.has("_formData") ||
+      changedProperties.has("_variantFormData") ||
+      changedProperties.has("_elementPropertyValues")
+    ) {
+      this.#workspaceContext?.syncDraft(
+        this._formData,
+        this._isSingleVariant() ? this._variantFormData : undefined,
+        this._elementPropertyValues,
+      );
+    }
+  }
+
+  /**
+   * Stages a field update requested by Umbraco.AI Prompts or Contextual Copilot
+   * directly into the live product form without persisting until the user saves.
+   */
+  private _applyAiFieldChange(path: string, value: unknown): { success: boolean; error?: string } {
+    const normalizedPath = path.trim();
+    if (!normalizedPath) {
+      return { success: false, error: "Property path is required." };
+    }
+
+    switch (normalizedPath) {
+      case "rootName":
+        this._formData = { ...this._formData, rootName: this._getStringFromPropertyValue(value) };
+        return { success: true };
+      case "description":
+        this._formData = { ...this._formData, description: this._serializeDescriptionPropertyValue(value) };
+        return { success: true };
+      case "rootUrl":
+        this._formData = { ...this._formData, rootUrl: this._getStringFromPropertyValue(value) || null };
+        return { success: true };
+      case "pageTitle":
+        this._formData = { ...this._formData, pageTitle: this._getStringFromPropertyValue(value) || null };
+        return { success: true };
+      case "metaDescription":
+        this._formData = { ...this._formData, metaDescription: this._getStringFromPropertyValue(value) || null };
+        return { success: true };
+      case "canonicalUrl":
+        this._formData = { ...this._formData, canonicalUrl: this._getStringFromPropertyValue(value) || null };
+        return { success: true };
+      case "noIndex":
+        this._formData = { ...this._formData, noIndex: Boolean(value) };
+        return { success: true };
+      case "shoppingFeedBrand":
+        this._formData = { ...this._formData, shoppingFeedBrand: this._getStringFromPropertyValue(value).trim() || null };
+        return { success: true };
+      case "shoppingFeedCondition":
+        this._formData = {
+          ...this._formData,
+          shoppingFeedCondition: this._getStringFromPropertyValue(value).trim().toLowerCase() || "new",
+        };
+        return { success: true };
+      case "googleShoppingFeedCategory":
+        this._formData = {
+          ...this._formData,
+          googleShoppingFeedCategory: this._getStringFromPropertyValue(value) || null,
+        };
+        return { success: true };
+      case "isDigitalProduct":
+        this._formData = { ...this._formData, isDigitalProduct: Boolean(value) };
+        return { success: true };
+      case "sku":
+      case "hsCode":
+        if (!this._isSingleVariant()) {
+          return { success: false, error: `Field "${normalizedPath}" belongs to individual variants on multi-variant products.` };
+        }
+        this._variantFormData = {
+          ...this._variantFormData,
+          [normalizedPath]: this._getStringFromPropertyValue(value) || null,
+        };
+        return { success: true };
+      case "price":
+      case "costOfGoods":
+      case "previousPrice": {
+        if (!this._isSingleVariant()) {
+          return { success: false, error: `Field "${normalizedPath}" belongs to individual variants on multi-variant products.` };
+        }
+        const numeric = typeof value === "number" ? value : Number(value);
+        if (Number.isNaN(numeric) || numeric < 0) {
+          return { success: false, error: `Invalid numeric value for "${normalizedPath}".` };
+        }
+        this._variantFormData = { ...this._variantFormData, [normalizedPath]: numeric };
+        return { success: true };
+      }
+      case "onSale":
+        if (!this._isSingleVariant()) {
+          return { success: false, error: 'Field "onSale" belongs to individual variants on multi-variant products.' };
+        }
+        this._variantFormData = { ...this._variantFormData, onSale: Boolean(value) };
+        return { success: true };
+      default: {
+        // Check custom Element Type properties (supporting either "alias" or "elementProperties.alias")
+        const elementAlias = normalizedPath.startsWith("elementProperties.")
+          ? normalizedPath.slice("elementProperties.".length)
+          : normalizedPath;
+        const elementProp = this._elementType?.properties.find(
+          (p) => p.alias.toLowerCase() === elementAlias.toLowerCase(),
+        );
+        if (elementProp) {
+          const nextValues = { ...this._elementPropertyValues, [elementProp.alias]: value };
+          this._elementPropertyValues = nextValues;
+          this.#workspaceContext?.setElementPropertyValues(nextValues);
+          return { success: true };
+        }
+        return { success: false, error: `Unsupported product property "${normalizedPath}".` };
+      }
+    }
+  }
+
+  private async _handleWorkspaceSubmit(): Promise<void> {
+    if (!this._validateForm()) {
+      const errorMessages = [
+        ...Object.values(this._fieldErrors),
+        ...Object.values(this._variantFieldErrors),
+      ].filter(Boolean);
+      throw new Error(errorMessages.join("; ") || "Product validation failed.");
+    }
+    await this._handleSave();
+    if (this._errorMessage) {
+      throw new Error(this._errorMessage);
+    }
   }
 
   private async _loadReferenceData(): Promise<void> {

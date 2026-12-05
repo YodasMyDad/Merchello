@@ -1,12 +1,13 @@
 import { UmbContextBase } from "@umbraco-cms/backoffice/class-api";
+import { UmbContextToken } from "@umbraco-cms/backoffice/context-api";
 import { UmbEntityContext } from "@umbraco-cms/backoffice/entity";
-import type { UmbRoutableWorkspaceContext } from "@umbraco-cms/backoffice/workspace";
+import type { UmbRoutableWorkspaceContext, UmbWorkspaceContext } from "@umbraco-cms/backoffice/workspace";
 import {
   UMB_WORKSPACE_CONTEXT,
   UmbWorkspaceRouteManager,
 } from "@umbraco-cms/backoffice/workspace";
 import type { UmbControllerHost } from "@umbraco-cms/backoffice/controller-api";
-import { UmbObjectState, UmbBooleanState } from "@umbraco-cms/backoffice/observable-api";
+import { UmbObjectState, UmbBooleanState, UmbStringState } from "@umbraco-cms/backoffice/observable-api";
 import { MERCHELLO_UPSELLS_ENTITY_TYPE } from "@tree/types/tree.types.js";
 import { MerchelloTreeExpansionController } from "@tree/services/tree-expansion.controller.js";
 import {
@@ -16,6 +17,11 @@ import {
   CheckoutUpsellMode,
   type UpsellDetailDto,
 } from "@upsells/types/upsell.types.js";
+import type {
+  MerchelloFieldChangeHandler,
+  MerchelloFieldChangeResult,
+  MerchelloSaveHandler,
+} from "@shared/types/workspace-ai-bridge.types.js";
 import { MerchelloApi } from "@api/merchello-api.js";
 
 export const MERCHELLO_UPSELLS_WORKSPACE_ALIAS = "Merchello.Upsells.Workspace";
@@ -29,8 +35,17 @@ export class MerchelloUpsellsWorkspaceContext
 
   #entityContext = new UmbEntityContext(this);
 
+  #unique = new UmbStringState<string | undefined>(undefined);
+  readonly unique = this.#unique.asObservable();
+
+  #name = new UmbStringState<string | undefined>(undefined);
+  readonly name = this.#name.asObservable();
+
   #upsellId?: string;
   #isNew = false;
+  #draftUpsell?: UpsellDetailDto;
+  #fieldChangeHandler?: MerchelloFieldChangeHandler;
+  #saveHandler?: MerchelloSaveHandler;
 
   #upsell = new UmbObjectState<UpsellDetailDto | undefined>(undefined);
   readonly upsell = this.#upsell.asObservable();
@@ -58,7 +73,12 @@ export class MerchelloUpsellsWorkspaceContext
         setup: () => {
           this.#isNew = true;
           this.#upsellId = undefined;
-          this.#upsell.setValue(this._createEmptyUpsell());
+          this.#draftUpsell = undefined;
+          const empty = this._createEmptyUpsell();
+          this.#upsell.setValue(empty);
+          this.#name.setValue("New Upsell");
+          this.#entityContext.setUnique(null);
+          this.#unique.setValue("new");
         },
       },
       {
@@ -67,6 +87,7 @@ export class MerchelloUpsellsWorkspaceContext
         setup: (_component, info) => {
           this.#isNew = false;
           const id = info.match.params.id;
+          this.#setActiveIdentity(id);
           this.load(id);
         },
       },
@@ -76,7 +97,11 @@ export class MerchelloUpsellsWorkspaceContext
         setup: () => {
           this.#upsellId = undefined;
           this.#upsell.setValue(undefined);
+          this.#draftUpsell = undefined;
           this.#isNew = false;
+          this.#name.setValue(undefined);
+          this.#entityContext.setUnique("upsells");
+          this.#unique.setValue(undefined);
         },
       },
       {
@@ -91,15 +116,80 @@ export class MerchelloUpsellsWorkspaceContext
   }
 
   getUnique(): string | undefined {
-    return this.#upsellId ?? "upsells";
+    if (this.#upsellId) return this.#upsellId;
+    if (this.#isNew) return "new";
+    return "upsells";
   }
 
   get isNew(): boolean {
     return this.#isNew;
   }
 
+  getIsNew(): boolean {
+    return this.#isNew;
+  }
+
+  getName(): string {
+    return this.#draftUpsell?.name || this.#upsell.getValue()?.name || (this.#isNew ? "New Upsell" : "Untitled Upsell");
+  }
+
+  hasActiveUpsell(): boolean {
+    return this.#isNew || Boolean(this.#upsell.getValue());
+  }
+
+  getData(): UpsellDetailDto | undefined {
+    return this.#draftUpsell ?? this.#upsell.getValue();
+  }
+
+  syncDraft(upsell?: UpsellDetailDto): void {
+    this.#draftUpsell = upsell ? { ...upsell } : undefined;
+    if (upsell) {
+      this.#name.setValue(upsell.name || (this.#isNew ? "New Upsell" : "Untitled Upsell"));
+    }
+  }
+
+  registerEditorBridge(fieldHandler: MerchelloFieldChangeHandler, saveHandler: MerchelloSaveHandler): void {
+    this.#fieldChangeHandler = fieldHandler;
+    this.#saveHandler = saveHandler;
+  }
+
+  unregisterEditorBridge(): void {
+    this.#fieldChangeHandler = undefined;
+    this.#saveHandler = undefined;
+  }
+
+  async applyFieldChange(path: string, value: unknown): Promise<MerchelloFieldChangeResult> {
+    if (this.#fieldChangeHandler) {
+      return await this.#fieldChangeHandler(path, value);
+    }
+
+    const current = this.getData();
+    if (!current) {
+      return { success: false, error: "No upsell is currently open." };
+    }
+
+    if (path === "name" || path === "description" || path === "heading" || path === "message") {
+      const updated = { ...current, [path]: typeof value === "string" ? value : "" };
+      this.#upsell.setValue(updated);
+      this.#draftUpsell = updated;
+      if (path === "name") {
+        this.#name.setValue(updated.name || "Untitled Upsell");
+      }
+      return { success: true };
+    }
+
+    return { success: false, error: `Unsupported upsell field "${path}".` };
+  }
+
+  async requestSubmit(): Promise<void> {
+    if (!this.#saveHandler) {
+      throw new Error("Upsell editor is not mounted and cannot be saved.");
+    }
+    await this.#saveHandler();
+  }
+
   async load(unique: string): Promise<void> {
-    this.#upsellId = unique;
+    this.#setActiveIdentity(unique);
     this.#isLoading.setValue(true);
 
     const { data, error } = await MerchelloApi.getUpsell(unique);
@@ -109,7 +199,9 @@ export class MerchelloUpsellsWorkspaceContext
       return;
     }
 
+    this.#draftUpsell = undefined;
     this.#upsell.setValue(data);
+    this.#name.setValue(data?.name || "Untitled Upsell");
     this.#isLoading.setValue(false);
   }
 
@@ -121,9 +213,11 @@ export class MerchelloUpsellsWorkspaceContext
 
   updateUpsell(upsell: UpsellDetailDto): void {
     this.#upsell.setValue(upsell);
-    if (upsell.id && this.#isNew) {
-      this.#upsellId = upsell.id;
+    this.#draftUpsell = { ...upsell };
+    this.#name.setValue(upsell.name || "Untitled Upsell");
+    if (upsell.id && (this.#isNew || this.#upsellId !== upsell.id)) {
       this.#isNew = false;
+      this.#setActiveIdentity(upsell.id);
     }
   }
 
@@ -133,6 +227,12 @@ export class MerchelloUpsellsWorkspaceContext
 
   setIsSaving(saving: boolean): void {
     this.#isSaving.setValue(saving);
+  }
+
+  #setActiveIdentity(id: string): void {
+    this.#upsellId = id;
+    this.#entityContext.setUnique(id);
+    this.#unique.setValue(id);
   }
 
   private _createEmptyUpsell(): UpsellDetailDto {
@@ -163,5 +263,15 @@ export class MerchelloUpsellsWorkspaceContext
     };
   }
 }
+
+export const MERCHELLO_UPSELLS_WORKSPACE_CONTEXT = new UmbContextToken<
+  UmbWorkspaceContext,
+  MerchelloUpsellsWorkspaceContext
+>(
+  "UmbWorkspaceContext",
+  undefined,
+  (context): context is MerchelloUpsellsWorkspaceContext =>
+    context.getEntityType?.() === MERCHELLO_UPSELLS_ENTITY_TYPE,
+);
 
 export { MerchelloUpsellsWorkspaceContext as api };

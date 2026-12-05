@@ -66,6 +66,10 @@ export class MerchelloUpsellDetailElement extends UmbElementMixin(LitElement) {
     this.consumeContext(UMB_WORKSPACE_CONTEXT, (context) => {
       this.#workspaceContext = context as MerchelloUpsellsWorkspaceContext;
       if (!this.#workspaceContext) return;
+      this.#workspaceContext.registerEditorBridge(
+        (path, value) => this._applyAiFieldChange(path, value),
+        () => this._handleWorkspaceSubmit(),
+      );
       this._isNew = this.#workspaceContext.isNew;
 
       this.observe(this.#workspaceContext.upsell, (upsell) => {
@@ -101,6 +105,45 @@ export class MerchelloUpsellDetailElement extends UmbElementMixin(LitElement) {
     this.consumeContext(UMB_MODAL_MANAGER_CONTEXT, (context) => {
       this.#modalManager = context;
     });
+  }
+
+  override disconnectedCallback(): void {
+    super.disconnectedCallback();
+    this.#workspaceContext?.unregisterEditorBridge();
+  }
+
+  override updated(changedProperties: Map<string, unknown>): void {
+    super.updated(changedProperties);
+    if (changedProperties.has("_upsell")) {
+      this.#workspaceContext?.syncDraft(this._upsell);
+    }
+  }
+
+  private _applyAiFieldChange(path: string, value: unknown): { success: boolean; error?: string } {
+    if (!this._upsell) {
+      return { success: false, error: "No upsell is loaded." };
+    }
+    const normalized = path.trim();
+    switch (normalized) {
+      case "name":
+      case "heading":
+        this._upsell = { ...this._upsell, [normalized]: typeof value === "string" ? value : "" };
+        return { success: true };
+      case "description":
+      case "message":
+        this._upsell = { ...this._upsell, [normalized]: typeof value === "string" ? value : undefined };
+        return { success: true };
+      default:
+        return { success: false, error: `Unsupported upsell field "${normalized}".` };
+    }
+  }
+
+  private async _handleWorkspaceSubmit(): Promise<void> {
+    if (!this._upsell || !this._validate()) {
+      const errors = Array.from(this._validationErrors.values());
+      throw new Error(errors.join("; ") || "Upsell validation failed.");
+    }
+    await this._handleSave();
   }
 
   private _initRoutes(): void {

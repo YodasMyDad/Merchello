@@ -1,12 +1,13 @@
 import { UmbContextBase } from "@umbraco-cms/backoffice/class-api";
+import { UmbContextToken } from "@umbraco-cms/backoffice/context-api";
 import { UmbEntityContext } from "@umbraco-cms/backoffice/entity";
-import type { UmbRoutableWorkspaceContext } from "@umbraco-cms/backoffice/workspace";
+import type { UmbRoutableWorkspaceContext, UmbWorkspaceContext } from "@umbraco-cms/backoffice/workspace";
 import {
   UMB_WORKSPACE_CONTEXT,
   UmbWorkspaceRouteManager,
 } from "@umbraco-cms/backoffice/workspace";
 import type { UmbControllerHost } from "@umbraco-cms/backoffice/controller-api";
-import { UmbObjectState } from "@umbraco-cms/backoffice/observable-api";
+import { UmbObjectState, UmbStringState } from "@umbraco-cms/backoffice/observable-api";
 import { MERCHELLO_WEBHOOKS_ENTITY_TYPE } from "@tree/types/tree.types.js";
 import { MerchelloTreeExpansionController } from "@tree/services/tree-expansion.controller.js";
 import type { WebhookSubscriptionDetailDto } from "@webhooks/types/webhooks.types.js";
@@ -26,6 +27,9 @@ export class MerchelloWebhooksWorkspaceContext
   readonly routes: UmbWorkspaceRouteManager;
 
   #entityContext = new UmbEntityContext(this);
+
+  #unique = new UmbStringState<string | undefined>(undefined);
+  readonly unique = this.#unique.asObservable();
 
   // Webhook subscription state
   #subscriptionId?: string;
@@ -54,6 +58,7 @@ export class MerchelloWebhooksWorkspaceContext
         component: () => import("@webhooks/components/webhook-detail.element.js"),
         setup: (_component, info) => {
           const id = info.match.params.id;
+          this.#setActiveIdentity(id);
           this.loadSubscription(id);
         },
       },
@@ -67,6 +72,8 @@ export class MerchelloWebhooksWorkspaceContext
           this.#subscription.setValue(undefined);
           this.#isLoading.setValue(false);
           this.#loadError.setValue(null);
+          this.#entityContext.setUnique("webhooks");
+          this.#unique.setValue(undefined);
         },
       },
       // Default redirect
@@ -88,7 +95,7 @@ export class MerchelloWebhooksWorkspaceContext
   // Subscription loading and management
 
   async loadSubscription(unique: string): Promise<void> {
-    this.#subscriptionId = unique;
+    this.#setActiveIdentity(unique);
     this.#isLoading.setValue(true);
     this.#loadError.setValue(null);
     this.#subscription.setValue(undefined);
@@ -116,7 +123,7 @@ export class MerchelloWebhooksWorkspaceContext
     this.#isLoading.setValue(false);
     this.#loadError.setValue(null);
     if (subscription.id) {
-      this.#subscriptionId = subscription.id;
+      this.#setActiveIdentity(subscription.id);
     }
   }
 
@@ -125,7 +132,25 @@ export class MerchelloWebhooksWorkspaceContext
     this.#subscription.setValue(undefined);
     this.#isLoading.setValue(false);
     this.#loadError.setValue(null);
+    this.#entityContext.setUnique("webhooks");
+    this.#unique.setValue(undefined);
+  }
+
+  #setActiveIdentity(id: string): void {
+    this.#subscriptionId = id;
+    this.#entityContext.setUnique(id);
+    this.#unique.setValue(id);
   }
 }
+
+export const MERCHELLO_WEBHOOKS_WORKSPACE_CONTEXT = new UmbContextToken<
+  UmbWorkspaceContext,
+  MerchelloWebhooksWorkspaceContext
+>(
+  "UmbWorkspaceContext",
+  undefined,
+  (context): context is MerchelloWebhooksWorkspaceContext =>
+    context.getEntityType?.() === MERCHELLO_WEBHOOKS_ENTITY_TYPE,
+);
 
 export { MerchelloWebhooksWorkspaceContext as api };

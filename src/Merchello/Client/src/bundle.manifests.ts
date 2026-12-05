@@ -1,4 +1,6 @@
 import { manifests as entrypoints } from "@entrypoints/manifest.js";
+import { manifests as localization } from "@localization/manifest.js";
+import { manifests as ai } from "@ai/manifest.js";
 import { manifests as section } from "@section/manifest.js";
 import { manifests as tree } from "@tree/manifest.js";
 import { manifests as orders } from "@orders/manifest.js";
@@ -41,6 +43,8 @@ import { manifests as dropdownLayoutPropertyContext } from "@property-editors/dr
 // We load this bundle from umbraco-package.json
 export const manifests: Array<UmbExtensionManifest> = [
   ...entrypoints,
+  ...localization,
+  ...ai,
   ...section,
   ...tree,
   ...orders,

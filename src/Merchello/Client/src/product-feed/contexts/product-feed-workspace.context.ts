@@ -1,12 +1,13 @@
 import { UmbContextBase } from "@umbraco-cms/backoffice/class-api";
+import { UmbContextToken } from "@umbraco-cms/backoffice/context-api";
 import { UmbEntityContext } from "@umbraco-cms/backoffice/entity";
-import type { UmbRoutableWorkspaceContext } from "@umbraco-cms/backoffice/workspace";
+import type { UmbRoutableWorkspaceContext, UmbWorkspaceContext } from "@umbraco-cms/backoffice/workspace";
 import {
   UMB_WORKSPACE_CONTEXT,
   UmbWorkspaceRouteManager,
 } from "@umbraco-cms/backoffice/workspace";
 import type { UmbControllerHost } from "@umbraco-cms/backoffice/controller-api";
-import { UmbBooleanState, UmbObjectState } from "@umbraco-cms/backoffice/observable-api";
+import { UmbBooleanState, UmbObjectState, UmbStringState } from "@umbraco-cms/backoffice/observable-api";
 import { MERCHELLO_PRODUCT_FEED_ENTITY_TYPE } from "@tree/types/tree.types.js";
 import { MerchelloTreeExpansionController } from "@tree/services/tree-expansion.controller.js";
 import { MerchelloApi } from "@api/merchello-api.js";
@@ -22,6 +23,8 @@ export class MerchelloProductFeedWorkspaceContext
   readonly routes: UmbWorkspaceRouteManager;
 
   #entityContext = new UmbEntityContext(this);
+  #unique = new UmbStringState<string | undefined>(undefined);
+  readonly unique = this.#unique.asObservable();
   #feedId?: string;
   #isNew = false;
 
@@ -72,6 +75,8 @@ export class MerchelloProductFeedWorkspaceContext
           this.#isNew = true;
           this.#feedId = undefined;
           this.#loadError.setValue(null);
+          this.#entityContext.setUnique(null);
+          this.#unique.setValue("new");
           this.#feed.setValue({
             id: "",
             name: "",
@@ -120,6 +125,8 @@ export class MerchelloProductFeedWorkspaceContext
           this.#feed.setValue(undefined);
           this.#loadError.setValue(null);
           this.#isLoading.setValue(false);
+          this.#entityContext.setUnique("product-feeds");
+          this.#unique.setValue(undefined);
         },
       },
       {
@@ -142,7 +149,7 @@ export class MerchelloProductFeedWorkspaceContext
   }
 
   async loadFeed(unique: string): Promise<void> {
-    this.#feedId = unique;
+    this.#setActiveIdentity(unique);
     this.#isNew = false;
     this.#isLoading.setValue(true);
     this.#loadError.setValue(null);
@@ -167,8 +174,8 @@ export class MerchelloProductFeedWorkspaceContext
   updateFeed(feed: ProductFeedDetailDto): void {
     this.#feed.setValue(feed);
     if (feed.id) {
-      this.#feedId = feed.id;
       this.#isNew = false;
+      this.#setActiveIdentity(feed.id);
     }
   }
 
@@ -178,6 +185,14 @@ export class MerchelloProductFeedWorkspaceContext
     this.#feed.setValue(undefined);
     this.#loadError.setValue(null);
     this.#isLoading.setValue(false);
+    this.#entityContext.setUnique("product-feeds");
+    this.#unique.setValue(undefined);
+  }
+
+  #setActiveIdentity(id: string): void {
+    this.#feedId = id;
+    this.#entityContext.setUnique(id);
+    this.#unique.setValue(id);
   }
 
   #redirectLegacyPath(legacyPathFragment: string, canonicalPathFragment: string): void {
@@ -205,5 +220,15 @@ export class MerchelloProductFeedWorkspaceContext
     }
   }
 }
+
+export const MERCHELLO_PRODUCT_FEED_WORKSPACE_CONTEXT = new UmbContextToken<
+  UmbWorkspaceContext,
+  MerchelloProductFeedWorkspaceContext
+>(
+  "UmbWorkspaceContext",
+  undefined,
+  (context): context is MerchelloProductFeedWorkspaceContext =>
+    context.getEntityType?.() === MERCHELLO_PRODUCT_FEED_ENTITY_TYPE,
+);
 
 export { MerchelloProductFeedWorkspaceContext as api };

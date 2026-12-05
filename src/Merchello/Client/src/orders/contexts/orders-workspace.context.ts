@@ -1,12 +1,13 @@
 import { UmbContextBase } from "@umbraco-cms/backoffice/class-api";
+import { UmbContextToken } from "@umbraco-cms/backoffice/context-api";
 import { UmbEntityContext } from "@umbraco-cms/backoffice/entity";
-import type { UmbRoutableWorkspaceContext } from "@umbraco-cms/backoffice/workspace";
+import type { UmbRoutableWorkspaceContext, UmbWorkspaceContext } from "@umbraco-cms/backoffice/workspace";
 import {
   UMB_WORKSPACE_CONTEXT,
   UmbWorkspaceRouteManager,
 } from "@umbraco-cms/backoffice/workspace";
 import type { UmbControllerHost } from "@umbraco-cms/backoffice/controller-api";
-import { UmbObjectState } from "@umbraco-cms/backoffice/observable-api";
+import { UmbObjectState, UmbStringState } from "@umbraco-cms/backoffice/observable-api";
 import { MERCHELLO_ORDERS_ENTITY_TYPE } from "@tree/types/tree.types.js";
 import { MerchelloTreeExpansionController } from "@tree/services/tree-expansion.controller.js";
 import type { OrderDetailDto } from "@orders/types/order.types.js";
@@ -16,7 +17,7 @@ export const MERCHELLO_ORDERS_WORKSPACE_ALIAS = "Merchello.Orders.Workspace";
 
 /**
  * Unified workspace context for orders - handles both list and detail views.
- * Uses single entity type for consistent tree selection.
+ * Propagates reactive entity identity for Umbraco and Umbraco.AI integration.
  */
 export class MerchelloOrdersWorkspaceContext
   extends UmbContextBase
@@ -26,6 +27,12 @@ export class MerchelloOrdersWorkspaceContext
   readonly routes: UmbWorkspaceRouteManager;
 
   #entityContext = new UmbEntityContext(this);
+
+  #unique = new UmbStringState<string | undefined>(undefined);
+  readonly unique = this.#unique.asObservable();
+
+  #name = new UmbStringState<string | undefined>(undefined);
+  readonly name = this.#name.asObservable();
 
   // Order detail state
   #orderId?: string;
@@ -52,6 +59,7 @@ export class MerchelloOrdersWorkspaceContext
         component: () => import("@orders/components/order-detail.element.js"),
         setup: (_component, info) => {
           const id = info.match.params.id;
+          this.#setActiveIdentity(id);
           this.load(id);
         },
       },
@@ -63,6 +71,9 @@ export class MerchelloOrdersWorkspaceContext
           // Reset detail state when viewing list
           this.#orderId = undefined;
           this.#order.setValue(undefined);
+          this.#name.setValue(undefined);
+          this.#entityContext.setUnique("orders");
+          this.#unique.setValue(undefined);
         },
       },
       // Default redirect
@@ -81,16 +92,29 @@ export class MerchelloOrdersWorkspaceContext
     return this.#orderId ?? "orders";
   }
 
+  getName(): string {
+    const order = this.#order.getValue();
+    return order?.invoiceNumber ? `Order ${order.invoiceNumber}` : "Order";
+  }
+
+  hasActiveOrder(): boolean {
+    return Boolean(this.#orderId && this.#order.getValue());
+  }
+
+  getData(): OrderDetailDto | undefined {
+    return this.#order.getValue();
+  }
+
   // Order loading
 
   async load(unique: string): Promise<void> {
-    this.#orderId = unique;
+    this.#setActiveIdentity(unique);
     const { data, error } = await MerchelloApi.getOrder(unique);
     if (error) {
-      // Error already handled by API response - silently skip
       return;
     }
     this.#order.setValue(data);
+    this.#name.setValue(data?.invoiceNumber ? `Order ${data.invoiceNumber}` : "Order");
   }
 
   async reload(): Promise<void> {
@@ -98,6 +122,22 @@ export class MerchelloOrdersWorkspaceContext
       await this.load(this.#orderId);
     }
   }
+
+  #setActiveIdentity(id: string): void {
+    this.#orderId = id;
+    this.#entityContext.setUnique(id);
+    this.#unique.setValue(id);
+  }
 }
+
+export const MERCHELLO_ORDERS_WORKSPACE_CONTEXT = new UmbContextToken<
+  UmbWorkspaceContext,
+  MerchelloOrdersWorkspaceContext
+>(
+  "UmbWorkspaceContext",
+  undefined,
+  (context): context is MerchelloOrdersWorkspaceContext =>
+    context.getEntityType?.() === MERCHELLO_ORDERS_ENTITY_TYPE,
+);
 
 export { MerchelloOrdersWorkspaceContext as api };

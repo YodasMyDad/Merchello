@@ -122,6 +122,7 @@ export class MerchelloPresenceContext extends UmbContextBase {
 
       const connection = new HubConnectionBuilder()
         .withUrl(HUB_PATH, {
+          withCredentials: true,
           accessTokenFactory: async () => {
             const token = tokenFn ? await tokenFn() : undefined;
             return token ?? "";

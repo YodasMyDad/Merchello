@@ -64,6 +64,10 @@ export class MerchelloEmailEditorElement extends UmbElementMixin(LitElement) {
     this.consumeContext(UMB_WORKSPACE_CONTEXT, (context) => {
       this.#workspaceContext = context as MerchelloEmailsWorkspaceContext;
       if (!this.#workspaceContext) return;
+      this.#workspaceContext.registerEditorBridge(
+        (path, value) => this._applyAiFieldChange(path, value),
+        () => this._handleWorkspaceSubmit(),
+      );
       this._isNew = this.#workspaceContext.isNew;
       this.observe(this.#workspaceContext.email, (email) => {
         this._email = email;
@@ -100,6 +104,44 @@ export class MerchelloEmailEditorElement extends UmbElementMixin(LitElement) {
   override disconnectedCallback(): void {
     super.disconnectedCallback();
     this.#isConnected = false;
+    this.#workspaceContext?.unregisterEditorBridge();
+  }
+
+  override updated(changedProperties: Map<string, unknown>): void {
+    super.updated(changedProperties);
+    if (changedProperties.has("_formData")) {
+      this.#workspaceContext?.syncDraft(this._formData);
+    }
+  }
+
+  private _applyAiFieldChange(path: string, value: unknown): { success: boolean; error?: string } {
+    const normalized = path.trim();
+    switch (normalized) {
+      case "name":
+      case "subjectExpression":
+      case "toExpression":
+        this._formData = { ...this._formData, [normalized]: typeof value === "string" ? value : "" };
+        return { success: true };
+      case "description":
+      case "fromExpression":
+      case "ccExpression":
+      case "bccExpression":
+        this._formData = { ...this._formData, [normalized]: typeof value === "string" ? value : null };
+        return { success: true };
+      case "enabled":
+        this._formData = { ...this._formData, enabled: Boolean(value) };
+        return { success: true };
+      default:
+        return { success: false, error: `Unsupported email field "${normalized}".` };
+    }
+  }
+
+  private async _handleWorkspaceSubmit(): Promise<void> {
+    if (!this._validate()) {
+      const errors = Object.values(this._fieldErrors).filter(Boolean);
+      throw new Error(errors.join("; ") || "Email validation failed.");
+    }
+    await this._handleSave();
   }
 
   private async _loadMetadata(): Promise<void> {
