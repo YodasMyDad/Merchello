@@ -5,16 +5,16 @@
 ## Full Documentation & Upgrade Guide
 
 - **Documentation:** [YodasMyDad.github.io/Merchello](https://YodasMyDad.github.io/Merchello/) — installation, starter-site walkthrough, configuration reference, checkout flow, extending Merchello with custom providers, and storefront/admin/webhook API references.
-- **Upgrading from v1.x?** Read the [Upgrading Guide (v1.x → v17 / v18)](https://YodasMyDad.github.io/Merchello/getting-started/upgrading/) before updating packages.
+- **Upgrading from v1.x?** Read the [Upgrading Guide (v1.x → v2 / v3)](https://YodasMyDad.github.io/Merchello/getting-started/upgrading/) before updating packages.
 
 ## Umbraco Version Compatibility
 
-Merchello follows Umbraco's ecosystem versioning — pick the major version matching your Umbraco CMS version:
+Each Merchello major version targets one Umbraco CMS major release line:
 
 | Merchello Version | Umbraco CMS | `Umbraco.AI.Core` (optional) |
 | --- | --- | --- |
-| **`17.x`** | `[17.4.0, 18.0.0)` (Umbraco 17 LTS) | `[17.9.0, 18.0.0)` |
-| **`18.x`** | `[18.0.0, 19.0.0)` (Umbraco 18) | `[18.9.0, 19.0.0)` |
+| **`2.x`** | `[17.4.0, 18.0.0)` (Umbraco 17 LTS) | `[17.9.0, 18.0.0)` |
+| **`3.x`** | `[18.0.0, 19.0.0)` (Umbraco 18) | `[18.9.0, 19.0.0)` |
 
 ## Getting Started
 
@@ -27,12 +27,12 @@ The fastest way to a complete, working store. Our .NET template scaffolds a bran
 If you're starting a new store from scratch, this is the path you want. It gets you from zero to "I can place an order" in a few minutes, and gives you a working reference for every part of the storefront as you customise.
 
 ```bash
-# Umbraco 17 LTS
-dotnet new install Umbraco.Community.Merchello.StarterSite::17.0.0
+# Umbraco 17 LTS (Merchello v2)
+dotnet new install Umbraco.Community.Merchello.StarterSite::2.0.0
 dotnet new merchello-starter -n MyStore
 
-# Umbraco 18
-dotnet new install Umbraco.Community.Merchello.StarterSite::18.0.0
+# Umbraco 18 (Merchello v3)
+dotnet new install Umbraco.Community.Merchello.StarterSite::3.0.0
 dotnet new merchello-starter -n MyStore
 ```
 
@@ -57,14 +57,14 @@ Use this if you're adding Merchello to an **existing** Umbraco site, or you're a
 This installs everything Merchello needs behind the scenes, the backoffice section, admin APIs, checkout APIs, providers, database, but **does not give you a storefront**. There are no product pages, no cart UI out of the box (Checkout is still included, but can be disabled). You'll build those yourself in Razor (or whatever frontend you prefer) against Merchello's APIs.
 
 ```bash
-# Umbraco 17 LTS
-dotnet add package Umbraco.Community.Merchello --version 17.0.0
+# Umbraco 17 LTS (Merchello v2)
+dotnet add package Umbraco.Community.Merchello --version 2.0.0
 
-# Umbraco 18
-dotnet add package Umbraco.Community.Merchello --version 18.0.0
+# Umbraco 18 (Merchello v3)
+dotnet add package Umbraco.Community.Merchello --version 3.0.0
 
 # Optional: Native Umbraco.AI integration
-dotnet add package Umbraco.Community.Merchello.AI --version 17.0.0 # or 18.0.0
+dotnet add package Umbraco.Community.Merchello.AI --version 2.0.0 # or 3.0.0 for Umbraco 18
 ```
 
 Wire Merchello into the Umbraco builder:

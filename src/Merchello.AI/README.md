@@ -13,19 +13,19 @@ Native [Umbraco.AI](https://github.com/umbraco/Umbraco.AI) integration for **Mer
 
 | `Umbraco.Community.Merchello.AI` | Umbraco CMS | `Umbraco.AI.Core` |
 | --- | --- | --- |
-| **`17.x`** | `[17.4.0, 18.0.0)` | `[17.9.0, 18.0.0)` |
-| **`18.x`** | `[18.0.0, 19.0.0)` | `[18.9.0, 19.0.0)` |
+| **`2.x`** | `[17.4.0, 18.0.0)` | `[17.9.0, 18.0.0)` |
+| **`3.x`** | `[18.0.0, 19.0.0)` | `[18.9.0, 19.0.0)` |
 
 ## Installation
 
 Install `Umbraco.Community.Merchello.AI` matching your Merchello major version alongside `Umbraco.Community.Merchello` and `Umbraco.AI` (plus `Umbraco.AI.Prompt` and/or `Umbraco.AI.Agent.Copilot` as desired):
 
 ```bash
-# Umbraco 17 LTS
-dotnet add package Umbraco.Community.Merchello.AI --version 17.0.0
+# Umbraco 17 LTS (Merchello v2)
+dotnet add package Umbraco.Community.Merchello.AI --version 2.0.0
 
-# Umbraco 18
-dotnet add package Umbraco.Community.Merchello.AI --version 18.0.0
+# Umbraco 18 (Merchello v3)
+dotnet add package Umbraco.Community.Merchello.AI --version 3.0.0
 ```
 
 No extra startup registration is required — `MerchelloAIComposer` automatically registers the adapters and authorization services via Umbraco's `IComposer` discovery, and Umbraco.AI auto-discovers the tools, scopes, and knowledge set.

@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: "Version to release (example: 17.0.0, 18.0.0, or 18.0.0-rc.1)"
+        description: "Version to release (example: 2.0.0, 3.0.0, or 3.0.0-rc.1)"
         required: true
         type: string
       ref:
