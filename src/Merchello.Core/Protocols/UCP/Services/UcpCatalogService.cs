@@ -916,7 +916,9 @@ public class UcpCatalogService(
 
     private static string BuildAbsoluteUrl(string publicBaseUrl, string path)
     {
-        if (Uri.TryCreate(path, UriKind.Absolute, out var abs))
+        if (Uri.TryCreate(path, UriKind.Absolute, out var abs) &&
+            (abs.Scheme.Equals(Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase) ||
+             abs.Scheme.Equals(Uri.UriSchemeHttp, StringComparison.OrdinalIgnoreCase)))
         {
             return abs.AbsoluteUri;
         }

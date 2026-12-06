@@ -513,7 +513,9 @@ public class UcpOrderWebhookHandler(
         foreach (var candidate in candidates)
         {
             if (!string.IsNullOrWhiteSpace(candidate) &&
-                Uri.TryCreate(candidate.Trim(), UriKind.Absolute, out var uri))
+                Uri.TryCreate(candidate.Trim(), UriKind.Absolute, out var uri) &&
+                (uri.Scheme.Equals(Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase) ||
+                 uri.Scheme.Equals(Uri.UriSchemeHttp, StringComparison.OrdinalIgnoreCase)))
             {
                 return uri.GetLeftPart(UriPartial.Authority).TrimEnd('/');
             }
