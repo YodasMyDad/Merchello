@@ -20,6 +20,7 @@ Internal architectural reference verified against `src/`. For rules and coding s
 **Build & Packaging Hygiene:**
 - Central Package Management (`src/Directory.Packages.props`) pins Umbraco CMS to `[17.4.0, 18.0.0)` and `Umbraco.AI.Core` to `[17.9.0, 18.0.0)` (disabled for `Merchello.Site` and `Merchello.StarterSite.Template`).
 - Shared metadata, deterministic SourceLink/snupkg symbols, and local `NugetSource/` packaging live in `src/Directory.Build.props`.
+- Release lines: `v17/main` (tracked by `main`, `2.x` for Umbraco 17 LTS) and `v18/main` (`3.x` for Umbraco 18). Releases publish all 6 packages in dependency order via `.github/workflows/release.yml` using NuGet Trusted Publishing (OIDC via `NuGet/login`, owner `leen3o`) + GitHub Releases; GitHub Pages docs deploy from `main` via `.github/workflows/docs.yml`.
 
 **Explicit host opt-in (`Startup.AddMerchello`):**
 ```csharp
@@ -31,7 +32,7 @@ builder.CreateUmbracoBuilder()
     .Build();
 ```
 - Modularized across `src/Merchello/DependencyInjection/MerchelloBuilderExtensions.*.cs` (`Configuration`, `Host`, `HttpClients`, `Services`, `BackgroundJobs`, `Notifications`) with an idempotency guard (`MerchelloRegistrationMarker`).
-- Registers `MerchelloDbContext` via `AddUmbracoDbContext` + `UseUmbracoDatabaseProvider`, dedicated `MerchelloAuthorizationPolicies.SectionAccessMerchello` authorization policy (requiring `Constants.Sections.Merchello`), collision-free OpenAPI operation IDs (`CustomOperationHandler` delegating to `UmbracoOperationId`), 14 `IOptions<T>` sections, `MerchelloStartupFilter`, SignalR presence hubs (`MapMerchelloHubs()`), `"downloads"` rate limiter (30/min, queue 5), Swagger docs (`merchello`, `merchello-storefront`), 27 singleton domain factories, scoped services, 15 `BackgroundService` jobs, notification handlers, startup handlers (`RunMerchMigration`, `EnsureBuiltInPaymentProvidersHandler`, `InitializeMerchelloDataTypesHandler`), and optional content finders (`ProductContentFinder`, `CheckoutContentFinder` gated by `Merchello:EnableProductRendering` and `Merchello:EnableCheckout`).
+- Registers `MerchelloDbContext` via `AddUmbracoDbContext` + `UseUmbracoDatabaseProvider`, dedicated `MerchelloAuthorizationPolicies.SectionAccessMerchello` authorization policy (requiring `Constants.Sections.Merchello`), collision-free OpenAPI operation IDs (`CustomOperationHandler` delegating to `UmbracoOperationId` on v17 / native `AddBackOfficeOpenApiDocument` on v18), 14 `IOptions<T>` sections, `MerchelloStartupFilter`, SignalR presence hubs (`MapMerchelloHubs()`), `"downloads"` rate limiter (30/min, queue 5), OpenAPI docs (`merchello`, `merchello-storefront`), 27 singleton domain factories, scoped services, 16 `BackgroundService` jobs, notification handlers, startup handlers (`RunMerchMigration`, `EnsureBuiltInPaymentProvidersHandler`, `InitializeMerchelloDataTypesHandler`), and optional content finders (`ProductContentFinder`, `CheckoutContentFinder` gated by `Merchello:EnableProductRendering` and `Merchello:EnableCheckout`).
 - **Layering:** `Controllers` (HTTP only, no `DbContext`, no business math) → `Services` (business logic, `EFCoreScope`, RORO parameters, `CrudResult<T>`) → `Factories` (stateless singletons; all entity creation).
 
 ## 2. Domain Model & Entity Relationships

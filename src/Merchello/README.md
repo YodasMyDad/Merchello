@@ -114,18 +114,23 @@ When it's enabled, open the Merchello root branch in the tree after first login 
 
 ### Payments
 
-- **Stripe** — cards, Apple Pay, Google Pay
+- **Stripe** — cards, Apple Pay, Google Pay, Link, Klarna
 - **PayPal** — PayPal Checkout
 - **Amazon Pay** — Amazon Checkout
-- **Braintree** — cards, PayPal, Venmo
-- **WorldPay** — cards, Apple Pay
+- **Braintree** — cards, PayPal, Venmo, local payment methods
+- **WorldPay** — cards, Apple Pay, Google Pay
+- **Mollie** — iDEAL, cards, Apple Pay, Bancontact, Klarna, SEPA, and European methods
+- **Quickpay** — Nordic/European cards, MobilePay, Apple Pay, Vipps
+- **Revolut** — Revolut Pay & cards
+- **Shop Pay** — Shop Pay checkout widget
 - **Manual** — offline / test payments
 - Saved payment methods (vaulting), payment links, and invoice reminders
 
 ### Shipping & Fulfilment
 
-- **Flat rate** — configurable cost/weight tiers per warehouse
-- **UPS / FedEx** — live carrier rates
+- **Flat rate** — configurable cost/weight tiers and postcode rules per warehouse
+- **UPS / FedEx / DHL Express** — direct live carrier rates
+- **EasyPost / Shipmondo** — multi-carrier live-rate aggregators (US & Nordic/European carriers)
 - **ShipBob** — 3PL fulfilment: order submission, webhook status updates, product and inventory sync
 - **Supplier Direct** — CSV-based fulfilment via SFTP/FTP/email to supplier warehouses
 - Multi-warehouse inventory with priority-based warehouse selection, region restrictions, and pluggable order grouping strategies
@@ -134,6 +139,8 @@ When it's enabled, open the Merchello root branch in the tree after first login 
 
 - **Manual** — tax groups with country/state rate overrides
 - **Avalara AvaTax** — real-time tax calculation
+- **Stripe Tax** — real-time Stripe Tax calculation
+- **TaxJar** — real-time TaxJar calculation
 - Proportional shipping tax calculation for EU/UK VAT compliance
 
 ### Products & Catalogue

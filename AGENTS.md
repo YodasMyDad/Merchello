@@ -18,6 +18,7 @@ Ethos: make enterprise ecommerce simple; avoid over-engineered code.
 ## Build, Test, and Migrations
 
 - **Central Package Management (`src/Directory.Packages.props`):** Umbraco CMS packages are pinned to `[17.4.0, 18.0.0)` and `Umbraco.AI.Core` to `[17.9.0, 18.0.0)`. `Merchello.Site` and `Merchello.StarterSite.Template` opt out so the starter template remains standalone. Shared NuGet metadata/symbol config lives in `src/Directory.Build.props`.
+- **Release Branches & NuGet Trusted Publishing:** `v17/main` (tracked by `main`) ships Merchello **`2.x`** for Umbraco 17 LTS (`[17.4.0, 18.0.0)`), `v18/main` ships **`3.x`** for Umbraco 18 (`[18.0.0, 19.0.0)`), and future Umbraco 19 will ship **`4.x`** from `v19/main`. `.github/workflows/ci.yml` runs `Client Tests` + `.NET Tests` on all three branches (no auto-publish); `.github/workflows/release.yml` is the manual release workflow using **NuGet Trusted Publishing (OIDC)** (`NuGet/login` with `id-token: write`, owner `leen3o`, no static `NUGET_API_KEY` secret) and publishes all 6 packages in dependency order plus a GitHub Release. `.github/workflows/docs.yml` builds (`mkdocs build --strict`) and deploys GitHub Pages from `main`.
 
 ```powershell
 # Frontend (must build before packing Merchello NuGet so wwwroot/App_Plugins/Merchello is populated)

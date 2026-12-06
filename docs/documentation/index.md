@@ -67,9 +67,9 @@ Add core store settings to `appsettings.json` ([full example](https://github.com
 
 | Section | Covers |
 | --- | --- |
-| [Payments](payments/payment-system-overview.md) | 6 built-in providers (Manual, Stripe, PayPal, Braintree, WorldPay, Amazon Pay), vaulting, refunds, payment links |
-| [Shipping](shipping/shipping-overview.md) | Flat-rate and live-rate (UPS, FedEx) providers, order grouping, packages, shipments |
-| [Tax](tax/tax-overview.md) | Tax groups, rates, shipping tax (`NotTaxed`, `FixedRate`, `Proportional`, `ProviderCalculated`), Manual & Avalara |
+| [Payments](payments/payment-system-overview.md) | 10 built-in providers (Manual, Stripe, PayPal, Braintree, WorldPay, Amazon Pay, Mollie, Quickpay, Revolut, Shop Pay), vaulting, refunds, payment links |
+| [Shipping](shipping/shipping-overview.md) | Flat-rate and 5 live-rate (UPS, FedEx, DHL Express, EasyPost, Shipmondo) providers, order grouping, packages, shipments |
+| [Tax](tax/tax-overview.md) | Tax groups, rates, shipping tax (`NotTaxed`, `FixedRate`, `Proportional`, `ProviderCalculated`), Manual, Avalara AvaTax, Stripe Tax & TaxJar |
 
 ### Customers, Orders & Marketing
 

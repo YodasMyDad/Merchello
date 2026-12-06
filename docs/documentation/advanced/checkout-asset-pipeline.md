@@ -25,7 +25,7 @@ src/Merchello/
         api/                         # checkout-api.ts
         engine/                      # checkout-engine.ts, payment-host.ts, analytics-bridge.ts
         components/                  # Light-DOM Lit elements (<merchello-checkout>, <merchello-payment-return>, etc.)
-        adapters/                    # 9 payment adapters compiled to standalone IIFE bundles
+        adapters/                    # 10 payment adapters compiled to standalone IIFE bundles
           stripe-payment-adapter.ts
           stripe-card-elements-adapter.ts
           stripe-express-adapter.ts
@@ -35,6 +35,7 @@ src/Merchello/
           paypal-unified-adapter.ts
           worldpay-payment-adapter.ts
           worldpay-express-adapter.ts
+          shoppay-payment-adapter.ts
         types/                       # checkout.types.ts, payment-adapter.types.ts
         utils/                       # formatting.ts, script-loader.ts, security.ts, validation.ts
     public/                          # Copied verbatim into wwwroot/App_Plugins/Merchello/
@@ -61,7 +62,7 @@ Running `npm run build` inside `src/Merchello/Client` executes three scripts (`p
 2. `npm run build:backoffice` (`tsc && vite build`) — bundles `src/bundle.manifests.ts` into `merchello.js` + hashed chunks, externalizes `/^@umbraco/`, clears `../wwwroot/App_Plugins/Merchello` (`emptyOutDir: true`), and copies `Client/public/` verbatim (`publicDir: "public"`).
 3. `npm run build:checkout` — runs three sequential steps without clearing `outDir`:
    - `vite build --config vite.checkout.config.ts` → compiles `src/checkout/entry.ts` (bundling Lit + DOMPurify, zero `@umbraco/*` or CDN dependencies) into `wwwroot/App_Plugins/Merchello/js/checkout/checkout-app.js`.
-   - `node scripts/build-checkout-adapters.mjs` → compiles all 9 TypeScript payment adapters into standalone IIFE bundles under `wwwroot/App_Plugins/Merchello/js/checkout/adapters/*.js`.
+   - `node scripts/build-checkout-adapters.mjs` → compiles all 10 TypeScript payment adapters into standalone IIFE bundles under `wwwroot/App_Plugins/Merchello/js/checkout/adapters/*.js`.
    - `npx tailwindcss ...` → compiles `Styles/checkout.css` into `wwwroot/App_Plugins/Merchello/css/checkout.css`.
 
 ```typescript
@@ -137,7 +138,7 @@ On load, `checkout-app.js`:
 | --- | --- |
 | `src/Merchello/Client/vite.config.ts` | Backoffice Vite build & `publicDir` configuration |
 | `src/Merchello/Client/vite.checkout.config.ts` | Self-contained `checkout-app.js` Vite build |
-| `src/Merchello/Client/scripts/build-checkout-adapters.mjs` | IIFE compiler for the 9 built-in payment adapters |
+| `src/Merchello/Client/scripts/build-checkout-adapters.mjs` | IIFE compiler for the 10 built-in payment adapters |
 | `src/Merchello/Client/package.json` | Build scripts (`build`, `build:backoffice`, `build:checkout`) |
 | `src/Merchello/Client/src/checkout/entry.ts` | Checkout ES module entry point |
 | `src/Merchello/Client/src/checkout/adapters/` | Payment provider adapter TypeScript sources |
