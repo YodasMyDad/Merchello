@@ -51,7 +51,7 @@ export class MerchelloUpsellAiEntityAdapter implements UaiEntityAdapterApi {
   }
 
   getIcon(_workspaceContext: unknown): string {
-    return "icon-sparkles";
+    return "icon-chart-curve";
   }
 
   async serializeForLlm(workspaceContext: unknown): Promise<UaiSerializedEntity> {

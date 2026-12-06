@@ -285,7 +285,9 @@ export class MerchelloCustomersListElement extends UmbElementMixin(LitElement) {
             <uui-button
               look="secondary"
               compact
-              label=${`View orders for ${customerName}`}
+              ?disabled=${!customer.email}
+              title=${customer.email ? `View orders for ${customerName}` : "Customer has no email address"}
+              label=${customer.email ? `View orders for ${customerName}` : "No email address on file"}
               @click=${() => this._handleViewOrders(customer)}>
               <uui-icon name="icon-receipt-dollar"></uui-icon>
             </uui-button>

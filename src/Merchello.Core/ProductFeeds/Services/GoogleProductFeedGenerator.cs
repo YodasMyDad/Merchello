@@ -452,7 +452,23 @@ public class GoogleProductFeedGenerator(
             await db.Discounts
                 .AsNoTracking()
                 .Where(d => d.ShowInFeed)
-                .ToListAsync(cancellationToken));
+                .ToListAsync(cancellationToken)) ?? [];
+
+        var limitedIds = discounts
+            .Where(d => d.TotalUsageLimit.HasValue)
+            .Select(d => d.Id)
+            .ToList();
+
+        var usageCountsByDiscountId = limitedIds.Count > 0
+            ? await scope.ExecuteWithContextAsync(async db =>
+                await db.DiscountUsages
+                    .AsNoTracking()
+                    .Where(u => limitedIds.Contains(u.DiscountId) &&
+                                !db.Invoices.Any(i => i.Id == u.InvoiceId && (i.IsDeleted || i.IsCancelled)))
+                    .GroupBy(u => u.DiscountId)
+                    .Select(g => new { DiscountId = g.Key, Count = g.Count() })
+                    .ToDictionaryAsync(x => x.DiscountId, x => x.Count, cancellationToken)) ?? []
+            : new Dictionary<Guid, int>();
         scope.Complete();
 
         foreach (var discount in discounts)
@@ -468,6 +484,19 @@ public class GoogleProductFeedGenerator(
             }
 
             if (discount.EndsAt.HasValue && discount.EndsAt.Value < now)
+            {
+                continue;
+            }
+
+            // Skip discounts that have exhausted their total usage limit
+            if (discount.TotalUsageLimit.HasValue &&
+                usageCountsByDiscountId.GetValueOrDefault(discount.Id, 0) >= discount.TotalUsageLimit.Value)
+            {
+                continue;
+            }
+
+            // Skip customer-restricted discounts (Google Shopping promotions must be publicly redeemable)
+            if (discount.EligibilityRules.Any(r => r.EligibilityType != DiscountEligibilityType.AllCustomers))
             {
                 continue;
             }
@@ -499,7 +528,15 @@ public class GoogleProductFeedGenerator(
                 EndsAtUtc = discount.EndsAt,
                 Priority = discount.Priority,
                 PercentOff = discount.ValueType == DiscountValueType.Percentage ? discount.Value : null,
-                AmountOff = discount.ValueType == DiscountValueType.FixedAmount ? discount.Value : null
+                AmountOff = discount.ValueType == DiscountValueType.FixedAmount ? discount.Value : null,
+                MinimumPurchaseAmount = discount.RequirementType == DiscountRequirementType.MinimumPurchaseAmount &&
+                                        discount.RequirementValue is > 0m
+                    ? discount.RequirementValue
+                    : null,
+                MinimumPurchaseQuantity = discount.RequirementType == DiscountRequirementType.MinimumQuantity &&
+                                          discount.RequirementValue is > 0m
+                    ? (int)Math.Ceiling(discount.RequirementValue.Value)
+                    : null
             };
 
             foreach (var product in products)

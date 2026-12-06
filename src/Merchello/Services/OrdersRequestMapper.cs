@@ -60,7 +60,8 @@ public class OrdersRequestMapper : IOrdersRequestMapper
             LineItems = request.LineItems,
             Carrier = request.Carrier,
             TrackingNumber = request.TrackingNumber,
-            TrackingUrl = request.TrackingUrl
+            TrackingUrl = request.TrackingUrl,
+            MarkAsShipped = request.MarkAsShipped
         };
 
     public UpdateShipmentParameters MapUpdateShipmentParameters(Guid shipmentId, UpdateShipmentDto request) =>
@@ -70,7 +71,8 @@ public class OrdersRequestMapper : IOrdersRequestMapper
             Carrier = request.Carrier,
             TrackingNumber = request.TrackingNumber,
             TrackingUrl = request.TrackingUrl,
-            ActualDeliveryDate = request.ActualDeliveryDate
+            ActualDeliveryDate = request.ActualDeliveryDate,
+            ClearActualDeliveryDate = request.ClearActualDeliveryDate
         };
 
     public UpdateShipmentStatusParameters MapUpdateShipmentStatusParameters(Guid shipmentId, UpdateShipmentStatusDto request) =>

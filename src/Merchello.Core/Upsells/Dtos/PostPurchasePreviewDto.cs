@@ -12,6 +12,7 @@ public class PostPurchasePreviewDto
     // Amounts in presentment (customer) currency
     public decimal UnitPrice { get; set; }
     public decimal SubTotal { get; set; }
+    public decimal DiscountDelta { get; set; }
     public decimal TaxAmount { get; set; }
     public decimal ShippingDelta { get; set; }
     public decimal Total { get; set; }
@@ -24,6 +25,7 @@ public class PostPurchasePreviewDto
     // Formatted for display
     public string FormattedUnitPrice { get; set; } = string.Empty;
     public string FormattedSubTotal { get; set; } = string.Empty;
+    public string FormattedDiscountDelta { get; set; } = string.Empty;
     public string FormattedTaxAmount { get; set; } = string.Empty;
     public string FormattedShippingDelta { get; set; } = string.Empty;
     public string FormattedTotal { get; set; } = string.Empty;

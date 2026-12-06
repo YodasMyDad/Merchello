@@ -14,14 +14,15 @@ import {
   type UpsellQueryParams,
 } from "@upsells/types/upsell.types.js";
 import { MerchelloApi } from "@api/merchello-api.js";
-import { getStoreSettings } from "@api/store-settings.js";
+import { getStoreSettings, subscribeStoreSettings } from "@api/store-settings.js";
 import type { PaginationState, PageChangeEventDetail } from "@shared/types/pagination.types.js";
 import "@shared/components/pagination.element.js";
 import "@shared/components/merchello-empty-state.element.js";
 import { MERCHELLO_CREATE_UPSELL_MODAL } from "@upsells/modals/create-upsell-modal.token.js";
-import { navigateToUpsellDetail } from "@shared/utils/navigation.js";
+import { getUpsellDetailHref, navigateToUpsellDetail } from "@shared/utils/navigation.js";
 import { formatCurrency, formatNumber } from "@shared/utils/formatting.js";
 import { collectionLayoutStyles } from "@shared/styles/collection-layout.styles.js";
+import { badgeStyles } from "@shared/styles/badge.styles.js";
 
 @customElement("merchello-upsells-list")
 export class MerchelloUpsellsListElement extends UmbElementMixin(LitElement) {
@@ -35,6 +36,9 @@ export class MerchelloUpsellsListElement extends UmbElementMixin(LitElement) {
   @state() private _activeTab = "all";
   @state() private _selectedUpsells: Set<string> = new Set();
   @state() private _searchTerm = "";
+  @state() private _displayLocationFilter = 0;
+  @state() private _orderBy: UpsellOrderBy = UpsellOrderBy.DateCreated;
+  @state() private _descending = true;
   @state() private _isDeleting = false;
   @state() private _isBulkActionRunning = false;
 
@@ -42,8 +46,10 @@ export class MerchelloUpsellsListElement extends UmbElementMixin(LitElement) {
   #modalManager?: UmbModalManagerContext;
   #notificationContext?: UmbNotificationContext;
   #isConnected = false;
+  #loadRequestId = 0;
   #currencyCode?: string;
   #currencySymbol?: string;
+  #unsubscribeStoreSettings?: () => void;
 
   constructor() {
     super();
@@ -58,7 +64,12 @@ export class MerchelloUpsellsListElement extends UmbElementMixin(LitElement) {
   override connectedCallback(): void {
     super.connectedCallback();
     this.#isConnected = true;
-    this._initializeAndLoad();
+    this.#unsubscribeStoreSettings = subscribeStoreSettings((settings) => {
+      this.#currencyCode = settings.currencyCode;
+      this.#currencySymbol = settings.currencySymbol;
+      this.requestUpdate();
+    });
+    void this._initializeAndLoad();
   }
 
   private async _initializeAndLoad(): Promise<void> {
@@ -67,30 +78,38 @@ export class MerchelloUpsellsListElement extends UmbElementMixin(LitElement) {
     this._pageSize = settings.defaultPaginationPageSize;
     this.#currencyCode = settings.currencyCode;
     this.#currencySymbol = settings.currencySymbol;
-    this._loadUpsells();
+    void this._loadUpsells();
   }
 
   override disconnectedCallback(): void {
     super.disconnectedCallback();
     this.#isConnected = false;
+    this.#unsubscribeStoreSettings?.();
+    this.#unsubscribeStoreSettings = undefined;
     if (this._searchDebounceTimer) {
       clearTimeout(this._searchDebounceTimer);
+      this._searchDebounceTimer = null;
     }
   }
 
   private async _loadUpsells(): Promise<void> {
+    const requestId = ++this.#loadRequestId;
     this._isLoading = true;
     this._errorMessage = null;
 
     const params: UpsellQueryParams = {
       page: this._page,
       pageSize: this._pageSize,
-      orderBy: UpsellOrderBy.DateCreated,
-      descending: true,
+      orderBy: this._orderBy,
+      descending: this._descending,
     };
 
     if (this._searchTerm.trim()) {
       params.search = this._searchTerm.trim();
+    }
+
+    if (this._displayLocationFilter > 0) {
+      params.displayLocation = this._displayLocationFilter;
     }
 
     if (this._activeTab === "active") {
@@ -107,7 +126,7 @@ export class MerchelloUpsellsListElement extends UmbElementMixin(LitElement) {
 
     const { data, error } = await MerchelloApi.getUpsells(params);
 
-    if (!this.#isConnected) return;
+    if (!this.#isConnected || requestId !== this.#loadRequestId) return;
 
     if (error) {
       this._errorMessage = error.message;
@@ -124,33 +143,81 @@ export class MerchelloUpsellsListElement extends UmbElementMixin(LitElement) {
     this._isLoading = false;
   }
 
+  private _hasActiveFilters(): boolean {
+    return (
+      this._activeTab !== "all" ||
+      this._searchTerm.trim().length > 0 ||
+      this._displayLocationFilter > 0
+    );
+  }
+
+  private _handleClearFilters(): void {
+    if (this._searchDebounceTimer) {
+      clearTimeout(this._searchDebounceTimer);
+      this._searchDebounceTimer = null;
+    }
+    this._activeTab = "all";
+    this._searchTerm = "";
+    this._displayLocationFilter = 0;
+    this._page = 1;
+    this._selectedUpsells = new Set();
+    void this._loadUpsells();
+  }
+
   private _handleTabClick(tab: string): void {
     this._activeTab = tab;
     this._page = 1;
-    this._loadUpsells();
+    this._selectedUpsells = new Set();
+    void this._loadUpsells();
   }
 
   private _handleSearchInput(e: Event): void {
     const value = (e.target as HTMLInputElement).value;
+    this._searchTerm = value;
     if (this._searchDebounceTimer) {
       clearTimeout(this._searchDebounceTimer);
     }
     this._searchDebounceTimer = setTimeout(() => {
-      this._searchTerm = value;
+      this._searchDebounceTimer = null;
       this._page = 1;
-      this._loadUpsells();
+      this._selectedUpsells = new Set();
+      void this._loadUpsells();
     }, 300);
   }
 
   private _handleSearchClear(): void {
+    if (this._searchDebounceTimer) {
+      clearTimeout(this._searchDebounceTimer);
+      this._searchDebounceTimer = null;
+    }
     this._searchTerm = "";
     this._page = 1;
-    this._loadUpsells();
+    this._selectedUpsells = new Set();
+    void this._loadUpsells();
+  }
+
+  private _handleLocationFilterChange(e: Event): void {
+    const raw = Number((e.target as HTMLSelectElement).value);
+    this._displayLocationFilter = Number.isFinite(raw) ? raw : 0;
+    this._page = 1;
+    this._selectedUpsells = new Set();
+    void this._loadUpsells();
+  }
+
+  private _handleSortChange(e: Event): void {
+    const value = (e.target as HTMLSelectElement).value;
+    const [field, dir] = value.split(":");
+    this._orderBy = (field as UpsellOrderBy) || UpsellOrderBy.DateCreated;
+    this._descending = dir !== "asc";
+    this._page = 1;
+    this._selectedUpsells = new Set();
+    void this._loadUpsells();
   }
 
   private _handlePageChange(e: CustomEvent<PageChangeEventDetail>): void {
     this._page = e.detail.page;
-    this._loadUpsells();
+    this._selectedUpsells = new Set();
+    void this._loadUpsells();
   }
 
   private _getPaginationState(): PaginationState {
@@ -162,7 +229,18 @@ export class MerchelloUpsellsListElement extends UmbElementMixin(LitElement) {
     };
   }
 
-  private _handleRowClick(upsell: UpsellListItemDto): void {
+  private _isAnchorClick(e: Event): boolean {
+    const anchor = e
+      .composedPath()
+      .find((elem): elem is HTMLAnchorElement | SVGAElement => {
+        const isSvgAnchor = typeof SVGAElement !== "undefined" && elem instanceof SVGAElement;
+        return elem instanceof HTMLAnchorElement || isSvgAnchor;
+      });
+    return anchor !== undefined;
+  }
+
+  private _handleRowClick(e: Event, upsell: UpsellListItemDto): void {
+    if (this._isAnchorClick(e)) return;
     navigateToUpsellDetail(upsell.id);
   }
 
@@ -357,9 +435,14 @@ export class MerchelloUpsellsListElement extends UmbElementMixin(LitElement) {
     }
   }
 
-  private _formatCtr(impressions: number, clicks: number): string {
-    if (impressions === 0) return "0%";
-    return `${formatNumber((clicks / impressions) * 100, 1)}%`;
+  private _shouldShowCheckoutMode(upsell: UpsellListItemDto): boolean {
+    const hasCheckoutOrConfirmation =
+      (upsell.displayLocation & (UpsellDisplayLocation.Checkout | UpsellDisplayLocation.Confirmation)) !== 0;
+    return hasCheckoutOrConfirmation;
+  }
+
+  private _formatCtr(clickThroughRate: number): string {
+    return `${formatNumber(clickThroughRate ?? 0, 1)}%`;
   }
 
   private _renderTable(): unknown {
@@ -367,12 +450,13 @@ export class MerchelloUpsellsListElement extends UmbElementMixin(LitElement) {
     const someSelected = this._selectedUpsells.size > 0 && !allSelected;
 
     return html`
-      <div class="table-wrapper">
+      <div class="table-container">
         <uui-table>
           <uui-table-head>
             <uui-table-head-cell style="width: 40px;">
               <uui-checkbox
-                aria-label="Select all"
+                label="Select all upsells"
+                aria-label="Select all upsells"
                 .checked=${allSelected}
                 .indeterminate=${someSelected}
                 @change=${(e: Event) => this._handleSelectAll((e.target as HTMLInputElement).checked)}
@@ -391,11 +475,12 @@ export class MerchelloUpsellsListElement extends UmbElementMixin(LitElement) {
           ${this._upsells.map(
             (upsell) => html`
               <uui-table-row
-                @click=${() => this._handleRowClick(upsell)}
+                @click=${(e: Event) => this._handleRowClick(e, upsell)}
                 style="cursor: pointer;"
               >
                 <uui-table-cell @click=${(e: Event) => e.stopPropagation()}>
                   <uui-checkbox
+                    label=${`Select ${upsell.name?.trim() || upsell.id}`}
                     aria-label=${`Select ${upsell.name?.trim() || upsell.id}`}
                     .checked=${this._selectedUpsells.has(upsell.id)}
                     @change=${(e: Event) =>
@@ -404,22 +489,30 @@ export class MerchelloUpsellsListElement extends UmbElementMixin(LitElement) {
                 </uui-table-cell>
                 <uui-table-cell>
                   <div class="name-cell">
-                    <strong>${upsell.name}</strong>
+                    <a
+                      class="name-link"
+                      href=${getUpsellDetailHref(upsell.id)}
+                    >
+                      ${upsell.name}
+                    </a>
                     ${upsell.heading ? html`<small class="heading-preview">${upsell.heading}</small>` : nothing}
                   </div>
                 </uui-table-cell>
                 <uui-table-cell>
-                  <uui-tag look="secondary" color=${upsell.statusColor}>${upsell.statusLabel}</uui-tag>
+                  <span class="badge ${upsell.statusColor}">${upsell.statusLabel}</span>
                 </uui-table-cell>
                 <uui-table-cell>
                   <div class="display-cell">
-                    <span class="checkout-mode-label">${this._getCheckoutModeLabel(upsell.checkoutMode)}</span>
+                    ${this._shouldShowCheckoutMode(upsell)
+                      ? html`<span class="checkout-mode-label">${this._getCheckoutModeLabel(upsell.checkoutMode)}</span>`
+                      : nothing}
                     <div class="display-icons">
                       ${this._getDisplayLocationIcons(upsell.displayLocation).map(
                         (icon) =>
                           html`<uui-icon
                             name=${icon}
                             title=${this._getDisplayLocationIconLabel(icon)}
+                            aria-label=${this._getDisplayLocationIconLabel(icon)}
                           ></uui-icon>`
                       )}
                     </div>
@@ -433,7 +526,7 @@ export class MerchelloUpsellsListElement extends UmbElementMixin(LitElement) {
                   </span>
                 </uui-table-cell>
                 <uui-table-cell style="text-align: right;">${formatNumber(upsell.totalImpressions)}</uui-table-cell>
-                <uui-table-cell style="text-align: right;">${this._formatCtr(upsell.totalImpressions, upsell.totalClicks)}</uui-table-cell>
+                <uui-table-cell style="text-align: right;">${this._formatCtr(upsell.clickThroughRate)}</uui-table-cell>
                 <uui-table-cell style="text-align: right;">${formatNumber(upsell.totalConversions)}</uui-table-cell>
                 <uui-table-cell style="text-align: right;">${formatCurrency(upsell.totalRevenue, this.#currencyCode, this.#currencySymbol)}</uui-table-cell>
               </uui-table-row>
@@ -467,9 +560,24 @@ export class MerchelloUpsellsListElement extends UmbElementMixin(LitElement) {
       return this._renderErrorState();
     }
     if (this._upsells.length === 0) {
+      if (this._hasActiveFilters()) {
+        return html`
+          <merchello-empty-state
+            icon="icon-search"
+            headline="No matching upsells"
+            message="No upsells match your current status, location, or search filters.">
+            <uui-button
+              slot="actions"
+              look="secondary"
+              label="Clear filters"
+              @click=${this._handleClearFilters}
+            >Clear filters</uui-button>
+          </merchello-empty-state>
+        `;
+      }
       return html`
         <merchello-empty-state
-          icon="icon-trending-up"
+          icon="icon-chart-curve"
           headline="No upsells found"
           message="Create your first upsell rule to recommend products to your customers.">
           <uui-button
@@ -491,23 +599,53 @@ export class MerchelloUpsellsListElement extends UmbElementMixin(LitElement) {
         <div class="upsells-container layout-container">
           <div class="filters">
             <div class="filters-top">
-              <div class="search-box">
-                <uui-input
-                  type="text"
-                  placeholder="Search upsells by name..."
-                  .value=${this._searchTerm}
-                  @input=${this._handleSearchInput}
-                  label="Search upsells"
-                >
-                  <uui-icon name="icon-search" slot="prepend"></uui-icon>
-                  ${this._searchTerm
-                    ? html`
-                        <uui-button slot="append" compact look="secondary" label="Clear search" @click=${this._handleSearchClear}>
-                          <uui-icon name="icon-wrong"></uui-icon>
-                        </uui-button>
-                      `
-                    : nothing}
-                </uui-input>
+              <div class="filter-controls">
+                <div class="search-box">
+                  <uui-input
+                    type="text"
+                    placeholder="Search upsells by name..."
+                    .value=${this._searchTerm}
+                    @input=${this._handleSearchInput}
+                    label="Search upsells"
+                  >
+                    <uui-icon name="icon-search" slot="prepend"></uui-icon>
+                    ${this._searchTerm
+                      ? html`
+                          <uui-button slot="append" compact look="secondary" label="Clear search" @click=${this._handleSearchClear}>
+                            <uui-icon name="icon-wrong"></uui-icon>
+                          </uui-button>
+                        `
+                      : nothing}
+                  </uui-input>
+                </div>
+
+                <uui-select
+                  class="filter-select"
+                  label="Filter by display location"
+                  .options=${[
+                    { name: "All locations", value: "0", selected: this._displayLocationFilter === 0 },
+                    { name: "Checkout", value: String(UpsellDisplayLocation.Checkout), selected: this._displayLocationFilter === UpsellDisplayLocation.Checkout },
+                    { name: "Basket", value: String(UpsellDisplayLocation.Basket), selected: this._displayLocationFilter === UpsellDisplayLocation.Basket },
+                    { name: "Product page", value: String(UpsellDisplayLocation.ProductPage), selected: this._displayLocationFilter === UpsellDisplayLocation.ProductPage },
+                    { name: "Email", value: String(UpsellDisplayLocation.Email), selected: this._displayLocationFilter === UpsellDisplayLocation.Email },
+                    { name: "Confirmation", value: String(UpsellDisplayLocation.Confirmation), selected: this._displayLocationFilter === UpsellDisplayLocation.Confirmation },
+                  ]}
+                  @change=${this._handleLocationFilterChange}
+                ></uui-select>
+
+                <uui-select
+                  class="filter-select"
+                  label="Sort upsells"
+                  .options=${[
+                    { name: "Newest first", value: `${UpsellOrderBy.DateCreated}:desc`, selected: this._orderBy === UpsellOrderBy.DateCreated && this._descending },
+                    { name: "Oldest first", value: `${UpsellOrderBy.DateCreated}:asc`, selected: this._orderBy === UpsellOrderBy.DateCreated && !this._descending },
+                    { name: "Priority (highest first)", value: `${UpsellOrderBy.Priority}:asc`, selected: this._orderBy === UpsellOrderBy.Priority && !this._descending },
+                    { name: "Name (A-Z)", value: `${UpsellOrderBy.Name}:asc`, selected: this._orderBy === UpsellOrderBy.Name && !this._descending },
+                    { name: "Name (Z-A)", value: `${UpsellOrderBy.Name}:desc`, selected: this._orderBy === UpsellOrderBy.Name && this._descending },
+                    { name: "Status", value: `${UpsellOrderBy.Status}:asc`, selected: this._orderBy === UpsellOrderBy.Status },
+                  ]}
+                  @change=${this._handleSortChange}
+                ></uui-select>
               </div>
               <div class="header-actions">
                 ${this._selectedUpsells.size > 0
@@ -564,6 +702,7 @@ export class MerchelloUpsellsListElement extends UmbElementMixin(LitElement) {
 
   static override readonly styles = [
     collectionLayoutStyles,
+    badgeStyles,
     css`
     :host {
       display: block;
@@ -571,8 +710,23 @@ export class MerchelloUpsellsListElement extends UmbElementMixin(LitElement) {
       background: var(--uui-color-background);
     }
 
+    .filter-controls {
+      display: flex;
+      flex-wrap: wrap;
+      gap: var(--uui-size-space-3);
+      align-items: center;
+      flex: 1;
+      min-width: 0;
+    }
+
     .search-box {
-      max-width: 400px;
+      max-width: 360px;
+      flex: 1;
+      min-width: 200px;
+    }
+
+    .filter-select {
+      min-width: 170px;
     }
 
     .search-box uui-icon[slot="prepend"] {
@@ -580,7 +734,7 @@ export class MerchelloUpsellsListElement extends UmbElementMixin(LitElement) {
       color: var(--uui-color-text-alt);
     }
 
-    .table-wrapper {
+    .table-container {
       overflow-x: auto;
       border: 1px solid var(--uui-color-border);
       border-radius: var(--uui-border-radius);
@@ -595,6 +749,17 @@ export class MerchelloUpsellsListElement extends UmbElementMixin(LitElement) {
       display: flex;
       flex-direction: column;
       gap: 2px;
+    }
+
+    .name-link {
+      font-weight: 600;
+      color: var(--uui-color-interactive);
+      text-decoration: none;
+    }
+
+    .name-link:hover {
+      color: var(--uui-color-interactive-emphasis);
+      text-decoration: underline;
     }
 
     .heading-preview {

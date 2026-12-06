@@ -31,6 +31,15 @@ public interface IDiscountEngine
         CancellationToken ct = default);
 
     /// <summary>
+    /// Validates an already-loaded discount against the given context
+    /// (status, schedule, usage limits, customer eligibility, minimum requirements, target products, duplicates).
+    /// </summary>
+    Task<DiscountValidationResult> ValidateDiscountAsync(
+        Discount discount,
+        DiscountContext context,
+        CancellationToken ct = default);
+
+    /// <summary>
     /// Calculates the discount amount for a single discount.
     /// </summary>
     /// <param name="discount">The discount to calculate.</param>

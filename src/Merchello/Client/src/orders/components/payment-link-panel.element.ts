@@ -1,13 +1,16 @@
 import { LitElement, html, css, nothing } from "@umbraco-cms/backoffice/external/lit";
 import { customElement, state, property } from "@umbraco-cms/backoffice/external/lit";
 import { UmbElementMixin } from "@umbraco-cms/backoffice/element-api";
+import { UMB_MODAL_MANAGER_CONTEXT, UMB_CONFIRM_MODAL } from "@umbraco-cms/backoffice/modal";
+import type { UmbModalManagerContext } from "@umbraco-cms/backoffice/modal";
+import { UMB_NOTIFICATION_CONTEXT } from "@umbraco-cms/backoffice/notification";
+import type { UmbNotificationContext } from "@umbraco-cms/backoffice/notification";
 import { MerchelloApi } from "@api/merchello-api.js";
-import { formatCurrency, formatShortDate } from "@shared/utils/formatting.js";
+import { formatCurrency, formatDateTime } from "@shared/utils/formatting.js";
 import type { PaymentLinkInfoDto, PaymentLinkProviderDto } from "@payment-providers/types/payment-providers.types.js";
 
 /**
  * Payment link panel for generating and managing shareable payment links.
- * Allows staff to create payment links for invoices using Stripe or PayPal.
  */
 @customElement("merchello-payment-link-panel")
 export class MerchelloPaymentLinkPanelElement extends UmbElementMixin(LitElement) {
@@ -15,6 +18,8 @@ export class MerchelloPaymentLinkPanelElement extends UmbElementMixin(LitElement
   @property({ type: String }) currencyCode: string = "";
   @property({ type: String }) currencySymbol: string = "";
   @property({ type: Number }) balanceDue: number = 0;
+  @property({ type: Boolean }) isCancelled: boolean = false;
+  @property({ type: Number }) refreshTrigger: number = 0;
 
   @state() private _providers: PaymentLinkProviderDto[] = [];
   @state() private _linkInfo: PaymentLinkInfoDto | null = null;
@@ -25,10 +30,22 @@ export class MerchelloPaymentLinkPanelElement extends UmbElementMixin(LitElement
   @state() private _errorMessage: string | null = null;
   @state() private _copySuccess: boolean = false;
 
+  #modalManager?: UmbModalManagerContext;
+  #notificationContext?: UmbNotificationContext;
   #isConnected = false;
   #loadedInvoiceId?: string;
   #loadRequestId = 0;
   #copySuccessTimer?: ReturnType<typeof setTimeout>;
+
+  constructor() {
+    super();
+    this.consumeContext(UMB_MODAL_MANAGER_CONTEXT, (context) => {
+      this.#modalManager = context;
+    });
+    this.consumeContext(UMB_NOTIFICATION_CONTEXT, (context) => {
+      this.#notificationContext = context;
+    });
+  }
 
   override connectedCallback(): void {
     super.connectedCallback();
@@ -53,7 +70,21 @@ export class MerchelloPaymentLinkPanelElement extends UmbElementMixin(LitElement
     if (changedProperties.has("invoiceId") && this.invoiceId && this.#loadedInvoiceId !== this.invoiceId) {
       this.#loadedInvoiceId = this.invoiceId;
       void this._loadData();
+      return;
     }
+
+    if (
+      this.invoiceId &&
+      ((changedProperties.has("balanceDue") && changedProperties.get("balanceDue") !== undefined) ||
+        (changedProperties.has("isCancelled") && changedProperties.get("isCancelled") !== undefined) ||
+        (changedProperties.has("refreshTrigger") && changedProperties.get("refreshTrigger") !== undefined))
+    ) {
+      void this._loadData();
+    }
+  }
+
+  public reload(): Promise<void> {
+    return this._loadData();
   }
 
   private async _loadData(): Promise<void> {
@@ -84,11 +115,11 @@ export class MerchelloPaymentLinkPanelElement extends UmbElementMixin(LitElement
         this._selectedProvider = this._providers[0].alias;
       }
 
-      // Link might not exist (404), that's okay
-      if (!linkResult.error) {
-        this._linkInfo = linkResult.data ?? null;
-      } else {
+      if (linkResult.error) {
+        this._errorMessage = linkResult.error.message;
         this._linkInfo = null;
+      } else {
+        this._linkInfo = linkResult.data ?? null;
       }
     } catch (err) {
       if (!this.#isConnected || requestId !== this.#loadRequestId) return;
@@ -100,16 +131,18 @@ export class MerchelloPaymentLinkPanelElement extends UmbElementMixin(LitElement
     }
   }
 
-  private async _generateLink(): Promise<void> {
-    if (this._isGenerating || !this.invoiceId || !this._selectedProvider) return;
+  private async _generateLink(providerAliasOverride?: string): Promise<void> {
+    const providerAlias = providerAliasOverride || this._selectedProvider;
+    if (this._isGenerating || !this.invoiceId || !providerAlias) return;
 
+    const isRegenerating = Boolean(this._linkInfo?.hasActiveLink);
     this._isGenerating = true;
     this._errorMessage = null;
 
     try {
       const result = await MerchelloApi.createPaymentLink({
         invoiceId: this.invoiceId,
-        providerAlias: this._selectedProvider,
+        providerAlias,
       });
 
       if (!this.#isConnected) return;
@@ -118,6 +151,14 @@ export class MerchelloPaymentLinkPanelElement extends UmbElementMixin(LitElement
         this._errorMessage = result.error.message;
       } else if (result.data) {
         this._linkInfo = result.data;
+        this.#notificationContext?.peek("positive", {
+          data: {
+            headline: isRegenerating ? "Payment Link Regenerated" : "Payment Link Created",
+            message: isRegenerating
+              ? "A new payment link has been generated for the updated balance."
+              : "Shareable payment link is ready to copy.",
+          },
+        });
         this.dispatchEvent(new CustomEvent("payment-link-created", {
           detail: { invoiceId: this.invoiceId, link: result.data },
           bubbles: true,
@@ -135,6 +176,23 @@ export class MerchelloPaymentLinkPanelElement extends UmbElementMixin(LitElement
   private async _deactivateLink(): Promise<void> {
     if (this._isDeactivating || !this.invoiceId) return;
 
+    if (this.#modalManager) {
+      const confirmModal = this.#modalManager.open(this, UMB_CONFIRM_MODAL, {
+        data: {
+          headline: "Deactivate Payment Link",
+          content: "Customers who open this URL will no longer be able to pay using it. You can generate a new link later.",
+          confirmLabel: "Deactivate",
+          color: "danger",
+        },
+      });
+      try {
+        await confirmModal.onSubmit();
+      } catch {
+        return;
+      }
+      if (!this.#isConnected) return;
+    }
+
     this._isDeactivating = true;
     this._errorMessage = null;
 
@@ -147,6 +205,9 @@ export class MerchelloPaymentLinkPanelElement extends UmbElementMixin(LitElement
         this._errorMessage = result.error.message;
       } else {
         this._linkInfo = null;
+        this.#notificationContext?.peek("positive", {
+          data: { headline: "Payment Link Deactivated", message: "The payment link has been deactivated." },
+        });
         this.dispatchEvent(new CustomEvent("payment-link-deactivated", {
           detail: { invoiceId: this.invoiceId },
           bubbles: true,
@@ -165,9 +226,23 @@ export class MerchelloPaymentLinkPanelElement extends UmbElementMixin(LitElement
     if (!this._linkInfo?.paymentUrl) return;
 
     try {
-      await navigator.clipboard.writeText(this._linkInfo.paymentUrl);
+      if (navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(this._linkInfo.paymentUrl);
+      } else {
+        const textarea = document.createElement("textarea");
+        textarea.value = this._linkInfo.paymentUrl;
+        textarea.style.position = "fixed";
+        textarea.style.opacity = "0";
+        document.body.appendChild(textarea);
+        textarea.select();
+        document.execCommand("copy");
+        document.body.removeChild(textarea);
+      }
       if (!this.#isConnected) return;
       this._copySuccess = true;
+      this.#notificationContext?.peek("positive", {
+        data: { headline: "Copied", message: "Payment link copied to clipboard." },
+      });
       if (this.#copySuccessTimer) {
         clearTimeout(this.#copySuccessTimer);
       }
@@ -179,8 +254,18 @@ export class MerchelloPaymentLinkPanelElement extends UmbElementMixin(LitElement
       }, 2000);
     } catch {
       if (this.#isConnected) {
-        this._errorMessage = "Failed to copy to clipboard";
+        this._errorMessage = "Failed to copy payment link to clipboard";
       }
+    }
+  }
+
+  private _isSafeHttpUrl(url?: string): boolean {
+    if (!url) return false;
+    try {
+      const parsed = new URL(url);
+      return parsed.protocol === "https:" || parsed.protocol === "http:";
+    } catch {
+      return false;
     }
   }
 
@@ -191,6 +276,10 @@ export class MerchelloPaymentLinkPanelElement extends UmbElementMixin(LitElement
 
   private _renderActiveLink(): unknown {
     if (!this._linkInfo?.hasActiveLink) return nothing;
+
+    const linkCurrency = this._linkInfo.currencyCode || this.currencyCode;
+    const isSafeUrl = this._isSafeHttpUrl(this._linkInfo.paymentUrl);
+    const regenerateProvider = this._linkInfo.providerAlias || this._selectedProvider;
 
     return html`
       <div class="active-link">
@@ -203,6 +292,19 @@ export class MerchelloPaymentLinkPanelElement extends UmbElementMixin(LitElement
             ? html`<span class="link-provider">${this._linkInfo.providerDisplayName}</span>`
             : nothing}
         </div>
+
+        ${this._linkInfo.isAmountStale && this._linkInfo.amount != null
+          ? html`
+              <div class="stale-warning" role="status">
+                <uui-icon name="icon-alert"></uui-icon>
+                <span>
+                  This link was created for ${formatCurrency(this._linkInfo.amount, linkCurrency, this.currencySymbol)},
+                  but the current balance due is ${formatCurrency(this.balanceDue, this.currencyCode, this.currencySymbol)}.
+                  Regenerate the link to match the updated balance.
+                </span>
+              </div>
+            `
+          : nothing}
 
         <div class="link-url-container">
           <uui-input
@@ -223,56 +325,104 @@ export class MerchelloPaymentLinkPanelElement extends UmbElementMixin(LitElement
               ? html`<uui-icon name="icon-check"></uui-icon> Copied!`
               : html`<uui-icon name="icon-documents"></uui-icon> Copy`}
           </uui-button>
+          ${isSafeUrl
+            ? html`
+                <uui-button
+                  look="secondary"
+                  compact
+                  label="Open payment link in new tab"
+                  href=${this._linkInfo.paymentUrl!}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                >
+                  <uui-icon name="icon-out"></uui-icon>
+                  Open
+                </uui-button>
+              `
+            : nothing}
         </div>
 
         <div class="link-meta">
+          ${this._linkInfo.amount != null
+            ? html`<span>Link amount: <strong>${formatCurrency(this._linkInfo.amount, linkCurrency, this.currencySymbol)}</strong></span>`
+            : nothing}
           ${this._linkInfo.createdBy
             ? html`<span>Created by ${this._linkInfo.createdBy}</span>`
             : nothing}
           ${this._linkInfo.createdAt
-            ? html`<span>${formatShortDate(this._linkInfo.createdAt)}</span>`
+            ? html`<span>${formatDateTime(this._linkInfo.createdAt)}</span>`
             : nothing}
         </div>
 
-        <uui-button
-          look="secondary"
-          color="danger"
-          label="Deactivate payment link"
-          @click=${this._deactivateLink}
-          ?disabled=${this._isDeactivating}
-        >
-          ${this._isDeactivating
-            ? html`<uui-loader-bar></uui-loader-bar>`
-            : html`<uui-icon name="icon-delete"></uui-icon> Deactivate Link`}
-        </uui-button>
+        <div class="link-actions">
+          ${this.balanceDue > 0 && regenerateProvider
+            ? html`
+                <uui-button
+                  look="secondary"
+                  label="Regenerate payment link"
+                  @click=${() => this._generateLink(regenerateProvider)}
+                  ?disabled=${this._isGenerating || this._isDeactivating}
+                >
+                  ${this._isGenerating
+                    ? html`<uui-loader-circle></uui-loader-circle> Regenerating...`
+                    : html`<uui-icon name="icon-refresh"></uui-icon> Regenerate Link`}
+                </uui-button>
+              `
+            : nothing}
+          <uui-button
+            look="secondary"
+            color="danger"
+            label="Deactivate payment link"
+            @click=${this._deactivateLink}
+            ?disabled=${this._isDeactivating || this._isGenerating}
+          >
+            ${this._isDeactivating
+              ? html`<uui-loader-circle></uui-loader-circle> Deactivating...`
+              : html`<uui-icon name="icon-delete"></uui-icon> Deactivate Link`}
+          </uui-button>
+        </div>
       </div>
     `;
   }
 
   private _renderPaidStatus(): unknown {
-    if (!this._linkInfo?.isPaid) return nothing;
+    if (this.isCancelled || this._linkInfo?.isCancelled) {
+      return html`
+        <div class="no-providers">
+          <uui-icon name="icon-info"></uui-icon>
+          <span>Payment links are unavailable for cancelled invoices.</span>
+        </div>
+      `;
+    }
+
+    if (!this._linkInfo?.isPaid && this.balanceDue > 0) return nothing;
 
     return html`
       <div class="paid-status">
         <uui-icon name="icon-check"></uui-icon>
-        <span>Payment received ${this._linkInfo.providerDisplayName ? `via ${this._linkInfo.providerDisplayName}` : ""}</span>
-        ${this._linkInfo.createdAt
-          ? html`<span class="paid-date">${formatShortDate(this._linkInfo.createdAt)}</span>`
-          : nothing}
+        <span>Invoice is paid in full. No payment link is needed.</span>
       </div>
     `;
   }
 
   private _renderGenerator(): unknown {
-    // Don't show generator if already have an active link or invoice is paid
-    if (this._linkInfo?.hasActiveLink || this._linkInfo?.isPaid) return nothing;
+    // Don't show generator if active link exists, invoice is paid/settled, or invoice is cancelled
+    if (
+      this._linkInfo?.hasActiveLink ||
+      this._linkInfo?.isPaid ||
+      this._linkInfo?.isCancelled ||
+      this.isCancelled ||
+      this.balanceDue <= 0
+    ) {
+      return nothing;
+    }
 
     // Don't show if no providers support payment links
     if (this._providers.length === 0) {
       return html`
         <div class="no-providers">
           <uui-icon name="icon-info"></uui-icon>
-          <span>No payment providers configured that support payment links. Enable Stripe or PayPal to use this feature.</span>
+          <span>No enabled payment providers currently support payment links. Enable a compatible payment provider in Settings to use this feature.</span>
         </div>
       `;
     }
@@ -295,11 +445,11 @@ export class MerchelloPaymentLinkPanelElement extends UmbElementMixin(LitElement
             look="primary"
             color="positive"
             label="Generate payment link"
-            @click=${this._generateLink}
+            @click=${() => this._generateLink()}
             ?disabled=${this._isGenerating || !this._selectedProvider}
           >
             ${this._isGenerating
-              ? html`<uui-loader-bar></uui-loader-bar>`
+              ? html`<uui-loader-circle></uui-loader-circle> Generating...`
               : html`<uui-icon name="icon-link"></uui-icon> Generate Link`}
           </uui-button>
         </div>
@@ -310,29 +460,36 @@ export class MerchelloPaymentLinkPanelElement extends UmbElementMixin(LitElement
   override render() {
     if (this._isLoading) {
       return html`
-        <div class="loading">
+        <div class="loading" role="status" aria-label="Loading payment link">
           <uui-loader></uui-loader>
         </div>
       `;
     }
 
+    const displayAmount = this._linkInfo?.hasActiveLink && this._linkInfo.amount != null
+      ? this._linkInfo.amount
+      : this.balanceDue;
+    const displayCurrency = this._linkInfo?.hasActiveLink && this._linkInfo.currencyCode
+      ? this._linkInfo.currencyCode
+      : this.currencyCode;
+
     return html`
       <div class="payment-link-panel">
         <div class="panel-header-row">
           <h3>Payment Link</h3>
-          ${this.currencyCode && this.balanceDue > 0 && !this._linkInfo?.isPaid
+          ${displayCurrency && displayAmount > 0 && !this._linkInfo?.isPaid && !this.isCancelled && !this._linkInfo?.isCancelled
             ? html`<span class="link-amount-badge">
-                Charges ${formatCurrency(this.balanceDue, this.currencyCode, this.currencySymbol)} (${this.currencyCode})
+                Charges ${formatCurrency(displayAmount, displayCurrency, this.currencySymbol)} (${displayCurrency})
               </span>`
             : nothing}
         </div>
 
         ${this._errorMessage
           ? html`
-              <div class="error">
+              <div class="error" role="alert">
                 <uui-icon name="icon-alert"></uui-icon>
                 <span>${this._errorMessage}</span>
-                <uui-button look="secondary" compact label="Dismiss" @click=${() => this._errorMessage = null}>
+                <uui-button look="secondary" compact label="Dismiss error" @click=${() => this._errorMessage = null}>
                   Dismiss
                 </uui-button>
               </div>
@@ -474,9 +631,27 @@ export class MerchelloPaymentLinkPanelElement extends UmbElementMixin(LitElement
 
     .link-meta {
       display: flex;
+      flex-wrap: wrap;
       gap: var(--uui-size-space-3);
       font-size: 0.75rem;
       color: var(--uui-color-text-alt);
+    }
+
+    .link-actions {
+      display: flex;
+      flex-wrap: wrap;
+      gap: var(--uui-size-space-2);
+    }
+
+    .stale-warning {
+      display: flex;
+      align-items: flex-start;
+      gap: var(--uui-size-space-2);
+      padding: var(--uui-size-space-3);
+      background: var(--uui-color-warning-standalone);
+      color: var(--uui-color-warning-contrast);
+      border-radius: var(--uui-border-radius);
+      font-size: 0.8125rem;
     }
 
     .paid-status {
@@ -487,21 +662,6 @@ export class MerchelloPaymentLinkPanelElement extends UmbElementMixin(LitElement
       background: var(--uui-color-positive-standalone);
       color: var(--uui-color-positive-contrast);
       border-radius: var(--uui-border-radius);
-    }
-
-    .paid-date {
-      margin-left: auto;
-      opacity: 0.8;
-    }
-
-    .provider-icon {
-      display: flex;
-      align-items: center;
-    }
-
-    .provider-icon :deep(svg) {
-      height: 20px;
-      width: auto;
     }
   `;
 }

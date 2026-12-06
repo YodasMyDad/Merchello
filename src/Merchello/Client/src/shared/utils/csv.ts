@@ -87,15 +87,18 @@ export function downloadCsv(content: string, filename: string): void {
 }
 
 /**
- * Format a date string for CSV export (YYYY-MM-DD format).
+ * Format a date string for CSV export in unambiguous ISO YYYY-MM-DD format.
  * @param dateString - ISO date string to format
- * @returns Formatted date string
+ * @returns Formatted date string (YYYY-MM-DD) or the original string if invalid
  */
 export function formatDateForCsv(dateString: string): string {
   const date = new Date(dateString);
-  return date.toLocaleDateString("en-GB", {    
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit",
-  });
+  if (Number.isNaN(date.getTime())) {
+    return dateString;
+  }
+
+  const year = date.getUTCFullYear();
+  const month = String(date.getUTCMonth() + 1).padStart(2, "0");
+  const day = String(date.getUTCDate()).padStart(2, "0");
+  return `${year}-${month}-${day}`;
 }

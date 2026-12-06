@@ -10,6 +10,8 @@ import { modalLayoutStyles } from "@shared/styles/modal-layout.styles.js";
 
 type PeriodOption = "last30" | "last60" | "last90" | "thisMonth" | "custom";
 
+const STATEMENT_FORM_ID = "MerchelloGenerateStatementForm";
+
 @customElement("merchello-generate-statement-modal")
 export class MerchelloGenerateStatementModalElement extends UmbModalBaseElement<
   GenerateStatementModalData,
@@ -117,10 +119,15 @@ export class MerchelloGenerateStatementModalElement extends UmbModalBaseElement<
     link.addEventListener("click", (e) => e.stopPropagation(), { once: true });
     link.click();
     document.body.removeChild(link);
-    URL.revokeObjectURL(url);
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
 
     this.value = { downloaded: true };
     this.modalContext?.submit();
+  }
+
+  private async _handleSubmit(e: SubmitEvent): Promise<void> {
+    e.preventDefault();
+    await this._handleGenerate();
   }
 
   private _handleCancel(): void {
@@ -130,82 +137,109 @@ export class MerchelloGenerateStatementModalElement extends UmbModalBaseElement<
 
   override render() {
     const customerName = this.data?.customerName ?? "Customer";
+    const currencyCode = this.data?.currencyCode;
 
     return html`
       <umb-body-layout headline="Generate Statement">
-        <div id="main">
-          ${this._error
-            ? html`<div class="error-banner">${this._error}</div>`
-            : nothing}
+        <uui-form>
+          <form id=${STATEMENT_FORM_ID} @submit=${this._handleSubmit}>
+            <div id="main">
+              ${this._error
+                ? html`
+                    <div class="error-banner" role="alert">
+                      <uui-icon name="icon-alert"></uui-icon>
+                      <span>${this._error}</span>
+                    </div>
+                  `
+                : nothing}
 
-          <p class="description">
-            Generate a PDF statement for <strong>${customerName}</strong> showing all
-            invoices, payments, and outstanding balance for the selected period.
-          </p>
+              <p class="description">
+                Generate a PDF statement for <strong>${customerName}</strong> showing all
+                invoices, payments, and outstanding balance for the selected period${currencyCode ? ` (${currencyCode})` : ""}.
+              </p>
 
-          <div class="form-row">
-            <label>Statement Period</label>
-            <div class="period-options">
-              ${this._renderPeriodOption("last30", "Last 30 Days")}
-              ${this._renderPeriodOption("last60", "Last 60 Days")}
-              ${this._renderPeriodOption("last90", "Last 90 Days")}
-              ${this._renderPeriodOption("thisMonth", "This Month")}
-              ${this._renderPeriodOption("custom", "Custom Range")}
-            </div>
-          </div>
-
-          ${this._periodOption === "custom"
-            ? html`
-                <div class="date-range">
-                  <div class="form-row">
-                    <label for="start-date">From</label>
-                    <uui-input
-                      id="start-date"
-                      type="date"
-                      .value=${this._customStartDate}
-                      @input=${(e: Event) =>
-                        (this._customStartDate = (e.target as HTMLInputElement).value)}
-                      label="Start date"
-                    ></uui-input>
-                  </div>
-                  <div class="form-row">
-                    <label for="end-date">To</label>
-                    <uui-input
-                      id="end-date"
-                      type="date"
-                      .value=${this._customEndDate}
-                      @input=${(e: Event) =>
-                        (this._customEndDate = (e.target as HTMLInputElement).value)}
-                      label="End date"
-                    ></uui-input>
+              <uui-box>
+                <div class="form-row">
+                  <uui-label>Statement Period</uui-label>
+                  <div class="period-options" role="radiogroup" aria-label="Statement period">
+                    ${this._renderPeriodOption("last30", "Last 30 Days")}
+                    ${this._renderPeriodOption("last60", "Last 60 Days")}
+                    ${this._renderPeriodOption("last90", "Last 90 Days")}
+                    ${this._renderPeriodOption("thisMonth", "This Month")}
+                    ${this._renderPeriodOption("custom", "Custom Range")}
                   </div>
                 </div>
-              `
-            : nothing}
 
-          <div class="info-note">
-            <uui-icon name="icon-info"></uui-icon>
-            <span>
-              The statement includes an aging summary showing current and overdue
-              amounts.
-            </span>
-          </div>
-        </div>
+                ${this._periodOption === "custom"
+                  ? html`
+                      <div class="date-range">
+                        <uui-form-layout-item>
+                          <uui-label slot="label" for="start-date" required>From</uui-label>
+                          <uui-input
+                            id="start-date"
+                            type="date"
+                            max=${this._customEndDate || ""}
+                            .value=${this._customStartDate}
+                            ?disabled=${this._isGenerating}
+                            required
+                            @input=${(e: Event) => {
+                              this._customStartDate = (e.target as HTMLInputElement).value;
+                              this._error = null;
+                            }}
+                            label="Start date"
+                          ></uui-input>
+                        </uui-form-layout-item>
+                        <uui-form-layout-item>
+                          <uui-label slot="label" for="end-date" required>To</uui-label>
+                          <uui-input
+                            id="end-date"
+                            type="date"
+                            min=${this._customStartDate || ""}
+                            .value=${this._customEndDate}
+                            ?disabled=${this._isGenerating}
+                            required
+                            @input=${(e: Event) => {
+                              this._customEndDate = (e.target as HTMLInputElement).value;
+                              this._error = null;
+                            }}
+                            label="End date"
+                          ></uui-input>
+                        </uui-form-layout-item>
+                      </div>
+                    `
+                  : nothing}
+              </uui-box>
 
-        <div slot="actions">
-          <uui-button label="Cancel" look="secondary" @click=${this._handleCancel}>
-            Cancel
-          </uui-button>
-          <uui-button
-            label="Download Statement"
-            look="primary"
-            color="positive"
-            ?disabled=${this._isGenerating}
-            @click=${this._handleGenerate}
-          >
-            ${this._isGenerating ? "Generating..." : "Download PDF"}
-          </uui-button>
-        </div>
+              <div class="info-note">
+                <uui-icon name="icon-info"></uui-icon>
+                <span>
+                  The statement includes an aging summary showing current and overdue amounts${currencyCode ? ` denominated in ${currencyCode} (or store currency for mixed-currency accounts)` : ""}.
+                </span>
+              </div>
+            </div>
+          </form>
+        </uui-form>
+
+        <uui-button
+          slot="actions"
+          label="Cancel"
+          look="secondary"
+          ?disabled=${this._isGenerating}
+          @click=${this._handleCancel}
+        >
+          Cancel
+        </uui-button>
+        <uui-button
+          slot="actions"
+          type="submit"
+          form=${STATEMENT_FORM_ID}
+          label="Download Statement"
+          look="primary"
+          color="positive"
+          ?disabled=${this._isGenerating}
+        >
+          ${this._isGenerating ? html`<uui-loader-circle></uui-loader-circle> Generating...` : "Download PDF"}
+        </uui-button>
       </umb-body-layout>
     `;
   }
@@ -216,7 +250,12 @@ export class MerchelloGenerateStatementModalElement extends UmbModalBaseElement<
       <uui-button
         label=${label}
         look=${isSelected ? "primary" : "outline"}
-        @click=${() => (this._periodOption = value)}
+        aria-pressed=${isSelected ? "true" : "false"}
+        ?disabled=${this._isGenerating}
+        @click=${() => {
+          this._periodOption = value;
+          this._error = null;
+        }}
       >
         ${label}
       </uui-button>

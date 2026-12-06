@@ -31,12 +31,32 @@ public class PaymentLinkInfoDto
     public string? CreatedBy { get; init; }
 
     /// <summary>
+    /// Amount the payment link was created for (in invoice currency).
+    /// </summary>
+    public decimal? Amount { get; init; }
+
+    /// <summary>
+    /// Currency code the payment link was created for.
+    /// </summary>
+    public string? CurrencyCode { get; init; }
+
+    /// <summary>
     /// Whether the invoice has been paid.
     /// </summary>
     public bool IsPaid { get; init; }
 
     /// <summary>
-    /// Whether there is an active (unpaid) payment link.
+    /// Whether the invoice is cancelled.
+    /// </summary>
+    public bool IsCancelled { get; init; }
+
+    /// <summary>
+    /// Whether the current invoice balance differs from the amount locked into this link.
+    /// </summary>
+    public bool IsAmountStale { get; init; }
+
+    /// <summary>
+    /// Whether there is an active (unpaid, non-cancelled) payment link.
     /// </summary>
     public bool HasActiveLink { get; init; }
 }

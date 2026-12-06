@@ -221,6 +221,29 @@ export interface CreateDiscountEligibilityRuleDto {
   eligibilityIds?: string[] | null;
 }
 
+/** Create Buy X Get Y config DTO */
+export interface CreateDiscountBuyXGetYConfigDto {
+  buyTriggerType: BuyXTriggerType;
+  buyTriggerValue: number;
+  buyTargetType: DiscountTargetType;
+  buyTargetIds?: string[] | null;
+  getQuantity: number;
+  getTargetType: DiscountTargetType;
+  getTargetIds?: string[] | null;
+  getValueType: DiscountValueType;
+  getValue: number;
+  selectionMethod: BuyXGetYSelectionMethod;
+}
+
+/** Create Free Shipping config DTO */
+export interface CreateDiscountFreeShippingConfigDto {
+  countryScope: FreeShippingCountryScope;
+  countryCodes?: string[] | null;
+  excludeRatesOverAmount: boolean;
+  excludeRatesOverValue?: number | null;
+  allowedShippingOptionIds?: string[] | null;
+}
+
 /** Create discount request DTO */
 export interface CreateDiscountDto {
   name: string;
@@ -247,6 +270,8 @@ export interface CreateDiscountDto {
   priority?: number;
   targetRules?: CreateDiscountTargetRuleDto[];
   eligibilityRules?: CreateDiscountEligibilityRuleDto[];
+  buyXGetYConfig?: CreateDiscountBuyXGetYConfigDto | null;
+  freeShippingConfig?: CreateDiscountFreeShippingConfigDto | null;
 }
 
 /** Update discount request DTO */
@@ -262,6 +287,14 @@ export interface UpdateDiscountDto extends CreateDiscountDto {
 // Query & Pagination
 // ============================================
 
+/** Discount sort order enum */
+export enum DiscountOrderBy {
+  DateCreated = "DateCreated",
+  Name = "Name",
+  Status = "Status",
+  UsageCount = "UsageCount",
+}
+
 /** Discount query parameters */
 export interface DiscountQueryParams {
   page?: number;
@@ -270,7 +303,7 @@ export interface DiscountQueryParams {
   status?: DiscountStatus | null;
   category?: DiscountCategory | null;
   method?: DiscountMethod | null;
-  orderBy?: string;
+  orderBy?: DiscountOrderBy | string;
   descending?: boolean;
 }
 
@@ -281,6 +314,8 @@ export interface DiscountPageDto {
   pageSize: number;
   totalItems: number;
   totalPages: number;
+  hasPreviousPage?: boolean;
+  hasNextPage?: boolean;
 }
 
 // ============================================

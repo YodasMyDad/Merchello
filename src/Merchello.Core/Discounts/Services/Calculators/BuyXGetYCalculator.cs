@@ -31,9 +31,20 @@ public class BuyXGetYCalculator(ICurrencyService currencyService) : IBuyXGetYCal
             return result;
         }
 
+        // Exclude add-on line items from BOGO Buy and Get pools so cheap add-ons
+        // cannot qualify as "Buy X" items to discount higher-priced parent products.
+        var eligibleItems = context.LineItems.Where(li => !li.IsAddon).ToList();
+        if (eligibleItems.Count == 0)
+        {
+            return result;
+        }
+
+        // Preserve any exclusion rules configured on the discount itself.
+        var exclusionRules = discount.TargetRules.Where(r => r.IsExclusion).ToList();
+
         // Step 1: Get qualifying "Buy" items
-        var buyTargetRules = CreateTargetRulesFromConfig(config.BuyTargetType, config.GetBuyTargetIdsList());
-        var buyItems = DiscountTargetMatcher.GetMatchingLineItems(context.LineItems, buyTargetRules);
+        var buyTargetRules = CreateTargetRulesFromConfig(config.BuyTargetType, config.GetBuyTargetIdsList(), exclusionRules);
+        var buyItems = DiscountTargetMatcher.GetMatchingLineItems(eligibleItems, buyTargetRules);
 
         if (buyItems.Count == 0)
         {
@@ -41,8 +52,8 @@ public class BuyXGetYCalculator(ICurrencyService currencyService) : IBuyXGetYCal
         }
 
         // Step 2: Get qualifying "Get" items
-        var getTargetRules = CreateTargetRulesFromConfig(config.GetTargetType, config.GetGetTargetIdsList());
-        var getItems = DiscountTargetMatcher.GetMatchingLineItems(context.LineItems, getTargetRules);
+        var getTargetRules = CreateTargetRulesFromConfig(config.GetTargetType, config.GetGetTargetIdsList(), exclusionRules);
+        var getItems = DiscountTargetMatcher.GetMatchingLineItems(eligibleItems, getTargetRules);
 
         if (getItems.Count == 0)
         {
@@ -274,25 +285,33 @@ public class BuyXGetYCalculator(ICurrencyService currencyService) : IBuyXGetYCal
             UnitPrice = item.UnitPrice,
             LineTotal = remainingQuantity * item.UnitPrice,
             IsTaxable = item.IsTaxable,
-            TaxRate = item.TaxRate
+            TaxRate = item.TaxRate,
+            IsAddon = item.IsAddon,
+            ParentLineItemId = item.ParentLineItemId
         };
 
-    private static List<DiscountTargetRule> CreateTargetRulesFromConfig(DiscountTargetType targetType, List<Guid> targetIds)
+    private static List<DiscountTargetRule> CreateTargetRulesFromConfig(
+        DiscountTargetType targetType,
+        List<Guid> targetIds,
+        List<DiscountTargetRule> exclusionRules)
     {
-        if (targetType == DiscountTargetType.AllProducts)
+        List<DiscountTargetRule> rules = [];
+        if (targetType != DiscountTargetType.AllProducts)
         {
-            return [];
-        }
-
-        return
-        [
-            new DiscountTargetRule
+            rules.Add(new DiscountTargetRule
             {
                 TargetType = targetType,
                 TargetIds = System.Text.Json.JsonSerializer.Serialize(targetIds),
                 IsExclusion = false
-            }
-        ];
+            });
+        }
+
+        if (exclusionRules.Count > 0)
+        {
+            rules.AddRange(exclusionRules);
+        }
+
+        return rules;
     }
 
     private static List<DiscountContextLineItem> SortBySelectionMethod(
@@ -334,6 +353,7 @@ public class BuyXGetYCalculator(ICurrencyService currencyService) : IBuyXGetYCal
             remainingQuantityToDiscount -= quantityToDiscount;
 
             decimal discountPerUnit;
+            decimal totalDiscount;
             if (discount.ApplyAfterTax)
             {
                 var taxMultiplier = item.IsTaxable && item.TaxRate > 0
@@ -350,25 +370,35 @@ public class BuyXGetYCalculator(ICurrencyService currencyService) : IBuyXGetYCal
                     _ => unitPriceIncludingTax
                 };
 
-                discountPerUnit = currencyService.Round(discountPerUnitIncludingTax / taxMultiplier, currencyCode);
-                discountPerUnit = Math.Min(discountPerUnit, item.UnitPrice);
+                var totalDiscountIncludingTax = discountPerUnitIncludingTax * quantityToDiscount;
+                var lineCap = currencyService.Round(item.UnitPrice * quantityToDiscount, currencyCode);
+                totalDiscount = Math.Clamp(
+                    currencyService.Round(totalDiscountIncludingTax / taxMultiplier, currencyCode),
+                    0m,
+                    lineCap);
+                discountPerUnit = quantityToDiscount > 0
+                    ? Math.Clamp(currencyService.Round(totalDiscount / quantityToDiscount, currencyCode), 0m, item.UnitPrice)
+                    : 0m;
             }
             else if (config.GetValueType == DiscountValueType.Percentage)
             {
-                discountPerUnit = currencyService.Round(item.UnitPrice * (config.GetValue / 100m), currencyCode);
+                discountPerUnit = Math.Clamp(
+                    currencyService.Round(item.UnitPrice * (config.GetValue / 100m), currencyCode),
+                    0m,
+                    item.UnitPrice);
+                totalDiscount = currencyService.Round(discountPerUnit * quantityToDiscount, currencyCode);
             }
             else if (config.GetValueType == DiscountValueType.FixedAmount)
             {
                 // Fixed amount cannot exceed item price
-                discountPerUnit = Math.Min(config.GetValue, item.UnitPrice);
+                discountPerUnit = Math.Clamp(config.GetValue, 0m, item.UnitPrice);
+                totalDiscount = currencyService.Round(discountPerUnit * quantityToDiscount, currencyCode);
             }
             else // Free
             {
                 discountPerUnit = item.UnitPrice;
+                totalDiscount = currencyService.Round(discountPerUnit * quantityToDiscount, currencyCode);
             }
-
-            discountPerUnit = Math.Clamp(discountPerUnit, 0m, item.UnitPrice);
-            var totalDiscount = currencyService.Round(discountPerUnit * quantityToDiscount, currencyCode);
 
             discountedItems.Add(new DiscountedLineItem
             {

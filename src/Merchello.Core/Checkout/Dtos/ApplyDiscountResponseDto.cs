@@ -14,4 +14,9 @@ public class ApplyDiscountResponseDto
     /// Used by frontend analytics to report the discount amount changed without client-side math.
     /// </summary>
     public decimal DiscountDelta { get; set; }
+
+    /// <summary>
+    /// User-facing warnings (e.g., codes invalidated or removed due to combination conflicts).
+    /// </summary>
+    public List<string> Warnings { get; set; } = [];
 }

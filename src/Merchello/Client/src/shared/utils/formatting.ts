@@ -193,3 +193,31 @@ export function formatItemCount(count: number): string {
   return `${count} item${count !== 1 ? "s" : ""}`;
 }
 
+/**
+ * Validates and returns a safe http(s) URL string, or null if empty/unsafe (blocks javascript:, data:, etc.).
+ */
+export function getSafeHttpUrl(url: string | null | undefined): string | null {
+  if (!url) return null;
+  const trimmed = url.trim();
+  if (!trimmed) return null;
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol === "http:" || parsed.protocol === "https:") {
+      return parsed.href;
+    }
+  } catch {
+    // Invalid URL
+  }
+  return null;
+}
+
+/**
+ * Formats a Date into a local YYYY-MM-DD string suitable for <input type="date">.
+ */
+export function formatLocalDateInput(date: Date): string {
+  const year = date.getFullYear();
+  const month = String(date.getMonth() + 1).padStart(2, "0");
+  const day = String(date.getDate()).padStart(2, "0");
+  return `${year}-${month}-${day}`;
+}
+

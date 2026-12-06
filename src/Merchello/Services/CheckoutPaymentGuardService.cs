@@ -427,6 +427,47 @@ public class CheckoutPaymentGuardService(
     }
 
     /// <inheritdoc />
+    public async Task PreparePendingVaultForPostPurchaseAsync(
+        Guid invoiceId,
+        string providerAlias,
+        CancellationToken cancellationToken = default)
+    {
+        if (string.IsNullOrWhiteSpace(providerAlias))
+        {
+            return;
+        }
+
+        try
+        {
+            await postPurchaseUpsellService.PreparePendingVaultAsync(invoiceId, providerAlias, cancellationToken);
+        }
+        catch (Exception ex)
+        {
+            logger.LogWarning(ex,
+                "Failed to mark pending vault for post-purchase on invoice {InvoiceId}.",
+                invoiceId);
+        }
+    }
+
+    /// <inheritdoc />
+    public async Task ClearPendingVaultForPostPurchaseAsync(
+        Guid invoiceId,
+        bool releaseProvisionalHold = true,
+        CancellationToken cancellationToken = default)
+    {
+        try
+        {
+            await postPurchaseUpsellService.ClearPendingVaultAsync(invoiceId, releaseProvisionalHold, cancellationToken);
+        }
+        catch (Exception ex)
+        {
+            logger.LogWarning(ex,
+                "Failed to clear pending vault marker for post-purchase on invoice {InvoiceId}.",
+                invoiceId);
+        }
+    }
+
+    /// <inheritdoc />
     public async Task<string> ResolvePostPurchaseRedirectAsync(
         Guid invoiceId,
         string providerAlias,

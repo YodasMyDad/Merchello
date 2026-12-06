@@ -104,25 +104,31 @@ public static class DisplayCurrencyExtensions
                 .Sum(li => li.Amount * li.Quantity * li.TaxRate / 100m) / totalProductAmount
             : 0m;
 
-        var accurateTaxInclusiveDiscount = basket.LineItems
-            .Where(li => li.LineItemType == LineItemType.Discount)
-            .Sum(li =>
-            {
-                var linkedItem = !string.IsNullOrEmpty(li.DependantLineItemSku)
-                    ? basket.LineItems.FirstOrDefault(p => p.Sku == li.DependantLineItemSku)
+        var rawShippingTaxInclusiveDiscount = 0m;
+        var rawProductTaxInclusiveDiscount = 0m;
+        foreach (var li in basket.LineItems.Where(li => li.LineItemType == LineItemType.Discount))
+        {
+            var parentId = li.GetParentLineItemId();
+            var linkedItem = parentId.HasValue
+                ? productItems.FirstOrDefault(p => p.Id == parentId.Value)
+                : !string.IsNullOrEmpty(li.DependantLineItemSku)
+                    ? productItems.FirstOrDefault(p => string.Equals(p.Sku, li.DependantLineItemSku, StringComparison.OrdinalIgnoreCase))
                     : null;
-                var discountAmount = ResolveDiscountAmount(li, linkedItem, basket.SubTotal);
-                if (li.IsShippingDiscount())
+            var discountAmount = ResolveDiscountAmount(li, linkedItem, basket.SubTotal);
+            if (li.IsShippingDiscount())
+            {
+                if (effectiveContext.DisplayPricesIncTax &&
+                    effectiveContext.IsShippingTaxable &&
+                    effectiveContext.ShippingTaxRate.HasValue &&
+                    effectiveContext.ShippingTaxRate.Value > 0)
                 {
-                    if (effectiveContext.DisplayPricesIncTax &&
-                        effectiveContext.IsShippingTaxable &&
-                        effectiveContext.ShippingTaxRate.HasValue &&
-                        effectiveContext.ShippingTaxRate.Value > 0)
-                    {
-                        discountAmount *= TaxMultiplier(effectiveContext.ShippingTaxRate.Value);
-                    }
+                    discountAmount *= TaxMultiplier(effectiveContext.ShippingTaxRate.Value);
                 }
-                else if (effectiveContext.DisplayPricesIncTax && linkedItem is { IsTaxable: true, TaxRate: > 0 })
+                rawShippingTaxInclusiveDiscount += currencyService.Round(discountAmount * rate, currency);
+            }
+            else
+            {
+                if (effectiveContext.DisplayPricesIncTax && linkedItem is { IsTaxable: true, TaxRate: > 0 })
                 {
                     discountAmount *= TaxMultiplier(linkedItem.TaxRate);
                 }
@@ -131,8 +137,14 @@ public static class DisplayCurrencyExtensions
                     // Order-level discount: use weighted effective tax rate from product line items
                     discountAmount *= 1 + orderLevelEffectiveTaxRate;
                 }
-                return currencyService.Round(discountAmount * rate, currency);
-            });
+                rawProductTaxInclusiveDiscount += currencyService.Round(discountAmount * rate, currency);
+            }
+        }
+
+        // Cap each discount bucket against its gross base so stacked discounts never distort subtotal reconciliation
+        var cappedShippingDiscount = Math.Min(rawShippingTaxInclusiveDiscount, Math.Max(0m, baseResult.TaxInclusiveShipping));
+        var cappedProductDiscount = Math.Min(rawProductTaxInclusiveDiscount, Math.Max(0m, rawGrossSubTotal));
+        var accurateTaxInclusiveDiscount = currencyService.Round(cappedProductDiscount + cappedShippingDiscount, currency);
 
         var resultWithDiscount = baseResult with { TaxInclusiveDiscount = accurateTaxInclusiveDiscount };
 
@@ -505,7 +517,9 @@ public static class DisplayCurrencyExtensions
         IList<CheckoutLineItemDto> lineItems,
         decimal displayDiscount,
         ICurrencyService currencyService,
-        string currency)
+        string currency,
+        bool isShippingTaxable = false,
+        decimal? shippingTaxRate = null)
     {
         if (displayDiscount <= 0) return displayDiscount;
 
@@ -515,16 +529,90 @@ public static class DisplayCurrencyExtensions
 
         if (discountLineItems.Count == 0) return displayDiscount;
 
-        // Determine if any discounts are truly order-level (no linked product)
-        var hasOrderLevelDiscounts = discountLineItems
-            .Any(dli => string.IsNullOrEmpty(dli.DependantLineItemSku));
+        var productLines = lineItems
+            .Where(li => li.LineItemType is LineItemType.Product or LineItemType.Custom or LineItemType.Addon)
+            .ToList();
 
-        // Find tax rates for all discount-linked products (including 0%-rated / non-taxable items)
-        var linkedTaxRates = discountLineItems
-            .Where(dli => !string.IsNullOrEmpty(dli.DependantLineItemSku))
+        var weightedTaxRate = lineItems.GetWeightedEffectiveTaxRate();
+
+        // When individual discount line items carry monetary amounts, calculate each line with its own exact tax rate
+        // (shipping tax rate for FreeShipping, linked product rate for product/BOGO discounts, weighted rate for order discounts).
+        var rawLineTotals = discountLineItems
             .Select(dli =>
             {
-                var linked = lineItems.FirstOrDefault(p => p.Sku == dli.DependantLineItemSku);
+                var amount = Math.Abs(dli.DisplayLineTotal != 0m ? dli.DisplayLineTotal : dli.LineTotal);
+                return (LineItem: dli, Amount: amount);
+            })
+            .ToList();
+
+        var totalRawLineAmount = rawLineTotals.Sum(x => x.Amount);
+        if (totalRawLineAmount > 0m)
+        {
+            var scale = displayDiscount / totalRawLineAmount;
+            var totalTaxInclusive = 0m;
+
+            foreach (var (dli, rawAmount) in rawLineTotals)
+            {
+                if (rawAmount <= 0m) continue;
+                var effectiveNet = rawAmount * scale;
+
+                if (dli.IsShippingDiscount)
+                {
+                    var shippingGross = isShippingTaxable && shippingTaxRate is > 0m
+                        ? effectiveNet * TaxMultiplier(shippingTaxRate.Value)
+                        : effectiveNet;
+                    totalTaxInclusive += currencyService.Round(shippingGross, currency);
+                }
+                else if (!string.IsNullOrEmpty(dli.ParentLineItemId) || !string.IsNullOrEmpty(dli.DependantLineItemSku))
+                {
+                    var linked = !string.IsNullOrEmpty(dli.ParentLineItemId)
+                        ? productLines.FirstOrDefault(p => string.Equals(p.Id.ToString(), dli.ParentLineItemId, StringComparison.OrdinalIgnoreCase))
+                        : null;
+                    linked ??= !string.IsNullOrEmpty(dli.DependantLineItemSku)
+                        ? productLines.FirstOrDefault(p => string.Equals(p.Sku, dli.DependantLineItemSku, StringComparison.OrdinalIgnoreCase))
+                        : null;
+
+                    var linkedGross = linked is { IsTaxable: true, TaxRate: > 0m }
+                        ? effectiveNet * TaxMultiplier(linked.TaxRate)
+                        : effectiveNet;
+                    totalTaxInclusive += currencyService.Round(linkedGross, currency);
+                }
+                else
+                {
+                    var orderGross = weightedTaxRate > 0m
+                        ? effectiveNet * (1m + weightedTaxRate)
+                        : effectiveNet;
+                    totalTaxInclusive += currencyService.Round(orderGross, currency);
+                }
+            }
+
+            return currencyService.Round(totalTaxInclusive, currency);
+        }
+
+        // Fallback when synthetic discount lines omit LineTotal/DisplayLineTotal:
+        if (discountLineItems.All(dli => dli.IsShippingDiscount))
+        {
+            return isShippingTaxable && shippingTaxRate is > 0m
+                ? currencyService.Round(displayDiscount * TaxMultiplier(shippingTaxRate.Value), currency)
+                : displayDiscount;
+        }
+
+        // Determine if any non-shipping discounts are truly order-level (no linked product)
+        var nonShippingDiscounts = discountLineItems.Where(dli => !dli.IsShippingDiscount).ToList();
+        var hasOrderLevelDiscounts = nonShippingDiscounts
+            .Any(dli => string.IsNullOrEmpty(dli.DependantLineItemSku) && string.IsNullOrEmpty(dli.ParentLineItemId));
+
+        // Find tax rates for all discount-linked products (including 0%-rated / non-taxable items)
+        var linkedTaxRates = nonShippingDiscounts
+            .Where(dli => !string.IsNullOrEmpty(dli.DependantLineItemSku) || !string.IsNullOrEmpty(dli.ParentLineItemId))
+            .Select(dli =>
+            {
+                var linked = !string.IsNullOrEmpty(dli.ParentLineItemId)
+                    ? productLines.FirstOrDefault(p => string.Equals(p.Id.ToString(), dli.ParentLineItemId, StringComparison.OrdinalIgnoreCase))
+                    : null;
+                linked ??= !string.IsNullOrEmpty(dli.DependantLineItemSku)
+                    ? productLines.FirstOrDefault(p => string.Equals(p.Sku, dli.DependantLineItemSku, StringComparison.OrdinalIgnoreCase))
+                    : null;
                 return linked is { IsTaxable: true, TaxRate: > 0 } ? linked.TaxRate : 0m;
             })
             .Distinct()
@@ -532,7 +620,6 @@ public static class DisplayCurrencyExtensions
 
         if (!hasOrderLevelDiscounts && linkedTaxRates.Count == 1)
         {
-            // All linked discounts share the exact same tax rate (including 0% for non-taxable items)
             return linkedTaxRates[0] > 0
                 ? currencyService.Round(displayDiscount * TaxMultiplier(linkedTaxRates[0]), currency)
                 : displayDiscount;
@@ -540,16 +627,11 @@ public static class DisplayCurrencyExtensions
 
         if (hasOrderLevelDiscounts || linkedTaxRates.Any(r => r > 0))
         {
-            // Multiple rates (including mix of taxable & 0%-rated) or order-level discounts:
-            // prorate using weighted effective tax rate from product line items directly.
-            var weightedTaxRate = lineItems.GetWeightedEffectiveTaxRate();
-
             return weightedTaxRate > 0
                 ? currencyService.Round(displayDiscount * (1 + weightedTaxRate), currency)
                 : displayDiscount;
         }
 
-        // All discounts are linked to non-taxable products - no tax
         return displayDiscount;
     }
 

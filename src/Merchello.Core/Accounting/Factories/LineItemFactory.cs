@@ -303,7 +303,10 @@ public class LineItemFactory(ICurrencyService currencyService)
             Name = source.Name,
             Quantity = quantity,
             Amount = source.Amount,
-            LineItemType = source.LineItemType
+            LineItemType = source.LineItemType,
+            ExtendedData = source.ExtendedData != null
+                ? new Dictionary<string, object>(source.ExtendedData)
+                : []
         };
     }
 

@@ -1,6 +1,7 @@
 import { html, css, nothing } from "@umbraco-cms/backoffice/external/lit";
 import { customElement, state } from "@umbraco-cms/backoffice/external/lit";
-import { UmbModalBaseElement } from "@umbraco-cms/backoffice/modal";
+import { UmbModalBaseElement, UMB_MODAL_MANAGER_CONTEXT, UMB_CONFIRM_MODAL } from "@umbraco-cms/backoffice/modal";
+import type { UmbModalManagerContext } from "@umbraco-cms/backoffice/modal";
 import { UmbSorterController } from "@umbraco-cms/backoffice/sorter";
 import type { AddCustomItemModalData, AddCustomItemModalValue } from "@orders/modals/add-custom-item-modal.token.js";
 import type { CustomItemAddonDto, OrderProductAutocompleteDto } from "@orders/types/order.types.js";
@@ -26,7 +27,9 @@ interface CustomItemAddonFormRow {
   key: string;
   value: string;
   priceAdjustment: number;
+  priceAdjustmentInput: string;
   costAdjustment: number;
+  costAdjustmentInput: string;
   skuSuffix: string;
 }
 
@@ -39,8 +42,11 @@ export class MerchelloAddCustomItemModalElement extends UmbModalBaseElement<
   @state() private _name: string = "";
   @state() private _sku: string = "";
   @state() private _price: number = 0;
+  @state() private _priceInput: string = "0";
   @state() private _cost: number = 0;
+  @state() private _costInput: string = "0";
   @state() private _quantity: number = 1;
+  @state() private _quantityInput: string = "1";
   @state() private _selectedTaxGroupId: string | null = null;
   @state() private _isPhysicalProduct: boolean = true;
   @state() private _addons: CustomItemAddonFormRow[] = [];
@@ -50,6 +56,7 @@ export class MerchelloAddCustomItemModalElement extends UmbModalBaseElement<
   @state() private _taxPreview: { subtotal: number; taxRate: number; taxAmount: number; total: number } | null = null;
   @state() private _isLoadingTaxPreview: boolean = false;
   private _taxPreviewDebounceTimer: ReturnType<typeof setTimeout> | null = null;
+  private _taxPreviewRequestId = 0;
 
   // Product autocomplete state
   @state() private _productAutocompleteResults: OrderProductAutocompleteDto[] = [];
@@ -59,7 +66,18 @@ export class MerchelloAddCustomItemModalElement extends UmbModalBaseElement<
   @state() private _selectedAutocompleteProduct: OrderProductAutocompleteDto | null = null;
   private _productSearchDebounceTimer: ReturnType<typeof setTimeout> | null = null;
   private _productAutocompleteHideTimer: ReturnType<typeof setTimeout> | null = null;
+  private _productSearchRequestId = 0;
+  private _shippingOptionsRequestId = 0;
   private _addonSortSequence = 0;
+
+  #modalManager?: UmbModalManagerContext;
+
+  constructor() {
+    super();
+    this.consumeContext(UMB_MODAL_MANAGER_CONTEXT, (context) => {
+      this.#modalManager = context;
+    });
+  }
 
   #addonSorter = new UmbSorterController<CustomItemAddonFormRow>(this, {
     getUniqueOfElement: (element) => element.getAttribute("data-addon-id") ?? "",
@@ -113,6 +131,21 @@ export class MerchelloAddCustomItemModalElement extends UmbModalBaseElement<
       errors.sku = "SKU is required";
     }
 
+    const parsedPrice = parseFloat(this._priceInput);
+    if (!Number.isFinite(parsedPrice) || parsedPrice < 0) {
+      errors.price = "Price cannot be negative";
+    }
+
+    const parsedCost = parseFloat(this._costInput);
+    if (this._costInput.trim() !== "" && (!Number.isFinite(parsedCost) || parsedCost < 0)) {
+      errors.cost = "Cost cannot be negative";
+    }
+
+    const parsedQty = parseInt(this._quantityInput, 10);
+    if (!Number.isFinite(parsedQty) || parsedQty < 1) {
+      errors.quantity = "Quantity must be at least 1";
+    }
+
     this._addons.forEach((addon, index) => {
       const hasAnyValue = Boolean(
         addon.key.trim() ||
@@ -157,11 +190,15 @@ export class MerchelloAddCustomItemModalElement extends UmbModalBaseElement<
     this._isLoadingWarehouses = true;
     try {
       const { data, error } = await MerchelloApi.getWarehousesList();
+      if (!this.isConnected) return;
       this._warehouses = error ? [] : (data ?? []);
     } catch {
+      if (!this.isConnected) return;
       this._warehouses = [];
     } finally {
-      this._isLoadingWarehouses = false;
+      if (this.isConnected) {
+        this._isLoadingWarehouses = false;
+      }
     }
   }
 
@@ -176,6 +213,7 @@ export class MerchelloAddCustomItemModalElement extends UmbModalBaseElement<
       return;
     }
 
+    const requestId = ++this._shippingOptionsRequestId;
     this._isLoadingShippingOptions = true;
     this._shippingOptions = [];
     this._selectedShippingOptionId = null;
@@ -187,6 +225,8 @@ export class MerchelloAddCustomItemModalElement extends UmbModalBaseElement<
         destination.countryCode,
         destination.regionCode
       );
+
+      if (!this.isConnected || requestId !== this._shippingOptionsRequestId) return;
 
       if (error || !data) {
         this._shippingError = "Failed to load shipping options";
@@ -206,18 +246,23 @@ export class MerchelloAddCustomItemModalElement extends UmbModalBaseElement<
         this._selectedShippingOptionId = this._shippingOptions[0].id;
       }
     } catch {
+      if (!this.isConnected || requestId !== this._shippingOptionsRequestId) return;
       this._shippingError = "Failed to load shipping options";
     } finally {
-      this._isLoadingShippingOptions = false;
+      if (this.isConnected && requestId === this._shippingOptionsRequestId) {
+        this._isLoadingShippingOptions = false;
+      }
     }
   }
 
   private async _handleContinueToShipping(): Promise<void> {
+    if (this._isLoadingWarehouses) return;
     if (!this._validateDetails()) return;
 
     // Load warehouses if not already loaded
     if (this._warehouses.length === 0) {
       await this._loadWarehouses();
+      if (!this.isConnected) return;
     }
 
     this._step = "shipping";
@@ -307,11 +352,14 @@ export class MerchelloAddCustomItemModalElement extends UmbModalBaseElement<
       return;
     }
 
+    const requestId = ++this._productSearchRequestId;
     this._productSearchDebounceTimer = setTimeout(async () => {
+      if (!this.isConnected || requestId !== this._productSearchRequestId) return;
       const searchQuery = trimmedQuery;
       this._isSearchingProducts = true;
 
       const { data, error } = await MerchelloApi.searchOrderProducts(searchQuery, 8);
+      if (!this.isConnected || requestId !== this._productSearchRequestId) return;
 
       const activeQuery = (field === "name" ? this._name : this._sku).trim();
       if (this._autocompleteField !== field || activeQuery !== searchQuery) {
@@ -370,13 +418,17 @@ export class MerchelloAddCustomItemModalElement extends UmbModalBaseElement<
     this._name = displayName || this._name;
     this._sku = product.sku ?? this._sku;
     this._price = this._convertStoreToInvoiceCurrency(product.price);
+    this._priceInput = this._price.toString();
     this._cost = this._convertStoreToInvoiceCurrency(product.cost);
+    this._costInput = this._cost.toString();
     this._selectedTaxGroupId = product.taxGroupId ?? null;
     this._isPhysicalProduct = product.isPhysicalProduct;
     this._productAutocompleteResults = [];
     this._showProductAutocomplete = false;
     this._clearFieldError("name");
     this._clearFieldError("sku");
+    this._clearFieldError("price");
+    this._clearFieldError("cost");
     this._refreshTaxPreview();
   }
 
@@ -398,7 +450,9 @@ export class MerchelloAddCustomItemModalElement extends UmbModalBaseElement<
       key: "",
       value: "",
       priceAdjustment: 0,
+      priceAdjustmentInput: "0",
       costAdjustment: 0,
+      costAdjustmentInput: "0",
       skuSuffix: "",
     };
   }
@@ -471,11 +525,15 @@ export class MerchelloAddCustomItemModalElement extends UmbModalBaseElement<
   }
 
   private _updateAddonStringField(index: number, field: "key" | "value" | "skuSuffix", value: string): void {
-    this._setAddons(this._addons.map((addon, currentIndex) =>
-      currentIndex === index ? { ...addon, [field]: value } : addon
-    ));
+    const isKeyOrValue = field === "key" || field === "value";
+    this._setAddons(
+      this._addons.map((addon, currentIndex) =>
+        currentIndex === index ? { ...addon, [field]: value } : addon
+      ),
+      { refreshTaxPreview: isKeyOrValue }
+    );
 
-    if (field === "key" || field === "value") {
+    if (isKeyOrValue) {
       this._clearFieldError(`addon-${field}-${index}`);
     }
   }
@@ -483,10 +541,14 @@ export class MerchelloAddCustomItemModalElement extends UmbModalBaseElement<
   private _updateAddonNumberField(index: number, field: "priceAdjustment" | "costAdjustment", rawValue: string): void {
     const parsedValue = parseFloat(rawValue);
     const value = Number.isFinite(parsedValue) ? parsedValue : 0;
+    const inputField = field === "priceAdjustment" ? "priceAdjustmentInput" : "costAdjustmentInput";
 
-    this._setAddons(this._addons.map((addon, currentIndex) =>
-      currentIndex === index ? { ...addon, [field]: value } : addon
-    ), { refreshTaxPreview: field === "priceAdjustment" });
+    this._setAddons(
+      this._addons.map((addon, currentIndex) =>
+        currentIndex === index ? { ...addon, [field]: value, [inputField]: rawValue } : addon
+      ),
+      { refreshTaxPreview: field === "priceAdjustment" }
+    );
   }
 
   private _toCustomItemAddons(): CustomItemAddonDto[] {
@@ -563,7 +625,34 @@ export class MerchelloAddCustomItemModalElement extends UmbModalBaseElement<
     this.modalContext?.submit();
   }
 
-  private _handleCancel(): void {
+  private _isDirty(): boolean {
+    return Boolean(
+      this._name.trim() ||
+      this._sku.trim() ||
+      this._price !== 0 ||
+      this._cost !== 0 ||
+      this._quantity !== 1 ||
+      this._addons.length > 0
+    );
+  }
+
+  private async _handleCancel(): Promise<void> {
+    if (this._isDirty() && this.#modalManager) {
+      const confirmModal = this.#modalManager.open(this, UMB_CONFIRM_MODAL, {
+        data: {
+          headline: "Discard Custom Item",
+          content: "Discard the custom item details you entered?",
+          confirmLabel: "Discard",
+          color: "danger",
+        },
+      });
+      try {
+        await confirmModal.onSubmit();
+      } catch {
+        return;
+      }
+      if (!this.isConnected) return;
+    }
     this.modalContext?.reject();
   }
 
@@ -574,13 +663,31 @@ export class MerchelloAddCustomItemModalElement extends UmbModalBaseElement<
   }
 
   private _handlePriceInput(e: Event): void {
-    this._price = parseFloat((e.target as HTMLInputElement).value) || 0;
+    const raw = (e.target as HTMLInputElement).value;
+    this._priceInput = raw;
+    const parsed = parseFloat(raw);
+    this._price = Number.isFinite(parsed) && parsed >= 0 ? parsed : 0;
+    this._clearFieldError("price");
     this._refreshTaxPreview();
   }
 
+  private _handleCostInput(e: Event): void {
+    const raw = (e.target as HTMLInputElement).value;
+    this._costInput = raw;
+    const parsed = parseFloat(raw);
+    this._cost = Number.isFinite(parsed) && parsed >= 0 ? parsed : 0;
+    this._clearFieldError("cost");
+  }
+
   private _handleQuantityInput(e: Event): void {
-    this._quantity = parseInt((e.target as HTMLInputElement).value) || 1;
-    this._refreshTaxPreview();
+    const raw = (e.target as HTMLInputElement).value;
+    this._quantityInput = raw;
+    const parsed = parseInt(raw, 10);
+    if (Number.isFinite(parsed) && parsed >= 1) {
+      this._quantity = parsed;
+      this._clearFieldError("quantity");
+      this._refreshTaxPreview();
+    }
   }
 
   /**
@@ -592,19 +699,25 @@ export class MerchelloAddCustomItemModalElement extends UmbModalBaseElement<
       clearTimeout(this._taxPreviewDebounceTimer);
     }
 
+    const requestId = ++this._taxPreviewRequestId;
     this._taxPreviewDebounceTimer = setTimeout(async () => {
+      if (!this.isConnected || requestId !== this._taxPreviewRequestId) return;
       this._isLoadingTaxPreview = true;
       try {
+        const destination = this.data?.shippingDestination;
         const { data, error } = await MerchelloApi.previewCustomItemTax({
           price: this._price,
           quantity: this._quantity,
           taxGroupId: this._selectedTaxGroupId,
           addonsTotal: this._getAddonsTotalPerUnit(),
           currencyCode: this.data?.currencyCode,
+          shippingCountryCode: destination?.countryCode,
+          shippingRegionCode: destination?.regionCode,
         });
 
+        if (!this.isConnected || requestId !== this._taxPreviewRequestId) return;
+
         if (error) {
-          // Fall back to local calculation on error
           this._taxPreview = null;
         } else if (data) {
           this._taxPreview = {
@@ -615,9 +728,12 @@ export class MerchelloAddCustomItemModalElement extends UmbModalBaseElement<
           };
         }
       } catch {
+        if (!this.isConnected || requestId !== this._taxPreviewRequestId) return;
         this._taxPreview = null;
       } finally {
-        this._isLoadingTaxPreview = false;
+        if (this.isConnected && requestId === this._taxPreviewRequestId) {
+          this._isLoadingTaxPreview = false;
+        }
       }
     }, 300);
   }
@@ -716,6 +832,7 @@ export class MerchelloAddCustomItemModalElement extends UmbModalBaseElement<
           <div class="autocomplete-field">
             <uui-input
               id="item-name"
+              label="Item name"
               .value=${this._name}
               @input=${this._handleNameInput}
               @focus=${() => this._handleProductAutocompleteFocus("name")}
@@ -733,6 +850,7 @@ export class MerchelloAddCustomItemModalElement extends UmbModalBaseElement<
           <div class="autocomplete-field">
             <uui-input
               id="item-sku"
+              label="SKU"
               .value=${this._sku}
               @input=${this._handleSkuInput}
               @focus=${() => this._handleProductAutocompleteFocus("sku")}
@@ -757,6 +875,7 @@ export class MerchelloAddCustomItemModalElement extends UmbModalBaseElement<
           <uui-button
             compact
             look="secondary"
+            label="Clear product selection"
             @click=${() => (this._selectedAutocompleteProduct = null)}
             title="Clear product selection"
           >
@@ -772,8 +891,9 @@ export class MerchelloAddCustomItemModalElement extends UmbModalBaseElement<
             <span class="prefix">${currencySymbol}</span>
             <uui-input
               id="item-price"
+              label="Price"
               type="number"
-              .value=${this._price.toString()}
+              .value=${this._priceInput}
               @input=${this._handlePriceInput}
               step=${currencyStep}
               min="0"
@@ -788,13 +908,15 @@ export class MerchelloAddCustomItemModalElement extends UmbModalBaseElement<
             <span class="prefix">${currencySymbol}</span>
             <uui-input
               id="item-cost"
+              label="Cost"
               type="number"
-              .value=${this._cost.toString()}
-              @input=${(e: Event) => (this._cost = parseFloat((e.target as HTMLInputElement).value) || 0)}
+              .value=${this._costInput}
+              @input=${this._handleCostInput}
               step=${currencyStep}
               min="0"
             ></uui-input>
           </div>
+          ${this._errors.cost ? html`<span class="error">${this._errors.cost}</span>` : nothing}
         </div>
       </div>
 
@@ -802,8 +924,9 @@ export class MerchelloAddCustomItemModalElement extends UmbModalBaseElement<
         <label for="item-quantity">Quantity</label>
         <uui-input
           id="item-quantity"
+          label="Quantity"
           type="number"
-          .value=${this._quantity.toString()}
+          .value=${this._quantityInput}
           @input=${this._handleQuantityInput}
           min="1"
         ></uui-input>
@@ -814,10 +937,11 @@ export class MerchelloAddCustomItemModalElement extends UmbModalBaseElement<
         <label for="tax-group">Tax</label>
         <uui-select
           id="tax-group"
+          label="Tax group"
           .options=${this._getTaxGroupOptions()}
           @change=${this._handleTaxGroupChange}
         ></uui-select>
-        ${this._selectedTaxGroupId && (this._price > 0 || addonsTotalPerUnit > 0) ? html`
+        ${this._selectedTaxGroupId && (this._price > 0 || addonsTotalPerUnit !== 0) ? html`
           <span class="tax-info">
             ${hasTaxPreview && taxAmount !== undefined && taxRate !== undefined
               ? `Tax: ${formatCurrency(taxAmount, currencyCode, currencySymbol)} at ${taxRate}%`
@@ -829,7 +953,7 @@ export class MerchelloAddCustomItemModalElement extends UmbModalBaseElement<
       <div class="addons-section">
         <div class="addons-header">
           <h4>Add-ons</h4>
-          <uui-button look="secondary" compact @click=${this._addAddonRow}>
+          <uui-button look="secondary" compact label="Add add-on" @click=${this._addAddonRow}>
             <uui-icon name="icon-add"></uui-icon>
             Add add-on
           </uui-button>
@@ -848,6 +972,7 @@ export class MerchelloAddCustomItemModalElement extends UmbModalBaseElement<
                   <label for=${`addon-key-${index}`}>Key</label>
                   <uui-input
                     id=${`addon-key-${index}`}
+                    label="Add-on key"
                     .value=${addon.key}
                     @input=${(e: Event) =>
                       this._updateAddonStringField(index, "key", (e.target as HTMLInputElement).value)}
@@ -862,6 +987,7 @@ export class MerchelloAddCustomItemModalElement extends UmbModalBaseElement<
                   <label for=${`addon-value-${index}`}>Value</label>
                   <uui-input
                     id=${`addon-value-${index}`}
+                    label="Add-on value"
                     .value=${addon.value}
                     @input=${(e: Event) =>
                       this._updateAddonStringField(index, "value", (e.target as HTMLInputElement).value)}
@@ -885,6 +1011,7 @@ export class MerchelloAddCustomItemModalElement extends UmbModalBaseElement<
                     compact
                     look="secondary"
                     color="danger"
+                    label="Remove add-on"
                     @click=${() => this._removeAddonRow(index)}
                     title="Remove add-on"
                   >
@@ -900,8 +1027,9 @@ export class MerchelloAddCustomItemModalElement extends UmbModalBaseElement<
                     <span class="prefix">${currencySymbol}</span>
                     <uui-input
                       id=${`addon-price-${index}`}
+                      label="Price adjustment"
                       type="number"
-                      .value=${addon.priceAdjustment.toString()}
+                      .value=${addon.priceAdjustmentInput}
                       @input=${(e: Event) =>
                         this._updateAddonNumberField(index, "priceAdjustment", (e.target as HTMLInputElement).value)}
                       step=${currencyStep}
@@ -915,8 +1043,9 @@ export class MerchelloAddCustomItemModalElement extends UmbModalBaseElement<
                     <span class="prefix">${currencySymbol}</span>
                     <uui-input
                       id=${`addon-cost-${index}`}
+                      label="Cost adjustment"
                       type="number"
-                      .value=${addon.costAdjustment.toString()}
+                      .value=${addon.costAdjustmentInput}
                       @input=${(e: Event) =>
                         this._updateAddonNumberField(index, "costAdjustment", (e.target as HTMLInputElement).value)}
                       step=${currencyStep}
@@ -928,6 +1057,7 @@ export class MerchelloAddCustomItemModalElement extends UmbModalBaseElement<
                   <label for=${`addon-sku-${index}`}>SKU suffix</label>
                   <uui-input
                     id=${`addon-sku-${index}`}
+                    label="SKU suffix"
                     .value=${addon.skuSuffix}
                     @input=${(e: Event) =>
                       this._updateAddonStringField(index, "skuSuffix", (e.target as HTMLInputElement).value)}
@@ -953,12 +1083,12 @@ export class MerchelloAddCustomItemModalElement extends UmbModalBaseElement<
         ` : nothing}
       </div>
 
-      ${this._price > 0 || addonsTotalPerUnit > 0 ? html`
-        <div class="summary ${this._isLoadingTaxPreview || !hasTaxPreview ? 'loading' : ''}">
-          ${addonsTotalPerUnit > 0 ? html`
+      ${this._price > 0 || addonsTotalPerUnit !== 0 ? html`
+        <div class="summary ${this._isLoadingTaxPreview || !hasTaxPreview ? "loading" : ""}">
+          ${addonsTotalPerUnit !== 0 ? html`
             <div class="summary-row">
-              <span>Add-ons (${formatCurrency(addonsTotalPerUnit, currencyCode, currencySymbol)} per unit)</span>
-              <span>+${formatCurrency(addonsTotal, currencyCode, currencySymbol)}</span>
+              <span>Add-ons (${addonsTotalPerUnit > 0 ? "+" : ""}${formatCurrency(addonsTotalPerUnit, currencyCode, currencySymbol)} per unit)</span>
+              <span>${addonsTotal > 0 ? "+" : ""}${formatCurrency(addonsTotal, currencyCode, currencySymbol)}</span>
             </div>
           ` : nothing}
           <div class="summary-row">
@@ -1033,6 +1163,7 @@ export class MerchelloAddCustomItemModalElement extends UmbModalBaseElement<
           ` : html`
             <uui-select
               id="warehouse"
+              label="Warehouse"
               .options=${this._getWarehouseOptions()}
               @change=${this._handleWarehouseChange}
             ></uui-select>
@@ -1050,6 +1181,7 @@ export class MerchelloAddCustomItemModalElement extends UmbModalBaseElement<
             ` : html`
               <uui-select
                 id="shipping-option"
+                label="Shipping option"
                 .options=${this._getShippingOptionOptions()}
                 @change=${this._handleShippingOptionChange}
               ></uui-select>
@@ -1120,20 +1252,31 @@ export class MerchelloAddCustomItemModalElement extends UmbModalBaseElement<
   private _getShippingOptionOptions(): Array<{ name: string; value: string; selected: boolean }> {
     const storeCurrencyCode = this._getStoreCurrencyCode();
     const storeCurrencySymbol = this._getStoreCurrencySymbol();
+    const invoiceCurrencyCode = this._getInvoiceCurrencyCode();
+    const invoiceCurrencySymbol = this._getInvoiceCurrencySymbol();
+    const hasConversion = this._isMultiCurrency() && (this.data?.pricingExchangeRate ?? 0) > 0;
+
     return [
       { name: "Select shipping option...", value: "", selected: !this._selectedShippingOptionId },
-      ...this._shippingOptions.map(o => ({
-        name: o.estimatedCost !== null && o.estimatedCost !== undefined
-          ? `${o.name} (${formatCurrency(o.estimatedCost, storeCurrencyCode, storeCurrencySymbol)})`
-          : o.name,
-        value: o.id,
-        selected: this._selectedShippingOptionId === o.id
-      })),
+      ...this._shippingOptions.map((o) => {
+        let label = o.name;
+        if (o.estimatedCost !== null && o.estimatedCost !== undefined) {
+          const storeFormatted = formatCurrency(o.estimatedCost, storeCurrencyCode, storeCurrencySymbol);
+          label = hasConversion
+            ? `${o.name} (${storeFormatted} ≈ ${formatCurrency(this._convertStoreToInvoiceCurrency(o.estimatedCost), invoiceCurrencyCode, invoiceCurrencySymbol)})`
+            : `${o.name} (${storeFormatted})`;
+        }
+        return {
+          name: label,
+          value: o.id,
+          selected: this._selectedShippingOptionId === o.id,
+        };
+      }),
       {
         name: NO_SHIPPING_OPTION_NAME,
         value: NO_SHIPPING_OPTION_VALUE,
-        selected: this._selectedShippingOptionId === NO_SHIPPING_OPTION_VALUE
-      }
+        selected: this._selectedShippingOptionId === NO_SHIPPING_OPTION_VALUE,
+      },
     ];
   }
 
@@ -1155,14 +1298,21 @@ export class MerchelloAddCustomItemModalElement extends UmbModalBaseElement<
           </uui-button>
         `}
         ${showContinue ? html`
-          <uui-button label="Continue" look="primary" @click=${this._handleAdd}>
-            Continue
+          <uui-button
+            label="Continue"
+            look="primary"
+            color="positive"
+            ?disabled=${this._isLoadingWarehouses}
+            @click=${this._handleAdd}
+          >
+            ${this._isLoadingWarehouses ? html`<uui-loader-circle></uui-loader-circle>` : "Continue"}
           </uui-button>
         ` : nothing}
         ${showAdd ? html`
           <uui-button
             label="Add item"
             look="primary"
+            color="positive"
             @click=${this._handleAdd}
             ?disabled=${this._step === "shipping" && (!this._selectedWarehouseId || !this._selectedShippingOptionId)}
           >

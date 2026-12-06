@@ -357,21 +357,59 @@ public class CheckoutStateService(
                 UpsellDisplayLocation.Checkout,
                 ct);
 
+            var impressionsToTrack = new List<UpsellImpressionRecord>();
             foreach (var suggestion in suggestions)
             {
                 var dto = await MapUpsellSuggestionToDtoAsync(suggestion);
+                var isRenderedMode = false;
                 switch (suggestion.CheckoutMode)
                 {
                     case CheckoutUpsellMode.Inline:
                         result.Inline.Add(dto);
+                        isRenderedMode = true;
                         break;
                     case CheckoutUpsellMode.Interstitial:
                         result.Interstitial.Add(dto);
+                        isRenderedMode = true;
                         break;
                     case CheckoutUpsellMode.OrderBump:
                         result.OrderBump.Add(dto);
+                        isRenderedMode = true;
                         break;
                 }
+
+                if (isRenderedMode && suggestion.Products.Count > 0)
+                {
+                    var allProductIds = suggestion.Products
+                        .SelectMany(p => p.Variants is { Count: > 0 }
+                            ? p.Variants.Select(v => v.ProductId).Prepend(p.ProductId)
+                            : [p.ProductId])
+                        .Where(id => id != Guid.Empty)
+                        .Distinct()
+                        .ToList();
+
+                    if (allProductIds.Count > 0)
+                    {
+                        impressionsToTrack.Add(new UpsellImpressionRecord
+                        {
+                            UpsellRuleId = suggestion.UpsellRuleId,
+                            DisplayLocation = UpsellDisplayLocation.Checkout,
+                            ProductIds = allProductIds,
+                            Timestamp = DateTime.UtcNow
+                        });
+                    }
+                }
+            }
+
+            if (impressionsToTrack.Count > 0 && basket.Id != Guid.Empty)
+            {
+                await checkoutSessionService.AddUpsellImpressionsAsync(
+                    new AddUpsellImpressionsParameters
+                    {
+                        BasketId = basket.Id,
+                        Impressions = impressionsToTrack
+                    },
+                    ct);
             }
         }
         catch (Exception ex)

@@ -9,4 +9,5 @@ public class UpdateShipmentDto
     public string? TrackingNumber { get; set; }
     public string? TrackingUrl { get; set; }
     public DateTime? ActualDeliveryDate { get; set; }
+    public bool ClearActualDeliveryDate { get; set; }
 }

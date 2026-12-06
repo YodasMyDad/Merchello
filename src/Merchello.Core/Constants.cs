@@ -93,6 +93,7 @@ public static class Constants
         // Tax
         public const string TaxGroupId = "TaxGroupId";
         public const string TaxGroupName = "TaxGroupName";
+        public const string IsTaxExempt = "IsTaxExempt";
         public const string EffectiveShippingTaxRate = "EffectiveShippingTaxRate";
         public const string TaxProviderAlias = "TaxProviderAlias";
         public const string TaxProviderTransactionId = "TaxProviderTransactionId";
@@ -119,6 +120,7 @@ public static class Constants
         public const string GoogleAutoDiscountCode = "GoogleAutoDiscountCode";
 
         // Digital products
+        public const string IsDigital = "IsDigital";
         public const string DigitalDeliveryMethod = "DigitalDeliveryMethod";    // "InstantDownload" or "EmailDelivered"
         public const string DigitalFileIds = "DigitalFileIds";                  // JSON array of Umbraco Media IDs
         public const string DownloadLinkExpiryDays = "DownloadLinkExpiryDays";  // int as string, 0 = unlimited

@@ -51,4 +51,14 @@ public class StorefrontLineItemDto
     public string LineItemType { get; set; } = "";
     public string? DependentLineItemSku { get; set; }
     public string? ParentLineItemId { get; set; }
+
+    /// <summary>
+    /// True when this line item was automatically added by an upsell rule (e.g., package protection).
+    /// </summary>
+    public bool IsAutoAdded { get; set; }
+
+    /// <summary>
+    /// The upsell rule ID that auto-added this item, if applicable.
+    /// </summary>
+    public Guid? AutoAddedByUpsellRuleId { get; set; }
 }

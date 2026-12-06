@@ -12,7 +12,13 @@ public class OrderFulfillmentDto
     public Guid WarehouseId { get; set; }
     public string WarehouseName { get; set; } = string.Empty;
     public OrderStatus Status { get; set; }
+    public string StatusLabel { get; set; } = string.Empty;
+    public string StatusCssClass { get; set; } = string.Empty;
+    public bool IsCancelled { get; set; }
     public string DeliveryMethod { get; set; } = string.Empty;
+    public string? FulfilmentProviderKey { get; set; }
+    public string? FulfilmentProviderName { get; set; }
+    public string? FulfilmentProviderReference { get; set; }
     public List<FulfillmentLineItemDto> LineItems { get; set; } = [];
     public List<ShipmentDetailDto> Shipments { get; set; } = [];
 }

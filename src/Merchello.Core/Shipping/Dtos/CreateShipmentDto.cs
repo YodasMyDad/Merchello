@@ -24,4 +24,9 @@ public class CreateShipmentDto
     /// URL to track the shipment
     /// </summary>
     public string? TrackingUrl { get; set; }
+
+    /// <summary>
+    /// When true, immediately transitions the created shipment to Shipped status.
+    /// </summary>
+    public bool MarkAsShipped { get; set; }
 }

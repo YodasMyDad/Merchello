@@ -95,6 +95,12 @@ public class Basket
     public decimal Shipping { get; set; }
 
     /// <summary>
+    /// Portion of <see cref="Shipping"/> that is subject to tax calculation
+    /// (excludes shipping providers whose rates already include tax). Not persisted to DB.
+    /// </summary>
+    public decimal? TaxableShipping { get; set; }
+
+    /// <summary>
     /// Holds a list of errors
     /// </summary>
     public List<BasketError> Errors { get; set; } = [];

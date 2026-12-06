@@ -248,5 +248,10 @@ public class OrderConfirmationDto
     /// Whether the order has been fully refunded.
     /// </summary>
     public bool IsRefunded { get; set; }
+
+    /// <summary>
+    /// Discount codes applied to this order (used for analytics purchase events).
+    /// </summary>
+    public List<string> AppliedDiscountCodes { get; set; } = [];
 }
 

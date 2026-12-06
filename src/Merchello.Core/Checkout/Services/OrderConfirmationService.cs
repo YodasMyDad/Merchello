@@ -51,6 +51,8 @@ public class OrderConfirmationService(
         var currencySymbol = invoice.CurrencySymbol ?? effectiveSettings.CurrencySymbol;
 
         List<CheckoutLineItemDto> lineItems = [];
+        List<string> appliedDiscountCodes = [];
+        HashSet<string> seenDiscountCodes = new(StringComparer.OrdinalIgnoreCase);
         Dictionary<Guid, string> lineItemProductNames = [];
         decimal totalShipping = 0;
         var hasDigitalLineItems = false;
@@ -86,9 +88,21 @@ public class OrderConfirmationService(
                             ValueName = o.ValueName
                         }).ToList();
 
+                    if (li.LineItemType == LineItemType.Discount &&
+                        li.ExtendedData != null &&
+                        li.ExtendedData.TryGetValue(Constants.ExtendedDataKeys.DiscountCode, out var discountCodeObj))
+                    {
+                        var discountCode = discountCodeObj.UnwrapJsonElement()?.ToString()?.Trim();
+                        if (!string.IsNullOrEmpty(discountCode) && seenDiscountCodes.Add(discountCode))
+                        {
+                            appliedDiscountCodes.Add(discountCode);
+                        }
+                    }
+
                     lineItems.Add(new CheckoutLineItemDto
                     {
                         Id = li.Id,
+                        ProductId = li.ProductId,
                         Sku = li.Sku ?? "",
                         Name = li.Name ?? "",
                         ProductRootName = productRootName,
@@ -111,7 +125,8 @@ public class OrderConfirmationService(
                         LineItemType = li.LineItemType,
                         DependantLineItemSku = li.DependantLineItemSku,
                         ParentLineItemId = li.GetParentLineItemId()?.ToString(),
-                        ImageUrl = imageUrl
+                        ImageUrl = imageUrl,
+                        IsShippingDiscount = li.IsShippingDiscount()
                     });
                 }
             }
@@ -269,7 +284,8 @@ public class OrderConfirmationService(
 
             IsCancelled = invoice.IsCancelled,
             CancellationReason = invoice.CancellationReason,
-            IsRefunded = isRefunded
+            IsRefunded = isRefunded,
+            AppliedDiscountCodes = appliedDiscountCodes
         };
     }
 

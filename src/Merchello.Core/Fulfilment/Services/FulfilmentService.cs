@@ -1,5 +1,7 @@
 using System.Globalization;
+using Merchello.Core;
 using Merchello.Core.Accounting.Factories;
+using Merchello.Core.Accounting.Handlers.Interfaces;
 using Merchello.Core.Accounting.Models;
 using Merchello.Core.Data;
 using Merchello.Core.Fulfilment.Models;
@@ -7,6 +9,11 @@ using Merchello.Core.Fulfilment.Providers.SupplierDirect;
 using Merchello.Core.Fulfilment.Providers.SupplierDirect.Models;
 using Merchello.Core.Fulfilment.Providers.Interfaces;
 using Merchello.Core.Fulfilment.Services.Interfaces;
+using Merchello.Core.Notifications.Aggregate;
+using Merchello.Core.Notifications.Interfaces;
+using Merchello.Core.Notifications.Order;
+using Merchello.Core.Notifications.Shipment;
+using Merchello.Core.Products.Services.Interfaces;
 using Merchello.Core.Shared.Extensions;
 using Merchello.Core.Shared.Models;
 using Merchello.Core.Shipping.Factories;
@@ -26,7 +33,10 @@ public class FulfilmentService(
     IFulfilmentProviderManager providerManager,
     ShipmentFactory shipmentFactory,
     IOptions<FulfilmentSettings> settings,
-    ILogger<FulfilmentService> logger) : IFulfilmentService
+    ILogger<FulfilmentService> logger,
+    IInventoryService? inventoryService = null,
+    IMerchelloNotificationPublisher? notificationPublisher = null,
+    IOrderStatusHandler? statusHandler = null) : IFulfilmentService
 {
     private readonly FulfilmentSettings _settings = settings.Value;
 
@@ -419,14 +429,18 @@ public class FulfilmentService(
 
         using var scope = efCoreScopeProvider.CreateScope();
         var order = await scope.ExecuteWithContextAsync(async db =>
-            await db.Orders.FirstOrDefaultAsync(o => o.FulfilmentProviderReference == update.ProviderReference, cancellationToken));
+            await db.Orders
+                .Include(o => o.Invoice)
+                .FirstOrDefaultAsync(o => o.FulfilmentProviderReference == update.ProviderReference, cancellationToken));
 
         if (order == null && Guid.TryParse(update.ProviderReference, out var orderId))
         {
             // Some providers emit our internal order ID in webhooks instead of the provider reference.
             // Fallback so those events still resolve to the correct order.
             order = await scope.ExecuteWithContextAsync(async db =>
-                await db.Orders.FirstOrDefaultAsync(o => o.Id == orderId, cancellationToken));
+                await db.Orders
+                    .Include(o => o.Invoice)
+                    .FirstOrDefaultAsync(o => o.Id == orderId, cancellationToken));
         }
 
         if (order == null)
@@ -437,6 +451,11 @@ public class FulfilmentService(
         }
 
         var oldStatus = order.Status;
+        if (oldStatus != update.MappedStatus && statusHandler != null)
+        {
+            await statusHandler.OnStatusChangingAsync(order, oldStatus, update.MappedStatus, cancellationToken);
+        }
+
         order.Status = update.MappedStatus;
         order.DateUpdated = DateTime.UtcNow;
 
@@ -471,7 +490,34 @@ public class FulfilmentService(
             await db.SaveChangesAsync(cancellationToken);
             return true;
         });
+
+        if (oldStatus != update.MappedStatus && statusHandler != null)
+        {
+            await statusHandler.OnStatusChangedAsync(order, oldStatus, update.MappedStatus, cancellationToken);
+        }
+
         scope.Complete();
+
+        if (notificationPublisher != null)
+        {
+            if (oldStatus != update.MappedStatus)
+            {
+                await notificationPublisher.PublishAsync(
+                    new OrderStatusChangedNotification(order, oldStatus, update.MappedStatus),
+                    cancellationToken);
+            }
+
+            if (order.Invoice != null)
+            {
+                await notificationPublisher.PublishAsync(
+                    new InvoiceAggregateChangedNotification(
+                        order.Invoice,
+                        AggregateChangeType.Updated,
+                        AggregateChangeSource.Order,
+                        order),
+                    cancellationToken);
+            }
+        }
 
         logger.LogInformation("Order {OrderId} status updated from {OldStatus} to {NewStatus} via provider update",
             order.Id, oldStatus, update.MappedStatus);
@@ -484,22 +530,36 @@ public class FulfilmentService(
     public async Task<CrudResult<Shipment>> ProcessShipmentUpdateAsync(FulfilmentShipmentUpdate update, CancellationToken cancellationToken = default)
     {
         var result = new CrudResult<Shipment>();
+        List<(Guid ProductId, Guid WarehouseId, int Quantity, Guid LineItemId)> allocations = [];
+        var isNewShipment = false;
+
+        var sanitizedTrackingUrl = SanitizeTrackingUrl(update.TrackingUrl);
+        if (!string.IsNullOrWhiteSpace(update.TrackingUrl) && sanitizedTrackingUrl == null)
+        {
+            logger.LogWarning(
+                "Ignored unsafe tracking URL from fulfilment provider for reference {ProviderReference}",
+                update.ProviderReference);
+        }
 
         using var scope = efCoreScopeProvider.CreateScope();
 
         // Find the order
         var order = await scope.ExecuteWithContextAsync(async db =>
             await db.Orders
+                .Include(o => o.Invoice)
                 .Include(o => o.Shipments)
                 .Include(o => o.LineItems)
+                .AsSplitQuery()
                 .FirstOrDefaultAsync(o => o.FulfilmentProviderReference == update.ProviderReference, cancellationToken));
 
         if (order == null && Guid.TryParse(update.ProviderReference, out var orderId))
         {
             order = await scope.ExecuteWithContextAsync(async db =>
                 await db.Orders
+                    .Include(o => o.Invoice)
                     .Include(o => o.Shipments)
                     .Include(o => o.LineItems)
+                    .AsSplitQuery()
                     .FirstOrDefaultAsync(o => o.Id == orderId, cancellationToken));
         }
 
@@ -522,7 +582,7 @@ public class FulfilmentService(
             // Update existing shipment
             shipment = existingShipment;
             shipment.TrackingNumber = update.TrackingNumber ?? shipment.TrackingNumber;
-            shipment.TrackingUrl = update.TrackingUrl ?? shipment.TrackingUrl;
+            shipment.TrackingUrl = sanitizedTrackingUrl ?? shipment.TrackingUrl;
             shipment.Carrier = update.Carrier ?? shipment.Carrier;
 
             if (update.ShippedDate.HasValue && shipment.Status == ShipmentStatus.Preparing)
@@ -533,11 +593,13 @@ public class FulfilmentService(
         }
         else
         {
+            isNewShipment = true;
+
             // Create new shipment
             shipment = shipmentFactory.CreateFromWebhook(
                 order,
                 trackingNumber: update.TrackingNumber,
-                trackingUrl: update.TrackingUrl,
+                trackingUrl: sanitizedTrackingUrl,
                 carrier: update.Carrier,
                 shippedDate: update.ShippedDate);
 
@@ -558,15 +620,24 @@ public class FulfilmentService(
                     if (lineItem != null && IsShippableLineItem(lineItem))
                     {
                         shipment.LineItems.Add(LineItemFactory.CreateShipmentTrackingLineItem(lineItem, item.Quantity));
+                        if (lineItem.ProductId.HasValue && order.WarehouseId != Guid.Empty)
+                        {
+                            allocations.Add((lineItem.ProductId.Value, order.WarehouseId, item.Quantity, lineItem.Id));
+                        }
                     }
                 }
             }
             else if (order.LineItems != null)
             {
-                // Full shipment - assign all items
-                shipment.LineItems.AddRange(order.LineItems
-                    .Where(IsShippableLineItem)
-                    .Select(li => LineItemFactory.CreateShipmentTrackingLineItem(li, li.Quantity)));
+                // Full shipment - assign all shippable items
+                foreach (var li in order.LineItems.Where(IsShippableLineItem))
+                {
+                    shipment.LineItems.Add(LineItemFactory.CreateShipmentTrackingLineItem(li, li.Quantity));
+                    if (li.ProductId.HasValue && order.WarehouseId != Guid.Empty && li.Quantity > 0)
+                    {
+                        allocations.Add((li.ProductId.Value, order.WarehouseId, li.Quantity, li.Id));
+                    }
+                }
             }
 
             await scope.ExecuteWithContextAsync<bool>(async db =>
@@ -586,6 +657,55 @@ public class FulfilmentService(
         await UpdateOrderShipmentStatusInternalAsync(scope, order, cancellationToken);
 
         scope.Complete();
+
+        // Allocate stock for newly created webhook shipments outside write scope
+        if (isNewShipment && inventoryService != null)
+        {
+            foreach (var (productId, warehouseId, quantity, lineItemId) in allocations)
+            {
+                var allocationResult = await inventoryService.AllocateStockAsync(
+                    productId,
+                    warehouseId,
+                    quantity,
+                    cancellationToken);
+
+                if (!allocationResult.ResultObject)
+                {
+                    logger.LogWarning(
+                        "Failed to allocate stock for webhook shipment {ShipmentId} line item {LineItemId}: {Error}",
+                        shipment.Id,
+                        lineItemId,
+                        allocationResult.Messages.FirstOrDefault()?.Message);
+                }
+            }
+        }
+
+        if (notificationPublisher != null)
+        {
+            if (isNewShipment)
+            {
+                await notificationPublisher.PublishAsync(
+                    new ShipmentCreatedNotification(shipment),
+                    cancellationToken);
+            }
+            else
+            {
+                await notificationPublisher.PublishAsync(
+                    new ShipmentSavedNotification(shipment),
+                    cancellationToken);
+            }
+
+            if (order.Invoice != null)
+            {
+                await notificationPublisher.PublishAsync(
+                    new InvoiceAggregateChangedNotification(
+                        order.Invoice,
+                        isNewShipment ? AggregateChangeType.Created : AggregateChangeType.Updated,
+                        AggregateChangeSource.Shipment,
+                        shipment),
+                    cancellationToken);
+            }
+        }
 
         logger.LogInformation("Processed shipment update for order {OrderId}. Shipment: {ShipmentId}, Tracking: {TrackingNumber}",
             order.Id, shipment.Id, shipment.TrackingNumber);
@@ -699,7 +819,9 @@ public class FulfilmentService(
                     .ToListAsync(cancellationToken));
         }
 
-        var fulfilmentLineItems = lineItems.Select(li => new FulfilmentLineItem
+        var fulfilmentLineItems = lineItems
+            .Where(IsShippableLineItem)
+            .Select(li => new FulfilmentLineItem
         {
             LineItemId = li.Id,
             Sku = li.Sku ?? "",
@@ -1130,5 +1252,25 @@ public class FulfilmentService(
     }
 
     private static bool IsShippableLineItem(LineItem lineItem) =>
-        lineItem.LineItemType is LineItemType.Product or LineItemType.Custom;
+        lineItem.LineItemType is LineItemType.Product or LineItemType.Custom &&
+        !IsDigitalLineItem(lineItem);
+
+    private static bool IsDigitalLineItem(LineItem lineItem) =>
+        lineItem.ExtendedData != null &&
+        lineItem.ExtendedData.TryGetValue(Constants.ExtendedDataKeys.IsDigital, out var val) &&
+        val.UnwrapJsonElement() is true or "true" or "True";
+
+    private static string? SanitizeTrackingUrl(string? trackingUrl)
+    {
+        if (string.IsNullOrWhiteSpace(trackingUrl))
+        {
+            return null;
+        }
+
+        var trimmed = trackingUrl.Trim();
+        return Uri.TryCreate(trimmed, UriKind.Absolute, out var uri) &&
+               (uri.Scheme == Uri.UriSchemeHttp || uri.Scheme == Uri.UriSchemeHttps)
+            ? trimmed
+            : null;
+    }
 }

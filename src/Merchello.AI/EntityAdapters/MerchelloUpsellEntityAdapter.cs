@@ -12,7 +12,7 @@ public sealed class MerchelloUpsellEntityAdapter : AIEntityAdapterBase
 
     public override string Name => "Merchello Upsell";
 
-    public override string Icon => "icon-sparkles";
+    public override string Icon => "icon-chart-curve";
 
     public override string FormatForLlm(AISerializedEntity entity)
         => MerchelloEntityFormatHelper.FormatEntity(entity, "Merchello Upsell");

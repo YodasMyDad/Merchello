@@ -3,6 +3,7 @@ import { customElement, property } from "lit/decorators.js";
 import type { CheckoutEngine } from "../engine/checkout-engine.js";
 import type { CheckoutLineItemDto, UpsellSuggestionDto } from "../types/checkout.types.js";
 import { formatCurrency, getEffectiveDiscount } from "../utils/formatting.js";
+import { buildUpsellElementStyle } from "../utils/security.js";
 import { LightDomElement } from "./light-dom-element.js";
 
 function isProductOrCustomLine(item: CheckoutLineItemDto): boolean {
@@ -24,7 +25,11 @@ export class MerchelloOrderSummaryElement extends LightDomElement {
   public engine!: CheckoutEngine;
 
   public override updated(): void {
-    if (this.engine && this.engine.state.upsells.inline.length > 0) {
+    if (!this.engine) return;
+    const s = this.engine.state;
+    const isSummaryVisible =
+      (typeof window !== "undefined" && window.innerWidth >= 1024) || s.isMobileSummaryExpanded;
+    if (s.upsells.inline.length > 0 && !s.isInlineUpsellsCollapsed && isSummaryVisible) {
       this.engine.markUpsellSurfaceVisible("inline");
     }
   }
@@ -118,7 +123,7 @@ export class MerchelloOrderSummaryElement extends LightDomElement {
                             }
                           }}
                           ?disabled=${s.isApplyingDiscount}
-                          placeholder="Discount code or gift card"
+                          placeholder="Discount code"
                           class="checkout-input-compact bg-white"
                         />
                       </div>
@@ -141,6 +146,30 @@ export class MerchelloOrderSummaryElement extends LightDomElement {
                 `
               : nothing}
 
+            <!-- Discount Warnings Banner -->
+            ${s.discountWarnings.length > 0
+              ? html`
+                  <div
+                    role="status"
+                    class="rounded-lg border border-amber-300 bg-amber-50 px-3 py-2.5 text-xs text-amber-900 flex items-start justify-between gap-2"
+                  >
+                    <div class="space-y-1">
+                      ${s.discountWarnings.map((warning) => html`<p>${warning}</p>`)}
+                    </div>
+                    <button
+                      type="button"
+                      @click=${() => this.engine.dismissDiscountWarnings()}
+                      aria-label="Dismiss discount warning"
+                      class="text-amber-700 hover:text-amber-950 flex-shrink-0"
+                    >
+                      <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
+                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"></path>
+                      </svg>
+                    </button>
+                  </div>
+                `
+              : nothing}
+
             <!-- Applied Discounts (grouped, hiding remove X on automatic discounts) -->
             ${b.appliedDiscounts.length > 0
               ? html`
@@ -152,6 +181,9 @@ export class MerchelloOrderSummaryElement extends LightDomElement {
                             <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M7 7h.01M7 3h5c.512 0 1.024.195 1.414.586l7 7a2 2 0 010 2.828l-7 7a2 2 0 01-2.828 0l-7-7A1.994 1.994 0 013 12V7a4 4 0 014-4z"></path>
                           </svg>
                           <span>${discount.code || discount.name}</span>
+                          ${discount.amount > 0 && discount.formattedAmount
+                            ? html`<span class="text-green-700 font-semibold">-${discount.formattedAmount}</span>`
+                            : nothing}
                           ${discount.isAutomatic
                             ? html`<span class="text-[10px] uppercase tracking-wide text-gray-500">(Auto)</span>`
                             : html`
@@ -271,7 +303,12 @@ export class MerchelloOrderSummaryElement extends LightDomElement {
         </div>
 
         <div class="flex-1 min-w-0">
-          <p class="text-sm font-medium text-gray-900 leading-snug">${item.productRootName || item.name}</p>
+          <div class="flex flex-wrap items-center gap-1.5">
+            <p class="text-sm font-medium text-gray-900 leading-snug">${item.productRootName || item.name}</p>
+            ${item.isAutoAdded
+              ? html`<span class="inline-flex items-center rounded-full bg-blue-50 px-2 py-0.5 text-[10px] font-medium text-blue-700 border border-blue-200">Optional add-on</span>`
+              : nothing}
+          </div>
           ${item.selectedOptions && item.selectedOptions.length > 0
             ? item.selectedOptions.map(
                 (opt) => html`<p class="text-xs text-gray-500 mt-0.5">${opt.optionName}: ${opt.valueName}</p>`,
@@ -285,6 +322,19 @@ export class MerchelloOrderSummaryElement extends LightDomElement {
               </p>
             `,
           )}
+          ${item.isAutoAdded
+            ? html`
+                <button
+                  type="button"
+                  ?disabled=${this.engine.state.removingLineItemId === item.id}
+                  @click=${() => void this.engine.removeBasketLineItem(item.id)}
+                  aria-label=${`Remove optional add-on ${item.productRootName || item.name}`}
+                  class="mt-1 text-xs font-medium text-gray-500 hover:text-red-600 underline disabled:opacity-40"
+                >
+                  ${this.engine.state.removingLineItemId === item.id ? "Removing..." : "Remove"}
+                </button>
+              `
+            : nothing}
         </div>
 
         <div class="text-sm font-medium text-gray-900 flex-shrink-0">${linePrice}</div>
@@ -310,6 +360,8 @@ export class MerchelloOrderSummaryElement extends LightDomElement {
       <div class="border-t border-gray-200 pt-4">
         <button
           type="button"
+          aria-expanded=${!s.isInlineUpsellsCollapsed ? "true" : "false"}
+          aria-controls="checkout-inline-upsells"
           @click=${() => this.engine.toggleInlineUpsells()}
           class="w-full flex items-center justify-between text-xs font-semibold uppercase tracking-wider text-gray-600 mb-2.5"
         >
@@ -319,39 +371,73 @@ export class MerchelloOrderSummaryElement extends LightDomElement {
 
         ${!s.isInlineUpsellsCollapsed
           ? html`
-              <div class="space-y-3">
-                ${visibleSuggestions.map(
-                  (suggestion) => html`
-                    <div class="space-y-2">
+              <div id="checkout-inline-upsells" class="space-y-3">
+                ${visibleSuggestions.map((suggestion) => {
+                  const surface = suggestion.displayStyles?.checkoutInline;
+                  const containerStyle = buildUpsellElementStyle(surface?.container);
+                  const headingStyle = buildUpsellElementStyle(surface?.heading);
+                  const messageStyle = buildUpsellElementStyle(surface?.message);
+                  const cardStyle = buildUpsellElementStyle(surface?.productCard);
+                  const nameStyle = buildUpsellElementStyle(surface?.productName);
+                  const priceStyle = buildUpsellElementStyle(surface?.productPrice);
+                  const selectStyle = buildUpsellElementStyle(surface?.variantSelector);
+                  const buttonStyle = buildUpsellElementStyle(surface?.button);
+
+                  return html`
+                    <div class="space-y-2 ${containerStyle ? "p-2.5 rounded-lg" : ""}" style=${containerStyle || nothing}>
                       ${visibleSuggestions.length > 1 && suggestion.heading
-                        ? html`<p class="text-xs font-semibold text-gray-800">${suggestion.heading}</p>`
+                        ? html`<p class="text-xs font-semibold text-gray-800" style=${headingStyle || nothing}>${suggestion.heading}</p>`
                         : nothing}
                       ${suggestion.message
                         ? html`
-                            <p class="rounded-lg border border-blue-100 bg-blue-50/70 px-3 py-2 text-xs text-blue-900">
+                            <p
+                              class="rounded-lg border border-blue-100 bg-blue-50/70 px-3 py-2 text-xs text-blue-900"
+                              style=${messageStyle || nothing}
+                            >
                               ${suggestion.message}
                             </p>
                           `
                         : nothing}
                       ${suggestion.products.map((product) => {
-                        const isAdded = s.addedUpsellRootIds.includes(product.productRootId);
+                        const isAdded =
+                          Boolean(this.engine.findMatchingBasketLineItem(product)) ||
+                          s.addedUpsellRootIds.includes(product.productRootId);
                         const isAdding = s.addingUpsellProductId === product.productId;
                         const selectedVariant = s.selectedUpsellVariants[product.productRootId] ?? "";
+                        const chosenVariant = selectedVariant
+                          ? product.variants?.find((v) => v.productId === selectedVariant)
+                          : undefined;
+                        const displayPrice = chosenVariant?.formattedPrice || product.formattedPrice;
+                        const showPreviousPrice =
+                          Boolean(product.formattedPreviousPrice) &&
+                          (!chosenVariant || chosenVariant.price === product.price);
                         const canAdd =
-                          product.availableForPurchase && (!product.hasVariants || Boolean(selectedVariant)) && !isAdded;
+                          product.availableForPurchase &&
+                          (!product.hasVariants || Boolean(chosenVariant?.availableForPurchase)) &&
+                          !isAdded;
 
                         return html`
-                          <div class="flex items-start gap-3 rounded-lg border border-gray-200 bg-white p-2.5">
+                          <div
+                            class="flex items-start gap-3 rounded-lg border border-gray-200 bg-white p-2.5"
+                            style=${cardStyle || nothing}
+                          >
                             ${product.imageUrl
                               ? html`<img src=${product.imageUrl} alt=${product.name} class="w-12 h-12 rounded object-cover flex-shrink-0" />`
                               : nothing}
                             <div class="flex-1 min-w-0">
-                              <p class="text-xs font-medium text-gray-900 truncate">${product.name}</p>
-                              <p class="text-xs font-semibold text-gray-800 mt-0.5">${product.formattedPrice}</p>
+                              <p class="text-xs font-medium text-gray-900 truncate" style=${nameStyle || nothing}>${product.name}</p>
+                              <div class="flex items-baseline gap-1.5 mt-0.5">
+                                <span class="text-xs font-semibold text-gray-800" style=${priceStyle || nothing}>${displayPrice}</span>
+                                ${showPreviousPrice
+                                  ? html`<span class="text-[11px] text-gray-400 line-through">${product.formattedPreviousPrice}</span>`
+                                  : nothing}
+                              </div>
                               ${product.hasVariants && product.variants && product.variants.length > 0
                                 ? html`
                                     <select
+                                      aria-label=${`Select option for ${product.name}`}
                                       class="checkout-input-compact mt-1.5 py-1 text-xs"
+                                      style=${selectStyle || nothing}
                                       .value=${selectedVariant}
                                       @change=${(e: Event) =>
                                         this.engine.selectUpsellVariant(
@@ -363,7 +449,7 @@ export class MerchelloOrderSummaryElement extends LightDomElement {
                                       ${product.variants.map(
                                         (v) => html`
                                           <option value=${v.productId} ?disabled=${!v.availableForPurchase}>
-                                            ${v.name} — ${v.formattedPrice}
+                                            ${v.name} — ${v.formattedPrice}${v.availableForPurchase ? "" : " (Out of stock)"}
                                           </option>
                                         `,
                                       )}
@@ -375,6 +461,7 @@ export class MerchelloOrderSummaryElement extends LightDomElement {
                               type="button"
                               ?disabled=${!canAdd || isAdding}
                               @click=${() => void this.engine.addUpsellProduct(product, suggestion.upsellRuleId)}
+                              style=${!isAdded && buttonStyle ? buttonStyle : nothing}
                               class="px-2.5 py-1.5 rounded-md text-xs font-medium flex-shrink-0 ${isAdded
                                 ? "bg-green-100 text-green-800"
                                 : "bg-gray-900 text-white hover:opacity-90 disabled:opacity-40"}"
@@ -385,8 +472,8 @@ export class MerchelloOrderSummaryElement extends LightDomElement {
                         `;
                       })}
                     </div>
-                  `,
-                )}
+                  `;
+                })}
               </div>
             `
           : nothing}

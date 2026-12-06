@@ -13,25 +13,31 @@ public class UpsellContextBuilder(IProductService productService) : IUpsellConte
 {
     public async Task<List<UpsellContextLineItem>> BuildLineItemsAsync(IEnumerable<LineItem> lineItems, CancellationToken ct = default)
     {
-        var items = lineItems
+        var allItems = lineItems.ToList();
+        var productLineItems = allItems
             .Where(li => li.ProductId.HasValue)
             .ToList();
+        var addonLineItems = allItems
+            .Where(li => li.LineItemType == LineItemType.Addon && !li.ProductId.HasValue)
+            .ToList();
 
-        if (items.Count == 0)
+        if (productLineItems.Count == 0 && addonLineItems.Count == 0)
         {
             return [];
         }
 
-        var productIds = items
+        var productIds = productLineItems
             .Select(li => li.ProductId!.Value)
             .Distinct()
             .ToList();
 
-        var products = await productService.GetVariantsByIds(productIds, ct);
+        var products = productIds.Count > 0
+            ? await productService.GetVariantsByIds(productIds, ct)
+            : [];
         var productLookup = products.ToDictionary(p => p.Id);
 
         var enriched = new List<UpsellContextLineItem>();
-        foreach (var lineItem in items)
+        foreach (var lineItem in productLineItems)
         {
             if (!productLookup.TryGetValue(lineItem.ProductId!.Value, out var product))
             {
@@ -39,6 +45,19 @@ public class UpsellContextBuilder(IProductService productService) : IUpsellConte
             }
 
             enriched.Add(MapLineItem(lineItem, product));
+        }
+
+        // Include add-on line items so cart-value triggers reflect full basket value
+        foreach (var addon in addonLineItems)
+        {
+            enriched.Add(new UpsellContextLineItem
+            {
+                LineItemId = addon.Id,
+                IsAddon = true,
+                Sku = addon.Sku ?? string.Empty,
+                Quantity = addon.Quantity,
+                UnitPrice = addon.AmountInStoreCurrency ?? addon.Amount
+            });
         }
 
         return enriched;
@@ -52,6 +71,23 @@ public class UpsellContextBuilder(IProductService productService) : IUpsellConte
     {
         var products = await productService.GetVariantsByIds([productId], ct);
         var product = products.FirstOrDefault();
+
+        // Fallback when caller passes a ProductRootId (e.g., product page root ID)
+        if (product == null)
+        {
+            var root = await productService.GetProductRoot(productId, includeProducts: true, includeWarehouses: false, cancellationToken: ct);
+            var fallbackVariant = root?.Products?
+                .OrderByDescending(v => v.Default)
+                .ThenByDescending(v => v.AvailableForPurchase && v.CanPurchase)
+                .FirstOrDefault();
+
+            if (fallbackVariant != null)
+            {
+                var loadedVariants = await productService.GetVariantsByIds([fallbackVariant.Id], ct);
+                product = loadedVariants.FirstOrDefault();
+            }
+        }
+
         if (product == null)
         {
             return null;
@@ -77,6 +113,7 @@ public class UpsellContextBuilder(IProductService productService) : IUpsellConte
         string? skuOverride = null)
     {
         var filters = product.Filters?.ToList() ?? [];
+        var supplierIds = ResolveSupplierIds(product);
 
         return new UpsellContextLineItem
         {
@@ -89,36 +126,37 @@ public class UpsellContextBuilder(IProductService productService) : IUpsellConte
             FiltersByGroup = filters
                 .GroupBy(f => f.ProductFilterGroupId)
                 .ToDictionary(g => g.Key, g => g.Select(f => f.Id).ToList()),
-            SupplierId = ResolveSupplierId(product),
+            SupplierId = supplierIds.Count > 0 ? supplierIds[0] : null,
+            SupplierIds = supplierIds,
             Sku = skuOverride ?? product.Sku ?? string.Empty,
             Quantity = quantity,
             UnitPrice = unitPrice
         };
     }
 
-    private static Guid? ResolveSupplierId(Product product)
+    private static List<Guid> ResolveSupplierIds(Product product)
     {
-        var rootWarehouses = product.ProductRoot?.ProductRootWarehouses?
-            .OrderBy(prw => prw.PriorityOrder)
-            .Select(prw => prw.Warehouse)
-            .Where(w => w?.SupplierId.HasValue == true)
-            .ToList();
+        var supplierIds = new List<Guid>();
+        var seen = new HashSet<Guid>();
 
-        var rootSupplier = rootWarehouses?
-            .Select(w => w!.SupplierId)
-            .FirstOrDefault();
-
-        if (rootSupplier.HasValue)
+        foreach (var prw in (product.ProductRoot?.ProductRootWarehouses ?? []).OrderBy(w => w.PriorityOrder))
         {
-            return rootSupplier.Value;
+            var sid = prw.Warehouse?.SupplierId;
+            if (sid.HasValue && sid.Value != Guid.Empty && seen.Add(sid.Value))
+            {
+                supplierIds.Add(sid.Value);
+            }
         }
 
-        var productSupplier = product.ProductWarehouses?
-            .Select(pw => pw.Warehouse)
-            .Where(w => w?.SupplierId.HasValue == true)
-            .Select(w => w!.SupplierId)
-            .FirstOrDefault();
+        foreach (var pw in product.ProductWarehouses ?? [])
+        {
+            var sid = pw.Warehouse?.SupplierId;
+            if (sid.HasValue && sid.Value != Guid.Empty && seen.Add(sid.Value))
+            {
+                supplierIds.Add(sid.Value);
+            }
+        }
 
-        return productSupplier;
+        return supplierIds;
     }
 }

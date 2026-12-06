@@ -1,20 +1,50 @@
 import { LitElement, html, css, nothing } from "@umbraco-cms/backoffice/external/lit";
-import { customElement, property } from "@umbraco-cms/backoffice/external/lit";
+import { customElement, property, state } from "@umbraco-cms/backoffice/external/lit";
 import { UmbElementMixin } from "@umbraco-cms/backoffice/element-api";
 import type { DiscountDetailDto } from "@discounts/types/discount.types.js";
 import {
+  BuyXTriggerType,
   DiscountCategory,
   DiscountMethod,
   DiscountRequirementType,
+  DiscountValueType,
   DISCOUNT_CATEGORIES,
 } from "@discounts/types/discount.types.js";
 import { badgeStyles } from "@shared/styles/badge.styles.js";
-import { formatCurrency } from "@shared/utils/formatting.js";
+import { formatCurrency, formatNumber } from "@shared/utils/formatting.js";
+import { getCurrencyCode, getCurrencySymbol, subscribeStoreSettings } from "@api/store-settings.js";
+
+function normalizeUtcIsoString(isoString: string): string {
+  const trimmed = isoString.trim();
+  if (/Z$|[+-]\d{2}:\d{2}$/i.test(trimmed)) {
+    return trimmed;
+  }
+  return `${trimmed}Z`;
+}
 
 @customElement("merchello-discount-summary-card")
 export class MerchelloDiscountSummaryCardElement extends UmbElementMixin(LitElement) {
   @property({ type: Object }) discount?: DiscountDetailDto;
   @property({ type: Boolean }) isNew = false;
+
+  @state() private _currencyCode = getCurrencyCode();
+  @state() private _currencySymbol = getCurrencySymbol();
+
+  #unsubscribeSettings?: () => void;
+
+  override connectedCallback(): void {
+    super.connectedCallback();
+    this.#unsubscribeSettings = subscribeStoreSettings((settings) => {
+      this._currencyCode = settings.currencyCode;
+      this._currencySymbol = settings.currencySymbol;
+    });
+  }
+
+  override disconnectedCallback(): void {
+    super.disconnectedCallback();
+    this.#unsubscribeSettings?.();
+    this.#unsubscribeSettings = undefined;
+  }
 
   private _getCategoryInfo(category: DiscountCategory): typeof DISCOUNT_CATEGORIES[number] | undefined {
     return DISCOUNT_CATEGORIES.find((c) => c.category === category);
@@ -22,12 +52,45 @@ export class MerchelloDiscountSummaryCardElement extends UmbElementMixin(LitElem
 
   private _formatValue(): string {
     if (!this.discount) return "";
+
+    if (this.discount.category === DiscountCategory.FreeShipping) {
+      return "Free shipping";
+    }
+
+    if (this.discount.category === DiscountCategory.BuyXGetY && this.discount.buyXGetYConfig) {
+      const cfg = this.discount.buyXGetYConfig;
+      const buyText =
+        cfg.buyTriggerType === BuyXTriggerType.MinimumPurchaseAmount
+          ? `Spend ${formatCurrency(cfg.buyTriggerValue ?? 0, this._currencyCode, this._currencySymbol)}`
+          : `Buy ${formatNumber(cfg.buyTriggerValue ?? 1, 0)}`;
+      const getReward =
+        cfg.getValueType === DiscountValueType.Free
+          ? "free"
+          : cfg.getValueType === DiscountValueType.Percentage
+            ? `${formatNumber(cfg.getValue ?? 0, 2)}% off`
+            : `${formatCurrency(cfg.getValue ?? 0, this._currencyCode, this._currencySymbol)} off`;
+      return `${buyText}, get ${formatNumber(cfg.getQuantity ?? 1, 0)} ${getReward}`;
+    }
+
+    if (this.discount.valueType === DiscountValueType.Free) {
+      return "Free (100% off)";
+    }
+
+    if (this.discount.valueType === DiscountValueType.Percentage) {
+      return `${formatNumber(this.discount.value ?? 0, 2)}% off`;
+    }
+
+    if (this.discount.valueType === DiscountValueType.FixedAmount) {
+      return `${formatCurrency(this.discount.value ?? 0, this._currencyCode, this._currencySymbol)} off`;
+    }
+
     return this.discount.formattedValue;
   }
 
   private _formatDate(isoString: string | null | undefined): string {
     if (!isoString) return "Not set";
-    const date = new Date(isoString);
+    const date = new Date(normalizeUtcIsoString(isoString));
+    if (Number.isNaN(date.getTime())) return "Not set";
     return date.toLocaleDateString(undefined, {
       year: "numeric",
       month: "short",
@@ -57,6 +120,10 @@ export class MerchelloDiscountSummaryCardElement extends UmbElementMixin(LitElem
     const categoryInfo = this._getCategoryInfo(this.discount.category);
     const statusLabel = this.discount.statusLabel;
     const statusColor = this.discount.statusColor;
+    const hasMinRequirement =
+      this.discount.requirementType !== DiscountRequirementType.None &&
+      this.discount.requirementValue !== null &&
+      this.discount.requirementValue !== undefined;
 
     return html`
       <uui-box>
@@ -94,12 +161,12 @@ export class MerchelloDiscountSummaryCardElement extends UmbElementMixin(LitElem
         <div class="summary-list">
           ${this._renderSummaryItem("Value", this._formatValue(), "icon-coin")}
 
-          ${this.discount.requirementType !== DiscountRequirementType.None
+          ${hasMinRequirement
             ? this._renderSummaryItem(
                 "Minimum",
                 this.discount.requirementType === DiscountRequirementType.MinimumPurchaseAmount
-                  ? `${formatCurrency(this.discount.requirementValue ?? 0)} purchase`
-                  : `${this.discount.requirementValue} items`,
+                  ? `${formatCurrency(this.discount.requirementValue ?? 0, this._currencyCode, this._currencySymbol)} purchase`
+                  : `${formatNumber(this.discount.requirementValue ?? 0, 0)} items`,
                 "icon-shopping-basket"
               )
             : nothing}
@@ -107,8 +174,8 @@ export class MerchelloDiscountSummaryCardElement extends UmbElementMixin(LitElem
           ${this._renderSummaryItem(
             "Usage",
             this.discount.totalUsageLimit
-              ? `${this.discount.currentUsageCount} / ${this.discount.totalUsageLimit}`
-              : `${this.discount.currentUsageCount} uses`,
+              ? `${formatNumber(this.discount.currentUsageCount, 0)} / ${formatNumber(this.discount.totalUsageLimit, 0)}`
+              : `${formatNumber(this.discount.currentUsageCount, 0)} uses`,
             "icon-users"
           )}
 
@@ -124,20 +191,20 @@ export class MerchelloDiscountSummaryCardElement extends UmbElementMixin(LitElem
         <!-- Combinations -->
         <div class="combinations-section">
           <span class="section-label">Combinations</span>
-          <div class="combinations-icons">
+          <div class="combinations-chips">
             ${this.discount.canCombineWithProductDiscounts
-              ? html`<uui-icon name="icon-tags" title="Combines with product discounts"></uui-icon>`
+              ? html`<span class="combo-chip"><uui-icon name="icon-tags"></uui-icon> Product</span>`
               : nothing}
             ${this.discount.canCombineWithOrderDiscounts
-              ? html`<uui-icon name="icon-receipt-dollar" title="Combines with order discounts"></uui-icon>`
+              ? html`<span class="combo-chip"><uui-icon name="icon-receipt-dollar"></uui-icon> Order</span>`
               : nothing}
             ${this.discount.canCombineWithShippingDiscounts
-              ? html`<uui-icon name="icon-truck" title="Combines with shipping discounts"></uui-icon>`
+              ? html`<span class="combo-chip"><uui-icon name="icon-truck"></uui-icon> Shipping</span>`
               : nothing}
             ${!this.discount.canCombineWithProductDiscounts &&
             !this.discount.canCombineWithOrderDiscounts &&
             !this.discount.canCombineWithShippingDiscounts
-              ? html`<span class="no-combinations">None</span>`
+              ? html`<span class="no-combinations">Cannot combine with other discounts</span>`
               : nothing}
           </div>
         </div>
@@ -256,13 +323,25 @@ export class MerchelloDiscountSummaryCardElement extends UmbElementMixin(LitElem
         margin-top: var(--uui-size-space-1);
       }
 
-      .combinations-icons {
+      .combinations-chips {
         display: flex;
-        gap: var(--uui-size-space-3);
+        flex-wrap: wrap;
+        gap: var(--uui-size-space-2);
       }
 
-      .combinations-icons uui-icon {
-        font-size: 1.2em;
+      .combo-chip {
+        display: inline-flex;
+        align-items: center;
+        gap: 4px;
+        padding: 2px 8px;
+        border-radius: var(--uui-border-radius);
+        background: var(--uui-color-surface-alt);
+        border: 1px solid var(--uui-color-border);
+        font-size: var(--uui-type-small-size);
+        color: var(--uui-color-text);
+      }
+
+      .combo-chip uui-icon {
         color: var(--uui-color-positive);
       }
 

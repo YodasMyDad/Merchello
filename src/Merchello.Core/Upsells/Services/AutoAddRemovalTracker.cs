@@ -1,6 +1,7 @@
 using Merchello.Core.Checkout.Services.Interfaces;
 using Merchello.Core.Notifications;
 using Merchello.Core.Notifications.BasketNotifications;
+using Merchello.Core.Shared.Extensions;
 using Merchello.Core.Upsells.Models;
 using Microsoft.Extensions.Logging;
 using Umbraco.Cms.Core.Events;
@@ -11,8 +12,9 @@ namespace Merchello.Core.Upsells.Services;
 /// Tracks when a customer removes an auto-added upsell product from their basket.
 /// Records the removal in the checkout session so the AutoAddUpsellHandler
 /// won't re-add it on subsequent basket changes.
+/// Runs at priority 2250 — BEFORE AutoAddUpsellHandler (2300) re-evaluates remaining items.
 /// </summary>
-[NotificationHandlerPriority(2300)]
+[NotificationHandlerPriority(2250)]
 public class AutoAddRemovalTracker(
     ICheckoutSessionService checkoutSessionService,
     ILogger<AutoAddRemovalTracker> logger)
@@ -29,7 +31,7 @@ public class AutoAddRemovalTracker(
                     Constants.ExtendedDataKeys.AutoAddedByUpsellRule, out var ruleIdObj))
                 return;
 
-            if (!Guid.TryParse(ruleIdObj?.ToString(), out var ruleId))
+            if (!Guid.TryParse(ruleIdObj?.UnwrapJsonElement()?.ToString(), out var ruleId))
                 return;
 
             if (!lineItem.ProductId.HasValue)

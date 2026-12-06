@@ -70,12 +70,15 @@ export class MerchelloMarkAsPaidModalElement extends UmbModalBaseElement<
       return;
     }
 
-    this._paymentMethodOptions = paymentMethodField.options.map((option, index) => ({
+    const preferredValue = paymentMethodField.options.some((o) => o.value === "bank_transfer")
+      ? "bank_transfer"
+      : paymentMethodField.options[0].value;
+    this._paymentMethodOptions = paymentMethodField.options.map((option) => ({
       name: option.label,
       value: option.value,
-      selected: index === 0,
+      selected: option.value === preferredValue,
     }));
-    this._paymentMethod = paymentMethodField.options[0].value;
+    this._paymentMethod = preferredValue;
     this._isLoadingOptions = false;
   }
 
@@ -83,17 +86,12 @@ export class MerchelloMarkAsPaidModalElement extends UmbModalBaseElement<
     return this.data?.totalBalanceDue ?? 0;
   }
 
-  private _parseApiErrorMessage(raw: string): string {
-    try {
-      const parsed = JSON.parse(raw) as { messages?: string[] };
-      if (Array.isArray(parsed.messages) && parsed.messages.length > 0) {
-        return parsed.messages[0];
-      }
-    } catch {
-      // Fall back to raw error message.
-    }
-
-    return raw;
+  private _getTodayLocalDate(): string {
+    const now = new Date();
+    const year = now.getFullYear();
+    const month = String(now.getMonth() + 1).padStart(2, "0");
+    const day = String(now.getDate()).padStart(2, "0");
+    return `${year}-${month}-${day}`;
   }
 
   private async _handleConfirm(): Promise<void> {
@@ -111,7 +109,7 @@ export class MerchelloMarkAsPaidModalElement extends UmbModalBaseElement<
     const { data, error } = await MerchelloApi.batchMarkAsPaid({
       invoiceIds: this.data.invoices.map((invoice) => invoice.id),
       paymentMethod: this._paymentMethod,
-      reference: this._reference || null,
+      reference: this._reference.trim() || null,
       dateReceived: this._dateReceived || null,
     });
 
@@ -119,7 +117,7 @@ export class MerchelloMarkAsPaidModalElement extends UmbModalBaseElement<
     this._isSaving = false;
 
     if (error) {
-      this._error = this._parseApiErrorMessage(error.message);
+      this._error = error.message;
       return;
     }
 
@@ -129,9 +127,18 @@ export class MerchelloMarkAsPaidModalElement extends UmbModalBaseElement<
       return;
     }
 
+    const totalRequested = this.data.invoices.length;
+    const warnings = (data?.messages ?? []).filter(
+      (msg) => !msg.startsWith("Successfully marked")
+    );
+    if (warnings.length === 0 && successCount < totalRequested) {
+      warnings.push(`${totalRequested - successCount} invoice(s) were skipped.`);
+    }
+
     this.value = {
       successCount,
       changed: true,
+      warnings: warnings.length > 0 ? warnings : undefined,
     };
     this.modalContext?.submit();
   }
@@ -216,13 +223,13 @@ export class MerchelloMarkAsPaidModalElement extends UmbModalBaseElement<
               })}
             </div>
 
-            ${totalsByCurrency.size > 1
+            ${totalsByCurrency.size > 1 || (singleCurrencyEntry && singleCurrencyEntry[0] !== storeCurrencyCode.toUpperCase())
               ? html`
                   <div class="currency-totals">
                     ${Array.from(totalsByCurrency.entries()).map(
                       ([code, entry]) => html`
                         <div class="currency-total-row">
-                          <span>Subtotal (${code})</span>
+                          <span>${totalsByCurrency.size > 1 ? `Subtotal (${code})` : `Total (${code})`}</span>
                           <span>${formatCurrency(entry.amount, code, entry.symbol)}</span>
                         </div>
                       `
@@ -251,7 +258,7 @@ export class MerchelloMarkAsPaidModalElement extends UmbModalBaseElement<
                     name="payment-method"
                     label="Payment method"
                     .options=${this._paymentMethodOptions}
-                    ?disabled=${this._isLoadingOptions}
+                    ?disabled=${this._isLoadingOptions || this._isSaving}
                     required
                     @change=${(e: Event) => {
                       this._paymentMethod = (e.target as HTMLSelectElement).value;
@@ -268,6 +275,7 @@ export class MerchelloMarkAsPaidModalElement extends UmbModalBaseElement<
                     label="Payment reference"
                     .value=${this._reference}
                     placeholder="e.g., BAC-2026-01-07"
+                    ?disabled=${this._isSaving}
                     @input=${(e: Event) => {
                       this._reference = (e.target as HTMLInputElement).value;
                     }}
@@ -281,8 +289,10 @@ export class MerchelloMarkAsPaidModalElement extends UmbModalBaseElement<
                     id="date-received"
                     name="date-received"
                     type="date"
+                    max=${this._getTodayLocalDate()}
                     label="Date payment received"
                     .value=${this._dateReceived}
+                    ?disabled=${this._isSaving}
                     required
                     @input=${(e: Event) => {
                       this._dateReceived = (e.target as HTMLInputElement).value;

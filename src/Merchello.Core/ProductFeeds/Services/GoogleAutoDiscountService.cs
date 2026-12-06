@@ -445,7 +445,15 @@ public class GoogleAutoDiscountService(
     {
         if (payload.TryGetProperty(name, out var prop) && prop.ValueKind == JsonValueKind.Number)
         {
-            return prop.GetInt32();
+            if (prop.TryGetInt32(out var intVal))
+            {
+                return intVal;
+            }
+
+            if (prop.TryGetDecimal(out var decVal))
+            {
+                return (int)Math.Round(decVal, MidpointRounding.AwayFromZero);
+            }
         }
 
         return null;

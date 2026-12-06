@@ -24,6 +24,7 @@ export class MerchelloExpressCheckoutElement extends LightDomElement {
   private _renderRequestId = 0;
   private _lastAmount: number | null = null;
   private _lastCurrency: string | null = null;
+  private _lastIsBlocked = false;
   private _reRenderTimer: number | null = null;
   private _unsubscribe: (() => void) | null = null;
 
@@ -56,15 +57,37 @@ export class MerchelloExpressCheckoutElement extends LightDomElement {
   }
 
   private _handleStateUpdate(): void {
-    const config = this.engine?.state.expressConfig;
-    if (!config || !config.methods || config.methods.length === 0) {
+    const s = this.engine?.state;
+    const config = s?.expressConfig;
+    const isBlocked =
+      !s ||
+      !config ||
+      !config.methods ||
+      config.methods.length === 0 ||
+      config.amount <= 0 ||
+      (s.hasDigitalProducts && !s.isLoggedIn);
+
+    if (isBlocked) {
+      if (!this._lastIsBlocked) {
+        this._lastIsBlocked = true;
+        this._hasRenderedButtons = false;
+        this._isLoading = false;
+        if (this._reRenderTimer !== null) {
+          window.clearTimeout(this._reRenderTimer);
+          this._reRenderTimer = null;
+        }
+        void this._teardownAdapters();
+      }
       this.requestUpdate();
       return;
     }
 
+    const becameUnblocked = this._lastIsBlocked;
+    this._lastIsBlocked = false;
+
     const amountChanged = this._lastAmount !== null && config.amount !== this._lastAmount;
     const currencyChanged = this._lastCurrency !== null && config.currency !== this._lastCurrency;
-    if (amountChanged || currencyChanged) {
+    if (becameUnblocked || amountChanged || currencyChanged) {
       if (this._reRenderTimer !== null) {
         window.clearTimeout(this._reRenderTimer);
       }
@@ -81,20 +104,16 @@ export class MerchelloExpressCheckoutElement extends LightDomElement {
     const s = this.engine.state;
     const config = s.expressConfig;
 
-    // Digital products require customer account — do not allow guest express checkout
-    if (s.hasDigitalProducts && !s.isLoggedIn) {
+    // Digital products require customer account, and zero-total orders cannot use express wallets
+    if ((s.hasDigitalProducts && !s.isLoggedIn) || !config || !config.methods || config.methods.length === 0 || config.amount <= 0) {
+      this._lastIsBlocked = true;
       this._isLoading = false;
       this._hasRenderedButtons = false;
       await this._teardownAdapters();
       return;
     }
 
-    if (!config || !config.methods || config.methods.length === 0) {
-      this._isLoading = false;
-      this._hasRenderedButtons = false;
-      return;
-    }
-
+    this._lastIsBlocked = false;
     this._lastAmount = config.amount;
     this._lastCurrency = config.currency;
 
@@ -221,7 +240,7 @@ export class MerchelloExpressCheckoutElement extends LightDomElement {
     const s = this.engine.state;
     const methods = s.expressConfig?.methods ?? [];
 
-    if (methods.length === 0) {
+    if (methods.length === 0 || !s.expressConfig || s.expressConfig.amount <= 0) {
       return nothing;
     }
 

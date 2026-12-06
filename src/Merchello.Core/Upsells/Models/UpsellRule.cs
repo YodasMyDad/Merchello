@@ -159,24 +159,42 @@ public class UpsellRule
     // =====================================================
 
     [NotMapped]
-    public List<UpsellTriggerRule> TriggerRules =>
-        string.IsNullOrEmpty(TriggerRulesJson) ? [] :
-        JsonSerializer.Deserialize<List<UpsellTriggerRule>>(TriggerRulesJson) ?? [];
+    public List<UpsellTriggerRule> TriggerRules => SafeDeserializeList<UpsellTriggerRule>(TriggerRulesJson);
 
     [NotMapped]
-    public List<UpsellRecommendationRule> RecommendationRules =>
-        string.IsNullOrEmpty(RecommendationRulesJson) ? [] :
-        JsonSerializer.Deserialize<List<UpsellRecommendationRule>>(RecommendationRulesJson) ?? [];
+    public List<UpsellRecommendationRule> RecommendationRules => SafeDeserializeList<UpsellRecommendationRule>(RecommendationRulesJson);
 
     [NotMapped]
-    public List<UpsellEligibilityRule> EligibilityRules =>
-        string.IsNullOrEmpty(EligibilityRulesJson) ? [] :
-        JsonSerializer.Deserialize<List<UpsellEligibilityRule>>(EligibilityRulesJson) ?? [];
+    public List<UpsellEligibilityRule> EligibilityRules => SafeDeserializeList<UpsellEligibilityRule>(EligibilityRulesJson);
 
     [NotMapped]
-    public UpsellDisplayStyles? DisplayStyles =>
-        string.IsNullOrEmpty(DisplayStylesJson) ? null :
-        JsonSerializer.Deserialize<UpsellDisplayStyles>(DisplayStylesJson);
+    public UpsellDisplayStyles? DisplayStyles => SafeDeserialize<UpsellDisplayStyles>(DisplayStylesJson);
+
+    private static List<T> SafeDeserializeList<T>(string? json)
+    {
+        if (string.IsNullOrEmpty(json)) return [];
+        try
+        {
+            return JsonSerializer.Deserialize<List<T>>(json) ?? [];
+        }
+        catch (JsonException)
+        {
+            return [];
+        }
+    }
+
+    private static T? SafeDeserialize<T>(string? json) where T : class
+    {
+        if (string.IsNullOrEmpty(json)) return null;
+        try
+        {
+            return JsonSerializer.Deserialize<T>(json);
+        }
+        catch (JsonException)
+        {
+            return null;
+        }
+    }
 
     // =====================================================
     // Setter Helpers

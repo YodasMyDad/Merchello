@@ -248,10 +248,28 @@ public class UCPProtocolAdapter : ICommerceProtocolAdapter
             if (ucpRequest?.Buyer != null)
             {
                 await ApplyBuyerInfoAsync(basket, ucpRequest.Buyer, ct);
+                // Reload basket so buyer address updates written to DB are not clobbered by subsequent SaveBasketAsync
+                basket = await _checkoutService.GetBasketByIdAsync(
+                    new GetBasketByIdParameters { BasketId = basket.Id },
+                    ct) ?? basket;
             }
 
-            // Apply/replace promotional discount codes if provided.
-            await SyncPromotionalDiscountCodesAsync(basket, ucpRequest?.Discounts?.Codes, ct);
+            // Apply/replace promotional discount codes if provided, or refresh automatic discounts.
+            if (ucpRequest?.Discounts?.Codes != null)
+            {
+                await SyncPromotionalDiscountCodesAsync(basket, ucpRequest.Discounts.Codes, ct);
+            }
+            else
+            {
+                var runtimeSettingsForCountry = await GetRuntimeSettingsSafeAsync(ct);
+                var countryCode = basket.ShippingAddress?.CountryCode
+                    ?? runtimeSettingsForCountry?.Merchello.DefaultShippingCountry
+                    ?? _merchelloSettings.DefaultShippingCountry;
+                basket = await _checkoutDiscountService.RefreshAutomaticDiscountsAsync(basket, countryCode, ct);
+            }
+
+            // Persist any discount updates (automatic or code) BEFORE loading session state from DB.
+            await _checkoutService.SaveBasketAsync(new SaveBasketParameters { Basket = basket }, ct);
 
             var sessionState = await _checkoutService.GetSessionStateAsync(
                 new GetSessionStateParameters { BasketId = basket.Id },
@@ -674,6 +692,22 @@ public class UCPProtocolAdapter : ICommerceProtocolAdapter
             }
 
             var runtimeSettings = await GetRuntimeSettingsSafeAsync(ct);
+            var completionShippingTotal = invoice.Orders?.Sum(o => o.ShippingCost) ?? 0m;
+            var completionTotalsList = new List<(string Type, long Amount)>
+            {
+                ("subtotal", ToMinorUnits(invoice.SubTotal, invoice.CurrencyCode))
+            };
+            if (invoice.Discount > 0m)
+            {
+                completionTotalsList.Add(("discount", -Math.Abs(ToMinorUnits(invoice.Discount, invoice.CurrencyCode))));
+            }
+            if (completionShippingTotal > 0m)
+            {
+                completionTotalsList.Add(("fulfillment", ToMinorUnits(completionShippingTotal, invoice.CurrencyCode)));
+            }
+            completionTotalsList.Add(("tax", ToMinorUnits(invoice.Tax, invoice.CurrencyCode)));
+            completionTotalsList.Add(("total", ToMinorUnits(invoice.Total, invoice.CurrencyCode)));
+
             var completionData = new
             {
                 id = sessionId,
@@ -681,11 +715,7 @@ public class UCPProtocolAdapter : ICommerceProtocolAdapter
                 order_id = invoice.Id.ToString(),
                 order_number = invoice.InvoiceNumber,
                 permalink_url = BuildAbsoluteUrl($"/order/{invoice.Id}", runtimeSettings),
-                totals = BuildTotalsArray(
-                    invoice.CurrencyCode,
-                    ("subtotal", ToMinorUnits(invoice.SubTotal, invoice.CurrencyCode)),
-                    ("tax", ToMinorUnits(invoice.Tax, invoice.CurrencyCode)),
-                    ("total", ToMinorUnits(invoice.Total, invoice.CurrencyCode)))
+                totals = BuildTotalsArray(invoice.CurrencyCode, [.. completionTotalsList])
             };
 
             return ProtocolResponse.Ok(WrapDataInEnvelope(completionData, runtimeSettings));
@@ -835,17 +865,29 @@ public class UCPProtocolAdapter : ICommerceProtocolAdapter
             })
             .ToList() ?? [];
 
+        var orderShippingTotal = invoice.Orders?.Sum(o => o.ShippingCost) ?? 0m;
+        var orderTotalsList = new List<(string Type, long Amount)>
+        {
+            ("subtotal", ToMinorUnits(invoice.SubTotal, invoice.CurrencyCode))
+        };
+        if (invoice.Discount > 0m)
+        {
+            orderTotalsList.Add(("discount", -Math.Abs(ToMinorUnits(invoice.Discount, invoice.CurrencyCode))));
+        }
+        if (orderShippingTotal > 0m)
+        {
+            orderTotalsList.Add(("fulfillment", ToMinorUnits(orderShippingTotal, invoice.CurrencyCode)));
+        }
+        orderTotalsList.Add(("tax", ToMinorUnits(invoice.Tax, invoice.CurrencyCode)));
+        orderTotalsList.Add(("total", ToMinorUnits(invoice.Total, invoice.CurrencyCode)));
+
         return new
         {
             id = invoice.Id.ToString(),
             checkout_id = invoice.Source?.SessionId,
             permalink_url = BuildAbsoluteUrl($"/order/{invoice.Id}", runtimeSettings),
             line_items = lineItems,
-            totals = BuildTotalsArray(
-                invoice.CurrencyCode,
-                ("subtotal", ToMinorUnits(invoice.SubTotal, invoice.CurrencyCode)),
-                ("tax", ToMinorUnits(invoice.Tax, invoice.CurrencyCode)),
-                ("total", ToMinorUnits(invoice.Total, invoice.CurrencyCode))),
+            totals = BuildTotalsArray(invoice.CurrencyCode, [.. orderTotalsList]),
             fulfillment = new
             {
                 status = fulfillmentStatus,
@@ -1241,6 +1283,8 @@ public class UCPProtocolAdapter : ICommerceProtocolAdapter
         {
             ProductId = productId,
             IncludeProductRoot = true,
+            IncludeCollections = true,
+            IncludeProductFilters = true,
             IncludeTaxGroup = true,
             NoTracking = true
         }, ct);
@@ -1252,15 +1296,19 @@ public class UCPProtocolAdapter : ICommerceProtocolAdapter
             return;
         }
 
-        // Create line item from product via factory (ensures TaxRate/TaxGroupId are set correctly)
-        var newLineItem = _lineItemFactory.CreateFromProduct(product, lineItem.Quantity);
-        newLineItem.Name = product.Name ?? product.ProductRoot?.RootName ?? lineItem.Item!.Title ?? "Unknown Product";
-        if (product.ProductRoot?.IsDigitalProduct == true)
+        // Create line item via CheckoutService.CreateLineItem so discount targeting metadata
+        // (ProductRootId, ProductTypeId, CollectionIds, FilterIds, IsDigital) is populated consistently.
+        var newLineItem = _checkoutService.CreateLineItem(product, lineItem.Quantity);
+        if (string.IsNullOrWhiteSpace(newLineItem.Name))
         {
-            newLineItem.ExtendedData["IsDigital"] = true;
+            newLineItem.Name = product.Name ?? product.ProductRoot?.RootName ?? lineItem.Item!.Title ?? "Unknown Product";
         }
 
-        var countryCode = basket.ShippingAddress?.CountryCode ?? _merchelloSettings.DefaultShippingCountry ?? "US";
+        var runtimeSettings = await GetRuntimeSettingsSafeAsync(ct);
+        var countryCode = basket.ShippingAddress?.CountryCode
+            ?? runtimeSettings?.Merchello.DefaultShippingCountry
+            ?? _merchelloSettings.DefaultShippingCountry
+            ?? "US";
         await _checkoutService.AddToBasketAsync(basket, newLineItem, countryCode, ct);
     }
 
@@ -1576,7 +1624,10 @@ public class UCPProtocolAdapter : ICommerceProtocolAdapter
             return;
         }
 
-        var countryCode = basket.ShippingAddress?.CountryCode ?? _merchelloSettings.DefaultShippingCountry;
+        var runtimeSettings = await GetRuntimeSettingsSafeAsync(ct);
+        var countryCode = basket.ShippingAddress?.CountryCode
+            ?? runtimeSettings?.Merchello.DefaultShippingCountry
+            ?? _merchelloSettings.DefaultShippingCountry;
         var normalizedRequested = requestedCodes
             .Where(code => !string.IsNullOrWhiteSpace(code))
             .Select(code => code.Trim())
@@ -1593,6 +1644,7 @@ public class UCPProtocolAdapter : ICommerceProtocolAdapter
             .Select(code => code!)
             .ToHashSet(StringComparer.OrdinalIgnoreCase);
 
+        var removedPromoDiscountIds = new HashSet<Guid>();
         foreach (var discountLineItem in existingDiscountLineItems)
         {
             var existingCode = GetDiscountCode(discountLineItem);
@@ -1603,11 +1655,27 @@ public class UCPProtocolAdapter : ICommerceProtocolAdapter
 
             if (!normalizedRequested.Contains(existingCode, StringComparer.OrdinalIgnoreCase))
             {
-                await _checkoutDiscountService.RemoveDiscountFromBasketAsync(
-                    basket,
-                    discountLineItem.Id,
-                    countryCode,
-                    ct);
+                if (discountLineItem.ExtendedData.TryGetValue(Constants.ExtendedDataKeys.DiscountId, out var discountIdObj) &&
+                    Guid.TryParse(discountIdObj.UnwrapJsonElement()?.ToString(), out var discountId) &&
+                    discountId != Guid.Empty)
+                {
+                    if (removedPromoDiscountIds.Add(discountId))
+                    {
+                        await _checkoutDiscountService.RemovePromotionalDiscountAsync(
+                            basket,
+                            discountId,
+                            countryCode,
+                            ct);
+                    }
+                }
+                else
+                {
+                    await _checkoutDiscountService.RemoveDiscountFromBasketAsync(
+                        basket,
+                        discountLineItem.Id,
+                        countryCode,
+                        ct);
+                }
             }
         }
 
@@ -1618,11 +1686,19 @@ public class UCPProtocolAdapter : ICommerceProtocolAdapter
                 continue;
             }
 
-            await _checkoutDiscountService.ApplyDiscountCodeAsync(
+            var applyResult = await _checkoutDiscountService.ApplyDiscountCodeAsync(
                 basket,
                 requestedCode,
                 countryCode,
                 ct);
+
+            if (!applyResult.Success)
+            {
+                var errorMsg = applyResult.Messages
+                    .FirstOrDefault(m => m.ResultMessageType == Shared.Models.Enums.ResultMessageType.Error)
+                    ?.Message ?? $"Discount code '{requestedCode}' could not be applied.";
+                basket.Errors.Add(new BasketError { Message = errorMsg });
+            }
         }
     }
 

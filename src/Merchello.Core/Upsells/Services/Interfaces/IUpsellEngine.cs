@@ -26,6 +26,14 @@ public interface IUpsellEngine
     Task<List<UpsellSuggestion>> GetSuggestionsForInvoiceAsync(Guid invoiceId, CancellationToken ct = default);
 
     /// <summary>
+    /// Gets suggestions for a specific invoice display location (e.g. Email or Confirmation).
+    /// </summary>
+    Task<List<UpsellSuggestion>> GetSuggestionsForInvoiceLocationAsync(
+        Guid invoiceId,
+        UpsellDisplayLocation location,
+        CancellationToken ct = default);
+
+    /// <summary>
     /// Gets suggestions for a product page by creating a synthetic context
     /// with that product as if it were in the basket.
     /// </summary>

@@ -3,7 +3,9 @@ using Merchello.Core.Upsells.Models;
 namespace Merchello.Core.Upsells.Services;
 
 internal sealed record RecommendationCriteria(
+    string Key,
     UpsellRecommendationType Type,
     List<Guid> Ids,
-    bool RequiresPopularity,
+    UpsellSortBy SortBy,
+    bool RequiresAllVariants,
     int MaxProducts = 4);

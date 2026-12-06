@@ -1,3 +1,5 @@
+using System.Globalization;
+using Merchello.Core;
 using Merchello.Core.Accounting.Dtos;
 using Merchello.Core.Accounting.Extensions;
 using Merchello.Core.Accounting.Models;
@@ -43,7 +45,7 @@ public class OrdersDtoMapper(
             CountyState = new Core.Locality.Models.CountyState
             {
                 Name = dto.CountyState,
-                RegionCode = dto.RegionCode ?? dto.CountyState
+                RegionCode = dto.RegionCode
             },
             PostalCode = dto.PostalCode,
             Country = dto.Country,
@@ -98,7 +100,8 @@ public class OrdersDtoMapper(
             ItemCount = itemCount,
             DeliveryStatus = deliveryStatus,
             DueDate = invoice.DueDate,
-            IsOverdue = invoice.DueDate.HasValue &&
+            IsOverdue = !invoice.IsCancelled &&
+                        invoice.DueDate.HasValue &&
                         invoice.DueDate.Value < DateTime.UtcNow &&
                         paymentDetails.Status != InvoicePaymentStatus.Refunded &&
                         paymentDetails.BalanceDue > 0,
@@ -148,7 +151,7 @@ public class OrdersDtoMapper(
                 shippingCostInStoreCurrency = convertedOrders.Sum(v => v!.Value);
             }
         }
-        var supplierDirectContexts = await ResolveSupplierDirectContextsAsync(orders, ct);
+        var orderFulfilmentContexts = await ResolveOrderFulfilmentContextsAsync(orders, ct);
 
         // Get discount line items
         var discountLineItems = orders
@@ -158,17 +161,22 @@ public class OrdersDtoMapper(
 
         var discountTotal = invoice.Discount;
 
-        // Map discount line items to DTOs for display
-        var discounts = discountLineItems.Select(d => new DiscountLineItemDto
-        {
-            Id = d.Id,
-            Name = d.Name,
-            Amount = Math.Abs(d.Amount)
-        }).ToList();
+        // Map discount line items to DTOs for display (including type/value/reason/visibility from ExtendedData)
+        var discounts = discountLineItems.Select(MapDiscountLineItem).ToList();
 
         // Map addresses with country name lookup
         var billingAddress = await MapAddressAsync(invoice.BillingAddress, ct);
         var shippingAddress = await MapAddressAsync(invoice.ShippingAddress, ct);
+
+        var mappedOrders = orders
+            .Select(o => MapFulfillmentOrder(
+                o,
+                invoice.IsCancelled,
+                shippingOptionNames,
+                productImages,
+                orderFulfilmentContexts,
+                paymentDetails.Status))
+            .ToList();
 
         return new OrderDetailDto
         {
@@ -197,6 +205,7 @@ public class OrdersDtoMapper(
             TaxInStoreCurrency = invoice.TaxInStoreCurrency,
             TotalInStoreCurrency = invoice.TotalInStoreCurrency,
             AmountPaid = paymentDetails.NetPayment,
+            TotalRefunded = paymentDetails.TotalRefunded,
             BalanceDue = paymentDetails.BalanceDue,
             AmountPaidInStoreCurrency = paymentDetails.NetPaymentInStoreCurrency,
             BalanceDueInStoreCurrency = paymentDetails.BalanceDueInStoreCurrency,
@@ -225,19 +234,16 @@ public class OrdersDtoMapper(
             PaymentStatusCssClass = paymentDetails.Status.GetPaymentStatusCssClass(),
             MaxRiskScore = paymentDetails.MaxRiskScore,
             MaxRiskScoreSource = paymentDetails.MaxRiskScoreSource,
+            RiskLevel = paymentDetails.RiskLevel,
             FulfillmentStatus = GetFulfillmentStatus(orders),
             FulfillmentStatusCssClass = GetFulfillmentStatusCssClass(orders),
             IsCancelled = invoice.IsCancelled,
+            DateCancelled = invoice.DateCancelled,
+            CancelledBy = invoice.CancelledBy,
+            CancellationReason = invoice.CancellationReason,
             BillingAddress = billingAddress,
             ShippingAddress = shippingAddress,
-            Orders = orders
-                .Select(o => MapFulfillmentOrder(
-                    o,
-                    shippingOptionNames,
-                    productImages,
-                    supplierDirectContexts,
-                    paymentDetails.Status))
-                .ToList(),
+            Orders = mappedOrders,
             Notes = invoice.Notes?.Select(n => new InvoiceNoteDto
             {
                 Date = n.DateCreated,
@@ -247,9 +253,13 @@ public class OrdersDtoMapper(
                 IsVisibleToCustomer = n.VisibleToCustomer
             }).ToList() ?? [],
             ItemCount = GetItemCount(orders, li => li.LineItemType is LineItemType.Product or LineItemType.Custom or LineItemType.Addon),
-            CanFulfill = !invoice.IsCancelled && GetFulfillmentStatus(orders) != "Fulfilled",
+            CanFulfill = !invoice.IsCancelled && mappedOrders.Any(o => o.CanFulfill),
             DueDate = invoice.DueDate,
-            IsOverdue = invoice.DueDate.HasValue && invoice.DueDate.Value < DateTime.UtcNow && paymentDetails.BalanceDue > 0,
+            IsOverdue = !invoice.IsCancelled &&
+                        invoice.DueDate.HasValue &&
+                        invoice.DueDate.Value < DateTime.UtcNow &&
+                        paymentDetails.Status != InvoicePaymentStatus.Refunded &&
+                        paymentDetails.BalanceDue > 0,
             DaysUntilDue = invoice.DueDate.HasValue ? (int)(invoice.DueDate.Value.Date - DateTime.UtcNow.Date).TotalDays : null,
             Source = invoice.Source != null ? new InvoiceSourceDto
             {
@@ -357,32 +367,73 @@ public class OrdersDtoMapper(
 
     private static FulfillmentOrderDto MapFulfillmentOrder(
         Order order,
+        bool invoiceIsCancelled,
         Dictionary<Guid, string> shippingOptionNames,
         Dictionary<Guid, string?> productImages,
-        IReadOnlyDictionary<Guid, (string? ProviderKey, SupplierDirectSubmissionTrigger SubmissionTrigger)> supplierDirectContexts,
+        IReadOnlyDictionary<Guid, (string? WarehouseName, string? ProviderKey, string? ProviderName, SupplierDirectSubmissionTrigger SubmissionTrigger)> orderFulfilmentContexts,
         InvoicePaymentStatus invoicePaymentStatus)
     {
-        supplierDirectContexts.TryGetValue(order.Id, out var supplierDirectContext);
+        orderFulfilmentContexts.TryGetValue(order.Id, out var fulfilmentContext);
 
         var effectiveProviderKey = order.FulfilmentProviderConfiguration?.ProviderKey
-                                   ?? supplierDirectContext.ProviderKey;
+                                   ?? fulfilmentContext.ProviderKey;
+        var effectiveProviderName = order.FulfilmentProviderConfiguration?.DisplayName
+                                    ?? fulfilmentContext.ProviderName;
         var isSupplierDirect = string.Equals(
             effectiveProviderKey,
             SupplierDirectProviderDefaults.ProviderKey,
             StringComparison.OrdinalIgnoreCase);
         var supplierDirectSubmissionTrigger = isSupplierDirect
-            ? supplierDirectContext.SubmissionTrigger
+            ? fulfilmentContext.SubmissionTrigger
             : SupplierDirectSubmissionTrigger.OnPaid;
-        var canReleaseSupplierDirect = isSupplierDirect &&
+        var isOrderClosed = invoiceIsCancelled ||
+                            order.Status is OrderStatus.Cancelled or OrderStatus.OnHold or OrderStatus.Shipped or OrderStatus.Completed;
+        var canReleaseSupplierDirect = !isOrderClosed &&
+                                       isSupplierDirect &&
                                        supplierDirectSubmissionTrigger == SupplierDirectSubmissionTrigger.ExplicitRelease &&
                                        string.IsNullOrWhiteSpace(order.FulfilmentProviderReference) &&
                                        invoicePaymentStatus == InvoicePaymentStatus.Paid;
+        var canRetryFulfilment = !isOrderClosed &&
+                                 !string.IsNullOrWhiteSpace(effectiveProviderKey) &&
+                                 string.IsNullOrWhiteSpace(order.FulfilmentProviderReference) &&
+                                 (order.Status == OrderStatus.FulfilmentFailed ||
+                                  !string.IsNullOrWhiteSpace(order.FulfilmentErrorMessage));
 
         var deliveryMethod = !string.IsNullOrWhiteSpace(order.ShippingServiceName)
             ? order.ShippingServiceName
             : shippingOptionNames.TryGetValue(order.ShippingOptionId, out var name)
                 ? name
-                : "Unknown";
+                : order.ShippingOptionId == Guid.Empty
+                    ? "No Shipping"
+                    : "Unknown";
+
+        var shippableLineItems = (order.LineItems ?? [])
+            .Where(li => li.LineItemType is LineItemType.Product or LineItemType.Custom && !IsDigitalLineItem(li))
+            .ToList();
+        var activeShippedOrPreparingByLineId = (order.Shipments ?? [])
+            .Where(s => s.Status != ShipmentStatus.Cancelled)
+            .SelectMany(s => s.LineItems ?? [])
+            .GroupBy(li => li.Id)
+            .ToDictionary(g => g.Key, g => g.Sum(x => x.Quantity));
+        var hasRemainingShippableItems = shippableLineItems.Any(li =>
+            li.Quantity - activeShippedOrPreparingByLineId.GetValueOrDefault(li.Id) > 0);
+        var canFulfillOrder = !invoiceIsCancelled &&
+                              order.Status is not (OrderStatus.Cancelled or OrderStatus.OnHold or OrderStatus.AwaitingStock or OrderStatus.Shipped or OrderStatus.Completed) &&
+                              hasRemainingShippableItems;
+
+        var providerStatus = order.ExtendedData.TryGetValue("Fulfilment:ProviderStatus", out var statusObj)
+            ? statusObj?.UnwrapJsonElement()?.ToString()
+            : null;
+        DateTime? statusUpdatedAt = null;
+        if (order.ExtendedData.TryGetValue("Fulfilment:StatusUpdatedAt", out var updatedObj) &&
+            DateTime.TryParse(
+                updatedObj?.UnwrapJsonElement()?.ToString(),
+                CultureInfo.InvariantCulture,
+                DateTimeStyles.RoundtripKind,
+                out var parsedUpdatedAt))
+        {
+            statusUpdatedAt = parsedUpdatedAt;
+        }
 
         var lineItems = order.LineItems?
             .Where(li => li.LineItemType == LineItemType.Product
@@ -460,6 +511,8 @@ public class OrdersDtoMapper(
         return new FulfillmentOrderDto
         {
             Id = order.Id,
+            WarehouseId = order.WarehouseId,
+            WarehouseName = fulfilmentContext.WarehouseName,
             Status = order.Status,
             StatusLabel = order.Status.ToLabel(),
             StatusCssClass = order.Status.ToCssClass(),
@@ -481,7 +534,7 @@ public class OrdersDtoMapper(
 
             // Fulfilment provider information
             FulfilmentProviderKey = effectiveProviderKey,
-            FulfilmentProviderName = order.FulfilmentProviderConfiguration?.DisplayName,
+            FulfilmentProviderName = effectiveProviderName,
             FulfilmentProviderReference = order.FulfilmentProviderReference,
             FulfilmentSubmittedAt = order.FulfilmentSubmittedAt,
             FulfilmentErrorMessage = order.FulfilmentErrorMessage,
@@ -489,19 +542,24 @@ public class OrdersDtoMapper(
             SupplierDirectSubmissionTrigger = isSupplierDirect
                 ? supplierDirectSubmissionTrigger.ToString()
                 : null,
-            CanReleaseSupplierDirect = canReleaseSupplierDirect
+            CanFulfill = canFulfillOrder,
+            CanReleaseSupplierDirect = canReleaseSupplierDirect,
+            CanRetryFulfilment = canRetryFulfilment,
+            FulfilmentProviderStatus = providerStatus,
+            FulfilmentStatusUpdatedAt = statusUpdatedAt
         };
     }
 
-    private async Task<Dictionary<Guid, (string? ProviderKey, SupplierDirectSubmissionTrigger SubmissionTrigger)>> ResolveSupplierDirectContextsAsync(
+    private async Task<Dictionary<Guid, (string? WarehouseName, string? ProviderKey, string? ProviderName, SupplierDirectSubmissionTrigger SubmissionTrigger)>> ResolveOrderFulfilmentContextsAsync(
         List<Order> orders,
         CancellationToken ct)
     {
-        Dictionary<Guid, (string? ProviderKey, SupplierDirectSubmissionTrigger SubmissionTrigger)> contexts = [];
-        Dictionary<Guid, (string? ProviderKey, SupplierDirectSubmissionTrigger SubmissionTrigger)> warehouseContexts = [];
+        Dictionary<Guid, (string? WarehouseName, string? ProviderKey, string? ProviderName, SupplierDirectSubmissionTrigger SubmissionTrigger)> contexts = [];
+        Dictionary<Guid, (string? WarehouseName, string? ProviderKey, string? ProviderName, SupplierDirectSubmissionTrigger SubmissionTrigger)> warehouseContexts = [];
 
         var warehouseIds = orders
             .Select(o => o.WarehouseId)
+            .Where(id => id != Guid.Empty)
             .Distinct()
             .ToList();
 
@@ -509,23 +567,24 @@ public class OrdersDtoMapper(
         {
             var providerConfig = await _fulfilmentService.ResolveProviderForWarehouseAsync(warehouseId, ct);
             var providerKey = providerConfig?.ProviderKey;
+            var providerName = providerConfig?.DisplayName;
             var submissionTrigger = SupplierDirectSubmissionTrigger.OnPaid;
 
-            if (string.Equals(providerKey, SupplierDirectProviderDefaults.ProviderKey, StringComparison.OrdinalIgnoreCase))
+            var warehouse = await _warehouseService.GetWarehouseByIdAsync(warehouseId, ct);
+            var warehouseName = warehouse?.Name;
+
+            if (string.Equals(providerKey, SupplierDirectProviderDefaults.ProviderKey, StringComparison.OrdinalIgnoreCase) &&
+                warehouse?.Supplier?.ExtendedData?.TryGetValue(SupplierDirectExtendedDataKeys.Profile, out var profileRaw) == true)
             {
-                var warehouse = await _warehouseService.GetWarehouseByIdAsync(warehouseId, ct);
-                if (warehouse?.Supplier?.ExtendedData?.TryGetValue(SupplierDirectExtendedDataKeys.Profile, out var profileRaw) == true)
+                var profileJson = profileRaw.UnwrapJsonElement()?.ToString();
+                var profile = SupplierDirectProfile.FromJson(profileJson);
+                if (profile != null)
                 {
-                    var profileJson = profileRaw.UnwrapJsonElement()?.ToString();
-                    var profile = SupplierDirectProfile.FromJson(profileJson);
-                    if (profile != null)
-                    {
-                        submissionTrigger = profile.SubmissionTrigger;
-                    }
+                    submissionTrigger = profile.SubmissionTrigger;
                 }
             }
 
-            warehouseContexts[warehouseId] = (providerKey, submissionTrigger);
+            warehouseContexts[warehouseId] = (warehouseName, providerKey, providerName, submissionTrigger);
         }
 
         foreach (var order in orders)
@@ -533,11 +592,79 @@ public class OrdersDtoMapper(
             warehouseContexts.TryGetValue(order.WarehouseId, out var warehouseContext);
             var effectiveProviderKey = order.FulfilmentProviderConfiguration?.ProviderKey
                                        ?? warehouseContext.ProviderKey;
-            contexts[order.Id] = (effectiveProviderKey, warehouseContext.SubmissionTrigger);
+            var effectiveProviderName = order.FulfilmentProviderConfiguration?.DisplayName
+                                        ?? warehouseContext.ProviderName;
+            contexts[order.Id] = (warehouseContext.WarehouseName, effectiveProviderKey, effectiveProviderName, warehouseContext.SubmissionTrigger);
         }
 
         return contexts;
     }
+
+    private static DiscountLineItemDto MapDiscountLineItem(LineItem d)
+    {
+        var type = DiscountValueType.FixedAmount;
+        if (d.ExtendedData.TryGetValue(Constants.ExtendedDataKeys.DiscountValueType, out var typeObj))
+        {
+            var unwrapped = typeObj.UnwrapJsonElement();
+            if (unwrapped is DiscountValueType enumVal)
+            {
+                type = enumVal;
+            }
+            else if (unwrapped != null && Enum.TryParse<DiscountValueType>(unwrapped.ToString(), true, out var parsedType))
+            {
+                type = parsedType;
+            }
+        }
+
+        var value = Math.Abs(d.Amount);
+        if (d.ExtendedData.TryGetValue(Constants.ExtendedDataKeys.DiscountValue, out var valueObj))
+        {
+            try
+            {
+                value = Convert.ToDecimal(valueObj.UnwrapJsonElement(), CultureInfo.InvariantCulture);
+            }
+            catch
+            {
+                // Fall back to absolute amount
+            }
+        }
+
+        string? reason = null;
+        if (d.ExtendedData.TryGetValue(Constants.ExtendedDataKeys.Reason, out var reasonObj))
+        {
+            reason = reasonObj.UnwrapJsonElement()?.ToString();
+        }
+
+        var isVisible = true;
+        if (d.ExtendedData.TryGetValue(Constants.ExtendedDataKeys.VisibleToCustomer, out var visibleObj))
+        {
+            var unwrapped = visibleObj.UnwrapJsonElement();
+            if (unwrapped is bool b)
+            {
+                isVisible = b;
+            }
+            else if (bool.TryParse(unwrapped?.ToString(), out var parsedBool))
+            {
+                isVisible = parsedBool;
+            }
+        }
+
+        return new DiscountLineItemDto
+        {
+            Id = d.Id,
+            Name = d.Name,
+            Amount = Math.Abs(d.Amount),
+            Type = type,
+            Value = value,
+            Reason = reason,
+            IsVisibleToCustomer = isVisible
+        };
+    }
+
+    private static bool IsDigitalLineItem(LineItem lineItem) =>
+        lineItem.ExtendedData != null &&
+        lineItem.ExtendedData.TryGetValue(Constants.ExtendedDataKeys.IsDigital, out var val) &&
+        val.UnwrapJsonElement() is true or "true" or "True";
 
     private static LineItemDto MapLineItem(
         LineItem lineItem,

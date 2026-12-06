@@ -788,16 +788,32 @@ public class CustomerService(
             // First, search registered Customers table for best matches
             var customerQuery = db.Customers.AsNoTracking();
 
-            if (!string.IsNullOrEmpty(searchEmail))
-            {
-                customerQuery = customerQuery.Where(c => c.Email.ToLower().Contains(searchEmail));
-            }
+            var isUnifiedSearch = !string.IsNullOrEmpty(searchEmail) &&
+                                  !string.IsNullOrEmpty(searchName) &&
+                                  string.Equals(searchEmail, searchName, StringComparison.Ordinal);
 
-            if (!string.IsNullOrEmpty(searchName))
+            if (isUnifiedSearch)
             {
                 customerQuery = customerQuery.Where(c =>
-                    (c.FirstName != null && c.FirstName.ToLower().Contains(searchName)) ||
-                    (c.LastName != null && c.LastName.ToLower().Contains(searchName)));
+                    c.Email.ToLower().Contains(searchEmail!) ||
+                    (c.FirstName != null && c.FirstName.ToLower().Contains(searchName!)) ||
+                    (c.LastName != null && c.LastName.ToLower().Contains(searchName!)) ||
+                    (((c.FirstName ?? "") + " " + (c.LastName ?? "")).ToLower().Contains(searchName!)));
+            }
+            else
+            {
+                if (!string.IsNullOrEmpty(searchEmail))
+                {
+                    customerQuery = customerQuery.Where(c => c.Email.ToLower().Contains(searchEmail));
+                }
+
+                if (!string.IsNullOrEmpty(searchName))
+                {
+                    customerQuery = customerQuery.Where(c =>
+                        (c.FirstName != null && c.FirstName.ToLower().Contains(searchName)) ||
+                        (c.LastName != null && c.LastName.ToLower().Contains(searchName)) ||
+                        (((c.FirstName ?? "") + " " + (c.LastName ?? "")).ToLower().Contains(searchName)));
+                }
             }
 
             var registeredCustomers = await customerQuery
@@ -856,6 +872,14 @@ public class CustomerService(
                 {
                     dto.BillingAddress = MapAddressToDto(mostRecentInvoice.BillingAddress);
                 }
+                else
+                {
+                    dto.BillingAddress = new AddressDto
+                    {
+                        Name = string.IsNullOrWhiteSpace(dto.Name) ? null : dto.Name,
+                        Email = customer.Email
+                    };
+                }
 
                 customers.Add(dto);
             }
@@ -869,16 +893,25 @@ public class CustomerService(
                     .Where(i => !i.IsDeleted);
 
                 // Apply search filters for invoice-based search
-                if (!string.IsNullOrEmpty(searchEmail))
+                if (isUnifiedSearch)
                 {
-                    query = query.Where(i => i.BillingAddress.Email != null &&
-                        i.BillingAddress.Email.ToLower().Contains(searchEmail));
+                    query = query.Where(i =>
+                        (i.BillingAddress.Email != null && i.BillingAddress.Email.ToLower().Contains(searchEmail!)) ||
+                        (i.BillingAddress.Name != null && i.BillingAddress.Name.ToLower().Contains(searchName!)));
                 }
-
-                if (!string.IsNullOrEmpty(searchName))
+                else
                 {
-                    query = query.Where(i => i.BillingAddress.Name != null &&
-                        i.BillingAddress.Name.ToLower().Contains(searchName));
+                    if (!string.IsNullOrEmpty(searchEmail))
+                    {
+                        query = query.Where(i => i.BillingAddress.Email != null &&
+                            i.BillingAddress.Email.ToLower().Contains(searchEmail));
+                    }
+
+                    if (!string.IsNullOrEmpty(searchName))
+                    {
+                        query = query.Where(i => i.BillingAddress.Name != null &&
+                            i.BillingAddress.Name.ToLower().Contains(searchName));
+                    }
                 }
 
                 // Get matching invoices, ordered by most recent

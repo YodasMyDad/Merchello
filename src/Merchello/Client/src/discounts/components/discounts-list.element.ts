@@ -38,6 +38,7 @@ export class MerchelloDiscountsListElement extends UmbElementMixin(LitElement) {
   #modalManager?: UmbModalManagerContext;
   #notificationContext?: UmbNotificationContext;
   #isConnected = false;
+  #loadRequestId = 0;
 
   constructor() {
     super();
@@ -71,6 +72,7 @@ export class MerchelloDiscountsListElement extends UmbElementMixin(LitElement) {
   }
 
   private async _loadDiscounts(): Promise<void> {
+    const requestId = ++this.#loadRequestId;
     this._isLoading = true;
     this._errorMessage = null;
 
@@ -95,11 +97,13 @@ export class MerchelloDiscountsListElement extends UmbElementMixin(LitElement) {
       params.status = DiscountStatus.Expired;
     } else if (this._activeTab === "draft") {
       params.status = DiscountStatus.Draft;
+    } else if (this._activeTab === "disabled") {
+      params.status = DiscountStatus.Disabled;
     }
 
     const { data, error } = await MerchelloApi.getDiscounts(params);
 
-    if (!this.#isConnected) return;
+    if (!this.#isConnected || requestId !== this.#loadRequestId) return;
 
     if (error) {
       this._errorMessage = error.message;
@@ -119,6 +123,7 @@ export class MerchelloDiscountsListElement extends UmbElementMixin(LitElement) {
   private _handleTabClick(tab: string): void {
     this._activeTab = tab;
     this._page = 1;
+    this._selectedDiscounts = new Set();
     this._loadDiscounts();
   }
 
@@ -134,6 +139,7 @@ export class MerchelloDiscountsListElement extends UmbElementMixin(LitElement) {
     this._searchDebounceTimer = setTimeout(() => {
       this._searchTerm = value;
       this._page = 1;
+      this._selectedDiscounts = new Set();
       this._loadDiscounts();
     }, 300);
   }
@@ -145,11 +151,25 @@ export class MerchelloDiscountsListElement extends UmbElementMixin(LitElement) {
     }
     this._searchTerm = "";
     this._page = 1;
+    this._selectedDiscounts = new Set();
+    this._loadDiscounts();
+  }
+
+  private _handleResetFilters(): void {
+    if (this._searchDebounceTimer) {
+      clearTimeout(this._searchDebounceTimer);
+      this._searchDebounceTimer = null;
+    }
+    this._searchTerm = "";
+    this._activeTab = "all";
+    this._page = 1;
+    this._selectedDiscounts = new Set();
     this._loadDiscounts();
   }
 
   private _handlePageChange(e: CustomEvent<PageChangeEventDetail>): void {
     this._page = e.detail.page;
+    this._selectedDiscounts = new Set();
     this._loadDiscounts();
   }
 
@@ -256,6 +276,25 @@ export class MerchelloDiscountsListElement extends UmbElementMixin(LitElement) {
   }
 
   private _renderEmptyState(): unknown {
+    const isFiltered = this._activeTab !== "all" || this._searchTerm.trim().length > 0;
+    if (isFiltered) {
+      return html`
+        <merchello-empty-state
+          icon="icon-search"
+          headline="No matching discounts"
+          message="No discounts match your current search or status filter.">
+          <uui-button
+            slot="actions"
+            look="secondary"
+            label="Clear filters"
+            @click=${this._handleResetFilters}
+          >
+            Clear filters
+          </uui-button>
+        </merchello-empty-state>
+      `;
+    }
+
     return html`
       <merchello-empty-state
         icon="icon-tag"
@@ -276,13 +315,15 @@ export class MerchelloDiscountsListElement extends UmbElementMixin(LitElement) {
 
   private _renderDiscountsTable(): unknown {
     return html`
-      <merchello-discount-table
-        .discounts=${this._discounts}
-        .selectable=${true}
-        .selectedIds=${Array.from(this._selectedDiscounts)}
-        @selection-change=${this._handleSelectionChange}
-        @discount-click=${this._handleDiscountClick}
-      ></merchello-discount-table>
+      <div class="table-container">
+        <merchello-discount-table
+          .discounts=${this._discounts}
+          .selectable=${true}
+          .selectedIds=${Array.from(this._selectedDiscounts)}
+          @selection-change=${this._handleSelectionChange}
+          @discount-click=${this._handleDiscountClick}
+        ></merchello-discount-table>
+      </div>
 
       <!-- Pagination -->
       <merchello-pagination
@@ -392,6 +433,13 @@ export class MerchelloDiscountsListElement extends UmbElementMixin(LitElement) {
               >
                 Draft
               </uui-tab>
+              <uui-tab
+                label="Disabled"
+                ?active=${this._activeTab === "disabled"}
+                @click=${() => this._handleTabClick("disabled")}
+              >
+                Disabled
+              </uui-tab>
             </uui-tab-group>
           </div>
 
@@ -444,6 +492,10 @@ export class MerchelloDiscountsListElement extends UmbElementMixin(LitElement) {
 
     .error-content p {
       margin: 0;
+    }
+
+    .table-container {
+      overflow-x: auto;
     }
 
     merchello-pagination {

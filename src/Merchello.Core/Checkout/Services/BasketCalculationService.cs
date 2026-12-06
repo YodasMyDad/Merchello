@@ -202,6 +202,7 @@ public class BasketCalculationService(
             basket.AdjustedSubTotal = baseResult.AdjustedSubTotal;
             basket.Tax = currencyService.Round(orchestrationResult.ProviderResult.TotalTax, currencyCode);
             basket.Shipping = shippingCost;
+            basket.TaxableShipping = taxableShippingCost;
             basket.Total = currencyService.Round(
                 basket.AdjustedSubTotal + basket.Tax + baseResult.NetShipping,
                 currencyCode);
@@ -243,6 +244,7 @@ public class BasketCalculationService(
         basket.AdjustedSubTotal = calcResult.AdjustedSubTotal;
         basket.Tax = calcResult.Tax;
         basket.Shipping = calcResult.Shipping;
+        basket.TaxableShipping = taxableShippingCost;
         basket.Total = calcResult.Total;
         basket.EffectiveShippingTaxRate = calcResult.EffectiveShippingTaxRate;
         basket.IsTaxEstimated = orchestrationResult.IsEstimated;

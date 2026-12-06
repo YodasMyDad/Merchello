@@ -5,7 +5,7 @@ import type { CheckoutEngine } from "../engine/checkout-engine.js";
 import { IntegrationType } from "../engine/payment-host.js";
 import type { PaymentMethodDto, StorefrontSavedMethodDto, UpsellSuggestionDto } from "../types/checkout.types.js";
 import { formatCurrency, parseOrderTermsTokens } from "../utils/formatting.js";
-import { sanitizeIconHtml } from "../utils/security.js";
+import { buildUpsellElementStyle, sanitizeIconHtml } from "../utils/security.js";
 import { LightDomElement } from "./light-dom-element.js";
 import "./merchello-address-form.js";
 
@@ -362,24 +362,69 @@ export class MerchelloPaymentSectionElement extends LightDomElement {
     const s = this.engine.state;
     return html`
       <div class="mt-6 space-y-3" aria-label="Recommended add-ons">
-        ${bumps.map(
-          (bump) => html`
-            <div class="rounded-xl border-2 border-dashed border-accent/40 bg-accent/5 p-4 space-y-3">
+        ${bumps.map((bump) => {
+          const surface = bump.displayStyles?.orderBump ?? bump.displayStyles?.checkoutInline;
+          const containerStyle = buildUpsellElementStyle(surface?.container);
+          const headingStyle = buildUpsellElementStyle(surface?.heading);
+          const messageStyle = buildUpsellElementStyle(surface?.message);
+          const cardStyle = buildUpsellElementStyle(surface?.productCard);
+          const nameStyle = buildUpsellElementStyle(surface?.productName);
+          const priceStyle = buildUpsellElementStyle(surface?.productPrice);
+          const selectStyle = buildUpsellElementStyle(surface?.variantSelector);
+
+          return html`
+            <div
+              class="rounded-xl border-2 border-dashed border-accent/40 bg-accent/5 p-4 space-y-3"
+              style=${containerStyle || nothing}
+            >
               <div>
-                <p class="text-sm font-semibold text-gray-900">${bump.heading || "Add to your order"}</p>
-                ${bump.message ? html`<p class="text-xs text-gray-600 mt-0.5">${bump.message}</p>` : nothing}
+                <p class="text-sm font-semibold text-gray-900" style=${headingStyle || nothing}>
+                  ${bump.heading || "Add to your order"}
+                </p>
+                ${bump.message
+                  ? html`<p class="text-xs text-gray-600 mt-0.5" style=${messageStyle || nothing}>${bump.message}</p>`
+                  : nothing}
               </div>
 
               <div class="space-y-2.5">
                 ${bump.products.map((product) => {
-                  const isAdded = s.addedUpsellRootIds.includes(product.productRootId);
-                  const isAdding = s.addingUpsellProductId === product.productId;
+                  const matchingLine = this.engine.findMatchingBasketLineItem(product);
+                  const isChecked =
+                    Boolean(matchingLine) || s.addedUpsellRootIds.includes(product.productRootId);
+                  const isBusy =
+                    s.addingUpsellProductId === product.productId ||
+                    (Boolean(matchingLine) && s.removingLineItemId === matchingLine!.id);
                   const selectedVariant = s.selectedUpsellVariants[product.productRootId] ?? "";
-                  const canAdd =
-                    product.availableForPurchase && (!product.hasVariants || Boolean(selectedVariant)) && !isAdded;
+                  const chosenVariant = selectedVariant
+                    ? product.variants?.find((v) => v.productId === selectedVariant)
+                    : undefined;
+                  const displayPrice = chosenVariant?.formattedPrice || product.formattedPrice;
+                  const showPreviousPrice =
+                    Boolean(product.formattedPreviousPrice) &&
+                    (!chosenVariant || chosenVariant.price === product.price);
+                  const canToggleOn =
+                    product.availableForPurchase &&
+                    (!product.hasVariants || Boolean(chosenVariant?.availableForPurchase));
+                  const checkboxDisabled = isBusy || (!isChecked && !canToggleOn);
 
                   return html`
-                    <div class="flex items-start gap-3 rounded-lg bg-white border border-gray-200 p-3">
+                    <div
+                      class="flex items-start gap-3 rounded-lg bg-white border border-gray-200 p-3"
+                      style=${cardStyle || nothing}
+                    >
+                      <input
+                        type="checkbox"
+                        class="mt-1 w-4 h-4 rounded border-gray-300 text-accent focus:ring-accent flex-shrink-0 cursor-pointer disabled:cursor-not-allowed"
+                        aria-label=${`${isChecked ? "Remove" : "Add"} ${product.name}`}
+                        .checked=${isChecked}
+                        ?disabled=${checkboxDisabled}
+                        @change=${(e: Event) =>
+                          void this.engine.toggleOrderBump(
+                            product,
+                            bump.upsellRuleId,
+                            (e.target as HTMLInputElement).checked,
+                          )}
+                      />
                       ${product.imageUrl
                         ? html`
                             <img
@@ -390,17 +435,27 @@ export class MerchelloPaymentSectionElement extends LightDomElement {
                           `
                         : nothing}
                       <div class="flex-1 min-w-0">
-                        <p class="text-sm font-medium text-gray-900">${product.name}</p>
+                        <div class="flex flex-wrap items-center gap-2">
+                          <p class="text-sm font-medium text-gray-900" style=${nameStyle || nothing}>${product.name}</p>
+                          ${isBusy
+                            ? html`<span class="text-xs text-gray-500">${isChecked ? "Removing..." : "Adding..."}</span>`
+                            : isChecked
+                              ? html`<span class="rounded-full bg-green-100 px-2 py-0.5 text-[11px] font-medium text-green-800">Added</span>`
+                              : nothing}
+                        </div>
                         <div class="flex items-baseline gap-2 mt-0.5">
-                          <span class="text-sm font-semibold text-gray-900">${product.formattedPrice}</span>
-                          ${product.formattedPreviousPrice
+                          <span class="text-sm font-semibold text-gray-900" style=${priceStyle || nothing}>${displayPrice}</span>
+                          ${showPreviousPrice
                             ? html`<span class="text-xs text-gray-400 line-through">${product.formattedPreviousPrice}</span>`
                             : nothing}
                         </div>
                         ${product.hasVariants && product.variants && product.variants.length > 0
                           ? html`
                               <select
+                                aria-label=${`Select option for ${product.name}`}
                                 class="checkout-input-compact mt-2 text-xs py-1.5"
+                                style=${selectStyle || nothing}
+                                ?disabled=${isChecked || isBusy}
                                 .value=${selectedVariant}
                                 @change=${(e: Event) =>
                                   this.engine.selectUpsellVariant(
@@ -420,23 +475,13 @@ export class MerchelloPaymentSectionElement extends LightDomElement {
                             `
                           : nothing}
                       </div>
-                      <button
-                        type="button"
-                        ?disabled=${!canAdd || isAdding}
-                        @click=${() => void this.engine.addUpsellProduct(product, bump.upsellRuleId)}
-                        class="px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors flex-shrink-0 ${isAdded
-                          ? "bg-green-100 text-green-800"
-                          : "bg-primary text-white hover:opacity-90 disabled:opacity-50"}"
-                      >
-                        ${isAdded ? "Added" : isAdding ? "Adding..." : "Add"}
-                      </button>
                     </div>
                   `;
                 })}
               </div>
             </div>
-          `,
-        )}
+          `;
+        })}
       </div>
     `;
   }

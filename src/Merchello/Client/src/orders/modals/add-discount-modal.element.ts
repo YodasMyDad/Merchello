@@ -4,9 +4,10 @@ import { UmbModalBaseElement } from "@umbraco-cms/backoffice/modal";
 import { DiscountValueType } from "@orders/types/order.types.js";
 import type { AddDiscountModalData, AddDiscountModalValue } from "@orders/modals/add-discount-modal.token.js";
 import { DiscountMethod, DiscountStatus, type DiscountListItemDto } from "@discounts/types/discount.types.js";
-import { formatNumber, getCurrencyStep } from "@shared/utils/formatting.js";
+import { formatCurrency, getCurrencyStep } from "@shared/utils/formatting.js";
 import { modalLayoutStyles } from "@shared/styles/modal-layout.styles.js";
 import { MerchelloApi } from "@api/merchello-api.js";
+import { getCurrencyCode, getCurrencySymbol } from "@api/store-settings.js";
 
 type OrderDiscountMode = "manual" | "code";
 
@@ -17,6 +18,7 @@ export class MerchelloAddDiscountModalElement extends UmbModalBaseElement<
 > {
   @state() private _discountType: DiscountValueType = DiscountValueType.FixedAmount;
   @state() private _discountValue: number = 0;
+  @state() private _discountValueInput: string = "";
   @state() private _discountDisplayName: string = "";
   @state() private _discountReason: string = "";
   @state() private _isVisibleToCustomer: boolean = false;
@@ -27,16 +29,19 @@ export class MerchelloAddDiscountModalElement extends UmbModalBaseElement<
   @state() private _selectedCodeDiscountId: string = "";
   @state() private _availableCodeDiscounts: DiscountListItemDto[] = [];
   @state() private _isLoadingCodeDiscounts: boolean = false;
+  @state() private _codeDiscountsError: string | null = null;
 
   // Discount preview state (from backend calculation)
   @state() private _discountPreview: { discountAmount: number } | null = null;
   @state() private _isLoadingPreview: boolean = false;
+  @state() private _previewError: string | null = null;
   private _previewDebounceTimer: ReturnType<typeof setTimeout> | null = null;
+  #previewRequestId = 0;
 
   override connectedCallback(): void {
     super.connectedCallback();
 
-    if (this.data?.isOrderDiscount) {
+    if (this.data?.isOrderDiscount && !this.data?.existingDiscount) {
       this._orderDiscountMode = "code";
       this._loadAvailableCodeDiscounts();
     }
@@ -46,6 +51,9 @@ export class MerchelloAddDiscountModalElement extends UmbModalBaseElement<
       this._orderDiscountMode = "manual";
       this._discountType = this.data.existingDiscount.type;
       this._discountValue = this.data.existingDiscount.value;
+      this._discountValueInput = this.data.existingDiscount.value > 0
+        ? String(this.data.existingDiscount.value)
+        : "";
       this._discountDisplayName = this.data.existingDiscount.displayName ?? this.data.existingDiscount.reason ?? "";
       this._discountReason = this.data.existingDiscount.reason ?? "";
       this._isVisibleToCustomer = this.data.existingDiscount.isVisibleToCustomer;
@@ -55,23 +63,28 @@ export class MerchelloAddDiscountModalElement extends UmbModalBaseElement<
 
   override disconnectedCallback(): void {
     super.disconnectedCallback();
+    this.#previewRequestId++;
     if (this._previewDebounceTimer) {
       clearTimeout(this._previewDebounceTimer);
+      this._previewDebounceTimer = null;
     }
   }
 
   private async _loadAvailableCodeDiscounts(): Promise<void> {
     this._isLoadingCodeDiscounts = true;
+    this._codeDiscountsError = null;
     const { data, error } = await MerchelloApi.getDiscounts({
       page: 1,
       pageSize: 200,
       status: DiscountStatus.Active,
       method: DiscountMethod.Code,
     });
+    if (!this.isConnected) return;
     this._isLoadingCodeDiscounts = false;
 
     if (error || !data) {
       this._availableCodeDiscounts = [];
+      this._codeDiscountsError = error?.message ?? "Failed to load active discount codes.";
       return;
     }
 
@@ -85,7 +98,8 @@ export class MerchelloAddDiscountModalElement extends UmbModalBaseElement<
   private _validate(): boolean {
     const errors: Record<string, string> = {};
     const isOrderDiscount = this.data?.isOrderDiscount ?? true;
-    const useCodeMode = isOrderDiscount && this._orderDiscountMode === "code";
+    const isEditing = !!this.data?.existingDiscount;
+    const useCodeMode = isOrderDiscount && this._orderDiscountMode === "code" && !isEditing;
 
     if (useCodeMode) {
       if (!this._discountCode.trim()) {
@@ -95,8 +109,12 @@ export class MerchelloAddDiscountModalElement extends UmbModalBaseElement<
       return Object.keys(errors).length === 0;
     }
 
-    if (!this._discountValue) {
-      errors.value = "Please enter a discount value";
+    if (this._discountType !== DiscountValueType.Free) {
+      if (!Number.isFinite(this._discountValue) || this._discountValue <= 0) {
+        errors.value = "Please enter a discount value greater than 0";
+      } else if (this._discountType === DiscountValueType.Percentage && this._discountValue > 100) {
+        errors.value = "Percentage discount cannot exceed 100%";
+      }
     }
 
     if (!this._discountDisplayName.trim()) {
@@ -107,16 +125,27 @@ export class MerchelloAddDiscountModalElement extends UmbModalBaseElement<
     return Object.keys(errors).length === 0;
   }
 
+  private _handleSubmit(e: Event): void {
+    e.preventDefault();
+    this._handleApply();
+  }
+
   private _handleApply(): void {
     if (!this._validate()) return;
 
     const isOrderDiscount = this.data?.isOrderDiscount ?? true;
-    const useCodeMode = isOrderDiscount && this._orderDiscountMode === "code";
+    const isEditing = !!this.data?.existingDiscount;
+    const useCodeMode = isOrderDiscount && this._orderDiscountMode === "code" && !isEditing;
 
     if (useCodeMode) {
-      const selectedDiscount = this._availableCodeDiscounts.find((d) => d.id === this._selectedCodeDiscountId);
+      const trimmedCode = this._discountCode.trim();
+      const selectedDiscount = this._availableCodeDiscounts.find(
+        (d) =>
+          d.id === this._selectedCodeDiscountId &&
+          d.code?.trim().toLowerCase() === trimmedCode.toLowerCase()
+      );
       this.value = {
-        discountCode: this._discountCode.trim(),
+        discountCode: trimmedCode,
         discountName: selectedDiscount?.name ?? null,
       };
       this.modalContext?.submit();
@@ -127,7 +156,7 @@ export class MerchelloAddDiscountModalElement extends UmbModalBaseElement<
       discount: {
         displayName: this._discountDisplayName.trim() || null,
         type: this._discountType,
-        value: this._discountValue,
+        value: this._discountType === DiscountValueType.Free ? 100 : this._discountValue,
         reason: this._discountReason.trim() || null,
         isVisibleToCustomer: this._isVisibleToCustomer,
       },
@@ -140,20 +169,42 @@ export class MerchelloAddDiscountModalElement extends UmbModalBaseElement<
   }
 
   private _getDiscountTypeOptions(): Array<{ name: string; value: string; selected: boolean }> {
-    return [
-      { name: "Fixed amount", value: "0", selected: this._discountType === DiscountValueType.FixedAmount },
-      { name: "Percentage", value: "1", selected: this._discountType === DiscountValueType.Percentage },
+    const options = [
+      {
+        name: "Fixed amount",
+        value: DiscountValueType.FixedAmount,
+        selected: this._discountType === DiscountValueType.FixedAmount,
+      },
+      {
+        name: "Percentage",
+        value: DiscountValueType.Percentage,
+        selected: this._discountType === DiscountValueType.Percentage,
+      },
     ];
+
+    if (this._discountType === DiscountValueType.Free) {
+      options.push({
+        name: "Free (100% off)",
+        value: DiscountValueType.Free,
+        selected: true,
+      });
+    }
+
+    return options;
   }
 
   private _getCodeDiscountOptions(): Array<{ name: string; value: string; selected: boolean }> {
     return [
       { name: "Select active discount...", value: "", selected: this._selectedCodeDiscountId === "" },
-      ...this._availableCodeDiscounts.map((discount) => ({
-        name: discount.code ? `${discount.name} (${discount.code})` : discount.name,
-        value: discount.id,
-        selected: discount.id === this._selectedCodeDiscountId,
-      })),
+      ...this._availableCodeDiscounts.map((discount) => {
+        const codePart = discount.code ? ` (${discount.code})` : "";
+        const valuePart = discount.formattedValue ? ` — ${discount.formattedValue}` : "";
+        return {
+          name: `${discount.name}${codePart}${valuePart}`,
+          value: discount.id,
+          selected: discount.id === this._selectedCodeDiscountId,
+        };
+      }),
     ];
   }
 
@@ -165,61 +216,116 @@ export class MerchelloAddDiscountModalElement extends UmbModalBaseElement<
   }
 
   /**
-   * Refresh discount preview from backend with debouncing.
+   * Refresh discount preview from backend with debouncing and stale-request protection.
    */
   private _refreshDiscountPreview(): void {
+    if (this._previewDebounceTimer) {
+      clearTimeout(this._previewDebounceTimer);
+      this._previewDebounceTimer = null;
+    }
+
+    const requestId = ++this.#previewRequestId;
+    const effectiveValue = this._discountType === DiscountValueType.Free ? 100 : this._discountValue;
+
     // Only call API for line item discounts (not order discounts)
-    if (!this.data || this.data.isOrderDiscount || this._discountValue <= 0) {
+    if (!this.data || this.data.isOrderDiscount || !Number.isFinite(effectiveValue) || effectiveValue <= 0) {
       this._discountPreview = null;
+      this._previewError = null;
+      this._isLoadingPreview = false;
       return;
     }
 
-    if (this._previewDebounceTimer) {
-      clearTimeout(this._previewDebounceTimer);
-    }
-
+    this._previewError = null;
     this._previewDebounceTimer = setTimeout(async () => {
+      if (!this.isConnected || requestId !== this.#previewRequestId) return;
       this._isLoadingPreview = true;
+      this._previewError = null;
       try {
         const { data, error } = await MerchelloApi.previewDiscount({
           lineItemPrice: this.data!.lineItemPrice ?? 0,
           quantity: this.data!.lineItemQuantity ?? 1,
           discountType: this._discountType,
-          discountValue: this._discountValue,
+          discountValue: effectiveValue,
           currencyCode: this.data!.currencyCode,
         });
 
+        if (!this.isConnected || requestId !== this.#previewRequestId) return;
+
         if (error) {
           this._discountPreview = null;
+          this._previewError = error.message || "Unable to calculate preview";
         } else if (data) {
           this._discountPreview = {
             discountAmount: data.discountAmount,
           };
+          this._previewError = null;
         }
       } catch {
+        if (!this.isConnected || requestId !== this.#previewRequestId) return;
         this._discountPreview = null;
+        this._previewError = "Unable to calculate preview";
       } finally {
-        this._isLoadingPreview = false;
+        if (this.isConnected && requestId === this.#previewRequestId) {
+          this._isLoadingPreview = false;
+        }
       }
     }, 300);
   }
 
   private _handleDiscountTypeChange(e: Event): void {
-    this._discountType = parseInt((e.target as HTMLSelectElement).value);
+    this._discountType = (e.target as HTMLSelectElement).value as DiscountValueType;
+    if (this._errors.value) {
+      const { value: _, ...rest } = this._errors;
+      this._errors = rest;
+    }
     this._refreshDiscountPreview();
   }
 
   private _handleDiscountValueChange(e: Event): void {
-    this._discountValue = parseFloat((e.target as HTMLInputElement).value) || 0;
+    const raw = (e.target as HTMLInputElement).value;
+    this._discountValueInput = raw;
+    const parsed = raw.trim() === "" ? 0 : Number(raw);
+    this._discountValue = Number.isFinite(parsed) ? parsed : 0;
+    if (this._errors.value) {
+      const { value: _, ...rest } = this._errors;
+      this._errors = rest;
+    }
     this._refreshDiscountPreview();
   }
 
   private _handleCodeDiscountSelectionChange(e: Event): void {
-    this._selectedCodeDiscountId = (e.target as HTMLSelectElement).value;
-    const selected = this._availableCodeDiscounts.find((discount) => discount.id === this._selectedCodeDiscountId);
+    const selectedId = (e.target as HTMLSelectElement).value;
+    this._selectedCodeDiscountId = selectedId;
+    if (!selectedId) {
+      this._discountCode = "";
+      return;
+    }
+    const selected = this._availableCodeDiscounts.find((discount) => discount.id === selectedId);
     if (selected?.code) {
       this._discountCode = selected.code;
-      this._errors = { ...this._errors, code: "" };
+      const { code: _, ...rest } = this._errors;
+      this._errors = rest;
+    }
+  }
+
+  private _handleDiscountCodeInput(e: Event): void {
+    const code = (e.target as HTMLInputElement).value;
+    this._discountCode = code;
+    const matching = this._availableCodeDiscounts.find(
+      (discount) => discount.code?.trim().toLowerCase() === code.trim().toLowerCase()
+    );
+    this._selectedCodeDiscountId = matching?.id ?? "";
+    if (this._errors.code) {
+      const { code: _, ...rest } = this._errors;
+      this._errors = rest;
+    }
+  }
+
+  private _handleDisplayNameInput(e: Event): void {
+    this._discountDisplayName = (e.target as HTMLInputElement).value;
+    if (this._errors.displayName) {
+      const { displayName: _, ...rest } = this._errors;
+      this._errors = rest;
     }
   }
 
@@ -229,7 +335,8 @@ export class MerchelloAddDiscountModalElement extends UmbModalBaseElement<
   }
 
   override render() {
-    const currencySymbol = this.data?.currencySymbol ?? "$";
+    const currencyCode = this.data?.currencyCode ?? getCurrencyCode();
+    const currencySymbol = this.data?.currencySymbol ?? getCurrencySymbol();
     const isOrderDiscount = this.data?.isOrderDiscount ?? true;
     const isEditing = !!this.data?.existingDiscount;
     const useCodeMode = isOrderDiscount && this._orderDiscountMode === "code" && !isEditing;
@@ -238,155 +345,184 @@ export class MerchelloAddDiscountModalElement extends UmbModalBaseElement<
       : isOrderDiscount
         ? "Add order discount"
         : "Add line item discount";
+    const showLinePreview = !isOrderDiscount && (this._discountType === DiscountValueType.Free || this._discountValue > 0);
 
     return html`
       <umb-body-layout headline=${headline}>
-        <div id="main">
-          ${!isOrderDiscount && this.data?.lineItemName ? html`
-            <div class="context-info">
-              <span class="label">Applying discount to:</span>
-              <span class="item-name">${this.data.lineItemName}</span>
-              ${this.data.lineItemPrice !== undefined ? html`
-                <span class="item-price">
-                  ${currencySymbol}${formatNumber(this.data.lineItemPrice, 2)} x ${this.data.lineItemQuantity ?? 1}
-                </span>
+        <uui-form>
+          <form id="discount-form" @submit=${this._handleSubmit}>
+            <div id="main">
+              ${!isOrderDiscount && this.data?.lineItemName ? html`
+                <div class="context-info">
+                  <span class="label">Applying discount to:</span>
+                  <span class="item-name">${this.data.lineItemName}</span>
+                  ${this.data.lineItemPrice !== undefined ? html`
+                    <span class="item-price">
+                      ${formatCurrency(this.data.lineItemPrice, currencyCode, currencySymbol)} x ${this.data.lineItemQuantity ?? 1}
+                    </span>
+                  ` : nothing}
+                </div>
               ` : nothing}
-            </div>
-          ` : nothing}
 
-          ${isOrderDiscount && !isEditing ? html`
-            <uui-tab-group class="mode-tabs">
-              <uui-tab
-                label="Apply code"
-                ?active=${this._orderDiscountMode === "code"}
-                @click=${() => this._switchOrderDiscountMode("code")}
-              >
-                Apply code
-              </uui-tab>
-              <uui-tab
-                label="Manual discount"
-                ?active=${this._orderDiscountMode === "manual"}
-                @click=${() => this._switchOrderDiscountMode("manual")}
-              >
-                Manual discount
-              </uui-tab>
-            </uui-tab-group>
-          ` : nothing}
+              ${isOrderDiscount && !isEditing ? html`
+                <uui-tab-group class="mode-tabs">
+                  <uui-tab
+                    label="Apply code"
+                    ?active=${this._orderDiscountMode === "code"}
+                    @click=${() => this._switchOrderDiscountMode("code")}
+                  >
+                    Apply code
+                  </uui-tab>
+                  <uui-tab
+                    label="Manual discount"
+                    ?active=${this._orderDiscountMode === "manual"}
+                    @click=${() => this._switchOrderDiscountMode("manual")}
+                  >
+                    Manual discount
+                  </uui-tab>
+                </uui-tab-group>
+              ` : nothing}
 
-          ${useCodeMode ? html`
-            <div class="form-row">
-              <label for="existing-discount">Choose active discount</label>
-              ${this._isLoadingCodeDiscounts ? html`
-                <div class="loading-inline">
-                  <uui-loader-circle></uui-loader-circle>
-                  <span>Loading discounts...</span>
+              ${useCodeMode ? html`
+                <div class="form-row">
+                  <label for="existing-discount">Choose active discount</label>
+                  ${this._isLoadingCodeDiscounts ? html`
+                    <div class="loading-inline">
+                      <uui-loader-circle></uui-loader-circle>
+                      <span>Loading discounts...</span>
+                    </div>
+                  ` : html`
+                    <uui-select
+                      id="existing-discount"
+                      label="Choose active discount"
+                      .options=${this._getCodeDiscountOptions()}
+                      @change=${this._handleCodeDiscountSelectionChange}
+                    ></uui-select>
+                    ${this._codeDiscountsError ? html`<span class="error" role="alert">${this._codeDiscountsError}</span>` : nothing}
+                  `}
+                </div>
+
+                <div class="form-row">
+                  <label for="discount-code">Or enter discount code</label>
+                  <uui-input
+                    id="discount-code"
+                    label="Discount code"
+                    .value=${this._discountCode}
+                    @input=${this._handleDiscountCodeInput}
+                    placeholder="e.g. SAVE10"
+                  ></uui-input>
+                  ${this._errors.code ? html`<span class="error" role="alert">${this._errors.code}</span>` : nothing}
+                  <span class="helper">Uses the same discount validation and calculation path as checkout.</span>
                 </div>
               ` : html`
-                <uui-select
-                  id="existing-discount"
-                  .options=${this._getCodeDiscountOptions()}
-                  @change=${this._handleCodeDiscountSelectionChange}
-                ></uui-select>
+                <div class="form-row">
+                  <label for="discount-type">Discount type</label>
+                  <uui-select
+                    id="discount-type"
+                    label="Discount type"
+                    .options=${this._getDiscountTypeOptions()}
+                    @change=${this._handleDiscountTypeChange}
+                  ></uui-select>
+                </div>
+
+                ${this._discountType !== DiscountValueType.Free ? html`
+                  <div class="form-row">
+                    <label for="discount-value">
+                      Value ${this._discountType === DiscountValueType.Percentage
+                        ? "(%)"
+                        : !isOrderDiscount
+                          ? `(${currencyCode}, per unit)`
+                          : `(${currencyCode})`}
+                    </label>
+                    <div class="input-with-affix">
+                      ${this._discountType === DiscountValueType.FixedAmount
+                        ? html`<span class="prefix">${currencySymbol}</span>`
+                        : nothing}
+                      <uui-input
+                        id="discount-value"
+                        label="Discount value"
+                        type="number"
+                        .value=${this._discountValueInput}
+                        @input=${this._handleDiscountValueChange}
+                        min="0"
+                        max=${this._discountType === DiscountValueType.Percentage ? "100" : ""}
+                        step=${this._discountType === DiscountValueType.FixedAmount
+                          ? getCurrencyStep(currencyCode)
+                          : "0.01"}
+                      ></uui-input>
+                      ${this._discountType === DiscountValueType.Percentage
+                        ? html`<span class="suffix">%</span>`
+                        : nothing}
+                    </div>
+                    ${this._errors.value ? html`<span class="error" role="alert">${this._errors.value}</span>` : nothing}
+                  </div>
+                ` : nothing}
+
+                <div class="form-row">
+                  <label for="discount-display-name">Display name</label>
+                  <uui-input
+                    id="discount-display-name"
+                    label="Display name"
+                    .value=${this._discountDisplayName}
+                    @input=${this._handleDisplayNameInput}
+                    placeholder="Shown in order summaries"
+                  ></uui-input>
+                  ${this._errors.displayName ? html`<span class="error" role="alert">${this._errors.displayName}</span>` : nothing}
+                </div>
+
+                <div class="form-row">
+                  <label for="discount-reason">Reason for discount</label>
+                  <uui-input
+                    id="discount-reason"
+                    label="Reason for discount"
+                    .value=${this._discountReason}
+                    @input=${(e: Event) => (this._discountReason = (e.target as HTMLInputElement).value)}
+                    placeholder="Optional"
+                  ></uui-input>
+                </div>
+
+                <div class="form-row checkbox-row">
+                  <uui-checkbox
+                    label="Visible to customer"
+                    .checked=${this._isVisibleToCustomer}
+                    @change=${(e: Event) => (this._isVisibleToCustomer = (e.target as HTMLInputElement).checked)}
+                  >
+                    Visible to customer
+                  </uui-checkbox>
+                </div>
               `}
-            </div>
 
-            <div class="form-row">
-              <label for="discount-code">Or enter discount code</label>
-              <uui-input
-                id="discount-code"
-                .value=${this._discountCode}
-                @input=${(e: Event) => (this._discountCode = (e.target as HTMLInputElement).value)}
-                placeholder="e.g. SAVE10"
-              ></uui-input>
-              ${this._errors.code ? html`<span class="error">${this._errors.code}</span>` : nothing}
-              <span class="helper">Uses the same discount validation and calculation path as checkout.</span>
+              ${showLinePreview ? html`
+                <div class="summary ${this._isLoadingPreview ? "loading" : ""}">
+                  <div class="summary-row">
+                    <span>Discount</span>
+                    <span class="discount-amount">
+                      ${this._isLoadingPreview
+                        ? html`<span class="calculating">Calculating...</span>`
+                        : this._previewError
+                          ? html`<span class="error" role="alert">${this._previewError}</span>`
+                          : this._getCalculatedDiscount() !== null
+                            ? html`-${formatCurrency(this._getCalculatedDiscount()!, currencyCode, currencySymbol)}`
+                            : html`<span class="calculating">Calculating...</span>`}
+                    </span>
+                  </div>
+                </div>
+              ` : nothing}
             </div>
-          ` : html`
-            <div class="form-row">
-              <label for="discount-type">Discount type</label>
-              <uui-select
-                id="discount-type"
-                .options=${this._getDiscountTypeOptions()}
-                @change=${this._handleDiscountTypeChange}
-              ></uui-select>
-            </div>
-
-            <div class="form-row">
-              <label for="discount-value">
-                Value ${this._discountType === DiscountValueType.Percentage ? "(%)" : !isOrderDiscount ? "(per unit)" : ""}
-              </label>
-              <div class="input-with-affix">
-                ${this._discountType === DiscountValueType.FixedAmount
-                  ? html`<span class="prefix">${currencySymbol}</span>`
-                  : nothing}
-                <uui-input
-                  id="discount-value"
-                  type="number"
-                  .value=${this._discountValue.toString()}
-                  @input=${this._handleDiscountValueChange}
-                  min="0"
-                  step=${this._discountType === DiscountValueType.FixedAmount
-                    ? getCurrencyStep(this.data?.currencyCode)
-                    : "0.01"}
-                ></uui-input>
-                ${this._discountType === DiscountValueType.Percentage
-                  ? html`<span class="suffix">%</span>`
-                  : nothing}
-              </div>
-              ${this._errors.value ? html`<span class="error">${this._errors.value}</span>` : nothing}
-            </div>
-
-            <div class="form-row">
-              <label for="discount-display-name">Display name</label>
-              <uui-input
-                id="discount-display-name"
-                .value=${this._discountDisplayName}
-                @input=${(e: Event) => (this._discountDisplayName = (e.target as HTMLInputElement).value)}
-                placeholder="Shown in order summaries"
-              ></uui-input>
-              ${this._errors.displayName ? html`<span class="error">${this._errors.displayName}</span>` : nothing}
-            </div>
-
-            <div class="form-row">
-              <label for="discount-reason">Reason for discount</label>
-              <uui-input
-                id="discount-reason"
-                .value=${this._discountReason}
-                @input=${(e: Event) => (this._discountReason = (e.target as HTMLInputElement).value)}
-                placeholder="Optional"
-              ></uui-input>
-            </div>
-
-            <div class="form-row checkbox-row">
-              <uui-checkbox
-                label="Visible to customer"
-                .checked=${this._isVisibleToCustomer}
-                @change=${(e: Event) => (this._isVisibleToCustomer = (e.target as HTMLInputElement).checked)}
-              >
-                Visible to customer
-              </uui-checkbox>
-            </div>
-          `}
-
-          ${!isOrderDiscount && this._discountValue > 0 ? html`
-            <div class="summary ${this._isLoadingPreview ? "loading" : ""}">
-              <div class="summary-row">
-                <span>Discount</span>
-                <span class="discount-amount">
-                  ${this._isLoadingPreview || this._getCalculatedDiscount() === null
-                    ? html`<span class="calculating">Calculating...</span>`
-                    : html`-${currencySymbol}${formatNumber(this._getCalculatedDiscount()!, 2)}`}
-                </span>
-              </div>
-            </div>
-          ` : nothing}
-        </div>
+          </form>
+        </uui-form>
 
         <div slot="actions">
           <uui-button label="Cancel" look="secondary" @click=${this._handleCancel}>
             Cancel
           </uui-button>
-          <uui-button label=${isEditing ? "Update" : "Apply"} look="primary" @click=${this._handleApply}>
+          <uui-button
+            type="submit"
+            form="discount-form"
+            label=${isEditing ? "Update" : useCodeMode ? "Apply code" : "Apply discount"}
+            look="primary"
+            color="positive"
+          >
             ${isEditing ? "Update" : useCodeMode ? "Apply code" : "Apply discount"}
           </uui-button>
         </div>

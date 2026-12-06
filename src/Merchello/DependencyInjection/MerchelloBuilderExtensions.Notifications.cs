@@ -99,6 +99,12 @@ internal static partial class MerchelloBuilderExtensions
         builder.AddNotificationAsyncHandler<Core.Fulfilment.Notifications.FulfilmentProductSyncedNotification, WebhookNotificationHandler>();
 
         // =====================================================
+        // Payment Link Lifecycle Handlers
+        // =====================================================
+        builder.AddNotificationAsyncHandler<InvoiceCancelledNotification, PaymentLinkLifecycleHandler>();
+        builder.AddNotificationAsyncHandler<PaymentCreatedNotification, PaymentLinkLifecycleHandler>();
+
+        // =====================================================
         // Digital Product Handlers
         // =====================================================
         builder.AddNotificationAsyncHandler<PaymentCreatedNotification, Core.DigitalProducts.Handlers.DigitalProductPaymentHandler>();
@@ -162,9 +168,13 @@ internal static partial class MerchelloBuilderExtensions
         // Upsell Handlers
         // =====================================================
         builder.AddNotificationAsyncHandler<OrderCreatedNotification, UpsellEmailEnrichmentHandler>();
+        builder.AddNotificationAsyncHandler<InvoiceSavedNotification, UpsellEmailEnrichmentHandler>();
+        builder.AddNotificationAsyncHandler<PaymentCreatedNotification, UpsellEmailEnrichmentHandler>();
         builder.AddNotificationAsyncHandler<OrderCreatedNotification, UpsellConversionHandler>();
         builder.AddNotificationAsyncHandler<PaymentCreatedNotification, PaymentPostPurchaseHandler>();
         builder.AddNotificationAsyncHandler<BasketItemAddedNotification, AutoAddUpsellHandler>();
+        builder.AddNotificationAsyncHandler<BasketItemQuantityChangedNotification, AutoAddUpsellHandler>();
+        builder.AddNotificationAsyncHandler<BasketItemRemovedNotification, AutoAddUpsellHandler>();
         builder.AddNotificationAsyncHandler<BasketItemRemovedNotification, AutoAddRemovalTracker>();
 
         // =====================================================

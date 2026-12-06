@@ -30,6 +30,7 @@ export interface SelectedOptionDto {
 
 export interface CheckoutLineItemDto {
   id: string;
+  productId?: string | null;
   sku: string;
   name: string;
   productRootName: string;
@@ -53,6 +54,8 @@ export interface CheckoutLineItemDto {
   dependantLineItemSku?: string | null;
   parentLineItemId?: string | null;
   imageUrl?: string | null;
+  isAutoAdded?: boolean;
+  autoAddedByUpsellRuleId?: string | null;
 }
 
 export interface AppliedDiscountDto {
@@ -559,6 +562,7 @@ export interface CheckoutEngineState {
   removingDiscountId: string | null;
   discountError: string;
   discountSuccess: string;
+  discountWarnings: string[];
 
   // Payment
   paymentMethods: PaymentMethodDto[];
@@ -582,6 +586,7 @@ export interface CheckoutEngineState {
   isInlineUpsellsCollapsed: boolean;
   selectedUpsellVariants: Record<string, string>;
   addingUpsellProductId: string | null;
+  removingLineItemId: string | null;
   addedUpsellRootIds: string[];
 
   // Modals & errors & accessibility

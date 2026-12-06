@@ -55,6 +55,24 @@ public interface IPostPurchaseUpsellService
         CancellationToken ct = default);
 
     /// <summary>
+    /// Marks an invoice as expecting a newly vaulted payment method during checkout payment processing
+    /// so post-purchase fulfillment hold runs before 3PL auto-submission without binding an older card.
+    /// </summary>
+    Task PreparePendingVaultAsync(
+        Guid invoiceId,
+        string providerAlias,
+        CancellationToken ct = default);
+
+    /// <summary>
+    /// Clears any pending-vault marker on an invoice and optionally releases a provisional hold
+    /// (for example when vaulting failed or checkout payment did not complete).
+    /// </summary>
+    Task ClearPendingVaultAsync(
+        Guid invoiceId,
+        bool releaseProvisionalHold = true,
+        CancellationToken ct = default);
+
+    /// <summary>
     /// Finds invoices with OnHold orders whose post-purchase upsell window has expired,
     /// releases their fulfillment holds, and clears post-purchase metadata.
     /// </summary>

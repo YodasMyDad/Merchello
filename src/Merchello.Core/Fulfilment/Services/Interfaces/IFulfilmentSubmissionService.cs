@@ -15,4 +15,11 @@ public interface IFulfilmentSubmissionService
     Task<CrudResult<Order>> SubmitOrderAsync(
         SubmitFulfilmentOrderParameters parameters,
         CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Retries a failed fulfilment submission for an order and publishes fulfilment notifications.
+    /// </summary>
+    Task<CrudResult<Order>> RetryOrderAsync(
+        Guid orderId,
+        CancellationToken cancellationToken = default);
 }

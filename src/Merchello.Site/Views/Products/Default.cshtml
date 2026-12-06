@@ -78,10 +78,15 @@
         : (decimal?)null;
     var priceFormat = $"N{displayContext.DecimalPlaces}";
 
-    // Google Auto Discount - set by GoogleAutoDiscountMiddleware when pv2 param or cookie is present
+    // Google Auto Discount - set by GoogleAutoDiscountMiddleware when pv2 param or cookie is present.
+    // Match OfferId strictly against variants of this product so discounts never leak onto unrelated products or variants.
     var googleAutoDiscount = Context.Items["MerchelloGoogleAutoDiscount"] as Merchello.Core.ProductFeeds.Dtos.GoogleAutoDiscountActiveDto;
-    var hasGoogleAutoDiscount = googleAutoDiscount != null
-        && googleAutoDiscount.PageExpiryUtc > DateTime.UtcNow;
+    var hasGoogleAutoDiscountForProduct = googleAutoDiscount != null
+        && googleAutoDiscount.PageExpiryUtc > DateTime.UtcNow
+        && !string.IsNullOrWhiteSpace(googleAutoDiscount.OfferId)
+        && viewModel.AllVariants.Any(v => string.Equals(googleAutoDiscount.OfferId, v.Id.ToString(), StringComparison.OrdinalIgnoreCase));
+    var hasGoogleAutoDiscount = hasGoogleAutoDiscountForProduct
+        && string.Equals(googleAutoDiscount!.OfferId, viewModel.SelectedVariant.Id.ToString(), StringComparison.OrdinalIgnoreCase);
 
     var config = new
     {
@@ -143,7 +148,7 @@
                         : null
                 }).ToList()
             }).ToList(),
-        googleAutoDiscount = hasGoogleAutoDiscount ? new
+        googleAutoDiscount = hasGoogleAutoDiscountForProduct ? new
         {
             discountedPrice = googleAutoDiscount!.DiscountedPrice,
             discountPercentage = googleAutoDiscount.DiscountPercentage,

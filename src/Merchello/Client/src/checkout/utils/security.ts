@@ -1,7 +1,10 @@
 import DOMPurify from "dompurify";
+import type { UpsellElementStyleDto } from "../types/checkout.types.js";
 
 const ALLOWED_SAME_ORIGIN_PREFIXES = ["/checkout", "/"];
-const SAFE_COLOR_PATTERN = /^(#[0-9a-fA-F]{3,8}|rgb\(\s*\d{1,3}\s*,\s*\d{1,3}\s*,\s*\d{1,3}\s*\)|rgba\(\s*\d{1,3}\s*,\s*\d{1,3}\s*,\s*\d{1,3}\s*,\s*(0|1|0?\.\d+)\s*\)|[a-zA-Z]{3,20})$/;
+const SAFE_COLOR_PATTERN =
+  /^(?:#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{4}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})|rgba?\(\s*\d{1,3}(?:%|\b)(?:\s*,\s*|\s+)\d{1,3}(?:%|\b)(?:\s*,\s*|\s+)\d{1,3}(?:%|\b)(?:\s*(?:,|\/)\s*(?:0|1|0?\.\d+|\d{1,3}%))?\s*\)|hsla?\(\s*\d{1,3}(?:deg|rad|grad|turn)?(?:\s*,\s*|\s+)\d{1,3}%(?:\s*,\s*|\s+)\d{1,3}%(?:\s*(?:,|\/)\s*(?:0|1|0?\.\d+|\d{1,3}%))?\s*\)|transparent|[a-zA-Z]{3,24})$/;
+const ALLOWED_BORDER_STYLES = new Set(["none", "solid", "dashed", "dotted", "double"]);
 
 export function escapeHtml(value: string | null | undefined): string {
   if (value === null || value === undefined) {
@@ -103,6 +106,38 @@ export function sanitizeCssColor(value: string | null | undefined): string | nul
   }
   const trimmed = value.trim();
   return SAFE_COLOR_PATTERN.test(trimmed) ? trimmed : null;
+}
+
+export function buildUpsellElementStyle(style?: UpsellElementStyleDto | null): string {
+  if (!style) return "";
+
+  const parts: string[] = [];
+  const textColor = sanitizeCssColor(style.textColor);
+  const backgroundColor = sanitizeCssColor(style.backgroundColor);
+  const borderColor = sanitizeCssColor(style.borderColor);
+  const borderStyleRaw = style.borderStyle?.trim().toLowerCase();
+  const borderStyle = borderStyleRaw && ALLOWED_BORDER_STYLES.has(borderStyleRaw) ? borderStyleRaw : null;
+  const borderWidth =
+    style.borderWidth != null && Number.isFinite(style.borderWidth)
+      ? Math.min(12, Math.max(0, Math.round(style.borderWidth)))
+      : null;
+  const borderRadius =
+    style.borderRadius != null && Number.isFinite(style.borderRadius)
+      ? Math.min(64, Math.max(0, Math.round(style.borderRadius)))
+      : null;
+
+  if (textColor) parts.push(`color: ${textColor}`);
+  if (backgroundColor) parts.push(`background-color: ${backgroundColor}`);
+  if (borderColor) parts.push(`border-color: ${borderColor}`);
+  if (borderStyle) {
+    parts.push(`border-style: ${borderStyle}`);
+  } else if (borderColor || borderWidth !== null) {
+    parts.push("border-style: solid");
+  }
+  if (borderWidth !== null) parts.push(`border-width: ${borderWidth}px`);
+  if (borderRadius !== null) parts.push(`border-radius: ${borderRadius}px`);
+
+  return parts.join("; ");
 }
 
 export function createIdempotencyKey(prefix = "chk"): string {

@@ -47,8 +47,10 @@ public class PaymentsApiController(
 
         var payments = await paymentService.GetPaymentsForInvoiceAsync(invoiceId, cancellationToken);
 
-        // Only return top-level payments (not refunds, which are nested)
-        var topLevelPayments = payments.Where(p => p.PaymentType == PaymentType.Payment);
+        // Return top-level payments plus any orphan refunds not attached to a parent payment
+        var topLevelPayments = payments.Where(p =>
+            p.PaymentType == PaymentType.Payment ||
+            (p.PaymentType is PaymentType.Refund or PaymentType.PartialRefund && !p.ParentPaymentId.HasValue));
         var result = new List<PaymentDto>();
         foreach (var payment in topLevelPayments)
         {
@@ -104,27 +106,34 @@ public class PaymentsApiController(
         });
 
         // Calculate balance status (backend-provided to avoid frontend logic duplication)
-        // Note: BalanceDue is clamped to 0, so use CreditDue > 0 for overpaid detection
-        var balanceStatus = (details.BalanceDue, details.CreditDue) switch
-        {
-            ( > 0, _) => "Underpaid",
-            (_, > 0) => "Overpaid",
-            _ => "Balanced"
-        };
+        // Refunded invoices are settled even though net payment is 0; cancelled invoices cannot be paid.
+        var isSettledOrInactive = details.Status == InvoicePaymentStatus.Refunded || invoice.IsCancelled;
+        var balanceStatus = isSettledOrInactive
+            ? (invoice.IsCancelled ? "Cancelled" : "Refunded")
+            : (details.BalanceDue, details.CreditDue) switch
+            {
+                ( > 0, _) => "Underpaid",
+                (_, > 0) => "Overpaid",
+                _ => "Balanced"
+            };
 
-        var balanceStatusCssClass = (details.BalanceDue, details.CreditDue) switch
-        {
-            ( > 0, _) => "underpaid",
-            (_, > 0) => "overpaid",
-            _ => "balanced"
-        };
+        var balanceStatusCssClass = isSettledOrInactive
+            ? "balanced"
+            : (details.BalanceDue, details.CreditDue) switch
+            {
+                ( > 0, _) => "underpaid",
+                (_, > 0) => "overpaid",
+                _ => "balanced"
+            };
 
-        var balanceStatusLabel = (details.BalanceDue, details.CreditDue) switch
-        {
-            ( > 0, _) => "Balance Due",
-            (_, > 0) => "Credit Due",
-            _ => ""
-        };
+        var balanceStatusLabel = isSettledOrInactive
+            ? ""
+            : (details.BalanceDue, details.CreditDue) switch
+            {
+                ( > 0, _) => "Balance Due",
+                (_, > 0) => "Credit Due",
+                _ => ""
+            };
 
         return Ok(new PaymentStatusDto
         {
@@ -153,7 +162,8 @@ public class PaymentsApiController(
             BalanceStatusLabel = balanceStatusLabel,
             MaxRiskScore = details.MaxRiskScore,
             MaxRiskScoreSource = details.MaxRiskScoreSource,
-            RiskLevel = details.RiskLevel
+            RiskLevel = details.RiskLevel,
+            IsCancelled = invoice.IsCancelled
         });
     }
 
@@ -231,7 +241,10 @@ public class PaymentsApiController(
                 InvoiceId = invoiceId,
                 Amount = request.Amount,
                 PaymentMethod = request.PaymentMethod,
-                Description = request.Description
+                Reference = request.Reference,
+                DateReceived = request.DateReceived,
+                Description = request.Description,
+                IdempotencyKey = request.IdempotencyKey
             },
             cancellationToken);
 
@@ -284,7 +297,8 @@ public class PaymentsApiController(
             {
                 PaymentId = id,
                 Amount = amount,
-                Reason = request.Reason
+                Reason = request.Reason,
+                IdempotencyKey = request.IdempotencyKey
             }, cancellationToken);
         }
         else
@@ -294,7 +308,8 @@ public class PaymentsApiController(
             {
                 PaymentId = id,
                 Amount = request.Amount,
-                Reason = request.Reason
+                Reason = request.Reason,
+                IdempotencyKey = request.IdempotencyKey
             }, cancellationToken);
         }
 

@@ -25,31 +25,27 @@ public class UpsellRuleNameResolver(
     {
         foreach (var rule in rules)
         {
-            if (rule.TriggerIds == null || rule.TriggerIds.Count == 0)
+            if (rule.TriggerIds is { Count: > 0 })
             {
-                rule.TriggerNames = [];
-                continue;
-            }
-
-            rule.TriggerNames = rule.TriggerType switch
-            {
-                UpsellTriggerType.SpecificProducts => await GetProductNamesAsync(rule.TriggerIds, ct),
-                UpsellTriggerType.Collections => await GetCollectionNamesAsync(rule.TriggerIds, ct),
-                UpsellTriggerType.ProductTypes => await GetProductTypeNamesAsync(rule.TriggerIds, ct),
-                UpsellTriggerType.ProductFilters => await GetFilterNamesAsync(rule.TriggerIds, ct),
-                UpsellTriggerType.Suppliers => await GetSupplierNamesAsync(rule.TriggerIds, ct),
-                _ => []
-            };
-
-            // Resolve extract filter value names
-            if (rule.ExtractFilterIds is { Count: > 0 })
-            {
-                rule.ExtractFilterNames = await GetFilterNamesWithGroupAsync(rule.ExtractFilterIds, ct);
+                rule.TriggerNames = rule.TriggerType switch
+                {
+                    UpsellTriggerType.SpecificProducts => await GetProductNamesAsync(rule.TriggerIds, ct),
+                    UpsellTriggerType.Collections => await GetCollectionNamesAsync(rule.TriggerIds, ct),
+                    UpsellTriggerType.ProductTypes => await GetProductTypeNamesAsync(rule.TriggerIds, ct),
+                    UpsellTriggerType.ProductFilters => await GetFilterNamesAsync(rule.TriggerIds, ct),
+                    UpsellTriggerType.Suppliers => await GetSupplierNamesAsync(rule.TriggerIds, ct),
+                    _ => []
+                };
             }
             else
             {
-                rule.ExtractFilterNames = [];
+                rule.TriggerNames = [];
             }
+
+            // Always resolve extract filter value names even when TriggerIds is empty (e.g., cart-value triggers)
+            rule.ExtractFilterNames = rule.ExtractFilterIds is { Count: > 0 }
+                ? await GetFilterNamesWithGroupAsync(rule.ExtractFilterIds, ct)
+                : [];
         }
     }
 
@@ -58,31 +54,27 @@ public class UpsellRuleNameResolver(
     {
         foreach (var rule in rules)
         {
-            if (rule.RecommendationIds == null || rule.RecommendationIds.Count == 0)
+            if (rule.RecommendationIds is { Count: > 0 })
             {
-                rule.RecommendationNames = [];
-                continue;
-            }
-
-            rule.RecommendationNames = rule.RecommendationType switch
-            {
-                UpsellRecommendationType.SpecificProducts => await GetProductNamesAsync(rule.RecommendationIds, ct),
-                UpsellRecommendationType.Collections => await GetCollectionNamesAsync(rule.RecommendationIds, ct),
-                UpsellRecommendationType.ProductTypes => await GetProductTypeNamesAsync(rule.RecommendationIds, ct),
-                UpsellRecommendationType.ProductFilters => await GetFilterNamesAsync(rule.RecommendationIds, ct),
-                UpsellRecommendationType.Suppliers => await GetSupplierNamesAsync(rule.RecommendationIds, ct),
-                _ => []
-            };
-
-            // Resolve match filter value names
-            if (rule.MatchFilterIds is { Count: > 0 })
-            {
-                rule.MatchFilterNames = await GetFilterNamesWithGroupAsync(rule.MatchFilterIds, ct);
+                rule.RecommendationNames = rule.RecommendationType switch
+                {
+                    UpsellRecommendationType.SpecificProducts => await GetProductNamesAsync(rule.RecommendationIds, ct),
+                    UpsellRecommendationType.Collections => await GetCollectionNamesAsync(rule.RecommendationIds, ct),
+                    UpsellRecommendationType.ProductTypes => await GetProductTypeNamesAsync(rule.RecommendationIds, ct),
+                    UpsellRecommendationType.ProductFilters => await GetFilterNamesAsync(rule.RecommendationIds, ct),
+                    UpsellRecommendationType.Suppliers => await GetSupplierNamesAsync(rule.RecommendationIds, ct),
+                    _ => []
+                };
             }
             else
             {
-                rule.MatchFilterNames = [];
+                rule.RecommendationNames = [];
             }
+
+            // Always resolve match filter value names even when RecommendationIds is empty
+            rule.MatchFilterNames = rule.MatchFilterIds is { Count: > 0 }
+                ? await GetFilterNamesWithGroupAsync(rule.MatchFilterIds, ct)
+                : [];
         }
     }
 
@@ -109,84 +101,81 @@ public class UpsellRuleNameResolver(
     private async Task<List<string>> GetProductNamesAsync(List<Guid> ids, CancellationToken ct)
     {
         var namesByIds = await productService.GetProductNamesByIdsAsync(ids, ct);
-        return ids.Where(namesByIds.ContainsKey).Select(id => namesByIds[id]).ToList();
+        return ids
+            .Select(id => namesByIds.TryGetValue(id, out var name) && !string.IsNullOrWhiteSpace(name)
+                ? name
+                : "Unknown Product")
+            .ToList();
     }
 
     private async Task<List<string>> GetCollectionNamesAsync(List<Guid> ids, CancellationToken ct)
     {
         var allCollections = await productCollectionService.GetProductCollections(ct);
-        if (allCollections.Count == 0) return [];
-
-        var idSet = ids.ToHashSet();
-        return allCollections
-            .Where(c => idSet.Contains(c.Id))
-            .Select(c => c.Name ?? "Unknown Collection")
+        var lookup = allCollections.ToDictionary(c => c.Id, c => c.Name ?? "Unknown Collection");
+        return ids
+            .Select(id => lookup.GetValueOrDefault(id, "Unknown Collection"))
             .ToList();
     }
 
     private async Task<List<string>> GetProductTypeNamesAsync(List<Guid> ids, CancellationToken ct)
     {
         var allTypes = await productTypeService.GetProductTypes(ct);
-        if (allTypes.Count == 0) return [];
-
-        var idSet = ids.ToHashSet();
-        return allTypes
-            .Where(t => idSet.Contains(t.Id))
-            .Select(t => t.Name ?? "Unknown Type")
+        var lookup = allTypes.ToDictionary(t => t.Id, t => t.Name ?? "Unknown Type");
+        return ids
+            .Select(id => lookup.GetValueOrDefault(id, "Unknown Type"))
             .ToList();
     }
 
     private async Task<List<string>> GetFilterNamesAsync(List<Guid> ids, CancellationToken ct)
     {
         var filters = await productFilterService.GetFiltersByIds(ids, ct);
-        return filters.Select(f => f.Name ?? "Unknown Filter").ToList();
+        var lookup = filters.ToDictionary(f => f.Id, f => f.Name ?? "Unknown Filter");
+        return ids
+            .Select(id => lookup.GetValueOrDefault(id, "Unknown Filter"))
+            .ToList();
     }
 
     private async Task<List<string>> GetFilterNamesWithGroupAsync(List<Guid> ids, CancellationToken ct)
     {
         var filters = await productFilterService.GetFiltersByIds(ids, ct);
-        return filters
-            .Select(f => f.ParentGroup?.Name != null
+        var lookup = filters.ToDictionary(
+            f => f.Id,
+            f => f.ParentGroup?.Name != null
                 ? $"{f.ParentGroup.Name}: {f.Name ?? "Unknown"}"
-                : f.Name ?? "Unknown Filter")
+                : f.Name ?? "Unknown Filter");
+        return ids
+            .Select(id => lookup.GetValueOrDefault(id, "Unknown Filter"))
             .ToList();
     }
 
     private async Task<List<string>> GetSupplierNamesAsync(List<Guid> ids, CancellationToken ct)
     {
         var allSuppliers = await supplierService.GetSuppliersAsync(ct);
-        if (allSuppliers.Count == 0) return [];
-
-        var idSet = ids.ToHashSet();
-        return allSuppliers
-            .Where(s => idSet.Contains(s.Id))
-            .Select(s => s.Name)
+        var lookup = allSuppliers.ToDictionary(s => s.Id, s => s.Name ?? "Unknown Supplier");
+        return ids
+            .Select(id => lookup.GetValueOrDefault(id, "Unknown Supplier"))
             .ToList();
     }
 
     private async Task<List<string>> GetCustomerNamesAsync(List<Guid> ids, CancellationToken ct)
     {
         var customers = await customerService.GetByIdsAsync(ids, ct);
-        if (customers.Count == 0) return [];
-
-        var idSet = ids.ToHashSet();
-        return customers
-            .Where(c => idSet.Contains(c.Id))
-            .Select(c => !string.IsNullOrEmpty(c.FirstName) || !string.IsNullOrEmpty(c.LastName)
+        var lookup = customers.ToDictionary(
+            c => c.Id,
+            c => !string.IsNullOrEmpty(c.FirstName) || !string.IsNullOrEmpty(c.LastName)
                 ? $"{c.FirstName} {c.LastName}".Trim()
-                : c.Email)
+                : c.Email);
+        return ids
+            .Select(id => lookup.GetValueOrDefault(id, "Unknown Customer"))
             .ToList();
     }
 
     private async Task<List<string>> GetCustomerSegmentNamesAsync(List<Guid> ids, CancellationToken ct)
     {
         var allSegments = await customerSegmentService.GetAllAsync(ct);
-        if (allSegments.Count == 0) return [];
-
-        var idSet = ids.ToHashSet();
-        return allSegments
-            .Where(s => idSet.Contains(s.Id))
-            .Select(s => s.Name)
+        var lookup = allSegments.ToDictionary(s => s.Id, s => s.Name ?? "Unknown Segment");
+        return ids
+            .Select(id => lookup.GetValueOrDefault(id, "Unknown Segment"))
             .ToList();
     }
 }

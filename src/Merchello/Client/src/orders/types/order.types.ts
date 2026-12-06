@@ -108,6 +108,8 @@ export interface PaymentStatusDto {
    * Calculated by backend to avoid frontend logic duplication.
    */
   balanceStatusLabel: string;
+  /** Whether the invoice is cancelled */
+  isCancelled?: boolean;
 }
 
 /** Request to record a manual/offline payment */
@@ -116,18 +118,26 @@ export interface RecordManualPaymentDto {
   amount: number;
   /** Payment method description (e.g., "Cash", "Check", "Bank Transfer") */
   paymentMethod: string;
+  /** Optional payment reference (e.g., check number, wire reference) */
+  reference?: string | null;
+  /** Optional date payment was received (ISO date YYYY-MM-DD) */
+  dateReceived?: string | null;
   /** Optional description/notes */
   description?: string;
+  /** Optional idempotency key to prevent duplicate manual payments */
+  idempotencyKey?: string | null;
 }
 
 /** Request to process a refund */
 export interface ProcessRefundDto {
-  /** Amount to refund. If null or 0, refunds the full refundable amount. */
+  /** Amount to refund. If null, refunds the full refundable amount. */
   amount?: number;
   /** Reason for the refund (required) */
   reason: string;
   /** If true, records a manual refund without calling the provider. */
   isManualRefund?: boolean;
+  /** Optional idempotency key to prevent duplicate refunds */
+  idempotencyKey?: string | null;
 }
 
 /** Request to preview a refund calculation */
@@ -265,6 +275,7 @@ export interface OrderDetailDto {
   taxInStoreCurrency?: number | null;
   totalInStoreCurrency?: number | null;
   amountPaid: number;
+  totalRefunded?: number;
   balanceDue: number;
   amountPaidInStoreCurrency?: number | null;
   balanceDueInStoreCurrency?: number | null;
@@ -294,6 +305,8 @@ export interface OrderDetailDto {
   maxRiskScore?: number | null;
   /** Source of the maximum risk score. */
   maxRiskScoreSource?: string | null;
+  /** Risk level: "high", "medium", "low", "minimal", or null. Backend-calculated. */
+  riskLevel?: string | null;
   fulfillmentStatus: string;
   /**
    * CSS class for fulfillment status styling (e.g., "unfulfilled", "partial", "fulfilled").
@@ -301,6 +314,13 @@ export interface OrderDetailDto {
    */
   fulfillmentStatusCssClass: string;
   isCancelled: boolean;
+  dateCancelled?: string | null;
+  cancelledBy?: string | null;
+  cancellationReason?: string | null;
+  dueDate?: string | null;
+  isOverdue?: boolean;
+  daysUntilDue?: number | null;
+  hasAccountTerms?: boolean;
   billingAddress: AddressDto | null;
   shippingAddress: AddressDto | null;
   orders: FulfillmentOrderDto[];
@@ -322,6 +342,8 @@ export interface OrderDetailDto {
 
 export interface FulfillmentOrderDto {
   id: string;
+  warehouseId?: string;
+  warehouseName?: string | null;
   status: OrderStatus;
   /** Human-readable status label (e.g., "Pending", "Shipped"). Calculated by backend. */
   statusLabel: string;
@@ -331,6 +353,8 @@ export interface FulfillmentOrderDto {
   shipments: ShipmentDto[];
   deliveryMethod: string;
   shippingCost: number;
+  /** Whether this individual order can still be manually fulfilled */
+  canFulfill?: boolean;
 
   // Fulfilment Provider Information
 
@@ -340,6 +364,10 @@ export interface FulfillmentOrderDto {
   fulfilmentProviderName: string | null;
   /** 3PL's order reference (e.g., "SB-12345"). Null if not yet submitted or manual fulfilment. */
   fulfilmentProviderReference: string | null;
+  /** Latest status reported by the 3PL provider. */
+  fulfilmentProviderStatus?: string | null;
+  /** When the 3PL status was last updated (ISO 8601). */
+  fulfilmentStatusUpdatedAt?: string | null;
   /** When the order was submitted to the fulfilment provider (ISO 8601). */
   fulfilmentSubmittedAt: string | null;
   /** Error message if fulfilment submission failed. */
@@ -350,6 +378,8 @@ export interface FulfillmentOrderDto {
   supplierDirectSubmissionTrigger: string | null;
   /** Whether this order can be explicitly released to Supplier Direct right now. */
   canReleaseSupplierDirect: boolean;
+  /** Whether a failed fulfilment submission can be retried. */
+  canRetryFulfilment?: boolean;
 }
 
 /** Selected product option for display (e.g., Color: Grey) */
@@ -453,6 +483,9 @@ export interface OrderListParams {
   paymentStatus?: string;
   fulfillmentStatus?: string;
   cancellationStatus?: string;
+  dateFrom?: string;
+  dateTo?: string;
+  channel?: string;
   search?: string;
   sortBy?: string;
   sortDir?: string;
@@ -468,6 +501,7 @@ export enum OrderStatus {
   Completed = 60,
   Cancelled = 70,
   OnHold = 80,
+  FulfilmentFailed = 90,
 }
 
 // Entity types for workspace routing
@@ -487,6 +521,8 @@ export interface CreateShipmentDto {
   trackingNumber?: string;
   /** URL to track the shipment */
   trackingUrl?: string;
+  /** When true, immediately marks the created shipment as Shipped. */
+  markAsShipped?: boolean;
 }
 
 /** Request to update shipment tracking info */
@@ -495,6 +531,7 @@ export interface UpdateShipmentDto {
   trackingNumber?: string;
   trackingUrl?: string;
   actualDeliveryDate?: string;
+  clearActualDeliveryDate?: boolean;
 }
 
 /** Shipment status enum values matching backend */
@@ -522,6 +559,15 @@ export interface ReleaseFulfillmentResultDto {
   fulfilmentProviderReference?: string | null;
 }
 
+/** Result returned when retrying a failed fulfilment submission. */
+export interface RetryFulfillmentResultDto {
+  orderId: string;
+  submitted: boolean;
+  alreadySubmitted: boolean;
+  message: string;
+  fulfilmentProviderReference?: string | null;
+}
+
 /** Summary of fulfillment state for the entire invoice (used in fulfillment dialog) */
 export interface FulfillmentSummaryDto {
   invoiceId: string;
@@ -531,13 +577,27 @@ export interface FulfillmentSummaryDto {
   orders: OrderFulfillmentDto[];
 }
 
+/** Add-on attached to a shippable fulfillment line item */
+export interface FulfillmentAddonDto {
+  id: string;
+  name: string;
+  sku?: string | null;
+  quantity: number;
+}
+
 /** Order fulfillment state showing shipped vs unshipped items */
 export interface OrderFulfillmentDto {
   orderId: string;
   warehouseId: string;
   warehouseName: string;
   status: OrderStatus;
+  statusLabel?: string;
+  statusCssClass?: string;
+  isCancelled?: boolean;
   deliveryMethod: string;
+  fulfilmentProviderKey?: string | null;
+  fulfilmentProviderName?: string | null;
+  fulfilmentProviderReference?: string | null;
   lineItems: FulfillmentLineItemDto[];
   shipments: ShipmentDetailDto[];
 }
@@ -558,6 +618,7 @@ export interface FulfillmentLineItemDto {
   remainingQuantity: number;
   imageUrl: string | null;
   amount: number;
+  addons?: FulfillmentAddonDto[];
 }
 
 /** Full shipment details for display */
@@ -643,11 +704,11 @@ export interface OrderExportItemDto {
 // Invoice Edit Types
 // ============================================
 
-/** Discount value type enum */
+/** Discount value type enum (matches C# JsonStringEnumConverter serialization) */
 export enum DiscountValueType {
-  FixedAmount = 0,
-  Percentage = 1,
-  Free = 2,
+  FixedAmount = "FixedAmount",
+  Percentage = "Percentage",
+  Free = "Free",
 }
 
 /** Invoice data for editing */
@@ -687,6 +748,18 @@ export interface InvoiceForEditDto {
   tax: number;
   /** Grand total */
   total: number;
+  /** Current payment status code */
+  paymentStatus?: string;
+  /** Human-readable payment status label */
+  paymentStatusDisplay?: string;
+  /** Net amount already paid */
+  amountPaid?: number;
+  /** Current balance due */
+  balanceDue?: number;
+  /** Current overpayment credit due */
+  creditDue?: number;
+  /** Whether invoice is already tax-exempt */
+  isTaxExempt?: boolean;
 }
 
 /** Order data for editing */
@@ -796,6 +869,10 @@ export interface OrderAddonDto {
   costAdjustment: number;
   /** SKU suffix to append to the parent product SKU */
   skuSuffix: string | null;
+  weightKg?: number | null;
+  lengthCm?: number | null;
+  widthCm?: number | null;
+  heightCm?: number | null;
 }
 
 /** A custom add-on attached to a custom line item */
@@ -934,6 +1011,12 @@ export interface PreviewEditResultDto {
   /** Grand total (AdjustedSubTotal + Tax + ShippingTotal) */
   total: number;
   totalInStoreCurrency?: number | null;
+  /** Net amount already paid */
+  amountPaid?: number;
+  /** Projected remaining balance due */
+  balanceDue?: number;
+  /** Projected overpayment credit due */
+  creditDue?: number;
   /** Per-line-item calculated totals for display */
   lineItems: LineItemPreviewDto[];
   /** Validation warnings (e.g., discount exceeds item value) */
@@ -1105,4 +1188,16 @@ export interface OrderClickEventDetail {
 /** Event detail for selection change */
 export interface OrderSelectionChangeEventDetail {
   selectedIds: string[];
+}
+
+/** Supported sort columns for orders list */
+export type OrderSortBy = "date" | "total" | "customer" | "invoiceNumber";
+
+/** Sort direction */
+export type OrderSortDir = "asc" | "desc";
+
+/** Event detail for table sort change */
+export interface OrderSortChangeEventDetail {
+  sortBy: OrderSortBy;
+  sortDir: OrderSortDir;
 }

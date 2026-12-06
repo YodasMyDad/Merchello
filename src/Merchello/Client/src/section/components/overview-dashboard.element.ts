@@ -12,10 +12,17 @@ import { applyStoreSettings, subscribeStoreSettings } from "@api/store-settings.
 import { formatCurrency, formatPercent } from "@shared/utils/formatting.js";
 import {
   getChecklistTargetHref,
+  getOrdersListHref,
   getProductsListHref,
   getStoreSettingsHref,
+  navigateToOrderDetail,
 } from "@shared/utils/navigation.js";
-import type { DashboardStatsDto, OrderColumnKey, OrderListItemDto } from "@orders/types/order.types.js";
+import type {
+  DashboardStatsDto,
+  OrderClickEventDetail,
+  OrderColumnKey,
+  OrderListItemDto,
+} from "@orders/types/order.types.js";
 import type { StoreSetupStatusDto } from "@setup/types/setup.types.js";
 import "@orders/components/order-table.element.js";
 import "@setup/components/store-setup-wizard.element.js";
@@ -305,13 +312,21 @@ export class MerchelloOverviewDashboardElement extends UmbElementMixin(LitElemen
             </uui-box>
           </div>
 
-          <uui-box headline="Recent Orders">
+          <uui-box>
+            <div slot="header" class="recent-orders-header">
+              <strong>Recent Orders</strong>
+              <uui-button look="secondary" compact label="View all orders" href=${getOrdersListHref()}>
+                View all orders
+              </uui-button>
+            </div>
             ${this._recentOrders.length === 0
               ? html`<p class="no-data">No orders yet. Once customers check out, recent orders will appear here.</p>`
               : html`
                   <merchello-order-table
                     .orders=${this._recentOrders}
-                    .columns=${this._recentOrderColumns}>
+                    .columns=${this._recentOrderColumns}
+                    @order-click=${(e: CustomEvent<OrderClickEventDetail>) =>
+                      navigateToOrderDetail(e.detail.orderId)}>
                   </merchello-order-table>
                 `}
           </uui-box>
@@ -477,6 +492,15 @@ export class MerchelloOverviewDashboardElement extends UmbElementMixin(LitElemen
 
     .stat-change.neutral {
       color: var(--uui-color-text-alt);
+    }
+
+    .recent-orders-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      width: 100%;
+      gap: var(--uui-size-space-3);
+      flex-wrap: wrap;
     }
 
     .no-data {

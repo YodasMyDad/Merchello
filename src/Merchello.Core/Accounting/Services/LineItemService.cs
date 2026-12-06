@@ -117,52 +117,55 @@ public class LineItemService(
         var beforeTaxDiscounts = itemAndOrderDiscounts.Where(d => !IsAfterTaxDiscount(d)).ToList();
         var afterTaxDiscounts = itemAndOrderDiscounts.Where(d => IsAfterTaxDiscount(d)).ToList();
 
-        // Process before-tax discount items first
+        // Process before-tax discount items first, capping cumulative linked discounts per line item
+        // so stacked discounts on one item can never exceed its line total and spill onto other items.
+        var remainingByLineId = productItems.ToDictionary(
+            li => li.Id,
+            li => Math.Max(0m, currencyService.Round(li.Amount * li.Quantity, currencyCode)));
         decimal totalDiscountAmount = 0;
+        decimal beforeTaxDiscountOnly = 0;
         foreach (var discount in beforeTaxDiscounts)
         {
             var discountAmount = discount.Amount; // Already negative for fixed amounts
             var (discountType, discountValue) = ExtractDiscountData(discount);
+            var isLinked = !string.IsNullOrEmpty(discount.DependantLineItemSku) || discount.GetParentLineItemId().HasValue;
 
-            if (discountType == nameof(DiscountValueType.Percentage))
+            if (isLinked)
             {
-                // Calculate percentage of relevant base
-                if (!string.IsNullOrEmpty(discount.DependantLineItemSku))
+                var linkedItem = FindLinkedItemForDiscount(discount, productItems);
+                if (linkedItem == null)
                 {
-                    // Linked to specific product - calculate percentage of that product's total
-                    var linkedItem = FindLinkedItemForDiscount(discount, productItems);
-                    if (linkedItem != null)
-                    {
-                        var linkedTotal = currencyService.Round(linkedItem.Amount * linkedItem.Quantity, currencyCode);
-                        discountAmount = -currencyService.Round(linkedTotal * (discountValue / 100m), currencyCode);
-                    }
+                    continue;
                 }
-                else
+
+                var linkedTotal = currencyService.Round(linkedItem.Amount * linkedItem.Quantity, currencyCode);
+                if (discountType == nameof(DiscountValueType.Percentage))
                 {
-                    // Order-level percentage - calculate percentage of subtotal
-                    discountAmount = -currencyService.Round(subTotal * (discountValue / 100m), currencyCode);
+                    discountAmount = -currencyService.Round(linkedTotal * (discountValue / 100m), currencyCode);
                 }
+                else if (discountType == nameof(DiscountValueType.Free))
+                {
+                    discountAmount = -linkedTotal;
+                }
+
+                var remaining = remainingByLineId.GetValueOrDefault(linkedItem.Id, 0m);
+                var cappedAbs = Math.Min(Math.Abs(discountAmount), remaining);
+                discountAmount = -cappedAbs;
+                remainingByLineId[linkedItem.Id] = Math.Max(0m, remaining - cappedAbs);
+            }
+            else if (discountType == nameof(DiscountValueType.Percentage))
+            {
+                // Order-level percentage - calculate percentage of subtotal
+                discountAmount = -currencyService.Round(subTotal * (discountValue / 100m), currencyCode);
             }
             else if (discountType == nameof(DiscountValueType.Free))
             {
-                // Free means 100% off the linked item
-                if (!string.IsNullOrEmpty(discount.DependantLineItemSku))
-                {
-                    var linkedItem = FindLinkedItemForDiscount(discount, productItems);
-                    if (linkedItem != null)
-                    {
-                        var linkedTotal = currencyService.Round(linkedItem.Amount * linkedItem.Quantity, currencyCode);
-                        discountAmount = -linkedTotal;
-                    }
-                }
-                else
-                {
-                    // Order-level free - full subtotal off (unusual but supported)
-                    discountAmount = -subTotal;
-                }
+                // Order-level free - full subtotal off (unusual but supported)
+                discountAmount = -subTotal;
             }
 
             totalDiscountAmount += discountAmount; // discountAmount is negative
+            beforeTaxDiscountOnly += discountAmount;
         }
 
         // Process after-tax discounts - these need reverse calculation
@@ -176,7 +179,7 @@ public class LineItemService(
 
             // Determine which items this discount applies to for reverse calculation
             List<LineItem> applicableItems;
-            if (!string.IsNullOrEmpty(discount.DependantLineItemSku))
+            if (!string.IsNullOrEmpty(discount.DependantLineItemSku) || discount.GetParentLineItemId().HasValue)
             {
                 // Linked to specific product
                 var linkedItem = FindLinkedItemForDiscount(discount, productItems);
@@ -205,51 +208,10 @@ public class LineItemService(
         adjustedSubTotal = Math.Max(0, adjustedSubTotal); // Ensure non-negative
 
         // Separate linked vs unlinked discounts for tax calculation (only before-tax discounts)
-        var linkedDiscounts = beforeTaxDiscounts.Where(d => !string.IsNullOrEmpty(d.DependantLineItemSku)).ToList();
+        var linkedDiscounts = beforeTaxDiscounts
+            .Where(d => !string.IsNullOrEmpty(d.DependantLineItemSku) || d.GetParentLineItemId().HasValue)
+            .ToList();
         var unlinkedBeforeTaxDiscountTotal = CalculateUnlinkedDiscountTotal(beforeTaxDiscounts, subTotal, currencyCode);
-
-        // Calculate after-tax discount contribution per item for tax calculation
-        // Use the before-tax discount total that was calculated earlier
-        var beforeTaxDiscountOnly = beforeTaxDiscounts.Sum(d =>
-        {
-            // Recalculate before-tax discount amounts (same logic as above)
-            var discountAmount = d.Amount;
-            var (discountType, discountValue) = ExtractDiscountData(d);
-
-            if (discountType == nameof(DiscountValueType.Percentage))
-            {
-                if (!string.IsNullOrEmpty(d.DependantLineItemSku))
-                {
-                    var linkedItem = FindLinkedItemForDiscount(d, productItems);
-                    if (linkedItem != null)
-                    {
-                        var linkedTotal = currencyService.Round(linkedItem.Amount * linkedItem.Quantity, currencyCode);
-                        discountAmount = -currencyService.Round(linkedTotal * (discountValue / 100m), currencyCode);
-                    }
-                }
-                else
-                {
-                    discountAmount = -currencyService.Round(subTotal * (discountValue / 100m), currencyCode);
-                }
-            }
-            else if (discountType == nameof(DiscountValueType.Free))
-            {
-                if (!string.IsNullOrEmpty(d.DependantLineItemSku))
-                {
-                    var linkedItem = FindLinkedItemForDiscount(d, productItems);
-                    if (linkedItem != null)
-                    {
-                        discountAmount = -currencyService.Round(linkedItem.Amount * linkedItem.Quantity, currencyCode);
-                    }
-                }
-                else
-                {
-                    discountAmount = -subTotal;
-                }
-            }
-
-            return discountAmount;
-        });
 
         var afterTaxDiscountContributions = CalculateAfterTaxDiscountContributions(
             afterTaxDiscounts, productItems, taxableItems, subTotal, beforeTaxDiscountOnly, currencyCode);
@@ -257,8 +219,9 @@ public class LineItemService(
         var totalTaxableAmount = taxableItems.Sum(li =>
             currencyService.Round(li.Amount * li.Quantity, currencyCode));
 
-        // Build input for centralized tax calculation service
-        var taxableItemsInput = taxableItems.Select(lineItem =>
+        // Build input for centralized tax calculation service: include ALL product/custom/addon items
+        // so order-level unlinked discounts pro-rate across both taxable and non-taxable items.
+        var taxableItemsInput = productItems.Select(lineItem =>
         {
             var itemTotal = currencyService.Round(lineItem.Amount * lineItem.Quantity, currencyCode);
             var lineItemDiscount = CalculateLinkedDiscountForItem(linkedDiscounts, lineItem, currencyCode);
@@ -268,7 +231,8 @@ public class LineItemService(
             {
                 Sku = lineItem.Sku,
                 ItemTotal = itemTotal,
-                TaxRate = lineItem.TaxRate,
+                TaxRate = lineItem.IsTaxable ? lineItem.TaxRate : 0m,
+                IsTaxable = lineItem.IsTaxable,
                 LinkedDiscount = lineItemDiscount,
                 AfterTaxDiscountContribution = afterTaxContribution
             };
@@ -316,11 +280,13 @@ public class LineItemService(
         var reconciledTax = Math.Max(0, total - adjustedSubTotal - netShippingAmount);
 
         // Calculate effective shipping tax rate for display purposes (proportional mode)
-        // This is the weighted average of line item tax rates, used when ShippingTaxRate is null
+        // This is the weighted average of taxable line item tax rates, used when ShippingTaxRate is null
         decimal? effectiveShippingTaxRate = null;
         if (isShippingTaxable && !shippingTaxRate.HasValue && totalTaxableAmount > 0)
         {
-            var weightedSum = taxableItemsInput.Aggregate(0m, (sum, i) => sum + (i.ItemTotal * i.TaxRate));
+            var weightedSum = taxableItemsInput
+                .Where(i => i.IsTaxable)
+                .Aggregate(0m, (sum, i) => sum + (i.ItemTotal * i.TaxRate));
             effectiveShippingTaxRate = weightedSum / totalTaxableAmount;
         }
 
@@ -410,7 +376,7 @@ public class LineItemService(
         string currencyCode)
     {
         decimal total = 0;
-        foreach (var discount in discountItems.Where(d => string.IsNullOrEmpty(d.DependantLineItemSku)))
+        foreach (var discount in discountItems.Where(d => string.IsNullOrEmpty(d.DependantLineItemSku) && !d.GetParentLineItemId().HasValue))
         {
             var discountAmount = discount.Amount;
             var (discountType, discountValue) = ExtractDiscountData(discount);
@@ -435,6 +401,7 @@ public class LineItemService(
         LineItem lineItem,
         string currencyCode)
     {
+        var itemTotal = currencyService.Round(lineItem.Amount * lineItem.Quantity, currencyCode);
         decimal total = 0;
         foreach (var discount in linkedDiscounts.Where(d => IsDiscountLinkedToItem(d, lineItem)))
         {
@@ -443,19 +410,19 @@ public class LineItemService(
 
             if (discountType == nameof(DiscountValueType.Percentage))
             {
-                var itemTotal = currencyService.Round(lineItem.Amount * lineItem.Quantity, currencyCode);
                 discountAmount = -currencyService.Round(itemTotal * (discountValue / 100m), currencyCode);
             }
             else if (discountType == nameof(DiscountValueType.Free))
             {
                 // Free means 100% off the linked item
-                var itemTotal = currencyService.Round(lineItem.Amount * lineItem.Quantity, currencyCode);
                 discountAmount = -itemTotal;
             }
 
             total += discountAmount;
         }
-        return total;
+
+        // Cap cumulative linked discounts at the item's line total so they cannot go below zero.
+        return -Math.Min(Math.Abs(total), Math.Max(0m, itemTotal));
     }
 
     private static LineItem? FindLinkedItemForDiscount(LineItem discount, List<LineItem> productItems)
@@ -463,11 +430,8 @@ public class LineItemService(
         var parentLineItemId = discount.GetParentLineItemId();
         if (parentLineItemId.HasValue)
         {
-            var byParentId = productItems.FirstOrDefault(p => p.Id == parentLineItemId.Value);
-            if (byParentId != null)
-            {
-                return byParentId;
-            }
+            // ParentLineItemId is authoritative; do not fall back to a sibling line with the same SKU.
+            return productItems.FirstOrDefault(p => p.Id == parentLineItemId.Value);
         }
 
         if (discount.OrderId.HasValue)
@@ -527,8 +491,20 @@ public class LineItemService(
             return errors;
         }
 
-        // If linking to a SKU, verify it exists
-        if (!string.IsNullOrEmpty(linkedSku))
+        // If linking to a parent line item or SKU, verify it exists
+        if (parameters.ParentLineItemId.HasValue)
+        {
+            var linkedItem = lineItems.FirstOrDefault(li =>
+                li.Id == parameters.ParentLineItemId.Value &&
+                (li.LineItemType == LineItemType.Product || li.LineItemType == LineItemType.Custom || li.LineItemType == LineItemType.Addon));
+
+            if (linkedItem == null)
+            {
+                errors.Add("Cannot link discount to line item '" + parameters.ParentLineItemId.Value + "' - item not found in line items");
+                return errors;
+            }
+        }
+        else if (!string.IsNullOrEmpty(linkedSku))
         {
             var linkedItem = lineItems.FirstOrDefault(li =>
                 li.Sku == linkedSku &&
@@ -554,6 +530,11 @@ public class LineItemService(
                 [Constants.ExtendedDataKeys.DiscountValueType] = discountValueType.ToString(),
                 [Constants.ExtendedDataKeys.DiscountValue] = amount
             });
+
+        if (parameters.ParentLineItemId.HasValue)
+        {
+            discountLineItem.SetParentLineItemId(parameters.ParentLineItemId.Value);
+        }
 
         if (!string.IsNullOrEmpty(reason))
         {

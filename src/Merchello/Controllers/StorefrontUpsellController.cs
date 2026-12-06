@@ -87,20 +87,7 @@ public class StorefrontUpsellController(
 
         if (suggestions.Count > 0 && basket.Id != Guid.Empty)
         {
-            var impressions = suggestions
-                .Where(s => s.Products.Count > 0)
-                .Select(s => new UpsellImpressionRecord
-                {
-                    UpsellRuleId = s.UpsellRuleId,
-                    DisplayLocation = location,
-                    ProductIds = s.Products
-                        .Select(p => p.ProductId)
-                        .Distinct()
-                        .ToList(),
-                    Timestamp = DateTime.UtcNow
-                })
-                .ToList();
-
+            var impressions = BuildImpressionRecords(suggestions, location);
             if (impressions.Count > 0)
             {
                 await checkoutSessionService.AddUpsellImpressionsAsync(new AddUpsellImpressionsParameters
@@ -168,6 +155,23 @@ public class StorefrontUpsellController(
             UpsellDisplayLocation.ProductPage,
             ct);
 
+        if (suggestions.Count > 0)
+        {
+            var basket = await checkoutService.GetBasket(new GetBasketParameters(), ct);
+            if (basket != null && basket.Id != Guid.Empty)
+            {
+                var impressions = BuildImpressionRecords(suggestions, UpsellDisplayLocation.ProductPage);
+                if (impressions.Count > 0)
+                {
+                    await checkoutSessionService.AddUpsellImpressionsAsync(new AddUpsellImpressionsParameters
+                    {
+                        BasketId = basket.Id,
+                        Impressions = impressions
+                    }, ct);
+                }
+            }
+        }
+
         var dtos = new List<UpsellSuggestionDto>(suggestions.Count);
         foreach (var suggestion in suggestions)
         {
@@ -203,6 +207,10 @@ public class StorefrontUpsellController(
                 return StatusCode(StatusCodes.Status429TooManyRequests);
         }
 
+        var basket = await checkoutService.GetBasket(new GetBasketParameters(), ct);
+        var customerId = basket?.CustomerId ?? await ResolveCurrentCustomerIdAsync(ct);
+        var sessionImpressions = new List<UpsellImpressionRecord>();
+
         foreach (var e in dto.Events)
         {
             if (e.UpsellRuleId == Guid.Empty)
@@ -213,6 +221,8 @@ public class StorefrontUpsellController(
                 UpsellRuleId = e.UpsellRuleId,
                 DisplayLocation = e.DisplayLocation,
                 ProductId = e.ProductId,
+                BasketId = basket?.Id,
+                CustomerId = customerId,
             };
 
             switch (e.EventType)
@@ -224,10 +234,51 @@ public class StorefrontUpsellController(
                     await analyticsService.RecordClickAsync(parameters, ct);
                     break;
             }
+
+            if (basket != null && basket.Id != Guid.Empty && e.ProductId.HasValue && e.ProductId.Value != Guid.Empty)
+            {
+                sessionImpressions.Add(new UpsellImpressionRecord
+                {
+                    UpsellRuleId = e.UpsellRuleId,
+                    DisplayLocation = e.DisplayLocation,
+                    ProductIds = [e.ProductId.Value],
+                    Timestamp = DateTime.UtcNow
+                });
+            }
+        }
+
+        if (basket != null && basket.Id != Guid.Empty && sessionImpressions.Count > 0)
+        {
+            await checkoutSessionService.AddUpsellImpressionsAsync(new AddUpsellImpressionsParameters
+            {
+                BasketId = basket.Id,
+                Impressions = sessionImpressions
+            }, ct);
         }
 
         return NoContent();
     }
+
+    private static List<UpsellImpressionRecord> BuildImpressionRecords(
+        List<UpsellSuggestion> suggestions,
+        UpsellDisplayLocation location) =>
+        suggestions
+            .Where(s => s.Products.Count > 0)
+            .Select(s => new UpsellImpressionRecord
+            {
+                UpsellRuleId = s.UpsellRuleId,
+                DisplayLocation = location,
+                ProductIds = s.Products
+                    .SelectMany(p => p.Variants is { Count: > 0 }
+                        ? p.Variants.Select(v => v.ProductId).Prepend(p.ProductId)
+                        : [p.ProductId])
+                    .Where(id => id != Guid.Empty)
+                    .Distinct()
+                    .ToList(),
+                Timestamp = DateTime.UtcNow
+            })
+            .Where(r => r.ProductIds.Count > 0)
+            .ToList();
 
     private async Task<Guid?> ResolveCurrentCustomerIdAsync(CancellationToken ct)
     {

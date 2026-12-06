@@ -74,5 +74,35 @@ public class InvoiceForEditDto
     /// Grand total (AdjustedSubTotal + Tax + ShippingTotal)
     /// </summary>
     public decimal Total { get; set; }
+
+    /// <summary>
+    /// Current invoice payment status (e.g., "Paid", "PartiallyPaid", "Unpaid")
+    /// </summary>
+    public string PaymentStatus { get; set; } = string.Empty;
+
+    /// <summary>
+    /// Human-readable payment status label (e.g., "Paid", "Partially Paid")
+    /// </summary>
+    public string PaymentStatusDisplay { get; set; } = string.Empty;
+
+    /// <summary>
+    /// Net amount paid on this invoice (gross paid minus refunds)
+    /// </summary>
+    public decimal AmountPaid { get; set; }
+
+    /// <summary>
+    /// Current remaining balance due
+    /// </summary>
+    public decimal BalanceDue { get; set; }
+
+    /// <summary>
+    /// Current credit due (overpayment amount)
+    /// </summary>
+    public decimal CreditDue { get; set; }
+
+    /// <summary>
+    /// Whether this invoice has already been marked tax-exempt (VAT exempted)
+    /// </summary>
+    public bool IsTaxExempt { get; set; }
 }
 

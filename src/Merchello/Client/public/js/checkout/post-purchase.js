@@ -14,14 +14,25 @@
     if (!invoiceId || !contentEl || !skipButton) return;
 
     const analytics = window.MerchelloCheckout;
+    const SAFE_COLOR_REGEX = /^(?:#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{4}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})|rgba?\(\s*\d{1,3}(?:%|\b)(?:\s*,\s*|\s+)\d{1,3}(?:%|\b)(?:\s*,\s*|\s+)\d{1,3}(?:%|\b)(?:\s*(?:,|\/)\s*(?:0|1|0?\.\d+|\d{1,3}%))?\s*\)|hsla?\(\s*\d{1,3}(?:deg|rad|grad|turn)?(?:\s*,\s*|\s+)\d{1,3}%(?:\s*,\s*|\s+)\d{1,3}%(?:\s*(?:,|\/)\s*(?:0|1|0?\.\d+|\d{1,3}%))?\s*\)|transparent|[a-zA-Z]{3,24})$/;
+    const ALLOWED_BORDER_STYLES = new Set(['none', 'solid', 'dashed', 'dotted', 'double']);
+
     let savedMethod = null;
     let timeRemainingSeconds = 0;
+    let deadlineMs = 0;
     let timerId = null;
     let isSkipping = false;
     let isAdding = false;
     let pendingExpiredRedirect = false;
+    const trackedImpressions = new Set();
 
     skipButton.addEventListener('click', () => skipAndRedirect('skip'));
+
+    document.addEventListener('visibilitychange', () => {
+        if (document.visibilityState === 'visible' && deadlineMs > 0) {
+            syncTimerFromDeadline();
+        }
+    });
 
     void loadUpsells();
 
@@ -43,43 +54,70 @@
         return elementStyle && typeof elementStyle === 'object' ? elementStyle : null;
     }
 
+    function sanitizeColor(value) {
+        if (typeof value !== 'string') return null;
+        const trimmed = value.trim();
+        return SAFE_COLOR_REGEX.test(trimmed) ? trimmed : null;
+    }
+
+    function sanitizeBorderStyle(value) {
+        if (typeof value !== 'string') return null;
+        const trimmed = value.trim().toLowerCase();
+        return ALLOWED_BORDER_STYLES.has(trimmed) ? trimmed : null;
+    }
+
+    function clampPx(value, max) {
+        const num = Number(value);
+        if (!Number.isFinite(num)) return null;
+        return Math.min(max, Math.max(0, Math.round(num)));
+    }
+
     function applyElementStyle(element, elementStyle) {
         if (!element || !elementStyle || typeof elementStyle !== 'object') {
             return;
         }
 
-        const hasTextColor = typeof elementStyle.textColor === 'string' && elementStyle.textColor.length > 0;
-        const hasBackgroundColor = typeof elementStyle.backgroundColor === 'string' && elementStyle.backgroundColor.length > 0;
-        const hasBorderColor = typeof elementStyle.borderColor === 'string' && elementStyle.borderColor.length > 0;
-        const hasBorderStyle = typeof elementStyle.borderStyle === 'string' && elementStyle.borderStyle.length > 0;
-        const hasBorderWidth = Number.isFinite(elementStyle.borderWidth);
-        const hasBorderRadius = Number.isFinite(elementStyle.borderRadius);
+        const textColor = sanitizeColor(elementStyle.textColor);
+        const backgroundColor = sanitizeColor(elementStyle.backgroundColor);
+        const borderColor = sanitizeColor(elementStyle.borderColor);
+        const borderStyle = sanitizeBorderStyle(elementStyle.borderStyle);
+        const borderWidth = elementStyle.borderWidth != null ? clampPx(elementStyle.borderWidth, 12) : null;
+        const borderRadius = elementStyle.borderRadius != null ? clampPx(elementStyle.borderRadius, 64) : null;
 
-        if (hasTextColor) {
-            element.style.color = elementStyle.textColor;
+        if (textColor) {
+            element.style.color = textColor;
         }
 
-        if (hasBackgroundColor) {
-            element.style.backgroundColor = elementStyle.backgroundColor;
+        if (backgroundColor) {
+            element.style.backgroundColor = backgroundColor;
         }
 
-        if (hasBorderColor) {
-            element.style.borderColor = elementStyle.borderColor;
+        if (borderColor) {
+            element.style.borderColor = borderColor;
         }
 
-        if (hasBorderStyle) {
-            element.style.borderStyle = elementStyle.borderStyle;
-        } else if (hasBorderColor || hasBorderWidth) {
+        if (borderStyle) {
+            element.style.borderStyle = borderStyle;
+        } else if (borderColor || borderWidth !== null) {
             element.style.borderStyle = 'solid';
         }
 
-        if (hasBorderWidth) {
-            element.style.borderWidth = `${Math.max(0, Number(elementStyle.borderWidth))}px`;
+        if (borderWidth !== null) {
+            element.style.borderWidth = `${borderWidth}px`;
         }
 
-        if (hasBorderRadius) {
-            element.style.borderRadius = `${Math.max(0, Number(elementStyle.borderRadius))}px`;
+        if (borderRadius !== null) {
+            element.style.borderRadius = `${borderRadius}px`;
         }
+    }
+
+    function recordUpsellEvents(events) {
+        if (!Array.isArray(events) || events.length === 0) return;
+        fetch('/api/merchello/storefront/upsells/events', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ events })
+        }).catch(() => {});
     }
 
     async function loadUpsells() {
@@ -111,7 +149,8 @@
                 return;
             }
 
-            if (data.windowExpired) {
+            const rawRemaining = Math.max(0, Number(data.timeRemainingSeconds || 0));
+            if (data.windowExpired || rawRemaining <= 0) {
                 showMessageOnly(
                     'Your post-purchase window has expired.',
                     'We will take you to your order confirmation.');
@@ -120,7 +159,7 @@
             }
 
             savedMethod = data.savedPaymentMethod || null;
-            timeRemainingSeconds = Math.max(0, data.timeRemainingSeconds || 0);
+            timeRemainingSeconds = rawRemaining;
 
             updateSavedMethodText();
             startTimer(timeRemainingSeconds);
@@ -171,6 +210,25 @@
         }
     }
 
+    function syncTimerFromDeadline() {
+        if (deadlineMs <= 0) return;
+        timeRemainingSeconds = Math.max(0, Math.ceil((deadlineMs - Date.now()) / 1000));
+        updateTimerText(timeRemainingSeconds);
+
+        if (timeRemainingSeconds <= 0) {
+            if (timerId) {
+                clearInterval(timerId);
+                timerId = null;
+            }
+            deadlineMs = 0;
+            if (isAdding) {
+                pendingExpiredRedirect = true;
+            } else {
+                void skipAndRedirect('timer');
+            }
+        }
+    }
+
     function startTimer(seconds) {
         if (!timerEl) return;
 
@@ -179,26 +237,16 @@
             timerId = null;
         }
 
-        timeRemainingSeconds = Math.max(0, seconds);
+        timeRemainingSeconds = Math.max(0, Math.ceil(seconds));
         updateTimerText(timeRemainingSeconds);
 
-        if (timeRemainingSeconds <= 0) return;
+        if (timeRemainingSeconds <= 0) {
+            void skipAndRedirect('expired');
+            return;
+        }
 
-        timerId = setInterval(() => {
-            timeRemainingSeconds = Math.max(0, timeRemainingSeconds - 1);
-            updateTimerText(timeRemainingSeconds);
-
-            if (timeRemainingSeconds <= 0) {
-                clearInterval(timerId);
-                timerId = null;
-                if (isAdding) {
-                    // Defer auto-redirect until the active payment charge finishes
-                    pendingExpiredRedirect = true;
-                } else {
-                    void skipAndRedirect('timer');
-                }
-            }
-        }, 1000);
+        deadlineMs = Date.now() + timeRemainingSeconds * 1000;
+        timerId = setInterval(syncTimerFromDeadline, 1000);
     }
 
     function updateTimerText(seconds) {
@@ -227,6 +275,8 @@
             void skipAndRedirect('empty');
             return;
         }
+
+        const impressionEvents = [];
 
         suggestions.forEach((suggestion) => {
             const surfaceStyle = getSuggestionSurfaceStyle(suggestion);
@@ -264,11 +314,26 @@
             suggestion.products.forEach((product) => {
                 const card = createProductCard(product, suggestion.upsellRuleId, surfaceStyle);
                 grid.appendChild(card);
+
+                const impKey = `${suggestion.upsellRuleId}:${product.productId}`;
+                if (!trackedImpressions.has(impKey)) {
+                    trackedImpressions.add(impKey);
+                    impressionEvents.push({
+                        upsellRuleId: suggestion.upsellRuleId,
+                        productId: product.productId,
+                        eventType: 'Impression',
+                        displayLocation: 16
+                    });
+                }
             });
 
             groupEl.appendChild(grid);
             contentEl.appendChild(groupEl);
         });
+
+        if (impressionEvents.length > 0) {
+            recordUpsellEvents(impressionEvents);
+        }
     }
 
     function createProductCard(product, upsellRuleId, surfaceStyle) {
@@ -328,11 +393,12 @@
         applyElementStyle(priceText, getElementStyle(surfaceStyle, 'productPrice'));
         price.appendChild(priceText);
 
+        let previousEl = null;
         if (product.formattedPreviousPrice) {
-            const previous = document.createElement('span');
-            previous.className = 'text-sm text-gray-500 line-through';
-            previous.textContent = product.formattedPreviousPrice;
-            price.appendChild(previous);
+            previousEl = document.createElement('span');
+            previousEl.className = 'text-sm text-gray-500 line-through';
+            previousEl.textContent = product.formattedPreviousPrice;
+            price.appendChild(previousEl);
         }
 
         card.appendChild(price);
@@ -343,17 +409,85 @@
             taxNote.textContent = `Includes ${product.formattedTaxAmount} tax`;
         } else if (!product.priceIncludesTax && product.formattedTaxAmount) {
             taxNote.textContent = `Plus ${product.formattedTaxAmount} tax`;
+        } else if (!product.priceIncludesTax) {
+            taxNote.textContent = 'Plus applicable tax & shipping';
         }
         if (taxNote.textContent) {
             card.appendChild(taxNote);
         }
 
+        // Exact cost breakdown populated by /preview BEFORE customer clicks Add
+        const breakdownEl = document.createElement('div');
+        breakdownEl.className = 'rounded-md bg-gray-50 border border-gray-200 p-2.5 text-xs text-gray-700 space-y-1 hidden';
+        card.appendChild(breakdownEl);
+
         let selectedVariantId = null;
         let variantSelect = null;
+        let latestPreview = null;
+        let previewRequestId = 0;
+
+        const status = document.createElement('div');
+        status.className = 'text-sm text-gray-600';
+        status.setAttribute('role', 'status');
+        status.setAttribute('aria-live', 'polite');
+        const statusStyle = getElementStyle(surfaceStyle, 'statusText');
+        applyElementStyle(status, statusStyle);
+
+        const button = document.createElement('button');
+        button.type = 'button';
+        button.className = 'checkout-button-primary w-full';
+        button.textContent = product.availableForPurchase ? 'Add to order' : 'Unavailable';
+        button.disabled = !product.availableForPurchase;
+        applyElementStyle(button, getElementStyle(surfaceStyle, 'button'));
+
+        const refreshPreview = async (targetProductId) => {
+            if (!targetProductId || !product.availableForPurchase) {
+                latestPreview = null;
+                breakdownEl.classList.add('hidden');
+                breakdownEl.replaceChildren();
+                toggleButtonState(button, product, selectedVariantId, null);
+                return;
+            }
+
+            const reqId = ++previewRequestId;
+            breakdownEl.classList.remove('hidden');
+            breakdownEl.replaceChildren();
+            const loadingLine = document.createElement('p');
+            loadingLine.className = 'text-gray-500';
+            loadingLine.textContent = 'Calculating total...';
+            breakdownEl.appendChild(loadingLine);
+
+            const preview = await postJson(
+                `/api/merchello/checkout/post-purchase/${invoiceId}/preview`,
+                { productId: targetProductId, quantity: 1 });
+
+            if (reqId !== previewRequestId) return;
+
+            if (!preview.ok || !preview.data) {
+                latestPreview = null;
+                breakdownEl.classList.add('hidden');
+                breakdownEl.replaceChildren();
+                toggleButtonState(button, product, selectedVariantId, null);
+                return;
+            }
+
+            latestPreview = preview.data;
+            renderPreviewBreakdown(breakdownEl, preview.data);
+
+            if (!preview.data.isAvailable) {
+                setStatus(status, preview.data.unavailableReason || 'Unable to add this item.', 'error', statusStyle);
+            } else if (button.dataset.added !== 'true') {
+                setStatus(status, '', 'info', statusStyle);
+            }
+
+            toggleButtonState(button, product, selectedVariantId, latestPreview);
+        };
+
         if (product.hasVariants && Array.isArray(product.variants) && product.variants.length > 0) {
             const select = document.createElement('select');
             variantSelect = select;
             select.className = 'checkout-input-compact';
+            select.setAttribute('aria-label', `Select option for ${product.name || 'product'}`);
             applyElementStyle(select, getElementStyle(surfaceStyle, 'variantSelector'));
             const placeholder = document.createElement('option');
             placeholder.value = '';
@@ -363,44 +497,113 @@
             product.variants.forEach((variant) => {
                 const option = document.createElement('option');
                 option.value = variant.productId;
-                option.textContent = variant.formattedPrice
-                    ? `${variant.name} - ${variant.formattedPrice}`
-                    : variant.name;
+                option.disabled = variant.availableForPurchase === false;
+                const priceSuffix = variant.formattedPrice ? ` - ${variant.formattedPrice}` : '';
+                const stockSuffix = variant.availableForPurchase === false ? ' (Out of stock)' : '';
+                option.textContent = `${variant.name}${priceSuffix}${stockSuffix}`;
                 select.appendChild(option);
             });
 
             select.addEventListener('change', () => {
                 if (isAdding || button.dataset.added === 'true') return;
                 selectedVariantId = select.value || null;
-                toggleButtonState(button, product, selectedVariantId);
+                const chosenVariant = selectedVariantId
+                    ? product.variants.find((v) => String(v.productId) === String(selectedVariantId))
+                    : null;
+                if (chosenVariant && chosenVariant.formattedPrice) {
+                    priceText.textContent = chosenVariant.formattedPrice;
+                    if (previousEl) {
+                        previousEl.classList.toggle('hidden', chosenVariant.price !== product.price);
+                    }
+                } else {
+                    priceText.textContent = product.formattedPrice || '';
+                    if (previousEl) previousEl.classList.remove('hidden');
+                }
+                latestPreview = null;
+                toggleButtonState(button, product, selectedVariantId, null);
+                void refreshPreview(selectedVariantId);
             });
 
             card.appendChild(select);
         }
 
-        const status = document.createElement('div');
-        status.className = 'text-sm text-gray-600';
-        const statusStyle = getElementStyle(surfaceStyle, 'statusText');
-        applyElementStyle(status, statusStyle);
         card.appendChild(status);
 
-        const button = document.createElement('button');
-        button.type = 'button';
-        button.className = 'checkout-button-primary w-full';
-        button.textContent = product.availableForPurchase ? 'Add to order' : 'Unavailable';
-        button.disabled = !product.availableForPurchase;
-        applyElementStyle(button, getElementStyle(surfaceStyle, 'button'));
         button.addEventListener('click', () => {
-            void handleAdd(product, upsellRuleId, selectedVariantId, button, status, statusStyle, variantSelect);
+            void handleAdd(
+                product,
+                upsellRuleId,
+                selectedVariantId,
+                () => latestPreview,
+                button,
+                status,
+                statusStyle,
+                variantSelect,
+                breakdownEl);
         });
         card.appendChild(button);
 
-        toggleButtonState(button, product, selectedVariantId);
+        toggleButtonState(button, product, selectedVariantId, null);
+
+        // Prefetch preview immediately for non-variant products so exact total (shipping + tax) is shown BEFORE charging
+        if (!product.hasVariants && product.availableForPurchase && product.productId) {
+            void refreshPreview(product.productId);
+        }
 
         return card;
     }
 
-    function toggleButtonState(button, product, selectedVariantId) {
+    function renderPreviewBreakdown(container, previewData) {
+        container.replaceChildren();
+        if (!previewData) {
+            container.classList.add('hidden');
+            return;
+        }
+
+        if (!previewData.isAvailable) {
+            container.classList.add('hidden');
+            return;
+        }
+
+        container.classList.remove('hidden');
+
+        const addRow = (label, value, bold = false) => {
+            const row = document.createElement('div');
+            row.className = `flex items-center justify-between gap-2${bold ? ' font-semibold text-gray-900 pt-1 border-t border-gray-200' : ''}`;
+            const left = document.createElement('span');
+            left.textContent = label;
+            const right = document.createElement('span');
+            right.textContent = value;
+            row.appendChild(left);
+            row.appendChild(right);
+            container.appendChild(row);
+        };
+
+        if (previewData.formattedSubTotal) {
+            addRow('Item', previewData.formattedSubTotal);
+        }
+
+        if (Number(previewData.discountDelta || 0) > 0 && previewData.formattedDiscountDelta) {
+            addRow('Discount', `-${previewData.formattedDiscountDelta}`);
+        }
+
+        const shippingDelta = Number(previewData.shippingDelta || 0);
+        if (shippingDelta > 0 && previewData.formattedShippingDelta) {
+            addRow('Shipping', `+${previewData.formattedShippingDelta}`);
+        } else {
+            addRow('Shipping', 'No extra shipping');
+        }
+
+        if (!previewData.priceIncludesTax && Number(previewData.taxAmount || 0) > 0 && previewData.formattedTaxAmount) {
+            addRow('Tax', previewData.formattedTaxAmount);
+        }
+
+        if (previewData.formattedTotal) {
+            addRow('Total to charge', previewData.formattedTotal, true);
+        }
+    }
+
+    function toggleButtonState(button, product, selectedVariantId, previewData) {
         if (!button) return;
 
         if (!product.availableForPurchase) {
@@ -415,11 +618,29 @@
             return;
         }
 
+        if (previewData && previewData.isAvailable === false) {
+            button.disabled = true;
+            button.textContent = 'Unavailable';
+            return;
+        }
+
         button.disabled = false;
-        button.textContent = 'Add to order';
+        button.textContent = previewData?.formattedTotal
+            ? `Add to order — ${previewData.formattedTotal}`
+            : 'Add to order';
     }
 
-    async function handleAdd(product, upsellRuleId, selectedVariantId, button, statusEl, statusStyle, variantSelect) {
+    async function handleAdd(
+        product,
+        upsellRuleId,
+        selectedVariantId,
+        getCachedPreview,
+        button,
+        statusEl,
+        statusStyle,
+        variantSelect,
+        breakdownEl
+    ) {
         if (isAdding || isSkipping || button.dataset.added === 'true') {
             return;
         }
@@ -444,45 +665,61 @@
             return;
         }
 
+        recordUpsellEvents([{
+            upsellRuleId,
+            productId,
+            eventType: 'Click',
+            displayLocation: 16
+        }]);
+
         isAdding = true;
         button.disabled = true;
         skipButton.disabled = true;
         if (variantSelect) variantSelect.disabled = true;
         button.textContent = 'Adding...';
-        setStatus(statusEl, 'Calculating total...', 'info', statusStyle);
+        setStatus(statusEl, 'Confirming total...', 'info', statusStyle);
 
         let wasAdded = false;
+        let previewData = getCachedPreview ? getCachedPreview() : null;
         try {
-            const preview = await postJson(
-                `/api/merchello/checkout/post-purchase/${invoiceId}/preview`,
-                { productId, quantity: 1 });
+            if (!previewData) {
+                const preview = await postJson(
+                    `/api/merchello/checkout/post-purchase/${invoiceId}/preview`,
+                    { productId, quantity: 1 });
 
-            if (!preview.ok || !preview.data || !preview.data.isAvailable) {
-                const reason = preview.data?.unavailableReason || preview.error || 'Unable to add item.';
+                if (!preview.ok || !preview.data || !preview.data.isAvailable) {
+                    const reason = preview.data?.unavailableReason || preview.error || 'Unable to add item.';
+                    setStatus(statusEl, reason, 'error', statusStyle);
+                    emitEvent('checkout:post_purchase_error', {
+                        invoice_id: invoiceId,
+                        error_type: 'preview_failed',
+                        product_id: productId,
+                        message: reason
+                    });
+                    toggleButtonState(button, product, selectedVariantId, preview.data || null);
+                    return;
+                }
+                previewData = preview.data;
+                renderPreviewBreakdown(breakdownEl, previewData);
+            } else if (!previewData.isAvailable) {
+                const reason = previewData.unavailableReason || 'Unable to add item.';
                 setStatus(statusEl, reason, 'error', statusStyle);
-                emitEvent('checkout:post_purchase_error', {
-                    invoice_id: invoiceId,
-                    error_type: 'preview_failed',
-                    product_id: productId,
-                    message: reason
-                });
-                toggleButtonState(button, product, selectedVariantId);
+                toggleButtonState(button, product, selectedVariantId, previewData);
                 return;
             }
 
-            const previewData = preview.data;
             const amountLabel = previewData.formattedTotal || previewData.formattedSubTotal || '';
             setStatus(statusEl, amountLabel ? `Charging ${amountLabel}...` : 'Charging...', 'info', statusStyle);
 
-            const idempotencyKey = createIdempotencyKey();
+            // Omit client-generated random idempotencyKey so the server uses its deterministic key
+            // pp:{InvoiceId}:{RuleId}:{ProductId}:{Quantity}, protecting retries/double-clicks from double charges.
             const addResult = await postJson(
                 `/api/merchello/checkout/post-purchase/${invoiceId}/add`,
                 {
                     productId,
                     quantity: 1,
                     upsellRuleId,
-                    savedPaymentMethodId: savedMethod.id,
-                    idempotencyKey
+                    savedPaymentMethodId: savedMethod.id
                 });
 
             if (!addResult.ok || !addResult.data) {
@@ -494,7 +731,7 @@
                     product_id: productId,
                     message
                 });
-                toggleButtonState(button, product, selectedVariantId);
+                toggleButtonState(button, product, selectedVariantId, previewData);
                 return;
             }
 
@@ -531,6 +768,7 @@
                 clearInterval(timerId);
                 timerId = null;
             }
+            deadlineMs = 0;
             window.setTimeout(() => {
                 redirectToConfirmation();
             }, 800);
@@ -580,6 +818,7 @@
             clearInterval(timerId);
             timerId = null;
         }
+        deadlineMs = 0;
 
         emitEvent('checkout:post_purchase_skip', {
             invoice_id: invoiceId,
@@ -657,13 +896,6 @@
     function emitEvent(eventName, payload) {
         if (!analytics || typeof analytics.emit !== 'function') return;
         analytics.emit(eventName, payload);
-    }
-
-    function createIdempotencyKey() {
-        if (window.crypto && typeof window.crypto.randomUUID === 'function') {
-            return window.crypto.randomUUID();
-        }
-        return `pp-${Date.now()}-${Math.random().toString(16).slice(2)}`;
     }
 
     async function postJson(url, body) {

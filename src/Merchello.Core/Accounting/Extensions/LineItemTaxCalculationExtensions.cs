@@ -178,9 +178,9 @@ public static class LineItemTaxCalculationExtensions
         var beforeTaxDiscounts = discountItems.Where(d => !d.NeedsAfterTaxReverseCalculation()).ToList();
         var afterTaxDiscounts = discountItems.Where(d => d.NeedsAfterTaxReverseCalculation()).ToList();
 
-        // 1. Linked before-tax discounts reduce their matched product line item directly
+        // 1. Linked before-tax discounts reduce their matched product line item directly (capped at line total)
         var linkedDiscountByLineId = new Dictionary<Guid, decimal>();
-        foreach (var discount in beforeTaxDiscounts.Where(d => !string.IsNullOrEmpty(d.DependantLineItemSku)))
+        foreach (var discount in beforeTaxDiscounts.Where(d => !string.IsNullOrEmpty(d.DependantLineItemSku) || d.GetParentLineItemId().HasValue))
         {
             var linkedItem = FindLinkedItem(discount, productItems);
             if (linkedItem == null)
@@ -190,12 +190,13 @@ public static class LineItemTaxCalculationExtensions
 
             var linkedTotal = currencyService.Round(linkedItem.Amount * linkedItem.Quantity, currencyCode);
             var discountAbs = Math.Abs(ResolveDiscountAmount(discount, linkedTotal, currencyService, currencyCode));
-            linkedDiscountByLineId[linkedItem.Id] = linkedDiscountByLineId.GetValueOrDefault(linkedItem.Id) + discountAbs;
+            var currentLinked = linkedDiscountByLineId.GetValueOrDefault(linkedItem.Id);
+            linkedDiscountByLineId[linkedItem.Id] = Math.Min(Math.Max(0m, linkedTotal), currentLinked + discountAbs);
         }
 
         // 2. Unlinked before-tax order discounts pro-rate across remaining post-linked amounts
         var unlinkedDiscountAbs = beforeTaxDiscounts
-            .Where(d => string.IsNullOrEmpty(d.DependantLineItemSku))
+            .Where(d => string.IsNullOrEmpty(d.DependantLineItemSku) && !d.GetParentLineItemId().HasValue)
             .Sum(d => Math.Abs(ResolveDiscountAmount(d, subTotal, currencyService, currencyCode)));
 
         // 3. Manual after-tax discounts (reverse-calculated using current line item tax rates)
@@ -245,12 +246,9 @@ public static class LineItemTaxCalculationExtensions
             li => li.Id,
             li => Math.Max(0m, currencyService.Round(li.Amount * li.Quantity, currencyCode) - linkedDiscountByLineId.GetValueOrDefault(li.Id)));
 
-        var totalTaxableRemaining = productItems
-            .Where(li => li.IsTaxable)
-            .Sum(li => remainingByLineId[li.Id]);
+        // Pro-rate unlinked order discounts across ALL remaining product/custom/addon items
+        // (taxable and non-taxable) so discounts do not shift 100% onto taxable lines.
         var totalAllRemaining = remainingByLineId.Values.Sum();
-        var useTaxablePool = totalTaxableRemaining > 0m;
-        var proRateDenominator = useTaxablePool ? totalTaxableRemaining : totalAllRemaining;
 
         var results = new List<TaxableLineItem>(productItems.Count);
         foreach (var li in productItems)
@@ -258,9 +256,9 @@ public static class LineItemTaxCalculationExtensions
             var remaining = remainingByLineId[li.Id];
             var netLineTotal = remaining;
 
-            if (unlinkedDiscountAbs > 0m && proRateDenominator > 0m && remaining > 0m && (!useTaxablePool || li.IsTaxable))
+            if (unlinkedDiscountAbs > 0m && totalAllRemaining > 0m && remaining > 0m)
             {
-                var proportion = remaining / proRateDenominator;
+                var proportion = remaining / totalAllRemaining;
                 var proRated = currencyService.Round(unlinkedDiscountAbs * proportion, currencyCode);
                 netLineTotal -= proRated;
             }
@@ -393,11 +391,8 @@ public static class LineItemTaxCalculationExtensions
         var parentLineItemId = discount.GetParentLineItemId();
         if (parentLineItemId.HasValue)
         {
-            var byParentId = productItems.FirstOrDefault(p => p.Id == parentLineItemId.Value);
-            if (byParentId != null)
-            {
-                return byParentId;
-            }
+            // ParentLineItemId is authoritative; do not fall back to another line with the same SKU.
+            return productItems.FirstOrDefault(p => p.Id == parentLineItemId.Value);
         }
 
         if (discount.OrderId.HasValue)

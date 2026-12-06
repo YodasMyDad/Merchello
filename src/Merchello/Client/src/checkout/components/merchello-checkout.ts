@@ -3,6 +3,7 @@ import { customElement, property, state } from "lit/decorators.js";
 import { CheckoutEngine } from "../engine/checkout-engine.js";
 import type { CheckoutInitialPayload, UpsellSuggestionDto } from "../types/checkout.types.js";
 import { formatCurrency } from "../utils/formatting.js";
+import { buildUpsellElementStyle } from "../utils/security.js";
 import { LightDomElement } from "./light-dom-element.js";
 import "./merchello-address-form.js";
 import "./merchello-contact-section.js";
@@ -182,21 +183,21 @@ export class MerchelloCheckoutElement extends LightDomElement {
 
         <!-- Left Column: Delivery-First Checkout Flow -->
         <div class="order-last lg:order-first lg:col-span-7 pt-6 lg:pt-8 lg:pr-10">
+          <!-- General Error Banner (shown on both interstitial and checkout form) -->
+          ${s.generalError
+            ? html`
+                <div role="alert" class="mb-6 rounded-xl border border-red-200 bg-red-50 p-4 flex items-start gap-2.5">
+                  <svg class="w-5 h-5 text-red-600 flex-shrink-0 mt-0.5" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
+                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 8v4m0 4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z"></path>
+                  </svg>
+                  <p class="text-sm text-red-800">${s.generalError}</p>
+                </div>
+              `
+            : nothing}
+
           ${showInterstitial
             ? this._renderInterstitialUpsells(s.upsells.interstitial)
             : html`
-                <!-- General Error Banner -->
-                ${s.generalError
-                  ? html`
-                      <div role="alert" class="mb-6 rounded-xl border border-red-200 bg-red-50 p-4 flex items-start gap-2.5">
-                        <svg class="w-5 h-5 text-red-600 flex-shrink-0 mt-0.5" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
-                          <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 8v4m0 4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z"></path>
-                        </svg>
-                        <p class="text-sm text-red-800">${s.generalError}</p>
-                      </div>
-                    `
-                  : nothing}
-
                 <!-- 1. Express Checkout (Apple Pay, Google Pay, PayPal, Link) -->
                 <merchello-express-checkout .engine=${this.engine}></merchello-express-checkout>
 
@@ -278,86 +279,130 @@ export class MerchelloCheckoutElement extends LightDomElement {
 
   private _renderInterstitialUpsells(suggestions: UpsellSuggestionDto[]): TemplateResult {
     const s = this.engine!.state;
+    const visibleSuggestions = suggestions.filter(
+      (u) => u.products.length > 0 || Boolean(u.message?.trim()),
+    );
+    const firstSecondaryStyle = buildUpsellElementStyle(
+      visibleSuggestions[0]?.displayStyles?.checkoutInterstitial?.secondaryButton,
+    );
+
     return html`
       <section class="space-y-6" aria-label="Before you checkout">
-        ${suggestions.map(
-          (suggestion) => html`
-            <div class="space-y-3">
+        ${visibleSuggestions.map((suggestion) => {
+          const surface = suggestion.displayStyles?.checkoutInterstitial;
+          const containerStyle = buildUpsellElementStyle(surface?.container);
+          const headingStyle = buildUpsellElementStyle(surface?.heading);
+          const messageStyle = buildUpsellElementStyle(surface?.message);
+          const cardStyle = buildUpsellElementStyle(surface?.productCard);
+          const nameStyle = buildUpsellElementStyle(surface?.productName);
+          const priceStyle = buildUpsellElementStyle(surface?.productPrice);
+          const selectStyle = buildUpsellElementStyle(surface?.variantSelector);
+          const buttonStyle = buildUpsellElementStyle(surface?.button);
+
+          return html`
+            <div
+              class="space-y-3 ${containerStyle ? "rounded-xl p-4" : ""}"
+              style=${containerStyle || nothing}
+            >
               <div>
-                <h2 class="font-heading text-xl font-semibold text-gray-900">
+                <h2 class="font-heading text-xl font-semibold text-gray-900" style=${headingStyle || nothing}>
                   ${suggestion.heading || "Before you checkout"}
                 </h2>
-                ${suggestion.message ? html`<p class="text-sm text-gray-600 mt-1">${suggestion.message}</p>` : nothing}
+                ${suggestion.message
+                  ? html`<p class="text-sm text-gray-600 mt-1" style=${messageStyle || nothing}>${suggestion.message}</p>`
+                  : nothing}
               </div>
 
-              <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                ${suggestion.products.map((product) => {
-                  const isAdded = s.addedUpsellRootIds.includes(product.productRootId);
-                  const isAdding = s.addingUpsellProductId === product.productId;
-                  const selectedVariant = s.selectedUpsellVariants[product.productRootId] ?? "";
-                  const canAdd =
-                    product.availableForPurchase && (!product.hasVariants || Boolean(selectedVariant)) && !isAdded;
+              ${suggestion.products.length > 0
+                ? html`
+                    <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                      ${suggestion.products.map((product) => {
+                        const isAdded =
+                          Boolean(this.engine!.findMatchingBasketLineItem(product)) ||
+                          s.addedUpsellRootIds.includes(product.productRootId);
+                        const isAdding = s.addingUpsellProductId === product.productId;
+                        const selectedVariant = s.selectedUpsellVariants[product.productRootId] ?? "";
+                        const chosenVariant = selectedVariant
+                          ? product.variants?.find((v) => v.productId === selectedVariant)
+                          : undefined;
+                        const displayPrice = chosenVariant?.formattedPrice || product.formattedPrice;
+                        const showPreviousPrice =
+                          Boolean(product.formattedPreviousPrice) &&
+                          (!chosenVariant || chosenVariant.price === product.price);
+                        const canAdd =
+                          product.availableForPurchase &&
+                          (!product.hasVariants || Boolean(chosenVariant?.availableForPurchase)) &&
+                          !isAdded;
 
-                  return html`
-                    <div class="rounded-xl border border-gray-200 bg-white p-4 flex flex-col gap-3">
-                      ${product.imageUrl
-                        ? html`
-                            <div class="w-full h-36 rounded-lg overflow-hidden bg-gray-50">
-                              <img src=${product.imageUrl} alt=${product.name} class="w-full h-full object-cover" />
+                        return html`
+                          <div
+                            class="rounded-xl border border-gray-200 bg-white p-4 flex flex-col gap-3"
+                            style=${cardStyle || nothing}
+                          >
+                            ${product.imageUrl
+                              ? html`
+                                  <div class="w-full h-36 rounded-lg overflow-hidden bg-gray-50">
+                                    <img src=${product.imageUrl} alt=${product.name} class="w-full h-full object-cover" />
+                                  </div>
+                                `
+                              : nothing}
+                            <div class="flex-1">
+                              <h3 class="text-sm font-semibold text-gray-900" style=${nameStyle || nothing}>${product.name}</h3>
+                              <div class="flex items-baseline gap-2 mt-1">
+                                <span class="text-base font-semibold text-gray-900" style=${priceStyle || nothing}>${displayPrice}</span>
+                                ${showPreviousPrice
+                                  ? html`<span class="text-xs text-gray-400 line-through">${product.formattedPreviousPrice}</span>`
+                                  : nothing}
+                              </div>
+                              ${product.hasVariants && product.variants && product.variants.length > 0
+                                ? html`
+                                    <select
+                                      aria-label=${`Select option for ${product.name}`}
+                                      class="checkout-input-compact mt-2 text-xs"
+                                      style=${selectStyle || nothing}
+                                      .value=${selectedVariant}
+                                      @change=${(e: Event) =>
+                                        this.engine!.selectUpsellVariant(
+                                          product.productRootId,
+                                          (e.target as HTMLSelectElement).value,
+                                        )}
+                                    >
+                                      <option value="">Select option</option>
+                                      ${product.variants.map(
+                                        (v) => html`
+                                          <option value=${v.productId} ?disabled=${!v.availableForPurchase}>
+                                            ${v.name} — ${v.formattedPrice}${v.availableForPurchase ? "" : " (Out of stock)"}
+                                          </option>
+                                        `,
+                                      )}
+                                    </select>
+                                  `
+                                : nothing}
                             </div>
-                          `
-                        : nothing}
-                      <div class="flex-1">
-                        <h3 class="text-sm font-semibold text-gray-900">${product.name}</h3>
-                        <div class="flex items-baseline gap-2 mt-1">
-                          <span class="text-base font-semibold text-gray-900">${product.formattedPrice}</span>
-                          ${product.formattedPreviousPrice
-                            ? html`<span class="text-xs text-gray-400 line-through">${product.formattedPreviousPrice}</span>`
-                            : nothing}
-                        </div>
-                        ${product.hasVariants && product.variants && product.variants.length > 0
-                          ? html`
-                              <select
-                                class="checkout-input-compact mt-2 text-xs"
-                                .value=${selectedVariant}
-                                @change=${(e: Event) =>
-                                  this.engine!.selectUpsellVariant(
-                                    product.productRootId,
-                                    (e.target as HTMLSelectElement).value,
-                                  )}
-                              >
-                                <option value="">Select option</option>
-                                ${product.variants.map(
-                                  (v) => html`
-                                    <option value=${v.productId} ?disabled=${!v.availableForPurchase}>
-                                      ${v.name} — ${v.formattedPrice}
-                                    </option>
-                                  `,
-                                )}
-                              </select>
-                            `
-                          : nothing}
-                      </div>
-                      <button
-                        type="button"
-                        ?disabled=${!canAdd || isAdding}
-                        @click=${() => void this.engine!.addUpsellProduct(product, suggestion.upsellRuleId)}
-                        class="w-full checkout-button-primary py-2 text-sm"
-                      >
-                        ${isAdded ? "Added to order" : isAdding ? "Adding..." : "Add to order"}
-                      </button>
+                            <button
+                              type="button"
+                              ?disabled=${!canAdd || isAdding}
+                              @click=${() => void this.engine!.addUpsellProduct(product, suggestion.upsellRuleId)}
+                              style=${!isAdded && buttonStyle ? buttonStyle : nothing}
+                              class="w-full checkout-button-primary py-2 text-sm"
+                            >
+                              ${isAdded ? "Added to order" : isAdding ? "Adding..." : "Add to order"}
+                            </button>
+                          </div>
+                        `;
+                      })}
                     </div>
-                  `;
-                })}
-              </div>
+                  `
+                : nothing}
             </div>
-          `,
-        )}
+          `;
+        })}
 
         <div class="pt-4 border-t border-gray-200">
           <button
             type="button"
             @click=${() => this.engine!.dismissInterstitial()}
+            style=${firstSecondaryStyle || nothing}
             class="w-full checkout-button-secondary py-3 text-sm"
           >
             Continue to checkout

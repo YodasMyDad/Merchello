@@ -9,6 +9,7 @@ using Merchello.Core.Discounts.Services.Parameters;
 using Merchello.Core.Notifications;
 using Merchello.Core.Notifications.Interfaces;
 using Merchello.Core.Notifications.DiscountNotifications;
+using Merchello.Core.Payments.Models;
 using Merchello.Core.Shared.Extensions;
 using Merchello.Core.Shared.Models;
 using Microsoft.Data.Sqlite;
@@ -101,11 +102,15 @@ public class DiscountService(
                 DiscountOrderBy.EndsAt => parameters.Descending
                     ? query.OrderByDescending(d => d.EndsAt)
                     : query.OrderBy(d => d.EndsAt),
-                // UsageCount ordering removed - usage is now derived from line items
-                // and cannot be efficiently sorted at database level
                 DiscountOrderBy.UsageCount => parameters.Descending
-                    ? query.OrderByDescending(d => d.DateCreated)
-                    : query.OrderBy(d => d.DateCreated),
+                    ? query.OrderByDescending(d => db.DiscountUsages.Count(u =>
+                        u.DiscountId == d.Id &&
+                        !db.Invoices.Any(i => i.Id == u.InvoiceId && (i.IsDeleted || i.IsCancelled))))
+                        .ThenByDescending(d => d.DateCreated)
+                    : query.OrderBy(d => db.DiscountUsages.Count(u =>
+                        u.DiscountId == d.Id &&
+                        !db.Invoices.Any(i => i.Id == u.InvoiceId && (i.IsDeleted || i.IsCancelled))))
+                        .ThenBy(d => d.DateCreated),
                 DiscountOrderBy.Priority => parameters.Descending
                     ? query.OrderByDescending(d => d.Priority)
                     : query.OrderBy(d => d.Priority),
@@ -172,12 +177,24 @@ public class DiscountService(
             return result;
         }
 
+        if (parameters.Name.Trim().Length > 300)
+        {
+            result.AddErrorMessage("Discount name cannot exceed 300 characters.");
+            return result;
+        }
+
         // Validate code for code-based discounts
         if (parameters.Method == DiscountMethod.Code)
         {
             if (string.IsNullOrWhiteSpace(parameters.Code))
             {
                 result.AddErrorMessage("Discount code is required for code-based discounts.");
+                return result;
+            }
+
+            if (parameters.Code.Trim().Length > 50)
+            {
+                result.AddErrorMessage("Discount code cannot exceed 50 characters.");
                 return result;
             }
 
@@ -189,22 +206,52 @@ public class DiscountService(
             }
         }
 
-        // Validate value
-        if (parameters.Value <= 0)
+        // Validate value (FreeShipping, BuyXGetY, and Free value type do not require a positive top-level Value)
+        var requiresPositiveValue = parameters.Category is DiscountCategory.AmountOffProducts or DiscountCategory.AmountOffOrder
+            && parameters.ValueType != Accounting.Models.DiscountValueType.Free;
+        if (requiresPositiveValue && parameters.Value <= 0)
         {
             result.AddErrorMessage("Discount value must be greater than zero.");
             return result;
         }
 
+        if (parameters.Value < 0)
+        {
+            result.AddErrorMessage("Discount value cannot be negative.");
+            return result;
+        }
+
         // Validate percentage doesn't exceed 100
-        if (parameters.ValueType == Accounting.Models.DiscountValueType.Percentage && parameters.Value > 100)
+        if (parameters.Category is DiscountCategory.AmountOffProducts or DiscountCategory.AmountOffOrder &&
+            parameters.ValueType == Accounting.Models.DiscountValueType.Percentage &&
+            parameters.Value > 100)
         {
             result.AddErrorMessage("Percentage discount cannot exceed 100%.");
             return result;
         }
 
+        // Validate usage limits are positive when specified
+        if (parameters.TotalUsageLimit.HasValue && parameters.TotalUsageLimit.Value <= 0)
+        {
+            result.AddErrorMessage("Total usage limit must be greater than zero.");
+            return result;
+        }
+
+        if (parameters.PerCustomerUsageLimit.HasValue && parameters.PerCustomerUsageLimit.Value <= 0)
+        {
+            result.AddErrorMessage("Per-customer usage limit must be greater than zero.");
+            return result;
+        }
+
+        if (parameters.PerOrderUsageLimit.HasValue && parameters.PerOrderUsageLimit.Value <= 0)
+        {
+            result.AddErrorMessage("Per-order usage limit must be greater than zero.");
+            return result;
+        }
+
         // Validate date range
-        if (parameters.EndsAt.HasValue && parameters.StartsAt.HasValue && parameters.EndsAt < parameters.StartsAt)
+        var effectiveCreateStartsAt = parameters.StartsAt ?? DateTime.UtcNow;
+        if (parameters.EndsAt.HasValue && parameters.EndsAt.Value < effectiveCreateStartsAt)
         {
             result.AddErrorMessage("End date must be after start date.");
             return result;
@@ -274,8 +321,37 @@ public class DiscountService(
             }
         }
 
-        // Create discount
+        // Create discount and attach all rules/configs BEFORE DiscountCreatingNotification
+        // so notification handlers can inspect or modify the complete entity.
         var discount = discountFactory.Create(parameters);
+        if (discount.RequirementType == DiscountRequirementType.None)
+        {
+            discount.RequirementValue = null;
+        }
+
+        if (parameters.TargetRules != null)
+        {
+            var rules = parameters.TargetRules.Select(discountFactory.CreateTargetRule).ToList();
+            discount.SetTargetRules(rules);
+        }
+
+        if (parameters.EligibilityRules != null)
+        {
+            var rules = parameters.EligibilityRules.Select(discountFactory.CreateEligibilityRule).ToList();
+            discount.SetEligibilityRules(rules);
+        }
+
+        if (parameters.Category == DiscountCategory.BuyXGetY && parameters.BuyXGetYConfig != null)
+        {
+            var bogoConfig = discountFactory.CreateBuyXGetYConfig(parameters.BuyXGetYConfig);
+            discount.SetBuyXGetYConfig(bogoConfig);
+        }
+
+        if (parameters.Category == DiscountCategory.FreeShipping && parameters.FreeShippingConfig != null)
+        {
+            var shippingConfig = discountFactory.CreateFreeShippingConfig(parameters.FreeShippingConfig);
+            discount.SetFreeShippingConfig(shippingConfig);
+        }
 
         // Publish "Before" notification - handlers can modify or cancel
         var creatingNotification = new DiscountCreatingNotification(discount);
@@ -286,43 +362,22 @@ public class DiscountService(
         }
 
         using var scope = efCoreScopeProvider.CreateScope();
-
-        // Set target rules
-        if (parameters.TargetRules != null)
+        try
         {
-            var rules = parameters.TargetRules.Select(discountFactory.CreateTargetRule).ToList();
-            discount.SetTargetRules(rules);
+            await scope.ExecuteWithContextAsync<bool>(async db =>
+            {
+                db.Discounts.Add(discount);
+                await db.SaveChangesAsync(ct);
+                return true;
+            });
+
+            scope.Complete();
         }
-
-        // Set eligibility rules
-        if (parameters.EligibilityRules != null)
+        catch (DbUpdateException ex) when (IsUniqueConstraintViolation(ex))
         {
-            var rules = parameters.EligibilityRules.Select(discountFactory.CreateEligibilityRule).ToList();
-            discount.SetEligibilityRules(rules);
+            result.AddErrorMessage($"Discount code '{discount.Code}' is already in use.");
+            return result;
         }
-
-        // Set BOGO config
-        if (parameters.Category == DiscountCategory.BuyXGetY && parameters.BuyXGetYConfig != null)
-        {
-            var bogoConfig = discountFactory.CreateBuyXGetYConfig(parameters.BuyXGetYConfig);
-            discount.SetBuyXGetYConfig(bogoConfig);
-        }
-
-        // Set Free Shipping config
-        if (parameters.Category == DiscountCategory.FreeShipping && parameters.FreeShippingConfig != null)
-        {
-            var shippingConfig = discountFactory.CreateFreeShippingConfig(parameters.FreeShippingConfig);
-            discount.SetFreeShippingConfig(shippingConfig);
-        }
-
-        await scope.ExecuteWithContextAsync<bool>(async db =>
-        {
-            db.Discounts.Add(discount);
-            await db.SaveChangesAsync(ct);
-            return true;
-        });
-
-        scope.Complete();
 
         // Publish "After" notification
         await notificationPublisher.PublishAsync(new DiscountCreatedNotification(discount), ct);
@@ -352,11 +407,21 @@ public class DiscountService(
         }
 
         // Validate updated fields before mutating or notifying
-        if (parameters.Name != null && string.IsNullOrWhiteSpace(parameters.Name))
+        if (parameters.Name != null)
         {
-            result.AddErrorMessage("Discount name is required.");
-            scope.Complete();
-            return result;
+            if (string.IsNullOrWhiteSpace(parameters.Name))
+            {
+                result.AddErrorMessage("Discount name is required.");
+                scope.Complete();
+                return result;
+            }
+
+            if (parameters.Name.Trim().Length > 300)
+            {
+                result.AddErrorMessage("Discount name cannot exceed 300 characters.");
+                scope.Complete();
+                return result;
+            }
         }
 
         if (discount.Method == DiscountMethod.Code && parameters.Code != null)
@@ -364,6 +429,13 @@ public class DiscountService(
             if (string.IsNullOrWhiteSpace(parameters.Code))
             {
                 result.AddErrorMessage("Discount code is required for code-based discounts.");
+                scope.Complete();
+                return result;
+            }
+
+            if (parameters.Code.Trim().Length > 50)
+            {
+                result.AddErrorMessage("Discount code cannot exceed 50 characters.");
                 scope.Complete();
                 return result;
             }
@@ -383,18 +455,52 @@ public class DiscountService(
 
         var effectiveValueType = parameters.ValueType ?? discount.ValueType;
         var effectiveValue = parameters.Value ?? discount.Value;
-        if (parameters.Value.HasValue && parameters.Value.Value <= 0)
+        var requiresPositiveValue = discount.Category is DiscountCategory.AmountOffProducts or DiscountCategory.AmountOffOrder
+            && effectiveValueType != Accounting.Models.DiscountValueType.Free;
+        if (parameters.Value.HasValue)
         {
-            result.AddErrorMessage("Discount value must be greater than zero.");
-            scope.Complete();
-            return result;
+            if (requiresPositiveValue && parameters.Value.Value <= 0)
+            {
+                result.AddErrorMessage("Discount value must be greater than zero.");
+                scope.Complete();
+                return result;
+            }
+
+            if (parameters.Value.Value < 0)
+            {
+                result.AddErrorMessage("Discount value cannot be negative.");
+                scope.Complete();
+                return result;
+            }
         }
 
-        if ((parameters.Value.HasValue || parameters.ValueType.HasValue) &&
+        if (discount.Category is DiscountCategory.AmountOffProducts or DiscountCategory.AmountOffOrder &&
+            (parameters.Value.HasValue || parameters.ValueType.HasValue) &&
             effectiveValueType == Accounting.Models.DiscountValueType.Percentage &&
             effectiveValue > 100)
         {
             result.AddErrorMessage("Percentage discount cannot exceed 100%.");
+            scope.Complete();
+            return result;
+        }
+
+        if (parameters.TotalUsageLimit.HasValue && parameters.TotalUsageLimit.Value <= 0)
+        {
+            result.AddErrorMessage("Total usage limit must be greater than zero.");
+            scope.Complete();
+            return result;
+        }
+
+        if (parameters.PerCustomerUsageLimit.HasValue && parameters.PerCustomerUsageLimit.Value <= 0)
+        {
+            result.AddErrorMessage("Per-customer usage limit must be greater than zero.");
+            scope.Complete();
+            return result;
+        }
+
+        if (parameters.PerOrderUsageLimit.HasValue && parameters.PerOrderUsageLimit.Value <= 0)
+        {
+            result.AddErrorMessage("Per-order usage limit must be greater than zero.");
             scope.Complete();
             return result;
         }
@@ -428,6 +534,18 @@ public class DiscountService(
             }
         }
 
+        if (parameters.FreeShippingConfig != null && discount.Category == DiscountCategory.FreeShipping)
+        {
+            if (parameters.FreeShippingConfig.ExcludeRatesOverAmount &&
+                parameters.FreeShippingConfig.ExcludeRatesOverValue.HasValue &&
+                parameters.FreeShippingConfig.ExcludeRatesOverValue.Value < 0)
+            {
+                result.AddErrorMessage("Shipping rate exclusion threshold cannot be negative.");
+                scope.Complete();
+                return result;
+            }
+        }
+
         if (parameters.EligibilityRules != null)
         {
             var validationResult = await ValidateEligibilityRulesAsync(parameters.EligibilityRules, ct);
@@ -450,21 +568,13 @@ public class DiscountService(
             }
         }
 
-        // Publish "Before" notification - handlers can modify or cancel
-        var savingNotification = new DiscountSavingNotification(discount);
-        if (await notificationPublisher.PublishCancelableAsync(savingNotification, ct))
-        {
-            result.AddErrorMessage(savingNotification.CancelReason ?? "Discount update cancelled.");
-            scope.Complete();
-            return result;
-        }
-
-        // Update basic properties
+        // Apply mutations BEFORE publishing DiscountSavingNotification so handlers see proposed changes
+        // and any modifications made by handlers are preserved (scope rolls back if cancelled).
         if (parameters.Name != null)
             discount.Name = parameters.Name.Trim();
 
         if (parameters.Description != null)
-            discount.Description = parameters.Description.Trim();
+            discount.Description = string.IsNullOrWhiteSpace(parameters.Description) ? null : parameters.Description.Trim();
 
         if (parameters.Code != null && discount.Method == DiscountMethod.Code)
             discount.Code = parameters.Code.Trim().ToUpperInvariant();
@@ -484,7 +594,7 @@ public class DiscountService(
             discount.EndsAt = null;
 
         if (parameters.Timezone != null)
-            discount.Timezone = parameters.Timezone;
+            discount.Timezone = string.IsNullOrWhiteSpace(parameters.Timezone) ? null : parameters.Timezone.Trim();
 
         if (parameters.TotalUsageLimit.HasValue)
             discount.TotalUsageLimit = parameters.TotalUsageLimit.Value;
@@ -502,9 +612,15 @@ public class DiscountService(
             discount.PerOrderUsageLimit = null;
 
         if (parameters.RequirementType.HasValue)
+        {
             discount.RequirementType = parameters.RequirementType.Value;
+            if (discount.RequirementType == DiscountRequirementType.None)
+            {
+                discount.RequirementValue = null;
+            }
+        }
 
-        if (parameters.RequirementValue.HasValue)
+        if (parameters.RequirementValue.HasValue && discount.RequirementType != DiscountRequirementType.None)
             discount.RequirementValue = parameters.RequirementValue.Value;
 
         if (parameters.CanCombineWithProductDiscounts.HasValue)
@@ -526,10 +642,10 @@ public class DiscountService(
             discount.ShowInFeed = parameters.ShowInFeed.Value;
 
         if (parameters.FeedPromotionName != null)
-            discount.FeedPromotionName = parameters.FeedPromotionName.Trim();
+            discount.FeedPromotionName = string.IsNullOrWhiteSpace(parameters.FeedPromotionName) ? null : parameters.FeedPromotionName.Trim();
 
         var scheduleUpdated = parameters.StartsAt.HasValue || parameters.EndsAt.HasValue || parameters.ClearEndsAt;
-        if (scheduleUpdated && discount.Status != DiscountStatus.Disabled)
+        if (scheduleUpdated && discount.Status is not (DiscountStatus.Disabled or DiscountStatus.Draft))
         {
             var now = DateTime.UtcNow;
             if (discount.StartsAt > now)
@@ -576,8 +692,24 @@ public class DiscountService(
             discount.SetFreeShippingConfig(shippingConfig);
         }
 
-        await scope.ExecuteWithContextAsync<bool>(async db => { await db.SaveChangesAsync(ct); return true; });
-        scope.Complete();
+        // Publish "Before" notification - handlers can inspect/modify proposed changes or cancel
+        var savingNotification = new DiscountSavingNotification(discount);
+        if (await notificationPublisher.PublishCancelableAsync(savingNotification, ct))
+        {
+            result.AddErrorMessage(savingNotification.CancelReason ?? "Discount update cancelled.");
+            return result;
+        }
+
+        try
+        {
+            await scope.ExecuteWithContextAsync<bool>(async db => { await db.SaveChangesAsync(ct); return true; });
+            scope.Complete();
+        }
+        catch (DbUpdateException ex) when (IsUniqueConstraintViolation(ex))
+        {
+            result.AddErrorMessage($"Discount code '{discount.Code}' is already in use.");
+            return result;
+        }
 
         // Publish "After" notification
         await notificationPublisher.PublishAsync(new DiscountSavedNotification(discount), ct);
@@ -650,6 +782,8 @@ public class DiscountService(
                     d.StartsAt <= now &&
                     (d.EndsAt == null || d.EndsAt >= now))
                 .OrderBy(d => d.Priority)
+                .ThenBy(d => d.DateCreated)
+                .ThenBy(d => d.Id)
                 .ToListAsync(ct));
         scope.Complete();
         return result;
@@ -921,27 +1055,34 @@ public class DiscountService(
     /// <inheritdoc />
     public string GenerateUniqueCode(int length = 8)
     {
+        return GenerateUniqueCodeAsync(length).GetAwaiter().GetResult();
+    }
+
+    /// <inheritdoc />
+    public async Task<string> GenerateUniqueCodeAsync(int length = 8, CancellationToken ct = default)
+    {
         var clampedLength = Math.Clamp(length, 4, 32);
         const int maxAttempts = 10;
 
-        for (var attempt = 0; attempt < maxAttempts; attempt++)
+        using var scope = efCoreScopeProvider.CreateScope();
+        var code = await scope.ExecuteWithContextAsync(async db =>
         {
-            var candidate = CreateRandomCode(clampedLength);
-
-            using var scope = efCoreScopeProvider.CreateScope();
-            var exists = scope.ExecuteWithContextAsync(db =>
-                Task.FromResult(db.Discounts.AsNoTracking().Any(d => d.Code == candidate)))
-                .GetAwaiter()
-                .GetResult();
-            scope.Complete();
-
-            if (!exists)
+            for (var attempt = 0; attempt < maxAttempts; attempt++)
             {
-                return candidate;
+                var candidate = CreateRandomCode(clampedLength);
+                var exists = await db.Discounts.AsNoTracking().AnyAsync(d => d.Code == candidate, ct);
+                if (!exists)
+                {
+                    return candidate;
+                }
             }
-        }
 
-        return CreateRandomCode(clampedLength);
+            // Fallback to a longer collision-resistant code if all attempts collided
+            var fallbackLength = Math.Min(32, clampedLength + 4);
+            return CreateRandomCode(fallbackLength);
+        });
+        scope.Complete();
+        return code;
     }
 
     private static string CreateRandomCode(int length)
@@ -1070,6 +1211,61 @@ public class DiscountService(
     }
 
     /// <inheritdoc />
+    public async Task<int> GetUsageCountExcludingUnpaidBasketAsync(Guid discountId, Guid excludeBasketId, CancellationToken ct = default)
+    {
+        using var scope = efCoreScopeProvider.CreateScope();
+        var count = await scope.ExecuteWithContextAsync(async db =>
+            await db.DiscountUsages
+                .AsNoTracking()
+                .Where(u => u.DiscountId == discountId &&
+                            !db.Invoices.Any(i =>
+                                i.Id == u.InvoiceId &&
+                                (i.IsDeleted ||
+                                 i.IsCancelled ||
+                                 (i.BasketId == excludeBasketId &&
+                                  !db.Payments.Any(p => p.InvoiceId == i.Id && p.PaymentSuccess && p.PaymentType == PaymentType.Payment)))))
+                .CountAsync(ct));
+        scope.Complete();
+        return count;
+    }
+
+    /// <inheritdoc />
+    public async Task<int> GetCustomerUsageCountExcludingUnpaidBasketAsync(Guid discountId, Guid customerId, Guid excludeBasketId, CancellationToken ct = default)
+    {
+        using var scope = efCoreScopeProvider.CreateScope();
+        var count = await scope.ExecuteWithContextAsync(async db =>
+            await db.DiscountUsages
+                .AsNoTracking()
+                .Where(u => u.DiscountId == discountId &&
+                            u.CustomerId == customerId &&
+                            !db.Invoices.Any(i =>
+                                i.Id == u.InvoiceId &&
+                                (i.IsDeleted ||
+                                 i.IsCancelled ||
+                                 (i.BasketId == excludeBasketId &&
+                                  !db.Payments.Any(p => p.InvoiceId == i.Id && p.PaymentSuccess && p.PaymentType == PaymentType.Payment)))))
+                .CountAsync(ct));
+        scope.Complete();
+        return count;
+    }
+
+    /// <inheritdoc />
+    public async Task<int> GetCustomerUsageCountByEmailExcludingUnpaidBasketAsync(Guid discountId, string email, Guid excludeBasketId, CancellationToken ct = default)
+    {
+        if (string.IsNullOrWhiteSpace(email))
+        {
+            return 0;
+        }
+
+        var normalizedEmail = email.Trim().ToLowerInvariant();
+        using var scope = efCoreScopeProvider.CreateScope();
+        var count = await scope.ExecuteWithContextAsync(async db =>
+            await CountUsageByEmailInContextAsync(db, discountId, normalizedEmail, excludeBasketId, ct));
+        scope.Complete();
+        return count;
+    }
+
+    /// <inheritdoc />
     public async Task<bool> TryRecordUsageAsync(
         Guid discountId,
         Guid invoiceId,
@@ -1112,10 +1308,23 @@ public class DiscountService(
                     }
                 }
 
-                // Check per-customer usage limit (enforced for both registered customers and guest emails)
+                // Check per-customer usage limit (enforced consistently across customer ID and billing email)
                 var effectiveCustomerId = customerId;
                 if (perCustomerLimit.HasValue)
                 {
+                    var invoiceInfo = await db.Invoices
+                        .AsNoTracking()
+                        .Where(i => i.Id == invoiceId)
+                        .Select(i => new { i.CustomerId, i.BillingAddress })
+                        .FirstOrDefaultAsync(ct);
+
+                    if (!effectiveCustomerId.HasValue && invoiceInfo != null && invoiceInfo.CustomerId != Guid.Empty)
+                    {
+                        effectiveCustomerId = invoiceInfo.CustomerId;
+                    }
+
+                    var billingEmail = invoiceInfo?.BillingAddress?.Email?.Trim();
+
                     if (effectiveCustomerId.HasValue)
                     {
                         var customerCount = await db.DiscountUsages
@@ -1129,49 +1338,37 @@ public class DiscountService(
                                 effectiveCustomerId.Value, perCustomerLimit.Value, discountId);
                             return false;
                         }
-                    }
-                    else
-                    {
-                        var invoiceInfo = await db.Invoices
-                            .AsNoTracking()
-                            .Where(i => i.Id == invoiceId)
-                            .Select(i => new { i.CustomerId, i.BillingAddress })
-                            .FirstOrDefaultAsync(ct);
 
-                        if (invoiceInfo != null && invoiceInfo.CustomerId != Guid.Empty)
+                        if (!string.IsNullOrWhiteSpace(billingEmail))
                         {
-                            effectiveCustomerId = invoiceInfo.CustomerId;
-                            var customerCount = await db.DiscountUsages
-                                .CountAsync(u => u.DiscountId == discountId &&
-                                                 u.CustomerId == effectiveCustomerId.Value &&
-                                                 !db.Invoices.Any(i => i.Id == u.InvoiceId && (i.IsDeleted || i.IsCancelled)), ct);
-
-                            if (customerCount >= perCustomerLimit.Value)
-                            {
-                                logger.LogInformation("Customer {CustomerId} has reached usage limit of {Limit} for discount {DiscountId}",
-                                    effectiveCustomerId.Value, perCustomerLimit.Value, discountId);
-                                return false;
-                            }
-                        }
-                        else if (!string.IsNullOrWhiteSpace(invoiceInfo?.BillingAddress?.Email))
-                        {
-                            var normalizedEmail = invoiceInfo.BillingAddress.Email.Trim().ToLowerInvariant();
-                            var emailCount = await CountUsageByEmailInContextAsync(db, discountId, normalizedEmail, ct);
+                            var emailCount = await CountUsageByEmailInContextAsync(
+                                db, discountId, billingEmail.ToLowerInvariant(), excludeUnpaidBasketId: null, ct);
                             if (emailCount >= perCustomerLimit.Value)
                             {
-                                logger.LogInformation("Guest email has reached usage limit of {Limit} for discount {DiscountId}",
+                                logger.LogInformation("Customer email has reached usage limit of {Limit} for discount {DiscountId}",
                                     perCustomerLimit.Value, discountId);
                                 return false;
                             }
                         }
-                        else
+                    }
+                    else if (!string.IsNullOrWhiteSpace(billingEmail))
+                    {
+                        var emailCount = await CountUsageByEmailInContextAsync(
+                            db, discountId, billingEmail.ToLowerInvariant(), excludeUnpaidBasketId: null, ct);
+                        if (emailCount >= perCustomerLimit.Value)
                         {
-                            // Fail closed: cannot enforce per-customer usage limit without customer identity or email
-                            logger.LogWarning(
-                                "Cannot enforce per-customer usage limit for discount {DiscountId} on invoice {InvoiceId} without customer identity",
-                                discountId, invoiceId);
+                            logger.LogInformation("Guest email has reached usage limit of {Limit} for discount {DiscountId}",
+                                perCustomerLimit.Value, discountId);
                             return false;
                         }
+                    }
+                    else
+                    {
+                        // Fail closed: cannot enforce per-customer usage limit without customer identity or email
+                        logger.LogWarning(
+                            "Cannot enforce per-customer usage limit for discount {DiscountId} on invoice {InvoiceId} without customer identity",
+                            discountId, invoiceId);
+                        return false;
                     }
                 }
 
@@ -1573,10 +1770,25 @@ public class DiscountService(
         return Guid.TryParse(unwrapped?.ToString(), out discountId) && discountId != Guid.Empty;
     }
 
+    private static bool IsUniqueConstraintViolation(DbUpdateException ex)
+    {
+        var message = ex.InnerException?.Message ?? ex.Message;
+        return message.Contains("UNIQUE", StringComparison.OrdinalIgnoreCase) ||
+               message.Contains("duplicate", StringComparison.OrdinalIgnoreCase);
+    }
+
+    private static Task<int> CountUsageByEmailInContextAsync(
+        MerchelloDbContext db,
+        Guid discountId,
+        string normalizedEmail,
+        CancellationToken ct) =>
+        CountUsageByEmailInContextAsync(db, discountId, normalizedEmail, excludeUnpaidBasketId: null, ct);
+
     private static async Task<int> CountUsageByEmailInContextAsync(
         MerchelloDbContext db,
         Guid discountId,
         string normalizedEmail,
+        Guid? excludeUnpaidBasketId,
         CancellationToken ct)
     {
         var matchingCustomerIds = await db.Customers
@@ -1587,12 +1799,21 @@ public class DiscountService(
 
         var customerIdSet = matchingCustomerIds.ToHashSet();
 
-        var usages = await (
+        var query =
             from u in db.DiscountUsages.AsNoTracking()
             join i in db.Invoices.AsNoTracking() on u.InvoiceId equals i.Id
             where u.DiscountId == discountId && !i.IsDeleted && !i.IsCancelled
-            select new { u.CustomerId, InvoiceCustomerId = i.CustomerId, i.BillingAddress }
-        ).ToListAsync(ct);
+            select new { u.CustomerId, InvoiceId = i.Id, InvoiceCustomerId = i.CustomerId, i.BasketId, i.BillingAddress };
+
+        if (excludeUnpaidBasketId.HasValue)
+        {
+            var basketId = excludeUnpaidBasketId.Value;
+            query = query.Where(x =>
+                !(x.BasketId == basketId &&
+                  !db.Payments.Any(p => p.InvoiceId == x.InvoiceId && p.PaymentSuccess && p.PaymentType == PaymentType.Payment)));
+        }
+
+        var usages = await query.ToListAsync(ct);
 
         return usages.Count(x =>
             (x.CustomerId.HasValue && customerIdSet.Contains(x.CustomerId.Value)) ||

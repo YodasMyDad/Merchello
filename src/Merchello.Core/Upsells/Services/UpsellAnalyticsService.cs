@@ -153,7 +153,7 @@ public class UpsellAnalyticsService(
         var bufferedCount = Interlocked.Increment(ref _bufferedCount);
 
         if (bufferedCount >= FlushBatchSize)
-            return FlushAsync(ct);
+            return FlushAsync(_shutdownCts.Token);
 
         return Task.CompletedTask;
     }

@@ -710,6 +710,229 @@ public class InvoiceEditServiceTests : IClassFixture<ServiceTestFixture>
         latestEditNoteDescription.ShouldNotContain("Add-on: (C) Conti Drawers");
     }
 
+    [Fact]
+    public async Task EditInvoiceAsync_CancelledInvoice_RejectsEdit()
+    {
+        // Arrange
+        var dataBuilder = _fixture.CreateDataBuilder();
+        var invoice = dataBuilder.CreateInvoice(total: 50m);
+        invoice.IsCancelled = true;
+        var warehouse = dataBuilder.CreateWarehouse("Cancel Edit Warehouse", "GB");
+        var shippingOption = dataBuilder.CreateShippingOption("Standard", warehouse, fixedCost: 5m);
+        var order = dataBuilder.CreateOrder(invoice, warehouse, shippingOption, OrderStatus.Cancelled);
+        var lineItem = dataBuilder.CreateLineItem(order, name: "Widget", quantity: 1, amount: 45m);
+        await dataBuilder.SaveChangesAsync();
+        _fixture.DbContext.ChangeTracker.Clear();
+
+        var parameters = new EditInvoiceParameters
+        {
+            InvoiceId = invoice.Id,
+            Request = new EditInvoiceDto
+            {
+                LineItems = [new EditLineItemDto { Id = lineItem.Id, Quantity = 2 }],
+                EditReason = "Attempt edit on cancelled invoice"
+            },
+            AuthorName = "Test Admin"
+        };
+
+        // Act
+        var result = await _invoiceEditService.EditInvoiceAsync(parameters);
+
+        // Assert
+        result.Success.ShouldBeFalse();
+        result.ErrorMessage.ShouldNotBeNull();
+        result.ErrorMessage.ShouldContain("cancelled", Case.Insensitive);
+    }
+
+    [Fact]
+    public async Task EditInvoiceAsync_OrderWithActiveShipment_RejectsEdit()
+    {
+        // Arrange
+        var dataBuilder = _fixture.CreateDataBuilder();
+        var invoice = dataBuilder.CreateInvoice(total: 50m);
+        var warehouse = dataBuilder.CreateWarehouse("Processing Warehouse", "GB");
+        var shippingOption = dataBuilder.CreateShippingOption("Standard", warehouse, fixedCost: 5m);
+        var order = dataBuilder.CreateOrder(invoice, warehouse, shippingOption, OrderStatus.Processing);
+        var lineItem = dataBuilder.CreateLineItem(order, name: "Widget", quantity: 1, amount: 45m);
+        var shipment = dataBuilder.CreateShipment(order, warehouse);
+        shipment.Status = Core.Shipping.Models.ShipmentStatus.Preparing;
+        await dataBuilder.SaveChangesAsync();
+        _fixture.DbContext.ChangeTracker.Clear();
+
+        var parameters = new EditInvoiceParameters
+        {
+            InvoiceId = invoice.Id,
+            Request = new EditInvoiceDto
+            {
+                LineItems = [new EditLineItemDto { Id = lineItem.Id, Quantity = 2 }],
+                EditReason = "Attempt edit while shipment preparing"
+            },
+            AuthorName = "Test Admin"
+        };
+
+        // Act
+        var result = await _invoiceEditService.EditInvoiceAsync(parameters);
+
+        // Assert
+        result.Success.ShouldBeFalse();
+        result.ErrorMessage.ShouldNotBeNull();
+        result.ErrorMessage.ShouldContain("shipment", Case.Insensitive);
+    }
+
+    [Fact]
+    public async Task EditInvoiceAsync_NegativeShippingCost_RejectsEdit()
+    {
+        // Arrange
+        var dataBuilder = _fixture.CreateDataBuilder();
+        var invoice = dataBuilder.CreateInvoice(total: 50m);
+        var warehouse = dataBuilder.CreateWarehouse("Negative Ship Warehouse", "GB");
+        var shippingOption = dataBuilder.CreateShippingOption("Standard", warehouse, fixedCost: 5m);
+        var order = dataBuilder.CreateOrder(invoice, warehouse, shippingOption, OrderStatus.Pending);
+        dataBuilder.CreateLineItem(order, name: "Widget", quantity: 1, amount: 45m);
+        await dataBuilder.SaveChangesAsync();
+        _fixture.DbContext.ChangeTracker.Clear();
+
+        var parameters = new EditInvoiceParameters
+        {
+            InvoiceId = invoice.Id,
+            Request = new EditInvoiceDto
+            {
+                OrderShippingUpdates = [new OrderShippingUpdateDto { OrderId = order.Id, ShippingCost = -10m }],
+                EditReason = "Negative shipping"
+            },
+            AuthorName = "Test Admin"
+        };
+
+        // Act
+        var result = await _invoiceEditService.EditInvoiceAsync(parameters);
+
+        // Assert
+        result.Success.ShouldBeFalse();
+        result.ErrorMessage.ShouldNotBeNull();
+        result.ErrorMessage.ShouldContain("negative", Case.Insensitive);
+    }
+
+    [Fact]
+    public async Task EditInvoiceAsync_ShouldRemoveTax_PersistsIsTaxExemptAcrossReload()
+    {
+        // Arrange
+        var dataBuilder = _fixture.CreateDataBuilder();
+        var invoice = dataBuilder.CreateInvoice(total: 120m);
+        var warehouse = dataBuilder.CreateWarehouse("Tax Exempt Warehouse", "GB");
+        var shippingOption = dataBuilder.CreateShippingOption("Standard", warehouse, fixedCost: 0m);
+        var order = dataBuilder.CreateOrder(invoice, warehouse, shippingOption, OrderStatus.Pending);
+        dataBuilder.CreateLineItem(order, name: "Taxable Item", quantity: 1, amount: 100m, isTaxable: true, taxRate: 20m);
+        await dataBuilder.SaveChangesAsync();
+        _fixture.DbContext.ChangeTracker.Clear();
+
+        var parameters = new EditInvoiceParameters
+        {
+            InvoiceId = invoice.Id,
+            Request = new EditInvoiceDto
+            {
+                ShouldRemoveTax = true,
+                EditReason = "Mark tax exempt"
+            },
+            AuthorName = "Test Admin"
+        };
+
+        // Act
+        var editResult = await _invoiceEditService.EditInvoiceAsync(parameters);
+        _fixture.DbContext.ChangeTracker.Clear();
+        var reloadedForEdit = await _invoiceEditService.GetInvoiceForEditAsync(invoice.Id);
+
+        // Assert
+        editResult.Success.ShouldBeTrue(editResult.ErrorMessage);
+        reloadedForEdit.ShouldNotBeNull();
+        reloadedForEdit.IsTaxExempt.ShouldBeTrue();
+        reloadedForEdit.Tax.ShouldBe(0m);
+    }
+
+    [Fact]
+    public async Task EditInvoiceAsync_DigitalProductInProductsToAdd_AddsSuccessfullyWithDigitalFlag()
+    {
+        // Arrange
+        var dataBuilder = _fixture.CreateDataBuilder();
+        var invoice = dataBuilder.CreateInvoice(total: 50m);
+        var warehouse = dataBuilder.CreateWarehouse("Digital Test Warehouse", "GB");
+        var shippingOption = dataBuilder.CreateShippingOption("Standard", warehouse, fixedCost: 0m);
+        var order = dataBuilder.CreateOrder(invoice, warehouse, shippingOption, OrderStatus.Pending);
+        dataBuilder.CreateLineItem(order, name: "Existing Item", quantity: 1, amount: 50m);
+
+        var taxGroup = dataBuilder.CreateTaxGroup("No Tax", 0m);
+        var digitalRoot = dataBuilder.CreateProductRoot("E-Book Guide", taxGroup);
+        digitalRoot.IsDigitalProduct = true;
+        var digitalProduct = dataBuilder.CreateProduct("E-Book PDF", digitalRoot, price: 29.99m);
+
+        await dataBuilder.SaveChangesAsync();
+        _fixture.DbContext.ChangeTracker.Clear();
+
+        var parameters = new EditInvoiceParameters
+        {
+            InvoiceId = invoice.Id,
+            Request = new EditInvoiceDto
+            {
+                ProductsToAdd =
+                [
+                    new AddProductToOrderDto
+                    {
+                        ProductId = digitalProduct.Id,
+                        Quantity = 1,
+                        WarehouseId = Guid.Empty,
+                        ShippingOptionId = Guid.Empty
+                    }
+                ],
+                EditReason = "Add digital product"
+            },
+            AuthorName = "Test Admin"
+        };
+
+        // Act
+        var result = await _invoiceEditService.EditInvoiceAsync(parameters);
+
+        // Assert
+        result.Success.ShouldBeTrue(result.ErrorMessage);
+        await using var db = _fixture.CreateDbContext();
+        var persisted = await db.Invoices
+            .Include(i => i.Orders!)
+                .ThenInclude(o => o.LineItems)
+            .FirstAsync(i => i.Id == invoice.Id);
+
+        var digitalLineItem = persisted.Orders!
+            .SelectMany(o => o.LineItems ?? [])
+            .FirstOrDefault(li => li.ProductId == digitalProduct.Id);
+        digitalLineItem.ShouldNotBeNull();
+        digitalLineItem.ExtendedData.ContainsKey(Constants.ExtendedDataKeys.IsDigital).ShouldBeTrue();
+        persisted.SubTotal.ShouldBe(79.99m);
+    }
+
+    [Fact]
+    public async Task PreviewInvoiceEditAsync_RemovingParentLineItem_ExcludesChildAddonFromPreviewSubtotal()
+    {
+        // Arrange
+        var dataBuilder = _fixture.CreateDataBuilder();
+        var invoice = dataBuilder.CreateInvoice(total: 115m);
+        var warehouse = dataBuilder.CreateWarehouse("Preview Cascade Warehouse", "GB");
+        var shippingOption = dataBuilder.CreateShippingOption("Standard", warehouse, fixedCost: 0m);
+        var order = dataBuilder.CreateOrder(invoice, warehouse, shippingOption, OrderStatus.Pending);
+        var parentItem = dataBuilder.CreateLineItem(order, name: "Main Item", quantity: 1, amount: 100m, isTaxable: false, taxRate: 0m);
+        dataBuilder.CreateAddonLineItem(order, parentItem, name: "Gift Wrap", quantity: 1, amount: 15m, isTaxable: false, taxRate: 0m);
+        dataBuilder.CreateLineItem(order, name: "Kept Item", quantity: 1, amount: 40m, isTaxable: false, taxRate: 0m);
+        await dataBuilder.SaveChangesAsync();
+        _fixture.DbContext.ChangeTracker.Clear();
+
+        // Act
+        var preview = await _invoiceEditService.PreviewInvoiceEditAsync(invoice.Id, new EditInvoiceDto
+        {
+            RemovedLineItems = [new RemoveLineItemDto { Id = parentItem.Id }]
+        });
+
+        // Assert
+        preview.ShouldNotBeNull();
+        preview.SubTotal.ShouldBe(40m);
+        preview.Total.ShouldBe(40m);
+    }
+
     private async Task<Invoice> CreateInvoiceWithDuplicateSkuProductsAsync()
     {
         var dataBuilder = _fixture.CreateDataBuilder();

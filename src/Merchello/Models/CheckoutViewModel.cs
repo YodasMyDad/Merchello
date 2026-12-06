@@ -4,6 +4,7 @@ using Merchello.Core.Checkout.Models;
 using Merchello.Core.Payments.Dtos;
 using Merchello.Core.Shared.Dtos;
 using Merchello.Core.Shared.Models;
+using Merchello.Core.Upsells.Dtos;
 
 namespace Merchello.Models;
 
@@ -239,4 +240,9 @@ public class CheckoutViewModel
     /// Canonical checkout state snapshot for hydrating the compiled checkout frontend without extra round-trips.
     /// </summary>
     public CheckoutStateDto? InitialState { get; init; }
+
+    /// <summary>
+    /// Non-post-purchase upsell suggestions for the order confirmation page.
+    /// </summary>
+    public List<UpsellSuggestionDto> ConfirmationUpsells { get; init; } = [];
 }

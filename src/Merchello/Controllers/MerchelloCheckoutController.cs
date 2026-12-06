@@ -16,7 +16,11 @@ using Merchello.Core.Settings.Services.Interfaces;
 using Merchello.Core.Storefront.Models;
 using Merchello.Core.Storefront.Services;
 using Merchello.Core.Storefront.Services.Interfaces;
+using Merchello.Core.Upsells.Dtos;
+using Merchello.Core.Upsells.Models;
+using Merchello.Core.Upsells.Services.Interfaces;
 using Merchello.Models;
+using Umbraco.Extensions;
 using Merchello.Services;
 using Microsoft.AspNetCore.DataProtection;
 using Microsoft.AspNetCore.Http;
@@ -54,7 +58,8 @@ public class MerchelloCheckoutController(
     IMerchelloStoreSettingsService? storeSettingsService = null,
     IDataProtectionProvider? dataProtectionProvider = null,
     IRateLimiter? rateLimiter = null,
-    ICheckoutStateService? checkoutStateService = null)
+    ICheckoutStateService? checkoutStateService = null,
+    IUpsellEngine? upsellEngine = null)
     : RenderController(logger, compositeViewEngine, umbracoContextAccessor)
 {
     private readonly CheckoutSettings _settings = checkoutSettings.Value;
@@ -218,7 +223,12 @@ public class MerchelloCheckoutController(
                     }
 
                     taxInclusiveDiscount = DisplayCurrencyExtensions.CalculateConfirmationTaxInclusiveDiscount(
-                        confirmation.LineItems, confirmation.DisplayDiscount, currencyService, currency);
+                        confirmation.LineItems,
+                        confirmation.DisplayDiscount,
+                        currencyService,
+                        currency,
+                        isShippingTaxable: shippingTaxRate.HasValue && shippingTaxRate.Value > 0,
+                        shippingTaxRate: shippingTaxRate);
                 }
 
                 // Use centralized reconciliation method
@@ -251,6 +261,29 @@ public class MerchelloCheckoutController(
                     }));
             }
 
+            List<UpsellSuggestionDto> confirmationUpsells = [];
+            if (confirmation != null &&
+                !confirmation.IsCancelled &&
+                !confirmation.IsRefunded &&
+                upsellEngine != null)
+            {
+                try
+                {
+                    var rawSuggestions = await upsellEngine.GetSuggestionsForInvoiceLocationAsync(
+                        confirmation.InvoiceId,
+                        UpsellDisplayLocation.Confirmation,
+                        ct);
+                    confirmationUpsells = rawSuggestions
+                        .Where(s => s.Products.Count > 0 || !string.IsNullOrWhiteSpace(s.Message))
+                        .Select(MapUpsellSuggestionToDto)
+                        .ToList();
+                }
+                catch (Exception ex)
+                {
+                    logger.LogWarning(ex, "Failed to load confirmation upsells for invoice {InvoiceId}", confirmation.InvoiceId);
+                }
+            }
+
             var confirmationViewModel = new CheckoutViewModel(
                 checkoutPage.Step,
                 checkoutSettings,
@@ -263,7 +296,8 @@ public class MerchelloCheckoutController(
                 confirmation: confirmation)
             {
                 LineItemsJson = lineItemsJson,
-                CurrencyDecimalPlaces = confirmationDecimalPlaces
+                CurrencyDecimalPlaces = confirmationDecimalPlaces,
+                ConfirmationUpsells = confirmationUpsells
             };
 
             return View("Checkout/Confirmation", confirmationViewModel);
@@ -626,6 +660,81 @@ public class MerchelloCheckoutController(
                 Secure = Request.IsHttps,
                 SameSite = SameSiteMode.Lax
             });
+    }
+
+    private UpsellSuggestionDto MapUpsellSuggestionToDto(UpsellSuggestion suggestion) => new()
+    {
+        UpsellRuleId = suggestion.UpsellRuleId,
+        Heading = suggestion.Heading,
+        Message = suggestion.Message,
+        CheckoutMode = suggestion.CheckoutMode,
+        DefaultChecked = suggestion.DefaultChecked,
+        DisplayStyles = suggestion.DisplayStyles,
+        Products = suggestion.Products.Select(p => new UpsellProductDto
+        {
+            ProductId = p.ProductId,
+            ProductRootId = p.ProductRootId,
+            Name = p.Name,
+            Description = p.Description,
+            Sku = p.Sku,
+            Price = p.Price,
+            FormattedPrice = p.FormattedPrice,
+            PriceIncludesTax = p.PriceIncludesTax,
+            TaxRate = p.TaxRate,
+            TaxAmount = p.TaxAmount,
+            FormattedTaxAmount = p.FormattedTaxAmount,
+            OnSale = p.OnSale,
+            PreviousPrice = p.PreviousPrice,
+            FormattedPreviousPrice = p.FormattedPreviousPrice,
+            Url = p.Url,
+            ImageUrl = ResolveFirstUpsellImageUrl(p.Images),
+            ProductTypeName = p.ProductTypeName,
+            AvailableForPurchase = p.AvailableForPurchase,
+            HasVariants = p.HasVariants,
+            Variants = p.Variants?.Select(v => new UpsellVariantDto
+            {
+                ProductId = v.ProductId,
+                Name = v.Name,
+                Sku = v.Sku,
+                Price = v.Price,
+                FormattedPrice = v.FormattedPrice,
+                AvailableForPurchase = v.AvailableForPurchase
+            }).ToList()
+        }).ToList()
+    };
+
+    private string? ResolveFirstUpsellImageUrl(List<string> images)
+    {
+        foreach (var image in images)
+        {
+            if (string.IsNullOrWhiteSpace(image)) continue;
+
+            if (image.StartsWith('/') ||
+                image.StartsWith("https://", StringComparison.OrdinalIgnoreCase) ||
+                image.StartsWith("http://", StringComparison.OrdinalIgnoreCase))
+            {
+                return image;
+            }
+
+            if (Guid.TryParse(image, out var mediaKey))
+            {
+                try
+                {
+                    var media = UmbracoContext.Media?.GetById(mediaKey);
+                    var url = media?.Url();
+                    if (!string.IsNullOrWhiteSpace(url))
+                    {
+                        return url;
+                    }
+                }
+                catch (InvalidOperationException)
+                {
+                    // UmbracoContext not available (e.g., unit tests)
+                }
+            }
+        }
+
+        return null;
     }
 
     /// <summary>

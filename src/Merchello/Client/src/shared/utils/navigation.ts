@@ -68,18 +68,36 @@ export function navigateToOrdersList(): void {
 /** Entity type for outstanding workspace */
 export const OUTSTANDING_ENTITY_TYPE = "merchello-outstanding";
 
+/** Optional query parameters when navigating to the outstanding invoices list */
+export interface OutstandingListNavigationParams {
+  customerId?: string;
+  accountCustomersOnly?: boolean;
+}
+
 /**
  * Generate the URL to the outstanding invoices list.
  */
-export function getOutstandingListHref(): string {
-  return getMerchelloWorkspaceHref(OUTSTANDING_ENTITY_TYPE, "edit/outstanding");
+export function getOutstandingListHref(params?: OutstandingListNavigationParams): string {
+  const base = getMerchelloWorkspaceHref(OUTSTANDING_ENTITY_TYPE, "edit/outstanding");
+  if (!params) return base;
+
+  const query = new URLSearchParams();
+  if (params.customerId) {
+    query.set("customerId", params.customerId);
+  }
+  if (params.accountCustomersOnly !== undefined) {
+    query.set("accountCustomersOnly", String(params.accountCustomersOnly));
+  }
+
+  const queryString = query.toString();
+  return queryString ? `${base}?${queryString}` : base;
 }
 
 /**
  * Navigate programmatically to the outstanding invoices list using SPA routing.
  */
-export function navigateToOutstandingList(): void {
-  navigateToMerchelloWorkspace(OUTSTANDING_ENTITY_TYPE, "edit/outstanding");
+export function navigateToOutstandingList(params?: OutstandingListNavigationParams): void {
+  history.pushState({}, "", getOutstandingListHref(params));
 }
 
 /** Entity type for products workspace (list and detail share same type for tree selection) */

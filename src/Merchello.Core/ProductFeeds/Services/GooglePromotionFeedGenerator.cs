@@ -137,6 +137,17 @@ public class GooglePromotionFeedGenerator(
                 item.Add(new XElement(g + "money_off_amount", $"{convertedAmount.ToString($"F{decimalPlaces}", CultureInfo.InvariantCulture)} {feedCurrency}"));
             }
 
+            if (promotion.MinimumPurchaseAmount is > 0m)
+            {
+                var convertedMin = currencyService.Round(promotion.MinimumPurchaseAmount.Value * conversionRate, feedCurrency);
+                var decimalPlaces = currencyService.GetDecimalPlaces(feedCurrency);
+                item.Add(new XElement(g + "minimum_purchase_amount", $"{convertedMin.ToString($"F{decimalPlaces}", CultureInfo.InvariantCulture)} {feedCurrency}"));
+            }
+            else if (promotion.MinimumPurchaseQuantity is > 0)
+            {
+                item.Add(new XElement(g + "minimum_purchase_quantity", promotion.MinimumPurchaseQuantity.Value.ToString(CultureInfo.InvariantCulture)));
+            }
+
             channel.Add(item);
             created++;
         }
@@ -265,6 +276,9 @@ public class GooglePromotionFeedGenerator(
 
     private static string FormatUtc(DateTime value)
     {
-        return value.ToUniversalTime().ToString("yyyy-MM-ddTHH:mm:ssZ", CultureInfo.InvariantCulture);
+        var utc = value.Kind == DateTimeKind.Unspecified
+            ? DateTime.SpecifyKind(value, DateTimeKind.Utc)
+            : value.ToUniversalTime();
+        return utc.ToString("yyyy-MM-ddTHH:mm:ssZ", CultureInfo.InvariantCulture);
     }
 }

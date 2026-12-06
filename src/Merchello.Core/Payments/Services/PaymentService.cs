@@ -1229,6 +1229,19 @@ public class PaymentService(
             return result;
         }
 
+        if (!string.IsNullOrWhiteSpace(parameters.IdempotencyKey))
+        {
+            var existingByKey = await GetPaymentByIdempotencyKeyAsync(
+                parameters.IdempotencyKey,
+                cancellationToken,
+                PaymentType.Payment);
+            if (existingByKey != null)
+            {
+                result.ResultObject = existingByKey;
+                return result;
+            }
+        }
+
         using var scope = efCoreScopeProvider.CreateScope();
         await scope.ExecuteWithContextAsync<bool>(async db =>
         {
@@ -1258,14 +1271,35 @@ public class PaymentService(
                 return false;
             }
 
+            var normalizedMethod = PaymentFactory.NormalizeManualPaymentMethod(parameters.PaymentMethod);
+            var trimmedRef = parameters.Reference?.Trim();
+            var trimmedDesc = parameters.Description?.Trim();
+            var combinedDescription = (trimmedRef, trimmedDesc) switch
+            {
+                ({ Length: > 0 }, { Length: > 0 }) => $"Ref: {trimmedRef} - {trimmedDesc}",
+                ({ Length: > 0 }, _) => $"{normalizedMethod} - Ref: {trimmedRef}",
+                (_, { Length: > 0 }) => trimmedDesc,
+                _ => null
+            };
+
             var payment = paymentFactory.CreateManualPayment(
                 invoiceId: parameters.InvoiceId,
                 amount: roundedManualAmount,
                 currencyCode: invoice.CurrencyCode,
                 storeCurrencyCode: invoice.StoreCurrencyCode,
                 pricingExchangeRate: invoice.PricingExchangeRate,
-                paymentMethod: parameters.PaymentMethod,
-                description: parameters.Description);
+                paymentMethod: normalizedMethod,
+                description: combinedDescription);
+
+            if (!string.IsNullOrWhiteSpace(parameters.IdempotencyKey))
+            {
+                payment.IdempotencyKey = parameters.IdempotencyKey;
+            }
+
+            if (parameters.DateReceived.HasValue)
+            {
+                payment.DateCreated = ResolvePaymentReceivedTimestamp(parameters.DateReceived.Value);
+            }
 
             // Publish "Before" notification - handlers can cancel or modify
             var creatingNotification = new PaymentCreatingNotification(payment);
@@ -1326,6 +1360,20 @@ public class PaymentService(
         await refundLock.WaitAsync(cancellationToken);
         try
         {
+            if (!string.IsNullOrWhiteSpace(parameters.IdempotencyKey))
+            {
+                var existingRefund = await GetPaymentByIdempotencyKeyAsync(
+                    parameters.IdempotencyKey,
+                    cancellationToken,
+                    PaymentType.Refund,
+                    PaymentType.PartialRefund);
+                if (existingRefund != null)
+                {
+                    result.ResultObject = existingRefund;
+                    return result;
+                }
+            }
+
             using (var readScope = efCoreScopeProvider.CreateScope())
             {
                 originalPayment = await readScope.ExecuteWithContextAsync(async db =>
@@ -1407,6 +1455,11 @@ public class PaymentService(
                         storeCurrencyCode: storeCurrency,
                         pricingExchangeRate: invoice?.PricingExchangeRate,
                         isPartialRefund: isPartialRefund);
+
+                    if (!string.IsNullOrWhiteSpace(parameters.IdempotencyKey))
+                    {
+                        refundPayment.IdempotencyKey = parameters.IdempotencyKey;
+                    }
 
                     db.Payments.Add(refundPayment);
                     await db.SaveChangesAsync(cancellationToken);
@@ -1537,7 +1590,10 @@ public class PaymentService(
                 result.AddWarningMessage($"Invoice {missingId} not found, deleted, or cancelled.");
             }
 
-            var paymentDate = parameters.DateReceived ?? DateTime.UtcNow;
+            var paymentDate = parameters.DateReceived.HasValue
+                ? ResolvePaymentReceivedTimestamp(parameters.DateReceived.Value)
+                : DateTime.UtcNow;
+            var normalizedMethod = PaymentFactory.NormalizeManualPaymentMethod(parameters.PaymentMethod);
 
             foreach (var invoice in invoices)
             {
@@ -1549,16 +1605,16 @@ public class PaymentService(
                     CurrencyCode = invoice.CurrencyCode
                 });
 
-                if (status.BalanceDue <= 0)
+                if (status.Status == InvoicePaymentStatus.Refunded || status.BalanceDue <= 0)
                 {
                     result.AddWarningMessage($"Invoice {invoice.InvoiceNumber} has no outstanding balance.");
                     continue;
                 }
 
                 // Create payment for outstanding balance
-                var description = !string.IsNullOrEmpty(parameters.Reference)
-                    ? $"{parameters.PaymentMethod} - Ref: {parameters.Reference}"
-                    : parameters.PaymentMethod;
+                var description = !string.IsNullOrWhiteSpace(parameters.Reference)
+                    ? $"{normalizedMethod} - Ref: {parameters.Reference.Trim()}"
+                    : normalizedMethod;
 
                 var payment = paymentFactory.CreateManualPayment(
                     invoiceId: invoice.Id,
@@ -1566,7 +1622,7 @@ public class PaymentService(
                     currencyCode: invoice.CurrencyCode,
                     storeCurrencyCode: invoice.StoreCurrencyCode,
                     pricingExchangeRate: invoice.PricingExchangeRate,
-                    paymentMethod: parameters.PaymentMethod,
+                    paymentMethod: normalizedMethod,
                     description: description);
 
                 // Override the date created if custom date provided
@@ -1619,6 +1675,23 @@ public class PaymentService(
         }
 
         return result;
+    }
+
+    private static DateTime ResolvePaymentReceivedTimestamp(DateTime dateReceived)
+    {
+        var utc = dateReceived.Kind == DateTimeKind.Local
+            ? dateReceived.ToUniversalTime()
+            : DateTime.SpecifyKind(dateReceived, DateTimeKind.Utc);
+
+        // Date-only values (midnight) should not sort ahead of same-day invoices on statements.
+        if (utc.TimeOfDay == TimeSpan.Zero)
+        {
+            var now = DateTime.UtcNow;
+            var withTime = utc.Date.Add(now.TimeOfDay);
+            return withTime > now ? now : withTime;
+        }
+
+        return utc;
     }
 
     private static bool BackfillSettlementAndRisk(Payment existingPayment, RecordPaymentParameters parameters)

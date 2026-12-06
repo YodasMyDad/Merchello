@@ -749,4 +749,131 @@ describe("CheckoutEngine", () => {
 
     container.remove();
   });
+
+  it("shows discount rejection warnings instead of false green success when a code is stripped", async () => {
+    const payload = createPayload();
+    const engine = new CheckoutEngine(payload, api, new PaymentHost());
+    vi.spyOn(api, "applyDiscount").mockResolvedValue({
+      success: true,
+      basket: {
+        ...payload.state.basket,
+        appliedDiscounts: [],
+      },
+      warnings: ['Discount code "VIP20" cannot be combined with your existing discount.'],
+    });
+
+    engine.setDiscountCodeInput("VIP20");
+    await engine.applyDiscountCode();
+
+    expect(engine.state.discountSuccess).toBe("");
+    expect(engine.state.discountError).toContain("cannot be combined");
+  });
+
+  it("toggles OrderBump on and off and invalidates active payment session on upsell mutations", async () => {
+    const bumpProduct = {
+      productId: "prod-bump-1",
+      productRootId: "root-bump-1",
+      name: "Shipping Protection",
+      sku: "PROT-1",
+      price: 4.99,
+      formattedPrice: "$4.99",
+      priceIncludesTax: false,
+      taxRate: 0,
+      taxAmount: 0,
+      formattedTaxAmount: "$0.00",
+      onSale: false,
+      availableForPurchase: true,
+      hasVariants: false,
+    };
+    const payload = createPayload({
+      isDigitalOnly: true,
+      requiresShipping: false,
+      hasDigitalProducts: true,
+      isLoggedIn: true,
+      upsells: {
+        inline: [],
+        interstitial: [],
+        orderBump: [
+          {
+            upsellRuleId: "rule-bump",
+            heading: "Protect your order",
+            checkoutMode: "OrderBump",
+            defaultChecked: false,
+            products: [bumpProduct],
+          },
+        ],
+      },
+    });
+
+    const addSpy = vi.spyOn(api, "addProductToBasket").mockResolvedValue({ success: true });
+    const removeSpy = vi.spyOn(api, "removeLineItemFromBasket").mockResolvedValue({ success: true });
+    vi.spyOn(api, "trackUpsellEvents").mockResolvedValue();
+    const stateSpy = vi.spyOn(api, "getState").mockResolvedValue({
+      ...payload.state,
+      basket: {
+        ...payload.state.basket,
+        lineItems: [
+          ...payload.state.basket.lineItems,
+          {
+            ...payload.state.basket.lineItems[0],
+            id: "li-bump-1",
+            productId: "prod-bump-1",
+            sku: "PROT-1",
+            name: "Shipping Protection",
+            productRootName: "Shipping Protection",
+          },
+        ],
+        displayTotal: 49.99,
+      },
+    });
+
+    const engine = new CheckoutEngine(payload, api, new PaymentHost());
+    await engine.toggleOrderBump(bumpProduct, "rule-bump", true);
+    expect(addSpy).toHaveBeenCalledWith("prod-bump-1", 1);
+    expect(engine.findMatchingBasketLineItem(bumpProduct)?.id).toBe("li-bump-1");
+
+    stateSpy.mockResolvedValue({
+      ...payload.state,
+      basket: payload.state.basket,
+    });
+    await engine.toggleOrderBump(bumpProduct, "rule-bump", false);
+    expect(removeSpy).toHaveBeenCalledWith("li-bump-1");
+    expect(engine.findMatchingBasketLineItem(bumpProduct)).toBeNull();
+  });
+
+  it("emits coupon in checkout:begin, discount_value on coupon_applied, and checkout:coupon_removed", async () => {
+    const events: Array<{ name: string; payload: Record<string, unknown> }> = [];
+    const payload = createPayload();
+    payload.state.basket.appliedDiscounts = [
+      {
+        id: "disc-1",
+        name: "Save 10",
+        code: "SAVE10",
+        amount: 4,
+        formattedAmount: "$4.00",
+        isAutomatic: false,
+      },
+    ];
+
+    vi.spyOn(api, "getRegions").mockResolvedValue([]);
+    vi.spyOn(api, "removeDiscount").mockResolvedValue({
+      success: true,
+      basket: { ...payload.state.basket, appliedDiscounts: [] },
+    });
+
+    const engine = new CheckoutEngine(payload, api, new PaymentHost());
+    const unsub = window.MerchelloCheckout?.onAny((name, data) => {
+      events.push({ name, payload: data });
+    });
+
+    await engine.bootstrap();
+    await engine.removeDiscount("disc-1");
+    unsub?.();
+
+    const beginEvent = events.find((e) => e.name === "checkout:begin");
+    expect(beginEvent?.payload.coupon).toBe("SAVE10");
+
+    const removedEvent = events.find((e) => e.name === "checkout:coupon_removed");
+    expect(removedEvent?.payload.coupon).toBe("SAVE10");
+  });
 });

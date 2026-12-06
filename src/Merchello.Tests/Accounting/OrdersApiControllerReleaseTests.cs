@@ -1,4 +1,5 @@
 using Merchello.Controllers;
+using Merchello.Core.Accounting.Extensions;
 using Merchello.Core.Accounting.Models;
 using Merchello.Core.Accounting.Services.Interfaces;
 using Merchello.Core.AddressLookup.Services.Interfaces;
@@ -130,6 +131,64 @@ public class OrdersApiControllerReleaseTests
         dto.Released.ShouldBeTrue();
         dto.AlreadyReleased.ShouldBeFalse();
         dto.FulfilmentProviderReference.ShouldBe("SUP-NEW");
+    }
+
+    [Fact]
+    public async Task RetryOrderFulfillment_OrderNotFound_ReturnsNotFound()
+    {
+        var orderId = Guid.NewGuid();
+        var result = CreateErrorResult<Order>($"Order {orderId} not found.");
+
+        _fulfilmentSubmissionServiceMock
+            .Setup(x => x.RetryOrderAsync(orderId, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(result);
+
+        var actionResult = await _controller.RetryOrderFulfillment(orderId, CancellationToken.None);
+
+        var notFound = actionResult.ShouldBeOfType<NotFoundObjectResult>();
+        notFound.Value.ShouldBe($"Order {orderId} not found.");
+    }
+
+    [Fact]
+    public async Task RetryOrderFulfillment_Success_ReturnsSubmittedResponse()
+    {
+        var orderId = Guid.NewGuid();
+        var result = new CrudResult<Order>
+        {
+            ResultObject = new Order
+            {
+                Id = orderId,
+                FulfilmentProviderReference = "3PL-RETRY-1"
+            },
+            Messages =
+            [
+                new ResultMessage
+                {
+                    ResultMessageType = ResultMessageType.Success,
+                    Message = "Order submitted to fulfilment provider."
+                }
+            ]
+        };
+
+        _fulfilmentSubmissionServiceMock
+            .Setup(x => x.RetryOrderAsync(orderId, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(result);
+
+        var actionResult = await _controller.RetryOrderFulfillment(orderId, CancellationToken.None);
+
+        var ok = actionResult.ShouldBeOfType<OkObjectResult>();
+        var dto = ok.Value.ShouldBeOfType<Core.Accounting.Dtos.RetryFulfillmentResultDto>();
+        dto.OrderId.ShouldBe(orderId);
+        dto.Submitted.ShouldBeTrue();
+        dto.AlreadySubmitted.ShouldBeFalse();
+        dto.FulfilmentProviderReference.ShouldBe("3PL-RETRY-1");
+    }
+
+    [Fact]
+    public void OrderStatusExtensions_FulfilmentFailed_HasExpectedLabelAndCssClass()
+    {
+        OrderStatus.FulfilmentFailed.ToLabel().ShouldBe("Fulfilment Failed");
+        OrderStatus.FulfilmentFailed.ToCssClass().ShouldBe("danger");
     }
 
     private static CrudResult<T> CreateErrorResult<T>(string message)

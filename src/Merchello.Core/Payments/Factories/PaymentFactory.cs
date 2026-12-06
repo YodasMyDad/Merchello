@@ -81,6 +81,7 @@ public class PaymentFactory(ICurrencyService currencyService)
         var amountInStoreCurrency = CalculateAmountInStoreCurrency(
             roundedAmount, currencyCode, storeCurrencyCode, pricingExchangeRate);
 
+        var normalizedMethod = NormalizeManualPaymentMethod(paymentMethod);
         return new Payment
         {
             Id = GuidExtensions.NewSequentialGuid,
@@ -88,13 +89,35 @@ public class PaymentFactory(ICurrencyService currencyService)
             Amount = roundedAmount,
             CurrencyCode = currencyCode,
             AmountInStoreCurrency = amountInStoreCurrency,
-            PaymentMethod = paymentMethod,
+            PaymentMethod = normalizedMethod,
             PaymentProviderAlias = "manual",
             PaymentType = PaymentType.Payment,
             TransactionId = $"MANUAL-{Guid.NewGuid():N}".ToUpperInvariant(),
-            Description = description ?? $"Manual payment: {paymentMethod}",
+            Description = description ?? $"Manual payment: {normalizedMethod}",
             PaymentSuccess = true,
             DateCreated = DateTime.UtcNow
+        };
+    }
+
+    /// <summary>
+    /// Normalizes manual payment method slugs (e.g., "bank_transfer") to human-readable display names.
+    /// </summary>
+    public static string NormalizeManualPaymentMethod(string paymentMethod)
+    {
+        if (string.IsNullOrWhiteSpace(paymentMethod))
+        {
+            return "Manual Payment";
+        }
+
+        return paymentMethod.Trim().ToLowerInvariant() switch
+        {
+            "cash" => "Cash",
+            "check" or "cheque" => "Check",
+            "bank_transfer" or "bank transfer" => "Bank Transfer",
+            "credit_card_manual" => "Credit Card (Manual)",
+            "paypal_manual" => "PayPal (Manual)",
+            "other" => "Other",
+            _ => paymentMethod.Trim()
         };
     }
 
@@ -122,6 +145,7 @@ public class PaymentFactory(ICurrencyService currencyService)
             Amount = -roundedRefund, // Negative for refund
             CurrencyCode = currencyCode,
             AmountInStoreCurrency = refundAmountInStoreCurrency.HasValue ? -refundAmountInStoreCurrency : null,
+            PaymentMethod = originalPayment.PaymentMethod,
             PaymentProviderAlias = originalPayment.PaymentProviderAlias,
             PaymentType = isPartialRefund ? PaymentType.PartialRefund : PaymentType.Refund,
             TransactionId = transactionId,

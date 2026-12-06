@@ -94,7 +94,10 @@ public class StorefrontApiController(
             {
                 Basket = result.Basket,
                 LinkedSku = result.ProductLineItem.Sku,
+                ParentLineItemId = result.ProductLineItem.Id,
                 DiscountPercentage = googleDiscount.DiscountPercentage,
+                DiscountedPrice = googleDiscount.DiscountedPrice > 0 ? googleDiscount.DiscountedPrice : null,
+                CurrencyCode = googleDiscount.CurrencyCode,
                 DiscountCode = googleDiscount.DiscountCode,
                 OfferId = googleDiscount.OfferId,
                 CountryCode = countryCode
@@ -102,10 +105,10 @@ public class StorefrontApiController(
 
             if (discountResult.Success && discountResult.ResultObject != null)
             {
-                await checkoutService.SaveBasketAsync(new SaveBasketParameters
-                {
-                    Basket = discountResult.ResultObject
-                }, ct);
+                result = AddProductWithAddonsResult.Successful(
+                    discountResult.ResultObject,
+                    result.ProductLineItem,
+                    result.AddonLineItems);
             }
         }
 

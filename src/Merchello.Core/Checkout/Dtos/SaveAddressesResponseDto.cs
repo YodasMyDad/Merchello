@@ -13,4 +13,9 @@ public class SaveAddressesResponseDto
     /// The updated basket with recalculated totals and any automatic discounts applied.
     /// </summary>
     public CheckoutBasketDto? Basket { get; set; }
+
+    /// <summary>
+    /// User-facing warnings (e.g., discount codes invalidated after address update).
+    /// </summary>
+    public List<string> Warnings { get; set; } = [];
 }

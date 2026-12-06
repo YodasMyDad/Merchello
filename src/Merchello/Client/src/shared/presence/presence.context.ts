@@ -2,7 +2,7 @@ import { UmbContextBase } from "@umbraco-cms/backoffice/class-api";
 import type { UmbControllerHost } from "@umbraco-cms/backoffice/controller-api";
 import { UMB_AUTH_CONTEXT } from "@umbraco-cms/backoffice/auth";
 import { UMB_CURRENT_USER_CONTEXT } from "@umbraco-cms/backoffice/current-user";
-import { UmbArrayState } from "@umbraco-cms/backoffice/observable-api";
+import { UmbArrayState, UmbStringState } from "@umbraco-cms/backoffice/observable-api";
 import { HubConnectionBuilder, HubConnectionState, type HubConnection } from "@umbraco-cms/backoffice/external/signalr";
 import { MERCHELLO_PRESENCE_CONTEXT } from "./presence.context-token.js";
 import type { PresenceUser } from "./presence.types.js";
@@ -21,6 +21,9 @@ export class MerchelloPresenceContext extends UmbContextBase {
   #presenceUsers = new UmbArrayState<PresenceUser>([], (u) => u.userKey);
   readonly presenceUsers = this.#presenceUsers.asObservable();
 
+  #currentUserKeyState = new UmbStringState(undefined);
+  readonly currentUserKey$ = this.#currentUserKeyState.asObservable();
+
   get currentUserKey(): string | undefined {
     return this.#currentUserKey;
   }
@@ -32,6 +35,7 @@ export class MerchelloPresenceContext extends UmbContextBase {
       this.observe(context?.currentUser, (user) => {
         if (user) {
           this.#currentUserKey = user.unique;
+          this.#currentUserKeyState.setValue(user.unique);
         }
       }, "_currentUser");
     });
@@ -170,6 +174,8 @@ export class MerchelloPresenceContext extends UmbContextBase {
 
       this.#startHeartbeat();
     } catch (err) {
+      this.#connection = undefined;
+      this.#currentEntityKey = undefined;
       if (!this.#destroyed) {
         console.error("[MerchelloPresence] Failed to connect:", err);
       }

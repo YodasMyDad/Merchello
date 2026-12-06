@@ -32,4 +32,5 @@ public class FulfillmentLineItemDto
     public int RemainingQuantity => OrderedQuantity - ShippedQuantity - PreparingQuantity;
     public string? ImageUrl { get; set; }
     public decimal Amount { get; set; }
+    public List<FulfillmentAddonDto> Addons { get; set; } = [];
 }

@@ -1,11 +1,19 @@
-import { LitElement, html, css } from "@umbraco-cms/backoffice/external/lit";
+import { LitElement, html, css, nothing } from "@umbraco-cms/backoffice/external/lit";
 import { customElement, state } from "@umbraco-cms/backoffice/external/lit";
 import { UmbElementMixin } from "@umbraco-cms/backoffice/element-api";
 import { UMB_MODAL_MANAGER_CONTEXT, UMB_CONFIRM_MODAL } from "@umbraco-cms/backoffice/modal";
 import type { UmbModalManagerContext } from "@umbraco-cms/backoffice/modal";
 import { UMB_NOTIFICATION_CONTEXT } from "@umbraco-cms/backoffice/notification";
 import type { UmbNotificationContext } from "@umbraco-cms/backoffice/notification";
-import type { OrderListItemDto, OrderStatsDto, OrderListParams, OrderColumnKey } from "@orders/types/order.types.js";
+import type {
+  OrderListItemDto,
+  OrderStatsDto,
+  OrderListParams,
+  OrderColumnKey,
+  OrderSortBy,
+  OrderSortDir,
+  OrderSortChangeEventDetail,
+} from "@orders/types/order.types.js";
 import { MerchelloApi } from "@api/merchello-api.js";
 import { getStoreSettings } from "@api/store-settings.js";
 import type { PaginationState, PageChangeEventDetail } from "@shared/types/pagination.types.js";
@@ -17,9 +25,14 @@ import type { OrderClickEventDetail } from "@orders/components/order-table.eleme
 import { MERCHELLO_EXPORT_MODAL } from "@orders/modals/export-modal.token.js";
 import { MERCHELLO_CREATE_ORDER_MODAL } from "@orders/modals/create-order-modal.token.js";
 import { MERCHELLO_EDIT_ORDER_MODAL } from "@orders/modals/edit-order-modal.token.js";
-import { navigateToOrderDetail, navigateToOutstandingList } from "@shared/utils/navigation.js";
+import { getOutstandingListHref, navigateToOrderDetail } from "@shared/utils/navigation.js";
 import { formatCurrency } from "@shared/utils/formatting.js";
 import { collectionLayoutStyles } from "@shared/styles/collection-layout.styles.js";
+
+type OrderListTab = "all" | "readyToShip" | "unfulfilled" | "unpaid" | "cancelled";
+
+const VALID_TABS = new Set<OrderListTab>(["all", "readyToShip", "unfulfilled", "unpaid", "cancelled"]);
+const VALID_SORT_BY = new Set<OrderSortBy>(["date", "total", "customer", "invoiceNumber"]);
 
 @customElement("merchello-orders-list")
 export class MerchelloOrdersListElement extends UmbElementMixin(LitElement) {
@@ -30,16 +43,21 @@ export class MerchelloOrdersListElement extends UmbElementMixin(LitElement) {
   @state() private _pageSize: number = 50;
   @state() private _totalItems: number = 0;
   @state() private _totalPages: number = 0;
-  @state() private _activeTab: string = "all";
+  @state() private _activeTab: OrderListTab = "all";
   @state() private _selectedOrders: Set<string> = new Set();
   @state() private _stats: OrderStatsDto | null = null;
+  @state() private _isLoadingStats = true;
   @state() private _searchTerm: string = "";
+  @state() private _pendingSearchTerm: string = "";
+  @state() private _sortBy: OrderSortBy = "date";
+  @state() private _sortDir: OrderSortDir = "desc";
   @state() private _isDeleting: boolean = false;
 
   private _searchDebounceTimer: ReturnType<typeof setTimeout> | null = null;
   #modalManager?: UmbModalManagerContext;
   #notificationContext?: UmbNotificationContext;
   #isConnected = false;
+  #loadRequestId = 0;
 
   constructor() {
     super();
@@ -54,7 +72,64 @@ export class MerchelloOrdersListElement extends UmbElementMixin(LitElement) {
   override connectedCallback(): void {
     super.connectedCallback();
     this.#isConnected = true;
+    this._readStateFromUrl();
     this._initializeAndLoad();
+  }
+
+  private _readStateFromUrl(): void {
+    const params = new URLSearchParams(window.location.search);
+
+    const tab = params.get("tab") as OrderListTab | null;
+    if (tab && VALID_TABS.has(tab)) {
+      this._activeTab = tab;
+    }
+
+    const search = params.get("search");
+    if (search) {
+      this._searchTerm = search;
+      this._pendingSearchTerm = search;
+    }
+
+    const sortBy = params.get("sortBy") as OrderSortBy | null;
+    if (sortBy && VALID_SORT_BY.has(sortBy)) {
+      this._sortBy = sortBy;
+    }
+
+    const sortDir = params.get("sortDir");
+    if (sortDir === "asc" || sortDir === "desc") {
+      this._sortDir = sortDir;
+    }
+
+    const pageParam = Number.parseInt(params.get("page") ?? "", 10);
+    if (Number.isFinite(pageParam) && pageParam >= 1) {
+      this._page = pageParam;
+    }
+  }
+
+  private _syncStateToUrl(): void {
+    const params = new URLSearchParams();
+
+    if (this._activeTab !== "all") {
+      params.set("tab", this._activeTab);
+    }
+    if (this._searchTerm.trim()) {
+      params.set("search", this._searchTerm.trim());
+    }
+    if (this._sortBy !== "date") {
+      params.set("sortBy", this._sortBy);
+    }
+    if (this._sortDir !== "desc") {
+      params.set("sortDir", this._sortDir);
+    }
+    if (this._page > 1) {
+      params.set("page", String(this._page));
+    }
+
+    const queryString = params.toString();
+    const nextUrl = `${window.location.pathname}${queryString ? `?${queryString}` : ""}`;
+    if (nextUrl !== `${window.location.pathname}${window.location.search}`) {
+      history.replaceState(history.state, "", nextUrl);
+    }
   }
 
   private async _initializeAndLoad(): Promise<void> {
@@ -70,18 +145,21 @@ export class MerchelloOrdersListElement extends UmbElementMixin(LitElement) {
     this.#isConnected = false;
     if (this._searchDebounceTimer) {
       clearTimeout(this._searchDebounceTimer);
+      this._searchDebounceTimer = null;
     }
   }
 
   private async _loadOrders(): Promise<void> {
+    const requestId = ++this.#loadRequestId;
     this._isLoading = true;
     this._errorMessage = null;
+    this._syncStateToUrl();
 
     const params: OrderListParams = {
       page: this._page,
       pageSize: this._pageSize,
-      sortBy: "date",
-      sortDir: "desc",
+      sortBy: this._sortBy,
+      sortDir: this._sortDir,
     };
 
     // Apply search filter
@@ -89,18 +167,24 @@ export class MerchelloOrdersListElement extends UmbElementMixin(LitElement) {
       params.search = this._searchTerm.trim();
     }
 
-    // Apply tab filters
-    if (this._activeTab === "unfulfilled") {
+    // Apply tab filters (active-only on operational fulfillment/payment queues so cancelled orders don't pollute them)
+    if (this._activeTab === "readyToShip") {
+      params.paymentStatus = "paid";
       params.fulfillmentStatus = "unfulfilled";
+      params.cancellationStatus = "active";
+    } else if (this._activeTab === "unfulfilled") {
+      params.fulfillmentStatus = "unfulfilled";
+      params.cancellationStatus = "active";
     } else if (this._activeTab === "unpaid") {
       params.paymentStatus = "unpaid";
+      params.cancellationStatus = "active";
     } else if (this._activeTab === "cancelled") {
       params.cancellationStatus = "cancelled";
     }
 
     const { data, error } = await MerchelloApi.getOrders(params);
 
-    if (!this.#isConnected) return;
+    if (!this.#isConnected || requestId !== this.#loadRequestId) return;
 
     if (error) {
       this._errorMessage = error.message;
@@ -122,15 +206,35 @@ export class MerchelloOrdersListElement extends UmbElementMixin(LitElement) {
   }
 
   private async _loadStats(): Promise<void> {
+    this._isLoadingStats = true;
     const { data } = await MerchelloApi.getOrderStats();
     if (!this.#isConnected) return;
     if (data) {
       this._stats = data;
     }
+    this._isLoadingStats = false;
   }
 
-  private _handleTabClick(tab: string): void {
+  private _clearPendingSearchTimer(): void {
+    if (this._searchDebounceTimer) {
+      clearTimeout(this._searchDebounceTimer);
+      this._searchDebounceTimer = null;
+    }
+  }
+
+  private _handleTabClick(tab: OrderListTab): void {
+    if (this._activeTab === tab) return;
+    this._clearPendingSearchTimer();
+    this._searchTerm = this._pendingSearchTerm;
     this._activeTab = tab;
+    this._page = 1;
+    this._selectedOrders = new Set();
+    this._loadOrders();
+  }
+
+  private _handleSortChange(e: CustomEvent<OrderSortChangeEventDetail>): void {
+    this._sortBy = e.detail.sortBy;
+    this._sortDir = e.detail.sortDir;
     this._page = 1;
     this._selectedOrders = new Set();
     this._loadOrders();
@@ -138,21 +242,32 @@ export class MerchelloOrdersListElement extends UmbElementMixin(LitElement) {
 
   private _handleSearchInput(e: Event): void {
     const input = e.target as HTMLInputElement;
-    const value = input.value;
+    this._pendingSearchTerm = input.value;
 
     // Debounce search to avoid excessive API calls
-    if (this._searchDebounceTimer) {
-      clearTimeout(this._searchDebounceTimer);
-    }
+    this._clearPendingSearchTimer();
 
     this._searchDebounceTimer = setTimeout(() => {
-      this._searchTerm = value;
+      this._searchTerm = this._pendingSearchTerm;
       this._page = 1;
+      this._selectedOrders = new Set();
       this._loadOrders();
     }, 300);
   }
 
   private _handleSearchClear(): void {
+    this._clearPendingSearchTimer();
+    this._pendingSearchTerm = "";
+    this._searchTerm = "";
+    this._page = 1;
+    this._selectedOrders = new Set();
+    this._loadOrders();
+  }
+
+  private _handleClearAllFilters(): void {
+    this._clearPendingSearchTimer();
+    this._activeTab = "all";
+    this._pendingSearchTerm = "";
     this._searchTerm = "";
     this._page = 1;
     this._selectedOrders = new Set();
@@ -187,18 +302,14 @@ export class MerchelloOrdersListElement extends UmbElementMixin(LitElement) {
     return this._activeTab !== "all" || this._searchTerm.trim().length > 0;
   }
 
-  private _handleOutstandingClick(): void {
-    navigateToOutstandingList();
-  }
-
   private async _handleDeleteSelected(): Promise<void> {
     const count = this._selectedOrders.size;
     if (count === 0) return;
 
     const modalContext = this.#modalManager?.open(this, UMB_CONFIRM_MODAL, {
       data: {
-        headline: "Delete Orders",
-        content: `Are you sure you want to delete ${count} order${count !== 1 ? "s" : ""}? This action cannot be undone.`,
+        headline: `Delete ${count} order${count !== 1 ? "s" : ""}`,
+        content: `Delete ${count} selected order${count !== 1 ? "s" : ""}? Reserved stock will be released and the order${count !== 1 ? "s" : ""} will be removed from active views. This action cannot be undone.`,
         confirmLabel: "Delete",
         color: "danger",
       },
@@ -214,23 +325,42 @@ export class MerchelloOrdersListElement extends UmbElementMixin(LitElement) {
     this._isDeleting = true;
 
     const ids = Array.from(this._selectedOrders);
-    const { error } = await MerchelloApi.deleteOrders(ids);
+    const { data, error } = await MerchelloApi.deleteOrders(ids);
 
     if (!this.#isConnected) return;
 
     this._isDeleting = false;
 
     if (error) {
-      this._errorMessage = `Failed to delete orders: ${error.message}`;
       this.#notificationContext?.peek("danger", {
-        data: { headline: "Failed to delete", message: error.message || "Could not delete orders" }
+        data: { headline: "Failed to delete", message: error.message || "Could not delete orders" },
       });
       return;
     }
 
-    this.#notificationContext?.peek("positive", {
-      data: { headline: "Orders deleted", message: `${count} order${count !== 1 ? "s" : ""} deleted successfully` }
-    });
+    const deletedCount = data?.deletedCount ?? count;
+    if (deletedCount === 0) {
+      this.#notificationContext?.peek("warning", {
+        data: {
+          headline: "No orders deleted",
+          message: "Selected orders were already deleted or could not be removed.",
+        },
+      });
+    } else if (deletedCount < count) {
+      this.#notificationContext?.peek("warning", {
+        data: {
+          headline: "Partially deleted",
+          message: `Deleted ${deletedCount} of ${count} selected orders.`,
+        },
+      });
+    } else {
+      this.#notificationContext?.peek("positive", {
+        data: {
+          headline: "Orders deleted",
+          message: `${deletedCount} order${deletedCount !== 1 ? "s" : ""} deleted successfully.`,
+        },
+      });
+    }
 
     // Clear selection and reload
     this._selectedOrders = new Set();
@@ -241,9 +371,25 @@ export class MerchelloOrdersListElement extends UmbElementMixin(LitElement) {
   private async _handleExport(): Promise<void> {
     if (!this.#modalManager) return;
 
-    this.#modalManager.open(this, MERCHELLO_EXPORT_MODAL, {
+    const modal = this.#modalManager.open(this, MERCHELLO_EXPORT_MODAL, {
       data: {},
     });
+
+    const result = await modal.onSubmit().catch(() => undefined);
+    if (!this.#isConnected) return;
+
+    if (result?.exported) {
+      const countText =
+        typeof result.count === "number"
+          ? `${result.count} order${result.count !== 1 ? "s" : ""}`
+          : "Orders";
+      this.#notificationContext?.peek("positive", {
+        data: {
+          headline: "Export complete",
+          message: `${countText} exported to CSV.`,
+        },
+      });
+    }
   }
 
   private async _handleCreateOrder(): Promise<void> {
@@ -257,24 +403,26 @@ export class MerchelloOrdersListElement extends UmbElementMixin(LitElement) {
     if (!this.#isConnected) return;
 
     if (result?.isCreated && result.invoiceId) {
-      // Refresh the list to show the new order
-      this._loadOrders();
-      this._loadStats();
-
       if (result.shouldOpenEdit) {
+        // Refresh list once so the newly created draft appears immediately behind the edit modal
+        this._loadOrders();
+        this._loadStats();
+
         // Open the edit modal to add products, discounts, etc.
         const editModal = this.#modalManager.open(this, MERCHELLO_EDIT_ORDER_MODAL, {
           data: { invoiceId: result.invoiceId },
         });
 
-        await editModal.onSubmit().catch(() => undefined);
+        const editResult = await editModal.onSubmit().catch(() => undefined);
         if (!this.#isConnected) return;
 
-        // Refresh again after editing
-        this._loadOrders();
-        this._loadStats();
+        // Only reload again if the edit modal saved changes
+        if (editResult?.isSaved) {
+          this._loadOrders();
+          this._loadStats();
+        }
       } else {
-        // Navigate to the order detail (legacy behavior)
+        // Navigate to the order detail
         navigateToOrderDetail(result.invoiceId);
       }
     }
@@ -320,6 +468,14 @@ export class MerchelloOrdersListElement extends UmbElementMixin(LitElement) {
           icon="icon-search"
           headline="No orders match your filters"
           message="Try a different search term or clear filters.">
+          <uui-button
+            slot="actions"
+            look="secondary"
+            label="Clear filters"
+            @click=${this._handleClearAllFilters}
+          >
+            Clear filters
+          </uui-button>
         </merchello-empty-state>
       `;
     }
@@ -340,9 +496,13 @@ export class MerchelloOrdersListElement extends UmbElementMixin(LitElement) {
         .columns=${this._tableColumns}
         .selectable=${true}
         .clickable=${true}
+        .sortable=${true}
+        .sortBy=${this._sortBy}
+        .sortDir=${this._sortDir}
         .selectedIds=${Array.from(this._selectedOrders)}
         @order-click=${this._handleOrderClick}
         @selection-change=${this._handleSelectionChange}
+        @sort-change=${this._handleSortChange}
       ></merchello-order-table>
 
       <!-- Pagination -->
@@ -379,7 +539,7 @@ export class MerchelloOrdersListElement extends UmbElementMixin(LitElement) {
                 <uui-icon name="icon-receipt-dollar"></uui-icon>
               </div>
               <div class="stat-details">
-                <div class="stat-number">${this._stats?.ordersToday ?? 0}</div>
+                <div class="stat-number">${this._isLoadingStats && !this._stats ? "—" : (this._stats?.ordersToday ?? 0)}</div>
                 <div class="stat-label">Orders Today</div>
               </div>
             </div>
@@ -390,8 +550,8 @@ export class MerchelloOrdersListElement extends UmbElementMixin(LitElement) {
                 <uui-icon name="icon-box"></uui-icon>
               </div>
               <div class="stat-details">
-                <div class="stat-number">${this._stats?.itemsOrderedToday ?? 0}</div>
-                <div class="stat-label">Items Ordered</div>
+                <div class="stat-number">${this._isLoadingStats && !this._stats ? "—" : (this._stats?.itemsOrderedToday ?? 0)}</div>
+                <div class="stat-label">Items Ordered Today</div>
               </div>
             </div>
           </uui-box>
@@ -401,29 +561,32 @@ export class MerchelloOrdersListElement extends UmbElementMixin(LitElement) {
                 <uui-icon name="icon-check"></uui-icon>
               </div>
               <div class="stat-details">
-                <div class="stat-number">${this._stats?.ordersFulfilledToday ?? 0}</div>
-                <div class="stat-label">Orders Fulfilled</div>
+                <div class="stat-number">${this._isLoadingStats && !this._stats ? "—" : (this._stats?.ordersFulfilledToday ?? 0)}</div>
+                <div class="stat-label">Orders Fulfilled Today</div>
               </div>
             </div>
           </uui-box>
           <uui-box class="stat-box--outstanding">
-            <button
-              type="button"
-              class="stat-button"
+            <a
+              class="stat-link"
+              href=${getOutstandingListHref({ accountCustomersOnly: false })}
               aria-label="View outstanding invoices"
-              @click=${this._handleOutstandingClick}
             >
               <div class="stat-content stat-content--clickable">
                 <div class="stat-icon stat-icon--outstanding">
                   <uui-icon name="icon-timer"></uui-icon>
                 </div>
                 <div class="stat-details">
-                  <div class="stat-number">${formatCurrency(this._stats?.totalOutstandingValue ?? 0, this._stats?.currencyCode || undefined)}</div>
+                  <div class="stat-number">
+                    ${this._isLoadingStats && !this._stats
+                      ? "—"
+                      : formatCurrency(this._stats?.totalOutstandingValue ?? 0, this._stats?.currencyCode || undefined)}
+                  </div>
                   <div class="stat-label">Outstanding${this._stats?.outstandingInvoiceCount ? ` (${this._stats.outstandingInvoiceCount})` : ""}</div>
-                  ${this._stats?.overdueInvoiceCount ? html`<div class="stat-overdue">${this._stats.overdueInvoiceCount} overdue</div>` : ""}
+                  ${this._stats?.overdueInvoiceCount ? html`<div class="stat-overdue">${this._stats.overdueInvoiceCount} overdue</div>` : nothing}
                 </div>
               </div>
-            </button>
+            </a>
           </uui-box>
         </div>
 
@@ -434,12 +597,12 @@ export class MerchelloOrdersListElement extends UmbElementMixin(LitElement) {
               <uui-input
                 type="text"
                 placeholder="Search orders by invoice #, name, postcode, or email..."
-                .value=${this._searchTerm}
+                .value=${this._pendingSearchTerm}
                 @input=${this._handleSearchInput}
                 label="Search orders"
               >
                 <uui-icon name="icon-search" slot="prepend"></uui-icon>
-                ${this._searchTerm
+                ${this._pendingSearchTerm
                   ? html`
                       <uui-button
                         slot="append"
@@ -451,7 +614,7 @@ export class MerchelloOrdersListElement extends UmbElementMixin(LitElement) {
                         <uui-icon name="icon-wrong"></uui-icon>
                       </uui-button>
                     `
-                  : ""}
+                  : nothing}
               </uui-input>
             </div>
             <div class="header-actions">
@@ -467,7 +630,7 @@ export class MerchelloOrdersListElement extends UmbElementMixin(LitElement) {
                       ${this._isDeleting ? "Deleting..." : `Delete (${this._selectedOrders.size})`}
                     </uui-button>
                   `
-                : ""}
+                : nothing}
               <uui-button look="secondary" label="Export" @click=${this._handleExport}>Export</uui-button>
               <uui-button look="primary" color="positive" label="Create order" @click=${this._handleCreateOrder}>Create order</uui-button>
             </div>
@@ -480,6 +643,13 @@ export class MerchelloOrdersListElement extends UmbElementMixin(LitElement) {
               @click=${() => this._handleTabClick("all")}
             >
               All
+            </uui-tab>
+            <uui-tab
+              label="Ready to ship"
+              ?active=${this._activeTab === "readyToShip"}
+              @click=${() => this._handleTabClick("readyToShip")}
+            >
+              Ready to ship
             </uui-tab>
             <uui-tab
               label="Unfulfilled"
@@ -574,32 +744,36 @@ export class MerchelloOrdersListElement extends UmbElementMixin(LitElement) {
     }
 
     .stat-icon--outstanding {
-      background: var(--uui-color-warning-standalone);
-      color: var(--uui-color-warning-contrast);
+      background: var(--merchello-color-warning-status-background, #8a6500);
+      color: #fff;
     }
 
     .stat-box--outstanding {
       --uui-box-default-padding: 0;
     }
 
-    .stat-button {
+    .stat-link {
+      display: block;
       width: 100%;
-      border: 0;
-      background: transparent;
+      box-sizing: border-box;
       padding: var(--uui-size-space-4);
       border-radius: inherit;
       text-align: left;
+      text-decoration: none;
       cursor: pointer;
       transition: transform 0.15s ease, box-shadow 0.15s ease;
       color: inherit;
-      font: inherit;
     }
 
-    .stat-button:hover,
-    .stat-button:focus-visible {
+    .stat-link:hover {
       transform: translateY(-2px);
       box-shadow: 0 4px 8px rgba(0, 0, 0, 0.08);
-      outline: none;
+    }
+
+    .stat-link:focus-visible {
+      outline: 2px solid var(--uui-color-interactive);
+      outline-offset: -2px;
+      box-shadow: 0 4px 8px rgba(0, 0, 0, 0.08);
     }
 
     .stat-content--clickable {
@@ -616,6 +790,8 @@ export class MerchelloOrdersListElement extends UmbElementMixin(LitElement) {
       display: flex;
       flex-direction: column;
       gap: var(--uui-size-space-1);
+      min-width: 0;
+      overflow: hidden;
     }
 
     .stat-number {

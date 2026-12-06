@@ -27,6 +27,12 @@ public class TaxableItemWithDiscounts
     public decimal LinkedDiscount { get; init; }
 
     /// <summary>
+    /// Whether this item is subject to tax. Non-taxable items still participate in
+    /// order-level discount pro-rating so unlinked discounts do not shift 100% onto taxable items.
+    /// </summary>
+    public bool IsTaxable { get; init; } = true;
+
+    /// <summary>
     /// Pre-tax equivalent of after-tax discounts for this item.
     /// This is the reverse-calculated amount that needs to be excluded from taxable base.
     /// </summary>

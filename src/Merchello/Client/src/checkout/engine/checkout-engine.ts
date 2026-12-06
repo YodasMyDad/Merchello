@@ -4,6 +4,7 @@ import type {
   CheckoutBasketDto,
   CheckoutEngineState,
   CheckoutInitialPayload,
+  CheckoutLineItemDto,
   CheckoutShippingOptionDto,
   CheckoutStateDto,
   ExpressQuoteRequestDto,
@@ -172,6 +173,7 @@ export class CheckoutEngine extends EventTarget {
   };
   private _termsCache = new Map<string, string>();
   private _trackedImpressions = new Set<string>();
+  private _initializedDefaultBumpProducts = new Set<string>();
   private _lastCapturedEmail = "";
   private _lastCapturedAddressHash = "";
   private _lastUpsellCountryCode = "";
@@ -277,6 +279,7 @@ export class CheckoutEngine extends EventTarget {
       removingDiscountId: null,
       discountError: "",
       discountSuccess: "",
+      discountWarnings: [],
 
       paymentMethods: standardMethods,
       savedPaymentMethods: savedMethods,
@@ -294,10 +297,13 @@ export class CheckoutEngine extends EventTarget {
       expressConfig: dto.expressConfig ?? null,
 
       upsells: dto.upsells ?? { inline: [], interstitial: [], orderBump: [] },
-      isInterstitialDismissed: (dto.upsells?.interstitial?.length ?? 0) === 0,
+      isInterstitialDismissed: !(dto.upsells?.interstitial ?? []).some(
+        (u) => u.products.length > 0 || Boolean(u.message?.trim()),
+      ),
       isInlineUpsellsCollapsed: false,
       selectedUpsellVariants: {},
       addingUpsellProductId: null,
+      removingLineItemId: null,
       addedUpsellRootIds: [],
 
       isTermsModalOpen: false,
@@ -372,7 +378,10 @@ export class CheckoutEngine extends EventTarget {
   }
 
   public get showInterstitial(): boolean {
-    return !this._state.isInterstitialDismissed && this._state.upsells.interstitial.length > 0;
+    if (this._state.isInterstitialDismissed) return false;
+    return this._state.upsells.interstitial.some(
+      (u) => u.products.length > 0 || Boolean(u.message?.trim()),
+    );
   }
 
   public get isWidgetOwnedSubmit(): boolean {
@@ -483,6 +492,8 @@ export class CheckoutEngine extends EventTarget {
     if (this.selectedPaymentMethod) {
       void this.onPaymentMethodActivated(this.selectedPaymentMethod);
     }
+
+    await this._applyDefaultCheckedOrderBumps();
   }
 
   public dispose(): void {
@@ -1097,6 +1108,9 @@ export class CheckoutEngine extends EventTarget {
         ...(typeof response.currencyDecimalPlaces === "number"
           ? { currencyDecimalPlaces: response.currencyDecimalPlaces }
           : {}),
+        ...(response.warnings && response.warnings.length > 0
+          ? { discountWarnings: response.warnings }
+          : {}),
       });
 
       this._syncExpressConfigAmounts();
@@ -1148,12 +1162,14 @@ export class CheckoutEngine extends EventTarget {
 
     await this._persistShippingSelections(nextSelections, nextDates);
 
-    emitCheckoutEvent("checkout:shipping_selected", {
+    const shippingEventPayload = {
       shipping_tier: option.name,
       shipping_cost: option.cost,
       currency: this._state.basket.displayCurrencyCode || this._state.basket.currency,
       value: this._state.basket.displayTotal,
-    });
+    };
+    emitCheckoutEvent("checkout:shipping_selected", shippingEventPayload);
+    emitCheckoutEvent("checkout:add_shipping_info", shippingEventPayload);
   }
 
   public async selectDeliveryDate(groupId: string, isoDate: string): Promise<void> {
@@ -1189,36 +1205,75 @@ export class CheckoutEngine extends EventTarget {
     this._patch({ discountCodeInput: code, discountError: "" });
   }
 
+  public dismissDiscountWarnings(): void {
+    this._patch({ discountWarnings: [] });
+  }
+
   public async applyDiscountCode(): Promise<void> {
     const code = this._state.discountCodeInput.trim();
     if (!code || this._state.isApplyingDiscount) {
       return;
     }
 
-    this._patch({ isApplyingDiscount: true, discountError: "", discountSuccess: "" });
+    this._patch({
+      isApplyingDiscount: true,
+      discountError: "",
+      discountSuccess: "",
+      discountWarnings: [],
+    });
     try {
       const response = await this._api.applyDiscount(code);
+      const warnings = (response.warnings ?? []).filter((w) => typeof w === "string" && w.trim().length > 0);
+
       if (!response.success) {
         this._patch({
           isApplyingDiscount: false,
-          discountError: response.message || "Invalid or inapplicable discount code.",
+          discountError: response.message || warnings[0] || "Invalid or inapplicable discount code.",
+          discountWarnings: warnings.length > 1 ? warnings.slice(1) : [],
+          ...(response.basket ? { basket: response.basket } : {}),
         });
+        return;
+      }
+
+      const normalizedCode = code.toUpperCase();
+      const appliedDiscounts = response.basket?.appliedDiscounts ?? this._state.basket.appliedDiscounts;
+      const codeRemainedApplied =
+        !response.basket ||
+        appliedDiscounts.some((d) => (d.code || "").trim().toUpperCase() === normalizedCode);
+
+      if (!codeRemainedApplied) {
+        const warningMessage =
+          warnings[0] ||
+          response.message ||
+          `Discount code "${normalizedCode}" could not be applied with your current discounts.`;
+        this._patch({
+          isApplyingDiscount: false,
+          discountError: warningMessage,
+          discountSuccess: "",
+          discountWarnings: warnings.length > 1 ? warnings.slice(1) : [],
+          ...(response.basket ? { basket: response.basket } : {}),
+        });
+        this._syncExpressConfigAmounts();
+        this._invalidatePaymentSessionAndScheduleReinit();
         return;
       }
 
       this._patch({
         isApplyingDiscount: false,
         discountCodeInput: "",
-        discountSuccess: `Discount code "${code.toUpperCase()}" applied.`,
+        discountSuccess: `Discount code "${normalizedCode}" applied.`,
+        discountWarnings: warnings,
         ...(response.basket ? { basket: response.basket } : {}),
       });
 
       this._syncExpressConfigAmounts();
       this._invalidatePaymentSessionAndScheduleReinit();
 
+      const discountValue = response.discountDelta ?? this._state.basket.displayDiscount;
       emitCheckoutEvent("checkout:coupon_applied", {
-        coupon: code.toUpperCase(),
-        discount: response.discountDelta ?? this._state.basket.displayDiscount,
+        coupon: normalizedCode,
+        discount: discountValue,
+        discount_value: discountValue,
         currency: this._state.basket.displayCurrencyCode || this._state.basket.currency,
       });
       this.announce(`Discount code ${code} applied.`);
@@ -1239,21 +1294,30 @@ export class CheckoutEngine extends EventTarget {
     this._patch({ removingDiscountId: discountId, discountError: "", discountSuccess: "" });
     try {
       const response = await this._api.removeDiscount(discountId);
+      const warnings = (response.warnings ?? []).filter((w) => typeof w === "string" && w.trim().length > 0);
       if (!response.success) {
         this._patch({
           removingDiscountId: null,
           discountError: response.message || "Unable to remove discount.",
+          ...(warnings.length > 0 ? { discountWarnings: warnings } : {}),
         });
         return;
       }
 
       this._patch({
         removingDiscountId: null,
+        discountWarnings: warnings,
         ...(response.basket ? { basket: response.basket } : {}),
       });
 
       this._syncExpressConfigAmounts();
       this._invalidatePaymentSessionAndScheduleReinit();
+
+      emitCheckoutEvent("checkout:coupon_removed", {
+        coupon: target.code || target.name,
+        discount_id: target.id,
+        currency: this._state.basket.displayCurrencyCode || this._state.basket.currency,
+      });
       this.announce("Discount removed.");
     } catch {
       this._patch({
@@ -1595,8 +1659,106 @@ export class CheckoutEngine extends EventTarget {
     }
   }
 
+  public findMatchingBasketLineItem(product: UpsellProductDto): CheckoutLineItemDto | null {
+    const candidateProductIds = new Set<string>();
+    if (product.productId) {
+      candidateProductIds.add(product.productId.toLowerCase());
+    }
+    const selectedVariantId = this._state.selectedUpsellVariants[product.productRootId];
+    if (selectedVariantId) {
+      candidateProductIds.add(selectedVariantId.toLowerCase());
+    }
+    for (const v of product.variants ?? []) {
+      if (v.productId) {
+        candidateProductIds.add(v.productId.toLowerCase());
+      }
+    }
+
+    const candidateSkus = new Set<string>();
+    if (product.sku) {
+      candidateSkus.add(product.sku.toLowerCase());
+    }
+    for (const v of product.variants ?? []) {
+      if (v.sku) {
+        candidateSkus.add(v.sku.toLowerCase());
+      }
+    }
+
+    for (const item of this._state.basket.lineItems) {
+      if (item.lineItemType !== 0 && item.lineItemType !== "Product") {
+        continue;
+      }
+      if (item.productId && candidateProductIds.has(item.productId.toLowerCase())) {
+        return item;
+      }
+      if (!item.productId && item.sku && candidateSkus.has(item.sku.toLowerCase())) {
+        return item;
+      }
+    }
+    return null;
+  }
+
+  public async toggleOrderBump(
+    product: UpsellProductDto,
+    upsellRuleId: string,
+    checked: boolean,
+  ): Promise<void> {
+    if (checked) {
+      await this.addUpsellProduct(product, upsellRuleId);
+      return;
+    }
+
+    const existingLine = this.findMatchingBasketLineItem(product);
+    if (!existingLine) {
+      this._patch({
+        addedUpsellRootIds: this._state.addedUpsellRootIds.filter((id) => id !== product.productRootId),
+      });
+      return;
+    }
+
+    await this.removeBasketLineItem(existingLine.id, product.productRootId);
+  }
+
+  public async removeBasketLineItem(lineItemId: string, upsellProductRootId?: string): Promise<void> {
+    if (!lineItemId || this._state.removingLineItemId || this._state.addingUpsellProductId) {
+      return;
+    }
+
+    this._patch({ removingLineItemId: lineItemId, generalError: "" });
+    try {
+      const result = await this._api.removeLineItemFromBasket(lineItemId);
+      if (!result.success) {
+        this._patch({
+          removingLineItemId: null,
+          generalError: result.message || "Unable to remove item from your order.",
+        });
+        return;
+      }
+
+      if (upsellProductRootId) {
+        this._patch({
+          addedUpsellRootIds: this._state.addedUpsellRootIds.filter((id) => id !== upsellProductRootId),
+        });
+      }
+
+      if (!this._state.isDigitalOnly && this._state.shippingAddress.countryCode) {
+        await this.recalculateShipping();
+      }
+      await this.refreshStateFromServer();
+      this._invalidatePaymentSessionAndScheduleReinit();
+
+      this._patch({ removingLineItemId: null });
+      this.announce("Item removed from your order.");
+    } catch {
+      this._patch({
+        removingLineItemId: null,
+        generalError: "Unable to remove item from your order.",
+      });
+    }
+  }
+
   public async addUpsellProduct(product: UpsellProductDto, upsellRuleId: string): Promise<void> {
-    if (this._state.addingUpsellProductId) {
+    if (this._state.addingUpsellProductId || this._state.removingLineItemId) {
       return;
     }
 
@@ -1609,7 +1771,7 @@ export class CheckoutEngine extends EventTarget {
       return;
     }
 
-    this._patch({ addingUpsellProductId: product.productId });
+    this._patch({ addingUpsellProductId: product.productId, generalError: "" });
     try {
       void this._api
         .trackUpsellEvents([
@@ -1641,6 +1803,7 @@ export class CheckoutEngine extends EventTarget {
         await this.recalculateShipping();
       }
       await this.refreshStateFromServer();
+      this._invalidatePaymentSessionAndScheduleReinit();
 
       this._patch({ addingUpsellProductId: null });
       this.announce(`${product.name} added to your order.`);
@@ -1771,6 +1934,9 @@ export class CheckoutEngine extends EventTarget {
 
       // 1. Persist addresses (and create account if requested)
       const addressResult = await this._api.saveAddresses(this._buildSaveAddressesPayload(passwordToCreate));
+      if (addressResult.warnings && addressResult.warnings.length > 0) {
+        this._patch({ discountWarnings: addressResult.warnings });
+      }
       if (!addressResult.success) {
         if (addressResult.errors) {
           this._patch({ errors: { ...this._state.errors, ...addressResult.errors } });
@@ -1785,6 +1951,9 @@ export class CheckoutEngine extends EventTarget {
           quotedCosts: this._buildQuotedCosts(),
           deliveryDates: Object.keys(this._state.deliveryDates).length > 0 ? this._state.deliveryDates : undefined,
         });
+        if (shippingResult.warnings && shippingResult.warnings.length > 0) {
+          this._patch({ discountWarnings: shippingResult.warnings });
+        }
         if (!shippingResult.success) {
           throw new Error(extractDetailedError(shippingResult, "Unable to save shipping selections."));
         }
@@ -1960,6 +2129,11 @@ export class CheckoutEngine extends EventTarget {
   }
 
   public async refreshStateFromServer(): Promise<void> {
+    const previousTotal = this._state.basket.displayTotal;
+    const previousCurrency = this._state.basket.displayCurrencyCode || this._state.basket.currency;
+    const previousIsDigitalOnly = this._state.isDigitalOnly;
+    const previousHasDigitalProducts = this._state.hasDigitalProducts;
+
     try {
       const dto: CheckoutStateDto = await this._api.getState({
         countryCode: this._state.shippingAddress.countryCode || undefined,
@@ -2021,6 +2195,24 @@ export class CheckoutEngine extends EventTarget {
       });
 
       this._syncExpressConfigAmounts();
+
+      const nextCurrency = dto.basket.displayCurrencyCode || dto.basket.currency;
+      if (
+        dto.basket.displayTotal !== previousTotal ||
+        nextCurrency !== previousCurrency ||
+        dto.isDigitalOnly !== previousIsDigitalOnly ||
+        dto.hasDigitalProducts !== previousHasDigitalProducts
+      ) {
+        this._invalidatePaymentSessionAndScheduleReinit();
+      }
+
+      // If a digital-only basket just became physical (e.g., via upsell), populate shipping regions & options
+      if (previousIsDigitalOnly && !dto.isDigitalOnly && this._state.shippingAddress.countryCode) {
+        void this.loadRegions("shipping", this._state.shippingAddress.countryCode);
+        if (shippingGroups.length === 0) {
+          void this.recalculateShipping();
+        }
+      }
     } catch (error) {
       console.error("[CheckoutEngine] Failed to refresh state:", error);
     }
@@ -2133,6 +2325,9 @@ export class CheckoutEngine extends EventTarget {
       this._patch({
         ...(response.basket ? { basket: response.basket } : {}),
         ...(response.shippingGroups ? { shippingGroups: response.shippingGroups } : {}),
+        ...(response.warnings && response.warnings.length > 0
+          ? { discountWarnings: response.warnings }
+          : {}),
       });
 
       this._syncExpressConfigAmounts();
@@ -2388,8 +2583,30 @@ export class CheckoutEngine extends EventTarget {
     );
   }
 
+  private async _applyDefaultCheckedOrderBumps(): Promise<void> {
+    const bumps = this._state.upsells.orderBump ?? [];
+    for (const bump of bumps) {
+      if (!bump.defaultChecked) continue;
+      for (const product of bump.products) {
+        if (!product.availableForPurchase || product.hasVariants) continue;
+        const key = `${bump.upsellRuleId}:${product.productId}`;
+        if (this._initializedDefaultBumpProducts.has(key)) continue;
+        this._initializedDefaultBumpProducts.add(key);
+
+        if (this.findMatchingBasketLineItem(product)) {
+          continue;
+        }
+
+        await this.addUpsellProduct(product, bump.upsellRuleId);
+      }
+    }
+  }
+
   private _emitBeginAnalytics(): void {
     const b = this._state.basket;
+    const appliedCodes = (b.appliedDiscounts ?? [])
+      .map((d) => d.code?.trim())
+      .filter((c): c is string => Boolean(c));
     emitCheckoutEvent("checkout:begin", {
       currency: b.displayCurrencyCode || b.currency,
       value: b.displayTotal,
@@ -2397,6 +2614,7 @@ export class CheckoutEngine extends EventTarget {
       tax: b.displayTax,
       shipping: b.displayShipping,
       discount: b.displayDiscount,
+      coupon: appliedCodes.length > 0 ? appliedCodes.join(",") : null,
       items: b.lineItems.map((li) => ({
         item_id: li.sku || li.id,
         item_name: li.productRootName || li.name,

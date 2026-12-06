@@ -857,6 +857,12 @@ public class ProductService(
                     .ThenInclude(pr => pr!.TaxGroup);
             }
 
+            if (parameters.IncludeCollections && parameters.IncludeProductRoot)
+            {
+                query = query.Include(p => p.ProductRoot)
+                    .ThenInclude(pr => pr!.Collections);
+            }
+
             // Note: ProductOptions is a JSON column on ProductRoot, automatically loaded when ProductRoot is included
 
             if (parameters.IncludeProductFilters)
@@ -910,7 +916,8 @@ public class ProductService(
             if (parameters.IncludeProductWarehouses ||
                 parameters.IncludeProductRootWarehouses ||
                 parameters.IncludeShippingRestrictions ||
-                parameters.IncludeProductFilters)
+                parameters.IncludeProductFilters ||
+                parameters.IncludeCollections)
             {
                 query = query.AsSplitQuery();
             }
@@ -1181,28 +1188,73 @@ public class ProductService(
                     parameters.PopularityToDate,
                     cancellationToken);
 
-                // Fallback to standard ordering ONLY when there is zero sales data (not when requesting a page past the end)
+                // Total matching products (including zero-sale products ranked after sold products)
+                totalCount = await resultQuery.Select(x => x.Id).CountAsync(cancellationToken: cancellationToken);
+
+                var skip = pageIndex * pageSize;
+
+                // Fallback to standard ordering when there is zero sales data
                 if (totalSoldCount == 0)
                 {
-                    totalCount = await resultQuery.Select(x => x.Id).CountAsync(cancellationToken: cancellationToken);
                     var orderedQuery = ApplyOrdering(resultQuery, ProductOrderBy.PriceAsc);
                     orderedIds = await orderedQuery
-                        .Skip(pageIndex * pageSize)
+                        .Skip(skip)
                         .Take(pageSize)
                         .Select(x => x.Id)
                         .ToListAsync(cancellationToken: cancellationToken);
                 }
                 else
                 {
-                    totalCount = totalSoldCount;
-                    orderedIds = await GetProductIdsByPopularityAsync(
-                        db,
-                        validProductIds,
-                        parameters.PopularityFromDate,
-                        parameters.PopularityToDate,
-                        pageIndex * pageSize,
-                        pageSize,
-                        cancellationToken);
+                    orderedIds = [];
+
+                    if (skip < totalSoldCount)
+                    {
+                        var soldIds = await GetProductIdsByPopularityAsync(
+                            db,
+                            validProductIds,
+                            parameters.PopularityFromDate,
+                            parameters.PopularityToDate,
+                            skip,
+                            pageSize,
+                            cancellationToken);
+                        orderedIds.AddRange(soldIds);
+                    }
+
+                    // Backfill remaining page slots with unsold matching products so zero-sale items are never dropped
+                    var remainingTake = pageSize - orderedIds.Count;
+                    if (remainingTake > 0)
+                    {
+                        var soldLineItemsQuery = db.LineItems
+                            .Where(li => li.LineItemType == LineItemType.Product)
+                            .Where(li => li.ProductId != null)
+                            .Where(li => li.Order != null && li.Order.Status == OrderStatus.Completed);
+
+                        if (parameters.PopularityFromDate.HasValue)
+                        {
+                            soldLineItemsQuery = soldLineItemsQuery.Where(li => li.Order!.DateCreated >= parameters.PopularityFromDate.Value);
+                        }
+                        if (parameters.PopularityToDate.HasValue)
+                        {
+                            soldLineItemsQuery = soldLineItemsQuery.Where(li => li.Order!.DateCreated <= parameters.PopularityToDate.Value);
+                        }
+
+                        var soldProductIdQuery = soldLineItemsQuery
+                            .Select(li => li.ProductId!.Value)
+                            .Distinct();
+
+                        var unsoldSkip = Math.Max(0, skip - totalSoldCount);
+                        var unsoldQuery = ApplyOrdering(
+                            resultQuery.Where(p => !soldProductIdQuery.Contains(p.Id)),
+                            ProductOrderBy.PriceAsc);
+
+                        var unsoldIds = await unsoldQuery
+                            .Skip(unsoldSkip)
+                            .Take(remainingTake)
+                            .Select(x => x.Id)
+                            .ToListAsync(cancellationToken: cancellationToken);
+
+                        orderedIds.AddRange(unsoldIds);
+                    }
                 }
             }
             else

@@ -11,11 +11,15 @@ import { UmbObjectState, UmbBooleanState, UmbStringState } from "@umbraco-cms/ba
 import { MERCHELLO_DISCOUNTS_ENTITY_TYPE } from "@tree/types/tree.types.js";
 import { MerchelloTreeExpansionController } from "@tree/services/tree-expansion.controller.js";
 import {
+  BuyXGetYSelectionMethod,
+  BuyXTriggerType,
   DiscountMethod,
   DiscountStatus,
+  DiscountTargetType,
   DiscountValueType,
   DiscountCategory,
   DiscountRequirementType,
+  FreeShippingCountryScope,
   type DiscountDetailDto,
 } from "@discounts/types/discount.types.js";
 import type {
@@ -55,12 +59,19 @@ export class MerchelloDiscountsWorkspaceContext
   #draftDiscount?: DiscountDetailDto;
   #fieldChangeHandler?: MerchelloFieldChangeHandler;
   #saveHandler?: MerchelloSaveHandler;
+  #loadRequestId = 0;
 
   #discount = new UmbObjectState<DiscountDetailDto | undefined>(undefined);
   readonly discount = this.#discount.asObservable();
 
+  #isNewState = new UmbBooleanState(false);
+  readonly isNewObservable = this.#isNewState.asObservable();
+
   #isLoading = new UmbBooleanState(false);
   readonly isLoading = this.#isLoading.asObservable();
+
+  #error = new UmbStringState<string | null>(null);
+  readonly error = this.#error.asObservable();
 
   #isSaving = new UmbBooleanState(false);
   readonly isSaving = this.#isSaving.asObservable();
@@ -84,9 +95,13 @@ export class MerchelloDiscountsWorkspaceContext
         path: "edit/discounts/create",
         component: () => import("@discounts/components/discount-detail.element.js"),
         setup: () => {
+          this.#loadRequestId++;
           this.#isNew = true;
+          this.#isNewState.setValue(true);
           this.#discountId = undefined;
           this.#draftDiscount = undefined;
+          this.#error.setValue(null);
+          this.#isLoading.setValue(false);
           // Extract category from query string
           const searchParams = new URLSearchParams(window.location.search);
           const categoryParam = searchParams.get("category") as DiscountCategory | null;
@@ -104,6 +119,7 @@ export class MerchelloDiscountsWorkspaceContext
         component: () => import("@discounts/components/discount-detail.element.js"),
         setup: (_component, info) => {
           this.#isNew = false;
+          this.#isNewState.setValue(false);
           const id = info.match.params.id;
           this.#setActiveIdentity(id);
           this.load(id);
@@ -115,10 +131,13 @@ export class MerchelloDiscountsWorkspaceContext
         component: () => import("@discounts/components/discounts-workspace-editor.element.js"),
         setup: () => {
           // Reset detail state when viewing list
+          this.#loadRequestId++;
           this.#discountId = undefined;
           this.#discount.setValue(undefined);
           this.#draftDiscount = undefined;
           this.#isNew = false;
+          this.#isNewState.setValue(false);
+          this.#error.setValue(null);
           this.#category = undefined;
           this.#name.setValue(undefined);
           this.#entityContext.setUnique("discounts");
@@ -128,6 +147,11 @@ export class MerchelloDiscountsWorkspaceContext
       // Default redirect
       {
         path: "",
+        redirectTo: "edit/discounts",
+      },
+      // Catch-all redirect
+      {
+        path: "**",
         redirectTo: "edit/discounts",
       },
     ]);
@@ -228,20 +252,29 @@ export class MerchelloDiscountsWorkspaceContext
   // Discount loading and management
 
   async load(unique: string): Promise<void> {
+    const requestId = ++this.#loadRequestId;
     this.#setActiveIdentity(unique);
     this.#isLoading.setValue(true);
+    this.#error.setValue(null);
 
     const { data, error } = await MerchelloApi.getDiscount(unique);
 
-    if (error) {
+    if (requestId !== this.#loadRequestId) {
+      return;
+    }
+
+    if (error || !data) {
+      this.#discount.setValue(undefined);
+      this.#error.setValue(error?.message ?? "Discount not found.");
       this.#isLoading.setValue(false);
       return;
     }
 
     this.#draftDiscount = undefined;
     this.#discount.setValue(data);
-    this.#name.setValue(data?.name || "Untitled Discount");
-    this.#category = data?.category;
+    this.#name.setValue(data.name || "Untitled Discount");
+    this.#category = data.category;
+    this.#error.setValue(null);
     this.#isLoading.setValue(false);
   }
 
@@ -254,9 +287,10 @@ export class MerchelloDiscountsWorkspaceContext
   updateDiscount(discount: DiscountDetailDto): void {
     this.#discount.setValue(discount);
     this.#draftDiscount = { ...discount };
-    this.#name.setValue(discount.name || "Untitled Discount");
+    this.#name.setValue(discount.name || (this.#isNew ? "New Discount" : "Untitled Discount"));
     if (discount.id && (this.#isNew || this.#discountId !== discount.id)) {
       this.#isNew = false;
+      this.#isNewState.setValue(false);
       this.#setActiveIdentity(discount.id);
     }
   }
@@ -282,6 +316,11 @@ export class MerchelloDiscountsWorkspaceContext
 
   private _createEmptyDiscount(category: DiscountCategory): DiscountDetailDto {
     const now = new Date().toISOString();
+    const defaultValueType =
+      category === DiscountCategory.FreeShipping || category === DiscountCategory.BuyXGetY
+        ? DiscountValueType.Free
+        : DiscountValueType.Percentage;
+
     return {
       id: "",
       name: "",
@@ -295,7 +334,7 @@ export class MerchelloDiscountsWorkspaceContext
       categoryLabel: "",
       method: DiscountMethod.Code,
       code: null,
-      valueType: DiscountValueType.Percentage,
+      valueType: defaultValueType,
       value: 0,
       formattedValue: "",
       startsAt: now,
@@ -307,9 +346,9 @@ export class MerchelloDiscountsWorkspaceContext
       currentUsageCount: 0,
       requirementType: DiscountRequirementType.None,
       requirementValue: null,
-      canCombineWithProductDiscounts: true,
-      canCombineWithOrderDiscounts: true,
-      canCombineWithShippingDiscounts: true,
+      canCombineWithProductDiscounts: false,
+      canCombineWithOrderDiscounts: false,
+      canCombineWithShippingDiscounts: false,
       applyAfterTax: false,
       priority: this.#defaultPriority,
       dateCreated: now,
@@ -317,8 +356,33 @@ export class MerchelloDiscountsWorkspaceContext
       createdBy: null,
       targetRules: [],
       eligibilityRules: [],
-      buyXGetYConfig: null,
-      freeShippingConfig: null,
+      buyXGetYConfig:
+        category === DiscountCategory.BuyXGetY
+          ? {
+              buyTriggerType: BuyXTriggerType.MinimumQuantity,
+              buyTriggerValue: 1,
+              buyTargetType: DiscountTargetType.AllProducts,
+              buyTargetIds: null,
+              buyTargetNames: null,
+              getQuantity: 1,
+              getTargetType: DiscountTargetType.AllProducts,
+              getTargetIds: null,
+              getTargetNames: null,
+              getValueType: DiscountValueType.Free,
+              getValue: 0,
+              selectionMethod: BuyXGetYSelectionMethod.Cheapest,
+            }
+          : null,
+      freeShippingConfig:
+        category === DiscountCategory.FreeShipping
+          ? {
+              countryScope: FreeShippingCountryScope.AllCountries,
+              countryCodes: null,
+              excludeRatesOverAmount: false,
+              excludeRatesOverValue: null,
+              allowedShippingOptionIds: null,
+            }
+          : null,
     };
   }
 }

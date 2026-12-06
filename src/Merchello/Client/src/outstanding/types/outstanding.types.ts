@@ -9,9 +9,11 @@ export interface OutstandingInvoicesQueryParams {
   overdueOnly?: boolean;
   /** Filter invoices due within this many days from now */
   dueWithinDays?: number;
+  /** Filter by specific customer ID */
+  customerId?: string;
   /** Search by invoice number, customer name, or customer email */
   search?: string;
-  sortBy?: "dueDate" | "amount" | "customer" | "invoiceNumber";
+  sortBy?: "dueDate" | "total" | "customer" | "invoiceNumber";
   sortDirection?: "asc" | "desc";
 }
 

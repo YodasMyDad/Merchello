@@ -119,7 +119,7 @@ export class MerchelloDiscountTableElement extends UmbElementMixin(LitElement) {
   }
 
   private _getMethodIcon(method: DiscountMethod): string {
-    return method === DiscountMethod.Automatic ? "icon-bolt" : "icon-receipt-dollar";
+    return method === DiscountMethod.Automatic ? "icon-flash" : "icon-receipt-dollar";
   }
 
   private _formatUsage(discount: DiscountListItemDto): string {
@@ -140,10 +140,11 @@ export class MerchelloDiscountTableElement extends UmbElementMixin(LitElement) {
             ? html`
                 <uui-table-head-cell class="checkbox-col">
                   <uui-checkbox
+                    label="Select all discounts"
                     aria-label="Select all discounts"
                     @change=${this._handleSelectAll}
-                    ?checked=${allSelected}
-                    ?indeterminate=${partiallySelected}
+                    .checked=${allSelected}
+                    .indeterminate=${partiallySelected}
                     ?disabled=${this.discounts.length === 0}
                   ></uui-checkbox>
                 </uui-table-head-cell>
@@ -168,8 +169,9 @@ export class MerchelloDiscountTableElement extends UmbElementMixin(LitElement) {
                 ? html`
                     <uui-table-cell class="checkbox-col">
                       <uui-checkbox
+                        label="Select discount ${discount.name || discount.id}"
                         aria-label="Select discount ${discount.name || discount.id}"
-                        ?checked=${this.selectedIds.includes(discount.id)}
+                        .checked=${this.selectedIds.includes(discount.id)}
                         @change=${(e: Event) => this._handleSelectDiscount(discount.id, e)}
                         @click=${(e: Event) => e.stopPropagation()}
                       ></uui-checkbox>

@@ -16,6 +16,9 @@ using Microsoft.AspNetCore.Html;
 using Microsoft.AspNetCore.Mvc.Rendering;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
+using Umbraco.Cms.Core.Media;
+using Umbraco.Cms.Core.PropertyEditors;
+using Umbraco.Cms.Core.Services;
 
 namespace Merchello.Email.Services;
 
@@ -28,8 +31,11 @@ public class MjmlHelper : IMjmlHelper
     private readonly IHtmlHelper _html;
     private readonly EmailThemeSettings _theme;
     private readonly ICurrencyService? _currencyService;
+    private readonly IMediaService? _mediaService;
+    private readonly MediaUrlGeneratorCollection? _mediaUrlGenerators;
     private readonly string _defaultCurrencyCode;
     private readonly string _defaultCurrencySymbol;
+    private readonly string? _websiteUrl;
 
     public MjmlHelper(IHtmlHelper html)
     {
@@ -37,10 +43,13 @@ public class MjmlHelper : IMjmlHelper
 
         var services = html.ViewContext.HttpContext.RequestServices;
         _currencyService = services.GetService<ICurrencyService>();
+        _mediaService = services.GetService<IMediaService>();
+        _mediaUrlGenerators = services.GetService<MediaUrlGeneratorCollection>();
 
         var fallbackMerchello = services.GetService<IOptions<MerchelloSettings>>()?.Value;
         _defaultCurrencyCode = fallbackMerchello?.StoreCurrencyCode ?? "USD";
         _defaultCurrencySymbol = fallbackMerchello?.CurrencySymbol ?? "$";
+        _websiteUrl = fallbackMerchello?.Store.WebsiteUrl;
 
         // Try DB-backed settings first, then appsettings fallback.
         var storeSettingsService = services.GetService<IMerchelloStoreSettingsService>();
@@ -57,6 +66,10 @@ public class MjmlHelper : IMjmlHelper
                 if (!string.IsNullOrWhiteSpace(runtime.Merchello.CurrencySymbol))
                 {
                     _defaultCurrencySymbol = runtime.Merchello.CurrencySymbol;
+                }
+                if (!string.IsNullOrWhiteSpace(runtime.Merchello.Store.WebsiteUrl))
+                {
+                    _websiteUrl = runtime.Merchello.Store.WebsiteUrl;
                 }
                 return;
             }
@@ -456,10 +469,10 @@ public class MjmlHelper : IMjmlHelper
             sb.AppendLine($"<mj-section{containerAttributes}>");
             sb.AppendLine("  <mj-column>");
             sb.AppendLine(
-                $"    <mj-text font-size=\"20px\" font-weight=\"bold\"{BuildMjmlAttributes(surfaceStyle?.Heading)}>{HtmlEncode(suggestion.Heading)}</mj-text>");
+                $"    <mj-text font-size=\"20px\" font-weight=\"bold\"{BuildMjmlTextAttributes(surfaceStyle?.Heading)}>{HtmlEncode(suggestion.Heading)}</mj-text>");
             if (!string.IsNullOrEmpty(suggestion.Message))
             {
-                sb.AppendLine($"    <mj-text{BuildMjmlAttributes(surfaceStyle?.Message)}>{HtmlEncode(suggestion.Message)}</mj-text>");
+                sb.AppendLine($"    <mj-text{BuildMjmlTextAttributes(surfaceStyle?.Message)}>{HtmlEncode(suggestion.Message)}</mj-text>");
             }
             sb.AppendLine("  </mj-column>");
             sb.AppendLine("</mj-section>");
@@ -479,18 +492,20 @@ public class MjmlHelper : IMjmlHelper
                 foreach (var product in products)
                 {
                     sb.AppendLine($"  <mj-column width=\"{columnWidth}\"{BuildMjmlAttributes(surfaceStyle?.ProductCard, includeTextColor: false)}>");
-                    if (product.Images.Count > 0)
+                    var imageUrl = ResolveEmailImageUrl(product.Images);
+                    if (!string.IsNullOrWhiteSpace(imageUrl))
                     {
-                        sb.AppendLine($"    <mj-image src=\"{HtmlEncode(product.Images[0])}\" width=\"150px\" />");
+                        sb.AppendLine($"    <mj-image src=\"{HtmlEncode(imageUrl)}\" alt=\"{HtmlEncode(product.Name)}\" width=\"150px\" />");
                     }
                     sb.AppendLine(
-                        $"    <mj-text align=\"center\" font-weight=\"bold\"{BuildMjmlAttributes(surfaceStyle?.ProductName)}>{HtmlEncode(product.Name)}</mj-text>");
+                        $"    <mj-text align=\"center\" font-weight=\"bold\"{BuildMjmlTextAttributes(surfaceStyle?.ProductName)}>{HtmlEncode(product.Name)}</mj-text>");
                     sb.AppendLine(
-                        $"    <mj-text align=\"center\"{BuildMjmlAttributes(surfaceStyle?.ProductPrice)}>{HtmlEncode(product.FormattedPrice)}</mj-text>");
-                    if (!string.IsNullOrEmpty(product.Url))
+                        $"    <mj-text align=\"center\"{BuildMjmlTextAttributes(surfaceStyle?.ProductPrice)}>{HtmlEncode(product.FormattedPrice)}</mj-text>");
+                    var productUrl = ResolveSafeEmailUrl(product.Url);
+                    if (!string.IsNullOrWhiteSpace(productUrl))
                     {
                         sb.AppendLine(
-                            $"    <mj-button href=\"{HtmlEncode(product.Url)}\"{BuildMjmlAttributes(surfaceStyle?.Button, _theme.PrimaryColor, "#ffffff")}>View Product</mj-button>");
+                            $"    <mj-button href=\"{HtmlEncode(productUrl)}\"{BuildMjmlAttributes(surfaceStyle?.Button, _theme.PrimaryColor, "#ffffff")}>View Product</mj-button>");
                     }
                     sb.AppendLine("  </mj-column>");
                 }
@@ -499,6 +514,107 @@ public class MjmlHelper : IMjmlHelper
         }
 
         return new HtmlString(sb.ToString());
+    }
+
+    /// <summary>
+    /// Builds MJML attributes valid specifically for &lt;mj-text&gt; (color and container-background-color only;
+    /// mj-text does not support background-color, border, or border-radius).
+    /// </summary>
+    private static string BuildMjmlTextAttributes(UpsellElementStyle? style)
+    {
+        if (style == null)
+        {
+            return string.Empty;
+        }
+
+        var attributes = new List<string>();
+        if (!string.IsNullOrWhiteSpace(style.TextColor))
+        {
+            attributes.Add($"color=\"{HtmlEncode(style.TextColor)}\"");
+        }
+
+        if (!string.IsNullOrWhiteSpace(style.BackgroundColor))
+        {
+            attributes.Add($"container-background-color=\"{HtmlEncode(style.BackgroundColor)}\"");
+        }
+
+        return attributes.Count == 0 ? string.Empty : $" {string.Join(" ", attributes)}";
+    }
+
+    private string? ResolveEmailImageUrl(List<string>? images)
+    {
+        if (images == null || images.Count == 0)
+        {
+            return null;
+        }
+
+        foreach (var rawImage in images)
+        {
+            if (string.IsNullOrWhiteSpace(rawImage)) continue;
+            var candidate = rawImage.Trim();
+
+            if (Guid.TryParse(candidate, out var mediaKey))
+            {
+                var mediaPath = ResolveMediaPath(mediaKey);
+                var resolved = ResolveSafeEmailUrl(mediaPath);
+                if (!string.IsNullOrWhiteSpace(resolved))
+                {
+                    return resolved;
+                }
+                continue;
+            }
+
+            var safeUrl = ResolveSafeEmailUrl(candidate);
+            if (!string.IsNullOrWhiteSpace(safeUrl))
+            {
+                return safeUrl;
+            }
+        }
+
+        return null;
+    }
+
+    private string? ResolveMediaPath(Guid mediaKey)
+    {
+        if (_mediaService == null || _mediaUrlGenerators == null)
+        {
+            return null;
+        }
+
+        var media = _mediaService.GetById(mediaKey);
+        if (media == null)
+        {
+            return null;
+        }
+
+        return _mediaUrlGenerators.TryGetMediaPath(media.ContentType.Alias, media.GetValue<string>("umbracoFile"), out var mediaPath)
+            ? mediaPath
+            : null;
+    }
+
+    private string? ResolveSafeEmailUrl(string? url)
+    {
+        if (string.IsNullOrWhiteSpace(url))
+        {
+            return null;
+        }
+
+        var trimmed = url.Trim();
+        if (Uri.TryCreate(trimmed, UriKind.Absolute, out var absoluteUri))
+        {
+            return absoluteUri.Scheme is "http" or "https" ? absoluteUri.AbsoluteUri : null;
+        }
+
+        if (!trimmed.StartsWith('/') || string.IsNullOrWhiteSpace(_websiteUrl))
+        {
+            return null;
+        }
+
+        var combined = $"{_websiteUrl.TrimEnd('/')}/{trimmed.TrimStart('/')}";
+        return Uri.TryCreate(combined, UriKind.Absolute, out var combinedUri) &&
+               combinedUri.Scheme is "http" or "https"
+            ? combinedUri.AbsoluteUri
+            : null;
     }
 
     private static string BuildMjmlAttributes(

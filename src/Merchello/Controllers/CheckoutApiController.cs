@@ -285,7 +285,12 @@ public class CheckoutApiController(
         {
             Success = true,
             Message = "Addresses saved successfully.",
-            Basket = await checkoutDtoMapper.MapBasketToDtoWithCurrencyAsync(result.ResultObject!, ct)
+            Basket = await checkoutDtoMapper.MapBasketToDtoWithCurrencyAsync(result.ResultObject!, ct),
+            Warnings = result.Messages
+                .Where(m => m.ResultMessageType == ResultMessageType.Warning && !string.IsNullOrWhiteSpace(m.Message))
+                .Select(m => m.Message!)
+                .Distinct()
+                .ToList()
         });
     }
 
@@ -468,6 +473,15 @@ public class CheckoutApiController(
                 .FirstOrDefault(m => m.ResultMessageType == ResultMessageType.Error)?.Message
                 ?? "Failed to apply discount code.";
 
+            if (errorMessage.Contains("Too many discount code attempts", StringComparison.OrdinalIgnoreCase))
+            {
+                return StatusCode(StatusCodes.Status429TooManyRequests, new ApplyDiscountResponseDto
+                {
+                    Success = false,
+                    Message = errorMessage
+                });
+            }
+
             return BadRequest(new ApplyDiscountResponseDto
             {
                 Success = false,
@@ -486,13 +500,19 @@ public class CheckoutApiController(
         logger.LogInformation("Discount code {Code} applied to basket {BasketId}", request.Code, basket.Id);
 
         var basketDto = updatedBasket != null ? checkoutDtoMapper.MapBasketToDto(updatedBasket, displayContext) : null;
+        var warnings = result.Messages
+            .Where(m => m.ResultMessageType == ResultMessageType.Warning && !string.IsNullOrWhiteSpace(m.Message))
+            .Select(m => m.Message!)
+            .Distinct()
+            .ToList();
 
         return Ok(new ApplyDiscountResponseDto
         {
             Success = true,
             Message = "Discount applied successfully.",
             Basket = basketDto,
-            DiscountDelta = Math.Abs((basketDto?.DisplayDiscount ?? 0m) - displayDiscountBefore)
+            DiscountDelta = Math.Abs((basketDto?.DisplayDiscount ?? 0m) - displayDiscountBefore),
+            Warnings = warnings
         });
     }
 
@@ -617,7 +637,12 @@ public class CheckoutApiController(
             CombinedShippingTotal = displayCombinedShippingTotal,
             FormattedCombinedShippingTotal = currencyConversion.Format(displayCombinedShippingTotal, displayCurrencySymbol, displayContext.DecimalPlaces),
             ShippingAutoSelected = initResult.ShippingAutoSelected,
-            CurrencyDecimalPlaces = displayContext.DecimalPlaces
+            CurrencyDecimalPlaces = displayContext.DecimalPlaces,
+            Warnings = result.Messages
+                .Where(m => m.ResultMessageType == ResultMessageType.Warning && !string.IsNullOrWhiteSpace(m.Message))
+                .Select(m => m.Message!)
+                .Distinct()
+                .ToList()
         });
     }
 
@@ -780,7 +805,12 @@ public class CheckoutApiController(
                 updatedSession.SelectedShippingOptions,
                 displayContext,
                 updatedBasket.EffectiveShippingTaxRate,
-                updatedSession.SelectedDeliveryDates)
+                updatedSession.SelectedDeliveryDates),
+            Warnings = saveResult.Messages
+                .Where(m => m.ResultMessageType == ResultMessageType.Warning && !string.IsNullOrWhiteSpace(m.Message))
+                .Select(m => m.Message!)
+                .Distinct()
+                .ToList()
         });
     }
 
@@ -840,7 +870,12 @@ public class CheckoutApiController(
             Success = true,
             Message = "Discount removed successfully.",
             Basket = basketDto,
-            DiscountDelta = Math.Abs((basketDto?.DisplayDiscount ?? 0m) - displayDiscountBefore)
+            DiscountDelta = Math.Abs((basketDto?.DisplayDiscount ?? 0m) - displayDiscountBefore),
+            Warnings = result.Messages
+                .Where(m => m.ResultMessageType == ResultMessageType.Warning && !string.IsNullOrWhiteSpace(m.Message))
+                .Select(m => m.Message!)
+                .Distinct()
+                .ToList()
         });
     }
 

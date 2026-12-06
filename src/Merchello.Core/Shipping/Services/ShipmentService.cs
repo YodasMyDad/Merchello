@@ -1,3 +1,4 @@
+using Merchello.Core;
 using Merchello.Core.Accounting.Dtos;
 using Merchello.Core.Accounting.Factories;
 using Merchello.Core.Accounting.Extensions;
@@ -12,6 +13,7 @@ using Merchello.Core.Notifications.Interfaces;
 using Merchello.Core.Notifications.Shipment;
 using Merchello.Core.Products.Services.Interfaces;
 using Merchello.Core.Shared;
+using Merchello.Core.Shared.Extensions;
 using Merchello.Core.Shared.Models;
 using Merchello.Core.Shared.Models.Enums;
 using Merchello.Core.Shipping.Dtos;
@@ -241,6 +243,16 @@ public class ShipmentService(
             return result;
         }
 
+        if (!IsValidTrackingUrl(parameters.TrackingUrl))
+        {
+            result.Messages.Add(new ResultMessage
+            {
+                Message = "Tracking URL must be a valid http or https URL",
+                ResultMessageType = ResultMessageType.Error
+            });
+            return result;
+        }
+
         Shipment? createdShipment = null;
         Invoice? invoiceForNotification = null;
         List<(Guid ProductId, Guid WarehouseId, int Quantity, Guid LineItemId)> allocations = [];
@@ -265,11 +277,31 @@ public class ShipmentService(
                 return false;
             }
 
-            if (order.Status == OrderStatus.Cancelled)
+            if (order.Status == OrderStatus.Cancelled || order.Invoice?.IsCancelled == true)
             {
                 result.Messages.Add(new ResultMessage
                 {
                     Message = "Cannot create shipment for cancelled order",
+                    ResultMessageType = ResultMessageType.Error
+                });
+                return false;
+            }
+
+            if (order.Status is OrderStatus.OnHold or OrderStatus.AwaitingStock)
+            {
+                result.Messages.Add(new ResultMessage
+                {
+                    Message = $"Cannot create shipment while order status is {order.Status.ToLabel()}",
+                    ResultMessageType = ResultMessageType.Error
+                });
+                return false;
+            }
+
+            if (order.Status is OrderStatus.Shipped or OrderStatus.Completed)
+            {
+                result.Messages.Add(new ResultMessage
+                {
+                    Message = "Order has already been fully shipped",
                     ResultMessageType = ResultMessageType.Error
                 });
                 return false;
@@ -346,9 +378,15 @@ public class ShipmentService(
                 order.WarehouseId,
                 order.Invoice?.ShippingAddress ?? new Locality.Models.Address(),
                 shipmentLineItems,
-                parameters.TrackingNumber,
-                parameters.TrackingUrl,
-                parameters.Carrier);
+                NormalizeOptionalField(parameters.TrackingNumber),
+                NormalizeOptionalField(parameters.TrackingUrl),
+                NormalizeOptionalField(parameters.Carrier));
+
+            if (parameters.MarkAsShipped)
+            {
+                shipment.Status = ShipmentStatus.Shipped;
+                shipment.ShippedDate = DateTime.UtcNow;
+            }
 
             // Publish "Before" notification - handlers can modify shipment or cancel
             var creatingNotification = new ShipmentCreatingNotification(shipment);
@@ -363,10 +401,19 @@ public class ShipmentService(
             }
 
             db.Shipments.Add(shipment);
-
-            // Transition order to Processing when shipments are created in Preparing status
-            if (order.Status == OrderStatus.ReadyToFulfill || order.Status == OrderStatus.Pending)
+            order.Shipments ??= [];
+            if (!order.Shipments.Contains(shipment))
             {
+                order.Shipments.Add(shipment);
+            }
+
+            if (parameters.MarkAsShipped)
+            {
+                await UpdateOrderStatusFromShipmentsAsync(order, db, cancellationToken);
+            }
+            else if (order.Status == OrderStatus.ReadyToFulfill || order.Status == OrderStatus.Pending)
+            {
+                // Transition order to Processing when shipments are created in Preparing status
                 var canTransition = await statusHandler.CanTransitionAsync(order, OrderStatus.Processing, cancellationToken);
                 if (canTransition)
                 {
@@ -435,7 +482,20 @@ public class ShipmentService(
         CancellationToken cancellationToken = default)
     {
         var result = new CrudResult<Shipment>();
+
+        if (!IsValidTrackingUrl(parameters.TrackingUrl))
+        {
+            result.Messages.Add(new ResultMessage
+            {
+                Message = "Tracking URL must be a valid http or https URL",
+                ResultMessageType = ResultMessageType.Error
+            });
+            return result;
+        }
+
         Shipment? shipment = null;
+        ShipmentStatus? previousStatus = null;
+        Invoice? invoiceForNotification = null;
 
         using var scope = efCoreScopeProvider.CreateScope();
         var updated = await scope.ExecuteWithContextAsync<bool>(async db =>
@@ -444,6 +504,9 @@ public class ShipmentService(
             shipment = await db.Shipments
                 .Include(s => s.Order)
                     .ThenInclude(o => o!.Shipments)
+                .Include(s => s.Order)
+                    .ThenInclude(o => o!.Invoice)
+                .AsSplitQuery()
                 .FirstOrDefaultAsync(s => s.Id == parameters.ShipmentId, cancellationToken);
 
             if (shipment == null)
@@ -456,11 +519,50 @@ public class ShipmentService(
                 return false;
             }
 
-            // Apply mutations BEFORE publishing "Before" notification so handlers inspect updated state
-            if (parameters.Carrier != null) shipment.Carrier = parameters.Carrier;
-            if (parameters.TrackingNumber != null) shipment.TrackingNumber = parameters.TrackingNumber;
-            if (parameters.TrackingUrl != null) shipment.TrackingUrl = parameters.TrackingUrl;
-            if (parameters.ActualDeliveryDate != null) shipment.ActualDeliveryDate = parameters.ActualDeliveryDate;
+            if (shipment.Status == ShipmentStatus.Cancelled)
+            {
+                result.Messages.Add(new ResultMessage
+                {
+                    Message = "Cannot update a cancelled shipment",
+                    ResultMessageType = ResultMessageType.Error
+                });
+                return false;
+            }
+
+            if (parameters.ActualDeliveryDate.HasValue && shipment.Status == ShipmentStatus.Preparing)
+            {
+                result.Messages.Add(new ResultMessage
+                {
+                    Message = "Cannot set delivery date on a shipment that has not been shipped",
+                    ResultMessageType = ResultMessageType.Error
+                });
+                return false;
+            }
+
+            previousStatus = shipment.Status;
+
+            // Apply mutations BEFORE publishing "Before" notification so handlers inspect updated state.
+            // Null leaves existing value untouched; empty/whitespace string explicitly clears to null.
+            if (parameters.Carrier != null) shipment.Carrier = NormalizeOptionalField(parameters.Carrier);
+            if (parameters.TrackingNumber != null) shipment.TrackingNumber = NormalizeOptionalField(parameters.TrackingNumber);
+            if (parameters.TrackingUrl != null) shipment.TrackingUrl = NormalizeOptionalField(parameters.TrackingUrl);
+
+            if (parameters.ClearActualDeliveryDate)
+            {
+                shipment.ActualDeliveryDate = null;
+                if (shipment.Status == ShipmentStatus.Delivered)
+                {
+                    shipment.Status = ShipmentStatus.Shipped;
+                }
+            }
+            else if (parameters.ActualDeliveryDate.HasValue)
+            {
+                shipment.ActualDeliveryDate = parameters.ActualDeliveryDate;
+                if (shipment.Status == ShipmentStatus.Shipped)
+                {
+                    shipment.Status = ShipmentStatus.Delivered;
+                }
+            }
 
             // Publish "Before" notification - handlers can modify shipment or cancel
             var savingNotification = new ShipmentSavingNotification(shipment);
@@ -491,6 +593,7 @@ public class ShipmentService(
                     var oldStatus = order.Status;
                     await statusHandler.OnStatusChangingAsync(order, oldStatus, OrderStatus.Completed, cancellationToken);
                     order.Status = OrderStatus.Completed;
+                    order.CompletedDate = DateTime.UtcNow;
                     await db.SaveChangesAsync(cancellationToken);
                     await statusHandler.OnStatusChangedAsync(order, oldStatus, OrderStatus.Completed, cancellationToken);
 
@@ -502,6 +605,7 @@ public class ShipmentService(
                     var oldStatus = order.Status;
                     await statusHandler.OnStatusChangingAsync(order, oldStatus, OrderStatus.Shipped, cancellationToken);
                     order.Status = OrderStatus.Shipped;
+                    order.CompletedDate = null;
                     await db.SaveChangesAsync(cancellationToken);
                     await statusHandler.OnStatusChangedAsync(order, oldStatus, OrderStatus.Shipped, cancellationToken);
 
@@ -510,6 +614,7 @@ public class ShipmentService(
             }
 
             result.ResultObject = shipment;
+            invoiceForNotification = order?.Invoice;
             return true;
         });
 
@@ -520,12 +625,30 @@ public class ShipmentService(
 
         scope.Complete();
 
-        // Publish "After" notification
+        // Publish "After" notifications
         if (result.ResultObject != null)
         {
             await notificationPublisher.PublishAsync(
                 new ShipmentSavedNotification(result.ResultObject),
                 cancellationToken);
+
+            if (previousStatus.HasValue && previousStatus.Value != result.ResultObject.Status)
+            {
+                await notificationPublisher.PublishAsync(
+                    new ShipmentStatusChangedNotification(result.ResultObject, previousStatus.Value, result.ResultObject.Status),
+                    cancellationToken);
+            }
+
+            if (invoiceForNotification != null)
+            {
+                await notificationPublisher.PublishAsync(
+                    new InvoiceAggregateChangedNotification(
+                        invoiceForNotification,
+                        AggregateChangeType.Updated,
+                        AggregateChangeSource.Shipment,
+                        result.ResultObject),
+                    cancellationToken);
+            }
         }
 
         return result;
@@ -589,6 +712,27 @@ public class ShipmentService(
                 return false;
             }
 
+            if (newStatus is ShipmentStatus.Shipped or ShipmentStatus.Delivered &&
+                (shipment.Order?.Status == OrderStatus.Cancelled || shipment.Order?.Invoice?.IsCancelled == true))
+            {
+                result.Messages.Add(new ResultMessage
+                {
+                    Message = "Cannot mark a shipment as shipped or delivered for a cancelled order",
+                    ResultMessageType = ResultMessageType.Error
+                });
+                return false;
+            }
+
+            if (newStatus == ShipmentStatus.Shipped && !IsValidTrackingUrl(parameters.TrackingUrl))
+            {
+                result.Messages.Add(new ResultMessage
+                {
+                    Message = "Tracking URL must be a valid http or https URL",
+                    ResultMessageType = ResultMessageType.Error
+                });
+                return false;
+            }
+
             // Publish "Before" notification - handlers can modify shipment or cancel
             var changingNotification = new ShipmentStatusChangingNotification(shipment, oldStatus, newStatus);
             if (await notificationPublisher.PublishCancelableAsync(changingNotification, cancellationToken))
@@ -609,10 +753,10 @@ public class ShipmentService(
             {
                 case ShipmentStatus.Shipped:
                     shipment.ShippedDate = DateTime.UtcNow;
-                    // Update tracking info if provided
-                    if (parameters.Carrier != null) shipment.Carrier = parameters.Carrier;
-                    if (parameters.TrackingNumber != null) shipment.TrackingNumber = parameters.TrackingNumber;
-                    if (parameters.TrackingUrl != null) shipment.TrackingUrl = parameters.TrackingUrl;
+                    // Update tracking info if provided (empty string clears existing value)
+                    if (parameters.Carrier != null) shipment.Carrier = NormalizeOptionalField(parameters.Carrier);
+                    if (parameters.TrackingNumber != null) shipment.TrackingNumber = NormalizeOptionalField(parameters.TrackingNumber);
+                    if (parameters.TrackingUrl != null) shipment.TrackingUrl = NormalizeOptionalField(parameters.TrackingUrl);
                     break;
 
                 case ShipmentStatus.Delivered:
@@ -801,6 +945,8 @@ public class ShipmentService(
     {
         List<(Guid ProductId, Guid WarehouseId, int Quantity, Guid LineItemId)> allocationsToRestore = [];
         var restoreToCancelledOrder = false;
+        Shipment? deletedShipment = null;
+        Invoice? invoiceForNotification = null;
 
         using var scope = efCoreScopeProvider.CreateScope();
         var success = await scope.ExecuteWithContextAsync(async db =>
@@ -810,6 +956,8 @@ public class ShipmentService(
                     .ThenInclude(o => o.Shipments)
                 .Include(s => s.Order)
                     .ThenInclude(o => o.LineItems)
+                .Include(s => s.Order)
+                    .ThenInclude(o => o.Invoice)
                 .AsSplitQuery()
                 .FirstOrDefaultAsync(s => s.Id == shipmentId, cancellationToken);
 
@@ -841,6 +989,8 @@ public class ShipmentService(
             }
 
             await db.SaveChangesAsync(cancellationToken);
+            deletedShipment = shipment;
+            invoiceForNotification = order?.Invoice;
             return true;
         });
 
@@ -854,6 +1004,17 @@ public class ShipmentService(
                 shipmentId,
                 "shipment deletion",
                 cancellationToken);
+
+            if (deletedShipment != null && invoiceForNotification != null)
+            {
+                await notificationPublisher.PublishAsync(
+                    new InvoiceAggregateChangedNotification(
+                        invoiceForNotification,
+                        AggregateChangeType.Deleted,
+                        AggregateChangeSource.Shipment,
+                        deletedShipment),
+                    cancellationToken);
+            }
         }
 
         return success;
@@ -929,7 +1090,10 @@ public class ShipmentService(
                     .ThenInclude(o => o.LineItems)
                 .Include(i => i.Orders)!
                     .ThenInclude(o => o.Shipments)
-                .FirstOrDefaultAsync(i => i.Id == invoiceId, cancellationToken);
+                .Include(i => i.Orders)!
+                    .ThenInclude(o => o.FulfilmentProviderConfiguration)
+                .AsSplitQuery()
+                .FirstOrDefaultAsync(i => i.Id == invoiceId && !i.IsDeleted, cancellationToken);
         });
 
         if (invoice == null)
@@ -938,14 +1102,26 @@ public class ShipmentService(
             return null;
         }
 
-        // Load warehouse names
-        var warehouseNames = await scope.ExecuteWithContextAsync(async db =>
+        // Load warehouse names and default fulfilment provider context
+        var warehouseContexts = await scope.ExecuteWithContextAsync(async db =>
         {
             var warehouseIds = invoice.Orders?.Select(o => o.WarehouseId).Distinct().ToList() ?? [];
-            return await db.Warehouses
+            var warehouses = await db.Warehouses
                 .AsNoTracking()
+                .Include(w => w.FulfilmentProviderConfiguration)
+                .Include(w => w.Supplier)
+                    .ThenInclude(s => s!.DefaultFulfilmentProviderConfiguration)
                 .Where(w => warehouseIds.Contains(w.Id))
-                .ToDictionaryAsync(w => w.Id, w => w.Name ?? "Unknown Warehouse", cancellationToken);
+                .ToListAsync(cancellationToken);
+
+            return warehouses.ToDictionary(
+                w => w.Id,
+                w => (
+                    Name: w.Name ?? "Unknown Warehouse",
+                    ProviderKey: w.FulfilmentProviderConfiguration?.ProviderKey
+                                 ?? w.Supplier?.DefaultFulfilmentProviderConfiguration?.ProviderKey,
+                    ProviderName: w.FulfilmentProviderConfiguration?.DisplayName
+                                  ?? w.Supplier?.DefaultFulfilmentProviderConfiguration?.DisplayName));
         });
 
         // Load shipping option names
@@ -967,14 +1143,14 @@ public class ShipmentService(
         var productImages = await productService.GetProductImagesAsync(productIds, cancellationToken);
 
         scope.Complete();
-        return MapToFulfillmentSummary(invoice, warehouseNames, shippingOptionNames, productImages);
+        return MapToFulfillmentSummary(invoice, warehouseContexts, shippingOptionNames, productImages);
     }
 
     #region Private Mapping Methods
 
     private static FulfillmentSummaryDto MapToFulfillmentSummary(
         Invoice invoice,
-        Dictionary<Guid, string> warehouseNames,
+        Dictionary<Guid, (string Name, string? ProviderKey, string? ProviderName)> warehouseContexts,
         Dictionary<Guid, string> shippingOptionNames,
         Dictionary<Guid, string?> productImages)
     {
@@ -988,17 +1164,18 @@ public class ShipmentService(
             InvoiceNumber = invoice.InvoiceNumber,
             OverallStatus = overallStatus,
             OverallStatusCssClass = overallStatus.ToLowerInvariant(),
-            Orders = orders.Select(o => MapToOrderFulfillment(o, warehouseNames, shippingOptionNames, productImages)).ToList()
+            Orders = orders.Select(o => MapToOrderFulfillment(o, invoice.IsCancelled, warehouseContexts, shippingOptionNames, productImages)).ToList()
         };
     }
 
     private static OrderFulfillmentDto MapToOrderFulfillment(
         Order order,
-        Dictionary<Guid, string> warehouseNames,
+        bool invoiceIsCancelled,
+        Dictionary<Guid, (string Name, string? ProviderKey, string? ProviderName)> warehouseContexts,
         Dictionary<Guid, string> shippingOptionNames,
         Dictionary<Guid, string?> productImages)
     {
-        warehouseNames ??= [];
+        warehouseContexts ??= [];
         shippingOptionNames ??= [];
         productImages ??= [];
 
@@ -1014,6 +1191,10 @@ public class ShipmentService(
 
         var lineItems = order.LineItems?
             .Where(li => li != null && IsShippableLineItem(li))
+            .Select(li => li!)
+            .ToList() ?? [];
+        var addonLineItems = order.LineItems?
+            .Where(li => li != null && li.LineItemType == LineItemType.Addon)
             .Select(li => li!)
             .ToList() ?? [];
         var shipments = order.Shipments?
@@ -1035,17 +1216,34 @@ public class ShipmentService(
             }
         }
 
-        var deliveryMethod = shippingOptionNames.TryGetValue(order.ShippingOptionId, out var shippingName)
-            ? shippingName
-            : "Unknown";
+        var deliveryMethod = !string.IsNullOrWhiteSpace(order.ShippingServiceName)
+            ? order.ShippingServiceName
+            : shippingOptionNames.TryGetValue(order.ShippingOptionId, out var shippingName)
+                ? shippingName
+                : order.ShippingOptionId == Guid.Empty
+                    ? "No Shipping"
+                    : "Unknown";
+
+        warehouseContexts.TryGetValue(order.WarehouseId, out var warehouseContext);
+        var warehouseName = !string.IsNullOrWhiteSpace(warehouseContext.Name)
+            ? warehouseContext.Name
+            : "Unknown Warehouse";
+        var providerKey = order.FulfilmentProviderConfiguration?.ProviderKey ?? warehouseContext.ProviderKey;
+        var providerName = order.FulfilmentProviderConfiguration?.DisplayName ?? warehouseContext.ProviderName;
 
         return new OrderFulfillmentDto
         {
             OrderId = order.Id,
             WarehouseId = order.WarehouseId,
-            WarehouseName = warehouseNames.TryGetValue(order.WarehouseId, out var name) ? name : "Unknown Warehouse",
+            WarehouseName = warehouseName,
             Status = order.Status,
+            StatusLabel = order.Status.ToLabel(),
+            StatusCssClass = order.Status.ToCssClass(),
+            IsCancelled = invoiceIsCancelled || order.Status == OrderStatus.Cancelled,
             DeliveryMethod = deliveryMethod,
+            FulfilmentProviderKey = providerKey,
+            FulfilmentProviderName = providerName,
+            FulfilmentProviderReference = order.FulfilmentProviderReference,
             LineItems = lineItems.Select(li => new FulfillmentLineItemDto
             {
                 Id = li.Id,
@@ -1064,7 +1262,17 @@ public class ShipmentService(
                 ShippedQuantity = shippedQuantities.GetValueOrDefault(li.Id),
                 PreparingQuantity = preparingQuantities.GetValueOrDefault(li.Id),
                 ImageUrl = li.ProductId.HasValue && productImages.TryGetValue(li.ProductId.Value, out var img) ? img : null,
-                Amount = li.Amount
+                Amount = li.Amount,
+                Addons = addonLineItems
+                    .Where(addon => addon.IsAddonLinkedToParent(li))
+                    .Select(addon => new FulfillmentAddonDto
+                    {
+                        Id = addon.Id,
+                        Name = addon.Name ?? string.Empty,
+                        Sku = addon.Sku,
+                        Quantity = addon.Quantity
+                    })
+                    .ToList()
             }).ToList(),
             Shipments = shipments.Select(s => MapToShipmentDetail(s, productImages)).ToList()
         };
@@ -1110,7 +1318,27 @@ public class ShipmentService(
     }
 
     private static bool IsShippableLineItem(LineItem lineItem) =>
-        lineItem.LineItemType is LineItemType.Product or LineItemType.Custom;
+        lineItem.LineItemType is LineItemType.Product or LineItemType.Custom &&
+        !IsDigitalLineItem(lineItem);
+
+    private static bool IsDigitalLineItem(LineItem lineItem) =>
+        lineItem.ExtendedData != null &&
+        lineItem.ExtendedData.TryGetValue(Constants.ExtendedDataKeys.IsDigital, out var val) &&
+        val.UnwrapJsonElement() is true or "true" or "True";
+
+    private static bool IsValidTrackingUrl(string? trackingUrl)
+    {
+        if (string.IsNullOrWhiteSpace(trackingUrl))
+        {
+            return true;
+        }
+
+        return Uri.TryCreate(trackingUrl.Trim(), UriKind.Absolute, out var uri) &&
+               (uri.Scheme == Uri.UriSchemeHttp || uri.Scheme == Uri.UriSchemeHttps);
+    }
+
+    private static string? NormalizeOptionalField(string? value) =>
+        string.IsNullOrWhiteSpace(value) ? null : value.Trim();
 
     #endregion
 }

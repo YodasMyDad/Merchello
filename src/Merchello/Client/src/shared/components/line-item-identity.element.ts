@@ -48,17 +48,27 @@ export class MerchelloLineItemIdentityElement extends UmbElementMixin(LitElement
   @property()
   size: ImageSize = "medium";
 
+  /** When true, hides the empty placeholder box if no mediaKey is provided (useful for add-ons/custom items). */
+  @property({ type: Boolean, attribute: "hide-placeholder" })
+  hidePlaceholder = false;
+
   override render() {
     const mediaKey = typeof this.mediaKey === "string" ? this.mediaKey.trim() : "";
+    const displayName = this.name || "Unknown item";
+    const showImage = Boolean(mediaKey) || !this.hidePlaceholder;
 
     return html`
-      <merchello-product-image
-        .mediaKey=${mediaKey || null}
-        .size=${this.size}
-        .alt=${this.name}>
-      </merchello-product-image>
+      ${showImage
+        ? html`
+            <merchello-product-image
+              .mediaKey=${mediaKey || null}
+              .size=${this.size}
+              .alt=${displayName}>
+            </merchello-product-image>
+          `
+        : nothing}
       <div class="details">
-        <div class="name">${this.name || "Unknown item"}</div>
+        <div class="name" title=${displayName}>${displayName}</div>
         ${this.selectedOptions?.length
           ? html`
               <div class="options">

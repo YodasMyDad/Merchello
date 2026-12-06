@@ -30,6 +30,8 @@ public class PaymentLinkService(
     private const string KeyPaymentLinkProviderDisplayName = "PaymentLink:ProviderDisplayName";
     private const string KeyPaymentLinkCreatedAt = "PaymentLink:CreatedAt";
     private const string KeyPaymentLinkCreatedBy = "PaymentLink:CreatedBy";
+    private const string KeyPaymentLinkAmount = "PaymentLink:Amount";
+    private const string KeyPaymentLinkCurrency = "PaymentLink:Currency";
 
     /// <inheritdoc />
     public async Task<CrudResult<PaymentLinkInfo>> CreatePaymentLinkAsync(
@@ -81,9 +83,9 @@ public class PaymentLinkService(
             CurrencyCode = invoice.CurrencyCode
         });
 
-        if (paymentDetails.Status == InvoicePaymentStatus.Paid)
+        if (paymentDetails.Status is InvoicePaymentStatus.Paid or InvoicePaymentStatus.Refunded)
         {
-            crudResult.AddErrorMessage("Cannot create payment link for an already paid invoice.");
+            crudResult.AddErrorMessage("Cannot create payment link for an already paid or refunded invoice.");
             return crudResult;
         }
 
@@ -93,29 +95,21 @@ public class PaymentLinkService(
             return crudResult;
         }
 
-        // Check if there's an existing active payment link
+        // Capture any existing active payment link so we only deactivate it AFTER the replacement succeeds
         var existingUrl = GetExtendedDataString(invoice.ExtendedData, KeyPaymentLinkUrl);
-        if (!string.IsNullOrEmpty(existingUrl))
-        {
-            // Deactivate the existing link first
-            var existingProviderId = GetExtendedDataString(invoice.ExtendedData, KeyPaymentLinkProviderId);
-            var existingProviderAlias = GetExtendedDataString(invoice.ExtendedData, KeyPaymentLinkProviderAlias);
-
-            if (!string.IsNullOrEmpty(existingProviderId) && !string.IsNullOrEmpty(existingProviderAlias))
-            {
-                var existingProvider = await providerManager.GetProviderAsync(existingProviderAlias, requireEnabled: false, cancellationToken);
-                if (existingProvider is not null)
-                {
-                    await existingProvider.Provider.DeactivatePaymentLinkAsync(existingProviderId, cancellationToken);
-                }
-            }
-        }
+        var existingProviderId = !string.IsNullOrEmpty(existingUrl)
+            ? GetExtendedDataString(invoice.ExtendedData, KeyPaymentLinkProviderId)
+            : null;
+        var existingProviderAlias = !string.IsNullOrEmpty(existingUrl)
+            ? GetExtendedDataString(invoice.ExtendedData, KeyPaymentLinkProviderAlias)
+            : null;
 
         // Build the payment link request
+        var linkAmount = paymentDetails.BalanceDue;
         var request = new PaymentLinkRequest
         {
             InvoiceId = invoiceId,
-            Amount = paymentDetails.BalanceDue,
+            Amount = linkAmount,
             Currency = invoice.CurrencyCode,
             CustomerEmail = invoice.BillingAddress.Email,
             CustomerName = invoice.BillingAddress.Name,
@@ -159,6 +153,8 @@ public class PaymentLinkService(
                 trackedInvoice.ExtendedData[KeyPaymentLinkProviderAlias] = providerAlias;
                 trackedInvoice.ExtendedData[KeyPaymentLinkProviderDisplayName] = registeredProvider.DisplayName;
                 trackedInvoice.ExtendedData[KeyPaymentLinkCreatedAt] = now.ToString("O");
+                trackedInvoice.ExtendedData[KeyPaymentLinkAmount] = linkAmount.ToString(CultureInfo.InvariantCulture);
+                trackedInvoice.ExtendedData[KeyPaymentLinkCurrency] = invoice.CurrencyCode;
                 if (!string.IsNullOrEmpty(createdBy))
                 {
                     trackedInvoice.ExtendedData[KeyPaymentLinkCreatedBy] = createdBy;
@@ -181,6 +177,27 @@ public class PaymentLinkService(
             return crudResult;
         }
 
+        // Now that the replacement link is safely created and persisted, deactivate the old link best-effort
+        if (!string.IsNullOrEmpty(existingProviderId) && !string.IsNullOrEmpty(existingProviderAlias) &&
+            !string.Equals(existingProviderId, result.ProviderLinkId, StringComparison.Ordinal))
+        {
+            try
+            {
+                var existingProvider = await providerManager.GetProviderAsync(existingProviderAlias, requireEnabled: false, cancellationToken);
+                if (existingProvider is not null)
+                {
+                    await existingProvider.Provider.DeactivatePaymentLinkAsync(existingProviderId, cancellationToken);
+                }
+            }
+            catch (Exception ex)
+            {
+                logger.LogWarning(
+                    ex,
+                    "Failed to deactivate superseded payment link {LinkId} for invoice {InvoiceId}",
+                    existingProviderId, invoiceId);
+            }
+        }
+
         logger.LogInformation(
             "Created payment link for invoice {InvoiceId} with provider {Provider}",
             invoiceId, providerAlias);
@@ -193,7 +210,11 @@ public class PaymentLinkService(
             ProviderDisplayName = registeredProvider.DisplayName,
             CreatedAt = now,
             CreatedBy = createdBy,
-            IsPaid = false
+            Amount = linkAmount,
+            CurrencyCode = invoice.CurrencyCode,
+            IsPaid = false,
+            IsCancelled = false,
+            IsAmountStale = false
         };
 
         return crudResult;
@@ -219,15 +240,33 @@ public class PaymentLinkService(
             return null;
         }
 
+        // Compute payment status & balance due using the single source of truth
+        var payments = await paymentService.GetPaymentsForInvoiceAsync(invoiceId, cancellationToken);
+        var paymentDetails = paymentService.CalculatePaymentStatus(new CalculatePaymentStatusParameters
+        {
+            Payments = payments,
+            InvoiceTotal = invoice.Total,
+            CurrencyCode = invoice.CurrencyCode
+        });
+
+        var isPaid = paymentDetails.Status == InvoicePaymentStatus.Paid || paymentDetails.BalanceDue <= 0m;
+        var isRefunded = paymentDetails.Status is InvoicePaymentStatus.Refunded or InvoicePaymentStatus.PartiallyRefunded;
+
         // Check if there's a payment link stored
         var paymentUrl = GetExtendedDataString(invoice.ExtendedData, KeyPaymentLinkUrl);
-        if (string.IsNullOrEmpty(paymentUrl))
+        if (string.IsNullOrEmpty(paymentUrl) || isRefunded)
         {
+            if (isPaid || invoice.IsCancelled || isRefunded)
+            {
+                return new PaymentLinkInfo
+                {
+                    IsPaid = isPaid,
+                    IsCancelled = invoice.IsCancelled
+                };
+            }
+
             return null;
         }
-
-        // Get payment status
-        var paymentStatus = await paymentService.GetInvoicePaymentStatusAsync(invoiceId, cancellationToken);
 
         // Extract stored values
         var providerLinkId = GetExtendedDataString(invoice.ExtendedData, KeyPaymentLinkProviderId);
@@ -235,6 +274,8 @@ public class PaymentLinkService(
         var providerDisplayName = GetExtendedDataString(invoice.ExtendedData, KeyPaymentLinkProviderDisplayName);
         var createdAtStr = GetExtendedDataString(invoice.ExtendedData, KeyPaymentLinkCreatedAt);
         var createdBy = GetExtendedDataString(invoice.ExtendedData, KeyPaymentLinkCreatedBy);
+        var amountStr = GetExtendedDataString(invoice.ExtendedData, KeyPaymentLinkAmount);
+        var currencyCode = GetExtendedDataString(invoice.ExtendedData, KeyPaymentLinkCurrency) ?? invoice.CurrencyCode;
 
         DateTime? createdAt = null;
         if (!string.IsNullOrEmpty(createdAtStr) &&
@@ -242,6 +283,17 @@ public class PaymentLinkService(
         {
             createdAt = parsed;
         }
+
+        decimal? linkAmount = null;
+        if (!string.IsNullOrEmpty(amountStr) &&
+            decimal.TryParse(amountStr, NumberStyles.Number, CultureInfo.InvariantCulture, out var parsedAmount))
+        {
+            linkAmount = parsedAmount;
+        }
+
+        var isAmountStale = !isPaid && !invoice.IsCancelled &&
+                            linkAmount.HasValue &&
+                            linkAmount.Value != paymentDetails.BalanceDue;
 
         return new PaymentLinkInfo
         {
@@ -251,7 +303,11 @@ public class PaymentLinkService(
             ProviderDisplayName = providerDisplayName,
             CreatedAt = createdAt,
             CreatedBy = createdBy,
-            IsPaid = paymentStatus == InvoicePaymentStatus.Paid
+            Amount = linkAmount,
+            CurrencyCode = currencyCode,
+            IsPaid = isPaid,
+            IsCancelled = invoice.IsCancelled,
+            IsAmountStale = isAmountStale
         };
     }
 
@@ -324,6 +380,8 @@ public class PaymentLinkService(
                 trackedInvoice.ExtendedData.Remove(KeyPaymentLinkProviderDisplayName);
                 trackedInvoice.ExtendedData.Remove(KeyPaymentLinkCreatedAt);
                 trackedInvoice.ExtendedData.Remove(KeyPaymentLinkCreatedBy);
+                trackedInvoice.ExtendedData.Remove(KeyPaymentLinkAmount);
+                trackedInvoice.ExtendedData.Remove(KeyPaymentLinkCurrency);
                 trackedInvoice.DateUpdated = DateTime.UtcNow;
 
                 await db.SaveChangesAsync(cancellationToken);

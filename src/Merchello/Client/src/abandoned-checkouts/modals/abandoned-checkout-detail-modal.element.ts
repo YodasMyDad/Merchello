@@ -12,6 +12,7 @@ import type { AddressDto } from "@shared/types/address.types.js";
 import { MerchelloApi } from "@api/merchello-api.js";
 import { modalLayoutStyles } from "@shared/styles/modal-layout.styles.js";
 import { formatRelativeDate } from "@shared/utils/formatting.js";
+import { getOrderDetailHref } from "@shared/utils/navigation.js";
 import "@shared/components/merchello-status-badge.element.js";
 
 const MAX_RECOVERY_EMAILS = 3;
@@ -347,7 +348,15 @@ export class MerchelloAbandonedCheckoutDetailModalElement extends UmbModalBaseEl
             ? html`
                 <div class="info-row">
                   <span class="info-label">Order:</span>
-                  <span class="info-value">${this._detail.recoveredInvoiceId}</span>
+                  <span class="info-value">
+                    <a
+                      href=${getOrderDetailHref(this._detail.recoveredInvoiceId)}
+                      title=${this._detail.recoveredInvoiceId}
+                      @click=${this._handleClose}
+                    >
+                      View Order
+                    </a>
+                  </span>
                 </div>
               `
             : nothing}

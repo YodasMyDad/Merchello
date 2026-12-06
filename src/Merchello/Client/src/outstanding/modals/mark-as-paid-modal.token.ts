@@ -15,6 +15,8 @@ export interface MarkAsPaidModalValue {
   successCount: number;
   /** Whether changes were made */
   changed: boolean;
+  /** Non-fatal warning messages for any skipped invoices */
+  warnings?: string[];
 }
 
 export const MERCHELLO_MARK_AS_PAID_MODAL = new UmbModalToken<

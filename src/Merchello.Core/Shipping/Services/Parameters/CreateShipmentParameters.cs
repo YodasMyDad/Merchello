@@ -29,4 +29,9 @@ public class CreateShipmentParameters
     /// Optional: Tracking URL for the shipment
     /// </summary>
     public string? TrackingUrl { get; set; }
+
+    /// <summary>
+    /// When true, immediately marks the created shipment as Shipped.
+    /// </summary>
+    public bool MarkAsShipped { get; set; }
 }

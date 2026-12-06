@@ -46,12 +46,19 @@ export class MerchelloUpsellsWorkspaceContext
   #draftUpsell?: UpsellDetailDto;
   #fieldChangeHandler?: MerchelloFieldChangeHandler;
   #saveHandler?: MerchelloSaveHandler;
+  #loadRequestId = 0;
 
   #upsell = new UmbObjectState<UpsellDetailDto | undefined>(undefined);
   readonly upsell = this.#upsell.asObservable();
 
+  #isNewState = new UmbBooleanState(false);
+  readonly isNewObservable = this.#isNewState.asObservable();
+
   #isLoading = new UmbBooleanState(false);
   readonly isLoading = this.#isLoading.asObservable();
+
+  #error = new UmbStringState<string | null>(null);
+  readonly error = this.#error.asObservable();
 
   #isSaving = new UmbBooleanState(false);
   readonly isSaving = this.#isSaving.asObservable();
@@ -71,9 +78,13 @@ export class MerchelloUpsellsWorkspaceContext
         path: "edit/upsells/create",
         component: () => import("@upsells/components/upsell-detail.element.js"),
         setup: () => {
+          this.#loadRequestId++;
           this.#isNew = true;
+          this.#isNewState.setValue(true);
           this.#upsellId = undefined;
           this.#draftUpsell = undefined;
+          this.#error.setValue(null);
+          this.#isLoading.setValue(false);
           const empty = this._createEmptyUpsell();
           this.#upsell.setValue(empty);
           this.#name.setValue("New Upsell");
@@ -86,19 +97,24 @@ export class MerchelloUpsellsWorkspaceContext
         component: () => import("@upsells/components/upsell-detail.element.js"),
         setup: (_component, info) => {
           this.#isNew = false;
+          this.#isNewState.setValue(false);
           const id = info.match.params.id;
           this.#setActiveIdentity(id);
-          this.load(id);
+          void this.load(id);
         },
       },
       {
         path: "edit/upsells",
         component: () => import("@upsells/components/upsells-workspace-editor.element.js"),
         setup: () => {
+          this.#loadRequestId++;
           this.#upsellId = undefined;
           this.#upsell.setValue(undefined);
           this.#draftUpsell = undefined;
           this.#isNew = false;
+          this.#isNewState.setValue(false);
+          this.#error.setValue(null);
+          this.#isLoading.setValue(false);
           this.#name.setValue(undefined);
           this.#entityContext.setUnique("upsells");
           this.#unique.setValue(undefined);
@@ -106,6 +122,10 @@ export class MerchelloUpsellsWorkspaceContext
       },
       {
         path: "",
+        redirectTo: "edit/upsells",
+      },
+      {
+        path: "**",
         redirectTo: "edit/upsells",
       },
     ]);
@@ -189,12 +209,21 @@ export class MerchelloUpsellsWorkspaceContext
   }
 
   async load(unique: string): Promise<void> {
+    const requestId = ++this.#loadRequestId;
     this.#setActiveIdentity(unique);
     this.#isLoading.setValue(true);
+    this.#error.setValue(null);
 
     const { data, error } = await MerchelloApi.getUpsell(unique);
 
+    if (requestId !== this.#loadRequestId) {
+      return;
+    }
+
     if (error) {
+      this.#upsell.setValue(undefined);
+      this.#draftUpsell = undefined;
+      this.#error.setValue(error.message || "Failed to load upsell.");
       this.#isLoading.setValue(false);
       return;
     }
@@ -202,6 +231,7 @@ export class MerchelloUpsellsWorkspaceContext
     this.#draftUpsell = undefined;
     this.#upsell.setValue(data);
     this.#name.setValue(data?.name || "Untitled Upsell");
+    this.#error.setValue(null);
     this.#isLoading.setValue(false);
   }
 
@@ -214,9 +244,10 @@ export class MerchelloUpsellsWorkspaceContext
   updateUpsell(upsell: UpsellDetailDto): void {
     this.#upsell.setValue(upsell);
     this.#draftUpsell = { ...upsell };
-    this.#name.setValue(upsell.name || "Untitled Upsell");
+    this.#name.setValue(upsell.name || (this.#isNew ? "New Upsell" : "Untitled Upsell"));
     if (upsell.id && (this.#isNew || this.#upsellId !== upsell.id)) {
       this.#isNew = false;
+      this.#isNewState.setValue(false);
       this.#setActiveIdentity(upsell.id);
     }
   }
@@ -248,6 +279,8 @@ export class MerchelloUpsellsWorkspaceContext
       statusColor: "default",
       displayLocation: UpsellDisplayLocation.Checkout,
       checkoutMode: CheckoutUpsellMode.Inline,
+      defaultChecked: false,
+      autoAddToBasket: false,
       sortBy: UpsellSortBy.BestSeller,
       maxProducts: 4,
       suppressIfInCart: true,

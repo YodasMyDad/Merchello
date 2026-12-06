@@ -44,6 +44,7 @@ export interface InitializeCheckoutResponse extends ApiResultBase {
   formattedCombinedShippingTotal?: string;
   shippingAutoSelected?: boolean;
   currencyDecimalPlaces?: number;
+  warnings?: string[];
 }
 
 export interface SaveAddressesPayload {
@@ -57,6 +58,7 @@ export interface SaveAddressesPayload {
 
 export interface SaveAddressesResponse extends ApiResultBase {
   basket?: CheckoutBasketDto;
+  warnings?: string[];
 }
 
 export interface SaveShippingPayload {
@@ -68,11 +70,13 @@ export interface SaveShippingPayload {
 export interface SaveShippingResponse extends ApiResultBase {
   basket?: CheckoutBasketDto;
   shippingGroups?: ShippingGroupDto[];
+  warnings?: string[];
 }
 
 export interface DiscountResponse extends ApiResultBase {
   basket?: CheckoutBasketDto;
   discountDelta?: number;
+  warnings?: string[];
 }
 
 export interface ValidatePasswordResponse {
@@ -542,6 +546,16 @@ export class CheckoutApiClient {
       body: JSON.stringify({ productId, quantity }),
       signal,
     });
+  }
+
+  public async removeLineItemFromBasket(lineItemId: string, signal?: AbortSignal): Promise<ApiResultBase> {
+    return fetchJson<ApiResultBase>(
+      `${STOREFRONT_BASE_URL}/basket/${encodeURIComponent(lineItemId)}`,
+      {
+        method: "DELETE",
+        signal,
+      },
+    );
   }
 }
 

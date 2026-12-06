@@ -8,9 +8,9 @@ namespace Merchello.Core.Payments.Dtos;
 public class ProcessRefundDto
 {
     /// <summary>
-    /// Amount to refund. If null or 0, refunds the full refundable amount.
+    /// Amount to refund. If null, refunds the full refundable amount.
     /// </summary>
-    [Range(0, (double)decimal.MaxValue, ErrorMessage = "Refund amount cannot be negative.")]
+    [Range(0.0001, (double)decimal.MaxValue, ErrorMessage = "Refund amount must be greater than zero.")]
     public decimal? Amount { get; set; }
 
     /// <summary>
@@ -25,4 +25,10 @@ public class ProcessRefundDto
     /// Use when refund has already been processed externally.
     /// </summary>
     public bool IsManualRefund { get; set; }
+
+    /// <summary>
+    /// Optional idempotency key to prevent duplicate refunds
+    /// </summary>
+    [StringLength(128)]
+    public string? IdempotencyKey { get; set; }
 }

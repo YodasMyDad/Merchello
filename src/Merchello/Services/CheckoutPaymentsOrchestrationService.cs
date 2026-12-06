@@ -1016,6 +1016,17 @@ public class CheckoutPaymentsOrchestrationService(
             SetAsDefaultMethod = request.SetAsDefaultMethod
         };
 
+        var preparedPendingVault = shouldSavePaymentMethod && customerId.HasValue;
+        if (preparedPendingVault)
+        {
+            await guardService.PreparePendingVaultForPostPurchaseAsync(
+                request.InvoiceId,
+                request.ProviderAlias,
+                cancellationToken);
+        }
+
+        try
+        {
         // Process the payment
         var result = await paymentService.ProcessPaymentAsync(processRequest, cancellationToken);
 
@@ -1173,11 +1184,25 @@ public class CheckoutPaymentsOrchestrationService(
         // Clear basket after successful payment
         guardService.ClearBasketCookieAndSession();
 
-        var redirectUrl = await guardService.ResolvePostPurchaseRedirectAsync(
-            request.InvoiceId,
-            request.ProviderAlias,
-            savedPaymentMethodId,
-            cancellationToken);
+        string redirectUrl;
+        if (preparedPendingVault && !savedPaymentMethodId.HasValue)
+        {
+            // Vaulting did not yield a saved payment method: release any provisional hold and proceed to confirmation
+            await guardService.ClearPendingVaultForPostPurchaseAsync(
+                request.InvoiceId,
+                releaseProvisionalHold: true,
+                CancellationToken.None);
+            preparedPendingVault = false;
+            redirectUrl = $"/checkout/confirmation/{request.InvoiceId}";
+        }
+        else
+        {
+            redirectUrl = await guardService.ResolvePostPurchaseRedirectAsync(
+                request.InvoiceId,
+                request.ProviderAlias,
+                savedPaymentMethodId,
+                cancellationToken);
+        }
 
         return CheckoutApiResult.Ok(new ProcessPaymentResultDto
         {
@@ -1188,6 +1213,17 @@ public class CheckoutPaymentsOrchestrationService(
             RedirectUrl = redirectUrl,
             PaymentMethodSaved = paymentMethodSaved
         });
+        }
+        finally
+        {
+            if (preparedPendingVault)
+            {
+                await guardService.ClearPendingVaultForPostPurchaseAsync(
+                    request.InvoiceId,
+                    releaseProvisionalHold: true,
+                    CancellationToken.None);
+            }
+        }
     }
 
     /// <summary>

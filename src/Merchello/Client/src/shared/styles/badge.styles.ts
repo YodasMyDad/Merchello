@@ -6,7 +6,9 @@ import { css } from "@umbraco-cms/backoffice/external/lit";
  */
 export const badgeStyles = css`
   .badge {
-    display: inline-block;
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
     padding: 2px 8px;
     border-radius: 12px;
     font-size: 0.75rem;

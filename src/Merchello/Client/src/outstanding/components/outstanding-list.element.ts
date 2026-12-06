@@ -9,15 +9,21 @@ import type { OrderListItemDto } from "@orders/types/order.types.js";
 import type { OutstandingInvoicesQueryParams } from "@outstanding/types/outstanding.types.js";
 import { MerchelloApi } from "@api/merchello-api.js";
 import { getStoreSettings } from "@api/store-settings.js";
-import { formatCurrency, formatRelativeDate } from "@shared/utils/formatting.js";
+import { formatCurrency, formatDateTime, formatRelativeDate } from "@shared/utils/formatting.js";
 import type { PaginationState, PageChangeEventDetail } from "@shared/types/pagination.types.js";
 import { MERCHELLO_MARK_AS_PAID_MODAL } from "@outstanding/modals/mark-as-paid-modal.token.js";
 import { getOrderDetailHref, navigateToOrderDetail } from "@shared/utils/navigation.js";
 import "@shared/components/pagination.element.js";
 import "@shared/components/merchello-empty-state.element.js";
 import { collectionLayoutStyles } from "@shared/styles/collection-layout.styles.js";
+import { badgeStyles } from "@shared/styles/badge.styles.js";
 
 type FilterTab = "all" | "overdue" | "dueThisWeek" | "dueThisMonth";
+type OutstandingSortBy = NonNullable<OutstandingInvoicesQueryParams["sortBy"]>;
+type OutstandingSortDirection = NonNullable<OutstandingInvoicesQueryParams["sortDirection"]>;
+
+const VALID_TABS = new Set<FilterTab>(["all", "overdue", "dueThisWeek", "dueThisMonth"]);
+const VALID_SORT_BY = new Set<OutstandingSortBy>(["dueDate", "total", "customer", "invoiceNumber"]);
 
 @customElement("merchello-outstanding-list")
 export class MerchelloOutstandingListElement extends UmbElementMixin(LitElement) {
@@ -30,6 +36,9 @@ export class MerchelloOutstandingListElement extends UmbElementMixin(LitElement)
   @state() private _totalPages = 0;
   @state() private _activeTab: FilterTab = "all";
   @state() private _accountCustomersOnly = true;
+  @state() private _customerId: string | null = null;
+  @state() private _sortBy: OutstandingSortBy = "dueDate";
+  @state() private _sortDirection: OutstandingSortDirection = "asc";
   @state() private _selectedInvoiceIds: Set<string> = new Set();
   @state() private _currencyCode = "USD";
   @state() private _searchTerm = "";
@@ -54,7 +63,82 @@ export class MerchelloOutstandingListElement extends UmbElementMixin(LitElement)
   override connectedCallback(): void {
     super.connectedCallback();
     this.#isConnected = true;
+    this._readStateFromUrl();
     this._initializeAndLoad();
+  }
+
+  private _readStateFromUrl(): void {
+    const params = new URLSearchParams(window.location.search);
+
+    const customerId = params.get("customerId")?.trim();
+    if (customerId) {
+      this._customerId = customerId;
+    }
+
+    const accountOnly = params.get("accountCustomersOnly");
+    if (accountOnly === "false") {
+      this._accountCustomersOnly = false;
+    } else if (accountOnly === "true") {
+      this._accountCustomersOnly = true;
+    }
+
+    const tab = params.get("tab") as FilterTab | null;
+    if (tab && VALID_TABS.has(tab)) {
+      this._activeTab = tab;
+    }
+
+    const search = params.get("search");
+    if (search) {
+      this._searchTerm = search;
+      this._pendingSearchTerm = search;
+    }
+
+    const sortBy = params.get("sortBy") as OutstandingSortBy | null;
+    if (sortBy && VALID_SORT_BY.has(sortBy)) {
+      this._sortBy = sortBy;
+    }
+
+    const sortDirection = params.get("sortDirection");
+    if (sortDirection === "asc" || sortDirection === "desc") {
+      this._sortDirection = sortDirection;
+    }
+
+    const pageParam = Number.parseInt(params.get("page") ?? "", 10);
+    if (Number.isFinite(pageParam) && pageParam >= 1) {
+      this._page = pageParam;
+    }
+  }
+
+  private _syncStateToUrl(): void {
+    const params = new URLSearchParams();
+
+    if (this._customerId) {
+      params.set("customerId", this._customerId);
+    }
+    if (!this._accountCustomersOnly) {
+      params.set("accountCustomersOnly", "false");
+    }
+    if (this._activeTab !== "all") {
+      params.set("tab", this._activeTab);
+    }
+    if (this._searchTerm.trim()) {
+      params.set("search", this._searchTerm.trim());
+    }
+    if (this._sortBy !== "dueDate") {
+      params.set("sortBy", this._sortBy);
+    }
+    if (this._sortDirection !== "asc") {
+      params.set("sortDirection", this._sortDirection);
+    }
+    if (this._page > 1) {
+      params.set("page", String(this._page));
+    }
+
+    const queryString = params.toString();
+    const nextUrl = `${window.location.pathname}${queryString ? `?${queryString}` : ""}`;
+    if (nextUrl !== `${window.location.pathname}${window.location.search}`) {
+      history.replaceState(history.state, "", nextUrl);
+    }
   }
 
   override disconnectedCallback(): void {
@@ -62,6 +146,7 @@ export class MerchelloOutstandingListElement extends UmbElementMixin(LitElement)
     this.#isConnected = false;
     if (this.#searchDebounceTimer) {
       clearTimeout(this.#searchDebounceTimer);
+      this.#searchDebounceTimer = null;
     }
   }
 
@@ -78,9 +163,13 @@ export class MerchelloOutstandingListElement extends UmbElementMixin(LitElement)
       page: this._page,
       pageSize: this._pageSize,
       accountCustomersOnly: this._accountCustomersOnly,
-      sortBy: "dueDate",
-      sortDirection: "asc",
+      sortBy: this._sortBy,
+      sortDirection: this._sortDirection,
     };
+
+    if (this._customerId) {
+      params.customerId = this._customerId;
+    }
 
     const search = this._searchTerm.trim();
     if (search.length > 0) {
@@ -106,6 +195,7 @@ export class MerchelloOutstandingListElement extends UmbElementMixin(LitElement)
     const requestId = ++this.#loadRequestId;
     this._isLoading = true;
     this._errorMessage = null;
+    this._syncStateToUrl();
 
     const { data, error } = await MerchelloApi.getOutstandingInvoices(this._buildQueryParams());
 
@@ -144,8 +234,43 @@ export class MerchelloOutstandingListElement extends UmbElementMixin(LitElement)
     return (
       this._activeTab !== "all" ||
       this._searchTerm.trim().length > 0 ||
-      !this._accountCustomersOnly
+      !this._accountCustomersOnly ||
+      this._customerId !== null
     );
+  }
+
+  private _handleClearCustomerFilter(): void {
+    this._customerId = null;
+    this._page = 1;
+    this._selectedInvoiceIds = new Set();
+    this._loadInvoices();
+  }
+
+  private _handleClearAllFilters(): void {
+    if (this.#searchDebounceTimer) {
+      clearTimeout(this.#searchDebounceTimer);
+      this.#searchDebounceTimer = null;
+    }
+    this._activeTab = "all";
+    this._accountCustomersOnly = false;
+    this._customerId = null;
+    this._pendingSearchTerm = "";
+    this._searchTerm = "";
+    this._page = 1;
+    this._selectedInvoiceIds = new Set();
+    this._loadInvoices();
+  }
+
+  private _handleSortClick(column: OutstandingSortBy): void {
+    if (this._sortBy === column) {
+      this._sortDirection = this._sortDirection === "asc" ? "desc" : "asc";
+    } else {
+      this._sortBy = column;
+      this._sortDirection = column === "total" ? "desc" : "asc";
+    }
+    this._page = 1;
+    this._selectedInvoiceIds = new Set();
+    this._loadInvoices();
   }
 
   private _isInteractiveClick(e: Event): boolean {
@@ -242,6 +367,7 @@ export class MerchelloOutstandingListElement extends UmbElementMixin(LitElement)
 
   private _handleRowKeyDown(e: KeyboardEvent, invoice: OrderListItemDto): void {
     if (e.key !== "Enter" && e.key !== " ") return;
+    if (this._isInteractiveClick(e) || this._isAnchorClick(e)) return;
     e.preventDefault();
     navigateToOrderDetail(invoice.id);
   }
@@ -250,38 +376,75 @@ export class MerchelloOutstandingListElement extends UmbElementMixin(LitElement)
     return this._invoices.filter((invoice) => this._selectedInvoiceIds.has(invoice.id));
   }
 
-  private _getSelectedTotal(): number {
-    return this._getSelectedInvoices().reduce((sum, invoice) => {
-      const storeAmount =
-        invoice.balanceDueInStoreCurrency ??
-        (invoice.isMultiCurrency
-          ? (invoice.totalInStoreCurrency ?? 0)
-          : (invoice.balanceDue ?? invoice.total));
-      return sum + storeAmount;
-    }, 0);
-  }
+  private _getSelectedTotalInfo(): {
+    amount: number;
+    currencyCode: string;
+    isApproximate: boolean;
+    hasUnconvertedMultiCurrency: boolean;
+  } {
+    const selected = this._getSelectedInvoices();
+    if (selected.length === 0) {
+      return {
+        amount: 0,
+        currencyCode: this._currencyCode,
+        isApproximate: false,
+        hasUnconvertedMultiCurrency: false,
+      };
+    }
 
-  private _hasMultiCurrencySelection(): boolean {
-    return this._getSelectedInvoices().some(
-      (invoice) =>
-        invoice.isMultiCurrency ||
-        (invoice.currencyCode &&
-          invoice.currencyCode.toUpperCase() !== this._currencyCode.toUpperCase())
+    const currencyCodes = new Set(
+      selected.map((inv) => (inv.currencyCode || this._currencyCode).toUpperCase())
     );
+
+    // If all selected invoices share one currency, sum their exact presentment balance due in that currency
+    if (currencyCodes.size === 1) {
+      const sharedCurrency = Array.from(currencyCodes)[0];
+      const exactTotal = selected.reduce((sum, inv) => sum + (inv.balanceDue ?? inv.total), 0);
+      return {
+        amount: exactTotal,
+        currencyCode: sharedCurrency,
+        isApproximate: false,
+        hasUnconvertedMultiCurrency: false,
+      };
+    }
+
+    // Mixed currencies: sum store-currency balance due equivalents where available
+    let hasUnconverted = false;
+    const storeTotal = selected.reduce((sum, inv) => {
+      const invCode = (inv.currencyCode || this._currencyCode).toUpperCase();
+      if (invCode === this._currencyCode.toUpperCase()) {
+        return sum + (inv.balanceDue ?? inv.total);
+      }
+      if (inv.balanceDueInStoreCurrency != null) {
+        return sum + inv.balanceDueInStoreCurrency;
+      }
+      if (inv.totalInStoreCurrency != null && inv.balanceDue == null) {
+        return sum + inv.totalInStoreCurrency;
+      }
+      hasUnconverted = true;
+      return sum;
+    }, 0);
+
+    return {
+      amount: storeTotal,
+      currencyCode: this._currencyCode,
+      isApproximate: true,
+      hasUnconvertedMultiCurrency: hasUnconverted,
+    };
   }
 
   private async _handleMarkAsPaid(): Promise<void> {
     if (this._selectedInvoiceIds.size === 0) return;
 
     const selectedInvoices = this._getSelectedInvoices();
-    const totalBalanceDue = this._getSelectedTotal();
+    const totalInfo = this._getSelectedTotalInfo();
 
     const result = await this.#modalManager
       ?.open(this, MERCHELLO_MARK_AS_PAID_MODAL, {
         data: {
           invoices: selectedInvoices,
-          currencyCode: this._currencyCode,
-          totalBalanceDue,
+          currencyCode: totalInfo.currencyCode,
+          totalBalanceDue: totalInfo.amount,
         },
       })
       ?.onSubmit()
@@ -289,12 +452,21 @@ export class MerchelloOutstandingListElement extends UmbElementMixin(LitElement)
 
     if (!this.#isConnected || !result?.changed) return;
 
-    this.#notificationContext?.peek("positive", {
-      data: {
-        headline: "Payments recorded",
-        message: `Successfully marked ${result.successCount} invoice${result.successCount === 1 ? "" : "s"} as paid.`,
-      },
-    });
+    if (result.warnings && result.warnings.length > 0) {
+      this.#notificationContext?.peek("warning", {
+        data: {
+          headline: `Marked ${result.successCount} invoice${result.successCount === 1 ? "" : "s"} as paid with warnings`,
+          message: result.warnings.join(" "),
+        },
+      });
+    } else {
+      this.#notificationContext?.peek("positive", {
+        data: {
+          headline: "Payments recorded",
+          message: `Successfully marked ${result.successCount} invoice${result.successCount === 1 ? "" : "s"} as paid.`,
+        },
+      });
+    }
 
     this._selectedInvoiceIds = new Set();
     this._loadInvoices();
@@ -329,13 +501,31 @@ export class MerchelloOutstandingListElement extends UmbElementMixin(LitElement)
             </uui-input>
           </div>
 
-          <uui-toggle
-            label="Account customers only"
-            .checked=${this._accountCustomersOnly}
-            @change=${this._handleAccountToggle}
-          >
-            Account customers only
-          </uui-toggle>
+          <div class="header-actions">
+            ${this._customerId
+              ? html`
+                  <span class="active-filter-chip">
+                    <uui-icon name="icon-user"></uui-icon>
+                    <span>Filtered by customer</span>
+                    <uui-button
+                      compact
+                      look="secondary"
+                      label="Clear customer filter"
+                      @click=${this._handleClearCustomerFilter}
+                    >
+                      <uui-icon name="icon-wrong"></uui-icon>
+                    </uui-button>
+                  </span>
+                `
+              : nothing}
+            <uui-toggle
+              label="Account customers only"
+              .checked=${this._accountCustomersOnly}
+              @change=${this._handleAccountToggle}
+            >
+              Account customers only
+            </uui-toggle>
+          </div>
         </div>
 
         <uui-tab-group class="tabs">
@@ -373,17 +563,20 @@ export class MerchelloOutstandingListElement extends UmbElementMixin(LitElement)
   }
 
   private _renderSelectionBar(): unknown {
-    if (this._selectedInvoiceIds.size === 0) return nothing;
-    const isMultiCurrencySelection = this._hasMultiCurrencySelection();
+    if (this._isLoading || this._errorMessage || this._selectedInvoiceIds.size === 0) return nothing;
+    const totalInfo = this._getSelectedTotalInfo();
 
     return html`
       <div class="selection-bar">
         <div class="selection-meta">
           <span class="selection-count">${this._selectedInvoiceIds.size} selected</span>
-          <span class="selection-total"
-            >${isMultiCurrencySelection ? "≈ " : ""}${formatCurrency(this._getSelectedTotal(), this._currencyCode)}
-            ${isMultiCurrencySelection ? `(${this._currencyCode} total)` : "total"}</span
-          >
+          <span class="selection-total">
+            ${totalInfo.hasUnconvertedMultiCurrency
+              ? "Mixed currencies selected"
+              : `${totalInfo.isApproximate ? "≈ " : ""}${formatCurrency(totalInfo.amount, totalInfo.currencyCode)} ${
+                  totalInfo.isApproximate ? `(${totalInfo.currencyCode} est. total)` : "total"
+                }`}
+          </span>
         </div>
         <uui-button
           look="primary"
@@ -416,7 +609,16 @@ export class MerchelloOutstandingListElement extends UmbElementMixin(LitElement)
           icon="icon-search"
           headline="No invoices match these filters"
           message="Try changing search or filters to find outstanding invoices."
-        ></merchello-empty-state>
+        >
+          <uui-button
+            slot="actions"
+            look="secondary"
+            label="Clear filters"
+            @click=${this._handleClearAllFilters}
+          >
+            Clear filters
+          </uui-button>
+        </merchello-empty-state>
       `;
     }
 
@@ -429,21 +631,74 @@ export class MerchelloOutstandingListElement extends UmbElementMixin(LitElement)
     `;
   }
 
+  private _formatDueCountdown(daysUntilDue: number | null | undefined): string | null {
+    if (daysUntilDue == null) return null;
+    if (daysUntilDue < 0) {
+      const overdueDays = Math.abs(daysUntilDue);
+      return `${overdueDays} day${overdueDays === 1 ? "" : "s"} overdue`;
+    }
+    if (daysUntilDue === 0) {
+      return "Due today";
+    }
+    return `Due in ${daysUntilDue} day${daysUntilDue === 1 ? "" : "s"}`;
+  }
+
   private _renderStatus(invoice: OrderListItemDto): unknown {
+    const paymentBadge = invoice.paymentStatusDisplay
+      ? html`<span class="badge ${invoice.paymentStatusCssClass || "default"}">${invoice.paymentStatusDisplay}</span>`
+      : nothing;
+
     if (invoice.isOverdue) {
-      return html`<span class="badge badge-danger">Overdue</span>`;
+      return html`
+        <div class="status-badges">
+          ${paymentBadge}
+          <span class="badge badge-danger">Overdue</span>
+        </div>
+      `;
     }
 
     if (invoice.daysUntilDue != null && invoice.daysUntilDue >= 0 && invoice.daysUntilDue <= 7) {
-      return html`<span class="badge badge-warning">Due soon</span>`;
+      return html`
+        <div class="status-badges">
+          ${paymentBadge}
+          <span class="badge badge-warning">Due soon</span>
+        </div>
+      `;
     }
 
-    return html`<span class="badge badge-default">Unpaid</span>`;
+    return html`
+      <div class="status-badges">
+        ${paymentBadge !== nothing ? paymentBadge : html`<span class="badge badge-default">Unpaid</span>`}
+      </div>
+    `;
+  }
+
+  private _renderSortableHeader(column: OutstandingSortBy, label: string): unknown {
+    const isActive = this._sortBy === column;
+    const ariaSort = isActive ? (this._sortDirection === "asc" ? "ascending" : "descending") : "none";
+
+    return html`
+      <uui-table-head-cell aria-sort=${ariaSort}>
+        <button
+          type="button"
+          class="sort-header-btn ${isActive ? "active" : ""}"
+          aria-label="Sort by ${label}"
+          @click=${() => this._handleSortClick(column)}
+        >
+          <span>${label}</span>
+          <uui-icon
+            class="sort-icon ${isActive ? this._sortDirection : "inactive"}"
+            name="icon-arrow-down"
+          ></uui-icon>
+        </button>
+      </uui-table-head-cell>
+    `;
   }
 
   private _renderRow(invoice: OrderListItemDto): unknown {
     const isSelected = this._selectedInvoiceIds.has(invoice.id);
     const amount = invoice.balanceDue ?? invoice.total;
+    const dueCountdown = this._formatDueCountdown(invoice.daysUntilDue);
 
     return html`
       <uui-table-row
@@ -478,11 +733,18 @@ export class MerchelloOutstandingListElement extends UmbElementMixin(LitElement)
               </div>`
             : nothing}
         </uui-table-cell>
-        <uui-table-cell>
+        <uui-table-cell title=${invoice.dueDate ? formatDateTime(invoice.dueDate) : ""}>
           ${invoice.dueDate
-            ? html`<span class=${invoice.isOverdue ? "due-date overdue" : "due-date"}
-                >${formatRelativeDate(invoice.dueDate)}</span
-              >`
+            ? html`
+                <div class="due-date-cell">
+                  <span class=${invoice.isOverdue ? "due-date overdue" : "due-date"}>
+                    ${formatRelativeDate(invoice.dueDate)}
+                  </span>
+                  ${dueCountdown
+                    ? html`<span class="due-countdown ${invoice.isOverdue ? "overdue" : ""}">${dueCountdown}</span>`
+                    : nothing}
+                </div>
+              `
             : html`<span class="no-due-date">No due date</span>`}
         </uui-table-cell>
         <uui-table-cell>${this._renderStatus(invoice)}</uui-table-cell>
@@ -500,7 +762,7 @@ export class MerchelloOutstandingListElement extends UmbElementMixin(LitElement)
       <div class="table-container">
         <uui-table class="outstanding-table">
           <uui-table-head>
-            <uui-table-head-cell class="checkbox-col">
+            <uui-table-head-cell class="checkbox-col" @click=${(e: Event) => e.stopPropagation()}>
               <uui-checkbox
                 aria-label="Select all outstanding invoices"
                 ?checked=${allSelected}
@@ -508,10 +770,10 @@ export class MerchelloOutstandingListElement extends UmbElementMixin(LitElement)
                 @change=${this._handleSelectAll}
               ></uui-checkbox>
             </uui-table-head-cell>
-            <uui-table-head-cell>Invoice</uui-table-head-cell>
-            <uui-table-head-cell>Customer</uui-table-head-cell>
-            <uui-table-head-cell>Amount due</uui-table-head-cell>
-            <uui-table-head-cell>Due date</uui-table-head-cell>
+            ${this._renderSortableHeader("invoiceNumber", "Invoice")}
+            ${this._renderSortableHeader("customer", "Customer")}
+            ${this._renderSortableHeader("total", "Amount due")}
+            ${this._renderSortableHeader("dueDate", "Due date")}
             <uui-table-head-cell>Status</uui-table-head-cell>
           </uui-table-head>
           ${this._invoices.map((invoice) => this._renderRow(invoice))}
@@ -541,16 +803,22 @@ export class MerchelloOutstandingListElement extends UmbElementMixin(LitElement)
   }
 
   override render() {
+    const showPagination = !this._isLoading && !this._errorMessage && this._invoices.length > 0;
+
     return html`
       <umb-body-layout header-fit-height main-no-padding>
         <div class="outstanding-container layout-container">
           ${this._renderFilterSection()} ${this._renderSelectionBar()} ${this._renderContent()}
 
-          <merchello-pagination
-            .state=${this._getPaginationState()}
-            .disabled=${this._isLoading}
-            @page-change=${this._handlePageChange}
-          ></merchello-pagination>
+          ${showPagination
+            ? html`
+                <merchello-pagination
+                  .state=${this._getPaginationState()}
+                  .disabled=${this._isLoading}
+                  @page-change=${this._handlePageChange}
+                ></merchello-pagination>
+              `
+            : nothing}
         </div>
       </umb-body-layout>
     `;
@@ -558,6 +826,7 @@ export class MerchelloOutstandingListElement extends UmbElementMixin(LitElement)
 
   static override readonly styles = [
     collectionLayoutStyles,
+    badgeStyles,
     css`
     :host {
       display: block;
@@ -565,33 +834,16 @@ export class MerchelloOutstandingListElement extends UmbElementMixin(LitElement)
       background: var(--uui-color-background);
     }
 
-    .filters {
-      display: flex;
-      flex-direction: column;
-      gap: var(--uui-size-space-3);
-      margin-bottom: var(--uui-size-space-1);
-    }
-
-    .filters-top {
-      display: flex;
-      flex-wrap: wrap;
-      align-items: flex-end;
-      justify-content: space-between;
-      gap: var(--uui-size-space-3);
-    }
-
-    .search-box {
-      flex: 1;
-      min-width: 260px;
-      max-width: 520px;
-    }
-
-    .search-box uui-input {
-      width: 100%;
-    }
-
-    .tabs {
-      align-self: flex-start;
+    .active-filter-chip {
+      display: inline-flex;
+      align-items: center;
+      gap: var(--uui-size-space-2);
+      padding: 2px var(--uui-size-space-2) 2px var(--uui-size-space-3);
+      border: 1px solid var(--uui-color-border);
+      border-radius: 999px;
+      background: var(--uui-color-surface);
+      font-size: 0.8125rem;
+      color: var(--uui-color-text);
     }
 
     .selection-bar {
@@ -663,13 +915,6 @@ export class MerchelloOutstandingListElement extends UmbElementMixin(LitElement)
       flex: 1;
     }
 
-    .table-container {
-      overflow-x: auto;
-      background: var(--uui-color-surface);
-      border: 1px solid var(--uui-color-border);
-      border-radius: var(--uui-border-radius);
-    }
-
     .outstanding-table {
       width: 100%;
     }
@@ -681,6 +926,47 @@ export class MerchelloOutstandingListElement extends UmbElementMixin(LitElement)
 
     .checkbox-col {
       width: 40px;
+    }
+
+    .sort-header-btn {
+      display: inline-flex;
+      align-items: center;
+      gap: var(--uui-size-space-1);
+      border: 0;
+      background: transparent;
+      padding: 0;
+      font: inherit;
+      font-weight: inherit;
+      color: inherit;
+      cursor: pointer;
+    }
+
+    .sort-header-btn:hover,
+    .sort-header-btn.active {
+      color: var(--uui-color-interactive);
+    }
+
+    .sort-header-btn:focus-visible {
+      outline: 2px solid var(--uui-color-interactive);
+      outline-offset: 2px;
+      border-radius: 2px;
+    }
+
+    .sort-icon {
+      font-size: 0.75rem;
+      transition: transform 0.15s ease, opacity 0.15s ease;
+    }
+
+    .sort-icon.inactive {
+      opacity: 0.3;
+    }
+
+    .sort-header-btn:hover .sort-icon.inactive {
+      opacity: 0.7;
+    }
+
+    .sort-icon.asc {
+      transform: rotate(180deg);
     }
 
     uui-table-row.clickable {
@@ -722,6 +1008,12 @@ export class MerchelloOutstandingListElement extends UmbElementMixin(LitElement)
       font-weight: 600;
     }
 
+    .due-date-cell {
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+    }
+
     .due-date {
       font-size: 0.875rem;
     }
@@ -731,32 +1023,23 @@ export class MerchelloOutstandingListElement extends UmbElementMixin(LitElement)
       font-weight: 600;
     }
 
+    .due-countdown {
+      font-size: 0.75rem;
+      color: var(--uui-color-text-alt);
+    }
+
+    .due-countdown.overdue {
+      color: var(--uui-color-danger);
+    }
+
     .no-due-date {
       color: var(--uui-color-text-alt);
     }
 
-    .badge {
-      display: inline-block;
-      padding: 2px 8px;
-      border-radius: 12px;
-      font-size: 0.75rem;
-      font-weight: 600;
-      text-transform: uppercase;
-    }
-
-    .badge-danger {
-      background: var(--uui-color-danger-standalone);
-      color: var(--uui-color-danger-contrast);
-    }
-
-    .badge-warning {
-      background: var(--merchello-color-warning-status-background, #8a6500);
-      color: #fff;
-    }
-
-    .badge-default {
-      background: var(--uui-color-text-alt);
-      color: #fff;
+    .status-badges {
+      display: inline-flex;
+      align-items: center;
+      gap: var(--uui-size-space-1);
     }
   `,
   ];

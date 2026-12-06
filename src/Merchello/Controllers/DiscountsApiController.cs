@@ -85,7 +85,7 @@ public class DiscountsApiController(
         var discount = await discountService.GetByIdAsync(id, ct);
         if (discount == null) return NotFound();
 
-        return Ok(await GetDiscountDetailAsync(id, ct));
+        return Ok(await BuildDiscountDetailAsync(discount, ct));
     }
 
     /// <summary>
@@ -99,9 +99,17 @@ public class DiscountsApiController(
         var parameters = MapToCreateParameters(dto);
 
         var result = await discountService.CreateAsync(parameters, ct);
-        if (CrudErrors(result) is { } error) return error;
+        var errors = result.Messages
+            .Where(m => m.ResultMessageType == Core.Shared.Models.Enums.ResultMessageType.Error)
+            .Select(m => m.Message)
+            .Where(m => !string.IsNullOrWhiteSpace(m))
+            .ToList();
+        if (errors.Count > 0 || result.ResultObject == null)
+        {
+            return BadRequest(new { errors });
+        }
 
-        var detailDto = await GetDiscountDetailAsync(result.ResultObject!.Id, ct);
+        var detailDto = await BuildDiscountDetailAsync(result.ResultObject, ct);
         return CreatedAtAction(nameof(GetDiscount), new { id = result.ResultObject.Id }, detailDto);
     }
 
@@ -117,9 +125,22 @@ public class DiscountsApiController(
         var parameters = MapToUpdateParameters(dto);
 
         var result = await discountService.UpdateAsync(id, parameters, ct);
-        if (CrudErrors(result) is { } error) return error;
+        var errors = result.Messages
+            .Where(m => m.ResultMessageType == Core.Shared.Models.Enums.ResultMessageType.Error)
+            .Select(m => m.Message)
+            .Where(m => !string.IsNullOrWhiteSpace(m))
+            .ToList();
+        if (errors.Count > 0 || result.ResultObject == null)
+        {
+            if (errors.Any(e => e?.Contains("not found", StringComparison.OrdinalIgnoreCase) == true))
+            {
+                return NotFound();
+            }
 
-        return Ok(await GetDiscountDetailAsync(id, ct));
+            return BadRequest(new { errors });
+        }
+
+        return Ok(await BuildDiscountDetailAsync(result.ResultObject, ct));
     }
 
     /// <summary>
@@ -179,10 +200,10 @@ public class DiscountsApiController(
     /// </summary>
     [HttpGet("discounts/generate-code")]
     [ProducesResponseType<object>(StatusCodes.Status200OK)]
-    public IActionResult GenerateCode([FromQuery] int length = 8)
+    public async Task<IActionResult> GenerateCode([FromQuery] int length = 8, CancellationToken ct = default)
     {
         var clampedLength = Math.Clamp(length, 4, 32);
-        var code = discountService.GenerateUniqueCode(clampedLength);
+        var code = await discountService.GenerateUniqueCodeAsync(clampedLength, ct);
         return Ok(new { code });
     }
 
@@ -255,10 +276,16 @@ public class DiscountsApiController(
     private async Task<DiscountDetailDto> GetDiscountDetailAsync(Guid id, CancellationToken ct)
     {
         var discount = await discountService.GetByIdAsync(id, ct);
-        var usageCount = await discountService.GetUsageCountAsync(id, ct);
-        var dto = MapToDetailDto(discount!, usageCount);
+        return await BuildDiscountDetailAsync(discount!, ct);
+    }
+
+    private async Task<DiscountDetailDto> BuildDiscountDetailAsync(Discount discount, CancellationToken ct)
+    {
+        var usageCount = await discountService.GetUsageCountAsync(discount.Id, ct);
+        var dto = MapToDetailDto(discount, usageCount);
         await ruleNameResolver.ResolveTargetRuleNamesAsync(dto.TargetRules, ct);
         await ruleNameResolver.ResolveEligibilityRuleNamesAsync(dto.EligibilityRules, ct);
+        await ruleNameResolver.ResolveBuyXGetYTargetNamesAsync(dto.BuyXGetYConfig, ct);
         return dto;
     }
 
@@ -292,7 +319,7 @@ public class DiscountsApiController(
             Method = discount.Method,
             ValueType = discount.ValueType,
             Value = discount.Value,
-            FormattedValue = discount.ValueType.GetFormattedValue(discount.Value, currencyService, GetStoreCurrencyCode()),
+            FormattedValue = discount.GetFormattedValue(currencyService, GetStoreCurrencyCode()),
             StartsAt = discount.StartsAt,
             EndsAt = discount.EndsAt,
             CurrentUsageCount = usageCount,
@@ -323,7 +350,7 @@ public class DiscountsApiController(
             Code = discount.Code,
             ValueType = discount.ValueType,
             Value = discount.Value,
-            FormattedValue = discount.ValueType.GetFormattedValue(discount.Value, currencyService, GetStoreCurrencyCode()),
+            FormattedValue = discount.GetFormattedValue(currencyService, GetStoreCurrencyCode()),
             StartsAt = discount.StartsAt,
             EndsAt = discount.EndsAt,
             Timezone = discount.Timezone,

@@ -141,6 +141,8 @@ export interface UpsellDetailDto {
   suppressIfInCart: boolean;
   displayLocation: number;
   checkoutMode: CheckoutUpsellMode;
+  defaultChecked: boolean;
+  autoAddToBasket: boolean;
   startsAt: string;
   endsAt?: string;
   timezone?: string;
@@ -179,6 +181,7 @@ export interface UpsellSurfaceStyleDto {
 export interface UpsellDisplayStylesDto {
   checkoutInline?: UpsellSurfaceStyleDto;
   checkoutInterstitial?: UpsellSurfaceStyleDto;
+  orderBump?: UpsellSurfaceStyleDto;
   postPurchase?: UpsellSurfaceStyleDto;
   basket?: UpsellSurfaceStyleDto;
   productPage?: UpsellSurfaceStyleDto;
@@ -223,6 +226,8 @@ export interface CreateUpsellDto {
   suppressIfInCart?: boolean;
   displayLocation: number;
   checkoutMode?: CheckoutUpsellMode;
+  defaultChecked?: boolean;
+  autoAddToBasket?: boolean;
   startsAt?: string;
   endsAt?: string;
   timezone?: string;
@@ -243,6 +248,8 @@ export interface UpdateUpsellDto {
   suppressIfInCart?: boolean;
   displayLocation?: number;
   checkoutMode?: CheckoutUpsellMode;
+  defaultChecked?: boolean;
+  autoAddToBasket?: boolean;
   startsAt?: string;
   endsAt?: string;
   clearEndsAt?: boolean;
@@ -336,6 +343,7 @@ export interface UpsellSuggestionDto {
   heading: string;
   message?: string;
   checkoutMode: CheckoutUpsellMode;
+  defaultChecked: boolean;
   displayStyles?: UpsellDisplayStylesDto;
   products: UpsellProductDto[];
 }

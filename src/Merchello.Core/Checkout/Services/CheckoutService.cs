@@ -173,12 +173,10 @@ public class CheckoutService(
 
             basket.LineItems.Remove(itemToRemove);
 
-            // Remove dependent add-on and linked discount line items
+            // Remove dependent add-on and linked discount line items (prefer ParentLineItemId over SKU for duplicate SKUs)
             var dependentItems = basket.LineItems
                 .Where(li => li.IsAddonLinkedToParent(itemToRemove)
-                    || (li.LineItemType == LineItemType.Discount
-                        && !string.IsNullOrEmpty(li.DependantLineItemSku)
-                        && string.Equals(li.DependantLineItemSku, itemToRemove.Sku, StringComparison.OrdinalIgnoreCase)))
+                    || IsDiscountLinkedToBasketItem(li, itemToRemove))
                 .ToList();
 
             foreach (var dep in dependentItems)
@@ -657,6 +655,7 @@ public class CheckoutService(
         {
             ProductId = parameters.ProductId,
             IncludeProductRoot = true, // ProductOptions (JSON column) loads with ProductRoot for display name extraction
+            IncludeCollections = true,
             IncludeProductFilters = true,
             IncludeTaxGroup = true,
             NoTracking = true
@@ -837,9 +836,7 @@ public class CheckoutService(
                         // Remove dependent add-on and linked discount line items so they are never orphaned
                         var dependentItems = basket.LineItems
                             .Where(li => li.IsAddonLinkedToParent(updatedLineItem)
-                                || (li.LineItemType == LineItemType.Discount
-                                    && !string.IsNullOrEmpty(li.DependantLineItemSku)
-                                    && string.Equals(li.DependantLineItemSku, updatedLineItem.Sku, StringComparison.OrdinalIgnoreCase)))
+                                || IsDiscountLinkedToBasketItem(li, updatedLineItem))
                             .ToList();
 
                         foreach (var dep in dependentItems)
@@ -1039,9 +1036,7 @@ public class CheckoutService(
 
                         var dependentItems = basket.LineItems
                             .Where(li => li.IsAddonLinkedToParent(itemToRemove)
-                                || (li.LineItemType == LineItemType.Discount
-                                    && !string.IsNullOrEmpty(li.DependantLineItemSku)
-                                    && string.Equals(li.DependantLineItemSku, itemToRemove.Sku, StringComparison.OrdinalIgnoreCase)))
+                                || IsDiscountLinkedToBasketItem(li, itemToRemove))
                             .ToList();
 
                         foreach (var dep in dependentItems)
@@ -1636,12 +1631,9 @@ public class CheckoutService(
 
             lineItem.ExtendedData[Constants.ExtendedDataKeys.ProductTypeId] = productRoot.ProductTypeId.ToString();
 
-            // Add collection IDs if collections are loaded
-            if (productRoot.Collections.Count > 0)
-            {
-                var collectionIds = productRoot.Collections.Select(c => c.Id).ToList();
-                lineItem.ExtendedData[Constants.ExtendedDataKeys.CollectionIds] = JsonSerializer.Serialize(collectionIds);
-            }
+            // Add collection IDs (including empty list marker when loaded so discount context knows collections were resolved)
+            var collectionIds = productRoot.Collections.Select(c => c.Id).ToList();
+            lineItem.ExtendedData[Constants.ExtendedDataKeys.CollectionIds] = JsonSerializer.Serialize(collectionIds);
 
             if (product.Filters is { Count: > 0 })
             {
@@ -2545,7 +2537,11 @@ public class CheckoutService(
                             }
 
                             totalShipping += costToCharge;
-                            if (!await basketCalculationService.DoesShippingProviderIncludeTaxAsync(selectedOption.ProviderKey, providerRatesIncludeTaxCache, cancellationToken))
+                            var ratesIncludeTax = await basketCalculationService.DoesShippingProviderIncludeTaxAsync(
+                                selectedOption.ProviderKey,
+                                providerRatesIncludeTaxCache,
+                                cancellationToken);
+                            if (!ratesIncludeTax)
                             {
                                 taxableShipping += costToCharge;
                             }
@@ -2553,7 +2549,8 @@ public class CheckoutService(
                                 costToCharge,
                                 DateTime.UtcNow,
                                 selectedOption.SelectionKey,
-                                basketFingerprint);
+                                basketFingerprint,
+                                ratesIncludeTax);
                         }
                         else
                         {
@@ -2922,13 +2919,18 @@ public class CheckoutService(
                         }
 
                         var optionCost = Math.Max(0m, selectedOption.Cost);
+                        var ratesIncludeTax = await basketCalculationService.DoesShippingProviderIncludeTaxAsync(
+                            selectedOption.ProviderKey,
+                            providerRatesIncludeTaxCache,
+                            cancellationToken);
                         quotedShippingCosts[group.GroupId] = new QuotedShippingCost(
                             optionCost,
                             DateTime.UtcNow,
                             selectedOption.SelectionKey,
-                            basketFingerprint);
+                            basketFingerprint,
+                            ratesIncludeTax);
 
-                        if (!await basketCalculationService.DoesShippingProviderIncludeTaxAsync(selectedOption.ProviderKey, providerRatesIncludeTaxCache, cancellationToken))
+                        if (!ratesIncludeTax)
                         {
                             taxableShippingTotal += optionCost;
                         }
@@ -3415,6 +3417,23 @@ public class CheckoutService(
         }, cancellationToken);
 
         return GetEstimatedShippingResult.Ok(estimatedShipping, groupingResult.Groups.Count);
+    }
+
+    private static bool IsDiscountLinkedToBasketItem(LineItem candidate, LineItem parentItem)
+    {
+        if (candidate.LineItemType != LineItemType.Discount)
+        {
+            return false;
+        }
+
+        var parentLineItemId = candidate.GetParentLineItemId();
+        if (parentLineItemId.HasValue)
+        {
+            return parentLineItemId.Value == parentItem.Id;
+        }
+
+        return !string.IsNullOrEmpty(candidate.DependantLineItemSku) &&
+               string.Equals(candidate.DependantLineItemSku, parentItem.Sku, StringComparison.OrdinalIgnoreCase);
     }
 
     private const string AuthenticatedCustomerIdCacheKey = "merchello:AuthenticatedCustomerId";

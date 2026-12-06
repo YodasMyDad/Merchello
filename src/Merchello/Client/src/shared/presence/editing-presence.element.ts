@@ -6,12 +6,12 @@ import type { PresenceUser } from "./presence.types.js";
 
 const MAX_VISIBLE_AVATARS = 3;
 
-// Stable color palette for initials fallback, derived from userKey hash
+// Stable WCAG AA (>= 4.5:1 against #fff) color palette for initials fallback, derived from userKey hash
 const AVATAR_COLORS = [
-  "#6366f1", "#8b5cf6", "#a855f7", "#d946ef",
-  "#ec4899", "#f43f5e", "#ef4444", "#f97316",
-  "#eab308", "#84cc16", "#22c55e", "#14b8a6",
-  "#06b6d4", "#3b82f6", "#2563eb", "#7c3aed",
+  "#4f46e5", "#6d28d9", "#7c3aed", "#a21caf",
+  "#be185d", "#be123c", "#b91c1c", "#c2410c",
+  "#a16207", "#4d7c0f", "#15803d", "#0f766e",
+  "#0e7490", "#0369a1", "#1d4ed8", "#1e40af",
 ];
 
 function getInitials(name: string): string {
@@ -38,6 +38,12 @@ export class MerchelloEditingPresenceElement extends UmbElementMixin(LitElement)
   @state()
   private _users: PresenceUser[] = [];
 
+  @state()
+  private _currentUserKey?: string;
+
+  @state()
+  private _failedAvatarKeys: Set<string> = new Set();
+
   #presenceContext?: MerchelloPresenceContext;
   #ownsContext = false;
   #joinedEntityKey?: string;
@@ -49,15 +55,12 @@ export class MerchelloEditingPresenceElement extends UmbElementMixin(LitElement)
     this.#presenceContext = new MerchelloPresenceContext(this);
     this.#ownsContext = true;
 
+    this.observe(this.#presenceContext.currentUserKey$, (userKey) => {
+      this._currentUserKey = userKey;
+    }, "_currentUserKey");
+
     this.observe(this.#presenceContext.presenceUsers, (users) => {
-      // Sort: other users first, current user last (leftmost and on top in row-reverse layout)
-      const currentUserKey = this.#presenceContext?.currentUserKey;
-      const sorted = [...users].sort((a, b) => {
-        const aIsMe = a.userKey === currentUserKey ? 1 : 0;
-        const bIsMe = b.userKey === currentUserKey ? 1 : 0;
-        return aIsMe - bIsMe;
-      });
-      this._users = sorted;
+      this._users = [...users];
     }, "_presenceUsers");
 
     this.#syncEntityKey();
@@ -97,37 +100,53 @@ export class MerchelloEditingPresenceElement extends UmbElementMixin(LitElement)
     void this.#presenceContext.joinEntity(this.entityKey);
   }
 
+  #handleAvatarError(userKey: string): void {
+    if (this._failedAvatarKeys.has(userKey)) return;
+    const next = new Set(this._failedAvatarKeys);
+    next.add(userKey);
+    this._failedAvatarKeys = next;
+  }
+
   override render() {
     if (this._users.length === 0) return nothing;
 
-    const currentUserKey = this.#presenceContext?.currentUserKey;
+    const currentUserKey = this._currentUserKey ?? this.#presenceContext?.currentUserKey;
     const me = this._users.find((u) => u.userKey === currentUserKey);
     const others = this._users.filter((u) => u.userKey !== currentUserKey);
-    const visible = me
-      ? [...others.slice(0, MAX_VISIBLE_AVATARS - 1), me]
-      : this._users.slice(0, MAX_VISIBLE_AVATARS);
-    const overflow = this._users.length - visible.length;
+
+    const visibleOthersCount = me ? MAX_VISIBLE_AVATARS - 1 : MAX_VISIBLE_AVATARS;
+    const visibleOthers = others.slice(0, visibleOthersCount);
+    const hiddenUsers = others.slice(visibleOthersCount);
+    // In flex-direction: row-reverse, DOM order [overflow, ...visibleOthers, me] renders visually as [You, other1, other2, +N]
+    const visible = me ? [...visibleOthers, me] : visibleOthers;
+    const overflow = hiddenUsers.length;
+    const overflowTitle = hiddenUsers.map((u) => u.displayName).filter(Boolean).join(", ");
 
     return html`
       <div class="presence-container" aria-label="Users currently editing">
-        ${visible.map((user) => this.#renderAvatar(user))}
         ${overflow > 0
-          ? html`<div class="avatar overflow" title="${overflow} more">+${overflow}</div>`
+          ? html`<div class="avatar overflow" title=${overflowTitle || `${overflow} more`}>+${overflow}</div>`
           : nothing}
+        ${visible.map((user) => this.#renderAvatar(user, currentUserKey))}
       </div>
     `;
   }
 
-  #renderAvatar(user: PresenceUser) {
-    const isCurrentUser = user.userKey === this.#presenceContext?.currentUserKey;
-    const avatarUrl = user.avatarUrls?.[0];
+  #renderAvatar(user: PresenceUser, currentUserKey?: string) {
+    const isCurrentUser = Boolean(currentUserKey && user.userKey === currentUserKey);
+    const avatarUrl = this._failedAvatarKeys.has(user.userKey) ? undefined : user.avatarUrls?.[0];
     const title = isCurrentUser ? "You" : user.displayName;
     const youClass = isCurrentUser ? " you" : "";
 
     if (avatarUrl) {
       return html`
         <div class="avatar${youClass}" title=${title}>
-          <img src=${avatarUrl} alt=${title} loading="lazy" />
+          <img
+            src=${avatarUrl}
+            alt=${title}
+            loading="lazy"
+            @error=${() => this.#handleAvatarError(user.userKey)}
+          />
         </div>
       `;
     }

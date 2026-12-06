@@ -22,6 +22,7 @@ internal sealed class VirtualLineItem
     public Guid? TaxGroupId { get; set; }
     public LineItemDiscountDto? Discount { get; set; }
     public LineItem? ExistingDiscountLineItem { get; set; }
+    public List<LineItem> ExistingDiscountLineItems { get; set; } = [];
     public bool ShouldRemoveDiscount { get; set; }
 
     // For calculating HasInsufficientStock

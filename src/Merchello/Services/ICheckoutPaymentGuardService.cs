@@ -93,6 +93,23 @@ public interface ICheckoutPaymentGuardService
     string? ResolveMediaUrl(Guid mediaKey);
 
     /// <summary>
+    /// Marks an invoice as expecting a newly vaulted payment method during payment processing
+    /// so post-purchase fulfillment holds are placed before 3PL submission.
+    /// </summary>
+    Task PreparePendingVaultForPostPurchaseAsync(
+        Guid invoiceId,
+        string providerAlias,
+        CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Clears any pending-vault marker and releases any provisional hold if post-purchase was not finalized.
+    /// </summary>
+    Task ClearPendingVaultForPostPurchaseAsync(
+        Guid invoiceId,
+        bool releaseProvisionalHold = true,
+        CancellationToken cancellationToken = default);
+
+    /// <summary>
     /// Resolves the post-payment redirect URL (post-purchase upsell page when initialized, otherwise confirmation).
     /// </summary>
     Task<string> ResolvePostPurchaseRedirectAsync(

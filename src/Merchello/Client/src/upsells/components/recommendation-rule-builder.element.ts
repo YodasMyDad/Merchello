@@ -26,6 +26,11 @@ function getRecTypeSelectOptions(currentValue: UpsellRecommendationType): Array<
   }));
 }
 
+interface SelectedChip {
+  id: string;
+  name: string;
+}
+
 @customElement("merchello-upsell-recommendation-rule-builder")
 export class MerchelloUpsellRecommendationRuleBuilderElement extends UmbElementMixin(LitElement) {
   @property({ type: Array }) rules: UpsellRecommendationRuleDto[] = [];
@@ -79,6 +84,13 @@ export class MerchelloUpsellRecommendationRuleBuilderElement extends UmbElementM
     });
   }
 
+  private _buildChips(ids?: string[], names?: string[]): SelectedChip[] {
+    return (ids ?? []).map((id, idx) => ({
+      id,
+      name: names?.[idx]?.trim() || id,
+    }));
+  }
+
   private _mergeSelections(
     existingIds?: string[],
     existingNames?: string[],
@@ -87,12 +99,12 @@ export class MerchelloUpsellRecommendationRuleBuilderElement extends UmbElementM
   ): { ids: string[]; names: string[] } {
     const merged = new Map<string, string>();
 
-    (existingIds ?? []).forEach((id, index) => {
-      merged.set(id, existingNames?.[index] ?? id);
+    (existingIds ?? []).forEach((id, idx) => {
+      if (id) merged.set(id, existingNames?.[idx]?.trim() || id);
     });
 
-    (incomingIds ?? []).forEach((id, index) => {
-      merged.set(id, incomingNames?.[index] ?? id);
+    (incomingIds ?? []).forEach((id, idx) => {
+      if (id) merged.set(id, incomingNames?.[idx]?.trim() || id);
     });
 
     return {
@@ -101,27 +113,52 @@ export class MerchelloUpsellRecommendationRuleBuilderElement extends UmbElementM
     };
   }
 
+  private _removeById(
+    ids: string[] | undefined,
+    names: string[] | undefined,
+    idToRemove: string
+  ): { ids: string[]; names: string[] } {
+    const remainingIds: string[] = [];
+    const remainingNames: string[] = [];
+    (ids ?? []).forEach((id, idx) => {
+      if (id !== idToRemove) {
+        remainingIds.push(id);
+        remainingNames.push(names?.[idx]?.trim() || id);
+      }
+    });
+    return { ids: remainingIds, names: remainingNames };
+  }
+
   private async _openPicker(index: number, rule: UpsellRecommendationRuleDto): Promise<void> {
     if (!this.#modalManager) return;
 
     switch (rule.recommendationType) {
       case UpsellRecommendationType.SpecificProducts: {
         const modal = this.#modalManager.open(this, MERCHELLO_PRODUCT_PICKER_MODAL, {
-          data: { config: { currencySymbol: getCurrencySymbol(), currencyCode: getCurrencyCode(), excludeProductIds: rule.recommendationIds ?? [] } },
+          data: {
+            config: {
+              currencySymbol: getCurrencySymbol(),
+              currencyCode: getCurrencyCode(),
+              excludeProductIds: rule.recommendationIds ?? [],
+              propertyEditorMode: true,
+              showAddons: false,
+            },
+          },
         });
         const result = await modal.onSubmit().catch(() => undefined);
-        if (result?.selections?.length) {
-          const merged = this._mergeSelections(
-            rule.recommendationIds,
-            rule.recommendationNames,
-            result.selections.map((s) => s.productId),
-            result.selections.map((s) => s.name)
-          );
-          this._handleUpdateRule(index, {
-            recommendationIds: merged.ids,
-            recommendationNames: merged.names,
-          });
-        }
+        if (!this.isConnected || !result?.selections?.length) return;
+        const currentRule = this.rules[index];
+        if (!currentRule || currentRule.recommendationType !== rule.recommendationType) return;
+        const merged = this._mergeSelections(
+          currentRule.recommendationIds,
+          currentRule.recommendationNames,
+          result.selections.map((s) => s.productId),
+          result.selections.map((s) => s.name)
+        );
+        this._handleUpdateRule(index, {
+          recommendationIds: merged.ids,
+          recommendationNames: merged.names,
+        });
         break;
       }
       case UpsellRecommendationType.Collections: {
@@ -129,18 +166,19 @@ export class MerchelloUpsellRecommendationRuleBuilderElement extends UmbElementM
           data: { excludeIds: rule.recommendationIds ?? [], multiSelect: true },
         });
         const result = await modal.onSubmit().catch(() => undefined);
-        if (result?.selectedIds?.length) {
-          const merged = this._mergeSelections(
-            rule.recommendationIds,
-            rule.recommendationNames,
-            result.selectedIds,
-            result.selectedNames
-          );
-          this._handleUpdateRule(index, {
-            recommendationIds: merged.ids,
-            recommendationNames: merged.names,
-          });
-        }
+        if (!this.isConnected || !result?.selectedIds?.length) return;
+        const currentRule = this.rules[index];
+        if (!currentRule || currentRule.recommendationType !== rule.recommendationType) return;
+        const merged = this._mergeSelections(
+          currentRule.recommendationIds,
+          currentRule.recommendationNames,
+          result.selectedIds,
+          result.selectedNames
+        );
+        this._handleUpdateRule(index, {
+          recommendationIds: merged.ids,
+          recommendationNames: merged.names,
+        });
         break;
       }
       case UpsellRecommendationType.ProductTypes: {
@@ -148,18 +186,19 @@ export class MerchelloUpsellRecommendationRuleBuilderElement extends UmbElementM
           data: { excludeIds: rule.recommendationIds ?? [], multiSelect: true },
         });
         const result = await modal.onSubmit().catch(() => undefined);
-        if (result?.selectedIds?.length) {
-          const merged = this._mergeSelections(
-            rule.recommendationIds,
-            rule.recommendationNames,
-            result.selectedIds,
-            result.selectedNames
-          );
-          this._handleUpdateRule(index, {
-            recommendationIds: merged.ids,
-            recommendationNames: merged.names,
-          });
-        }
+        if (!this.isConnected || !result?.selectedIds?.length) return;
+        const currentRule = this.rules[index];
+        if (!currentRule || currentRule.recommendationType !== rule.recommendationType) return;
+        const merged = this._mergeSelections(
+          currentRule.recommendationIds,
+          currentRule.recommendationNames,
+          result.selectedIds,
+          result.selectedNames
+        );
+        this._handleUpdateRule(index, {
+          recommendationIds: merged.ids,
+          recommendationNames: merged.names,
+        });
         break;
       }
       case UpsellRecommendationType.Suppliers: {
@@ -167,18 +206,19 @@ export class MerchelloUpsellRecommendationRuleBuilderElement extends UmbElementM
           data: { excludeIds: rule.recommendationIds ?? [], multiSelect: true },
         });
         const result = await modal.onSubmit().catch(() => undefined);
-        if (result?.selectedIds?.length) {
-          const merged = this._mergeSelections(
-            rule.recommendationIds,
-            rule.recommendationNames,
-            result.selectedIds,
-            result.selectedNames
-          );
-          this._handleUpdateRule(index, {
-            recommendationIds: merged.ids,
-            recommendationNames: merged.names,
-          });
-        }
+        if (!this.isConnected || !result?.selectedIds?.length) return;
+        const currentRule = this.rules[index];
+        if (!currentRule || currentRule.recommendationType !== rule.recommendationType) return;
+        const merged = this._mergeSelections(
+          currentRule.recommendationIds,
+          currentRule.recommendationNames,
+          result.selectedIds,
+          result.selectedNames
+        );
+        this._handleUpdateRule(index, {
+          recommendationIds: merged.ids,
+          recommendationNames: merged.names,
+        });
         break;
       }
       case UpsellRecommendationType.ProductFilters: {
@@ -186,18 +226,19 @@ export class MerchelloUpsellRecommendationRuleBuilderElement extends UmbElementM
           data: { excludeFilterIds: rule.recommendationIds ?? [], multiSelect: true },
         });
         const result = await modal.onSubmit().catch(() => undefined);
-        if (result?.selectedFilterIds?.length) {
-          const merged = this._mergeSelections(
-            rule.recommendationIds,
-            rule.recommendationNames,
-            result.selectedFilterIds,
-            result.selectedFilterNames
-          );
-          this._handleUpdateRule(index, {
-            recommendationIds: merged.ids,
-            recommendationNames: merged.names,
-          });
-        }
+        if (!this.isConnected || !result?.selectedFilterIds?.length) return;
+        const currentRule = this.rules[index];
+        if (!currentRule || currentRule.recommendationType !== rule.recommendationType) return;
+        const merged = this._mergeSelections(
+          currentRule.recommendationIds,
+          currentRule.recommendationNames,
+          result.selectedFilterIds,
+          result.selectedFilterNames
+        );
+        this._handleUpdateRule(index, {
+          recommendationIds: merged.ids,
+          recommendationNames: merged.names,
+        });
         break;
       }
     }
@@ -211,31 +252,34 @@ export class MerchelloUpsellRecommendationRuleBuilderElement extends UmbElementM
     });
 
     const result = await modal.onSubmit().catch(() => undefined);
-    if (result?.selectedFilterIds?.length) {
-      const merged = this._mergeSelections(
-        rule.matchFilterIds,
-        rule.matchFilterNames,
-        result.selectedFilterIds,
-        result.selectedFilterNames
-      );
-      this._handleUpdateRule(index, {
-        matchFilterIds: merged.ids,
-        matchFilterNames: merged.names,
-      });
-    }
-  }
-
-  private _removeItem(index: number, rule: UpsellRecommendationRuleDto, itemIndex: number): void {
+    if (!this.isConnected || !result?.selectedFilterIds?.length) return;
+    const currentRule = this.rules[index];
+    if (!currentRule) return;
+    const merged = this._mergeSelections(
+      currentRule.matchFilterIds,
+      currentRule.matchFilterNames,
+      result.selectedFilterIds,
+      result.selectedFilterNames
+    );
     this._handleUpdateRule(index, {
-      recommendationIds: rule.recommendationIds?.filter((_, i) => i !== itemIndex) ?? [],
-      recommendationNames: rule.recommendationNames?.filter((_, i) => i !== itemIndex) ?? [],
+      matchFilterIds: merged.ids,
+      matchFilterNames: merged.names,
     });
   }
 
-  private _removeFilter(index: number, rule: UpsellRecommendationRuleDto, itemIndex: number): void {
+  private _removeItem(index: number, rule: UpsellRecommendationRuleDto, idToRemove: string): void {
+    const next = this._removeById(rule.recommendationIds, rule.recommendationNames, idToRemove);
     this._handleUpdateRule(index, {
-      matchFilterIds: rule.matchFilterIds?.filter((_, i) => i !== itemIndex) ?? [],
-      matchFilterNames: rule.matchFilterNames?.filter((_, i) => i !== itemIndex) ?? [],
+      recommendationIds: next.ids,
+      recommendationNames: next.names,
+    });
+  }
+
+  private _removeFilter(index: number, rule: UpsellRecommendationRuleDto, idToRemove: string): void {
+    const next = this._removeById(rule.matchFilterIds, rule.matchFilterNames, idToRemove);
+    this._handleUpdateRule(index, {
+      matchFilterIds: next.ids,
+      matchFilterNames: next.names,
     });
   }
 
@@ -253,7 +297,12 @@ export class MerchelloUpsellRecommendationRuleBuilderElement extends UmbElementM
   override render() {
     return html`
       ${this.rules.length === 0
-        ? html`<div class="empty-state">No recommendation rules added. Add rules to define what products to show.</div>`
+        ? html`
+            <div class="empty-state">
+              No recommendation rules added. Leave empty to display a message-only prompt (heading &amp; message only),
+              or add rules below to recommend products.
+            </div>
+          `
         : nothing}
       ${this.rules.map((rule, index) => this._renderRule(rule, index))}
       <uui-button look="placeholder" @click=${this._handleAddRule} label="Add recommendation rule">
@@ -263,29 +312,38 @@ export class MerchelloUpsellRecommendationRuleBuilderElement extends UmbElementM
   }
 
   private _renderRule(rule: UpsellRecommendationRuleDto, index: number): unknown {
+    const recChips = this._buildChips(rule.recommendationIds, rule.recommendationNames);
+    const matchFilterChips = this._buildChips(rule.matchFilterIds, rule.matchFilterNames);
+
     return html`
       <div class="rule-card">
         <div class="rule-header">
           <uui-select
-            label="Recommendation type"
+            label=${`Recommendation type for rule ${index + 1}`}
             .options=${getRecTypeSelectOptions(rule.recommendationType)}
             @change=${(e: Event) => this._handleTypeChange(index, (e.target as HTMLSelectElement).value as UpsellRecommendationType)}
           ></uui-select>
-          <uui-button look="secondary" color="danger" compact label="Remove" @click=${() => this._handleRemoveRule(index)}>
+          <uui-button
+            look="secondary"
+            color="danger"
+            compact
+            label=${`Remove recommendation rule ${index + 1}`}
+            @click=${() => this._handleRemoveRule(index)}
+          >
             <uui-icon name="icon-trash"></uui-icon>
           </uui-button>
         </div>
 
         <div class="rule-body">
           <div class="tags">
-            ${(rule.recommendationNames ?? []).length > 0
-              ? (rule.recommendationNames ?? []).map((name, i) => html`
-                  <uui-tag look="secondary">
-                    ${name}
-                    <uui-button compact label="Remove" @click=${() => this._removeItem(index, rule, i)}>
+            ${recChips.length > 0
+              ? recChips.map((chip) => html`
+                  <span class="chip">
+                    <span>${chip.name}</span>
+                    <uui-button compact label=${`Remove ${chip.name}`} @click=${() => this._removeItem(index, rule, chip.id)}>
                       <uui-icon name="icon-wrong"></uui-icon>
                     </uui-button>
-                  </uui-tag>
+                  </span>
                 `)
               : html`<span class="empty-selection">No recommendation items selected yet.</span>`}
           </div>
@@ -306,18 +364,18 @@ export class MerchelloUpsellRecommendationRuleBuilderElement extends UmbElementM
               <div class="filter-values">
                 <label>Narrow to specific filter values (leave empty to match ALL extracted values):</label>
                 <div class="tags">
-                  ${(rule.matchFilterNames ?? []).length > 0
-                    ? (rule.matchFilterNames ?? []).map((name, i) => html`
-                        <uui-tag look="secondary" color="warning">
-                          ${name}
-                          <uui-button compact label="Remove" @click=${() => this._removeFilter(index, rule, i)}>
+                  ${matchFilterChips.length > 0
+                    ? matchFilterChips.map((chip) => html`
+                        <span class="chip chip-filter">
+                          <span>${chip.name}</span>
+                          <uui-button compact label=${`Remove filter ${chip.name}`} @click=${() => this._removeFilter(index, rule, chip.id)}>
                             <uui-icon name="icon-wrong"></uui-icon>
                           </uui-button>
-                        </uui-tag>
+                        </span>
                       `)
-                    : html`<span class="empty-selection">No filter values selected.</span>`}
+                    : html`<span class="empty-selection">No filter values selected (all extracted values will be matched).</span>`}
                 </div>
-                <uui-button look="outline" @click=${() => this._openFilterValuePicker(index, rule)} label="Select filter values">
+                <uui-button look="outline" @click=${() => this._openFilterValuePicker(index, rule)} label="Select filter values to match">
                   Select filter values
                 </uui-button>
               </div>
@@ -369,6 +427,23 @@ export class MerchelloUpsellRecommendationRuleBuilderElement extends UmbElementM
       flex-wrap: wrap;
       gap: var(--uui-size-space-2);
       margin-bottom: var(--uui-size-space-2);
+    }
+
+    .chip {
+      display: inline-flex;
+      align-items: center;
+      gap: var(--uui-size-space-1);
+      padding: 2px 4px 2px 10px;
+      border-radius: var(--uui-border-radius);
+      background: var(--uui-color-surface-alt);
+      border: 1px solid var(--uui-color-border);
+      font-size: var(--uui-type-small-size);
+      color: var(--uui-color-text);
+    }
+
+    .chip-filter {
+      border-color: var(--merchello-color-warning-status-background, #8a6500);
+      background: color-mix(in srgb, var(--merchello-color-warning-status-background, #8a6500) 12%, var(--uui-color-surface));
     }
 
     .empty-selection {

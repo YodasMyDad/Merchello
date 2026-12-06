@@ -339,6 +339,7 @@ export class MerchelloProductPickerModalElement extends UmbModalBaseElement<
       fulfillingWarehouseId,
       fulfillingWarehouseName,
       warehouseStock: variant.warehouseStock,
+      isDigitalProduct: root.isDigitalProduct,
     };
   }
 
@@ -506,16 +507,15 @@ export class MerchelloProductPickerModalElement extends UmbModalBaseElement<
     const root = this._productRoots.find((r) => r.id === rootId);
     if (!root) return;
 
-    // If not loaded, load variants first
-    if (!root.variantsLoaded) {
-      await this._loadVariantsForRoot(rootId);
-      if (!this.isConnected) return;
-    }
-
-    // Toggle expanded state
+    const nextExpanded = !root.isExpanded;
     this._productRoots = this._productRoots.map((r) =>
-      r.id === rootId ? { ...r, isExpanded: !r.isExpanded } : r
+      r.id === rootId ? { ...r, isExpanded: nextExpanded } : r
     );
+
+    // If expanding and variants are not loaded yet, load them now (loader bar displays while fetching)
+    if (nextExpanded && !root.variantsLoaded) {
+      await this._loadVariantsForRoot(rootId);
+    }
   }
 
   private _handleRootSelect(root: PickerProductRoot): void {
@@ -578,6 +578,13 @@ export class MerchelloProductPickerModalElement extends UmbModalBaseElement<
       return;
     }
 
+    // Order editing mode: allow toggling off an already-selected variant
+    if (this._selections.has(variant.id)) {
+      this._selections.delete(variant.id);
+      this._selections = new Map(this._selections);
+      return;
+    }
+
     // Check if product has add-on options and showAddons is enabled
     if (this._showAddons) {
       const productDetail = this._productDetailCache.get(variant.productRootId);
@@ -591,6 +598,7 @@ export class MerchelloProductPickerModalElement extends UmbModalBaseElement<
             rootName: variant.rootName,
           };
           this._selectedAddons = new Map();
+          this._addonPreviewError = null;
           // Initialize addon price preview with base price
           this._addonPricePreview = {
             basePrice: variant.price,
@@ -604,8 +612,43 @@ export class MerchelloProductPickerModalElement extends UmbModalBaseElement<
       }
     }
 
+    // Digital products bypass warehouse/shipping selection
+    if (variant.isDigitalProduct) {
+      this._addDigitalVariantSelection(variant, []);
+      return;
+    }
+
     // No add-ons or showAddons disabled - go to shipping selection
     this._transitionToShippingSelection(variant, []);
+  }
+
+  private _addDigitalVariantSelection(variant: PickerVariant, addons: SelectedAddon[]): void {
+    const emptyGuid = "00000000-0000-0000-0000-000000000000";
+    const selection: ProductPickerSelection = {
+      productId: variant.id,
+      productRootId: variant.productRootId,
+      name: variant.optionValuesDisplay
+        ? `${variant.rootName} - ${variant.optionValuesDisplay}`
+        : variant.rootName,
+      sku: variant.sku,
+      price: variant.price,
+      imageUrl: variant.imageUrl,
+      warehouseId: emptyGuid,
+      warehouseName: "Digital delivery",
+      selectedAddons: addons.length > 0 ? addons : undefined,
+      shippingOptionId: emptyGuid,
+      shippingOptionName: "Digital delivery",
+      isDigitalProduct: true,
+    };
+
+    this._selections.set(variant.id, selection);
+    this._selections = new Map(this._selections);
+    this._viewState = "product-selection";
+    this._pendingAddonSelection = null;
+    this._selectedAddons = new Map();
+    this._addonPricePreview = null;
+    this._isLoadingAddonPreview = false;
+    this._addonPreviewError = null;
   }
 
   private _getAddonOptions(productDetail: ProductRootDetailDto): PickerAddonOption[] {
@@ -625,6 +668,7 @@ export class MerchelloProductPickerModalElement extends UmbModalBaseElement<
           priceAdjustment: v.priceAdjustment,
           costAdjustment: v.costAdjustment,
           skuSuffix: v.skuSuffix,
+          weightKg: v.weightKg,
         })),
       }));
   }
@@ -642,6 +686,10 @@ export class MerchelloProductPickerModalElement extends UmbModalBaseElement<
       priceAdjustment: value.priceAdjustment,
       costAdjustment: value.costAdjustment,
       skuSuffix: value.skuSuffix,
+      weightKg: value.weightKg,
+      lengthCm: value.lengthCm,
+      widthCm: value.widthCm,
+      heightCm: value.heightCm,
     };
 
     const selectedForOption = this._selectedAddons.get(option.id) ?? [];
@@ -774,38 +822,69 @@ export class MerchelloProductPickerModalElement extends UmbModalBaseElement<
     if (!this._pendingAddonSelection) return;
     if (this._getMissingRequiredAddonOptions().length > 0) return;
 
-    // Transition to shipping selection with no add-ons
-    this._transitionToShippingSelection(this._pendingAddonSelection.variant, []);
+    const variant = this._pendingAddonSelection.variant;
     this._pendingAddonSelection = null;
     this._selectedAddons = new Map();
+    this._addonPricePreview = null;
+    this._addonPreviewError = null;
+    this._isLoadingAddonPreview = false;
+
+    if (variant.isDigitalProduct) {
+      this._addDigitalVariantSelection(variant, []);
+      return;
+    }
+
+    // Transition to shipping selection with no add-ons
+    this._transitionToShippingSelection(variant, [], variant.price);
   }
 
   private _handleConfirmWithAddons(): void {
     if (!this._pendingAddonSelection) return;
     if (this._getMissingRequiredAddonOptions().length > 0) return;
 
+    const variant = this._pendingAddonSelection.variant;
     const addons = this._getSelectedAddons();
-    // Transition to shipping selection with selected add-ons
-    this._transitionToShippingSelection(this._pendingAddonSelection.variant, addons);
+    const previewTotalPrice = this._addonPricePreview?.totalPrice ?? variant.price;
     this._pendingAddonSelection = null;
     this._selectedAddons = new Map();
+    this._addonPricePreview = null;
+    this._addonPreviewError = null;
+    this._isLoadingAddonPreview = false;
+
+    if (variant.isDigitalProduct) {
+      this._addDigitalVariantSelection(variant, addons);
+      return;
+    }
+
+    // Transition to shipping selection with selected add-ons
+    this._transitionToShippingSelection(variant, addons, previewTotalPrice);
   }
 
   // ============================================
   // Shipping Selection Handlers
   // ============================================
 
-  private async _transitionToShippingSelection(variant: PickerVariant, addons: SelectedAddon[]): Promise<void> {
+  private async _transitionToShippingSelection(
+    variant: PickerVariant,
+    addons: SelectedAddon[],
+    resolvedTotalPrice?: number
+  ): Promise<void> {
+    if (variant.isDigitalProduct) {
+      this._addDigitalVariantSelection(variant, addons);
+      return;
+    }
+
     const warehouseId = variant.fulfillingWarehouseId;
     const warehouseName = variant.fulfillingWarehouseName;
 
     if (!warehouseId || !warehouseName) {
-      // No warehouse - this shouldn't happen for selectable variants
+      this._errorMessage = "Unable to resolve a fulfilling warehouse for this product.";
+      this._viewState = "product-selection";
       return;
     }
 
     // Use backend-calculated total price, falling back to base price if no addons were selected
-    const totalPrice = this._addonPricePreview?.totalPrice ?? variant.price;
+    const totalPrice = resolvedTotalPrice ?? this._addonPricePreview?.totalPrice ?? variant.price;
 
     // Set up pending shipping selection with loading state
     this._pendingShippingSelection = {
@@ -815,27 +894,38 @@ export class MerchelloProductPickerModalElement extends UmbModalBaseElement<
       warehouseId,
       warehouseName,
       isLoadingOptions: true,
+      shippingError: null,
       shippingOptions: [],
     };
     this._selectedShippingOptionId = null;
     this._viewState = "shipping-selection";
 
-    // Load shipping options from API
+    await this._loadShippingOptionsForPending();
+  }
+
+  private async _loadShippingOptionsForPending(): Promise<void> {
+    const pending = this._pendingShippingSelection;
+    if (!pending) return;
+
     const address = this._config?.shippingAddress;
     if (!address) {
-      // No shipping address - shouldn't happen in order editing context
-      if (this._pendingShippingSelection) {
-        this._pendingShippingSelection = {
-          ...this._pendingShippingSelection,
-          isLoadingOptions: false,
-        };
-      }
+      this._pendingShippingSelection = {
+        ...pending,
+        isLoadingOptions: false,
+        shippingError: "No shipping destination configured on this order.",
+      };
       return;
     }
 
+    this._pendingShippingSelection = {
+      ...pending,
+      isLoadingOptions: true,
+      shippingError: null,
+    };
+
     const shippingRequestId = ++this._shippingRequestId;
     const { data, error } = await MerchelloApi.getShippingOptionsForWarehouse(
-      warehouseId,
+      pending.warehouseId,
       address.countryCode,
       address.regionCode
     );
@@ -849,6 +939,17 @@ export class MerchelloProductPickerModalElement extends UmbModalBaseElement<
       this._pendingShippingSelection = {
         ...this._pendingShippingSelection,
         isLoadingOptions: false,
+        shippingError: error?.message ?? "Failed to load shipping options. Please try again.",
+      };
+      return;
+    }
+
+    if (!data.canShipToDestination) {
+      this._pendingShippingSelection = {
+        ...this._pendingShippingSelection,
+        isLoadingOptions: false,
+        shippingError: data.message ?? "This warehouse cannot ship to the selected destination.",
+        shippingOptions: [],
       };
       return;
     }
@@ -866,6 +967,7 @@ export class MerchelloProductPickerModalElement extends UmbModalBaseElement<
     this._pendingShippingSelection = {
       ...this._pendingShippingSelection,
       isLoadingOptions: false,
+      shippingError: null,
       shippingOptions,
     };
 
@@ -880,10 +982,36 @@ export class MerchelloProductPickerModalElement extends UmbModalBaseElement<
   }
 
   private _handleBackFromShipping(): void {
-    // If we came from add-ons, we'd need to go back there - but for simplicity just go to product list
-    this._viewState = "product-selection";
+    const pending = this._pendingShippingSelection;
     this._pendingShippingSelection = null;
     this._selectedShippingOptionId = null;
+
+    // Return to add-on selection with preserved choices if this product has add-ons
+    if (pending && this._showAddons) {
+      const productDetail = this._productDetailCache.get(pending.variant.productRootId);
+      const addonOptions = productDetail ? this._getAddonOptions(productDetail) : [];
+      if (addonOptions.length > 0) {
+        const restoredAddons = new Map<string, SelectedAddon[]>();
+        for (const addon of pending.addons) {
+          const existing = restoredAddons.get(addon.optionId) ?? [];
+          restoredAddons.set(addon.optionId, [...existing, addon]);
+        }
+        this._pendingAddonSelection = {
+          variant: pending.variant,
+          addonOptions,
+          rootName: pending.variant.rootName,
+        };
+        this._selectedAddons = restoredAddons;
+        this._addonPreviewError = null;
+        this._viewState = "addon-selection";
+        void this._fetchAddonPricePreview();
+        return;
+      }
+    }
+
+    this._viewState = "product-selection";
+    this._addonPricePreview = null;
+    this._addonPreviewError = null;
   }
 
   private _handleConfirmWithShipping(): void {
@@ -920,6 +1048,8 @@ export class MerchelloProductPickerModalElement extends UmbModalBaseElement<
     this._viewState = "product-selection";
     this._pendingShippingSelection = null;
     this._selectedShippingOptionId = null;
+    this._addonPricePreview = null;
+    this._addonPreviewError = null;
   }
 
   private _handleAdd(): void {
@@ -1018,6 +1148,7 @@ export class MerchelloProductPickerModalElement extends UmbModalBaseElement<
       <div class="pagination">
         <uui-button
           look="secondary"
+          label="Previous page"
           ?disabled=${this._page <= 1}
           @click=${() => this._handlePageChange(this._page - 1)}
         >
@@ -1026,6 +1157,7 @@ export class MerchelloProductPickerModalElement extends UmbModalBaseElement<
         <span class="page-info">Page ${this._page} of ${this._totalPages}</span>
         <uui-button
           look="secondary"
+          label="Next page"
           ?disabled=${this._page >= this._totalPages}
           @click=${() => this._handlePageChange(this._page + 1)}
         >
@@ -1080,6 +1212,7 @@ export class MerchelloProductPickerModalElement extends UmbModalBaseElement<
                   <uui-button
                     look="secondary"
                     compact
+                    label="Retry"
                     @click=${() => this._fetchAddonPricePreview()}
                   >
                     Retry
@@ -1232,13 +1365,28 @@ export class MerchelloProductPickerModalElement extends UmbModalBaseElement<
 
           ${pending.isLoadingOptions
             ? html`<div class="loading"><uui-loader></uui-loader></div>`
-            : pending.shippingOptions.length === 0
-              ? html`<div class="no-options">No shipping options available for this destination.</div>`
-              : html`
-                  <div class="shipping-options">
-                    ${pending.shippingOptions.map((option) => this._renderShippingOption(option))}
+            : pending.shippingError
+              ? html`
+                  <div class="addon-error" role="alert">
+                    <uui-icon name="icon-alert"></uui-icon>
+                    <span>${pending.shippingError}</span>
+                    <uui-button
+                      look="secondary"
+                      compact
+                      label="Retry"
+                      @click=${() => this._loadShippingOptionsForPending()}
+                    >
+                      Retry
+                    </uui-button>
                   </div>
-                `}
+                `
+              : pending.shippingOptions.length === 0
+                ? html`<div class="no-options">No shipping options available for this destination.</div>`
+                : html`
+                    <div class="shipping-options">
+                      ${pending.shippingOptions.map((option) => this._renderShippingOption(option))}
+                    </div>
+                  `}
         </div>
 
         <div slot="actions">
@@ -1302,6 +1450,9 @@ export class MerchelloProductPickerModalElement extends UmbModalBaseElement<
       <umb-body-layout headline="Select Products">
         <div id="main">
           ${this._renderSearch()}
+          ${this._config?.pricingNote
+            ? html`<div class="pricing-note"><uui-icon name="icon-info"></uui-icon><span>${this._config.pricingNote}</span></div>`
+            : nothing}
           <div class="product-list-container">
             ${this._renderContent()}
           </div>
@@ -1350,6 +1501,18 @@ export class MerchelloProductPickerModalElement extends UmbModalBaseElement<
 
     .search-container uui-icon[slot="prepend"] {
       margin-left: 2px;
+      color: var(--uui-color-text-alt);
+    }
+
+    .pricing-note {
+      display: flex;
+      align-items: center;
+      gap: var(--uui-size-space-2);
+      padding: var(--uui-size-space-2) var(--uui-size-space-3);
+      background: var(--uui-color-surface-alt);
+      border: 1px solid var(--uui-color-border);
+      border-radius: var(--uui-border-radius);
+      font-size: 0.8125rem;
       color: var(--uui-color-text-alt);
     }
 

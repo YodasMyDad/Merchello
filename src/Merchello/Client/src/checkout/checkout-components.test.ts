@@ -3,6 +3,7 @@ import { CheckoutApiClient } from "./api/checkout-api.js";
 import { CheckoutEngine } from "./engine/checkout-engine.js";
 import { IntegrationType, PaymentHost } from "./engine/payment-host.js";
 import type { CheckoutInitialPayload, CheckoutStateDto } from "./types/checkout.types.js";
+import { buildUpsellElementStyle } from "./utils/security.js";
 import "./components/merchello-address-form.js";
 import "./components/merchello-checkout.js";
 import "./components/merchello-order-summary.js";
@@ -308,5 +309,88 @@ describe("Light-DOM Lit Checkout Components", () => {
     await el.updateComplete;
     expect(el.textContent).toContain("Custom Storefront Notice");
     expect(el.querySelector("aside")?.textContent).toContain("30-Day Guarantee");
+  });
+
+  it("renders discount formattedAmount, auto-added item badge/remove, and OrderBump checkbox", async () => {
+    const payload = makePayload({
+      upsells: {
+        inline: [],
+        interstitial: [],
+        orderBump: [
+          {
+            upsellRuleId: "rule-bump-1",
+            heading: "Add Shipping Protection",
+            checkoutMode: "OrderBump",
+            defaultChecked: false,
+            displayStyles: {
+              orderBump: {
+                container: {
+                  backgroundColor: "#f8fafc",
+                  borderWidth: 2,
+                  borderRadius: 12,
+                },
+              },
+            },
+            products: [
+              {
+                productId: "prod-prot-1",
+                productRootId: "root-prot-1",
+                name: "Package Protection",
+                price: 3.99,
+                formattedPrice: "$3.99",
+                priceIncludesTax: false,
+                taxRate: 0,
+                taxAmount: 0,
+                formattedTaxAmount: "$0.00",
+                onSale: false,
+                availableForPurchase: true,
+                hasVariants: false,
+              },
+            ],
+          },
+        ],
+      },
+    });
+    payload.state.basket.lineItems[0].isAutoAdded = true;
+
+    const engine = new CheckoutEngine(payload, new CheckoutApiClient(), new PaymentHost());
+    const summaryEl = document.createElement("merchello-order-summary") as MerchelloOrderSummaryElement;
+    summaryEl.engine = engine;
+    document.body.appendChild(summaryEl);
+    await summaryEl.updateComplete;
+
+    expect(summaryEl.textContent).toContain("-$5.00");
+    expect(summaryEl.textContent).toContain("Optional add-on");
+    expect(summaryEl.querySelector('button[aria-label*="Remove optional add-on"]')).not.toBeNull();
+
+    const paymentEl = document.createElement("merchello-payment-section") as MerchelloPaymentSectionElement;
+    paymentEl.engine = engine;
+    document.body.appendChild(paymentEl);
+    await paymentEl.updateComplete;
+
+    const bumpCheckbox = paymentEl.querySelector<HTMLInputElement>('input[type="checkbox"][aria-label*="Package Protection"]');
+    expect(bumpCheckbox).not.toBeNull();
+    expect(bumpCheckbox?.checked).toBe(false);
+  });
+
+  it("sanitizes and clamps UpsellElementStyle values in buildUpsellElementStyle", () => {
+    const safeStyle = buildUpsellElementStyle({
+      textColor: "#112233",
+      backgroundColor: "rgb(255 240 200 / 80%)",
+      borderColor: "hsl(200 50% 40%)",
+      borderStyle: "dashed",
+      borderWidth: 99,
+      borderRadius: 200,
+    });
+    expect(safeStyle).toContain("color: #112233");
+    expect(safeStyle).toContain("background-color: rgb(255 240 200 / 80%)");
+    expect(safeStyle).toContain("border-width: 12px");
+    expect(safeStyle).toContain("border-radius: 64px");
+
+    const maliciousStyle = buildUpsellElementStyle({
+      textColor: "red; background:url(javascript:alert(1))",
+      borderStyle: "expression(alert(1))",
+    });
+    expect(maliciousStyle).toBe("");
   });
 });

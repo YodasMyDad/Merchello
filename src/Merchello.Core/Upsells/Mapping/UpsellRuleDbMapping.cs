@@ -1,6 +1,7 @@
 using Merchello.Core.Upsells.Models;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Metadata.Builders;
+using Microsoft.EntityFrameworkCore.Storage.ValueConversion;
 
 namespace Merchello.Core.Upsells.Mapping;
 
@@ -9,6 +10,16 @@ namespace Merchello.Core.Upsells.Mapping;
 /// </summary>
 public class UpsellRuleDbMapping : IEntityTypeConfiguration<UpsellRule>
 {
+    private static readonly ValueConverter<DateTime, DateTime> UtcDateTimeConverter = new(
+        v => v.Kind == DateTimeKind.Utc ? v : v.Kind == DateTimeKind.Local ? v.ToUniversalTime() : DateTime.SpecifyKind(v, DateTimeKind.Utc),
+        v => DateTime.SpecifyKind(v, DateTimeKind.Utc));
+
+    private static readonly ValueConverter<DateTime?, DateTime?> NullableUtcDateTimeConverter = new(
+        v => v.HasValue
+            ? (v.Value.Kind == DateTimeKind.Utc ? v.Value : v.Value.Kind == DateTimeKind.Local ? v.Value.ToUniversalTime() : DateTime.SpecifyKind(v.Value, DateTimeKind.Utc))
+            : null,
+        v => v.HasValue ? DateTime.SpecifyKind(v.Value, DateTimeKind.Utc) : null);
+
     public void Configure(EntityTypeBuilder<UpsellRule> builder)
     {
         builder.ToTable("merchelloUpsellRules");
@@ -47,8 +58,11 @@ public class UpsellRuleDbMapping : IEntityTypeConfiguration<UpsellRule>
         builder.Property(x => x.AutoAddToBasket);
 
         // Scheduling
-        builder.Property(x => x.StartsAt).IsRequired();
-        builder.Property(x => x.EndsAt);
+        builder.Property(x => x.StartsAt)
+            .IsRequired()
+            .HasConversion(UtcDateTimeConverter);
+        builder.Property(x => x.EndsAt)
+            .HasConversion(NullableUtcDateTimeConverter);
         builder.HasIndex(x => new { x.StartsAt, x.EndsAt })
             .HasDatabaseName("IX_merchelloUpsellRules_StartsAt_EndsAt");
 
@@ -62,8 +76,10 @@ public class UpsellRuleDbMapping : IEntityTypeConfiguration<UpsellRule>
         builder.Property(x => x.DisplayStylesJson);
 
         // Audit
-        builder.Property(x => x.DateCreated);
-        builder.Property(x => x.DateUpdated);
+        builder.Property(x => x.DateCreated)
+            .HasConversion(UtcDateTimeConverter);
+        builder.Property(x => x.DateUpdated)
+            .HasConversion(UtcDateTimeConverter);
         builder.Property(x => x.CreatedBy);
 
         // Ignore computed properties

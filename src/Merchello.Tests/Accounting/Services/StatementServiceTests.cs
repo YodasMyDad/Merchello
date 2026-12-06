@@ -11,7 +11,9 @@ using Merchello.Core.Payments.Factories;
 using Merchello.Core.Payments.Services.Interfaces;
 using Merchello.Core.Payments.Services.Parameters;
 using Merchello.Core.Shared.Models;
+using Merchello.Core.Shared.Services;
 using Merchello.Core.Shared.Services.Interfaces;
+using PdfSharp.Pdf.IO;
 using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Options;
@@ -420,6 +422,97 @@ public class StatementServiceTests : IDisposable
         });
 
         result.Aging.Total.ShouldBe(0m);
+    }
+
+    [Fact]
+    public async Task GetStatementData_DateOnlyPeriodEnd_IncludesTransactionsLaterSameDay()
+    {
+        await SeedCustomer();
+        var periodStart = new DateTime(2026, 3, 1, 0, 0, 0, DateTimeKind.Utc);
+        var periodEndDateOnly = new DateTime(2026, 3, 31, 0, 0, 0, DateTimeKind.Utc);
+
+        var afternoonInvoice = CreateInvoice(
+            total: 250m,
+            dateCreated: new DateTime(2026, 3, 31, 15, 30, 0, DateTimeKind.Utc));
+        _db.Invoices.Add(afternoonInvoice);
+        await _db.SaveChangesAsync();
+
+        var result = await _service.GetStatementDataAsync(new GenerateStatementParameters
+        {
+            CustomerId = _customerId,
+            PeriodStart = periodStart,
+            PeriodEnd = periodEndDateOnly
+        });
+
+        result.Lines.Count.ShouldBe(1);
+        result.ClosingBalance.ShouldBe(250m);
+    }
+
+    [Fact]
+    public async Task GetStatementData_OverpaymentRefund_DoesNotCreateSpuriousCreditNote()
+    {
+        await SeedCustomer();
+        var now = DateTime.UtcNow;
+
+        // $100 invoice, customer overpays $150, then $50 overpayment is refunded
+        var invoice = CreateInvoice(total: 100m, dateCreated: now.AddDays(-5));
+        invoice.Payments =
+        [
+            CreatePayment(invoice.Id, 150m, now.AddDays(-4), PaymentType.Payment),
+            CreatePayment(invoice.Id, -50m, now.AddDays(-3), PaymentType.PartialRefund)
+        ];
+        _db.Invoices.Add(invoice);
+        await _db.SaveChangesAsync();
+
+        var result = await _service.GetStatementDataAsync(new GenerateStatementParameters
+        {
+            CustomerId = _customerId,
+            PeriodStart = now.AddDays(-30),
+            PeriodEnd = now
+        });
+
+        result.Lines.ShouldNotContain(l => l.Type == "Credit Note");
+        result.ClosingBalance.ShouldBe(0m);
+    }
+
+    [Fact]
+    public async Task GenerateStatementPdf_ManyTransactions_GeneratesMultiPagePdf()
+    {
+        await SeedCustomer();
+        var baseDate = DateTime.UtcNow.AddDays(-60);
+
+        for (var i = 0; i < 45; i++)
+        {
+            _db.Invoices.Add(CreateInvoice(total: 10m + i, dateCreated: baseDate.AddDays(i)));
+        }
+        await _db.SaveChangesAsync();
+
+        var settings = Options.Create(new MerchelloSettings
+        {
+            StoreCurrencyCode = "USD",
+            Store = new StoreSettings { Name = "Test Store" }
+        });
+        var pdfStatementService = new StatementService(
+            CreateScopeProvider(_db),
+            _paymentServiceMock.Object,
+            _currencyServiceMock.Object,
+            new PdfService(),
+            settings);
+
+        var pdfBytes = await pdfStatementService.GenerateStatementPdfAsync(new GenerateStatementParameters
+        {
+            CustomerId = _customerId,
+            PeriodStart = baseDate.AddDays(-1),
+            PeriodEnd = DateTime.UtcNow
+        });
+
+        pdfBytes.ShouldNotBeNull();
+        pdfBytes.Length.ShouldBeGreaterThan(1000);
+        System.Text.Encoding.ASCII.GetString(pdfBytes, 0, 5).ShouldBe("%PDF-");
+
+        using var ms = new MemoryStream(pdfBytes);
+        using var document = PdfReader.Open(ms, PdfDocumentOpenMode.Import);
+        document.PageCount.ShouldBeGreaterThan(1);
     }
 
     #endregion

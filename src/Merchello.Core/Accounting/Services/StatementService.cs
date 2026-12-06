@@ -38,9 +38,13 @@ public class StatementService(
         GenerateStatementParameters parameters,
         CancellationToken ct = default)
     {
-        var periodEnd = parameters.PeriodEnd ?? DateTime.UtcNow;
-        var periodStart = parameters.PeriodStart ?? DateTime.MinValue;
         var now = DateTime.UtcNow;
+        var periodEnd = parameters.PeriodEnd.HasValue
+            ? (parameters.PeriodEnd.Value.TimeOfDay == TimeSpan.Zero
+                ? parameters.PeriodEnd.Value.Date.AddDays(1).AddTicks(-1)
+                : parameters.PeriodEnd.Value)
+            : now;
+        var periodStart = parameters.PeriodStart ?? DateTime.MinValue;
 
         using var scope = efCoreScopeProvider.CreateScope();
         var result = await scope.ExecuteWithContextAsync(async db =>
@@ -130,21 +134,26 @@ public class StatementService(
                     ));
                 }
 
-                // Add payments from this invoice if within period
-                foreach (var payment in (invoice.Payments ?? []).Where(p => p.PaymentSuccess))
+                // Add payments from this invoice in chronological order to track net paid vs overpayments accurately
+                var netPaidOnInvoice = 0m;
+                foreach (var payment in (invoice.Payments ?? [])
+                             .Where(p => p.PaymentSuccess)
+                             .OrderBy(p => p.DateCreated))
                 {
-                    if (payment.DateCreated >= periodStart && payment.DateCreated <= periodEnd)
-                    {
-                        var paymentAmount = useStoreCurrency
-                            ? (payment.AmountInStoreCurrency ?? ResolveStoreCurrencyAmount(payment.Amount, invoice, effectiveStoreCurrency))
-                            : payment.Amount;
-                        var isRefund = payment.PaymentType is PaymentType.Refund or PaymentType.PartialRefund;
+                    var paymentAmount = useStoreCurrency
+                        ? (payment.AmountInStoreCurrency ?? ResolveStoreCurrencyAmount(payment.Amount, invoice, effectiveStoreCurrency))
+                        : payment.Amount;
+                    var isRefund = payment.PaymentType is PaymentType.Refund or PaymentType.PartialRefund;
 
-                        if (isRefund)
+                    if (isRefund)
+                    {
+                        var refundAbs = Math.Abs(paymentAmount);
+                        var netBefore = netPaidOnInvoice;
+                        netPaidOnInvoice -= refundAbs;
+                        var netAfter = netPaidOnInvoice;
+
+                        if (payment.DateCreated >= periodStart && payment.DateCreated <= periodEnd)
                         {
-                            var refundAbs = Math.Abs(paymentAmount);
-                            // Record both the refund disbursement and offsetting credit note so refunded invoices
-                            // do not remain as phantom accounts-receivable debt on the customer statement.
                             transactions.Add((
                                 Date: payment.DateCreated,
                                 SortOrder: 1,
@@ -154,17 +163,31 @@ public class StatementService(
                                 Debit: refundAbs,
                                 Credit: null
                             ));
-                            transactions.Add((
-                                Date: payment.DateCreated,
-                                SortOrder: 2,
-                                Type: "Credit Note",
-                                Reference: invoice.InvoiceNumber,
-                                Description: $"Credit adjustment for {invoice.InvoiceNumber}",
-                                Debit: null,
-                                Credit: refundAbs
-                            ));
+
+                            // Only offset the portion of the refund that reduced payment against the invoice debt
+                            // (not an overpayment refund, which simply returns excess funds above the invoice total).
+                            var creditNoteAmount = Math.Max(
+                                0m,
+                                Math.Min(netBefore, invoiceAmount) - Math.Max(0m, Math.Min(netAfter, invoiceAmount)));
+                            if (creditNoteAmount > 0m)
+                            {
+                                transactions.Add((
+                                    Date: payment.DateCreated,
+                                    SortOrder: 2,
+                                    Type: "Credit Note",
+                                    Reference: invoice.InvoiceNumber,
+                                    Description: $"Credit adjustment for {invoice.InvoiceNumber}",
+                                    Debit: null,
+                                    Credit: creditNoteAmount
+                                ));
+                            }
                         }
-                        else
+                    }
+                    else
+                    {
+                        netPaidOnInvoice += paymentAmount;
+
+                        if (payment.DateCreated >= periodStart && payment.DateCreated <= periodEnd)
                         {
                             transactions.Add((
                                 Date: payment.DateCreated,
@@ -201,7 +224,7 @@ public class StatementService(
             }
 
             // Calculate aging buckets based on unpaid invoices as of periodEnd
-            var aging = CalculateAging(invoices, periodEnd, useStoreCurrency);
+            var aging = CalculateAging(invoices, periodEnd, useStoreCurrency, effectiveStoreCurrency);
 
             // Get billing address from most recent invoice
             var latestInvoice = invoices.OrderByDescending(i => i.DateCreated).FirstOrDefault();
@@ -259,15 +282,22 @@ public class StatementService(
         StoreSettings effectiveStore)
     {
         using var document = pdfService.CreateDocument("Customer Statement");
-        var (page, graphics) = pdfService.AddPage(document);
-        using (graphics)
+        var pages = new List<(PdfSharp.Pdf.PdfPage Page, XGraphics Graphics)>();
+
+        try
         {
+            var resolvedCompanyName = companyName ?? effectiveStore.Name ?? "Store";
+            var resolvedCompanyAddress = companyAddress ?? effectiveStore.Address;
+
+            var (page, graphics) = pdfService.AddPage(document);
+            pages.Add((page, graphics));
+
             var y = pdfService.DrawHeader(
                 graphics,
                 page,
                 "Customer Statement",
-                companyName ?? effectiveStore.Name ?? "Store",
-                companyAddress ?? effectiveStore.Address);
+                resolvedCompanyName,
+                resolvedCompanyAddress);
 
             // Statement info section
             y = DrawStatementInfo(graphics, page, statement, y);
@@ -285,18 +315,56 @@ public class StatementService(
 
             y += 15;
 
-            // Transaction table
-            y = DrawTransactionTable(graphics, page, statement, y);
+            // Transaction table (paginated cleanly across A4 pages so rows never clip)
+            var (txPage, txGraphics, txY) = DrawPaginatedTransactionTable(
+                document,
+                pages,
+                page,
+                graphics,
+                statement,
+                y,
+                resolvedCompanyName,
+                resolvedCompanyAddress);
+            page = txPage;
+            graphics = txGraphics;
+            y = txY;
 
-            // Aging summary (if there's outstanding balance)
+            // Aging summary (move to new page if insufficient room above footer)
             if (statement.Aging.Total > 0)
             {
-                y += 15;
-                y = DrawAgingSummary(graphics, page, statement, y);
+                var maxContentY = page.Height.Point - pdfService.Margins.Bottom - 25;
+                if (y + 85 > maxContentY)
+                {
+                    (page, graphics) = pdfService.AddPage(document);
+                    pages.Add((page, graphics));
+                    y = pdfService.DrawHeader(
+                        graphics,
+                        page,
+                        "Customer Statement (Continued)",
+                        resolvedCompanyName,
+                        resolvedCompanyAddress);
+                }
+                else
+                {
+                    y += 15;
+                }
+
+                DrawAgingSummary(graphics, page, statement, y);
             }
 
-            // Footer
-            pdfService.DrawFooter(graphics, page, 1, 1, statement.StatementDate);
+            // Draw footers with accurate Page X of N across every generated page
+            var totalPages = pages.Count;
+            for (var i = 0; i < totalPages; i++)
+            {
+                pdfService.DrawFooter(pages[i].Graphics, pages[i].Page, i + 1, totalPages, statement.StatementDate);
+            }
+        }
+        finally
+        {
+            foreach (var (_, g) in pages)
+            {
+                g?.Dispose();
+            }
         }
 
         return pdfService.SaveToBytes(document);
@@ -409,9 +477,10 @@ public class StatementService(
     private double DrawAccountSummary(XGraphics graphics, PdfSharp.Pdf.PdfPage page, CustomerStatementDto statement, double startY)
     {
         var y = startY;
-        var boxWidth = 160.0;
+        // 3 boxes fit cleanly within 515pt A4 printable width (3 * 162 + 2 * 14 = 514pt)
+        var boxWidth = 162.0;
         var boxHeight = 50.0;
-        var boxSpacing = 20.0;
+        var boxSpacing = 14.0;
         var startX = pdfService.Margins.Left;
 
         // Opening Balance box
@@ -454,47 +523,105 @@ public class StatementService(
         pdfService.DrawText(graphics, value, x + 10, y + 38, pdfService.Fonts.BodyBold, valueBrush ?? XBrushes.Black);
     }
 
-    private double DrawTransactionTable(XGraphics graphics, PdfSharp.Pdf.PdfPage page, CustomerStatementDto statement, double startY)
+    private (PdfSharp.Pdf.PdfPage Page, XGraphics Graphics, double Y) DrawPaginatedTransactionTable(
+        PdfSharp.Pdf.PdfDocument document,
+        List<(PdfSharp.Pdf.PdfPage Page, XGraphics Graphics)> pages,
+        PdfSharp.Pdf.PdfPage currentPage,
+        XGraphics currentGraphics,
+        CustomerStatementDto statement,
+        double startY,
+        string companyName,
+        string? companyAddress)
     {
+        // Total column width = 515pt (exact printable width of A4 with 40pt left/right margins)
         var columns = new List<PdfTableColumn>
         {
-            new("Date", 70),
-            new("Type", 60),
-            new("Reference", 90),
-            new("Description", 140),
-            new("Debit", 60, PdfTextAlignment.Right),
-            new("Credit", 60, PdfTextAlignment.Right),
-            new("Balance", 70, PdfTextAlignment.Right)
+            new("Date", 60),
+            new("Type", 58),
+            new("Reference", 80),
+            new("Description", 127),
+            new("Debit", 62, PdfTextAlignment.Right),
+            new("Credit", 62, PdfTextAlignment.Right),
+            new("Balance", 66, PdfTextAlignment.Right)
         };
 
-        var rows = new List<string[]>();
-
-        // Opening balance row
-        rows.Add([
-            "",
-            "",
-            "",
-            "Opening Balance",
-            "",
-            "",
-            currencyService.FormatAmount(statement.OpeningBalance, statement.CurrencyCode)
-        ]);
-
-        // Transaction rows
-        foreach (var line in statement.Lines)
+        var allRows = new List<string[]>
         {
-            rows.Add([
-                line.Date.ToString("dd/MM/yyyy"),
-                line.Type,
-                line.Reference,
-                TruncateText(line.Description, 25),
-                line.Debit.HasValue ? currencyService.FormatAmount(line.Debit.Value, statement.CurrencyCode) : "",
-                line.Credit.HasValue ? currencyService.FormatAmount(line.Credit.Value, statement.CurrencyCode) : "",
-                currencyService.FormatAmount(line.Balance, statement.CurrencyCode)
+            new[]
+            {
+                "",
+                "",
+                "",
+                "Opening Balance",
+                "",
+                "",
+                currencyService.FormatAmount(statement.OpeningBalance, statement.CurrencyCode)
+            }
+        };
+
+        if (statement.Lines.Count == 0)
+        {
+            allRows.Add([
+                "",
+                "",
+                "",
+                "No transactions in this period",
+                "",
+                "",
+                currencyService.FormatAmount(statement.ClosingBalance, statement.CurrencyCode)
             ]);
         }
+        else
+        {
+            foreach (var line in statement.Lines)
+            {
+                allRows.Add([
+                    line.Date.ToString("dd/MM/yyyy"),
+                    line.Type,
+                    line.Reference,
+                    TruncateText(line.Description, 28),
+                    line.Debit.HasValue ? currencyService.FormatAmount(line.Debit.Value, statement.CurrencyCode) : "",
+                    line.Credit.HasValue ? currencyService.FormatAmount(line.Credit.Value, statement.CurrencyCode) : "",
+                    currencyService.FormatAmount(line.Balance, statement.CurrencyCode)
+                ]);
+            }
+        }
 
-        return pdfService.DrawTable(graphics, startY, columns, rows, pdfService.Margins.Left);
+        const double tableHeaderHeight = 22.0;
+        const double estimatedRowHeight = 22.0;
+        const double footerClearance = 30.0;
+
+        var page = currentPage;
+        var graphics = currentGraphics;
+        var y = startY;
+        var rowIndex = 0;
+
+        while (rowIndex < allRows.Count)
+        {
+            var maxContentY = page.Height.Point - pdfService.Margins.Bottom - footerClearance;
+            var availableHeight = maxContentY - y - tableHeaderHeight - 10.0;
+            var rowsForThisPage = (int)Math.Floor(availableHeight / estimatedRowHeight);
+
+            if (rowsForThisPage < 1)
+            {
+                (page, graphics) = pdfService.AddPage(document);
+                pages.Add((page, graphics));
+                y = pdfService.DrawHeader(
+                    graphics,
+                    page,
+                    "Customer Statement (Continued)",
+                    companyName,
+                    companyAddress);
+                maxContentY = page.Height.Point - pdfService.Margins.Bottom - footerClearance;
+                rowsForThisPage = Math.Max(1, (int)Math.Floor((maxContentY - y - tableHeaderHeight - 10.0) / estimatedRowHeight));
+            }
+
+            var chunk = allRows.Skip(rowIndex).Take(rowsForThisPage).ToList();
+            y = pdfService.DrawTable(graphics, y, columns, chunk, pdfService.Margins.Left);
+            rowIndex += chunk.Count;
+        }
+
+        return (page, graphics, y);
     }
 
     private double DrawAgingSummary(XGraphics graphics, PdfSharp.Pdf.PdfPage page, CustomerStatementDto statement, double startY)
@@ -504,13 +631,14 @@ public class StatementService(
         pdfService.DrawText(graphics, "Aging Summary", pdfService.Margins.Left, y, pdfService.Fonts.Subtitle);
         y += 20;
 
+        // Total column width = 515pt (exact printable width of A4 with 40pt left/right margins)
         var columns = new List<PdfTableColumn>
         {
-            new("Current (0-30 days)", 120, PdfTextAlignment.Right),
-            new("31-60 days", 100, PdfTextAlignment.Right),
-            new("61-90 days", 100, PdfTextAlignment.Right),
-            new("Over 90 days", 100, PdfTextAlignment.Right),
-            new("Total Due", 100, PdfTextAlignment.Right)
+            new("Current (0-30 days)", 115, PdfTextAlignment.Right),
+            new("31-60 days", 95, PdfTextAlignment.Right),
+            new("61-90 days", 95, PdfTextAlignment.Right),
+            new("Over 90 days", 95, PdfTextAlignment.Right),
+            new("Total Due", 115, PdfTextAlignment.Right)
         };
 
         var rows = new List<string[]>
@@ -528,7 +656,11 @@ public class StatementService(
         return pdfService.DrawTable(graphics, y, columns, rows, pdfService.Margins.Left);
     }
 
-    private StatementAgingDto CalculateAging(List<Invoice> invoices, DateTime asOfDate, bool useStoreCurrency)
+    private StatementAgingDto CalculateAging(
+        List<Invoice> invoices,
+        DateTime asOfDate,
+        bool useStoreCurrency,
+        string storeCurrencyCode)
     {
         decimal current = 0, thirtyPlus = 0, sixtyPlus = 0, ninetyPlus = 0;
 
@@ -538,7 +670,6 @@ public class StatementService(
                 .Where(p => p.DateCreated <= asOfDate)
                 .ToList();
 
-            var storeCurrencyCode = GetEffectiveStoreCurrencyCodeSync();
             var paymentStatus = paymentService.CalculatePaymentStatus(new CalculatePaymentStatusParameters
             {
                 Payments = paymentsAsOf,

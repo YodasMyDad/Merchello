@@ -1,5 +1,6 @@
 using Merchello.Core.Accounting.Extensions;
 using Merchello.Core.Accounting.Models;
+using Merchello.Core.Checkout.Extensions;
 using Merchello.Core.Checkout.Models;
 using Merchello.Core.Checkout.Services.Interfaces;
 using Merchello.Core.Checkout.Services.Parameters;
@@ -195,38 +196,98 @@ public class CheckoutProtocolStateService(
         string storeCurrencyCode,
         decimal displayRate)
     {
+        var linkedDiscountsByLineItemId = CalculateLinkedDiscountsByLineItemId(basket);
+
         return basket.LineItems
             .Where(li => li.LineItemType == LineItemType.Product)
-            .Select(li => new CheckoutLineItemState
+            .Select(li =>
             {
-                LineItemId = li.Id.ToString(),
-                ProductId = li.ProductId?.ToString(),
-                VariantId = li.ExtendedData.TryGetValue("VariantId", out var vid)
-                    ? vid.UnwrapJsonElement()?.ToString()
-                    : null,
-                Sku = li.Sku ?? string.Empty,
-                Name = li.Name ?? string.Empty,
-                Description = li.ExtendedData.TryGetValue("Description", out var desc)
-                    ? desc.UnwrapJsonElement()?.ToString()
-                    : null,
-                Quantity = li.Quantity,
-                UnitPrice = ToMinorUnits(ConvertAmountForDisplay(li.Amount, currencyCode, storeCurrencyCode, displayRate), currencyCode),
-                LineTotal = ToMinorUnits(ConvertAmountForDisplay(li.Amount * li.Quantity, currencyCode, storeCurrencyCode, displayRate), currencyCode),
-                DiscountAmount = 0,
-                TaxAmount = li.IsTaxable
-                    ? ToMinorUnits(ConvertAmountForDisplay(li.Amount * li.Quantity * li.TaxRate / 100, currencyCode, storeCurrencyCode, displayRate), currencyCode)
-                    : 0,
-                FinalTotal = ToMinorUnits(ConvertAmountForDisplay(li.Amount * li.Quantity, currencyCode, storeCurrencyCode, displayRate), currencyCode),
-                RequiresShipping = !IsDigitalProduct(li),
-                ImageUrl = li.ExtendedData.TryGetValue("ImageUrl", out var img)
-                    ? img.UnwrapJsonElement()?.ToString()
-                    : null,
-                ProductUrl = li.ExtendedData.TryGetValue("ProductUrl", out var url)
-                    ? url.UnwrapJsonElement()?.ToString()
-                    : null,
-                SelectedOptions = MapLineItemOptions(li)
+                var lineGross = li.Amount * li.Quantity;
+                var lineDiscount = linkedDiscountsByLineItemId.GetValueOrDefault(li.Id);
+                var lineNet = Math.Max(0m, lineGross - lineDiscount);
+
+                return new CheckoutLineItemState
+                {
+                    LineItemId = li.Id.ToString(),
+                    ProductId = li.ProductId?.ToString(),
+                    VariantId = li.ExtendedData.TryGetValue("VariantId", out var vid)
+                        ? vid.UnwrapJsonElement()?.ToString()
+                        : null,
+                    Sku = li.Sku ?? string.Empty,
+                    Name = li.Name ?? string.Empty,
+                    Description = li.ExtendedData.TryGetValue("Description", out var desc)
+                        ? desc.UnwrapJsonElement()?.ToString()
+                        : null,
+                    Quantity = li.Quantity,
+                    UnitPrice = ToMinorUnits(ConvertAmountForDisplay(li.Amount, currencyCode, storeCurrencyCode, displayRate), currencyCode),
+                    LineTotal = ToMinorUnits(ConvertAmountForDisplay(lineGross, currencyCode, storeCurrencyCode, displayRate), currencyCode),
+                    DiscountAmount = ToMinorUnits(ConvertAmountForDisplay(lineDiscount, currencyCode, storeCurrencyCode, displayRate), currencyCode),
+                    TaxAmount = li.IsTaxable
+                        ? ToMinorUnits(ConvertAmountForDisplay(lineNet * li.TaxRate / 100m, currencyCode, storeCurrencyCode, displayRate), currencyCode)
+                        : 0,
+                    FinalTotal = ToMinorUnits(ConvertAmountForDisplay(lineNet, currencyCode, storeCurrencyCode, displayRate), currencyCode),
+                    RequiresShipping = !IsDigitalProduct(li),
+                    ImageUrl = li.ExtendedData.TryGetValue("ImageUrl", out var img)
+                        ? img.UnwrapJsonElement()?.ToString()
+                        : null,
+                    ProductUrl = li.ExtendedData.TryGetValue("ProductUrl", out var url)
+                        ? url.UnwrapJsonElement()?.ToString()
+                        : null,
+                    SelectedOptions = MapLineItemOptions(li)
+                };
             })
             .ToList();
+    }
+
+    private static Dictionary<Guid, decimal> CalculateLinkedDiscountsByLineItemId(Basket basket)
+    {
+        var productItems = basket.LineItems
+            .Where(li => li.LineItemType is LineItemType.Product or LineItemType.Custom or LineItemType.Addon)
+            .ToList();
+        var result = new Dictionary<Guid, decimal>();
+
+        foreach (var discountItem in basket.LineItems.Where(li => li.LineItemType == LineItemType.Discount))
+        {
+            if (discountItem.IsShippingDiscount())
+            {
+                continue;
+            }
+
+            var linkedItem = FindLinkedProductLineItem(discountItem, productItems);
+            if (linkedItem == null)
+            {
+                continue;
+            }
+
+            var resolved = DisplayCurrencyExtensions.ResolveDiscountAmount(discountItem, linkedItem, basket.SubTotal);
+            if (resolved <= 0m)
+            {
+                continue;
+            }
+
+            var lineGross = linkedItem.Amount * linkedItem.Quantity;
+            var current = result.GetValueOrDefault(linkedItem.Id);
+            result[linkedItem.Id] = Math.Min(lineGross, current + resolved);
+        }
+
+        return result;
+    }
+
+    private static LineItem? FindLinkedProductLineItem(LineItem discountItem, IReadOnlyList<LineItem> productItems)
+    {
+        var parentId = discountItem.GetParentLineItemId();
+        if (parentId.HasValue)
+        {
+            return productItems.FirstOrDefault(p => p.Id == parentId.Value);
+        }
+
+        if (!string.IsNullOrEmpty(discountItem.DependantLineItemSku))
+        {
+            return productItems.FirstOrDefault(p =>
+                string.Equals(p.Sku, discountItem.DependantLineItemSku, StringComparison.OrdinalIgnoreCase));
+        }
+
+        return null;
     }
 
     private static IReadOnlyList<CheckoutLineItemOption>? MapLineItemOptions(LineItem li)
@@ -279,35 +340,84 @@ public class CheckoutProtocolStateService(
         string storeCurrencyCode,
         decimal displayRate)
     {
-        return basket.LineItems
+        var productItems = basket.LineItems
+            .Where(li => li.LineItemType is LineItemType.Product or LineItemType.Custom or LineItemType.Addon)
+            .ToList();
+
+        var discountItems = basket.LineItems
             .Where(li => li.LineItemType == LineItemType.Discount)
-            .Select(li => new CheckoutDiscountState
-            {
-                DiscountId = li.ExtendedData.TryGetValue(Constants.ExtendedDataKeys.DiscountId, out var discountIdObj) &&
-                             Guid.TryParse(discountIdObj.UnwrapJsonElement()?.ToString(), out var parsedDiscountId)
+            .ToList();
+
+        var grouped = discountItems
+            .GroupBy(li =>
+                li.ExtendedData.TryGetValue(Constants.ExtendedDataKeys.DiscountId, out var discountIdObj) &&
+                Guid.TryParse(discountIdObj.UnwrapJsonElement()?.ToString(), out var parsedDiscountId)
                     ? parsedDiscountId.ToString()
-                    : li.Id.ToString(),
-                Code = li.ExtendedData.TryGetValue(Constants.ExtendedDataKeys.DiscountCode, out var codeObj)
-                    ? codeObj.UnwrapJsonElement()?.ToString()
-                    : null,
-                Name = li.Name ?? "Discount",
+                    : li.Id.ToString());
+
+        var results = new List<CheckoutDiscountState>();
+
+        foreach (var group in grouped)
+        {
+            var first = group.First();
+            var totalStoreAmount = 0m;
+            var allocations = new List<DiscountAllocation>();
+            var allLinked = true;
+
+            foreach (var li in group)
+            {
+                var linkedItem = li.IsShippingDiscount()
+                    ? null
+                    : FindLinkedProductLineItem(li, productItems);
+                var resolvedStoreAmount = DisplayCurrencyExtensions.ResolveDiscountAmount(li, linkedItem, basket.SubTotal);
+                totalStoreAmount += resolvedStoreAmount;
+
+                if (linkedItem != null)
+                {
+                    allocations.Add(new DiscountAllocation
+                    {
+                        Target = $"$.line_items[?(@.id=='{linkedItem.Id}')]",
+                        Amount = ToMinorUnits(
+                            ConvertAmountForDisplay(resolvedStoreAmount, currencyCode, storeCurrencyCode, displayRate),
+                            currencyCode)
+                    });
+                }
+                else
+                {
+                    allLinked = false;
+                }
+            }
+
+            var code = first.ExtendedData.TryGetValue(Constants.ExtendedDataKeys.DiscountCode, out var codeObj)
+                ? codeObj.UnwrapJsonElement()?.ToString()
+                : null;
+
+            results.Add(new CheckoutDiscountState
+            {
+                DiscountId = group.Key,
+                Code = code,
+                Name = first.Name ?? "Discount",
                 Type = MapDiscountType(
-                    li.ExtendedData.TryGetValue("PromotionalDiscountValueType", out var promoValueTypeObj)
+                    first.ExtendedData.TryGetValue("PromotionalDiscountValueType", out var promoValueTypeObj)
                         ? promoValueTypeObj.UnwrapJsonElement()?.ToString()
-                        : li.ExtendedData.TryGetValue(Constants.ExtendedDataKeys.DiscountValueType, out var valueTypeObj)
+                        : first.ExtendedData.TryGetValue(Constants.ExtendedDataKeys.DiscountValueType, out var valueTypeObj)
                             ? valueTypeObj.UnwrapJsonElement()?.ToString()
                             : null,
-                    li.ExtendedData.TryGetValue(Constants.ExtendedDataKeys.DiscountCategory, out var categoryObj)
+                    first.ExtendedData.TryGetValue(Constants.ExtendedDataKeys.DiscountCategory, out var categoryObj)
                         ? categoryObj.UnwrapJsonElement()?.ToString()
                         : null),
                 Amount = ToMinorUnits(
-                    Math.Abs(ConvertAmountForDisplay(li.Amount * li.Quantity, currencyCode, storeCurrencyCode, displayRate)),
+                    Math.Abs(ConvertAmountForDisplay(totalStoreAmount, currencyCode, storeCurrencyCode, displayRate)),
                     currencyCode),
-                IsAutomatic = !(li.ExtendedData.TryGetValue(Constants.ExtendedDataKeys.DiscountCode, out var codeValue) &&
-                                !string.IsNullOrWhiteSpace(codeValue.UnwrapJsonElement()?.ToString())),
-                Method = ProtocolDiscountAllocationMethods.Across
-            })
-            .ToList();
+                IsAutomatic = string.IsNullOrWhiteSpace(code),
+                Method = allLinked && allocations.Count > 0
+                    ? ProtocolDiscountAllocationMethods.Each
+                    : ProtocolDiscountAllocationMethods.Across,
+                Allocation = allocations.Count > 0 ? allocations : null
+            });
+        }
+
+        return results;
     }
 
     private static string MapDiscountType(string? valueType, string? category)
@@ -387,6 +497,8 @@ public class CheckoutProtocolStateService(
         decimal displayRate)
     {
         var subtotalAmount = ConvertAmountForDisplay(basket.SubTotal, currency, storeCurrencyCode, displayRate);
+        var itemsDiscountStore = CalculateLinkedDiscountsByLineItemId(basket).Values.Sum();
+        var itemsDiscountAmount = ConvertAmountForDisplay(itemsDiscountStore, currency, storeCurrencyCode, displayRate);
         var discountAmount = ConvertAmountForDisplay(basket.Discount, currency, storeCurrencyCode, displayRate);
         var shippingAmount = ConvertAmountForDisplay(basket.Shipping, currency, storeCurrencyCode, displayRate);
         var taxAmount = ConvertAmountForDisplay(basket.Tax, currency, storeCurrencyCode, displayRate);
@@ -417,7 +529,7 @@ public class CheckoutProtocolStateService(
         return new CheckoutTotalsState
         {
             Subtotal = ToMinorUnits(subtotalAmount, currency),
-            ItemsDiscount = 0,
+            ItemsDiscount = ToMinorUnits(itemsDiscountAmount, currency),
             Discount = ToMinorUnits(discountAmount, currency),
             Fulfillment = ToMinorUnits(shippingAmount, currency),
             Tax = ToMinorUnits(taxAmount, currency),

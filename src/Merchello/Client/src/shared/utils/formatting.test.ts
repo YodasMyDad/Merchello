@@ -10,6 +10,8 @@ import {
   formatRelativeDate,
   getCurrencyDecimalPlaces,
   getCurrencyStep,
+  getSafeHttpUrl,
+  formatLocalDateInput,
 } from "@shared/utils/formatting.js";
 
 describe("formatting utilities", () => {
@@ -242,6 +244,28 @@ describe("formatting utilities", () => {
       const result = formatRelativeDate("2024-06-15T03:00:00Z");
       expect(result).toContain("Today at ");
       expect(result).toMatch(/03:00\s?AM/);
+    });
+  });
+
+  describe("getSafeHttpUrl", () => {
+    it("allows http and https URLs", () => {
+      expect(getSafeHttpUrl("https://track.example.com/123")).toBe("https://track.example.com/123");
+      expect(getSafeHttpUrl("http://example.com/track?id=1")).toBe("http://example.com/track?id=1");
+    });
+
+    it("rejects javascript, data, and invalid URLs", () => {
+      expect(getSafeHttpUrl("javascript:alert(1)")).toBeNull();
+      expect(getSafeHttpUrl("data:text/html,<script>alert(1)</script>")).toBeNull();
+      expect(getSafeHttpUrl("not a url")).toBeNull();
+      expect(getSafeHttpUrl("")).toBeNull();
+      expect(getSafeHttpUrl(null)).toBeNull();
+    });
+  });
+
+  describe("formatLocalDateInput", () => {
+    it("formats local Date components as YYYY-MM-DD", () => {
+      expect(formatLocalDateInput(new Date(2026, 0, 5))).toBe("2026-01-05");
+      expect(formatLocalDateInput(new Date(2026, 11, 31))).toBe("2026-12-31");
     });
   });
 });

@@ -1,10 +1,10 @@
 import { LitElement, html, css, nothing } from "@umbraco-cms/backoffice/external/lit";
-import { customElement, property } from "@umbraco-cms/backoffice/external/lit";
+import { customElement, property, state } from "@umbraco-cms/backoffice/external/lit";
 import { UmbElementMixin } from "@umbraco-cms/backoffice/element-api";
 import { UMB_MODAL_MANAGER_CONTEXT, type UmbModalManagerContext } from "@umbraco-cms/backoffice/modal";
 import { UpsellTriggerType, type UpsellTriggerRuleDto } from "@upsells/types/upsell.types.js";
 import { MERCHELLO_PRODUCT_PICKER_MODAL } from "@shared/product-picker/product-picker-modal.token.js";
-import { getCurrencyCode, getCurrencySymbol } from "@api/store-settings.js";
+import { getCurrencyCode, getCurrencySymbol, getStoreSettings, subscribeStoreSettings } from "@api/store-settings.js";
 import { getCurrencyStep } from "@shared/utils/formatting.js";
 import { MERCHELLO_COLLECTION_PICKER_MODAL } from "@collections/modals/collection-picker-modal.token.js";
 import { MERCHELLO_PRODUCT_TYPE_PICKER_MODAL } from "@product-types/modals/product-type-picker-modal.token.js";
@@ -30,17 +30,44 @@ function getTriggerTypeSelectOptions(currentValue: UpsellTriggerType): Array<{ n
   }));
 }
 
+interface SelectedChip {
+  id: string;
+  name: string;
+}
+
 @customElement("merchello-upsell-trigger-rule-builder")
 export class MerchelloUpsellTriggerRuleBuilderElement extends UmbElementMixin(LitElement) {
   @property({ type: Array }) rules: UpsellTriggerRuleDto[] = [];
+  @state() private _currencyCode = getCurrencyCode();
+  @state() private _currencySymbol = getCurrencySymbol();
 
   #modalManager?: UmbModalManagerContext;
+  #unsubscribeStoreSettings?: () => void;
 
   constructor() {
     super();
     this.consumeContext(UMB_MODAL_MANAGER_CONTEXT, (context) => {
       this.#modalManager = context;
     });
+  }
+
+  override connectedCallback(): void {
+    super.connectedCallback();
+    this.#unsubscribeStoreSettings = subscribeStoreSettings((settings) => {
+      this._currencyCode = settings.currencyCode;
+      this._currencySymbol = settings.currencySymbol;
+    });
+    void getStoreSettings().then((settings) => {
+      if (!this.isConnected) return;
+      this._currencyCode = settings.currencyCode;
+      this._currencySymbol = settings.currencySymbol;
+    });
+  }
+
+  override disconnectedCallback(): void {
+    super.disconnectedCallback();
+    this.#unsubscribeStoreSettings?.();
+    this.#unsubscribeStoreSettings = undefined;
   }
 
   private _dispatchChange(): void {
@@ -113,6 +140,14 @@ export class MerchelloUpsellTriggerRuleBuilderElement extends UmbElementMixin(Li
     ].includes(type);
   }
 
+  private _buildChips(ids?: string[], names?: string[]): SelectedChip[] {
+    const idList = ids ?? [];
+    return idList.map((id, idx) => ({
+      id,
+      name: names?.[idx]?.trim() || id,
+    }));
+  }
+
   private _mergeSelections(
     existingIds?: string[],
     existingNames?: string[],
@@ -121,12 +156,12 @@ export class MerchelloUpsellTriggerRuleBuilderElement extends UmbElementMixin(Li
   ): { ids: string[]; names: string[] } {
     const merged = new Map<string, string>();
 
-    (existingIds ?? []).forEach((id, index) => {
-      merged.set(id, existingNames?.[index] ?? id);
+    (existingIds ?? []).forEach((id, idx) => {
+      if (id) merged.set(id, existingNames?.[idx]?.trim() || id);
     });
 
-    (incomingIds ?? []).forEach((id, index) => {
-      merged.set(id, incomingNames?.[index] ?? id);
+    (incomingIds ?? []).forEach((id, idx) => {
+      if (id) merged.set(id, incomingNames?.[idx]?.trim() || id);
     });
 
     return {
@@ -135,27 +170,52 @@ export class MerchelloUpsellTriggerRuleBuilderElement extends UmbElementMixin(Li
     };
   }
 
+  private _removeById(
+    ids: string[] | undefined,
+    names: string[] | undefined,
+    idToRemove: string
+  ): { ids: string[]; names: string[] } {
+    const remainingIds: string[] = [];
+    const remainingNames: string[] = [];
+    (ids ?? []).forEach((id, idx) => {
+      if (id !== idToRemove) {
+        remainingIds.push(id);
+        remainingNames.push(names?.[idx]?.trim() || id);
+      }
+    });
+    return { ids: remainingIds, names: remainingNames };
+  }
+
   private async _openPicker(index: number, rule: UpsellTriggerRuleDto): Promise<void> {
     if (!this.#modalManager) return;
 
     switch (rule.triggerType) {
       case UpsellTriggerType.SpecificProducts: {
         const modal = this.#modalManager.open(this, MERCHELLO_PRODUCT_PICKER_MODAL, {
-          data: { config: { currencySymbol: getCurrencySymbol(), currencyCode: getCurrencyCode(), excludeProductIds: rule.triggerIds ?? [] } },
+          data: {
+            config: {
+              currencySymbol: this._currencySymbol,
+              currencyCode: this._currencyCode,
+              excludeProductIds: rule.triggerIds ?? [],
+              propertyEditorMode: true,
+              showAddons: false,
+            },
+          },
         });
         const result = await modal.onSubmit().catch(() => undefined);
-        if (result?.selections?.length) {
-          const merged = this._mergeSelections(
-            rule.triggerIds,
-            rule.triggerNames,
-            result.selections.map((s) => s.productId),
-            result.selections.map((s) => s.name)
-          );
-          this._handleUpdateRule(index, {
-            triggerIds: merged.ids,
-            triggerNames: merged.names,
-          });
-        }
+        if (!this.isConnected || !result?.selections?.length) return;
+        const currentRule = this.rules[index];
+        if (!currentRule || currentRule.triggerType !== rule.triggerType) return;
+        const merged = this._mergeSelections(
+          currentRule.triggerIds,
+          currentRule.triggerNames,
+          result.selections.map((s) => s.productId),
+          result.selections.map((s) => s.name)
+        );
+        this._handleUpdateRule(index, {
+          triggerIds: merged.ids,
+          triggerNames: merged.names,
+        });
         break;
       }
       case UpsellTriggerType.Collections: {
@@ -163,18 +223,19 @@ export class MerchelloUpsellTriggerRuleBuilderElement extends UmbElementMixin(Li
           data: { excludeIds: rule.triggerIds ?? [], multiSelect: true },
         });
         const result = await modal.onSubmit().catch(() => undefined);
-        if (result?.selectedIds?.length) {
-          const merged = this._mergeSelections(
-            rule.triggerIds,
-            rule.triggerNames,
-            result.selectedIds,
-            result.selectedNames
-          );
-          this._handleUpdateRule(index, {
-            triggerIds: merged.ids,
-            triggerNames: merged.names,
-          });
-        }
+        if (!this.isConnected || !result?.selectedIds?.length) return;
+        const currentRule = this.rules[index];
+        if (!currentRule || currentRule.triggerType !== rule.triggerType) return;
+        const merged = this._mergeSelections(
+          currentRule.triggerIds,
+          currentRule.triggerNames,
+          result.selectedIds,
+          result.selectedNames
+        );
+        this._handleUpdateRule(index, {
+          triggerIds: merged.ids,
+          triggerNames: merged.names,
+        });
         break;
       }
       case UpsellTriggerType.ProductTypes: {
@@ -182,18 +243,19 @@ export class MerchelloUpsellTriggerRuleBuilderElement extends UmbElementMixin(Li
           data: { excludeIds: rule.triggerIds ?? [], multiSelect: true },
         });
         const result = await modal.onSubmit().catch(() => undefined);
-        if (result?.selectedIds?.length) {
-          const merged = this._mergeSelections(
-            rule.triggerIds,
-            rule.triggerNames,
-            result.selectedIds,
-            result.selectedNames
-          );
-          this._handleUpdateRule(index, {
-            triggerIds: merged.ids,
-            triggerNames: merged.names,
-          });
-        }
+        if (!this.isConnected || !result?.selectedIds?.length) return;
+        const currentRule = this.rules[index];
+        if (!currentRule || currentRule.triggerType !== rule.triggerType) return;
+        const merged = this._mergeSelections(
+          currentRule.triggerIds,
+          currentRule.triggerNames,
+          result.selectedIds,
+          result.selectedNames
+        );
+        this._handleUpdateRule(index, {
+          triggerIds: merged.ids,
+          triggerNames: merged.names,
+        });
         break;
       }
       case UpsellTriggerType.Suppliers: {
@@ -201,18 +263,19 @@ export class MerchelloUpsellTriggerRuleBuilderElement extends UmbElementMixin(Li
           data: { excludeIds: rule.triggerIds ?? [], multiSelect: true },
         });
         const result = await modal.onSubmit().catch(() => undefined);
-        if (result?.selectedIds?.length) {
-          const merged = this._mergeSelections(
-            rule.triggerIds,
-            rule.triggerNames,
-            result.selectedIds,
-            result.selectedNames
-          );
-          this._handleUpdateRule(index, {
-            triggerIds: merged.ids,
-            triggerNames: merged.names,
-          });
-        }
+        if (!this.isConnected || !result?.selectedIds?.length) return;
+        const currentRule = this.rules[index];
+        if (!currentRule || currentRule.triggerType !== rule.triggerType) return;
+        const merged = this._mergeSelections(
+          currentRule.triggerIds,
+          currentRule.triggerNames,
+          result.selectedIds,
+          result.selectedNames
+        );
+        this._handleUpdateRule(index, {
+          triggerIds: merged.ids,
+          triggerNames: merged.names,
+        });
         break;
       }
       case UpsellTriggerType.ProductFilters: {
@@ -220,18 +283,19 @@ export class MerchelloUpsellTriggerRuleBuilderElement extends UmbElementMixin(Li
           data: { excludeFilterIds: rule.triggerIds ?? [], multiSelect: true },
         });
         const result = await modal.onSubmit().catch(() => undefined);
-        if (result?.selectedFilterIds?.length) {
-          const merged = this._mergeSelections(
-            rule.triggerIds,
-            rule.triggerNames,
-            result.selectedFilterIds,
-            result.selectedFilterNames
-          );
-          this._handleUpdateRule(index, {
-            triggerIds: merged.ids,
-            triggerNames: merged.names,
-          });
-        }
+        if (!this.isConnected || !result?.selectedFilterIds?.length) return;
+        const currentRule = this.rules[index];
+        if (!currentRule || currentRule.triggerType !== rule.triggerType) return;
+        const merged = this._mergeSelections(
+          currentRule.triggerIds,
+          currentRule.triggerNames,
+          result.selectedFilterIds,
+          result.selectedFilterNames
+        );
+        this._handleUpdateRule(index, {
+          triggerIds: merged.ids,
+          triggerNames: merged.names,
+        });
         break;
       }
     }
@@ -245,31 +309,34 @@ export class MerchelloUpsellTriggerRuleBuilderElement extends UmbElementMixin(Li
     });
 
     const result = await modal.onSubmit().catch(() => undefined);
-    if (result?.selectedFilterIds?.length) {
-      const merged = this._mergeSelections(
-        rule.extractFilterIds,
-        rule.extractFilterNames,
-        result.selectedFilterIds,
-        result.selectedFilterNames
-      );
-      this._handleUpdateRule(index, {
-        extractFilterIds: merged.ids,
-        extractFilterNames: merged.names,
-      });
-    }
-  }
-
-  private _removeItem(index: number, rule: UpsellTriggerRuleDto, itemIndex: number): void {
+    if (!this.isConnected || !result?.selectedFilterIds?.length) return;
+    const currentRule = this.rules[index];
+    if (!currentRule) return;
+    const merged = this._mergeSelections(
+      currentRule.extractFilterIds,
+      currentRule.extractFilterNames,
+      result.selectedFilterIds,
+      result.selectedFilterNames
+    );
     this._handleUpdateRule(index, {
-      triggerIds: rule.triggerIds?.filter((_, i) => i !== itemIndex) ?? [],
-      triggerNames: rule.triggerNames?.filter((_, i) => i !== itemIndex) ?? [],
+      extractFilterIds: merged.ids,
+      extractFilterNames: merged.names,
     });
   }
 
-  private _removeFilter(index: number, rule: UpsellTriggerRuleDto, itemIndex: number): void {
+  private _removeItem(index: number, rule: UpsellTriggerRuleDto, idToRemove: string): void {
+    const next = this._removeById(rule.triggerIds, rule.triggerNames, idToRemove);
     this._handleUpdateRule(index, {
-      extractFilterIds: rule.extractFilterIds?.filter((_, i) => i !== itemIndex) ?? [],
-      extractFilterNames: rule.extractFilterNames?.filter((_, i) => i !== itemIndex) ?? [],
+      triggerIds: next.ids,
+      triggerNames: next.names,
+    });
+  }
+
+  private _removeFilter(index: number, rule: UpsellTriggerRuleDto, idToRemove: string): void {
+    const next = this._removeById(rule.extractFilterIds, rule.extractFilterNames, idToRemove);
+    this._handleUpdateRule(index, {
+      extractFilterIds: next.ids,
+      extractFilterNames: next.names,
     });
   }
 
@@ -280,11 +347,29 @@ export class MerchelloUpsellTriggerRuleBuilderElement extends UmbElementMixin(Li
     }
 
     const parsedValue = Number(rawValue);
-    if (!Number.isFinite(parsedValue) || parsedValue < 0) {
+    if (!Number.isFinite(parsedValue)) {
       return;
     }
 
     this._handleUpdateRule(index, { [field]: parsedValue } as Partial<UpsellTriggerRuleDto>);
+  }
+
+  private _getCartValueError(rule: UpsellTriggerRuleDto): string | null {
+    if (rule.triggerType === UpsellTriggerType.MinimumCartValue || rule.triggerType === UpsellTriggerType.MaximumCartValue) {
+      if (rule.value != null && rule.value < 0) {
+        return "Cart value must be 0 or greater.";
+      }
+      return null;
+    }
+    if (rule.triggerType === UpsellTriggerType.CartValueBetween) {
+      if ((rule.min != null && rule.min < 0) || (rule.max != null && rule.max < 0)) {
+        return "Minimum and maximum cart values must be 0 or greater.";
+      }
+      if (rule.min != null && rule.max != null && rule.min > rule.max) {
+        return "Minimum cart value cannot exceed maximum cart value.";
+      }
+    }
+    return null;
   }
 
   private _getPickerLabel(type: UpsellTriggerType): string {
@@ -311,15 +396,24 @@ export class MerchelloUpsellTriggerRuleBuilderElement extends UmbElementMixin(Li
   }
 
   private _renderRule(rule: UpsellTriggerRuleDto, index: number): unknown {
+    const triggerChips = this._buildChips(rule.triggerIds, rule.triggerNames);
+    const extractFilterChips = this._buildChips(rule.extractFilterIds, rule.extractFilterNames);
+
     return html`
       <div class="rule-card">
         <div class="rule-header">
           <uui-select
-            label="Trigger type"
+            label=${`Trigger type for rule ${index + 1}`}
             .options=${getTriggerTypeSelectOptions(rule.triggerType)}
             @change=${(e: Event) => this._handleTypeChange(index, (e.target as HTMLSelectElement).value as UpsellTriggerType)}
           ></uui-select>
-          <uui-button look="secondary" color="danger" compact label="Remove" @click=${() => this._handleRemoveRule(index)}>
+          <uui-button
+            look="secondary"
+            color="danger"
+            compact
+            label=${`Remove trigger rule ${index + 1}`}
+            @click=${() => this._handleRemoveRule(index)}
+          >
             <uui-icon name="icon-trash"></uui-icon>
           </uui-button>
         </div>
@@ -328,14 +422,14 @@ export class MerchelloUpsellTriggerRuleBuilderElement extends UmbElementMixin(Li
           ? html`
             <div class="rule-body">
               <div class="tags">
-                ${(rule.triggerNames ?? []).length > 0
-                  ? (rule.triggerNames ?? []).map((name, i) => html`
-                      <uui-tag look="secondary">
-                        ${name}
-                        <uui-button compact label="Remove" @click=${() => this._removeItem(index, rule, i)}>
+                ${triggerChips.length > 0
+                  ? triggerChips.map((chip) => html`
+                      <span class="chip">
+                        <span>${chip.name}</span>
+                        <uui-button compact label=${`Remove ${chip.name}`} @click=${() => this._removeItem(index, rule, chip.id)}>
                           <uui-icon name="icon-wrong"></uui-icon>
                         </uui-button>
-                      </uui-tag>
+                      </span>
                     `)
                   : html`<span class="empty-selection">No trigger items selected yet.</span>`}
               </div>
@@ -347,20 +441,20 @@ export class MerchelloUpsellTriggerRuleBuilderElement extends UmbElementMixin(Li
             ${this._supportsFilterExtraction(rule.triggerType)
               ? html`
                 <div class="filter-extraction">
-                  <label>Only match products with these filter values (optional):</label>
+                  <label>Extract these filter values from matching trigger products for filter-matched recommendations (optional):</label>
                   <div class="tags">
-                    ${(rule.extractFilterNames ?? []).length > 0
-                      ? (rule.extractFilterNames ?? []).map((name, i) => html`
-                          <uui-tag look="secondary" color="warning">
-                            ${name}
-                            <uui-button compact label="Remove" @click=${() => this._removeFilter(index, rule, i)}>
+                    ${extractFilterChips.length > 0
+                      ? extractFilterChips.map((chip) => html`
+                          <span class="chip chip-filter">
+                            <span>${chip.name}</span>
+                            <uui-button compact label=${`Remove filter ${chip.name}`} @click=${() => this._removeFilter(index, rule, chip.id)}>
                               <uui-icon name="icon-wrong"></uui-icon>
                             </uui-button>
-                          </uui-tag>
+                          </span>
                         `)
-                      : html`<span class="empty-selection">No filter values selected.</span>`}
+                      : html`<span class="empty-selection">All filter values on triggering products will be extracted when filter matching is enabled.</span>`}
                   </div>
-                  <uui-button look="outline" @click=${() => this._openFilterValuePicker(index, rule)} label="Select filter values">
+                  <uui-button look="outline" @click=${() => this._openFilterValuePicker(index, rule)} label="Select filter values to extract">
                     Select filter values
                   </uui-button>
                 </div>
@@ -375,40 +469,64 @@ export class MerchelloUpsellTriggerRuleBuilderElement extends UmbElementMixin(Li
   }
 
   private _renderCartValueRule(rule: UpsellTriggerRuleDto, index: number): unknown {
+    const cartError = this._getCartValueError(rule);
+    const step = getCurrencyStep(this._currencyCode);
+
     return html`
       <div class="rule-body cart-value-body">
         ${rule.triggerType === UpsellTriggerType.CartValueBetween
           ? html`
             <div class="cart-value-grid">
-              <uui-input
-                type="number"
-                step=${getCurrencyStep()}
-                min="0"
-                label="Minimum cart value"
-                .value=${rule.min != null ? String(rule.min) : ""}
-                @input=${(e: Event) => this._handleCartValueChange(index, "min", (e.target as HTMLInputElement).value)}
-              ></uui-input>
-              <uui-input
-                type="number"
-                step=${getCurrencyStep()}
-                min="0"
-                label="Maximum cart value"
-                .value=${rule.max != null ? String(rule.max) : ""}
-                @input=${(e: Event) => this._handleCartValueChange(index, "max", (e.target as HTMLInputElement).value)}
-              ></uui-input>
+              <div class="cart-field">
+                <uui-label for=${`cart-min-${index}`}>Minimum cart value</uui-label>
+                <uui-input
+                  id=${`cart-min-${index}`}
+                  type="number"
+                  step=${step}
+                  min="0"
+                  label="Minimum cart value"
+                  .value=${rule.min != null ? String(rule.min) : ""}
+                  @input=${(e: Event) => this._handleCartValueChange(index, "min", (e.target as HTMLInputElement).value)}
+                >
+                  <span slot="prepend" class="currency-prefix">${this._currencySymbol}</span>
+                </uui-input>
+              </div>
+              <div class="cart-field">
+                <uui-label for=${`cart-max-${index}`}>Maximum cart value</uui-label>
+                <uui-input
+                  id=${`cart-max-${index}`}
+                  type="number"
+                  step=${step}
+                  min="0"
+                  label="Maximum cart value"
+                  .value=${rule.max != null ? String(rule.max) : ""}
+                  @input=${(e: Event) => this._handleCartValueChange(index, "max", (e.target as HTMLInputElement).value)}
+                >
+                  <span slot="prepend" class="currency-prefix">${this._currencySymbol}</span>
+                </uui-input>
+              </div>
             </div>
           `
           : html`
-            <uui-input
-              type="number"
-              step=${getCurrencyStep()}
-              min="0"
-              label=${rule.triggerType === UpsellTriggerType.MinimumCartValue ? "Minimum cart value" : "Maximum cart value"}
-              .value=${rule.value != null ? String(rule.value) : ""}
-              @input=${(e: Event) => this._handleCartValueChange(index, "value", (e.target as HTMLInputElement).value)}
-            ></uui-input>
+            <div class="cart-field">
+              <uui-label for=${`cart-val-${index}`}>
+                ${rule.triggerType === UpsellTriggerType.MinimumCartValue ? "Minimum cart value" : "Maximum cart value"}
+              </uui-label>
+              <uui-input
+                id=${`cart-val-${index}`}
+                type="number"
+                step=${step}
+                min="0"
+                label=${rule.triggerType === UpsellTriggerType.MinimumCartValue ? "Minimum cart value" : "Maximum cart value"}
+                .value=${rule.value != null ? String(rule.value) : ""}
+                @input=${(e: Event) => this._handleCartValueChange(index, "value", (e.target as HTMLInputElement).value)}
+              >
+                <span slot="prepend" class="currency-prefix">${this._currencySymbol}</span>
+              </uui-input>
+            </div>
           `}
-        <div class="cart-value-help">Amount uses store currency (${getCurrencyCode()}).</div>
+        ${cartError ? html`<div class="validation-error" role="alert">${cartError}</div>` : nothing}
+        <div class="cart-value-help">Amount uses store currency (${this._currencyCode}).</div>
       </div>
     `;
   }
@@ -456,6 +574,23 @@ export class MerchelloUpsellTriggerRuleBuilderElement extends UmbElementMixin(Li
       margin-bottom: var(--uui-size-space-2);
     }
 
+    .chip {
+      display: inline-flex;
+      align-items: center;
+      gap: var(--uui-size-space-1);
+      padding: 2px 4px 2px 10px;
+      border-radius: var(--uui-border-radius);
+      background: var(--uui-color-surface-alt);
+      border: 1px solid var(--uui-color-border);
+      font-size: var(--uui-type-small-size);
+      color: var(--uui-color-text);
+    }
+
+    .chip-filter {
+      border-color: var(--merchello-color-warning-status-background, #8a6500);
+      background: color-mix(in srgb, var(--merchello-color-warning-status-background, #8a6500) 12%, var(--uui-color-surface));
+    }
+
     .empty-selection {
       color: var(--uui-color-text-alt);
       font-size: var(--uui-type-small-size);
@@ -474,14 +609,32 @@ export class MerchelloUpsellTriggerRuleBuilderElement extends UmbElementMixin(Li
       margin-bottom: var(--uui-size-space-2);
     }
 
+    .cart-field {
+      display: flex;
+      flex-direction: column;
+      gap: var(--uui-size-space-1);
+    }
+
     .cart-value-body uui-input {
       width: 100%;
+    }
+
+    .currency-prefix {
+      padding: 0 var(--uui-size-space-3);
+      color: var(--uui-color-text-alt);
+      font-weight: 500;
     }
 
     .cart-value-grid {
       display: grid;
       grid-template-columns: 1fr 1fr;
       gap: var(--uui-size-space-3);
+    }
+
+    .validation-error {
+      margin-top: var(--uui-size-space-2);
+      color: var(--uui-color-danger);
+      font-size: var(--uui-type-small-size);
     }
 
     .cart-value-help {

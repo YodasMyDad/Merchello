@@ -112,8 +112,8 @@ public static class UpsellTriggerMatcher
 
     private static bool DoesLineItemMatchRule(UpsellContextLineItem lineItem, UpsellTriggerRule rule)
     {
-        if (IsCartValueTrigger(rule.TriggerType))
-            return false; // Cart value triggers don't match individual line items
+        if (IsCartValueTrigger(rule.TriggerType) || lineItem.IsAddon)
+            return false; // Cart value triggers don't match individual line items; add-ons only contribute to cart value
 
         var targetIds = rule.GetTriggerIdsList();
         if (targetIds.Count == 0) return false;
@@ -129,7 +129,8 @@ public static class UpsellTriggerMatcher
             UpsellTriggerType.SpecificProducts =>
                 targetIds.Contains(lineItem.ProductId) || targetIds.Contains(lineItem.ProductRootId),
             UpsellTriggerType.Suppliers =>
-                lineItem.SupplierId.HasValue && targetIds.Contains(lineItem.SupplierId.Value),
+                (lineItem.SupplierIds.Count > 0 && lineItem.SupplierIds.Any(sid => targetIds.Contains(sid))) ||
+                (lineItem.SupplierId.HasValue && targetIds.Contains(lineItem.SupplierId.Value)),
             _ => false
         };
     }

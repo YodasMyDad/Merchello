@@ -61,10 +61,16 @@ public class CheckoutDtoMapper(
                     displayContext,
                     currencyService);
                 li.ExtendedData.TryGetValue("ImageUrl", out var imageUrlObj);
+                var autoAddRuleId = li.ExtendedData.TryGetValue(Constants.ExtendedDataKeys.AutoAddedByUpsellRule, out var autoAddObj) &&
+                                    Guid.TryParse(autoAddObj.UnwrapJsonElement()?.ToString(), out var parsedAutoAddId) &&
+                                    parsedAutoAddId != Guid.Empty
+                    ? parsedAutoAddId
+                    : (Guid?)null;
 
                 return new CheckoutLineItemDto
                 {
                     Id = li.Id,
+                    ProductId = li.ProductId,
                     Sku = li.Sku ?? "",
                     Name = li.Name ?? "",
                     ProductRootName = li.GetProductRootName(),
@@ -92,10 +98,27 @@ public class CheckoutDtoMapper(
                     LineItemType = li.LineItemType,
                     DependantLineItemSku = li.DependantLineItemSku,
                     ParentLineItemId = li.GetParentLineItemId()?.ToString(),
-                    ImageUrl = imageUrlObj.UnwrapJsonElement()?.ToString()
+                    ImageUrl = imageUrlObj.UnwrapJsonElement()?.ToString(),
+                    IsAutoAdded = autoAddRuleId.HasValue,
+                    AutoAddedByUpsellRuleId = autoAddRuleId
                 };
             })
             .ToList();
+
+        // Use basket's effective shipping tax rate when context rate is null (proportional mode)
+        var effectiveContext = displayContext.ShippingTaxRate.HasValue
+            ? displayContext
+            : displayContext with { ShippingTaxRate = basket.EffectiveShippingTaxRate };
+
+        var basketProductItems = basket.LineItems
+            .Where(li => li.LineItemType is LineItemType.Product or LineItemType.Custom or LineItemType.Addon)
+            .ToList();
+        var totalProductAmount = basketProductItems.Sum(li => li.Amount * li.Quantity);
+        var orderLevelEffectiveTaxRatePercent = totalProductAmount > 0m
+            ? basketProductItems
+                .Where(li => li.IsTaxable && li.TaxRate > 0m)
+                .Sum(li => li.Amount * li.Quantity * li.TaxRate) / totalProductAmount
+            : 0m;
 
         var appliedDiscounts = basket.LineItems
             .Where(li => li.LineItemType == LineItemType.Discount)
@@ -104,12 +127,31 @@ public class CheckoutDtoMapper(
                 li.ExtendedData.TryGetValue(Constants.ExtendedDataKeys.DiscountId, out var discountIdObj);
                 li.ExtendedData.TryGetValue(Constants.ExtendedDataKeys.DiscountCode, out var discountCodeObj);
 
-                var linkedItem = !string.IsNullOrEmpty(li.DependantLineItemSku)
-                    ? basket.LineItems.FirstOrDefault(p => p.Sku == li.DependantLineItemSku)
-                    : null;
-                var linkedTaxRate = linkedItem is { IsTaxable: true } ? linkedItem.TaxRate : (decimal?)null;
+                var parentId = li.GetParentLineItemId();
+                var linkedItem = parentId.HasValue
+                    ? basketProductItems.FirstOrDefault(p => p.Id == parentId.Value)
+                    : !string.IsNullOrEmpty(li.DependantLineItemSku)
+                        ? basketProductItems.FirstOrDefault(p => string.Equals(p.Sku, li.DependantLineItemSku, StringComparison.OrdinalIgnoreCase))
+                        : null;
+
+                decimal? applicableTaxRate;
+                if (li.IsShippingDiscount())
+                {
+                    applicableTaxRate = effectiveContext.IsShippingTaxable && effectiveContext.ShippingTaxRate is > 0m
+                        ? effectiveContext.ShippingTaxRate
+                        : null;
+                }
+                else if (linkedItem != null)
+                {
+                    applicableTaxRate = linkedItem is { IsTaxable: true, TaxRate: > 0m } ? linkedItem.TaxRate : null;
+                }
+                else
+                {
+                    applicableTaxRate = orderLevelEffectiveTaxRatePercent > 0m ? orderLevelEffectiveTaxRatePercent : null;
+                }
+
                 var displayDiscountAmount = li.GetDisplayDiscountTotal(
-                    displayContext, currencyService, linkedTaxRate,
+                    effectiveContext, currencyService, applicableTaxRate,
                     linkedItem: linkedItem, subTotal: basket.SubTotal);
                 var hasPromotionalId = Guid.TryParse(discountIdObj.UnwrapJsonElement()?.ToString(), out var discountId)
                     && discountId != Guid.Empty;
@@ -142,11 +184,6 @@ public class CheckoutDtoMapper(
                 };
             })
             .ToList();
-
-        // Use basket's effective shipping tax rate when context rate is null (proportional mode)
-        var effectiveContext = displayContext.ShippingTaxRate.HasValue
-            ? displayContext
-            : displayContext with { ShippingTaxRate = basket.EffectiveShippingTaxRate };
 
         // Get display amounts with proper tax-inclusive calculations
         var displayAmounts = basket.GetDisplayAmounts(effectiveContext, currencyService);

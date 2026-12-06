@@ -3,6 +3,7 @@
 @using Merchello.Models
 @using Merchello.Core.Checkout.Models
 @using Merchello.Core.Accounting.Models
+@using Merchello.Core.Upsells.Models
 @{
     Layout = "Checkout/_Layout";
     var confirmation = Model.Confirmation;
@@ -10,6 +11,29 @@
     // Get customer name for personalization
     var customerName = confirmation?.ShippingAddress?.Name ?? confirmation?.BillingAddress?.Name;
     var firstName = customerName?.Split(' ', StringSplitOptions.RemoveEmptyEntries).FirstOrDefault();
+
+    string BuildUpsellStyle(UpsellElementStyle? style)
+    {
+        if (style == null) return string.Empty;
+        var parts = new List<string>();
+        if (!string.IsNullOrWhiteSpace(style.TextColor)) parts.Add($"color: {style.TextColor}");
+        if (!string.IsNullOrWhiteSpace(style.BackgroundColor)) parts.Add($"background-color: {style.BackgroundColor}");
+        if (!string.IsNullOrWhiteSpace(style.BorderColor)) parts.Add($"border-color: {style.BorderColor}");
+        if (!string.IsNullOrWhiteSpace(style.BorderStyle)) parts.Add($"border-style: {style.BorderStyle}");
+        else if (!string.IsNullOrWhiteSpace(style.BorderColor) || style.BorderWidth.HasValue) parts.Add("border-style: solid");
+        if (style.BorderWidth.HasValue) parts.Add($"border-width: {Math.Clamp(style.BorderWidth.Value, 0, 12)}px");
+        if (style.BorderRadius.HasValue) parts.Add($"border-radius: {Math.Clamp(style.BorderRadius.Value, 0, 64)}px");
+        return string.Join("; ", parts);
+    }
+
+    bool IsSafeProductUrl(string? url)
+    {
+        if (string.IsNullOrWhiteSpace(url)) return false;
+        var trimmed = url.Trim();
+        if (trimmed.StartsWith('/') && !trimmed.StartsWith("//")) return true;
+        return Uri.TryCreate(trimmed, UriKind.Absolute, out var uri) &&
+               (uri.Scheme == Uri.UriSchemeHttp || uri.Scheme == Uri.UriSchemeHttps);
+    }
 }
 
 @if (confirmation == null)
@@ -357,6 +381,79 @@ else
                     </span>
                 }
             </div>
+
+            @if (Model.ConfirmationUpsells.Count > 0 && !confirmation.IsCancelled && !confirmation.IsRefunded)
+            {
+                <div class="mt-8 space-y-6" data-confirmation-upsells>
+                    @foreach (var suggestion in Model.ConfirmationUpsells)
+                    {
+                        var surfaceStyle = suggestion.DisplayStyles?.Confirmation;
+                        var containerStyle = BuildUpsellStyle(surfaceStyle?.Container);
+                        var headingStyle = BuildUpsellStyle(surfaceStyle?.Heading);
+                        var messageStyle = BuildUpsellStyle(surfaceStyle?.Message);
+                        var cardStyle = BuildUpsellStyle(surfaceStyle?.ProductCard);
+                        var nameStyle = BuildUpsellStyle(surfaceStyle?.ProductName);
+                        var priceStyle = BuildUpsellStyle(surfaceStyle?.ProductPrice);
+                        var badgeStyle = BuildUpsellStyle(surfaceStyle?.Badge);
+                        var buttonStyle = BuildUpsellStyle(surfaceStyle?.Button);
+
+                        <section class="rounded-xl border border-gray-200 bg-white p-5 space-y-4" style="@containerStyle">
+                            <div>
+                                <h2 class="font-heading text-lg font-semibold text-gray-900" style="@headingStyle">
+                                    @(string.IsNullOrWhiteSpace(suggestion.Heading) ? "Recommended for you" : suggestion.Heading)
+                                </h2>
+                                @if (!string.IsNullOrWhiteSpace(suggestion.Message))
+                                {
+                                    <p class="text-sm text-gray-600 mt-1" style="@messageStyle">@suggestion.Message</p>
+                                }
+                            </div>
+
+                            @if (suggestion.Products.Count > 0)
+                            {
+                                <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                                    @foreach (var product in suggestion.Products)
+                                    {
+                                        var hasUrl = IsSafeProductUrl(product.Url);
+                                        <div class="rounded-lg border border-gray-200 bg-white p-3.5 flex flex-col gap-3"
+                                             style="@cardStyle"
+                                             data-upsell-rule-id="@suggestion.UpsellRuleId"
+                                             data-upsell-product-id="@product.ProductId">
+                                            @if (!string.IsNullOrWhiteSpace(product.ImageUrl))
+                                            {
+                                                <div class="w-full h-32 rounded-md bg-gray-50 overflow-hidden">
+                                                    <img src="@product.ImageUrl" alt="@product.Name" class="w-full h-full object-cover" />
+                                                </div>
+                                            }
+                                            <div class="flex-1 space-y-1">
+                                                <p class="text-sm font-semibold text-gray-900" style="@nameStyle">@product.Name</p>
+                                                <div class="flex items-baseline gap-2">
+                                                    <span class="text-sm font-bold text-gray-900" style="@priceStyle">@product.FormattedPrice</span>
+                                                    @if (product.OnSale && !string.IsNullOrWhiteSpace(product.FormattedPreviousPrice))
+                                                    {
+                                                        <span class="text-xs text-gray-400 line-through">@product.FormattedPreviousPrice</span>
+                                                        <span class="inline-flex items-center rounded-full bg-amber-100 text-amber-800 px-2 py-0.5 text-[11px] font-medium" style="@badgeStyle">Sale</span>
+                                                    }
+                                                </div>
+                                            </div>
+                                            @if (hasUrl)
+                                            {
+                                                <a href="@product.Url"
+                                                   data-upsell-click
+                                                   data-upsell-rule-id="@suggestion.UpsellRuleId"
+                                                   data-upsell-product-id="@product.ProductId"
+                                                   class="inline-flex items-center justify-center w-full px-4 py-2 rounded-lg bg-primary text-white text-xs font-semibold hover:opacity-90 transition-opacity"
+                                                   style="@buttonStyle">
+                                                    View product
+                                                </a>
+                                            }
+                                        </div>
+                                    }
+                                </div>
+                            }
+                        </section>
+                    }
+                </div>
+            }
         </div>
 
         <!-- Right Column: Order Summary (Shared Partial) -->
@@ -388,7 +485,10 @@ else
             subtotal = confirmation.DisplaySubTotal,
             tax = confirmation.DisplayTax,
             shipping = confirmation.DisplayShipping,
-            discount = confirmation.DisplayDiscount
+            discount = confirmation.DisplayDiscount,
+            coupon = confirmation.AppliedDiscountCodes.Count > 0
+                ? string.Join(",", confirmation.AppliedDiscountCodes)
+                : (string?)null
         };
         <script>
             document.addEventListener('DOMContentLoaded', function() {
@@ -396,21 +496,76 @@ else
                     // Prevent duplicate purchase events on page refresh
                     var purchaseKey = @Html.Raw(JsonSerializer.Serialize(purchaseKey));
                     var invoiceNumber = @Html.Raw(JsonSerializer.Serialize(confirmation.InvoiceNumber));
+                    var alreadyTracked = false;
                     try {
                         if (window.localStorage.getItem(purchaseKey)) {
                             console.debug('Purchase event already fired for invoice ' + invoiceNumber);
-                            return;
+                            alreadyTracked = true;
+                        } else {
+                            // Mark this purchase as tracked
+                            window.localStorage.setItem(purchaseKey, Date.now().toString());
                         }
-
-                        // Mark this purchase as tracked
-                        window.localStorage.setItem(purchaseKey, Date.now().toString());
                     } catch (e) {
                         // Storage may be unavailable in private browsing or restricted contexts
                     }
 
-                    var purchaseData = @Html.Raw(JsonSerializer.Serialize(purchasePayload));
-                    purchaseData.items = @Html.Raw(Model.LineItemsJson ?? "[]");
-                    window.MerchelloCheckout.emit('checkout:purchase', purchaseData);
+                    if (!alreadyTracked) {
+                        var purchaseData = @Html.Raw(JsonSerializer.Serialize(purchasePayload));
+                        purchaseData.items = @Html.Raw(Model.LineItemsJson ?? "[]");
+                        window.MerchelloCheckout.emit('checkout:purchase', purchaseData);
+                    }
+                }
+
+                // Track Confirmation upsell impressions and clicks (DisplayLocation.Confirmation = 16)
+                var upsellContainer = document.querySelector('[data-confirmation-upsells]');
+                if (upsellContainer) {
+                    var impressionCards = upsellContainer.querySelectorAll('[data-upsell-rule-id][data-upsell-product-id]:not([data-upsell-click])');
+                    var impressionEvents = [];
+                    impressionCards.forEach(function(card) {
+                        var ruleId = card.getAttribute('data-upsell-rule-id');
+                        var productId = card.getAttribute('data-upsell-product-id');
+                        if (ruleId && productId) {
+                            impressionEvents.push({
+                                upsellRuleId: ruleId,
+                                productId: productId,
+                                eventType: 'Impression',
+                                displayLocation: 16
+                            });
+                        }
+                    });
+                    if (impressionEvents.length > 0) {
+                        fetch('/api/merchello/storefront/upsells/events', {
+                            method: 'POST',
+                            headers: { 'Content-Type': 'application/json' },
+                            body: JSON.stringify({ events: impressionEvents })
+                        }).catch(function() {});
+                    }
+
+                    upsellContainer.addEventListener('click', function(evt) {
+                        var link = evt.target && evt.target.closest ? evt.target.closest('[data-upsell-click]') : null;
+                        if (!link) return;
+                        var ruleId = link.getAttribute('data-upsell-rule-id');
+                        var productId = link.getAttribute('data-upsell-product-id');
+                        if (!ruleId || !productId) return;
+                        var payload = JSON.stringify({
+                            events: [{
+                                upsellRuleId: ruleId,
+                                productId: productId,
+                                eventType: 'Click',
+                                displayLocation: 16
+                            }]
+                        });
+                        if (navigator.sendBeacon) {
+                            navigator.sendBeacon('/api/merchello/storefront/upsells/events', new Blob([payload], { type: 'application/json' }));
+                        } else {
+                            fetch('/api/merchello/storefront/upsells/events', {
+                                method: 'POST',
+                                headers: { 'Content-Type': 'application/json' },
+                                body: payload,
+                                keepalive: true
+                            }).catch(function() {});
+                        }
+                    });
                 }
             });
         </script>

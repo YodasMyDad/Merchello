@@ -94,6 +94,11 @@ public interface IDiscountService
     string GenerateUniqueCode(int length = 8);
 
     /// <summary>
+    /// Asynchronously generates a unique discount code without blocking thread-pool threads.
+    /// </summary>
+    Task<string> GenerateUniqueCodeAsync(int length = 8, CancellationToken ct = default);
+
+    /// <summary>
     /// Checks if a discount code is available.
     /// </summary>
     Task<bool> IsCodeAvailableAsync(string code, Guid? excludeDiscountId = null, CancellationToken ct = default);
@@ -121,6 +126,22 @@ public interface IDiscountService
     /// Gets the usage count for a customer/guest email on a discount (case-insensitive, excluding deleted/cancelled invoices).
     /// </summary>
     Task<int> GetCustomerUsageCountByEmailAsync(Guid discountId, string email, CancellationToken ct = default);
+
+    /// <summary>
+    /// Gets the total usage count for a discount excluding unpaid invoices created for the specified basket
+    /// (prevents payment retries on the same basket from tripping single-use limits).
+    /// </summary>
+    Task<int> GetUsageCountExcludingUnpaidBasketAsync(Guid discountId, Guid excludeBasketId, CancellationToken ct = default);
+
+    /// <summary>
+    /// Gets the usage count for a specific customer on a discount, excluding unpaid invoices for the specified basket.
+    /// </summary>
+    Task<int> GetCustomerUsageCountExcludingUnpaidBasketAsync(Guid discountId, Guid customerId, Guid excludeBasketId, CancellationToken ct = default);
+
+    /// <summary>
+    /// Gets the usage count for a customer/guest email on a discount, excluding unpaid invoices for the specified basket.
+    /// </summary>
+    Task<int> GetCustomerUsageCountByEmailExcludingUnpaidBasketAsync(Guid discountId, string email, Guid excludeBasketId, CancellationToken ct = default);
 
     /// <summary>
     /// Atomically records discount usage for an invoice, enforcing usage limits.

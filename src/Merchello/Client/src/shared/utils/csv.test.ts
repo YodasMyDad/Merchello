@@ -120,31 +120,29 @@ describe("csv utilities", () => {
   });
 
   describe("formatDateForCsv", () => {
-    it("formats date in DD/MM/YYYY format", () => {
+    it("formats date in ISO YYYY-MM-DD format", () => {
       const dateString = "2024-06-15T10:30:00Z";
       const result = formatDateForCsv(dateString);
 
-      const expected = new Date(dateString).toLocaleDateString("en-GB");
-
-      expect(result).toBe(expected);
+      expect(result).toBe("2024-06-15");
     });
 
     it("handles dates at start of year", () => {
       const dateString = "2024-01-01T00:00:00Z";
       const result = formatDateForCsv(dateString);
 
-      const expected = new Date(dateString).toLocaleDateString("en-GB");
-
-      expect(result).toBe(expected);
+      expect(result).toBe("2024-01-01");
     });
 
     it("handles dates at end of year", () => {
       const dateString = "2024-12-31T23:59:59Z";
       const result = formatDateForCsv(dateString);
 
-      const expected = new Date(dateString).toLocaleDateString("en-GB");
+      expect(result).toBe("2024-12-31");
+    });
 
-      expect(result).toBe(expected);
+    it("returns original input for invalid date strings", () => {
+      expect(formatDateForCsv("not-a-date")).toBe("not-a-date");
     });
   });
 });

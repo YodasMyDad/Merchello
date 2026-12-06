@@ -83,6 +83,9 @@ export interface ProductPickerConfig {
    * Default: false
    */
   selectRoots?: boolean;
+
+  /** Optional informational note shown above the product list (e.g. store vs invoice currency note) */
+  pricingNote?: string;
 }
 
 /**
@@ -109,6 +112,12 @@ export interface SelectedAddon {
 
   /** SKU suffix for line item */
   skuSuffix: string | null;
+
+  /** Optional physical dimension adjustments */
+  weightKg?: number | null;
+  lengthCm?: number | null;
+  widthCm?: number | null;
+  heightCm?: number | null;
 }
 
 /**
@@ -155,6 +164,12 @@ export interface PickerAddonValue {
 
   /** SKU suffix */
   skuSuffix: string | null;
+
+  /** Optional physical dimension adjustments */
+  weightKg?: number | null;
+  lengthCm?: number | null;
+  widthCm?: number | null;
+  heightCm?: number | null;
 }
 
 /**
@@ -197,6 +212,9 @@ export interface PendingShippingSelection {
 
   /** Whether shipping options are loading */
   isLoadingOptions: boolean;
+
+  /** Error message if loading shipping options failed */
+  shippingError?: string | null;
 
   /** Available shipping options */
   shippingOptions: ShippingOptionForPicker[];
@@ -261,6 +279,9 @@ export interface ProductPickerSelection {
 
   /** Selected shipping option name for display (optional in property editor mode) */
   shippingOptionName?: string;
+
+  /** Whether this selection is a digital product (no physical shipping required) */
+  isDigitalProduct?: boolean;
 }
 
 /**
@@ -369,6 +390,9 @@ export interface PickerVariant {
 
   /** Raw warehouse stock data */
   warehouseStock: VariantWarehouseStockDto[];
+
+  /** Whether this variant belongs to a digital product */
+  isDigitalProduct?: boolean;
 }
 
 /**

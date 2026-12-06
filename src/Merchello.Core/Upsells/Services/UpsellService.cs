@@ -123,9 +123,23 @@ public class UpsellService(
             return result;
         }
 
-        if (parameters.EndsAt.HasValue && parameters.StartsAt.HasValue && parameters.EndsAt < parameters.StartsAt)
+        if (parameters.EndsAt.HasValue && parameters.StartsAt.HasValue && parameters.EndsAt.Value <= parameters.StartsAt.Value)
         {
             result.AddErrorMessage("End date must be after start date.");
+            return result;
+        }
+
+        if (parameters.CheckoutMode == CheckoutUpsellMode.PostPurchase &&
+            !parameters.DisplayLocation.HasFlag(UpsellDisplayLocation.Confirmation))
+        {
+            result.AddErrorMessage("Post-purchase upsells must include the Confirmation display location.");
+            return result;
+        }
+
+        var ruleValidationError = ValidateRules(parameters.TriggerRules, parameters.RecommendationRules, parameters.EligibilityRules);
+        if (ruleValidationError != null)
+        {
+            result.AddErrorMessage(ruleValidationError);
             return result;
         }
 
@@ -200,27 +214,36 @@ public class UpsellService(
         var effectiveEndsAt = parameters.ClearEndsAt
             ? null
             : parameters.EndsAt ?? rule.EndsAt;
-        if (effectiveEndsAt.HasValue && effectiveEndsAt.Value < effectiveStartsAt)
+        if (effectiveEndsAt.HasValue && effectiveEndsAt.Value <= effectiveStartsAt)
         {
             result.AddErrorMessage("End date must be after start date.");
             scope.Complete();
             return result;
         }
 
-        // Publish cancelable notification
-        var savingNotification = new UpsellRuleSavingNotification(rule);
-        if (await notificationPublisher.PublishCancelableAsync(savingNotification, ct))
+        var effectiveCheckoutMode = parameters.CheckoutMode ?? rule.CheckoutMode;
+        var effectiveDisplayLocation = parameters.DisplayLocation ?? rule.DisplayLocation;
+        if (effectiveCheckoutMode == CheckoutUpsellMode.PostPurchase &&
+            !effectiveDisplayLocation.HasFlag(UpsellDisplayLocation.Confirmation))
         {
-            result.AddErrorMessage(savingNotification.CancelReason ?? "Upsell rule update cancelled.");
+            result.AddErrorMessage("Post-purchase upsells must include the Confirmation display location.");
             scope.Complete();
             return result;
         }
 
-        // Apply updates (null = keep existing)
+        var ruleValidationError = ValidateRules(parameters.TriggerRules, parameters.RecommendationRules, parameters.EligibilityRules);
+        if (ruleValidationError != null)
+        {
+            result.AddErrorMessage(ruleValidationError);
+            scope.Complete();
+            return result;
+        }
+
+        // Apply updates BEFORE publishing cancelable UpsellRuleSavingNotification so handlers inspect proposed state
         if (parameters.Name != null) rule.Name = parameters.Name.Trim();
-        if (parameters.Description != null) rule.Description = parameters.Description.Trim();
+        if (parameters.Description != null) rule.Description = string.IsNullOrWhiteSpace(parameters.Description) ? null : parameters.Description.Trim();
         if (parameters.Heading != null) rule.Heading = parameters.Heading.Trim();
-        if (parameters.Message != null) rule.Message = parameters.Message.Trim();
+        if (parameters.Message != null) rule.Message = string.IsNullOrWhiteSpace(parameters.Message) ? null : parameters.Message.Trim();
         if (parameters.Priority.HasValue) rule.Priority = parameters.Priority.Value;
         if (parameters.MaxProducts.HasValue) rule.MaxProducts = parameters.MaxProducts.Value;
         if (parameters.SortBy.HasValue) rule.SortBy = parameters.SortBy.Value;
@@ -232,7 +255,7 @@ public class UpsellService(
         if (parameters.StartsAt.HasValue) rule.StartsAt = parameters.StartsAt.Value;
         if (parameters.EndsAt.HasValue) rule.EndsAt = parameters.EndsAt.Value;
         if (parameters.ClearEndsAt) rule.EndsAt = null;
-        if (parameters.Timezone != null) rule.Timezone = parameters.Timezone;
+        if (parameters.Timezone != null) rule.Timezone = string.IsNullOrWhiteSpace(parameters.Timezone) ? null : parameters.Timezone.Trim();
         if (parameters.DisplayStyles != null)
             rule.SetDisplayStyles(UpsellDisplayStylesSanitizer.Sanitize(parameters.DisplayStyles));
         if (parameters.ClearDisplayStyles)
@@ -262,6 +285,28 @@ public class UpsellService(
             rule.SetEligibilityRules(eligibilityRules);
         }
 
+        // Recalculate status when schedule changes on a live/scheduled/expired rule (never auto-activate Draft or Disabled)
+        var previousStatus = rule.Status;
+        var scheduleChanged = parameters.StartsAt.HasValue || parameters.EndsAt.HasValue || parameters.ClearEndsAt;
+        if (scheduleChanged && rule.Status is UpsellStatus.Active or UpsellStatus.Scheduled or UpsellStatus.Expired)
+        {
+            var now = DateTime.UtcNow;
+            rule.Status = rule.EndsAt.HasValue && rule.EndsAt.Value <= now
+                ? UpsellStatus.Expired
+                : rule.StartsAt > now
+                    ? UpsellStatus.Scheduled
+                    : UpsellStatus.Active;
+        }
+
+        // Publish cancelable notification with proposed mutations applied (not persisted unless allowed)
+        var savingNotification = new UpsellRuleSavingNotification(rule);
+        if (await notificationPublisher.PublishCancelableAsync(savingNotification, ct))
+        {
+            result.AddErrorMessage(savingNotification.CancelReason ?? "Upsell rule update cancelled.");
+            scope.Complete();
+            return result;
+        }
+
         rule.DateUpdated = DateTime.UtcNow;
 
         await scope.ExecuteWithContextAsync<bool>(async db =>
@@ -274,6 +319,11 @@ public class UpsellService(
         await InvalidateCacheAsync(ct);
 
         await notificationPublisher.PublishAsync(new UpsellRuleSavedNotification(rule), ct);
+        if (rule.Status != previousStatus)
+        {
+            await notificationPublisher.PublishAsync(
+                new UpsellRuleStatusChangedNotification(rule, previousStatus, rule.Status), ct);
+        }
 
         result.ResultObject = rule;
         result.AddSuccessMessage($"Upsell rule '{rule.Name}' updated successfully.");
@@ -363,9 +413,9 @@ public class UpsellService(
     public async Task UpdateExpiredUpsellsAsync(CancellationToken ct = default)
     {
         var now = DateTime.UtcNow;
-        var changed = await ExecuteWithSqliteLockRetryAsync(async () =>
+        var transitions = await ExecuteWithSqliteLockRetryAsync(async () =>
         {
-            var changedInAttempt = false;
+            var attemptTransitions = new List<(UpsellRule Rule, UpsellStatus OldStatus, UpsellStatus NewStatus)>();
             using var scope = efCoreScopeProvider.CreateScope();
             await scope.ExecuteWithContextAsync<bool>(async db =>
             {
@@ -376,12 +426,13 @@ public class UpsellService(
 
                 foreach (var rule in scheduledToActivate)
                 {
+                    var oldStatus = rule.Status;
                     var nextStatus = rule.EndsAt.HasValue && rule.EndsAt.Value <= now
                         ? UpsellStatus.Expired
                         : UpsellStatus.Active;
                     rule.Status = nextStatus;
                     rule.DateUpdated = now;
-                    changedInAttempt = true;
+                    attemptTransitions.Add((rule, oldStatus, nextStatus));
                     logger.LogInformation(
                         "Upsell rule {UpsellRuleId} transitioned from Scheduled to {NewStatus}",
                         rule.Id,
@@ -395,9 +446,10 @@ public class UpsellService(
 
                 foreach (var rule in activeToExpire)
                 {
+                    var oldStatus = rule.Status;
                     rule.Status = UpsellStatus.Expired;
                     rule.DateUpdated = now;
-                    changedInAttempt = true;
+                    attemptTransitions.Add((rule, oldStatus, UpsellStatus.Expired));
                     logger.LogInformation("Upsell rule {UpsellRuleId} transitioned from Active to Expired", rule.Id);
                 }
 
@@ -410,11 +462,20 @@ public class UpsellService(
             });
 
             scope.Complete();
-            return changedInAttempt;
+            return attemptTransitions;
         }, ct);
 
-        if (changed)
+        if (transitions.Count > 0)
+        {
             await InvalidateCacheAsync(ct);
+
+            foreach (var (rule, oldStatus, newStatus) in transitions)
+            {
+                await notificationPublisher.PublishAsync(
+                    new UpsellRuleStatusChangedNotification(rule, oldStatus, newStatus),
+                    ct);
+            }
+        }
     }
 
     #endregion
@@ -450,6 +511,8 @@ public class UpsellService(
                 .AsNoTracking()
                 .Where(r => r.Status == UpsellStatus.Active)
                 .OrderBy(r => r.Priority)
+                .ThenBy(r => r.DateCreated)
+                .ThenBy(r => r.Id)
                 .ToListAsync(ct));
         scope.Complete();
         return rules;
@@ -521,6 +584,60 @@ public class UpsellService(
     #endregion
 
     #region Private Helpers
+
+    private static string? ValidateRules(
+        List<CreateUpsellTriggerRuleParameters>? triggerRules,
+        List<CreateUpsellRecommendationRuleParameters>? recommendationRules,
+        List<CreateUpsellEligibilityRuleParameters>? eligibilityRules)
+    {
+        if (triggerRules != null)
+        {
+            foreach (var trigger in triggerRules)
+            {
+                switch (trigger.TriggerType)
+                {
+                    case UpsellTriggerType.MinimumCartValue:
+                    case UpsellTriggerType.MaximumCartValue:
+                        if (!trigger.Value.HasValue || trigger.Value.Value < 0m)
+                            return "Cart value triggers require a non-negative amount.";
+                        break;
+                    case UpsellTriggerType.CartValueBetween:
+                        if (!trigger.Min.HasValue || !trigger.Max.HasValue || trigger.Min.Value < 0m || trigger.Max.Value < 0m)
+                            return "Cart value range triggers require non-negative minimum and maximum amounts.";
+                        if (trigger.Min.Value > trigger.Max.Value)
+                            return "Cart value trigger minimum must be less than or equal to maximum.";
+                        break;
+                    default:
+                        if (trigger.TriggerIds == null || trigger.TriggerIds.Count == 0)
+                            return $"Trigger rule of type '{trigger.TriggerType}' requires at least one target.";
+                        break;
+                }
+            }
+        }
+
+        if (recommendationRules != null)
+        {
+            foreach (var rec in recommendationRules)
+            {
+                if (rec.RecommendationIds == null || rec.RecommendationIds.Count == 0)
+                    return $"Recommendation rule of type '{rec.RecommendationType}' requires at least one target.";
+            }
+        }
+
+        if (eligibilityRules != null)
+        {
+            foreach (var eligibility in eligibilityRules)
+            {
+                if (eligibility.EligibilityType != UpsellEligibilityType.AllCustomers &&
+                    (eligibility.EligibilityIds == null || eligibility.EligibilityIds.Count == 0))
+                {
+                    return $"Eligibility rule of type '{eligibility.EligibilityType}' requires at least one target.";
+                }
+            }
+        }
+
+        return null;
+    }
 
     private async Task<T> ExecuteWithSqliteLockRetryAsync<T>(
         Func<Task<T>> operation,

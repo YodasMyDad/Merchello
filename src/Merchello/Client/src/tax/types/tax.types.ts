@@ -29,6 +29,10 @@ export interface PreviewCustomItemTaxRequestDto {
   addonsTotal: number;
   /** Optional ISO 4217 currency code for rounding (defaults to store currency) */
   currencyCode?: string;
+  /** Optional destination ISO country code for geographic tax rate lookup */
+  shippingCountryCode?: string;
+  /** Optional destination region/state code for geographic tax rate lookup */
+  shippingRegionCode?: string;
 }
 
 /** Result DTO for custom item tax preview calculation */

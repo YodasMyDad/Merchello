@@ -58,6 +58,12 @@ public class DiscountContext
     public List<Guid>? CustomerSegmentIds { get; set; }
 
     /// <summary>
+    /// Optional basket ID when evaluating checkout discounts (used to exclude
+    /// prior unpaid checkout invoices for the same basket during payment retries).
+    /// </summary>
+    public Guid? BasketId { get; set; }
+
+    /// <summary>
     /// IDs of discounts already applied to the order.
     /// </summary>
     public List<Guid>? AppliedDiscountIds { get; set; }

@@ -15,7 +15,8 @@ public record QuotedShippingCost(
     decimal Cost,
     DateTime QuotedAt,
     string? SelectionKey = null,
-    string? BasketFingerprint = null)
+    string? BasketFingerprint = null,
+    bool RatesIncludeTax = false)
 {
     public static readonly TimeSpan DefaultQuoteLifetime = TimeSpan.FromMinutes(30);
 

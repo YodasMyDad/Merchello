@@ -56,8 +56,19 @@ public class TaxApiController(
 
         if (request.TaxGroupId.HasValue)
         {
-            var taxGroup = await taxService.GetTaxGroup(request.TaxGroupId.Value, ct);
-            taxRate = taxGroup?.TaxPercentage ?? 0m;
+            if (!string.IsNullOrWhiteSpace(request.ShippingCountryCode))
+            {
+                taxRate = await taxService.GetApplicableRateAsync(
+                    request.TaxGroupId.Value,
+                    request.ShippingCountryCode.Trim(),
+                    string.IsNullOrWhiteSpace(request.ShippingRegionCode) ? null : request.ShippingRegionCode.Trim(),
+                    ct);
+            }
+            else
+            {
+                var taxGroup = await taxService.GetTaxGroup(request.TaxGroupId.Value, ct);
+                taxRate = taxGroup?.TaxPercentage ?? 0m;
+            }
         }
 
         var currencyCode = !string.IsNullOrWhiteSpace(request.CurrencyCode)

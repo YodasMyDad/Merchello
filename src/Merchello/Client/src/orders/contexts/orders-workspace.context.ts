@@ -7,7 +7,7 @@ import {
   UmbWorkspaceRouteManager,
 } from "@umbraco-cms/backoffice/workspace";
 import type { UmbControllerHost } from "@umbraco-cms/backoffice/controller-api";
-import { UmbObjectState, UmbStringState } from "@umbraco-cms/backoffice/observable-api";
+import { UmbBooleanState, UmbObjectState, UmbStringState } from "@umbraco-cms/backoffice/observable-api";
 import { MERCHELLO_ORDERS_ENTITY_TYPE } from "@tree/types/tree.types.js";
 import { MerchelloTreeExpansionController } from "@tree/services/tree-expansion.controller.js";
 import type { OrderDetailDto } from "@orders/types/order.types.js";
@@ -36,8 +36,15 @@ export class MerchelloOrdersWorkspaceContext
 
   // Order detail state
   #orderId?: string;
+  #loadRequestId = 0;
   #order = new UmbObjectState<OrderDetailDto | undefined>(undefined);
   readonly order = this.#order.asObservable();
+
+  #isLoading = new UmbBooleanState(false);
+  readonly isLoading = this.#isLoading.asObservable();
+
+  #loadError = new UmbStringState<string | undefined>(undefined);
+  readonly loadError = this.#loadError.asObservable();
 
   constructor(host: UmbControllerHost) {
     super(host, UMB_WORKSPACE_CONTEXT.toString());
@@ -60,7 +67,7 @@ export class MerchelloOrdersWorkspaceContext
         setup: (_component, info) => {
           const id = info.match.params.id;
           this.#setActiveIdentity(id);
-          this.load(id);
+          void this.load(id);
         },
       },
       // Orders list route
@@ -69,8 +76,11 @@ export class MerchelloOrdersWorkspaceContext
         component: () => import("@orders/components/orders-workspace-editor.element.js"),
         setup: () => {
           // Reset detail state when viewing list
+          this.#loadRequestId++;
           this.#orderId = undefined;
           this.#order.setValue(undefined);
+          this.#isLoading.setValue(false);
+          this.#loadError.setValue(undefined);
           this.#name.setValue(undefined);
           this.#entityContext.setUnique("orders");
           this.#unique.setValue(undefined);
@@ -79,6 +89,11 @@ export class MerchelloOrdersWorkspaceContext
       // Default redirect
       {
         path: "",
+        redirectTo: "edit/orders",
+      },
+      // Catch-all redirect
+      {
+        path: "**",
         redirectTo: "edit/orders",
       },
     ]);
@@ -98,7 +113,7 @@ export class MerchelloOrdersWorkspaceContext
   }
 
   hasActiveOrder(): boolean {
-    return Boolean(this.#orderId && this.#order.getValue());
+    return Boolean(this.#orderId);
   }
 
   getData(): OrderDetailDto | undefined {
@@ -108,12 +123,33 @@ export class MerchelloOrdersWorkspaceContext
   // Order loading
 
   async load(unique: string): Promise<void> {
+    const requestId = ++this.#loadRequestId;
+    const isSwitchingOrder = this.#order.getValue()?.id !== unique;
+
     this.#setActiveIdentity(unique);
+    this.#loadError.setValue(undefined);
+
+    if (isSwitchingOrder) {
+      this.#order.setValue(undefined);
+      this.#isLoading.setValue(true);
+    }
+
     const { data, error } = await MerchelloApi.getOrder(unique);
-    if (error) {
+
+    // Ignore stale responses if user navigated to another order or list
+    if (requestId !== this.#loadRequestId) {
       return;
     }
+
+    if (error) {
+      this.#loadError.setValue(error.message || "Failed to load order");
+      this.#isLoading.setValue(false);
+      return;
+    }
+
     this.#order.setValue(data);
+    this.#loadError.setValue(undefined);
+    this.#isLoading.setValue(false);
     this.#name.setValue(data?.invoiceNumber ? `Order ${data.invoiceNumber}` : "Order");
   }
 

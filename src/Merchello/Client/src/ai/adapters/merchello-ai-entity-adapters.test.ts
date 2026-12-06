@@ -194,14 +194,23 @@ describe("MerchelloOrder, Customer, Discount, Email, and Upsell AI adapters", ()
       getData: () => ({
         id: "inv-1",
         invoiceNumber: "INV-0001",
+        purchaseOrder: "PO-999",
         currencyCode: "GBP",
         paymentStatusDisplay: "Paid",
         total: 120,
+        amountPaid: 120,
+        totalRefunded: 20,
+        creditDue: 0,
+        dueDate: "2026-05-01T00:00:00Z",
+        isOverdue: false,
+        creditLimitExceeded: false,
         billingAddress: { name: "Grace Hopper", country: "United Kingdom" },
         shippingAddress: { name: "Grace Hopper", country: "United Kingdom" },
         orders: [
           {
             id: "ord-1",
+            warehouseName: "London Hub",
+            fulfilmentProviderName: "ShipBob",
             status: "Shipped",
             statusLabel: "Shipped",
             shippingCost: 10,
@@ -215,6 +224,8 @@ describe("MerchelloOrder, Customer, Discount, Email, and Upsell AI adapters", ()
                 amount: 55,
                 calculatedTotal: 110,
                 lineItemType: "Product",
+                selectedOptions: [{ optionName: "Finish", valueName: "Brass" }],
+                childLineItems: [{ name: "Gift Wrap", sku: "GW-1", quantity: 1, amount: 5 }],
               },
             ],
             shipments: [{ id: "ship-1" }],
@@ -228,8 +239,23 @@ describe("MerchelloOrder, Customer, Discount, Email, and Upsell AI adapters", ()
     const serialized = await adapter.serializeForLlm(ctx);
     const data = serialized.data as Record<string, unknown>;
     expect(data.invoiceNumber).toBe("INV-0001");
+    expect(data.purchaseOrder).toBe("PO-999");
+    expect(data.amountPaid).toBe(120);
+    expect(data.totalRefunded).toBe(20);
     expect(data.customerName).toBe("Grace Hopper");
-    expect((data.orders as unknown[]).length).toBe(1);
+    const orders = data.orders as Array<Record<string, unknown>>;
+    expect(orders.length).toBe(1);
+    expect(orders[0].warehouseName).toBe("London Hub");
+    expect(orders[0].fulfilmentProviderName).toBe("ShipBob");
+
+    const unloadedSerialized = await adapter.serializeForLlm({
+      getEntityType: () => MERCHELLO_ORDERS_ENTITY_TYPE,
+      getUnique: () => "inv-loading",
+      getName: () => "Order",
+      hasActiveOrder: () => true,
+      getData: () => undefined,
+    });
+    expect((unloadedSerialized.data as Record<string, unknown>).isLoaded).toBe(false);
   });
 
   it("handles and serializes customer segment, discount, email, and upsell workspaces", async () => {

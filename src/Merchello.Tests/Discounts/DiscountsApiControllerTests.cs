@@ -470,14 +470,14 @@ public class DiscountsApiControllerTests
     #region H. GenerateCode Tests
 
     [Fact]
-    public void GenerateCode_DefaultLength_ReturnsCode()
+    public async Task GenerateCode_DefaultLength_ReturnsCode()
     {
         // Arrange
-        _discountServiceMock.Setup(s => s.GenerateUniqueCode(8))
-            .Returns("ABC12345");
+        _discountServiceMock.Setup(s => s.GenerateUniqueCodeAsync(8, It.IsAny<CancellationToken>()))
+            .ReturnsAsync("ABC12345");
 
         // Act
-        var result = _controller.GenerateCode();
+        var result = await _controller.GenerateCode();
 
         // Assert
         var okResult = result.ShouldBeOfType<OkObjectResult>();
@@ -485,14 +485,14 @@ public class DiscountsApiControllerTests
     }
 
     [Fact]
-    public void GenerateCode_CustomLength_ReturnsCodeOfSpecifiedLength()
+    public async Task GenerateCode_CustomLength_ReturnsCodeOfSpecifiedLength()
     {
         // Arrange
-        _discountServiceMock.Setup(s => s.GenerateUniqueCode(12))
-            .Returns("ABCDE1234567");
+        _discountServiceMock.Setup(s => s.GenerateUniqueCodeAsync(12, It.IsAny<CancellationToken>()))
+            .ReturnsAsync("ABCDE1234567");
 
         // Act
-        var result = _controller.GenerateCode(length: 12);
+        var result = await _controller.GenerateCode(length: 12);
 
         // Assert
         var okResult = result.ShouldBeOfType<OkObjectResult>();

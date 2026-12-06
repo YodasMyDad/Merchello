@@ -1,9 +1,10 @@
 import { LitElement, html, css, nothing } from "@umbraco-cms/backoffice/external/lit";
-import { customElement, property, state } from "@umbraco-cms/backoffice/external/lit";
+import { customElement, property } from "@umbraco-cms/backoffice/external/lit";
 import { UmbElementMixin } from "@umbraco-cms/backoffice/element-api";
 import type { PickerProductRoot, PickerVariant } from "@shared/product-picker/product-picker.types.js";
 import { formatPriceRange } from "@shared/product-picker/product-picker.types.js";
 import { getCurrencyCode, getCurrencySymbol } from "@api/store-settings.js";
+import "@shared/components/product-image.element.js";
 import "@shared/product-picker/product-picker-variant-row.element.js";
 
 /**
@@ -43,9 +44,6 @@ export class MerchelloProductPickerListElement extends UmbElementMixin(LitElemen
   @property({ type: Array })
   selectedRootIds: string[] = [];
 
-  @state()
-  private _failedImages: Set<string> = new Set();
-
   private _handleRootClick(root: PickerProductRoot): void {
     // In selectRoots mode, clicking the row selects/deselects the root
     if (this.selectRoots) {
@@ -83,24 +81,13 @@ export class MerchelloProductPickerListElement extends UmbElementMixin(LitElemen
     );
   }
 
-  private _handleImageError(imageUrl: string) {
-    this._failedImages = new Set([...this._failedImages, imageUrl]);
-  }
-
   private _renderProductImage(imageUrl: string | null, name: string) {
-    if (imageUrl && !this._failedImages.has(imageUrl)) {
-      return html`<img
-        src="${imageUrl}"
-        alt="${name}"
-        class="product-image"
-        @error=${() => this._handleImageError(imageUrl)}
-      />`;
-    }
-    return html`
-      <div class="product-image placeholder">
-        <uui-icon name="icon-picture"></uui-icon>
-      </div>
-    `;
+    return html`<merchello-product-image
+      class="product-image"
+      .mediaKey=${imageUrl}
+      size="medium"
+      alt=${name}
+    ></merchello-product-image>`;
   }
 
   private _renderPriceRange(root: PickerProductRoot) {
@@ -271,19 +258,7 @@ export class MerchelloProductPickerListElement extends UmbElementMixin(LitElemen
     }
 
     .product-image {
-      width: 40px;
-      height: 40px;
-      object-fit: cover;
-      border-radius: var(--uui-border-radius);
       flex-shrink: 0;
-    }
-
-    .product-image.placeholder {
-      display: flex;
-      align-items: center;
-      justify-content: center;
-      background-color: var(--uui-color-surface-alt);
-      color: var(--uui-color-text-alt);
     }
 
     .product-info {
