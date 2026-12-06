@@ -13,6 +13,9 @@ on:
         default: "v17/main"
         type: string
 
+permissions:
+  contents: read
+
 jobs:
   validate-and-test:
     name: Validate & Run Tests
@@ -94,6 +97,7 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: write
+      id-token: write
     concurrency:
       group: nuget-release-manual
       cancel-in-progress: false
@@ -249,6 +253,12 @@ jobs:
             echo "✓ Found ${pkg_id}.${VERSION}.nupkg"
           done
 
+      - name: NuGet login (Trusted Publishing)
+        id: nuget-login
+        uses: NuGet/login@8d196754b4036150537f80ac539e15c2f1028841 # v1.2.0
+        with:
+          user: leen3o
+
       - name: Create and push release tag
         shell: bash
         run: |
@@ -274,19 +284,31 @@ jobs:
 
       - name: Push packages to NuGet.org
         shell: bash
+        env:
+          NUGET_API_KEY: ${{ steps.nuget-login.outputs.NUGET_API_KEY }}
+          VERSION: ${{ needs.validate-and-test.outputs.version }}
         run: |
           set -euo pipefail
-          VERSION="${{ needs.validate-and-test.outputs.version }}"
-          mapfile -t packages < <(find src -type f -path "*/bin/Release/*.${VERSION}.nupkg" | sort)
-          if [[ "${#packages[@]}" -eq 0 ]]; then
-            echo "No NuGet packages were created."
-            exit 1
-          fi
+          # Push in dependency order so dependents are published after the packages they reference.
+          # dotnet nuget push also uploads each package's adjacent .snupkg symbol package automatically.
+          package_ids=(
+            "Umbraco.Community.Merchello.Core"
+            "Umbraco.Community.Merchello.Core.Sqlite"
+            "Umbraco.Community.Merchello.Core.SqlServer"
+            "Umbraco.Community.Merchello"
+            "Umbraco.Community.Merchello.AI"
+            "Umbraco.Community.Merchello.StarterSite"
+          )
 
-          for package in "${packages[@]}"; do
+          for pkg_id in "${package_ids[@]}"; do
+            package="$(find src -type f -path "*/bin/Release/${pkg_id}.${VERSION}.nupkg" | head -n 1)"
+            if [[ -z "${package}" ]]; then
+              echo "ERROR: Expected package ${pkg_id}.${VERSION}.nupkg was not found."
+              exit 1
+            fi
             echo "Pushing ${package}..."
             dotnet nuget push "${package}" \
-              --api-key "${{ secrets.NUGET_API_KEY }}" \
+              --api-key "${NUGET_API_KEY}" \
               --source "https://api.nuget.org/v3/index.json" \
               --skip-duplicate
           done

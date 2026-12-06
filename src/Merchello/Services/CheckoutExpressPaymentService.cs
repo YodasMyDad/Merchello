@@ -1389,7 +1389,8 @@ public class CheckoutExpressPaymentService(
             return CheckoutApiResult.Ok(new CreateWidgetOrderResultDto
             {
                 Success = true,
-                OrderId = orderId
+                OrderId = orderId,
+                SdkConfiguration = result.SdkConfiguration
             });
         }
         catch (Exception ex)
@@ -1528,6 +1529,8 @@ public class CheckoutExpressPaymentService(
                 CurrencyCode = invoice.CurrencyCode,
                 CustomerEmail = invoice.BillingAddress?.Email,
                 CustomerName = invoice.BillingAddress?.Name,
+                PaymentMethodToken = request.PaymentMethodToken,
+                FormData = request.FormData,
                 SavePaymentMethod = shouldSavePaymentMethod,
                 SetAsDefaultMethod = request.SetAsDefaultMethod
             };

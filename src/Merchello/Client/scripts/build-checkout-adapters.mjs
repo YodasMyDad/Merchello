@@ -16,6 +16,7 @@ const adapters = [
   { name: "stripe-express-adapter", globalName: "MerchelloStripeExpressAdapter" },
   { name: "worldpay-payment-adapter", globalName: "MerchelloWorldPayPaymentAdapter" },
   { name: "worldpay-express-adapter", globalName: "MerchelloWorldPayExpressAdapter" },
+  { name: "shoppay-payment-adapter", globalName: "MerchelloShopPayPaymentAdapter" },
 ];
 
 for (const adapter of adapters) {

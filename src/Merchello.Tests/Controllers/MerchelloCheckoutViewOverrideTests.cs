@@ -1,9 +1,17 @@
+using System.Diagnostics;
+using System.Text.Encodings.Web;
 using System.Text.RegularExpressions;
 using Merchello.Controllers;
 using Merchello.Core.Checkout.Dtos;
 using Merchello.Core.Checkout.Services.Interfaces;
 using Merchello.Tests.TestInfrastructure;
+using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.Mvc.Abstractions;
+using Microsoft.AspNetCore.Mvc.Razor;
+using Microsoft.AspNetCore.Routing;
+using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Extensions.Options;
 using Moq;
 using Shouldly;
 using Xunit;
@@ -99,5 +107,95 @@ public class MerchelloCheckoutViewOverrideTests
                     $"{fileName} must use logical layout name \"Checkout/_Layout\" (or null for standalone views) to allow host override without colliding with /Views/Shared/_Layout.cshtml.");
             }
         }
+    }
+
+    [Fact]
+    public void RazorViewEngine_ResolvesHostCheckoutOverrideBeforeRclFallback()
+    {
+        var availablePaths = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+        {
+            "/Views/Checkout/SinglePage.cshtml",
+            "/App_Plugins/Merchello/Views/Checkout/SinglePage.cshtml",
+            "/App_Plugins/Merchello/Views/Checkout/_Layout.cshtml",
+            "/Views/Checkout/_OrderSummary.cshtml",
+            "/App_Plugins/Merchello/Views/Checkout/_OrderSummary.cshtml"
+        };
+
+        var engine = CreateCheckoutRazorViewEngine(availablePaths);
+        var actionContext = new ActionContext(
+            new DefaultHttpContext(),
+            new RouteData { Values = { ["controller"] = "MerchelloCheckout", ["action"] = "Index" } },
+            new ActionDescriptor());
+
+        var singlePage = engine.FindView(actionContext, "Checkout/SinglePage", isMainPage: true);
+        singlePage.Success.ShouldBeTrue();
+        singlePage.View!.Path.ShouldBe("/Views/Checkout/SinglePage.cshtml");
+
+        var layout = engine.FindView(actionContext, "Checkout/_Layout", isMainPage: false);
+        layout.Success.ShouldBeTrue();
+        layout.View!.Path.ShouldBe("/App_Plugins/Merchello/Views/Checkout/_Layout.cshtml");
+
+        var partial = engine.FindView(actionContext, "Checkout/_OrderSummary", isMainPage: false);
+        partial.Success.ShouldBeTrue();
+        partial.View!.Path.ShouldBe("/Views/Checkout/_OrderSummary.cshtml");
+    }
+
+    [Fact]
+    public void RazorViewEngine_FallsBackToRclCheckoutView_WhenNoHostOverrideExists()
+    {
+        var availablePaths = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+        {
+            "/App_Plugins/Merchello/Views/Checkout/SinglePage.cshtml"
+        };
+
+        var engine = CreateCheckoutRazorViewEngine(availablePaths);
+        var actionContext = new ActionContext(
+            new DefaultHttpContext(),
+            new RouteData { Values = { ["controller"] = "MerchelloCheckout", ["action"] = "Index" } },
+            new ActionDescriptor());
+
+        var result = engine.FindView(actionContext, "Checkout/SinglePage", isMainPage: true);
+        result.Success.ShouldBeTrue();
+        result.View!.Path.ShouldBe("/App_Plugins/Merchello/Views/Checkout/SinglePage.cshtml");
+    }
+
+    private static RazorViewEngine CreateCheckoutRazorViewEngine(HashSet<string> availablePaths)
+    {
+        var options = new RazorViewEngineOptions();
+        options.ViewLocationFormats.Add("/Views/{1}/{0}.cshtml");
+        options.ViewLocationFormats.Add("/Views/Shared/{0}.cshtml");
+        options.ViewLocationFormats.Add("/Views/{0}.cshtml");
+        options.ViewLocationFormats.Add("/App_Plugins/Merchello/Views/{0}.cshtml");
+        options.AreaViewLocationFormats.Add("/Areas/{2}/Views/{1}/{0}.cshtml");
+        options.AreaViewLocationFormats.Add("/Areas/{2}/Views/Shared/{0}.cshtml");
+        options.AreaViewLocationFormats.Add("/Views/Shared/{0}.cshtml");
+
+        var pageActivator = new Mock<IRazorPageActivator>();
+        var pageFactoryProvider = new Mock<IRazorPageFactoryProvider>();
+        pageFactoryProvider
+            .Setup(x => x.CreateFactory(It.IsAny<string>()))
+            .Returns((string relativePath) =>
+            {
+                if (!availablePaths.Contains(relativePath))
+                {
+                    return new RazorPageFactoryResult(new Microsoft.AspNetCore.Mvc.Razor.Compilation.CompiledViewDescriptor(), null);
+                }
+
+                var descriptor = new Microsoft.AspNetCore.Mvc.Razor.Compilation.CompiledViewDescriptor
+                {
+                    RelativePath = relativePath
+                };
+                var pageMock = new Mock<IRazorPage>();
+                pageMock.SetupProperty(p => p.Path, relativePath);
+                return new RazorPageFactoryResult(descriptor, () => pageMock.Object);
+            });
+
+        return new RazorViewEngine(
+            pageFactoryProvider.Object,
+            pageActivator.Object,
+            HtmlEncoder.Default,
+            Options.Create(options),
+            NullLoggerFactory.Instance,
+            new DiagnosticListener("Merchello.Tests"));
     }
 }

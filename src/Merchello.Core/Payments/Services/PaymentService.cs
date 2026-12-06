@@ -151,6 +151,10 @@ public class PaymentService(
         }
 
         // Create the payment request
+        var webhookUrl = !string.IsNullOrWhiteSpace(parameters.WebhookUrl)
+            ? parameters.WebhookUrl
+            : BuildWebhookUrl(parameters.ReturnUrl, registeredProvider.Metadata.WebhookPath);
+
         var request = new PaymentRequest
         {
             InvoiceId = parameters.InvoiceId,
@@ -159,6 +163,7 @@ public class PaymentService(
             Currency = invoice.CurrencyCode,
             ReturnUrl = parameters.ReturnUrl,
             CancelUrl = parameters.CancelUrl,
+            WebhookUrl = webhookUrl,
             CustomerId = invoice.CustomerId,
             CustomerEmail = parameters.CustomerEmail ?? invoice.BillingAddress?.Email,
             CustomerName = parameters.CustomerName ?? invoice.BillingAddress?.Name,
@@ -1740,5 +1745,24 @@ public class PaymentService(
         }
 
         return changed;
+    }
+
+    private static string? BuildWebhookUrl(string? returnUrl, string? webhookPath)
+    {
+        if (string.IsNullOrWhiteSpace(returnUrl) || string.IsNullOrWhiteSpace(webhookPath))
+        {
+            return null;
+        }
+
+        if (!Uri.TryCreate(returnUrl, UriKind.Absolute, out var returnUri) ||
+            (!string.Equals(returnUri.Scheme, Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase) &&
+             !string.Equals(returnUri.Scheme, Uri.UriSchemeHttp, StringComparison.OrdinalIgnoreCase)))
+        {
+            return null;
+        }
+
+        var origin = returnUri.GetLeftPart(UriPartial.Authority);
+        var normalizedPath = webhookPath.StartsWith('/') ? webhookPath : $"/{webhookPath}";
+        return $"{origin}{normalizedPath}";
     }
 }

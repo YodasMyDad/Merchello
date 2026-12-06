@@ -22,9 +22,17 @@ public static class ProviderBrandLogoCatalog
     public const string Sepa = """<svg viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg"><rect x="2" y="4" width="20" height="16" rx="2" fill="#003399"/><circle cx="12" cy="12" r="5" fill="none" stroke="#FFCC00" stroke-width="1.5"/><path d="M7 12h10" stroke="#FFCC00" stroke-width="1"/></svg>""";
     public const string Eps = """<svg viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg"><rect x="2" y="4" width="20" height="16" rx="2" fill="#C8202F"/><path d="M6 16V10l6-4 6 4v6" stroke="white" stroke-width="1.5" fill="none"/><rect x="10" y="12" width="4" height="4" fill="white"/></svg>""";
     public const string P24 = """<svg viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg"><rect x="2" y="4" width="20" height="16" rx="2" fill="#D13239"/><path d="M8 8h4a3 3 0 0 1 0 6H8V8zm0 6v4" stroke="white" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg>""";
+    public const string Mollie = """<svg viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg"><rect width="24" height="24" rx="5" fill="#000000"/><path d="M5.5 16V11.2a2.7 2.7 0 0 1 5.4 0V16h-2.1v-4.6a.75.75 0 0 0-1.5 0V16H5.5zm7.6 0v-4.8a2.7 2.7 0 0 1 5.4 0V16h-2.1v-4.6a.75.75 0 0 0-1.5 0V16h-1.8z" fill="#FFFFFF"/></svg>""";
+    public const string Quickpay = """<svg viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg"><rect width="24" height="24" rx="5" fill="#1C2A39"/><circle cx="11.5" cy="11.5" r="5.5" fill="none" stroke="#00B5AD" stroke-width="2.2"/><path d="M15.2 15.2L19 19" stroke="#00B5AD" stroke-width="2.2" stroke-linecap="round"/></svg>""";
+    public const string ShopPay = """<svg viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg"><rect width="24" height="24" rx="5" fill="#5A31F4"/><path d="M7.2 15.3c.7.5 1.7.8 2.7.8 1.5 0 2.5-.7 2.5-1.9 0-1.1-.7-1.6-2.1-2l-.9-.3c-.7-.2-1-.4-1-.8s.4-.7 1.1-.7c.8 0 1.5.2 2 .6l.8-1.4c-.7-.5-1.7-.8-2.8-.8-1.6 0-2.8.8-2.8 2.1 0 1.1.7 1.7 2.1 2.1l.9.3c.7.2 1 .4 1 .8 0 .5-.4.8-1.1.8-.8 0-1.6-.3-2.3-.8l-.8 1.4zm7.4.6h1.8v-2.2h1c1.6 0 2.6-.9 2.6-2.3s-1-2.3-2.6-2.3h-2.8v6.8zm1.8-3.7v-1.6h.9c.6 0 1 .3 1 .8s-.4.8-1 .8h-.9z" fill="#FFFFFF"/></svg>""";
+    public const string Revolut = """<svg viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg"><rect width="24" height="24" rx="5" fill="#191C1F"/><path d="M7 5h6.1c2.4 0 4 1.3 4 3.4 0 1.6-.9 2.8-2.4 3.2L17.6 19h-2.8l-2.5-6.9H9.6V19H7V5zm2.6 2.2v2.9h3.2c1 0 1.7-.6 1.7-1.5s-.7-1.4-1.7-1.4H9.6z" fill="#FFFFFF"/></svg>""";
     public const string Ups = """<svg viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg"><path d="M11.668 14.544l-.028-5.226c.138-.055.387-.111.608-.111.995 0 1.41.774 1.41 2.682 0 1.853-.47 2.765-1.438 2.765-.22 0-.441-.055-.552-.11zM3.124 7.438c4.203-3.843 9.29-4.866 14.018-4.866 1.3 0 2.544.083 3.76.194h-.028v11.253c0 2.184-.774 3.926-2.295 5.171-1.355 1.134-5.447 2.959-6.581 3.456-1.161-.525-5.253-2.378-6.581-3.456-1.493-1.244-2.295-3.014-2.295-5.171V7.438zm12.664 2.599c.028.912.276 1.576 1.687 2.406.747.442 1.051.747 1.051 1.272 0 .581-.387.94-1.023.94-.553 0-1.189-.304-1.631-.691v1.576c.553.304 1.217.525 1.88.525 1.687 0 2.433-1.189 2.461-2.267.028-.995-.249-1.742-1.659-2.571-.608-.387-1.134-.636-1.106-1.244 0-.581.525-.802.995-.802.581 0 1.161.332 1.521.691V8.378c-.304-.221-.94-.581-1.88-.553-1.135.028-2.296.829-2.296 2.212zm-5.834 9.484h1.714l-.028-3.594c.166.028.415.083.774.083 1.908 0 2.986-1.687 2.986-4.175 0-2.461-1.106-4.009-3.152-4.009-.94 0-1.687.221-2.295.608v11.087zm-5.945-6.166c0 1.797.829 2.71 2.516 2.71 1.051 0 1.908-.249 2.571-.691V7.991H7.41v6.387c-.194.138-.47.221-.802.221-.774 0-.885-.719-.885-1.189V7.991H4.009v5.364zM22.12 2.295v11.723c0 2.516-.94 4.645-2.765 6.111-1.549 1.3-6.332 3.429-7.355 3.871-1.023-.442-5.806-2.571-7.355-3.843-1.797-1.465-2.765-3.594-2.765-6.111V2.295C4.756.747 8.074 0 12 0s7.244.747 10.12 2.295zm-.304.221c-2.71-1.465-6-2.184-9.788-2.184s-7.079.746-9.788 2.184v11.502c0 2.433.912 4.452 2.627 5.862 1.576 1.3 6.581 3.484 7.161 3.76.581-.249 5.585-2.433 7.161-3.733 1.714-1.41 2.627-3.429 2.627-5.862V2.516zm-2.433 20.295c0 .47-.387.829-.829.829a.831.831 0 0 1-.829-.829c0-.47.387-.829.829-.829.441 0 .801.359.829.829zm-.166 0a.679.679 0 0 0-.664-.691c-.359 0-.664.332-.664.691 0 .359.304.664.664.664a.673.673 0 0 0 .664-.664zm-.553.055c.028.055.304.442.304.442h-.221s-.276-.387-.276-.415h-.028v.415h-.194v-.995l.304-.028c.249 0 .332.166.332.304s-.083.25-.221.277zm.027-.276c0-.055 0-.138-.166-.138h-.083v.304h.028c.194 0 .221-.083.221-.166z" fill="#351C15"/></svg>""";
     public const string FedEx = """<svg viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg"><path d="M22.498 14.298c-.016-.414.345-.751.75-.755a.745.745 0 0 1 .752.755.755.755 0 0 1-.751.745c-.395.002-.759-.346-.751-.745zm.759-.083c.067-.02.164-.042.162-.13.007-.09-.086-.133-.162-.134h-.163v.263c0 .001.165-.002.163.001zm-.163.107v.418h-.14v-.91h.327c.156-.021.294.092.286.253a.218.218 0 0 1-.156.19c.162.083.108.322.173.467h-.156a2.355 2.355 0 0 1-.04-.205c-.018-.093-.047-.229-.17-.213h-.124zm.76-.024a.603.603 0 0 0-.605-.632c-.338-.012-.62.302-.605.632a.619.619 0 0 0 .605.622.61.61 0 0 0 .605-.622zm-5.052-.579l-.878 1.008h-1.306l1.559-1.745-1.56-1.75h1.355l.902.997.878-.998h1.306l-1.543 1.743 1.559 1.753h-1.371l-.901-1.008zm-4.703-.352v-.827h1.904v-1.506l1.724 1.948-1.724 1.941v-1.556h-1.904zm1.56 1.36h-3.2V9.044h3.224v1.024H13.77v1.163h1.888v.958h-1.904v1.522h1.904v1.016zm-5.705-.655c-.54.017-.878-.552-.877-1.04-.01-.507.307-1.123.878-1.105.579-.025.871.6.845 1.103.023.501-.29 1.062-.846 1.042zM4.743 12.41c.076-.358.403-.67.78-.663a.788.788 0 0 1 .803.663H4.743zm15.182.564l1.815-2.047h-2.125l-.74.844-.763-.844h-4.037v-.548h1.912V8.741H10.84v2.58c-.362-.448-.981-.559-1.526-.492-.782.123-1.427.762-1.634 1.514-.254-.958-1.179-1.588-2.157-1.554-.781.009-1.6.365-1.987 1.071v-.818h-1.87v-.9h2.043v-1.4H0v6.287h1.666v-2.644h1.666a7.59 7.59 0 0 0-.082.622c-.013 1.232 1.042 2.27 2.274 2.236a2.204 2.204 0 0 0 2.157-1.432H6.254c-.14.268-.441.38-.73.36-.457.009-.83-.417-.829-.86h2.914c.083 1.027.988 1.966 2.043 1.947a1.53 1.53 0 0 0 1.19-.639v.41h7.215l.754-.86.754.86h2.192l-1.832-2.055z" fill="#4D148C"/></svg>""";
+    public const string Dhl = """<svg viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg"><rect width="24" height="24" rx="4" fill="#FFCC00"/><path d="M2.5 15.2l1.1-1.5h2.2l-1.1 1.5H2.5zm1.4-2.5L5 11.2h2.2l-1.1 1.5H3.9zm2.7 2.5l1.9-5.8h3.7c1.6 0 2.2.8 1.8 2.2-.4 1.4-1.4 2.3-3.1 2.3H9l-.5 1.3H6.6zm3.1-2.8h1c.7 0 1.1-.3 1.3-.9.2-.6-.1-.8-.7-.8h-1l-.6 1.7zm3.5 2.8l1.9-5.8h2l-.7 2.1h1.7l.7-2.1h2l-1.9 5.8h-2l.8-2.3h-1.7l-.8 2.3h-2z" fill="#D40511"/></svg>""";
+    public const string EasyPost = """<svg viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg"><rect width="24" height="24" rx="5" fill="#1D4ED8"/><path d="M5.5 8.5L12 5l6.5 3.5v7L12 19l-6.5-3.5v-7z" fill="none" stroke="#FFFFFF" stroke-width="1.8" stroke-linejoin="round"/><path d="M5.5 8.5L12 12l6.5-3.5M12 12v7" stroke="#FFFFFF" stroke-width="1.8" stroke-linejoin="round"/></svg>""";
+    public const string Shipmondo = """<svg viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg"><rect width="24" height="24" rx="5" fill="#0F172A"/><path d="M6.5 14.5c1.1 1 2.8 1.5 4.8 1.5 2.5 0 4.2-1.1 4.2-2.8 0-1.5-1.1-2.2-3.4-2.6l-1.6-.3c-1.1-.2-1.5-.5-1.5-1 0-.6.7-1.1 1.8-1.1 1.2 0 2.3.4 3.2 1l1.2-1.7c-1.1-.8-2.6-1.3-4.3-1.3-2.5 0-4.3 1.2-4.3 3 0 1.5 1 2.4 3.2 2.8l1.6.3c1.2.2 1.7.5 1.7 1.1 0 .6-.7 1.1-1.9 1.1-1.4 0-2.6-.4-3.6-1.2l-1.1 1.2z" fill="#38BDF8"/></svg>""";
     public const string Avalara = """<svg viewBox="0 0 32 32" xmlns="http://www.w3.org/2000/svg"><path d="M16.0598 24.0195C16.0598 24.0195 14.3928 22.0652 13.4066 21.0094L12.0214 24.1318C14.0171 26.9623 15.3319 29.4108 16.0598 30.5789C17.4685 28.2876 20.92 21.5036 28.0341 15.1463L27.2358 13.3717C22.6105 16.6514 18.666 20.8297 16.0598 24.0195Z" fill="#059BD2"/><path d="M26.4379 31.4999H32.0964L27.1188 20.0883C25.6631 21.5709 24.4187 23.031 23.3152 24.4238L26.4379 31.4999Z" fill="#FF6600"/><path d="M18.525 0.5H18.5016H13.5709H13.5475L0 31.5H5.65847L15.4493 9.39565L15.9189 8.20507H16.1771L16.6467 9.39565L19.5581 15.9551C20.8495 14.7196 22.2582 13.5065 23.7374 12.3609L18.525 0.5Z" fill="#FF6600"/></svg>""";
+    public const string TaxJar = """<svg viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg"><rect width="24" height="24" rx="5" fill="#16A34A"/><path d="M8 6.5h8v2H8v-2zm-.5 3h9l.7 8.2a1.3 1.3 0 0 1-1.3 1.3H8.1a1.3 1.3 0 0 1-1.3-1.3l.7-8.2z" fill="none" stroke="#FFFFFF" stroke-width="1.6" stroke-linejoin="round"/><path d="M10 13.2h4M12 11.2v4" stroke="#FFFFFF" stroke-width="1.6" stroke-linecap="round"/></svg>""";
     public const string ShipBob = """<svg viewBox="0 0 17 20" xmlns="http://www.w3.org/2000/svg"><path d="M2.43039697,9.12487395 L2.43039697,13.7135057 L8.500015,17.3844602 L14.5759924,13.7135057 L14.5759924,7.68268687 L9.39536915,10.8030597 C8.82614373,11.1438375 8.17376628,11.1438375 7.60454086,10.8030597 L0.556416649,6.5486878 C-0.185472216,6.09636717 -0.185472216,4.96224512 0.556416649,4.51656541 L7.60454086,0.255675529 C8.17376628,-0.0852251765 8.82614373,-0.0852251765 9.39536915,0.255675529 L14.5759924,3.38908429 L12.1903812,4.82463044 L8.500015,2.60238089 L6.77314058,3.65127776 L3.65199984,5.54566249 L5.29572223,6.53552894 L8.500015,8.48906707 L15.049227,4.54276016 C15.4202315,4.32643825 15.925503,4.352633 16.2963875,4.54927811 C16.6993088,4.76560002 17,5.1917259 17,5.71623583 L17,14.1134368 C17,14.7689205 16.6801107,15.339179 16.1300834,15.6735617 L9.39536915,19.7443245 C8.83262311,20.0852252 8.17376628,20.0852252 7.60454086,19.7443245 L0.869826599,15.6735617 C0.319799337,15.339179 0.00638938737,14.7754384 0.00638938737,14.1134368 L0.00638938737,12.7826697 L0.00638938737,7.66965098 L2.43039697,9.12487395 Z" fill="#175CFF"/></svg>""";
     public const string ShipMonk = """<svg viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg"><circle cx="12" cy="6" r="3" fill="#00C853"/><path d="M12 10c-4 0-6 2-6 4v2h12v-2c0-2-2-4-6-4z" fill="#00C853"/><path d="M8 20l4-4 4 4" stroke="#00C853" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>""";
     public const string ShipHero = """<svg viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg"><path d="M12 2L4 6v6c0 5.55 3.84 10.74 8 12 4.16-1.26 8-6.45 8-12V6l-8-4z" fill="#FF6B35"/><path d="M9 12l2 2 4-4" stroke="white" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>""";
@@ -40,7 +48,11 @@ public static class ProviderBrandLogoCatalog
             ["braintree"] = Braintree,
             ["paypal"] = PayPal,
             ["worldpay"] = WorldPay,
-            ["amazonpay"] = AmazonPay
+            ["amazonpay"] = AmazonPay,
+            ["mollie"] = Mollie,
+            ["quickpay"] = Quickpay,
+            ["shoppay"] = ShopPay,
+            ["revolut"] = Revolut
         };
 
     private static readonly IReadOnlyDictionary<string, string> PaymentMethodIcons =
@@ -59,7 +71,14 @@ public static class ProviderBrandLogoCatalog
             ["bancontact"] = Bancontact,
             ["sepa"] = Sepa,
             ["eps"] = Eps,
-            ["p24"] = P24
+            ["p24"] = P24,
+            ["przelewy24"] = P24,
+            ["shoppay"] = ShopPay,
+            ["shop-pay"] = ShopPay,
+            ["revolut"] = Revolut,
+            ["revolut-pay"] = Revolut,
+            ["mollie"] = Mollie,
+            ["quickpay"] = Quickpay
         };
 
     private static readonly IReadOnlyDictionary<string, string> PaymentMethodTypeIcons =
@@ -77,13 +96,18 @@ public static class ProviderBrandLogoCatalog
         new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
         {
             ["ups"] = Ups,
-            ["fedex"] = FedEx
+            ["fedex"] = FedEx,
+            ["dhl"] = Dhl,
+            ["easypost"] = EasyPost,
+            ["shipmondo"] = Shipmondo
         };
 
     private static readonly IReadOnlyDictionary<string, string> TaxProviderIcons =
         new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
         {
-            ["avalara"] = Avalara
+            ["avalara"] = Avalara,
+            ["stripe-tax"] = Stripe,
+            ["taxjar"] = TaxJar
         };
 
     private static readonly IReadOnlyDictionary<string, string> FulfilmentProviderIcons =
@@ -139,6 +163,26 @@ public static class ProviderBrandLogoCatalog
             return AmazonPay;
         }
 
+        if (Contains(normalized, "mollie"))
+        {
+            return Mollie;
+        }
+
+        if (Contains(normalized, "quickpay"))
+        {
+            return Quickpay;
+        }
+
+        if (Contains(normalized, "shoppay") || Contains(normalized, "shopify"))
+        {
+            return ShopPay;
+        }
+
+        if (Contains(normalized, "revolut"))
+        {
+            return Revolut;
+        }
+
         return null;
     }
 
@@ -173,7 +217,11 @@ public static class ProviderBrandLogoCatalog
             if (Contains(normalizedMethodAlias, "bancontact")) return Bancontact;
             if (Contains(normalizedMethodAlias, "sepa")) return Sepa;
             if (Contains(normalizedMethodAlias, "eps")) return Eps;
-            if (Contains(normalizedMethodAlias, "p24")) return P24;
+            if (Contains(normalizedMethodAlias, "p24") || Contains(normalizedMethodAlias, "przelewy")) return P24;
+            if (Contains(normalizedMethodAlias, "shoppay") || Contains(normalizedMethodAlias, "shop-pay")) return ShopPay;
+            if (Contains(normalizedMethodAlias, "revolut")) return Revolut;
+            if (Contains(normalizedMethodAlias, "mollie")) return Mollie;
+            if (Contains(normalizedMethodAlias, "quickpay")) return Quickpay;
         }
 
         return GetPaymentProviderIconHtml(providerAlias);
@@ -205,6 +253,21 @@ public static class ProviderBrandLogoCatalog
             return FedEx;
         }
 
+        if (Contains(normalized, "dhl"))
+        {
+            return Dhl;
+        }
+
+        if (Contains(normalized, "easypost"))
+        {
+            return EasyPost;
+        }
+
+        if (Contains(normalized, "shipmondo"))
+        {
+            return Shipmondo;
+        }
+
         return null;
     }
 
@@ -224,7 +287,11 @@ public static class ProviderBrandLogoCatalog
             return exact;
         }
 
-        return Contains(normalized, "avalara") ? Avalara : null;
+        if (Contains(normalized, "avalara")) return Avalara;
+        if (Contains(normalized, "stripe")) return Stripe;
+        if (Contains(normalized, "taxjar")) return TaxJar;
+
+        return null;
     }
 
     /// <summary>

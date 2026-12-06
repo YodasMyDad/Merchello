@@ -32,6 +32,12 @@ public class CreatePaymentSessionParameters
     public required string CancelUrl { get; init; }
 
     /// <summary>
+    /// Optional webhook URL for providers that accept per-payment callback URLs (e.g., Mollie, Quickpay).
+    /// When omitted, Merchello derives it from ReturnUrl origin + provider WebhookPath.
+    /// </summary>
+    public string? WebhookUrl { get; init; }
+
+    /// <summary>
     /// Whether to request vaulting during payment session creation (provider-specific).
     /// </summary>
     public bool SavePaymentMethod { get; init; }

@@ -56,7 +56,7 @@ Source of truth is `src/Merchello/Client/src/checkout/*`, compiled via `npm run 
 ### Payment Engine (`PaymentHost`), Security & Adapter Registry
 - `PaymentHost` (`engine/payment-host.ts`, installed on `window.MerchelloPayment`) maps `IntegrationType` (`Redirect=0`, `HostedFields=10`, `Widget=20`, `DirectForm=30`), dynamically loads provider SDKs + compiled adapter scripts, renders `DirectForm` inputs via XSS-safe DOM APIs (`createFormFields`, scoped `clearErrors`, `aria-invalid`), resolves adapters by `{provider}:{method}` first then `{provider}`, and supplies full customer billing/shipping context (`getCustomerContext`) and vault choices (`getVaultSettings`).
 - `safeRedirect(url, { allowExternal })` (`utils/security.js`) restricts navigation to same-origin `/checkout*` paths unless `allowExternal: true` is explicitly passed for provider redirects. Rich HTML policies and icons are sanitized via DOMPurify (`sanitizeRichHtml` / `sanitizeIconHtml`).
-- All 9 payment adapters are written in strict TypeScript under `src/Merchello/Client/src/checkout/adapters/` against `IMerchelloPaymentAdapter` / `IMerchelloExpressAdapter` (`types/payment-adapter.types.ts`) and bundled into standalone IIFE chunks under `/App_Plugins/Merchello/js/checkout/adapters/*.js`. Express adapters query `POST /api/merchello/checkout/express/quote` for live wallet shipping/tax updates before capture.
+- All 10 payment adapters are written in strict TypeScript under `src/Merchello/Client/src/checkout/adapters/` against `IMerchelloPaymentAdapter` / `IMerchelloExpressAdapter` (`types/payment-adapter.types.ts`) and bundled into standalone IIFE chunks under `/App_Plugins/Merchello/js/checkout/adapters/*.js`. Express adapters query `POST /api/merchello/checkout/express/quote` for live wallet shipping/tax updates before capture.
 
 | Adapter File (`adapters/`) | Registry & Keys | Notes |
 | --- | --- | --- |
@@ -69,6 +69,7 @@ Source of truth is `src/Merchello/Client/src/checkout/*`, compiled via `npm run 
 | `paypal-unified-adapter.ts` | `MerchelloPaymentAdapters['paypal']` & `MerchelloExpressAdapters['paypal', 'paypal:{paypal,paylater}']` | Unified (`supportsStandard: true`), single SDK load, `fundingSource` support, `onShippingAddressChange` quotes. |
 | `worldpay-payment-adapter.ts` | `MerchelloPaymentAdapters['worldpay']` | Access Checkout SDK v2 + end-to-end 3DS challenge iframe (`POST/GET /api/merchello/checkout/worldpay/3ds-return` + `challengeReference` verification). |
 | `worldpay-express-adapter.ts` | `MerchelloExpressAdapters['worldpay', 'worldpay:{applepay,googlepay}']` | Express only (`supportsStandard: false`); flat `ApplePayPaymentContact` + live `/express/quote` callbacks. |
+| `shoppay-payment-adapter.ts` | `MerchelloPaymentAdapters['shoppay:shoppay', 'shoppay']` | Shopify Shop Pay Component (`shop-pay-payment-request.js`) widget adapter; `create-order` / `capture-order` session + submission flow. |
 
 ### Analytics & Confirmation Hardening
 - `analytics.js` + `engine/analytics-bridge.ts` expose `window.MerchelloCheckout` (`on`, `onAny`, `off`, `emit`, `engine`, `mapToGA4Item`, `mapToMetaContents`, `getContentIds`, `getTotalQuantity`) emitting `checkout:begin`, `checkout:shipping_selected`, `checkout:coupon_applied`, `checkout:purchase`, `checkout:error`. Custom merchant scripts hook via `CheckoutSettings.CustomScriptUrl`.
@@ -113,7 +114,7 @@ Source of truth is `src/Merchello/Client/src/checkout/*`, compiled via `npm run 
 
 ---
 
-## 4. Built-In Payment Providers (6 Providers)
+## 4. Built-In Payment Providers (10 Providers)
 
 ### Provider Contract (`IPaymentProvider` / `PaymentProviderBase`)
 Providers inherit `PaymentProviderBase` (`src/Merchello.Core/Payments/Providers/PaymentProviderBase.cs`) and are discovered via `ExtensionManager`:
@@ -136,6 +137,10 @@ Providers inherit `PaymentProviderBase` (`src/Merchello.Core/Payments/Providers/
 | `paypal` | `PayPalServerSDK 2.4.0` + REST v2/v3 | `clientId`, `clientSecret`, `webhookId`, `brandName?` | `paypal` (`Widget`, express), `paylater` (`Widget`, standard) | Yes / Full+Partial / Yes / Yes / Yes |
 | `worldpay` | Access Worldpay REST (`WP-Api-Version: 2025-01-01`), Checkout SDK v2 | `serviceKey`, `clientKey`, `merchantEntity`, `merchantId`, `narrativeLine1?`, `appleMerchantId?`, `googleMerchantId?`, `defaultCurrency` (`GBP`) | `cards` (`HostedFields`+3DS), express `Widget`: `applepay`, `googlepay` | Yes / Full+Partial / No / No / Yes |
 | `amazonpay` | `Amazon.Pay.API.SDK 2.8.0` (Checkout v2, `AmazonSignatureAlgorithm.V2`) | `publicKeyId`, `privateKey` (PEM), `storeId`, `region` (`NA`/`EU`/`JP`) | `amazonpay` (`Redirect`, non-express) | No / No / No / No / No |
+| `mollie` | Mollie Payments API v2 (REST) | `apiKey`, `profileId?`, `webhookSigningSecret?`, `captureMode` | `mollie` (`Redirect`), optional `creditcard`, `ideal`, `bancontact`, `klarna`, `banktransfer`, `eps`, `przelewy24` | Yes / Full+Partial / Yes / No / Yes |
+| `quickpay` | Quickpay Payment API v10 (REST) | `apiKey`, `privateKey`, `autoCapture`, `language`, `paymentMethods?` | `quickpay` (`Redirect`), optional `creditcard`, `mobilepay`, `klarna`, `viabill` | Yes / Full+Partial / Yes / No / Yes |
+| `revolut` | Revolut Merchant API (`2025-12-04`, REST) | `secretKey`, `webhookSigningSecret?`, `captureMode`, `apiVersion` | `revolut` (`Redirect`) | Yes / Full+Partial / Yes / No / Yes |
+| `shoppay` | Shopify Commerce Components (Storefront + Admin GraphQL, `shop-pay-payment-request.js`) | `shopDomain`, `shopId`, `clientId`, `storefrontAccessToken`, `adminAccessToken?`, `webhookSecret?`, `apiVersion` | `shoppay` (`Widget`) | No / Full+Partial* / No / No / Yes |
 
 ### Provider-Specific Quirks & Edge Cases
 - **Stripe:** Maps Radar risk score directly (`0–99`) or level (`normal=10`, `elevated=60`, `highest=90`); extracts settlement currency/rate/amount from `BalanceTransaction`. Webhook signature checks `Stripe-Signature` via `EventUtility.ConstructEvent(..., throwOnApiVersionMismatch: false)` and honors `X-Merchello-Skip-Validation: true` in admin webhook simulation; handles `checkout.session.completed`, `payment_intent.succeeded`, `payment_intent.payment_failed`, `charge.refunded`, `charge.dispute.created`, `charge.dispute.closed`. Payment Links create a one-off `Price` + `PaymentLink`. Vault creates `SetupIntent` (`usage=off_session`, `RequiresProviderCustomerId=true`), charges with `OffSession=true, Confirm=true`, and converts `authentication_required` into `RequiresAction`.
@@ -143,6 +148,10 @@ Providers inherit `PaymentProviderBase` (`src/Merchello.Core/Payments/Providers/
 - **PayPal:** Payment Links (`SupportsPaymentLinks = true`) use Invoicing API v2 (`/v2/invoicing/invoices` draft → send with `send_to_recipient: false` → extract `payer-view` HATEOAS link; deactivate cancels the invoice). Vault (`RequiresProviderCustomerId = false`) uses direct REST `/v3/vault/setup-tokens` → redirect approval → `/v3/vault/payment-tokens` → `/v2/checkout/orders` with `PAYMENT_METHOD_TOKEN`; checkout save sets `StoreInVault=OnSuccess, UsageType=Merchant`. Webhooks verify via REST `/v1/notifications/verify-webhook-signature` (requires all 5 `PAYPAL-*` headers) and handle `CHECKOUT.ORDER.APPROVED`, `PAYMENT.CAPTURE.COMPLETED`, `PAYMENT.CAPTURE.DENIED`, `PAYMENT.CAPTURE.REFUNDED`.
 - **WorldPay:** Sends `application/vnd.worldpay.payments-v7+json`. Card 3DS uses HAL v3 authentication returning `3ds_challenge` (`RequiresAction`) + verify step. Refunds try cancel first, then fall back to refund. Webhooks are IP-whitelisted (validates JSON `EventType != null`) handling `authorized`, `sentForSettlement`, `refused`, `refundFailed`, `chargebackOpened`.
 - **Amazon Pay:** Normalizes literal `\n` in PEM `privateKey`. Creates Checkout Session (`CheckoutMode.ProcessOrder`, `AuthorizeWithCapture`; updates session if redirect URL is initially omitted). Payment is finalized on return inside `CheckoutPaymentsOrchestrationService.HandleReturnAsync` (`amazonCheckoutSessionId`/`checkoutSessionId` → `CompleteCheckoutSession` → `CreateCharge(CaptureNow=true)`).
+- **Mollie:** Supports both Classic `application/x-www-form-urlencoded` (`id=tr_*`, fail-closed verified by `GET /v2/payments/{id}`) and Next-Gen JSON webhooks (`X-Mollie-Signature` HMAC-SHA256). `PaymentWebhookController` scopes Braintree form extraction to `providerAlias == "braintree"` so Mollie form webhooks pass raw body through directly.
+- **Quickpay:** Generates 20-char alphanumeric `order_id` while storing full `invoice_id` in `variables`; signs callbacks via `QuickPay-Checksum-Sha256` HMAC-SHA256 using `privateKey`; inspects `operations[]` with `qp_status_code == "20000"`.
+- **Revolut:** Verifies `Revolut-Signature` + `Revolut-Request-Timestamp` (`v1.{timestamp}.{rawBody}`, ±5 min replay window, comma-separated rotated signatures) and fetches `GET /orders/{orderId}` for authoritative amount/currency/ext_ref.
+- **Shop Pay:** *Refunds require `adminAccessToken` (`shopPayPaymentRequestReceipt` → `refundCreate`). Webhooks verify Base64 `X-Shopify-Hmac-Sha256` and deduplicate via `X-Shopify-Webhook-Id`.
 
 ---
 
