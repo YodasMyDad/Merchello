@@ -61,14 +61,14 @@ npx @openapitools/openapi-generator-cli generate \
 
 Registration differs slightly between Umbraco 17 and Umbraco 18 because Umbraco 18 replaced Swashbuckle with native `Microsoft.AspNetCore.OpenApi`:
 
-- **Umbraco 17 (`17.x`):** Merchello configures Swashbuckle in `MerchelloBuilderExtensions.Host.cs`, registers `MerchelloOperationSecurityFilter` (`BackOfficeSecurityRequirementsOperationFilterBase`) for backoffice OAuth in Swagger UI, and registers `CustomOperationHandler` (`IOperationIdHandler`, delegating to `UmbracoOperationId()`) for collision-free operation IDs. Extend `SwaggerGenOptions` in your host app if needed:
+- **Umbraco 17 (Merchello `2.x`):** Merchello configures Swashbuckle in `MerchelloBuilderExtensions.Host.cs`, registers `MerchelloOperationSecurityFilter` (`BackOfficeSecurityRequirementsOperationFilterBase`) for backoffice OAuth in Swagger UI, and registers `CustomOperationHandler` (`IOperationIdHandler`, delegating to `UmbracoOperationId()`) for collision-free operation IDs. Extend `SwaggerGenOptions` in your host app if needed:
   ```csharp
   builder.Services.Configure<SwaggerGenOptions>(opt =>
   {
       // Custom Swashbuckle options (Umbraco 17)
   });
   ```
-- **Umbraco 18 (`18.x`):** Merchello registers both documents natively via `builder.AddBackOfficeOpenApiDocument("merchello", ...)` (with `.WithBackOfficeAuthentication()`) and `builder.AddBackOfficeOpenApiDocument("merchello-storefront", ...)`. Extend `OpenApiOptions` in your host app if needed:
+- **Umbraco 18 (Merchello `3.x`):** Merchello registers both documents natively via `builder.AddBackOfficeOpenApiDocument("merchello", ...)` (with `.WithBackOfficeAuthentication()`) and `builder.AddBackOfficeOpenApiDocument("merchello-storefront", ...)`. Extend `OpenApiOptions` in your host app if needed:
   ```csharp
   builder.Services.Configure<OpenApiOptions>("merchello", opt =>
   {

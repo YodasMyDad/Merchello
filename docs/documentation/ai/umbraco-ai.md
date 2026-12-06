@@ -19,14 +19,14 @@ Integration is split cleanly into two layers so core Merchello has **zero runtim
 
 | `Umbraco.Community.Merchello.AI` | Umbraco CMS | `Umbraco.AI.Core` |
 | --- | --- | --- |
-| **`17.x`** | `[17.4.0, 18.0.0)` *(17.8.2+ recommended)* | `[17.9.0, 18.0.0)` |
-| **`18.x`** | `[18.0.0, 19.0.0)` | `[18.9.0, 19.0.0)` |
+| **`2.x`** | `[17.4.0, 18.0.0)` *(17.8.2+ recommended)* | `[17.9.0, 18.0.0)` |
+| **`3.x`** | `[18.0.0, 19.0.0)` | `[18.9.0, 19.0.0)` |
 
 Install `Umbraco.Community.Merchello.AI` matching your Merchello major version alongside `Umbraco.Community.Merchello` and the Umbraco.AI packages you want to use:
 
 ```bash
-# Umbraco 17 LTS (use --version 18.0.0 for Umbraco 18)
-dotnet add package Umbraco.Community.Merchello.AI --version 17.0.0
+# Umbraco 17 LTS (use --version 3.0.0 for Umbraco 18)
+dotnet add package Umbraco.Community.Merchello.AI --version 2.0.0
 dotnet add package Umbraco.AI
 dotnet add package Umbraco.AI.Prompt
 dotnet add package Umbraco.AI.Agent.Copilot

@@ -1,9 +1,9 @@
 <Project>
 
   <PropertyGroup>
-    <Version Condition="'$(Version)' == ''">18.0.0-dev</Version>
+    <Version Condition="'$(Version)' == ''">3.0.0-dev</Version>
     <Authors>Lee Messenger</Authors>
-    <Copyright>Copyright © $([System.DateTime]::UtcNow.ToString('yyyy')) Lee Messenger</Copyright>
+    <Copyright>Copyright Â© $([System.DateTime]::UtcNow.ToString('yyyy')) Lee Messenger</Copyright>
     <PackageProjectUrl>https://github.com/YodasMyDad/Merchello</PackageProjectUrl>
     <RepositoryUrl>https://github.com/YodasMyDad/Merchello</RepositoryUrl>
     <RepositoryType>git</RepositoryType>

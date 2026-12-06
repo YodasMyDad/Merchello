@@ -5,22 +5,22 @@
 - **.NET 10 SDK** (`net10.0`; see [Merchello.csproj](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello/Merchello.csproj))
 - **Umbraco v17 LTS (`17.4.0+`) or Umbraco v18 (`18.0.0+`)**
 
-Merchello aligns its major version with Umbraco CMS. All 6 NuGet packages (`Umbraco.Community.Merchello`, `.Core`, `.Core.Sqlite`, `.Core.SqlServer`, `.AI`, and `.StarterSite`) ship in lockstep on [nuget.org](https://www.nuget.org/packages/Umbraco.Community.Merchello) and [GitHub Releases](https://github.com/YodasMyDad/Merchello/releases):
+Each Merchello major version targets one Umbraco CMS major release line. All 6 NuGet packages (`Umbraco.Community.Merchello`, `.Core`, `.Core.Sqlite`, `.Core.SqlServer`, `.AI`, and `.StarterSite`) ship in lockstep on [nuget.org](https://www.nuget.org/packages/Umbraco.Community.Merchello) and [GitHub Releases](https://github.com/YodasMyDad/Merchello/releases):
 
 | Merchello Release Line | Umbraco CMS Range | `Umbraco.AI.Core` (optional) | Example Version |
 | --- | --- | --- | --- |
-| **`17.x`** | `[17.4.0, 18.0.0)` | `[17.9.0, 18.0.0)` | `17.0.0` |
-| **`18.x`** | `[18.0.0, 19.0.0)` | `[18.9.0, 19.0.0)` | `18.0.0` |
+| **`2.x`** | `[17.4.0, 18.0.0)` | `[17.9.0, 18.0.0)` | `2.0.0` |
+| **`3.x`** | `[18.0.0, 19.0.0)` | `[18.9.0, 19.0.0)` | `3.0.0` |
 
-> **Upgrading from `v1.0.x`?** Read the [Upgrading Guide (v1.x → v17 / v18)](./upgrading.md) before updating packages.
+> **Upgrading from `v1.0.x`?** Read the [Upgrading Guide (v1.x → v2 / v3)](./upgrading.md) before updating packages.
 
 ## Option 1: Starter Site Template (New Projects)
 
 Scaffolds a working store mirroring [src/Merchello.Site](https://github.com/YodasMyDad/Merchello/tree/main/src/Merchello.Site) (generated via [prepare-starter-template.ps1](https://github.com/YodasMyDad/Merchello/blob/main/scripts/prepare-starter-template.ps1)) with Merchello referenced as a NuGet package and pre-exported uSync content:
 
 ```bash
-# Umbraco 17 LTS (replace 17.0.0 with 18.0.0 for Umbraco 18)
-dotnet new install Umbraco.Community.Merchello.StarterSite::17.0.0
+# Umbraco 17 LTS (replace 2.0.0 with 3.0.0 for Umbraco 18)
+dotnet new install Umbraco.Community.Merchello.StarterSite::2.0.0
 dotnet new merchello-starter -n MyStore
 ```
 
@@ -35,11 +35,11 @@ See the [Starter Site Walkthrough](./starter-site-walkthrough.md) or watch the [
 ## Option 2: NuGet Package (Existing Project)
 
 ```bash
-# Umbraco 17 LTS (replace 17.0.0 with 18.0.0 for Umbraco 18)
-dotnet add package Umbraco.Community.Merchello --version 17.0.0
+# Umbraco 17 LTS (replace 2.0.0 with 3.0.0 for Umbraco 18)
+dotnet add package Umbraco.Community.Merchello --version 2.0.0
 
 # Optional: Native Umbraco.AI integration
-dotnet add package Umbraco.Community.Merchello.AI --version 17.0.0
+dotnet add package Umbraco.Community.Merchello.AI --version 2.0.0
 ```
 
 ### Register in Program.cs
@@ -115,7 +115,7 @@ On boot, `AddMerchello()` runs three `UmbracoApplicationStartedNotification` han
 
 ## Next Steps
 
-- [Upgrading (v1.x to v17 / v18)](./upgrading.md) — migrating existing v1.x stores or moving from Umbraco 17 to Umbraco 18
+- [Upgrading (v1.x to v2 / v3)](./upgrading.md) — migrating existing v1.x stores or moving from Umbraco 17 to Umbraco 18
 - [Starter Site Walkthrough](./starter-site-walkthrough.md) — controllers, views, and routing in `Merchello.Site`
 - [Project Structure](./project-structure.md) — solution layout and layering rules
 - [Configuration Reference](./configuration-reference.md) — all `appsettings.json` keys and defaults

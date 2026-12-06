@@ -67,7 +67,7 @@ nav:
 
   - Getting Started:
     - Installing Merchello: getting-started/installation.md
-    - Upgrading (v1.x to v17 / v18): getting-started/upgrading.md
+    - Upgrading (v1.x to v2 / v3): getting-started/upgrading.md
     - Project Structure: getting-started/project-structure.md
     - Seed Data: getting-started/seed-data.md
     - Configuration Reference: getting-started/configuration-reference.md

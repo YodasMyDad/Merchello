@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: "Version to release (example: 17.0.0, 18.0.0, or 18.0.0-rc.1)"
+        description: "Version to release (example: 2.0.0, 3.0.0, or 3.0.0-rc.1)"
         required: true
         type: string
       ref:
@@ -188,7 +188,7 @@ jobs:
 
           # Verify replacement succeeded
           if grep -q "Umbraco.Community.Merchello" "${PROJECT_DIR}/Merchello.Site.Web.csproj"; then
-            echo "✓ PackageReference to Umbraco.Community.Merchello added"
+            echo "âœ“ PackageReference to Umbraco.Community.Merchello added"
           else
             echo "ERROR: Failed to add PackageReference to Umbraco.Community.Merchello"
             exit 1
@@ -246,7 +246,7 @@ jobs:
               echo "ERROR: Expected package ${pkg_id}.${VERSION}.nupkg was not found."
               exit 1
             fi
-            echo "✓ Found ${pkg_id}.${VERSION}.nupkg"
+            echo "âœ“ Found ${pkg_id}.${VERSION}.nupkg"
           done
 
       - name: Create and push release tag

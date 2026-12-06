@@ -4,26 +4,26 @@ Enterprise ecommerce for **Umbraco v17 LTS & v18** (`net10.0`) with an integrate
 
 ## Version Compatibility & Quick Start
 
-Merchello follows Umbraco's major versioning convention — match your Merchello major version to your Umbraco CMS version (all 6 packages ship in lockstep on [nuget.org](https://www.nuget.org/packages/Umbraco.Community.Merchello) and [GitHub Releases](https://github.com/YodasMyDad/Merchello/releases)):
+Merchello ships dedicated major release lines per Umbraco major version (all 6 packages ship in lockstep on [nuget.org](https://www.nuget.org/packages/Umbraco.Community.Merchello) and [GitHub Releases](https://github.com/YodasMyDad/Merchello/releases)):
 
 | Merchello Version | Umbraco CMS | `Umbraco.AI.Core` (optional) | Branch |
 | --- | --- | --- | --- |
-| **`17.x`** | `[17.4.0, 18.0.0)` (Umbraco 17 LTS) | `[17.9.0, 18.0.0)` | `v17/main` *(tracked by `main`)* |
-| **`18.x`** | `[18.0.0, 19.0.0)` (Umbraco 18) | `[18.9.0, 19.0.0)` | `v18/main` |
+| **`2.x`** | `[17.4.0, 18.0.0)` (Umbraco 17 LTS) | `[17.9.0, 18.0.0)` | `v17/main` *(tracked by `main`)* |
+| **`3.x`** | `[18.0.0, 19.0.0)` (Umbraco 18) | `[18.9.0, 19.0.0)` | `v18/main` |
 
 ```bash
-# Option 1: Scaffold a complete starter site (use ::17.0.0 for U17 or ::18.0.0 for U18)
-dotnet new install Umbraco.Community.Merchello.StarterSite::17.0.0
+# Option 1: Scaffold a complete starter site (use ::2.0.0 for U17 or ::3.0.0 for U18)
+dotnet new install Umbraco.Community.Merchello.StarterSite::2.0.0
 dotnet new merchello-starter -n MyStore
 
-# Option 2: Add to an existing Umbraco project (use 17.0.0 for U17 or 18.0.0 for U18)
-dotnet add package Umbraco.Community.Merchello --version 17.0.0
+# Option 2: Add to an existing Umbraco project (use 2.0.0 for U17 or 3.0.0 for U18)
+dotnet add package Umbraco.Community.Merchello --version 2.0.0
 
 # Optional: Native Umbraco.AI integration
-dotnet add package Umbraco.Community.Merchello.AI --version 17.0.0
+dotnet add package Umbraco.Community.Merchello.AI --version 2.0.0
 ```
 
-> **Upgrading from `v1.0.x`?** See the [Upgrading Guide (v1.x → v17 / v18)](getting-started/upgrading.md) for breaking changes, security defaults, and migration steps.
+> **Upgrading from `v1.0.x`?** See the [Upgrading Guide (v1.x → v2 / v3)](getting-started/upgrading.md) for breaking changes, security defaults, and migration steps.
 
 Register Merchello in `Program.cs` ([starter example](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Site/Program.cs)):
 
@@ -48,7 +48,7 @@ Add core store settings to `appsettings.json` ([full example](https://github.com
 }
 ```
 
-**Recommended path:** [Installation](getting-started/installation.md) → [Upgrading (v1.x → v17 / v18)](getting-started/upgrading.md) → [Starter Site Walkthrough](getting-started/starter-site-walkthrough.md) → [Project Structure](getting-started/project-structure.md) → [Configuration Reference](getting-started/configuration-reference.md) → [Seed Data](getting-started/seed-data.md).
+**Recommended path:** [Installation](getting-started/installation.md) → [Upgrading (v1.x → v2 / v3)](getting-started/upgrading.md) → [Starter Site Walkthrough](getting-started/starter-site-walkthrough.md) → [Project Structure](getting-started/project-structure.md) → [Configuration Reference](getting-started/configuration-reference.md) → [Seed Data](getting-started/seed-data.md).
 
 ## Documentation Map
 
