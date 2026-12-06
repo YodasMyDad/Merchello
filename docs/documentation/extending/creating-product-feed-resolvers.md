@@ -1,3 +1,7 @@
+---
+description: Implement IProductFeedValueResolver to populate custom labels and attributes in Google Shopping XML product feeds.
+---
+
 # Creating Product Feed Value Resolvers
 
 Product feed value resolvers compute per-product values at feed generation time for Google Shopping XML feeds (and other exports). Resolvers can populate both **custom labels** (`g:custom_label_0`–`g:custom_label_4`) and **custom fields** (`<g:{attribute}>`).

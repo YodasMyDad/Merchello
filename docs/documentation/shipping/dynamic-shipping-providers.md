@@ -1,8 +1,22 @@
+---
+description: Compare and configure live carrier shipping providers (FedEx, UPS, DHL Express, EasyPost, Shipmondo), test sandbox quotes, and troubleshoot missing rates.
+---
+
 # Dynamic Shipping Providers
 
-Dynamic shipping providers fetch live rates from carrier APIs at checkout using package weights, dimensions, and full origin/destination addresses. Merchello includes built-in **FedEx**, **UPS**, **DHL Express**, **EasyPost**, and **Shipmondo** providers and discovers custom `IShippingProvider` implementations via `ExtensionManager`.
+Dynamic shipping providers fetch live rates from carrier APIs at checkout using package weights, dimensions, and full origin/destination addresses. Merchello ships with five built-in dynamic providers — **FedEx**, **UPS**, **DHL Express**, **EasyPost**, and **Shipmondo** — and auto-discovers custom `IShippingProvider` plugins via `ExtensionManager`.
 
-## Flat Rate vs Dynamic Providers
+## Choosing a Dynamic Shipping Provider
+
+| Provider | Key | Type | Regional Strengths | Negotiated Rates | Package Units Sent | Sandbox Auth |
+|----------|-----|------|--------------------|------------------|--------------------|--------------|
+| **[FedEx](#fedex)** | `fedex` | Direct carrier | North America & global express | Yes (account rates) | Metric (`kg`, rounded `cm`) | `environment: sandbox` + test account `740561073` |
+| **[UPS](#ups)** | `ups` | Direct carrier | North America, Europe & global | Optional (`useNegotiatedRates`) | Metric (`kg`, rounded `cm`) | `environment: sandbox` (same Client ID/Secret) |
+| **[DHL Express](#dhl-express)** | `dhl` | Direct carrier | International & cross-border EU/UK/APAC | Yes (account rates) | Metric (`kg`, `cm`; defaults `10×10×10 cm`) | `environment: sandbox` (MyDHL Basic Auth) |
+| **[EasyPost](#easypost)** | `easypost` | Multi-carrier aggregator | US & global (USPS, UPS, FedEx, DHL, 100+ carriers) | Yes (`rate` / `list_rate` / `retail_rate`) | Auto-converts metric to `oz` / `in` | Key prefix (`EZTK*` test vs `EZAK*` live) |
+| **[Shipmondo](#shipmondo)** | `shipmondo` | Multi-carrier aggregator | Nordics & Europe (GLS, PostNord, DAO, Bring, DHL) | Yes (carrier agreements) | Auto-converts to `grams` / rounded `cm` | `environment: sandbox` (`sandbox.shipmondo.com`) |
+
+### Flat Rate vs Dynamic Providers
 
 | Aspect | Flat Rate (`UsesLiveRates = false`) | Dynamic (`UsesLiveRates = true`) |
 | ------ | ----------------------------------- | -------------------------------- |
@@ -12,7 +26,25 @@ Dynamic shipping providers fetch live rates from carrier APIs at checkout using 
 | Warehouse control | Assigned `ShippingOption` records | `WarehouseProviderConfig` (enablement, exclusions, markup %, transit overrides) |
 
 !!! important "Never attach fixed costs to a dynamic provider key"
-    Dynamic providers (`ConfigCapabilities.UsesLiveRates = true`) must not rely on fixed-cost entries in the database. For a fixed-price carrier-named option (e.g., "FedEx Ground $8.99"), create it with `ProviderKey = "flat-rate"`.
+    Dynamic providers (`ConfigCapabilities.UsesLiveRates = true`) must not rely on fixed-cost entries in the database. For a fixed-price carrier-named option (e.g., `"FedEx Ground $8.99"`), create it with `ProviderKey = "flat-rate"`.
+
+## Step-by-Step Setup & Sandbox Testing
+
+Dynamic carriers require a **two-step setup** (global credentials + per-warehouse enablement):
+
+1. **Step 1 — Configure global credentials (`Merchello > Providers > Shipping`):**
+   - Click the **Setup Instructions** (`?`) button on your chosen carrier for portal steps.
+   - Click **Configure**, enter your **sandbox** credentials (keep `environment = sandbox`, or use an `EZTK*` key for EasyPost), and save.
+   - Toggle the provider **Enabled** globally.
+2. **Step 2 — Enable on each fulfilling warehouse (`WarehouseProviderConfig`):**
+   - Open **Merchello > Shipping** (in **Simple Mode**) or **Merchello > Warehouses > [Warehouse]** (in **Advanced Mode**).
+   - Confirm the warehouse has a complete **origin address** (especially **country** and **postal/ZIP code** — carriers reject quotes without them).
+   - Enable the carrier under the warehouse's carrier settings and optionally configure **service exclusions** (e.g., hide overnight options), a **percentage markup** (e.g., `+10%` to cover packaging/handling), or **transit-day overrides**.
+3. **Set product weights and dimensions:** Configure at least one package weight (and dimensions for accurate dimensional weight) on each shippable product. See [Package Configuration](package-configuration.md).
+4. **Verify with the backoffice Test modal:** Return to **Merchello > Providers > Shipping**, click **Test** on the carrier card, and submit a sample origin/destination quote. Verify that services and rates return cleanly before testing checkout.
+5. **Switch to production:** Update `environment` to `production` (or switch EasyPost to an `EZAK*` key), replace any sandbox account numbers (such as FedEx's `740561073`) with your live shipper account, and re-run **Test**.
+
+---
 
 ## Built-in Dynamic Providers
 
@@ -33,8 +65,8 @@ Dynamic shipping providers fetch live rates from carrier APIs at checkout using 
 
 **Supported service types (8):** `FEDEX_GROUND` (FedEx Ground), `FEDEX_2_DAY` (FedEx 2Day), `FEDEX_2_DAY_AM` (FedEx 2Day A.M.), `STANDARD_OVERNIGHT` (FedEx Standard Overnight), `PRIORITY_OVERNIGHT` (FedEx Priority Overnight), `FIRST_OVERNIGHT` (FedEx First Overnight), `INTERNATIONAL_ECONOMY` (FedEx International Economy), `INTERNATIONAL_PRIORITY` (FedEx International Priority).
 
-!!! note "Sandbox testing"
-    Never use a production account number in `sandbox` mode — use your own sandbox API key/secret with FedEx's test account number `740561073`.
+!!! note "FedEx sandbox trap"
+    Never enter your real production FedEx account number while `environment` is set to `sandbox` — FedEx will reject the request. Pair your sandbox API Key/Secret with FedEx's official test account `740561073`.
 
 ### UPS
 
@@ -96,7 +128,9 @@ Nordic/European multi-carrier aggregator using Shipmondo API v3 (`POST /quotes/l
 | `apiKey` | API Key | Yes | Sensitive (encrypted) |
 | `environment` | Environment | Yes | `sandbox` (default) or `production` |
 | `carrierCodes` | Carrier Codes Filter | No | Optional comma-separated filter (e.g., `gls,postnord,dao,bring,dhl`) |
-| `includeVat` | Use VAT-Inclusive Prices | No | `false` (default, uses `price_before_vat` net rates) or `true` (uses `price`) |
+| `includeVat` | Use VAT-Inclusive Prices | No | `false` (default, uses `price_before_vat` net rates) or `true` (uses `price` and sets `RatesIncludeTax = true`) |
+
+---
 
 ## Rate Fetching, Caching & Currency
 
@@ -139,37 +173,15 @@ var quotes = await shippingQuoteService.GetQuotesForWarehouseAsync(
 
 Set `ProductRoot.AllowExternalCarrierShipping = false` to suppress all dynamic carrier options for any shipping group containing that product (flat-rate options only). `DefaultOrderGroupingStrategy` enforces this automatically; custom strategies must enforce it too.
 
-## Creating a Custom Dynamic Provider
+## Troubleshooting Missing Carrier Rates
 
-Extend [`ShippingProviderBase`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Shipping/Providers/ShippingProviderBase.cs) (passing `ICurrencyService` to the base constructor) and set `ConfigCapabilities.UsesLiveRates = true`. `ExtensionManager` discovers implementations automatically (pass external assemblies to `AddMerchello(pluginAssemblies)` if not loaded at startup):
+If live carrier quotes don't appear at checkout, walk through this checklist:
 
-```csharp
-public class MyCarrierProvider(ICurrencyService currencyService) : ShippingProviderBase(currencyService)
-{
-    public override ShippingProviderMetadata Metadata => new()
-    {
-        Key = "mycarrier",
-        DisplayName = "My Carrier",
-        SupportsRealTimeRates = true,
-        RequiresFullAddress = true,
-        ConfigCapabilities = new ProviderConfigCapabilities
-        {
-            UsesLiveRates = true,
-            RequiresGlobalConfig = true
-        }
-    };
-
-    public override bool IsAvailableFor(ShippingQuoteRequest request) =>
-        !request.IsEstimateMode && request.Packages.Any(p => p.WeightKg > 0);
-
-    public override async Task<ShippingRateQuote?> GetRatesAsync(
-        ShippingQuoteRequest request,
-        CancellationToken ct = default)
-    {
-        // Call carrier API and return ShippingRateQuote with ServiceLevels
-    }
-}
-```
+1. **Check `AllowExternalCarrierShipping`:** If *any* product in the shipping group has `AllowExternalCarrierShipping = false`, **all** dynamic carrier rates are suppressed for that entire group.
+2. **Check both enablement toggles:** The provider must be enabled globally in **Merchello > Providers > Shipping** **and** enabled on the fulfilling warehouse (`WarehouseProviderConfig`) without excluding all returned services.
+3. **Check addresses & packages:** Confirm both the warehouse origin address and customer destination address include a valid country and postal/ZIP code, and that shippable products have package weights configured.
+4. **Account for the 10-minute quote cache:** Quotes are cached under prefix `shipping-quote:` (tag `shipping-quotes`) for 10 minutes. After editing credentials, markups, or exclusions, test with a slightly different destination/quantity or clear the cache so you aren't seeing a stale result.
+5. **Check currency exchange rates & logs:** If the carrier returns rates in a currency different from your store currency (for example, Shipmondo returning `DKK` on a `EUR` store), verify an active [Exchange Rate Provider](../multi-currency/exchange-rate-providers.md) has a rate for that pair, and inspect application logs for carrier API error details.
 
 ## IShippingProvider Reference
 
@@ -182,9 +194,14 @@ Full contract: [`IShippingProvider.cs`](https://github.com/YodasMyDad/Merchello/
 | Filtered & warehouse rates | `GetRatesForServicesAsync(request, serviceTypes, options, ct)`, `GetRatesForAllServicesAsync(request, warehouseConfig, ct)`, `GetAvailableServicesAsync(originCountry, originPostal, destCountry, destPostal, ct)` | Service filtering, per-warehouse markup/exclusions, route discovery |
 | Delivery dates | `GetAvailableDeliveryDatesAsync(...)`, `CalculateDeliveryDateSurchargeAsync(...)`, `ValidateDeliveryDateAsync(...)` | Optional customer delivery-date selection and surcharges |
 
-## Related Topics
+## Building a Custom Dynamic Provider
 
-- [Shipping Overview](shipping-overview.md)
-- [Flat Rate Shipping](flat-rate-shipping.md)
-- [Package Configuration](package-configuration.md)
-- [Creating Shipping Providers](../extending/creating-shipping-providers.md)
+Extend `ShippingProviderBase` and set `ConfigCapabilities.UsesLiveRates = true` — `ExtensionManager` discovers it automatically and exposes it under **Merchello > Providers > Shipping**. See [Creating Shipping Providers](../extending/creating-shipping-providers.md) for the complete walkthrough.
+
+## Next Steps
+
+- [Shipping Overview](shipping-overview.md) — flat-rate vs dynamic architecture and selection keys
+- [Package Configuration](package-configuration.md) — configuring box weights, dimensions, and HS codes
+- [Flat Rate Shipping](flat-rate-shipping.md) — pairing flat-rate options as a resilient fallback
+- [Caching](../caching/caching.md) — invalidating the `shipping-quotes` cache tag
+- [Creating Shipping Providers](../extending/creating-shipping-providers.md) — building a custom carrier integration

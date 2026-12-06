@@ -1,3 +1,7 @@
+---
+description: Create draft, phone, and B2B backoffice orders, set payment due dates, record timeline notes, and batch mark invoices paid.
+---
+
 # Manual / Backoffice Orders
 
 Create phone, B2B, or sales-assisted orders directly from the backoffice via `IInvoiceService.CreateManualOrderAsync()` (`POST /umbraco/api/v1/orders/manual`).
@@ -52,7 +56,7 @@ What `CreateManualOrderAsync()` does:
 4. Returns `OperationResult<CreateManualOrderResultDto>` with the new `InvoiceId` and `InvoiceNumber`.
 
 !!! warning "Factories and tax groups"
-    Add catalog products, discounts, shipping costs, and full tax recalculation through the [invoice edit flow](invoice-editing.md), which delegates entity creation to [`InvoiceFactory`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Accounting/Factories/InvoiceFactory.cs) and [`LineItemFactory`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Accounting/Factories/LineItemFactory.cs)—never instantiate `new LineItem {}` directly (see [Factories](../advanced/factories.md) and [AGENTS.md](https://github.com/YodasMyDad/Merchello/blob/main/AGENTS.md)). Set `TaxGroupId` on custom items so tax providers can tax them; omitting it marks the item non-taxable.
+    Add catalog products, discounts, shipping costs, and full tax recalculation through the [invoice edit flow](invoice-editing.md), which delegates entity creation to [`InvoiceFactory`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Accounting/Factories/InvoiceFactory.cs) and [`LineItemFactory`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Accounting/Factories/LineItemFactory.cs)—never instantiate `new LineItem {}` directly (see [Factories](../advanced/factories.md)). Set `TaxGroupId` on custom items so tax providers can tax them; omitting it marks the item non-taxable.
 
 ## Draft Workflow and Source Tracking
 

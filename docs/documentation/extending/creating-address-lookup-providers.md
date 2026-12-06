@@ -1,3 +1,7 @@
+---
+description: Build a custom checkout address autocomplete provider by extending AddressLookupProviderBase.
+---
+
 # Creating Custom Address Lookup Providers
 
 Address lookup providers power checkout address autocomplete and resolution. Merchello ships with a built-in getAddress.io provider (`getaddress`) for UK addresses; implement a custom provider to integrate Google Places, Loqate, SmartyStreets, or regional APIs.

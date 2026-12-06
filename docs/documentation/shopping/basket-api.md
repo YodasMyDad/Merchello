@@ -1,140 +1,142 @@
-# Basket Storefront API
+---
+description: Integrate Add to Cart, mini-cart badges, quantity updates, item availability, and shipping estimates in JavaScript using Merchello's cookie-backed Storefront Basket API.
+---
 
-[`StorefrontApiController`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello/Controllers/StorefrontApiController.cs) exposes cookie-backed REST endpoints at `/api/merchello/storefront` for headless and JavaScript-driven storefronts. No authentication is required — anonymous baskets are identified by the `MerchBasketId` cookie.
+# Basket API (JavaScript)
 
-For the underlying service contract, see [Basket Service](./basket-service.md).
+[`StorefrontApiController`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello/Controllers/StorefrontApiController.cs) exposes cookie-backed JSON endpoints at `/api/merchello/storefront` for interactive Umbraco sites and headless storefronts. No authentication is required — anonymous baskets are tracked automatically via the `MerchBasketId` `HttpOnly` cookie.
 
-## Basket Mutation Endpoints
+!!! info "Which should I use? C# Service vs. REST API"
+    - **Use the Basket REST API (this page)** from browser JavaScript — Add to Basket buttons, mini-cart drawers, live quantity steppers, shipping estimators, and headless frontends.
+    - **Use the [C# Basket Service (`ICheckoutService`)](./basket-service.md)** when rendering server-side Razor pages, merging a guest cart on member login, or modifying baskets in backend C# code.
 
-All four basket mutations return `BasketOperationResultDto` (summary count and store-currency total, **not** the full line-item list). Call `GET /basket` when you need updated line items and display amounts.
+## Copy-Paste JavaScript Recipes
 
-```json
-{
-  "success": true,
-  "message": "Added to basket",
-  "itemCount": 1,
-  "total": 29.99,
-  "formattedTotal": "$29.99"
-}
-```
+### 1. Add to Cart (`POST /basket/add`)
 
-### Add to Basket — `POST /basket/add`
-
-Validates the product variant, `AvailableForPurchase`, and add-ons, adds product + linked add-on line items, and applies an active Google auto-discount if present.
-
-```json
-{
-  "productId": "variant-guid",
-  "quantity": 1,
-  "addons": [
-    { "optionId": "option-guid", "valueId": "value-guid" }
-  ]
-}
-```
-
-- `productId`: product **variant** ID (not `ProductRoot.Id`).
-- `quantity`: defaults to `1` (must be `> 0`).
-- `addons`: optional non-variant option selections.
-
-On validation failure, returns **`400 Bad Request`** with `BasketOperationResultDto`:
-
-```json
-{
-  "success": false,
-  "message": "This product is currently out of stock",
-  "itemCount": 0,
-  "total": 0,
-  "formattedTotal": "$0.00"
-}
-```
-
-### Update Quantity — `POST /basket/update`
-
-```json
-{
-  "lineItemId": "line-item-guid",
-  "quantity": 3
-}
-```
-
-Setting `quantity <= 0` removes that line item. Returns `200 OK` with `BasketOperationResultDto` (`"Quantity updated"`).
-
-### Remove Item — `DELETE /basket/{lineItemId}`
-
-Removes the line item and any linked add-on or product discount line items. Returns `200 OK` with `BasketOperationResultDto` (`"Item removed"`).
-
-### Clear Basket — `POST /basket/clear`
-
-Deletes the current basket if one exists. Returns `200 OK` with `BasketOperationResultDto` (`"Basket cleared"`, `itemCount: 0`, `total: 0`).
-
-## Basket Read Endpoints
-
-### Get Basket — `GET /basket`
-
-Returns `StorefrontBasketDto` with line items, store-currency totals, display-currency totals, tax-inclusive display totals (when `DisplayPricesIncTax` is enabled), `isTaxEstimated`, and optional per-item availability.
-
-| Query Param | Type | Default | Purpose |
-|-------------|------|---------|---------|
-| `includeAvailability` | `bool` | `false` | Include `allItemsAvailable` and `itemAvailability` (keyed by line item ID) in the same call |
-| `countryCode` | `string?` | Current location | Country override for availability check |
-| `regionCode` | `string?` | Current location | Region/state override for availability check |
-
-### Get Basket Count — `GET /basket/count`
-
-Lightweight mini-cart endpoint returning `BasketCountDto` (`{ itemCount, total, formattedTotal }`).
-
-### Estimated Shipping — `GET /basket/estimated-shipping`
-
-Query params: `countryCode?`, `regionCode?` (defaults to current customer location). Auto-selects the cheapest option per warehouse group and returns `200 OK` with `EstimatedShippingDto`:
-
-- **Success:** `success: true`, store/display/tax-inclusive shipping, updated `displayTax`, updated `displayTotal` (use directly rather than adding shipping to a previous total), and `groupCount`.
-- **Failure:** `200 OK` with `{ "success": false, "message": "No shipping location available" }` (or `"Basket is empty"` / grouping error).
-
-## Availability Endpoints
-
-### Product Availability — `GET /products/{productId}/availability`
-
-Query params: `countryCode?`, `regionCode?`, `quantity` (default `1`). Returns `404 Not Found` (`{ "message": "Product not found" }`) if the variant does not exist, or `200 OK` with `ProductAvailabilityDto`:
-
-```json
-{
-  "canShipToLocation": true,
-  "hasStock": true,
-  "availableStock": 15,
-  "message": "In Stock",
-  "showStockLevels": true
-}
-```
-
-### Basket Availability — `GET /basket/availability`
-
-Query params: `countryCode?`, `regionCode?`. Returns `BasketAvailabilityDto` (`{ allItemsAvailable, items: [{ lineItemId, productId, canShipToLocation, hasStock, message }] }`).
-
-## Context, Country, and Currency Endpoints
-
-| Method | Endpoint | Request / Behavior | Response DTO |
-|--------|----------|--------------------|--------------|
-| `GET` | `/context` | Single-call storefront bootstrap | `StorefrontContextDto` (`country`, `regionCode`, `regionName`, `currency`, `basket`) |
-| `GET` | `/shipping/countries` | Available shipping countries + current selection | `ShippingCountriesDto` (`countries`, `current`, `currentRegionCode`, `currentRegionName`, `currency`) |
-| `GET` | `/shipping/country` | Current shipping country preference | `CountryDto` (`code`, `name`) |
-| `POST` | `/shipping/country` | `{ countryCode, regionCode? }`; sets location & mapped currency cookies and updates basket currency preference | `SetCountryResultDto` (`countryCode`, `countryName`, `currencyCode`, `currencySymbol`) |
-| `GET` | `/shipping/countries/{countryCode}/regions` | Available shipping regions for a country | `RegionDto[]` (`countryCode`, `regionCode`, `name`) |
-| `GET` | `/currency` | Current display currency | `StorefrontCurrencyDto` (`currencyCode`, `currencySymbol`, `decimalPlaces`) |
-| `POST` | `/currency` | `{ currencyCode }`; updates basket display currency preference and writes `Merchello.Currency` cookie | `StorefrontCurrencyDto` |
-
-> **Note:** `POST /shipping/country` and `POST /currency` update the basket's display currency preference (`Basket.Currency` / `CurrencySymbol`) after verifying an exchange rate exists — stored basket amounts always remain in store currency.
+Pass the selected **`Product.Id`** (the variant ID, **not** `ProductRoot.Id`) and any optional non-variant add-on selections. Active [Google Auto Discounts](../advanced/google-auto-discount.md) are applied automatically if present.
 
 ```javascript
-const ctx = await fetch('/api/merchello/storefront/context').then(r => r.json());
-// ctx.country   -> { code: "GB", name: "United Kingdom" }
-// ctx.currency  -> { currencyCode: "GBP", currencySymbol: "£", decimalPlaces: 2 }
-// ctx.basket    -> { itemCount: 3, total: 45.00, formattedTotal: "£45.00" }
+async function addToBasket(variantId, quantity = 1, addons = []) {
+    const res = await fetch('/api/merchello/storefront/basket/add', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+            productId: variantId, // Variant Product.Id, NOT ProductRoot.Id
+            quantity,
+            addons                // Optional: [{ optionId: '...', valueId: '...' }]
+        })
+    });
+
+    const data = await res.json();
+    if (!res.ok || !data.success) {
+        throw new Error(data.message || 'Could not add item to basket');
+    }
+
+    // { success: true, message: "Added to basket", itemCount: 1, total: 29.99, formattedTotal: "£29.99" }
+    return data;
+}
 ```
 
-## Status Codes
+### 2. Mini-Cart Badge Count (`GET /basket/count`)
 
-| Status | When | Body Shape |
-|--------|------|------------|
-| `200 OK` | Request succeeded (or `basket/estimated-shipping` soft failure) | Endpoint-specific DTO (`BasketOperationResultDto` and `EstimatedShippingDto` include `success` and `message`) |
-| `400 Bad Request` | `POST /basket/add`, `POST /shipping/country`, or `POST /currency` failed validation or rate lookup | `BasketOperationResultDto` for `basket/add`; `{ "message": "..." }` for country/currency |
-| `404 Not Found` | Unknown `productId` on `GET /products/{productId}/availability` | `{ "message": "Product not found" }` |
+Use the lightweight `/basket/count` endpoint to keep a header cart badge updated without transferring full line items (or call `GET /api/merchello/storefront/context` to fetch country, currency, and basket count in a single bootstrap request):
+
+```javascript
+async function refreshMiniCart() {
+    const { itemCount, formattedTotal } = await fetch('/api/merchello/storefront/basket/count')
+        .then(r => r.json());
+
+    document.querySelector('#cart-count').textContent = itemCount;
+    document.querySelector('#cart-total').textContent = formattedTotal;
+}
+```
+
+### 3. Load Full Cart with Availability, Update Quantity & Remove Item
+
+All basket mutation endpoints (`add`, `update`, `DELETE`, `clear`) return a compact summary (`BasketOperationResultDto`). Whenever you need updated line items, display-currency totals, and per-item stock/shipping checks, follow a mutation with `GET /basket?includeAvailability=true`:
+
+```javascript
+async function loadBasket() {
+    return fetch('/api/merchello/storefront/basket?includeAvailability=true')
+        .then(r => r.json());
+    // Returns StorefrontBasketDto: items[], displaySubTotal, formattedDisplayTotal,
+    // allItemsAvailable, itemAvailability: { [lineItemId]: { canShipToLocation, hasStock, message } }
+}
+
+async function updateQuantity(lineItemId, quantity) {
+    await fetch('/api/merchello/storefront/basket/update', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ lineItemId, quantity }) // quantity <= 0 removes that row
+    });
+    return loadBasket();
+}
+
+async function removeItem(lineItemId) {
+    // Also removes linked add-on and product discount line items
+    await fetch(`/api/merchello/storefront/basket/${lineItemId}`, { method: 'DELETE' });
+    return loadBasket();
+}
+
+async function clearBasket() {
+    await fetch('/api/merchello/storefront/basket/clear', { method: 'POST' });
+    return loadBasket();
+}
+```
+
+!!! tip "Use `DELETE /basket/{lineItemId}` instead of quantity `0` for product removals"
+    `DELETE /basket/{lineItemId}` automatically cleans up linked add-on line items and product-scoped discounts attached to the removed item.
+
+### 4. Estimated Shipping on the Cart Page (`GET /basket/estimated-shipping`)
+
+Show a pre-checkout shipping estimate without writing to checkout session state. Merchello picks the cheapest option per warehouse group and returns the recalculated `formattedDisplayTotal` directly:
+
+```javascript
+async function estimateShipping(countryCode = '', regionCode = '') {
+    const params = new URLSearchParams();
+    if (countryCode) params.set('countryCode', countryCode);
+    if (regionCode) params.set('regionCode', regionCode);
+
+    const data = await fetch(`/api/merchello/storefront/basket/estimated-shipping?${params}`)
+        .then(r => r.json());
+
+    if (!data.success) {
+        return { error: data.message }; // Soft failure (HTTP 200), e.g. "Basket is empty"
+    }
+
+    // Use data.formattedDisplayTotal directly rather than adding shipping in JS
+    return {
+        shipping: data.formattedDisplayEstimatedShipping,
+        tax: data.formattedDisplayTax,
+        total: data.formattedDisplayTotal,
+        groupCount: data.groupCount
+    };
+}
+```
+
+## Endpoint & Status Code Quick Reference
+
+Base path: `/api/merchello/storefront`
+
+| Method | Endpoint | Purpose |
+|--------|----------|---------|
+| `GET` | `/basket` | Full basket DTO (`?includeAvailability=true&countryCode=&regionCode=`) |
+| `GET` | `/basket/count` | Lightweight `{ itemCount, total, formattedTotal }` summary |
+| `POST` | `/basket/add` | Add product variant + optional add-ons (`400` on validation/stock error) |
+| `POST` | `/basket/update` | Change line item quantity |
+| `DELETE` | `/basket/{lineItemId}` | Remove line item plus linked add-ons/discounts |
+| `POST` | `/basket/clear` | Delete the current basket |
+| `GET` | `/basket/availability` | Per-item stock & region availability for the basket |
+| `GET` | `/basket/estimated-shipping` | Cheapest shipping estimate + recalculated totals (soft errors return `200` with `success: false`) |
+
+!!! note "Cross-origin / headless SPAs"
+    If your frontend runs on a different origin from Umbraco, configure CORS with credentials enabled and pass `credentials: 'include'` on `fetch()` calls so the `MerchBasketId` and storefront preference cookies are sent and stored.
+
+For complete JSON schemas (including country, currency, upsells, and saved payment method endpoints), see the [Storefront API Reference](../api/storefront-api.md).
+
+## Next Steps
+
+- [Checkout Flow](../checkout/checkout-flow.md) — link shoppers to `/checkout` or build a custom headless checkout
+- [Basket Service (C#)](./basket-service.md) — server-side `ICheckoutService` usage and login merging
+- [Storefront API Reference](../api/storefront-api.md) — full request/response DTO schemas

@@ -1,3 +1,7 @@
+---
+description: Add custom server-side, file-download, or Lit sidebar actions to Merchello backoffice entity dropdowns via IMerchelloAction and ExtensionManager.
+---
+
 # Actions System
 
 The actions system adds custom items to the backoffice **Actions** dropdown on invoices, orders, products, variants, customers, warehouses, and suppliers. When no actions match a page's category, the dropdown hides automatically.
@@ -299,3 +303,9 @@ Used internally by the backoffice dropdown (`ActionsApiController`):
 | `src/Merchello.Core/Actions/ActionResolver.cs` | Discovery, deduplication, and caching |
 | `src/Merchello/Controllers/ActionsApiController.cs` | Backoffice API endpoints |
 | `src/Merchello/Client/src/shared/modals/action-sidebar-modal.element.ts` | Sidebar modal loader |
+
+## Related Guides
+
+- [Extension Manager](../extending/extension-manager.md)
+- [Backoffice Overview](../backoffice/backoffice-overview.md)
+- [Admin API Overview](../api/admin-api.md)

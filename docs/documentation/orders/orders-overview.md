@@ -1,3 +1,7 @@
+---
+description: Understand Merchello's Invoice, Order, and Shipment hierarchy, order status transitions, and invoice source tracking.
+---
+
 # Orders and Invoices Overview
 
 Merchello models commerce transactions as a three-level hierarchy: **Invoices** (financial contract) contain **Orders** (per-warehouse fulfilment units), and Orders contain **Shipments** (packages). A single checkout produces one invoice and one order per warehouse group.

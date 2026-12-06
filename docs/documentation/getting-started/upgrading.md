@@ -1,3 +1,7 @@
+---
+description: Upgrade Merchello from v1.x to v2.x (Umbraco 17 LTS) or v3.x (Umbraco 18) — quick triage table, step-by-step checklist, breaking changes, and security hardening notes.
+---
+
 # Upgrading Merchello (v1.x to v2 / v3)
 
 Starting after `v1.0.1`, Merchello uses **sequential major versions** — one dedicated major release line per Umbraco CMS major version:
@@ -8,7 +12,20 @@ Starting after `v1.0.1`, Merchello uses **sequential major versions** — one de
 | **`3.x.x`** | `v18/main` | `[18.0.0, 19.0.0)` (Umbraco 18) | `[18.9.0, 19.0.0)` | `net10.0` |
 | **`4.x.x`** *(future)* | `v19/main` | Umbraco 19 | Matching `19.x` | Upcoming |
 
-> **Why separate `2.x` (Umbraco 17) and `3.x` (Umbraco 18) packages?** Both Umbraco 17 and Umbraco 18 target `net10.0`, so NuGet cannot ship separate compiled assemblies for both inside one package. Umbraco 18 introduced binary-breaking changes (`IEfCoreScope<T>` → `IEFCoreScope<T>`, removal of Swashbuckle in favor of `Microsoft.AspNetCore.OpenApi`, expanded `IPublishedElement`, and `ContentFinderByUrlNew` → `ContentFinderByUrl`). Dedicated major release lines let NuGet resolve the exact compatible build cleanly for every site.
+## Quick Triage: What Affects Your Upgrade?
+
+Not every breaking change applies to every site. Find your setup below to jump straight to what requires action:
+
+| Your Setup | What Affects You | Action Needed |
+| --- | --- | --- |
+| **Standard store** (default checkout views, no custom C# providers) | 4 automatic EF Core migrations; existing stores stay in Advanced Mode | Back up DB, update NuGet packages, boot app ([Step-by-Step Checklist](#step-by-step-upgrade-checklist-v10x-v200)). |
+| **Non-Admin editors, store managers, or Management API users** | Dedicated `SectionAccessMerchello` policy (previously `SectionAccessContent`) | Grant **Merchello** section under **Settings > User Groups** ([§1](#1-backoffice-signalr-authorization-policy)). |
+| **Custom `~/Views/Checkout/*` views or custom payment adapters** | Checkout rewritten from Alpine.js to self-hosted Light-DOM Lit | Update overridden views/RGB CSS vars and register adapters on `window.MerchelloPaymentAdapters` ([§2](#2-checkout-frontend-rewrite-alpinejs-removed-light-dom-lit)). |
+| **Digital products, SFTP suppliers, WorldPay/Braintree, or multi-node hosting** | Fail-closed security defaults & Data Protection encryption | Set `DownloadTokenSecret` (≥32 chars), SFTP `HostFingerprint`, WorldPay `webhookSecret`, and persistent Data Protection keys ([§3](#3-fail-closed-security-operational-hardening)). |
+| **Upgrading Umbraco 17 (`v2.x`) → Umbraco 18 (`v3.x`)** | Umbraco 18 binary-breaking APIs (`IEFCoreScope<T>`, native OpenAPI, `ContentFinderByUrl`) | Update NuGet packages to `3.x` and update custom C#/backoffice references ([Umbraco 17 → 18](#upgrading-from-umbraco-17-v2x-to-umbraco-18-v3x)). |
+
+!!! info "Why separate `2.x` (Umbraco 17) and `3.x` (Umbraco 18) packages?"
+    Both Umbraco 17 and Umbraco 18 target `net10.0`, so NuGet cannot ship separate compiled assemblies for both inside one package. Umbraco 18 introduced binary-breaking changes (`IEfCoreScope<T>` → `IEFCoreScope<T>`, removal of Swashbuckle in favor of `Microsoft.AspNetCore.OpenApi`, expanded `IPublishedElement`, and `ContentFinderByUrlNew` → `ContentFinderByUrl`). Dedicated major release lines let NuGet resolve the exact compatible build cleanly for every site.
 
 All 6 packages in a release line ship together in lockstep:
 
@@ -26,7 +43,7 @@ All 6 packages in a release line ship together in lockstep:
 - **6 built-in shipping providers** — added **DHL Express**, **EasyPost**, and **Shipmondo** alongside Flat Rate, FedEx, and UPS.
 - **4 built-in tax providers** — added **Stripe Tax** and **TaxJar** alongside Manual and Avalara AvaTax.
 - **Native Umbraco.AI companion package (`Umbraco.Community.Merchello.AI`)** — entity adapters, 11 permission-gated read-only Copilot tools across 5 scopes, and `MerchelloKnowledgeSet`.
-- **Store Modes (`Simple` vs `Advanced`) & Setup Wizard** (existing v1.x stores auto-stay in Advanced Mode).
+- **Store Modes (`Simple` vs `Advanced`) & Setup Wizard** (existing v1.x stores stay in Advanced Mode automatically).
 - **UCP `v2026-08-25`** — catalog search/lookup, carts, persistent sessions & idempotency, buyer consent, AP2 mandates, and RFC 9421 signing.
 - **Umbraco 18 (`v3.0.0`)** — native `Microsoft.AspNetCore.OpenApi`, `IEFCoreScope<T>`, culture- and segment-variant Element Type properties (`MerchelloPublishedElement` / `MerchelloVariantPublishedProperty`), and `@umbraco-cms/backoffice` v18.
 
@@ -85,7 +102,7 @@ The built-in single-page checkout was rewritten from Alpine.js + CDN import maps
   - `OrderTermsHtmlExtensions.RenderOrderTermsText` now outputs `data-terms-key="{key}"` instead of Alpine `@click.prevent.stop`.
 - **If you built a custom checkout payment adapter:**
   - 22 legacy JS files under `/App_Plugins/Merchello/js/checkout/` were removed (`index.js`, `payment.js`, `single-page-analytics.js`, `adapters/adapter-interface.js`, `stores/*`, `components/*`, `services/*`, `utils/*`).
-  - The 10 built-in adapter URLs (`/App_Plugins/Merchello/js/checkout/adapters/{stripe,braintree,paypal,worldpay,shoppay}-*.js`) are served at stable paths as compiled IIFE bundles, along with `analytics.js`, `confirmation.js`, and `post-purchase.js`.
+  - The **10** built-in adapter URLs (`/App_Plugins/Merchello/js/checkout/adapters/{stripe,braintree,paypal,worldpay,shoppay}-*.js`, including `shoppay-payment-adapter.js`) remain at stable paths as compiled IIFE bundles, along with `analytics.js`, `confirmation.js`, and `post-purchase.js`.
   - Register custom adapters on `window.MerchelloPaymentAdapters` / `window.MerchelloExpressAdapters` (or via `window.MerchelloCheckout.registerAdapter` / `registerExpressAdapter`) instead of importing `adapter-interface.js` or reading `Alpine.store('checkout')`.
 - **Client JS globals:**
   - `window.MerchelloSinglePageAnalytics` was removed (subscribe via `window.MerchelloCheckout.on(...)`).
@@ -97,7 +114,7 @@ See [Checkout Frontend Asset Pipeline](../advanced/checkout-asset-pipeline.md) a
 
 - **Digital download signing:** `Merchello:DownloadTokenSecret` must be configured with **>= 32 characters** when generating download links (`DownloadLinkFactory` throws `InvalidOperationException` otherwise).
 - **Supplier Direct SFTP host verification:** Empty `HostFingerprint` now rejects connections unless `AllowUntrustedHostKey = true`.
-- **Confirmation cookie (`MerchConfirmationToken`):** Now an ASP.NET Core Data Protection-signed, time-bound token rather than a raw invoice GUID.
+- **Confirmation cookie (`Merchello.ConfirmationToken`):** Now an ASP.NET Core Data Protection-signed, time-bound token rather than a raw invoice GUID.
 - **Post-purchase upsells:** `POST /api/merchello/checkout/post-purchase/{invoiceId}/add` requires authenticated member ownership of the invoice (`403 Forbidden` otherwise).
 - **WorldPay & Braintree:** WorldPay webhooks fail closed when `webhookSecret` is unset, 3DS `authenticationFailed` fails the payment, and missing `CurrencyCode` throws; Braintree rejects unmapped non-default currencies (`unsupported_currency`) instead of falling back to the default merchant account.
 - **Provider secrets encryption & masking:** Provider credentials, Supplier Direct FTP passwords, and UCP signing keys are encrypted at rest with ASP.NET Core Data Protection (`dp::v1::`) on save (legacy plaintext is read transparently). Backoffice GET APIs mask sensitive fields as `"********"`.
@@ -166,7 +183,7 @@ When upgrading your Umbraco site from Umbraco 17 to Umbraco 18:
 4. **Update custom C# or backoffice code for Umbraco 18 API changes:**
    - **EF Core scope interface renamed:** Replace `IEfCoreScope<MerchelloDbContext>` with `IEFCoreScope<MerchelloDbContext>` (capital `FC`).
    - **OpenAPI migrated off Swashbuckle:** Umbraco 18 uses native `Microsoft.AspNetCore.OpenApi` instead of Swashbuckle. Merchello `3.x` registers its documents via `builder.AddBackOfficeOpenApiDocument(...)` + `WithBackOfficeAuthentication()`, and removes `CustomOperationHandler` and `MerchelloOperationSecurityFilter`. Any host code configuring `SwaggerGenOptions` should migrate to `OpenApiOptions` (see [OpenAPI / Swagger Documentation](../api/openapi-swagger.md)).
-   - **`IPublishedElement` changes:** Umbraco 18 removed `Umbraco.Cms.Core.Models.PublishedContent.PublishedElement` and added 11 members to `IPublishedElement`. Merchello `3.x` replaces `PublishedElement` usage with `MerchelloPublishedElement`. If your site implemented `IPublishedElement` directly, implement the new Umbraco 18 members.
+   - **`IPublishedElement` changes:** Umbraco 18 removed `Umbraco.Cms.Core.Models.PublishedContent.PublishedElement` and added 11 members to `IPublishedElement`. Merchello `3.x` replaces `PublishedElement` usage with `MerchelloPublishedElement` (and `MerchelloVariantPublishedProperty` for culture/segment variant Element Type properties). If your site implemented `IPublishedElement` directly, implement the new Umbraco 18 members.
    - **Content finder rename:** `ContentFinderByUrlNew` was renamed to `ContentFinderByUrl` in Umbraco 18. Update any custom `ContentFinders().InsertAfter<ContentFinderByUrlNew, ...>()` registrations to `ContentFinderByUrl`.
    - **Backoffice TypeScript extensions:** Upgrade `@umbraco-cms/backoffice` to `^18.3.2`. Custom tree data sources returning `UmbTargetPagedModel` must include `totalBefore` and `totalAfter`.
 

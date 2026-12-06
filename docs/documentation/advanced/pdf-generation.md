@@ -1,3 +1,7 @@
+---
+description: Generate PDF documents in Merchello using PDFsharp through IPdfService and domain services such as customer statements.
+---
+
 # PDF Generation
 
 Merchello generates PDFs using **PDFsharp** (pure .NET, no native binaries). Rendering is split into two layers:

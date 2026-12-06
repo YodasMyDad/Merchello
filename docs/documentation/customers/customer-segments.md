@@ -1,3 +1,7 @@
+---
+description: Group customers into manual or automated criteria-based segments to target Merchello discounts and promotions.
+---
+
 # Customer Segments
 
 Customer Segments group buyers in the backoffice to target discounts and promotions ([`CustomerSegmentType.cs`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Customers/Models/CustomerSegmentType.cs)):

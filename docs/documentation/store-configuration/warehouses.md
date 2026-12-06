@@ -1,6 +1,13 @@
+---
+description: Configure Merchello warehouses for physical inventory, ship-from origins, delivery service regions, priority selection, and per-warehouse carrier overrides.
+---
+
 # Warehouses
 
-Warehouses represent physical storage and dispatch locations. They define shipping origins, eligible delivery regions, per-variant inventory, and optional per-warehouse fulfilment/shipping overrides.
+Warehouses represent physical storage and dispatch locations. They define shipping origins, eligible delivery regions, per-variant inventory, and optional per-warehouse fulfilment and shipping carrier overrides.
+
+!!! note "Simple Mode vs Advanced Mode"
+    The **Warehouses** tree item is visible in **Advanced Mode**. In **Simple Mode** (the default for fresh installs), Merchello manages a single default warehouse automatically behind the streamlined **Shipping** workspace. If you need multiple locations, priority routing, or per-warehouse fulfilment, switch to Advanced Mode anytime under **Merchello > Settings** (see [Store Settings & Modes](./store-settings.md#simple-mode-vs-advanced-mode-setup-wizard)).
 
 ## The Warehouse Model
 
@@ -31,9 +38,9 @@ public class WarehouseServiceRegion
 
 Resolution rules in `Warehouse.CanServeRegion(countryCode, regionCode)`:
 
-- **Empty `ServiceRegions`:** serves everywhere.
-- **Specificity:** region-specific rules override country-level rules (e.g. `("GB", null, false)` + `("GB", "NIR", true)` serves Great Britain while excluding Northern Ireland).
-- **Wildcard:** combine `CountryCode = "*"` with `IsExcluded = true` entries to express "ship everywhere except X".
+- **Empty `ServiceRegions`:** Serves everywhere.
+- **Specificity:** Region-specific rules override country-level rules, which override wildcards (`State > Country > Wildcard`); excludes beat includes at equal specificity (e.g. `("GB", null, false)` + `("GB", "NIR", true)` serves Great Britain while excluding Northern Ireland).
+- **Wildcard:** Combine `CountryCode = "*"` with `IsExcluded = true` entries to express "ship everywhere except X".
 
 ## Warehouse Selection Priority (Invariant)
 
@@ -49,10 +56,11 @@ If no single eligible warehouse can fulfil the full quantity, Phase 2 allocates 
 
 - **Availability:** `IStorefrontContextService.GetProductAvailabilityAsync()` counts stock only from warehouses serving the customer's shipping location.
 - **Shipping quotes:** `DefaultOrderGroupingStrategy` groups items by warehouse + compatible shipping options and quotes live carriers from each warehouse's origin `Address`.
-- **Multi-vendor setups:** link warehouses to a `SupplierId` for supplier-scoped fulfilment defaults or custom vendor-based [order grouping](../shipping/order-grouping.md).
+- **Multi-vendor setups:** Link warehouses to a `SupplierId` for supplier-scoped fulfilment defaults or custom vendor-based [order grouping](../shipping/order-grouping.md).
 
 ## Next Steps
 
+- [Store Settings & Modes](./store-settings.md) — switching between Simple and Advanced Mode
 - [Product Availability](../storefront/product-availability.md) — location-aware stock checks
 - [Inventory and Stock](../products/inventory-and-stock.md) — Reserve, Allocate, Release, Reverse lifecycle
 - [Shipping Overview](../shipping/shipping-overview.md) — flat-rate and live-rate shipping

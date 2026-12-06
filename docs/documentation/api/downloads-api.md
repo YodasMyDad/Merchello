@@ -1,3 +1,7 @@
+---
+description: Authenticated Downloads API endpoints for serving HMAC-SHA256 signed digital product downloads to Umbraco members.
+---
+
 # Downloads API Reference
 
 Secure file download endpoints for purchased [digital products](../products/digital-products.md) using HMAC-SHA256 signed download tokens.

@@ -1,3 +1,7 @@
+---
+description: How Merchello renders Razor/MJML transactional emails securely in an isolated DefaultHttpContext, resolves tokens and PDF/CSV attachments, and retries queued deliveries.
+---
+
 # Email System
 
 Merchello's transactional email pipeline connects internal [notifications](../notifications/notification-system.md) to Razor/MJML templates and a database-backed delivery queue with automatic retries.
@@ -68,6 +72,9 @@ Default template search order ([`EmailSettings.TemplateViewLocations`](https://g
 
 1. `/App_Plugins/Merchello/Views/Emails/{0}.cshtml`
 2. `/Views/Emails/{0}.cshtml`
+
+!!! note "Template Path Containment & Isolated Rendering"
+    [`EmailRazorViewRenderer`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello/Email/Services/EmailRazorViewRenderer.cs) enforces strict `.cshtml` path containment within configured `TemplateViewLocations` (blocking `..`/`.` traversal segments, backslashes, drive prefixes, and paths outside allowed folders), renders every email in an **isolated `DefaultHttpContext`** with a no-op in-memory `TempData` provider so live storefront/admin `RouteData`, `TempData`, and cookies are never mutated, and **fails closed** on MJML compilation errors so raw `<mjml>` markup is never emailed to customers.
 
 ## Attachments
 
@@ -155,4 +162,5 @@ Requires an authenticated Umbraco backoffice session with **Merchello** section 
 - [Outbound Webhooks](../webhooks/webhooks-overview.md)
 - [Background Jobs](../background-jobs/background-jobs.md)
 - [Abandoned Cart Recovery](../checkout/abandoned-cart.md)
+- [PDF Generation](../advanced/pdf-generation.md)
 - [Internal Email & Digital Reference](https://github.com/YodasMyDad/Merchello/blob/main/docs/internal/subsystems/digital-email-actions-feeds.md)

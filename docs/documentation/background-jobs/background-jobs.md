@@ -1,3 +1,7 @@
+---
+description: Inventory, schedules, configuration defaults, and monitoring behavior for all 16 Merchello hosted BackgroundService workers gated by HostedServiceRuntimeGate.
+---
+
 # Background Jobs
 
 Merchello registers **16 hosted `BackgroundService` workers** in [`MerchelloBuilderExtensions.BackgroundJobs.cs`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello/DependencyInjection/MerchelloBuilderExtensions.BackgroundJobs.cs) (called from [`Startup.cs`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello/Startup.cs)) that start automatically with the host. All database-accessing workers gate execution through `HostedServiceRuntimeGate` — waiting for Umbraco `RuntimeLevel.Run` (plus an initial migration delay), skipping cycles during seed-data installation where applicable, and retrying transient SQLite lock contention.
@@ -20,7 +24,7 @@ Merchello registers **16 hosted `BackgroundService` workers** in [`MerchelloBuil
 | `DiscountStatusJob` | Fixed `1m` | *(none)* | Transitions discounts `Scheduled -> Active` and `Active -> Expired` |
 | `UpsellStatusJob` | Fixed `1m` status / `1h` cleanup | `Merchello:Upsells` | Transitions upsell rules `Scheduled -> Active -> Expired`; purges old `UpsellEvent` rows |
 | `EmailAttachmentCleanupJob` | Fixed `6h` | `Merchello:Email` | Deletes orphaned email attachment temp folders past retention |
-| `UcpSigningKeyRotationJob` | Fixed `24h` check | `Merchello:Protocols:Ucp` | Rotates Universal Commerce Protocol (UCP) ES256 signing keys per policy |
+| `UcpSigningKeyRotationJob` | Fixed `24h` check | `Merchello:Protocols:Ucp` | Rotates UCP ES256 signing keys per policy and prunes expired UCP idempotency records (`ProtocolIdempotencyRecord`) and stale protocol sessions (`ProtocolSession`) |
 | `PresenceCleanupHostedService` | Fixed `30s` (`45s` max age) | *(none)* | Sweeps stale in-memory SignalR backoffice editing-presence records and broadcasts updates |
 
 ## Configuration Defaults
@@ -99,7 +103,7 @@ All configurable background job settings in `appsettings.json` (showing defaults
 - **Disable unpaid checkout invoice auto-cancellation:** Set `Merchello:Checkout:UnpaidInvoiceExpirationHours` to `0`.
 - **Disable feed auto-refresh:** Set `Merchello:ProductFeeds:AutoRefreshEnabled` to `false`.
 - **Disable UCP key rotation:** Set `Merchello:Protocols:Ucp:SigningKeyRotationDays` to `0` (or negative).
-- **Abandoned checkout binding:** `Startup.cs` binds `Merchello:AbandonedCheckout` and also honors legacy `Merchello:Checkout:AbandonedCart`.
+- **Abandoned checkout binding:** [`MerchelloBuilderExtensions.Configuration.cs`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello/DependencyInjection/MerchelloBuilderExtensions.Configuration.cs) binds `Merchello:AbandonedCheckout` and also honors legacy `Merchello:Checkout:AbandonedCart`.
 
 ## Monitoring & Runtime Behavior
 
@@ -115,5 +119,6 @@ Jobs log via the standard .NET `ILogger` pipeline:
 - [Email System](../email/email-overview.md)
 - [Outbound Webhooks](../webhooks/webhooks-overview.md)
 - [Product Feeds](../product-feeds/product-feeds-overview.md)
+- [Umbraco EF Core Notes](../advanced/umbraco-ef-core.md)
 - [Internal Events, Jobs & Caching Reference](https://github.com/YodasMyDad/Merchello/blob/main/docs/internal/events-jobs-caching.md)
 - [Internal EF Core & HostedServiceRuntimeGate Notes](https://github.com/YodasMyDad/Merchello/blob/main/docs/internal/ef-core-and-migrations.md)

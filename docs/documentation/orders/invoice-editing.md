@@ -1,3 +1,7 @@
+---
+description: Edit unpaid Merchello invoices—adjust quantities, add products or custom items, apply discounts, override shipping, and recalculate tax.
+---
+
 # Invoice Editing
 
 [`IInvoiceEditService`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Accounting/Services/Interfaces/IInvoiceEditService.cs) modifies existing invoices—adjusting quantities, adding/removing products or custom items, applying discounts, overriding shipping, or exempting tax—while recalculating totals through the same calculation services used at checkout.

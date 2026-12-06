@@ -1,3 +1,7 @@
+---
+description: Implement IExchangeRateProvider to supply custom or real-time currency exchange rates for Merchello storefronts and invoices.
+---
+
 # Creating Custom Exchange Rate Providers
 
 Exchange rate providers supply currency quotes for Merchello's multi-currency storefront and invoicing. There is no base class — implement [`IExchangeRateProvider`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/ExchangeRates/Providers/Interfaces/IExchangeRateProvider.cs) directly (`Metadata`, `GetConfigurationFieldsAsync()`, `ConfigureAsync()`, `GetRatesAsync()`, `GetRateAsync()`).
