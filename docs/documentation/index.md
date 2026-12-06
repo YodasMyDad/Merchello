@@ -1,19 +1,29 @@
 # Merchello Documentation
 
-Enterprise ecommerce for **Umbraco v17+** (`net10.0`) with an integrated Shopify-style checkout, backoffice management UI, and a 12-interface pluggable provider architecture.
+Enterprise ecommerce for **Umbraco v17 LTS & v18** (`net10.0`) with an integrated self-hosted Lit checkout, backoffice management UI, native Umbraco.AI integration, and a 12-interface pluggable provider architecture.
 
-## Quick Start
+## Version Compatibility & Quick Start
 
-Merchello ships as two NuGet packages in lockstep on [nuget.org](https://www.nuget.org/packages/Umbraco.Community.Merchello) (latest version on [GitHub Releases](https://github.com/YodasMyDad/Merchello/releases)):
+Merchello follows Umbraco's major versioning convention — match your Merchello major version to your Umbraco CMS version (all 6 packages ship in lockstep on [nuget.org](https://www.nuget.org/packages/Umbraco.Community.Merchello) and [GitHub Releases](https://github.com/YodasMyDad/Merchello/releases)):
+
+| Merchello Version | Umbraco CMS | `Umbraco.AI.Core` (optional) | Branch |
+| --- | --- | --- | --- |
+| **`17.x`** | `[17.4.0, 18.0.0)` (Umbraco 17 LTS) | `[17.9.0, 18.0.0)` | `v17/main` *(tracked by `main`)* |
+| **`18.x`** | `[18.0.0, 19.0.0)` (Umbraco 18) | `[18.9.0, 19.0.0)` | `v18/main` |
 
 ```bash
-# Option 1: Scaffold a complete starter site
-dotnet new install Umbraco.Community.Merchello.StarterSite::<version>
+# Option 1: Scaffold a complete starter site (use ::17.0.0 for U17 or ::18.0.0 for U18)
+dotnet new install Umbraco.Community.Merchello.StarterSite::17.0.0
 dotnet new merchello-starter -n MyStore
 
-# Option 2: Add to an existing Umbraco v17+ project
-dotnet add package Umbraco.Community.Merchello --version <version>
+# Option 2: Add to an existing Umbraco project (use 17.0.0 for U17 or 18.0.0 for U18)
+dotnet add package Umbraco.Community.Merchello --version 17.0.0
+
+# Optional: Native Umbraco.AI integration
+dotnet add package Umbraco.Community.Merchello.AI --version 17.0.0
 ```
+
+> **Upgrading from `v1.0.x`?** See the [Upgrading Guide (v1.x → v17 / v18)](getting-started/upgrading.md) for breaking changes, security defaults, and migration steps.
 
 Register Merchello in `Program.cs` ([starter example](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Site/Program.cs)):
 
@@ -38,7 +48,7 @@ Add core store settings to `appsettings.json` ([full example](https://github.com
 }
 ```
 
-**Recommended path:** [Installation](getting-started/installation.md) → [Starter Site Walkthrough](getting-started/starter-site-walkthrough.md) → [Project Structure](getting-started/project-structure.md) → [Configuration Reference](getting-started/configuration-reference.md) → [Seed Data](getting-started/seed-data.md).
+**Recommended path:** [Installation](getting-started/installation.md) → [Upgrading (v1.x → v17 / v18)](getting-started/upgrading.md) → [Starter Site Walkthrough](getting-started/starter-site-walkthrough.md) → [Project Structure](getting-started/project-structure.md) → [Configuration Reference](getting-started/configuration-reference.md) → [Seed Data](getting-started/seed-data.md).
 
 ## Documentation Map
 
@@ -78,7 +88,8 @@ Add core store settings to `appsettings.json` ([full example](https://github.com
 | [Fulfilment](fulfilment/fulfilment-overview.md) | ShipBob 3PL and Supplier Direct (`OnPaid` / `ExplicitRelease`) |
 | [Email](email/email-overview.md) & [Webhooks](webhooks/webhooks-overview.md) | MJML/Razor email templates, HMAC-signed webhooks, unified outbound delivery |
 | [Notifications](notifications/notification-system.md) | Internal event pipeline, cancelable hooks, priority ordering |
-| [Product Feeds](product-feeds/product-feeds-overview.md) & [UCP](ucp/ucp-overview.md) | Google Shopping XML feeds, auto-discounts, Universal Commerce Protocol for AI agents |
+| [Product Feeds](product-feeds/product-feeds-overview.md) & [UCP](ucp/ucp-overview.md) | Google Shopping XML feeds, auto-discounts, Universal Commerce Protocol `v2026-08-25` for AI agents |
+| [Umbraco.AI Integration](ai/umbraco-ai.md) | Optional `Umbraco.Community.Merchello.AI` companion package (entity adapters, Copilot tools, knowledge set) |
 | [Reporting](reporting/reporting-overview.md) | Sales analytics, KPIs, best sellers, CSV export |
 | [Extending Merchello](extending/extension-manager.md) | `ExtensionManager` (12 plugin types), custom providers, handlers, grouping, resolvers |
 | [API Reference](api/storefront-api.md) | Storefront, checkout, admin (`/umbraco/api/v1`), webhooks, downloads, [OpenAPI / Swagger](api/openapi-swagger.md) |

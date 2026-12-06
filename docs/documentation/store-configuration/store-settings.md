@@ -17,6 +17,19 @@ Store settings control base currency, tax-inclusive display, stock visibility, a
 
 > **Warning:** Changing `StoreCurrencyCode` after products and orders exist is not supported — all stored prices are denominated in this base currency.
 
+## Store Mode (`Simple` vs `Advanced`) & Setup Wizard
+
+Merchello supports two backoffice operating modes persisted on `MerchelloStore.StoreMode`:
+
+| Mode | Target Store | Backoffice Behaviour |
+| --- | --- | --- |
+| **`Simple`** | Single-warehouse stores | Guided first-run Setup Wizard, streamlined **Shipping** workspace (`Merchello.SimpleShipping.Workspace`), and simplified `"Shipping"` order group labels. Hides Warehouses, Suppliers, and 3PL Fulfilment Providers from the tree. |
+| **`Advanced`** | Multi-warehouse, supplier, or 3PL stores | Full access to **Warehouses**, **Suppliers**, **Fulfilment Providers** (ShipBob / Supplier Direct), priority routing, and per-warehouse shipping groups. |
+
+- **Fresh installs** start in `Simple` mode with `SetupCompleted = false` and present the Setup Wizard.
+- **Upgraded v1.x stores** that already have products, multiple warehouses, or suppliers are automatically detected and preserved in `StoreMode.Advanced` (`SetupCompleted = true`) so existing Warehouses, Suppliers, and Fulfilment configuration remain visible.
+- **Switching modes:** Merchants can toggle between Simple and Advanced mode anytime in **Merchello → Settings** (or programmatically via `IMerchelloStoreSettingsService.SwitchStoreModeAsync()`).
+
 ## Reading Settings in Code
 
 ### Recommended for Storefront Views: `IStorefrontContextService`

@@ -3,11 +3,23 @@
 [![NuGet](https://img.shields.io/nuget/vpre/Umbraco.Community.Merchello?color=0273B3)](https://www.nuget.org/packages/Umbraco.Community.Merchello)
 [![Downloads](https://img.shields.io/nuget/dt/Umbraco.Community.Merchello?color=cc9900)](https://www.nuget.org/packages/Umbraco.Community.Merchello/)
 
-**Enterprise ecommerce for Umbraco v17+.** a full-featured online store with an optional integrated Shopify-style checkout, backoffice management UI, and a pluggable provider architecture.
+**Enterprise ecommerce for Umbraco v17 LTS & v18 (`net10.0`).** A full-featured online store with an optional integrated Shopify-style checkout, backoffice management UI, native Umbraco.AI integration, and a pluggable provider architecture.
 
-## Full Documentation
+## Full Documentation & Upgrade Guide
 
-Full docs — installation, starter-site walkthrough, configuration reference, checkout flow, extending Merchello with custom providers, and the storefront/admin/webhook API references — live at [YodasMyDad.github.io/Merchello](https://YodasMyDad.github.io/Merchello/).
+- **Documentation:** [YodasMyDad.github.io/Merchello](https://YodasMyDad.github.io/Merchello/) — installation, starter-site walkthrough, configuration reference, checkout flow, extending Merchello with custom providers, and storefront/admin/webhook API references.
+- **Upgrading from v1.x?** Read the [Upgrading Guide (v1.x → v17 / v18)](https://YodasMyDad.github.io/Merchello/getting-started/upgrading/) before updating packages.
+
+## Umbraco Version Compatibility
+
+Merchello follows the Umbraco ecosystem versioning convention — the major version matches your Umbraco CMS major version:
+
+| Merchello Version | Branch | Umbraco CMS | `Umbraco.AI.Core` (optional) |
+| --- | --- | --- | --- |
+| **`17.x`** | `v17/main` *(tracked by `main`)* | `[17.4.0, 18.0.0)` (Umbraco 17 LTS) | `[17.9.0, 18.0.0)` |
+| **`18.x`** | `v18/main` | `[18.0.0, 19.0.0)` (Umbraco 18) | `[18.9.0, 19.0.0)` |
+
+All packages (`Umbraco.Community.Merchello`, `.Core`, `.Core.Sqlite`, `.Core.SqlServer`, `.AI`, and `.StarterSite`) ship in lockstep per release line.
 
 ## Example Starter Site
 
@@ -22,7 +34,12 @@ Just create a fork of this project, and run the app (Make sure you have cleared 
 The fastest way to a complete, working store. Our .NET template scaffolds a brand-new Umbraco project with Merchello pre-installed **and** a full example storefront - product pages, categories, add-to-cart, checkout, order confirmations - the lot. It's a real end-to-end site you can run straight away, then restyle and rebuild around your brand.
 
 ```bash
-dotnet new install Umbraco.Community.Merchello.StarterSite
+# Umbraco 17 LTS
+dotnet new install Umbraco.Community.Merchello.StarterSite::17.0.0
+dotnet new merchello-starter -n MyStore
+
+# Umbraco 18
+dotnet new install Umbraco.Community.Merchello.StarterSite::18.0.0
 dotnet new merchello-starter -n MyStore
 ```
 
@@ -53,7 +70,14 @@ Don't forget to watch the video about using uSync to get the starter content and
 Or if you want to use the Nuget package directly and build out your own front end, just install the latest version of Umbraco and then install the Merchello nuget package. **Remember, you are only installing Merchello and not the Starter Site (Front end)**.
 
 ```bash
-dotnet add package Umbraco.Community.Merchello
+# Umbraco 17 LTS
+dotnet add package Umbraco.Community.Merchello --version 17.0.0
+
+# Umbraco 18
+dotnet add package Umbraco.Community.Merchello --version 18.0.0
+
+# Optional: Native Umbraco.AI integration (entity adapters, Copilot tools, knowledge set)
+dotnet add package Umbraco.Community.Merchello.AI --version 17.0.0 # or 18.0.0
 ```
 
 Then you need to add merchello to the Umbraco builder
@@ -81,7 +105,7 @@ It's important you set some starting settings in your appSettings to your prefer
 
 By all means change the StoreCurrencyCode (ISO 4217 code) and DefaultShippingCountry (ISO 3166-1 alpha-2 country code) to whatever you want.
 
-Once installed, you need to enable the Merchello section in the Admin users group (Like you would do any new section).
+Once installed, the built-in **Administrators** group is granted access to the **Merchello** section automatically on first run. For any other user groups (Editors, Store Managers, or API users), enable the **Merchello** section under **Settings → User Groups**.
 
 ### Seed Data
 
@@ -91,7 +115,7 @@ If you left InstallSeedData = true and now click on the main Merchello root bran
 
 ### Checkout & Storefront
 
-- **Integrated checkout** — single-page, Shopify-style flow: addresses, shipping, discounts, payment, guest/registered customers, express checkout
+- **Integrated checkout** — self-hosted Light-DOM Lit + TypeScript single-page checkout (zero CDN): addresses, shipping, discounts, payment, guest/registered customers, express checkout, and Razor slot customization
 - **Post-purchase upsells** — rules engine with one-click add-to-order via saved payment method
 - **Abandoned cart recovery** — automatic detection, email sequences, basket restoration
 - **Product routing** — products render at root-level URLs without Umbraco content nodes
@@ -141,20 +165,26 @@ If you left InstallSeedData = true and now click on the main Merchello root bran
 
 ### UCP (Universal Commerce Protocol)
 
-Expose your store to AI agents. [UCP](https://ucp.dev/) is an open standard co-developed by Google, Shopify, Stripe, Visa, Mastercard and 25+ partners that lets AI agents browse products, build carts, and complete checkout on behalf of users. Merchello implements UCP as a protocol adapter — discovery manifest, checkout sessions, discount and shipping extensions, signed order webhooks (ES256), and agent authentication.
+Expose your store to AI agents. [UCP](https://ucp.dev/) is an open standard co-developed by Google, Shopify, Stripe, Visa, Mastercard and 25+ partners that lets AI agents browse products, build carts, and complete checkout on behalf of users. Merchello implements UCP `v2026-08-25` as a protocol adapter — discovery manifest, catalog search/lookup, carts, persistent checkout sessions with idempotency, buyer consent, AP2 mandates, discount and shipping extensions, RFC 9421 request signing, signed order webhooks (ES256), and agent authentication.
+
+### Umbraco.AI Integration
+
+Install the optional [`Umbraco.Community.Merchello.AI`](https://www.nuget.org/packages/Umbraco.Community.Merchello.AI) companion package for native [Umbraco.AI](https://github.com/umbraco/Umbraco.AI) support — backend & frontend entity adapters (Products, Orders, Customer Segments, Discounts, Emails, Upsells), 11 permission-gated read-only Copilot tools across 5 scopes, and the `MerchelloKnowledgeSet`. Core Merchello carries zero runtime dependency on `Umbraco.AI`.
 
 ### Backoffice & Operations
 
+- **Store Modes & Setup Wizard** — streamlined **Simple Mode** for single-warehouse stores and **Advanced Mode** for multi-warehouse, supplier, and 3PL operations (existing v1.x stores stay in Advanced Mode automatically)
 - **Reporting** — sales breakdown, best sellers, gross profit, dashboard KPIs, CSV export
 - **Email system** — MJML templates, token replacement, configurable per notification topic
-- **Webhooks** — outbound webhooks with HMAC signing, retry queue, 25+ event topics
+- **Webhooks** — outbound webhooks with HMAC signing, retry queue, 36 event topics
 - **Invoice reminders** — automated overdue invoice reminder sequences
 - **Health checks** — built-in system health checks for store diagnostics
+- **Rate limiting & security** — built-in endpoint rate limiting, dedicated `Merchello.Section` authorization, Data Protection encryption at rest for provider secrets, and SSRF protection on outbound webhooks
 - **Order source tracking** — orders tagged by source (web, backoffice, API, POS, draft, UCP) for analytics
 
 ### Pluggable Architecture
 
-Build your own providers for payments, shipping, tax, fulfilment, exchange rates, address lookup.
+Build your own providers for payments, shipping, tax, fulfilment, exchange rates, address lookup, order grouping, email attachments, product feeds, health checks, and backoffice actions.
 
 ### Coming Soon
 
@@ -166,7 +196,6 @@ Database tables are in place for these features — implementation is in progres
 - **Audit trail** — activity logging and timeline tracking
 - **Customer account portal** — self-service order history, saved addresses, profile management
 - **Product search** — pluggable search with faceted filtering and autocomplete
-- **Rate limiting** — enterprise API protection with configurable policies
 
 ## License
 

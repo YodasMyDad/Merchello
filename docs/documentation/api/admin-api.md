@@ -8,11 +8,11 @@ The Admin API powers the Merchello backoffice UI and exposes full store manageme
 
 ## Authentication
 
-All Admin API controllers inherit from `MerchelloApiControllerBase` (`[BackOfficeRoute("api/v{version:apiVersion}")]`, `[Authorize(Policy = AuthorizationPolicies.SectionAccessContent)]`, `[MapToApi("merchello")]`) and declare `[ApiVersion("1.0")]`.
+All Admin API controllers inherit from `MerchelloApiControllerBase` (`[BackOfficeRoute("api/v{version:apiVersion}")]`, `[Authorize(Policy = MerchelloAuthorizationPolicies.SectionAccessMerchello)]`, `[MapToApi("merchello")]`) and declare `[ApiVersion("1.0")]`.
 
-- Uses Umbraco v17 Management API authentication (OpenIddict OAuth 2.0 Bearer tokens / authenticated backoffice user session).
-- Returns `401 Unauthorized` when unauthenticated and `403 Forbidden` when the user lacks Content section access.
-- For headless/external automation (ERP, PIM, B2B portals), authenticate via an Umbraco API user to obtain a Bearer token.
+- Uses Umbraco Management API authentication (OpenIddict OAuth 2.0 Bearer tokens / authenticated backoffice user session).
+- Returns `401 Unauthorized` when unauthenticated and `403 Forbidden` when the user lacks **Merchello** section (`Merchello.Section`) access.
+- For headless/external automation (ERP, PIM, B2B portals), authenticate via an Umbraco API user belonging to a group with **Merchello** section access to obtain a Bearer token.
 
 ---
 

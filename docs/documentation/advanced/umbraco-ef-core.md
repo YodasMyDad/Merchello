@@ -1,6 +1,6 @@
 # Umbraco EF Core Integration Notes
 
-Merchello accesses the database through EF Core and Umbraco's `EFCoreScope` (`IEFCoreScopeProvider<MerchelloDbContext>`). Follow these three rules whenever code touches the database:
+Merchello accesses the database through EF Core and Umbraco's `EFCoreScope` (`IEFCoreScopeProvider<MerchelloDbContext>`). Note that Umbraco 18 renamed the scope interface from `IEfCoreScope<T>` (Umbraco 17) to `IEFCoreScope<T>` (capital `FC`). Follow these three rules whenever code touches the database:
 
 1. **Never parallelize database calls with `Task.WhenAll`.**
 2. **Never start manual transactions inside `ExecuteWithContextAsync`.**
@@ -43,7 +43,7 @@ For read-only queries, add `.AsNoTracking()`. For concurrency control, rely on u
 
 ## Rule 3: Background Jobs (`HostedServiceRuntimeGate`)
 
-Merchello registers 15 `BackgroundService` workers in `Startup.cs`. Singleton background services must isolate `AsyncLocal` state, wait for `RuntimeLevel.Run`, handle SQLite's single-writer lock contention, tolerate missing tables before startup migrations finish, and create a fresh DI scope per cycle.
+Merchello registers 16 `BackgroundService` workers in `MerchelloBuilderExtensions.BackgroundJobs.cs` (called by `Startup.AddMerchello()`). Singleton background services must isolate `AsyncLocal` state, wait for `RuntimeLevel.Run`, handle SQLite's single-writer lock contention, tolerate missing tables before startup migrations finish, and create a fresh DI scope per cycle.
 
 | Method | Behavior |
 | --- | --- |

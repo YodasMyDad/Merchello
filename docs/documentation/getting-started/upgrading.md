@@ -1,0 +1,169 @@
+# Upgrading Merchello (v1.x to v17 / v18)
+
+Starting after `v1.0.1`, Merchello adopts **Umbraco-aligned major versioning** (following the Umbraco ecosystem convention) so the Merchello major version always matches the Umbraco CMS major version:
+
+| Merchello Version | Branch | Umbraco CMS | `Umbraco.AI.Core` (optional) | Target Framework |
+| --- | --- | --- | --- | --- |
+| **`17.x.x`** | `v17/main` *(tracked by `main`)* | `[17.4.0, 18.0.0)` (Umbraco 17 LTS) | `[17.9.0, 18.0.0)` | `net10.0` |
+| **`18.x.x`** | `v18/main` | `[18.0.0, 19.0.0)` (Umbraco 18) | `[18.9.0, 19.0.0)` | `net10.0` |
+| **`19.x.x`** *(future)* | `v19/main` | Umbraco 19 | Matching `19.x` | Upcoming |
+
+> **Why separate `17.x` and `18.x` packages?** Both Umbraco 17 and Umbraco 18 target `net10.0`, so NuGet cannot ship separate compiled assemblies for both inside one package. Umbraco 18 introduced binary-breaking changes (`IEfCoreScope<T>` → `IEFCoreScope<T>`, removal of Swashbuckle in favor of `Microsoft.AspNetCore.OpenApi`, expanded `IPublishedElement`, and `ContentFinderByUrlNew` → `ContentFinderByUrl`). Matching major versions lets NuGet resolve the exact compatible build cleanly for every site.
+
+All 6 packages in a release line ship together in lockstep:
+
+- `Umbraco.Community.Merchello`
+- `Umbraco.Community.Merchello.Core`
+- `Umbraco.Community.Merchello.Core.Sqlite`
+- `Umbraco.Community.Merchello.Core.SqlServer`
+- `Umbraco.Community.Merchello.AI` *(optional companion package for Umbraco.AI)*
+- `Umbraco.Community.Merchello.StarterSite` *(.NET project template)*
+
+---
+
+## Step-by-Step Upgrade Checklist (`v1.0.x` → `v17.0.0`)
+
+1. **Back up your Umbraco database** (SQLite file or SQL Server backup) before running migrations.
+2. **Verify your Umbraco CMS version** is at least `17.4.0` (`17.8.2+` recommended for the latest SQLite/security fixes and full `Umbraco.AI` support).
+3. **Update NuGet packages:**
+   ```bash
+   dotnet add package Umbraco.Community.Merchello --version 17.0.0
+   # Optional: Umbraco.AI integration (requires Umbraco.AI.Core >= 17.9.0)
+   dotnet add package Umbraco.Community.Merchello.AI --version 17.0.0
+   ```
+4. **Check for removed transitive packages:** `Umbraco.Community.Merchello.Core` no longer pulls in `Microsoft.AspNetCore.Authentication.{Facebook,Google,MicrosoftAccount}`, `Microsoft.AspNetCore.Components.Web`, `Microsoft.AspNetCore.Diagnostics.EntityFrameworkCore`, `Microsoft.Extensions.Caching.{Hybrid,StackExchangeRedis}`, `Microsoft.Extensions.Localization`, or `Microsoft.Extensions.Http` transitively. Add direct `<PackageReference>`s if your host site used any of them.
+5. **Review required configuration before first boot:**
+   - **Digital products:** set `Merchello:DownloadTokenSecret` to a random string of **at least 32 characters** (now fails closed instead of accepting an empty secret).
+   - **Supplier Direct SFTP:** configure `HostFingerprint` (SHA-256 or MD5) for every SFTP supplier warehouse unless you explicitly opt in with `AllowUntrustedHostKey = true`.
+   - **WorldPay:** configure `webhookSecret` before receiving webhooks (webhooks now fail closed without it).
+   - **Braintree multi-currency:** ensure every non-default currency you charge has a mapped Braintree Merchant Account ID.
+   - **Unpaid checkout invoices:** `UnpaidInvoiceExpirationJob` is enabled by default (`Merchello:Checkout:UnpaidInvoiceExpirationHours = 24`). If you have legacy unpaid checkout invoices without `PurchaseOrder` or `ExtendedData["NotificationsPublished"]` that should not be auto-cancelled, set `UnpaidInvoiceExpirationHours` to `0` before upgrading.
+   - **Multi-instance / container hosting:** persist and share ASP.NET Core Data Protection keys across instances. Provider secrets, Supplier Direct FTP passwords, UCP signing private keys, and checkout confirmation cookies now use ASP.NET Core Data Protection.
+6. **Boot the application** so `RunMerchMigration` automatically applies all 4 new EF Core migrations (SQLite & SQL Server):
+   - `AuditSchemaHardening` — narrows `merchelloProviderConfigurations.ProviderKey` to `nvarchar(100)`, deduplicates `(ProviderType, LOWER(ProviderKey))`, adds unique index `IX_merchelloProviderConfigurations_ProviderType_ProviderKey`, and removes SQL `DEFAULT GETUTCDATE()` from `merchelloDownloadLinks.DateCreated`.
+   - `AddStoreModeAndSetupSettings` — adds `StoreMode`, `DefaultWarehouseId`, `SetupCompleted`, `SetupCompletedUtc`, and `GettingStartedDismissed` to `merchelloStores`.
+   - `AddAbandonedCheckoutStoreCurrencyTotal` — adds nullable store-currency total tracking to abandoned checkouts.
+   - `AddUcpProtocolSessionsAndIdempotency` — adds persistent UCP protocol session and idempotency tables.
+7. **Check backoffice user group permissions:** `Administrators` is granted the `Merchello` section automatically once on startup, but **all non-Administrator groups and Management API service users** must be explicitly granted **Merchello** section access under **Settings → User Groups**.
+8. **Review custom checkout views, payment adapters, webhooks, and generated OpenAPI clients** against the breaking changes below.
+
+---
+
+## Breaking Changes (`v1.0.1` → `v17.0.0`)
+
+### 1. Backoffice & SignalR Authorization Policy
+
+All Merchello backoffice controllers (`MerchelloApiControllerBase`) and `MerchelloPresenceHub` now enforce `MerchelloAuthorizationPolicies.SectionAccessMerchello` (requiring `Constants.Sections.Merchello` / `"Merchello.Section"`) instead of `AuthorizationPolicies.SectionAccessContent`.
+
+- **Action required:** In Umbraco backoffice (**Settings → User Groups**), grant **Merchello** section access to any non-Administrator user group (Editors, Store Managers, custom groups, or API users) that interacts with `/umbraco/api/v1/*` or backoffice editing presence. Without it, requests return **`403 Forbidden`**.
+- The built-in `Administrators` (`admin`) group is granted `Merchello.Section` automatically once on upgrade via `EnsureAdminSectionAccessHandler`.
+
+### 2. Checkout Frontend Rewrite (Alpine.js Removed → Light-DOM Lit)
+
+The built-in single-page checkout was rewritten from Alpine.js + CDN import maps to a **self-hosted Light-DOM Lit + TypeScript + DOMPurify** bundle with zero external CDN dependencies.
+
+- **If you did not override checkout views or write custom payment adapters:** no action is needed — checkout upgrades automatically.
+- **If you overrode `~/Views/Checkout/*` views:**
+  - `_Layout.cshtml` no longer loads Alpine.js, `index.js`, `payment.js`, or `single-page-analytics.js`. It loads `/App_Plugins/Merchello/js/checkout/checkout-app.js?v=@assetVersion` and `/App_Plugins/Merchello/css/checkout.css?v=@assetVersion`.
+  - `SinglePage.cshtml` renders `#checkout-initial-data` JSON and `<merchello-checkout data-script-id="checkout-initial-data"></merchello-checkout>` (supports custom Razor slots via `data-checkout-slot="before-contact | after-delivery | after-shipping | after-payment | summary-footer"`).
+  - `Return.cshtml` renders `<merchello-payment-return></merchello-payment-return>` and `ResetPassword.cshtml` renders `<merchello-password-reset>`.
+  - **Deleted partials:** `_AddressForm.cshtml` and `_ExpressCheckout.cshtml` have been removed.
+  - **Changed partial:** `_OrderSummary.cshtml` now renders **confirmation-only** (`ViewData["Confirmation"] as OrderConfirmationDto`) and no longer renders interactive basket state.
+  - **CSS custom properties:** Tailwind theme tokens now use space-separated RGB triplets (`--color-primary-rgb`, `--color-accent-rgb`, `--color-error-rgb`) in addition to hex `--color-*` values. If you override `_Layout.cshtml`, make sure the `*-rgb` variables are defined in `:root`.
+  - **View override resolution:** Checkout controllers now resolve logical view names (`"Checkout/SinglePage"`, `"Checkout/Confirmation"`, etc.), so any file under `~/Views/Checkout/` takes precedence over Merchello's embedded RCL views automatically. Remove any unused/stale files from `~/Views/Checkout/`.
+  - `OrderTermsHtmlExtensions.RenderOrderTermsText` now outputs `data-terms-key="{key}"` instead of Alpine `@click.prevent.stop`.
+- **If you built a custom checkout payment adapter:**
+  - 22 legacy JS files under `/App_Plugins/Merchello/js/checkout/` were removed (`index.js`, `payment.js`, `single-page-analytics.js`, `adapters/adapter-interface.js`, `stores/*`, `components/*`, `services/*`, `utils/*`).
+  - The 9 built-in adapter URLs (`/App_Plugins/Merchello/js/checkout/adapters/{stripe,braintree,paypal,worldpay}-*.js`) remain at the same paths as compiled IIFE bundles, along with `analytics.js`, `confirmation.js`, and `post-purchase.js`.
+  - Register custom adapters on `window.MerchelloPaymentAdapters` / `window.MerchelloExpressAdapters` (or via `window.MerchelloCheckout.registerAdapter` / `registerExpressAdapter`) instead of importing `adapter-interface.js` or reading `Alpine.store('checkout')`.
+- **Client JS globals:**
+  - `window.MerchelloSinglePageAnalytics` was removed (subscribe via `window.MerchelloCheckout.on(...)`).
+  - `window.MerchelloPayment` removed legacy flow orchestration methods (`getPaymentMethods`, `groupMethodsByProvider`, `initiatePayment`, `clearAllPaymentContainers`, `handleRedirectFlow`, `handleAdapterFlow`, `handleDirectFormFlow`), and `safeRedirect(url, options)` now expects an options object `{ fallback?, allowExternal? }` as its 2nd argument rather than a fallback string.
+
+See [Checkout Frontend Asset Pipeline](../advanced/checkout-asset-pipeline.md) and [Customizing Checkout Views](../checkout/checkout-razor.md) for current details.
+
+### 3. Fail-Closed Security & Operational Hardening
+
+- **Digital download signing:** `Merchello:DownloadTokenSecret` must be configured with **>= 32 characters** when generating download links (`DownloadLinkFactory` throws `InvalidOperationException` otherwise).
+- **Supplier Direct SFTP host verification:** Empty `HostFingerprint` now rejects connections unless `AllowUntrustedHostKey = true`.
+- **Confirmation cookie (`MerchConfirmationToken`):** Now an ASP.NET Core Data Protection-signed, time-bound token rather than a raw invoice GUID.
+- **Post-purchase upsells:** `POST /api/merchello/checkout/post-purchase/{invoiceId}/add` requires authenticated member ownership of the invoice (`403 Forbidden` otherwise).
+- **WorldPay & Braintree:** WorldPay webhooks fail closed when `webhookSecret` is unset, 3DS `authenticationFailed` fails the payment, and missing `CurrencyCode` throws; Braintree rejects unmapped non-default currencies (`unsupported_currency`) instead of falling back to the default merchant account.
+- **Provider secrets encryption & masking:** Provider credentials, Supplier Direct FTP passwords, and UCP signing keys are encrypted at rest with ASP.NET Core Data Protection (`dp::v1::`) on save (legacy plaintext is read transparently). Backoffice GET APIs mask sensitive fields as `"********"`.
+- **Outbound HTTP SSRF & redirect protection:** Outbound HTTP clients (`Webhooks`, `UcpWebhooks`, `UcpAgentProfile`, `ProductSyncService`) set `AllowAutoRedirect = false` and block loopback, `.local`/`.internal`, and private/reserved IPv4/IPv6 ranges at connect time. Update any webhook URL or CSV product image URL that relies on `301`/`302` redirects or private LAN addresses.
+- **Email template allowlist & context isolation:** Email templates must reside within `Merchello:Email:TemplateViewLocations` (`.cshtml`, no `..`), and render against an isolated `DefaultHttpContext` (not the active HTTP request's `Context.Request`, cookies, or `TempData`).
+- **UCP (`v2026-08-25`) hardening:** Enforces agent ownership on sessions/carts/orders, 10-minute `Request-Id` replay protection, transactional signing + `Idempotency-Key` on `/api/v1/carts*`, strict origin/path matching on `Ucp:AllowedAgents`, and restricts `/.well-known/ucp-test-agent/{agentId}` to `Development`.
+- **New rate limits (`429 Too Many Requests`):** Added on checkout sign-in, password reset/token validation, discount application (returns `429` instead of `400`), cart recovery, and storefront upsell event batches (max 50 events/batch).
+
+### 4. Store Mode (`Simple` vs `Advanced`)
+
+Merchello introduces **Simple Mode** (streamlined single-warehouse experience + first-run Setup Wizard for brand-new stores) alongside **Advanced Mode** (multi-warehouse, suppliers, and 3PL fulfilment).
+
+- **Existing v1.x stores are preserved in Advanced Mode automatically:** On first boot after upgrading, `MerchelloStoreSettingsService` detects stores that already have products, multiple warehouses, or suppliers and keeps them in `StoreMode.Advanced` with `SetupCompleted = true` so **Warehouses**, **Suppliers**, and **Fulfilment Providers** stay visible.
+- You can switch between Simple and Advanced modes anytime from **Merchello → Settings**. See [Store Settings](../store-configuration/store-settings.md).
+
+### 5. OpenAPI Operation IDs & HTTP API Refinements
+
+- **OpenAPI operation IDs:** `CustomOperationHandler` now delegates to Umbraco's `UmbracoOperationId()` to prevent collisions. Regenerate any TypeScript/C# API clients generated from `/umbraco/swagger/merchello/swagger.json` or `merchello-storefront/swagger.json`.
+- **Stricter validation & status codes:**
+  - `ReportingApiController` returns `400 BadRequest` for invalid date ranges or ranges > 730 days (previously silently clamped).
+  - Paginated backoffice endpoints clamp `pageSize` to max `200` (`page >= 1`).
+  - Not-found responses on `OrdersApiController.CancelInvoice` and `UpsellsApiController` return `404 NotFound` instead of `400 BadRequest`.
+  - `PaymentWebhookController` and `FulfilmentWebhookController` return `500 Internal Server Error` (triggering provider retry) when recording/updating fails, and strip inbound `X-Merchello-Skip-Validation`.
+  - `PaymentsApiController.GetPaymentStatus` returns `BalanceStatus = "Cancelled"` or `"Refunded"` for cancelled/refunded invoices.
+  - `WebhookDispatcher` computes `FormUrlEncoded` HMAC signatures over the serialized form body (not raw JSON) and caps stored response bodies at 10,000 bytes.
+
+### 6. C# Public API, Interfaces & Behavioral Changes
+
+If you wrote custom C# extensions, providers, decorators, or unit tests against Merchello internals, check these changes:
+
+- **Changed member/record types:**
+  - `ProductRootDigitalExtensions.GetDownloadLinkExpiryDays(this ProductRoot)` now returns `int?` (was `int`).
+  - `WorldPayValue.Amount` changed from `int` to `long`.
+  - `QuotedShippingCost` positional record added optional parameters (`SelectionKey`, `BasketFingerprint`, `RatesIncludeTax`) — update 2-element positional deconstructions.
+  - `IPresenceTrackingService` updated (`RegisterConnection`, boolean returns on `Join`/`Leave`, `StalePresenceEntry` from `RemoveStale`).
+  - Controller C# signatures updated to async/typed `ActionResult` on `ReportingApiController`, `SettingsApiController.GetSettings`, `DiscountsApiController.GenerateCode`, and `WellKnownController.GetOAuthMetadata`.
+- **Modified interfaces (custom implementers/mocks):**
+  - `IShippingCostResolver.GetTotalShippingCost(...)` and `IShippingOptionEligibilityService.GetEligibleOptions(...)` added `string? postalCode = null`.
+  - `ICheckoutDtoMapper.MapOrderGroupsToDto(...)` added `Dictionary<Guid, DateTime>? selectedDeliveryDates = null` and `MapAddressToDto(Address?)`.
+  - New methods added to `IStatementService`, `IAbandonedCheckoutService`, `ISegmentCriteriaEvaluator`, `IDigitalProductService`, `IDiscountEngine`, `IDiscountRuleNameResolver`, `IDiscountService`, `IFulfilmentSubmissionService`, `IInventoryService`, `IProductSyncService`, `IProductFilterService`, `IMerchelloStoreSettingsService`, `ICurrencyService`, `IPostPurchaseUpsellService`, `IUpsellAnalyticsService`, `IUpsellEngine`, and `ICheckoutPaymentsOrchestrationService`. *(Note: additions on `IPaymentProvider`, `ICheckoutMemberService`, `ICurrencyConversionService`, and `IInvoiceService` provide default interface implementations.)*
+- **Concrete constructor changes:** `DefaultOrderGroupingStrategy`, `CheckoutService`, `CheckoutPaymentsOrchestrationService`, `CheckoutDtoMapper`, `ShipmentService`, `DigitalProductPaymentHandler`, `MerchelloCheckoutController`, `PostPurchaseUpsellController`, and `PaymentLinksApiController`.
+- **Order grouping notifications:** `OrderGroupingModifyingNotification` and `OrderGroupingNotification` are now published centrally by `ShippingService` and `CheckoutService` rather than `DefaultOrderGroupingStrategy`. If your custom `IOrderGroupingStrategy` published them manually, remove the duplicate publication.
+- **`AddMerchello()` idempotency:** Calling `builder.AddMerchello()` a second time is now a no-op; pass all external `pluginAssemblies` on the first call.
+- **Behavioral updates:**
+  - `CheckoutSession.ShippingSameAsBilling` now defaults to `true`.
+  - Confirmation views always display the locked invoice currency (`ExchangeRate = 1m`).
+  - Shipping quotes expire after 30 minutes or if the selection key / basket fingerprint changes.
+  - `Warehouse.CanServeRegion` enforces strict specificity (`State > Country > Wildcard`, excludes beat includes at equal specificity).
+  - `ShipBobFulfilmentProvider` sends only allowlisted order tags (`WarehouseId`, `WarehouseName`, `GiftMessage`, `CustomerNotes`, `PurchaseOrderNumber`, `Priority`) and uses store-currency unit prices.
+- **Dependency major bumps:** `HtmlSanitizer` `11.x`, `Stripe.net` `52.x`, `FluentFTP` `55.x`, `SSH.NET` `2026.x`, `Microsoft.EntityFrameworkCore.*` `10.0.15`.
+
+---
+
+## Upgrading from Umbraco 17 (`v17.x`) to Umbraco 18 (`v18.x`)
+
+When upgrading your Umbraco site from Umbraco 17 to Umbraco 18:
+
+1. Upgrade your `Umbraco.Cms*` packages to `18.0.0+` (and `uSync` / `Umbraco.AI` packages to their `18.x` versions if installed).
+2. Upgrade Merchello packages from `17.x` to **`18.x`**:
+   ```bash
+   dotnet add package Umbraco.Community.Merchello --version 18.0.0
+   # If using Umbraco.AI:
+   dotnet add package Umbraco.Community.Merchello.AI --version 18.0.0
+   ```
+3. **Database compatibility:** The Merchello EF Core schema is identical between `17.0.0` and `18.0.0` — no destructive Merchello data migration is required when moving from `17.0.0` to `18.0.0`.
+4. **Update custom C# or backoffice code for Umbraco 18 API changes:**
+   - **EF Core scope interface renamed:** Replace `IEfCoreScope<MerchelloDbContext>` with `IEFCoreScope<MerchelloDbContext>` (capital `FC`).
+   - **OpenAPI migrated off Swashbuckle:** Umbraco 18 uses native `Microsoft.AspNetCore.OpenApi` instead of Swashbuckle. Merchello `18.x` registers its documents via `builder.AddBackOfficeOpenApiDocument(...)` + `WithBackOfficeAuthentication()`, and removes `CustomOperationHandler` and `MerchelloOperationSecurityFilter`. Any host code configuring `SwaggerGenOptions` should migrate to `OpenApiOptions` (see [OpenAPI / Swagger Documentation](../api/openapi-swagger.md)).
+   - **`IPublishedElement` changes:** Umbraco 18 removed `Umbraco.Cms.Core.Models.PublishedContent.PublishedElement` and added 11 members to `IPublishedElement`. Merchello `18.x` replaces `PublishedElement` usage with `MerchelloPublishedElement`. If your site implemented `IPublishedElement` directly, implement the new Umbraco 18 members.
+   - **Content finder rename:** `ContentFinderByUrlNew` was renamed to `ContentFinderByUrl` in Umbraco 18. Update any custom `ContentFinders().InsertAfter<ContentFinderByUrlNew, ...>()` registrations to `ContentFinderByUrl`.
+   - **Backoffice TypeScript extensions:** Upgrade `@umbraco-cms/backoffice` to `^18.3.2`. Custom tree data sources returning `UmbTargetPagedModel` must include `totalBefore` and `totalAfter`.
+
+---
+
+## Next Steps
+
+- [Installation](./installation.md) — fresh installs and Starter Site template
+- [Configuration Reference](./configuration-reference.md) — all `appsettings.json` keys and defaults
+- [Store Settings](../store-configuration/store-settings.md) — Simple vs Advanced Mode and DB-backed settings
+- [Umbraco.AI Integration](../ai/umbraco-ai.md) — setting up `Umbraco.Community.Merchello.AI`

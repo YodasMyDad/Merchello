@@ -6,14 +6,14 @@ Merchello renders products at root-level URLs (such as `/mesh-office-chair` or `
 
 Three components handle product requests:
 
-1. **[ProductContentFinder](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello/Routing/ProductContentFinder.cs)** — registered via `InsertAfter<ContentFinderByUrlNew, ProductContentFinder>()` (before `CheckoutContentFinder`), so real Umbraco content nodes always take priority.
+1. **[ProductContentFinder](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello/Routing/ProductContentFinder.cs)** — registered via `InsertAfter<ContentFinderByUrlNew, ProductContentFinder>()` on Umbraco 17 (`InsertAfter<ContentFinderByUrl, ProductContentFinder>()` on Umbraco 18), before `CheckoutContentFinder`, so real Umbraco content nodes always take priority.
 2. **[MerchelloPublishedProduct](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello/Models/MerchelloPublishedProduct.cs)** — virtual `IPublishedContent` wrapping `ProductRoot`, `MerchelloProductViewModel`, and any optional `IPublishedElement`.
 3. **[MerchelloProductController](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello/Controllers/MerchelloProductController.cs)** — Umbraco `RenderController` invoked via route hijacking (`ContentType.Alias = "MerchelloProduct"`).
 
 ```text
 Request: /mesh-office-chair/blue-large
   ↓
-Umbraco ContentFinderByUrlNew → no content node found
+Umbraco ContentFinderByUrl (ContentFinderByUrlNew on v17) → no content node found
   ↓
 ProductContentFinder:
   1. Split path into at most 2 segments: ["mesh-office-chair", "blue-large"]
@@ -65,7 +65,7 @@ For headless storefronts that provide their own product routing, disable integra
 }
 ```
 
-When `false`, `ProductContentFinder` is not registered (while `CheckoutContentFinder`, if enabled, still registers after `ContentFinderByUrlNew`).
+When `false`, `ProductContentFinder` is not registered (while `CheckoutContentFinder`, if enabled, still registers after Umbraco's URL content finder).
 
 ## Customizing the Controller
 
@@ -98,7 +98,7 @@ public class MerchelloProductController(
 
 ## Umbraco Content Precedence and Element Properties
 
-- **Content wins:** Because `ProductContentFinder` runs after `ContentFinderByUrlNew`, creating an Umbraco content node at `/mesh-office-chair` overrides the virtual product route.
+- **Content wins:** Because `ProductContentFinder` runs after Umbraco's URL content finder (`ContentFinderByUrlNew` on v17 / `ContentFinderByUrl` on v18), creating an Umbraco content node at `/mesh-office-chair` overrides the virtual product route.
 - **Element properties:** When `ProductRoot.ElementTypeAlias` is set and `ElementPropertyData` contains values, `ProductContentFinder` builds an `IPublishedElement` and attaches it to `MerchelloPublishedProduct` so views can call `Model.Content.Value<T>("alias")`. See [Element Type Properties](./element-type-properties.md).
 
 ## Next Steps

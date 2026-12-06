@@ -9,12 +9,25 @@ Native [Umbraco.AI](https://github.com/umbraco/Umbraco.AI) integration for **Mer
 - **Tool Scopes (`AIToolScopeBase`)** so administrators can grant fine-grained catalog, order, customer, analytics, or discount tool access per agent or prompt.
 - **Merchello Commerce Knowledge Set (`AIKnowledgeSetBase`)** providing built-in domain context for Merchello's data model, pricing, multi-currency, variants, options, orders, and SEO conventions.
 
+## Version Compatibility
+
+| `Umbraco.Community.Merchello.AI` | Umbraco CMS | `Umbraco.AI.Core` |
+| --- | --- | --- |
+| **`17.x`** | `[17.4.0, 18.0.0)` | `[17.9.0, 18.0.0)` |
+| **`18.x`** | `[18.0.0, 19.0.0)` | `[18.9.0, 19.0.0)` |
+
 ## Installation
 
-Install `Umbraco.Community.Merchello.AI` alongside `Umbraco.Community.Merchello` and `Umbraco.AI` (plus `Umbraco.AI.Prompt` and/or `Umbraco.AI.Agent.Copilot` as desired):
+Install `Umbraco.Community.Merchello.AI` matching your Merchello major version alongside `Umbraco.Community.Merchello` and `Umbraco.AI` (plus `Umbraco.AI.Prompt` and/or `Umbraco.AI.Agent.Copilot` as desired):
 
 ```bash
-dotnet add package Umbraco.Community.Merchello.AI
+# Umbraco 17 LTS
+dotnet add package Umbraco.Community.Merchello.AI --version 17.0.0
+
+# Umbraco 18
+dotnet add package Umbraco.Community.Merchello.AI --version 18.0.0
 ```
 
 No extra startup registration is required — `MerchelloAIComposer` automatically registers the adapters and authorization services via Umbraco's `IComposer` discovery, and Umbraco.AI auto-discovers the tools, scopes, and knowledge set.
+
+Full documentation: [Umbraco.AI Integration](https://YodasMyDad.github.io/Merchello/ai/umbraco-ai/).
