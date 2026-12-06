@@ -1,14 +1,14 @@
-# Upgrading Merchello (v1.x to v17 / v18)
+# Upgrading Merchello (v1.x to v2 / v3)
 
-Starting after `v1.0.1`, Merchello adopts **Umbraco-aligned major versioning** (following the Umbraco ecosystem convention) so the Merchello major version always matches the Umbraco CMS major version:
+Starting after `v1.0.1`, Merchello uses **sequential major versions** — one dedicated major release line per Umbraco CMS major version:
 
 | Merchello Version | Branch | Umbraco CMS | `Umbraco.AI.Core` (optional) | Target Framework |
 | --- | --- | --- | --- | --- |
-| **`17.x.x`** | `v17/main` *(tracked by `main`)* | `[17.4.0, 18.0.0)` (Umbraco 17 LTS) | `[17.9.0, 18.0.0)` | `net10.0` |
-| **`18.x.x`** | `v18/main` | `[18.0.0, 19.0.0)` (Umbraco 18) | `[18.9.0, 19.0.0)` | `net10.0` |
-| **`19.x.x`** *(future)* | `v19/main` | Umbraco 19 | Matching `19.x` | Upcoming |
+| **`2.x.x`** | `v17/main` *(tracked by `main`)* | `[17.4.0, 18.0.0)` (Umbraco 17 LTS) | `[17.9.0, 18.0.0)` | `net10.0` |
+| **`3.x.x`** | `v18/main` | `[18.0.0, 19.0.0)` (Umbraco 18) | `[18.9.0, 19.0.0)` | `net10.0` |
+| **`4.x.x`** *(future)* | `v19/main` | Umbraco 19 | Matching `19.x` | Upcoming |
 
-> **Why separate `17.x` and `18.x` packages?** Both Umbraco 17 and Umbraco 18 target `net10.0`, so NuGet cannot ship separate compiled assemblies for both inside one package. Umbraco 18 introduced binary-breaking changes (`IEfCoreScope<T>` → `IEFCoreScope<T>`, removal of Swashbuckle in favor of `Microsoft.AspNetCore.OpenApi`, expanded `IPublishedElement`, and `ContentFinderByUrlNew` → `ContentFinderByUrl`). Matching major versions lets NuGet resolve the exact compatible build cleanly for every site.
+> **Why separate `2.x` (Umbraco 17) and `3.x` (Umbraco 18) packages?** Both Umbraco 17 and Umbraco 18 target `net10.0`, so NuGet cannot ship separate compiled assemblies for both inside one package. Umbraco 18 introduced binary-breaking changes (`IEfCoreScope<T>` → `IEFCoreScope<T>`, removal of Swashbuckle in favor of `Microsoft.AspNetCore.OpenApi`, expanded `IPublishedElement`, and `ContentFinderByUrlNew` → `ContentFinderByUrl`). Dedicated major release lines let NuGet resolve the exact compatible build cleanly for every site.
 
 All 6 packages in a release line ship together in lockstep:
 
@@ -21,15 +21,15 @@ All 6 packages in a release line ship together in lockstep:
 
 ---
 
-## Step-by-Step Upgrade Checklist (`v1.0.x` → `v17.0.0`)
+## Step-by-Step Upgrade Checklist (`v1.0.x` → `v2.0.0`)
 
 1. **Back up your Umbraco database** (SQLite file or SQL Server backup) before running migrations.
 2. **Verify your Umbraco CMS version** is at least `17.4.0` (`17.8.2+` recommended for the latest SQLite/security fixes and full `Umbraco.AI` support).
 3. **Update NuGet packages:**
    ```bash
-   dotnet add package Umbraco.Community.Merchello --version 17.0.0
+   dotnet add package Umbraco.Community.Merchello --version 2.0.0
    # Optional: Umbraco.AI integration (requires Umbraco.AI.Core >= 17.9.0)
-   dotnet add package Umbraco.Community.Merchello.AI --version 17.0.0
+   dotnet add package Umbraco.Community.Merchello.AI --version 2.0.0
    ```
 4. **Check for removed transitive packages:** `Umbraco.Community.Merchello.Core` no longer pulls in `Microsoft.AspNetCore.Authentication.{Facebook,Google,MicrosoftAccount}`, `Microsoft.AspNetCore.Components.Web`, `Microsoft.AspNetCore.Diagnostics.EntityFrameworkCore`, `Microsoft.Extensions.Caching.{Hybrid,StackExchangeRedis}`, `Microsoft.Extensions.Localization`, or `Microsoft.Extensions.Http` transitively. Add direct `<PackageReference>`s if your host site used any of them.
 5. **Review required configuration before first boot:**
@@ -49,7 +49,7 @@ All 6 packages in a release line ship together in lockstep:
 
 ---
 
-## Breaking Changes (`v1.0.1` → `v17.0.0`)
+## Breaking Changes (`v1.0.1` → `v2.0.0`)
 
 ### 1. Backoffice & SignalR Authorization Policy
 
@@ -140,22 +140,22 @@ If you wrote custom C# extensions, providers, decorators, or unit tests against 
 
 ---
 
-## Upgrading from Umbraco 17 (`v17.x`) to Umbraco 18 (`v18.x`)
+## Upgrading from Umbraco 17 (`v2.x`) to Umbraco 18 (`v3.x`)
 
 When upgrading your Umbraco site from Umbraco 17 to Umbraco 18:
 
 1. Upgrade your `Umbraco.Cms*` packages to `18.0.0+` (and `uSync` / `Umbraco.AI` packages to their `18.x` versions if installed).
-2. Upgrade Merchello packages from `17.x` to **`18.x`**:
+2. Upgrade Merchello packages from `2.x` to **`3.x`**:
    ```bash
-   dotnet add package Umbraco.Community.Merchello --version 18.0.0
+   dotnet add package Umbraco.Community.Merchello --version 3.0.0
    # If using Umbraco.AI:
-   dotnet add package Umbraco.Community.Merchello.AI --version 18.0.0
+   dotnet add package Umbraco.Community.Merchello.AI --version 3.0.0
    ```
-3. **Database compatibility:** The Merchello EF Core schema is identical between `17.0.0` and `18.0.0` — no destructive Merchello data migration is required when moving from `17.0.0` to `18.0.0`.
+3. **Database compatibility:** The Merchello EF Core schema is identical between `2.0.0` and `3.0.0` — no destructive Merchello data migration is required when moving from `2.0.0` to `3.0.0`.
 4. **Update custom C# or backoffice code for Umbraco 18 API changes:**
    - **EF Core scope interface renamed:** Replace `IEfCoreScope<MerchelloDbContext>` with `IEFCoreScope<MerchelloDbContext>` (capital `FC`).
-   - **OpenAPI migrated off Swashbuckle:** Umbraco 18 uses native `Microsoft.AspNetCore.OpenApi` instead of Swashbuckle. Merchello `18.x` registers its documents via `builder.AddBackOfficeOpenApiDocument(...)` + `WithBackOfficeAuthentication()`, and removes `CustomOperationHandler` and `MerchelloOperationSecurityFilter`. Any host code configuring `SwaggerGenOptions` should migrate to `OpenApiOptions` (see [OpenAPI / Swagger Documentation](../api/openapi-swagger.md)).
-   - **`IPublishedElement` changes:** Umbraco 18 removed `Umbraco.Cms.Core.Models.PublishedContent.PublishedElement` and added 11 members to `IPublishedElement`. Merchello `18.x` replaces `PublishedElement` usage with `MerchelloPublishedElement`. If your site implemented `IPublishedElement` directly, implement the new Umbraco 18 members.
+   - **OpenAPI migrated off Swashbuckle:** Umbraco 18 uses native `Microsoft.AspNetCore.OpenApi` instead of Swashbuckle. Merchello `3.x` registers its documents via `builder.AddBackOfficeOpenApiDocument(...)` + `WithBackOfficeAuthentication()`, and removes `CustomOperationHandler` and `MerchelloOperationSecurityFilter`. Any host code configuring `SwaggerGenOptions` should migrate to `OpenApiOptions` (see [OpenAPI / Swagger Documentation](../api/openapi-swagger.md)).
+   - **`IPublishedElement` changes:** Umbraco 18 removed `Umbraco.Cms.Core.Models.PublishedContent.PublishedElement` and added 11 members to `IPublishedElement`. Merchello `3.x` replaces `PublishedElement` usage with `MerchelloPublishedElement`. If your site implemented `IPublishedElement` directly, implement the new Umbraco 18 members.
    - **Content finder rename:** `ContentFinderByUrlNew` was renamed to `ContentFinderByUrl` in Umbraco 18. Update any custom `ContentFinders().InsertAfter<ContentFinderByUrlNew, ...>()` registrations to `ContentFinderByUrl`.
    - **Backoffice TypeScript extensions:** Upgrade `@umbraco-cms/backoffice` to `^18.3.2`. Custom tree data sources returning `UmbTargetPagedModel` must include `totalBefore` and `totalAfter`.
 
