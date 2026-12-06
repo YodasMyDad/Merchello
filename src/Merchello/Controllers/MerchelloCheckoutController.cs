@@ -36,7 +36,8 @@ using Umbraco.Cms.Web.Common.Controllers;
 namespace Merchello.Controllers;
 
 /// <summary>
-/// Renders checkout pages using fixed views from the Merchello RCL.
+/// Renders checkout pages using logical Checkout/* view names so host overrides in ~/Views/Checkout/
+/// take priority over the built-in Merchello RCL views.
 /// Automatically invoked via Umbraco's route hijacking when ContentType.Alias = "MerchelloCheckout".
 /// </summary>
 public class MerchelloCheckoutController(

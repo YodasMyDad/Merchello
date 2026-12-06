@@ -168,5 +168,7 @@ public override async Task<TaxProviderValidationResult> ValidateConfigurationAsy
 |---|---|---|
 | Manual Tax | [ManualTaxProvider.cs](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Tax/Providers/BuiltIn/ManualTaxProvider.cs) | `TaxGroup`/`TaxGroupRate` + 5-tier shipping tax resolution (`ShippingTaxOverride` → global config → proportional) |
 | Avalara | [AvalaraTaxProvider.cs](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Tax/Providers/BuiltIn/AvalaraTaxProvider.cs) | Live AvaTax calculation, `TaxGroupMapping` + `shippingTaxCode` |
+| Stripe Tax | [StripeTaxProvider.cs](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Tax/Providers/BuiltIn/StripeTaxProvider.cs) | Live Stripe Tax calculations (`Stripe.Tax.CalculationService`), `TaxGroupMapping` + `shippingTaxCode` |
+| TaxJar | [TaxJarTaxProvider.cs](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Tax/Providers/BuiltIn/TaxJarTaxProvider.cs) | Live TaxJar REST API v2 (`/v2/taxes`), origin address config + `TaxGroupMapping` |
 
 Contracts: [ITaxProvider.cs](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Tax/Providers/Interfaces/ITaxProvider.cs) · [TaxProviderBase.cs](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Tax/Providers/TaxProviderBase.cs)

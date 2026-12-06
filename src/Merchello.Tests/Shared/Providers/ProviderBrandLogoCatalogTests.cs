@@ -18,6 +18,14 @@ public class ProviderBrandLogoCatalogTests
             .ShouldBe(ProviderBrandLogoCatalog.WorldPay);
         ProviderBrandLogoCatalog.GetPaymentProviderIconHtml("amazon-pay-gateway")
             .ShouldBe(ProviderBrandLogoCatalog.AmazonPay);
+        ProviderBrandLogoCatalog.GetPaymentProviderIconHtml("mollie")
+            .ShouldBe(ProviderBrandLogoCatalog.Mollie);
+        ProviderBrandLogoCatalog.GetPaymentProviderIconHtml("quickpay")
+            .ShouldBe(ProviderBrandLogoCatalog.Quickpay);
+        ProviderBrandLogoCatalog.GetPaymentProviderIconHtml("shoppay")
+            .ShouldBe(ProviderBrandLogoCatalog.ShopPay);
+        ProviderBrandLogoCatalog.GetPaymentProviderIconHtml("revolut")
+            .ShouldBe(ProviderBrandLogoCatalog.Revolut);
     }
 
     [Fact]
@@ -48,6 +56,12 @@ public class ProviderBrandLogoCatalogTests
             .ShouldBe(ProviderBrandLogoCatalog.Ups);
         ProviderBrandLogoCatalog.GetShippingProviderIconSvg("my-fedex-provider")
             .ShouldBe(ProviderBrandLogoCatalog.FedEx);
+        ProviderBrandLogoCatalog.GetShippingProviderIconSvg("dhl")
+            .ShouldBe(ProviderBrandLogoCatalog.Dhl);
+        ProviderBrandLogoCatalog.GetShippingProviderIconSvg("easypost")
+            .ShouldBe(ProviderBrandLogoCatalog.EasyPost);
+        ProviderBrandLogoCatalog.GetShippingProviderIconSvg("shipmondo")
+            .ShouldBe(ProviderBrandLogoCatalog.Shipmondo);
         ProviderBrandLogoCatalog.GetShippingProviderIconSvg("custom-shipping")
             .ShouldBeNull();
     }
@@ -59,6 +73,10 @@ public class ProviderBrandLogoCatalogTests
             .ShouldBe(ProviderBrandLogoCatalog.Avalara);
         ProviderBrandLogoCatalog.GetTaxProviderIconSvg("avalara-live")
             .ShouldBe(ProviderBrandLogoCatalog.Avalara);
+        ProviderBrandLogoCatalog.GetTaxProviderIconSvg("stripe-tax")
+            .ShouldBe(ProviderBrandLogoCatalog.Stripe);
+        ProviderBrandLogoCatalog.GetTaxProviderIconSvg("taxjar")
+            .ShouldBe(ProviderBrandLogoCatalog.TaxJar);
         ProviderBrandLogoCatalog.GetTaxProviderIconSvg("manual-tax")
             .ShouldBeNull();
     }

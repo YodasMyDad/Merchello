@@ -681,6 +681,8 @@ public class DefaultOrderGroupingStrategy(
                     DestinationCountry = context.ShippingAddress.CountryCode!,
                     DestinationState = context.ShippingAddress.CountyState?.RegionCode,
                     DestinationPostal = context.ShippingAddress.PostalCode,
+                    DestinationCity = context.ShippingAddress.TownCity,
+                    DestinationAddress = context.ShippingAddress,
                     Currency = storeCurrencyCode
                 },
                 cancellationToken);

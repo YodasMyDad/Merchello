@@ -26,4 +26,9 @@ public class CreateWidgetOrderResultDto
     /// Populated when Success is false.
     /// </summary>
     public string? CorrelationId { get; set; }
+
+    /// <summary>
+    /// Optional provider SDK configuration returned from session creation (e.g. checkoutUrl, sourceIdentifier).
+    /// </summary>
+    public Dictionary<string, object>? SdkConfiguration { get; set; }
 }

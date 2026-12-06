@@ -42,4 +42,14 @@ public class CaptureWidgetOrderDto
     /// Make this the default saved method if saving.
     /// </summary>
     public bool SetAsDefaultMethod { get; set; }
+
+    /// <summary>
+    /// Optional payment method token returned by the widget SDK.
+    /// </summary>
+    public string? PaymentMethodToken { get; set; }
+
+    /// <summary>
+    /// Optional provider-specific form/confirmation metadata from the widget SDK.
+    /// </summary>
+    public Dictionary<string, string>? FormData { get; set; }
 }

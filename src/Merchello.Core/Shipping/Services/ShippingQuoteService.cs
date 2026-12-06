@@ -115,11 +115,29 @@ public class ShippingQuoteService(
         }
 
         // Build cache key specific to this warehouse and destination
-        var cacheKey = BuildWarehouseCacheKey(parameters.WarehouseId, parameters.DestinationCountry, parameters.DestinationState, parameters.DestinationPostal, parameters.Currency, parameters.Packages);
+        var destinationCity = parameters.DestinationCity ?? parameters.DestinationAddress?.TownCity;
+        var cacheKey = BuildWarehouseCacheKey(
+            parameters.WarehouseId,
+            parameters.DestinationCountry,
+            parameters.DestinationState,
+            parameters.DestinationPostal,
+            destinationCity,
+            parameters.Currency,
+            parameters.Packages);
 
         var quotes = await cacheService.GetOrCreateAsync(
             cacheKey,
-            async ct => await FetchQuotesForWarehouseAsync(parameters.WarehouseId, parameters.WarehouseAddress, parameters.Packages, parameters.DestinationCountry, parameters.DestinationState, parameters.DestinationPostal, parameters.Currency, ct),
+            async ct => await FetchQuotesForWarehouseAsync(
+                parameters.WarehouseId,
+                parameters.WarehouseAddress,
+                parameters.Packages,
+                parameters.DestinationCountry,
+                parameters.DestinationState,
+                parameters.DestinationPostal,
+                destinationCity,
+                parameters.DestinationAddress,
+                parameters.Currency,
+                ct),
             _quoteCacheTtl,
             [Constants.CacheTags.ShippingQuotes],
             cancellationToken);
@@ -134,6 +152,8 @@ public class ShippingQuoteService(
         string destinationCountry,
         string? destinationState,
         string? destinationPostal,
+        string? destinationCity,
+        Address? destinationAddress,
         string currency,
         CancellationToken cancellationToken)
     {
@@ -148,6 +168,8 @@ public class ShippingQuoteService(
             CountryCode = destinationCountry,
             RegionCode = destinationState,
             PostalCode = destinationPostal,
+            City = destinationCity,
+            DestinationAddress = destinationAddress,
             CurrencyCode = currency,
             Packages = packages.ToList(),
             Items = [], // No product-specific items - we're fetching warehouse-level rates
@@ -226,6 +248,7 @@ public class ShippingQuoteService(
         string destinationCountry,
         string? destinationState,
         string? destinationPostal,
+        string? destinationCity,
         string currency,
         IReadOnlyCollection<ShipmentPackage> packages)
     {
@@ -236,6 +259,12 @@ public class ShippingQuoteService(
         if (!string.IsNullOrEmpty(destinationPostal))
         {
             destination = $"{destination}-{destinationPostal}";
+        }
+
+        var normalizedCity = destinationCity?.Trim().ToUpperInvariant();
+        if (!string.IsNullOrEmpty(normalizedCity))
+        {
+            destination = $"{destination}-{normalizedCity}";
         }
 
         // Hash the packages to create a deterministic key

@@ -1,6 +1,6 @@
 # Built-in Payment Providers
 
-Merchello includes six payment providers discovered automatically by `ExtensionManager` and configured under **Settings > Payment Providers**. For internal provider mechanics (hosted fields, webhooks, vaulting, express checkout, payment links), see [Checkout & Payments Architecture](https://github.com/YodasMyDad/Merchello/blob/main/docs/internal/subsystems/checkout-and-payments.md). To build your own, see [Creating Payment Providers](../extending/creating-payment-providers.md).
+Merchello includes ten payment providers discovered automatically by `ExtensionManager` and configured under **Settings > Payment Providers**. For internal provider mechanics (hosted fields, webhooks, vaulting, express checkout, payment links), see [Checkout & Payments Architecture](https://github.com/YodasMyDad/Merchello/blob/main/docs/internal/subsystems/checkout-and-payments.md). To build your own, see [Creating Payment Providers](../extending/creating-payment-providers.md).
 
 !!! warning "Alias stability"
     A provider's `Alias` is immutable — it is used in webhook URLs, stored settings, and `Payment.PaymentProviderAlias`. Never change it after deployment.
@@ -9,19 +9,19 @@ Merchello includes six payment providers discovered automatically by `ExtensionM
 
 Capabilities from each provider's `PaymentProviderMetadata` and `GetAvailablePaymentMethods()`:
 
-| Feature | Stripe | PayPal | Amazon Pay | Braintree | WorldPay | Manual |
-|---------|--------|--------|------------|-----------|----------|--------|
-| Credit/Debit Cards | Yes | No | No | Yes | Yes | No |
-| PayPal | Yes (Express) | Yes | No | Yes | No | No |
-| Apple Pay | Yes | No | No | Yes | Yes | No |
-| Google Pay | Yes | No | No | Yes | Yes | No |
-| Refunds | Yes | Yes | **No** | Yes | Yes | Yes (recording) |
-| Partial Refunds | Yes | Yes | **No** | Yes | Yes | Yes (recording) |
-| Auth & Capture | Yes | Yes | No | Yes | Yes | No |
-| Webhooks | Required | Required | No | Required | Required | No |
-| Payment Links | Yes | Yes | No | No | No | No |
-| Saved Methods (Vaulting) | Yes | Yes | No | Yes | **No** | No |
-| Purchase Orders | No | No | No | No | No | Yes |
+| Feature | Stripe | PayPal | Amazon Pay | Braintree | WorldPay | Mollie | Quickpay | Revolut | Shop Pay | Manual |
+|---------|--------|--------|------------|-----------|----------|--------|----------|---------|----------|--------|
+| Credit/Debit Cards | Yes | No | No | Yes | Yes | Yes | Yes | Yes | No | No |
+| PayPal | Yes (Express) | Yes | No | Yes | No | Via Hosted | No | No | No | No |
+| Apple Pay | Yes | No | No | Yes | Yes | Via Hosted | No | Via Hosted | No | No |
+| Google Pay | Yes | No | No | Yes | Yes | No | No | Via Hosted | No | No |
+| Refunds | Yes | Yes | **No** | Yes | Yes | Yes | Yes | Yes | Yes | Yes (recording) |
+| Partial Refunds | Yes | Yes | **No** | Yes | Yes | Yes | Yes | Yes | Yes | Yes (recording) |
+| Auth & Capture | Yes | Yes | No | Yes | Yes | Yes | Yes | Yes | No | No |
+| Webhooks | Required | Required | No | Required | Required | Required | Required | Required | Required | No |
+| Payment Links | Yes | Yes | No | No | No | Yes | Yes | Yes | No | No |
+| Saved Methods (Vaulting) | Yes | Yes | No | Yes | **No** | No | No | No | No | No |
+| Purchase Orders | No | No | No | No | No | No | No | No | No | Yes |
 
 ## Stripe
 
@@ -161,6 +161,95 @@ Request webhook setup through your WorldPay Implementation Manager:
 | `cards` | `HostedFields` | Access Checkout SDK with 3D Secure |
 | `applepay` | `Widget` | Express — uses `POST /api/merchello/checkout/worldpay/apple-pay-validate` |
 | `googlepay` | `Widget` | Express — Google Pay SDK |
+
+## Mollie
+
+**Alias:** `mollie` — uses the Mollie Payments API v2 with `Redirect` integration (hosted checkout plus optional method-specific shortcuts), full/partial refunds, auth & capture (`captureMode`), payment links, and dual Classic (`application/x-www-form-urlencoded` fetch-verified) + Next-Gen (`X-Mollie-Signature` HMAC-SHA256) webhooks.
+
+### Configuration Fields
+
+| Key | Required | Description |
+|-----|----------|-------------|
+| `apiKey` | Yes | Mollie API key (`test_*` or `live_*`) |
+| `profileId` | No | Optional Mollie website profile ID (`pfl_*`) |
+| `webhookSigningSecret` | No | Signing secret for Mollie Next-Gen JSON webhooks (`X-Mollie-Signature`); leave blank for classic fetch-verified webhooks |
+| `captureMode` | No | `automatic` (default) or `manual` |
+
+### Webhook Setup
+
+- **Endpoint:** `https://your-site.com/umbraco/merchello/webhooks/payments/mollie`
+- Classic webhooks send `id=tr_*` (verified by fetching the payment directly from Mollie's API); Next-Gen webhooks verify `X-Mollie-Signature`.
+
+### Payment Methods
+
+| Alias | Integration | Default Visibility | Notes |
+|-------|-------------|--------------------|-------|
+| `mollie` | `Redirect` | Shown | All payment methods enabled on the Mollie profile |
+| `creditcard`, `ideal`, `bancontact`, `klarna`, `banktransfer`, `eps`, `przelewy24` | `Redirect` | Hidden by default | Optional method-specific redirect shortcuts |
+
+## Quickpay
+
+**Alias:** `quickpay` — uses Quickpay Payment API v10 (`Accept-Version: v10`) with `Redirect` Payment Window (`POST /payments` + `PUT /payments/{id}/link`), full/partial refunds, auth & capture (`autoCapture`), payment links, and `QuickPay-Checksum-Sha256` HMAC-SHA256 callback verification.
+
+### Configuration Fields
+
+| Key | Required | Description |
+|-----|----------|-------------|
+| `apiKey` | Yes | Quickpay API User key (HTTP Basic Auth) |
+| `privateKey` | Yes | Account private key for `QuickPay-Checksum-Sha256` callback verification |
+| `autoCapture` | No | Automatically capture funds on authorization (default: `true`) |
+| `language` | No | Payment window language code (default: `en`) |
+| `paymentMethods` | No | Optional comma-separated Quickpay payment method filter |
+
+### Webhook Setup
+
+- **Endpoint:** `https://your-site.com/umbraco/merchello/webhooks/payments/quickpay` (sent automatically via `callback_url` on public HTTPS stores)
+
+### Payment Methods
+
+| Alias | Integration | Default Visibility | Notes |
+|-------|-------------|--------------------|-------|
+| `quickpay` | `Redirect` | Shown | Quickpay Payment Window (cards & local methods) |
+| `creditcard`, `mobilepay`, `klarna`, `viabill` | `Redirect` | Hidden by default | Optional method-specific redirect shortcuts |
+
+## Revolut
+
+**Alias:** `revolut` — uses the Revolut Merchant API (`Revolut-Api-Version: 2025-12-04`) with `Redirect` Hosted Checkout (supporting Revolut Pay, Cards, Apple Pay, and Google Pay), full/partial refunds, auth & capture (`captureMode`), payment links, and `Revolut-Signature` + `Revolut-Request-Timestamp` HMAC-SHA256 webhook verification (with 5-minute replay tolerance and secret rotation support).
+
+### Configuration Fields
+
+| Key | Required | Description |
+|-----|----------|-------------|
+| `secretKey` | Yes | Revolut Merchant API secret key (sandbox or production based on Test Mode) |
+| `webhookSigningSecret` | No | Webhook signing secret (`wsk_*`) for `Revolut-Signature` verification |
+| `captureMode` | No | `automatic` (default) or `manual` |
+| `apiVersion` | No | Revolut API version header (default: `2025-12-04`) |
+
+### Webhook Setup
+
+- **Endpoint:** `https://your-site.com/umbraco/merchello/webhooks/payments/revolut`
+- **Events:** `ORDER_COMPLETED`, `ORDER_AUTHORISED`, `ORDER_PAYMENT_DECLINED`, `ORDER_PAYMENT_FAILED`, `ORDER_CANCELLED`
+
+## Shop Pay (Shopify Commerce Components)
+
+**Alias:** `shoppay` — integrates the [Shop Pay Component](https://shopify.dev/docs/api/commerce-components/pay) (`shop-pay-payment-request.js`) via Shopify Storefront GraphQL (`shopPayPaymentRequestSessionCreate` / `shopPayPaymentRequestSessionSubmit`), Admin GraphQL (`shopPayPaymentRequestReceipt` / `refundCreate`), a built-in checkout widget adapter (`shoppay-payment-adapter.js`), and `X-Shopify-Hmac-Sha256` webhook verification.
+
+### Configuration Fields
+
+| Key | Required | Description |
+|-----|----------|-------------|
+| `shopDomain` | Yes | Shopify conduit store domain (`your-store.myshopify.com`) |
+| `shopId` | Yes | Numeric Shopify Shop ID for `window.ShopPay.PaymentRequest.configure` |
+| `clientId` | Yes | Shop Pay Client ID |
+| `storefrontAccessToken` | Yes | Storefront GraphQL API access token |
+| `adminAccessToken` | No | Admin GraphQL API access token (required for gateway refunds) |
+| `webhookSecret` | No | Shopify App Client Secret for `X-Shopify-Hmac-Sha256` verification |
+| `apiVersion` | No | Shopify GraphQL API version (default: `2025-10`) |
+
+### Webhook Setup
+
+- **Endpoint:** `https://your-site.com/umbraco/merchello/webhooks/payments/shoppay`
+- **Topics:** `orders/paid`, `orders/cancelled`, `refunds/create`
 
 ## Manual Payment
 

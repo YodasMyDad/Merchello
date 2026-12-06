@@ -1,6 +1,6 @@
 # Tax Providers
 
-Merchello ships with two built-in `ITaxProvider` implementations—**Manual Tax Rates** (`manual`) and **Avalara AvaTax** (`avalara`)—and supports custom providers discovered by `ExtensionManager`. Only one tax provider can be active at a time.
+Merchello ships with four built-in `ITaxProvider` implementations—**Manual Tax Rates** (`manual`), **Avalara AvaTax** (`avalara`), **Stripe Tax** (`stripe-tax`), and **TaxJar** (`taxjar`)—and supports custom providers discovered by `ExtensionManager`. Only one tax provider can be active at a time.
 
 ## Provider Architecture
 
@@ -46,6 +46,43 @@ Real-time tax calculation via the Avalara AvaTax REST API (US state/county/city 
 **Fallback behavior on API failure:**
 - **Checkout (`AllowEstimate = true`):** falls back to centralized Manual rates with `IsEstimated = true` and `EstimationReason = "ProviderUnavailable"`.
 - **Invoice creation / editing (`AllowEstimate = false`):** fails closed and returns an error so invoices never lock unverified tax.
+
+## Built-in: Stripe Tax (`stripe-tax`)
+
+Real-time tax calculation via Stripe Tax (`Stripe.Tax.CalculationService` and `Stripe.Tax.SettingsService` using the bundled `Stripe.net` SDK). Supports US sales tax, EU/UK VAT, Canadian GST/HST/PST, and international jurisdictions configured in your Stripe Tax registrations.
+
+| Setting | Type | Default | Description |
+| --- | --- | --- | --- |
+| `apiKey` | Password (required, sensitive) | — | Stripe secret API key (`sk_test_*` or `sk_live_*`). |
+| `taxGroupMappings` | TaxGroupMapping | — | JSON map of Merchello `TaxGroupId` → Stripe product tax code (`txcd_*`). |
+| `defaultTaxCode` | Text | `txcd_99999999` | Fallback Stripe product tax code (General - Tangible Goods). |
+| `shippingTaxCode` | Text | `txcd_92010001` | Stripe shipping tax code (`txcd_92010001`). |
+| `enableLogging` | Checkbox | `false` | Enables debug-level diagnostic logging. |
+
+- **Validation:** `ValidateConfigurationAsync()` calls `GET /v1/tax/settings` and verifies Stripe Tax status is `active`.
+- **Tax behavior:** Always calculates tax as `exclusive` (added on top of net product and shipping prices) to match Merchello's order total calculation and prevent double taxation.
+- **Tax code resolution:** `taxGroupMappings[taxGroupId]` → `item.TaxCode` → `defaultTaxCode` (`txcd_99999999`). Non-taxable items send `txcd_00000000`.
+- **Shipping tax:** Returns `ShippingTaxConfigurationResult.ProviderCalculated()` and sends `ShippingCost` directly to Stripe Tax.
+
+## Built-in: TaxJar (`taxjar`)
+
+Real-time tax calculation via the TaxJar REST API v2 (`POST /v2/taxes` and `GET /v2/categories`) with zero extra NuGet dependencies.
+
+| Setting | Type | Default | Description |
+| --- | --- | --- | --- |
+| `apiToken` | Password (required, sensitive) | — | TaxJar API token (`Bearer` auth). |
+| `environment` | Select (required) | `sandbox` | `sandbox` (`api.sandbox.taxjar.com`) or `production` (`api.taxjar.com`). |
+| `fromCountry` | Text (required) | `US` | Ship-from origin ISO country code. |
+| `fromState` | Text | — | Ship-from origin state/region code. |
+| `fromZip` | Text | — | Ship-from origin postal/ZIP code. |
+| `fromCity` | Text | — | Ship-from origin city. |
+| `fromStreet` | Text | — | Ship-from origin street address. |
+| `taxGroupMappings` | TaxGroupMapping | — | JSON map of Merchello `TaxGroupId` → TaxJar `product_tax_code` (e.g., `20010`). |
+| `defaultTaxCode` | Text | — | Optional fallback TaxJar `product_tax_code` (blank = general taxable). |
+| `enableLogging` | Checkbox | `false` | Enables debug-level diagnostic logging. |
+
+- **Validation:** `ValidateConfigurationAsync()` calls `GET /v2/categories` with `x-api-version: 2022-01-24`.
+- **Non-taxable items & shipping:** Non-taxable items are excluded from TaxJar taxable totals and receive `0` tax; returns `ShippingTaxConfigurationResult.ProviderCalculated()` and maps `breakdown.shipping.tax_collectable` (with `freight_taxable` residual fallback).
 
 ## Tax Pipeline Flow
 
