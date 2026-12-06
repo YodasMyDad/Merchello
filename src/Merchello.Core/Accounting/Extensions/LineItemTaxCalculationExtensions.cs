@@ -1,0 +1,417 @@
+using System.Globalization;
+using Merchello.Core.Accounting.Models;
+using Merchello.Core.Discounts.Models;
+using Merchello.Core.Shared.Extensions;
+using Merchello.Core.Shared.Services.Interfaces;
+using Merchello.Core.Tax.Providers.Models;
+
+namespace Merchello.Core.Accounting.Extensions;
+
+/// <summary>
+/// Shared discount classification and discounted taxable line-item helpers used by
+/// LineItemService, CheckoutService, InvoiceService, and InvoiceEditService.
+/// </summary>
+public static class LineItemTaxCalculationExtensions
+{
+    /// <summary>
+    /// Returns true when a discount line item represents a FreeShipping discount
+    /// (reduces shipping cost and shipping tax rather than product subtotal/product tax).
+    /// </summary>
+    public static bool IsShippingDiscount(this LineItem discount)
+    {
+        if (discount.LineItemType != LineItemType.Discount)
+        {
+            return false;
+        }
+
+        if (!discount.ExtendedData.TryGetValue(Constants.ExtendedDataKeys.DiscountCategory, out var categoryObj))
+        {
+            return false;
+        }
+
+        var category = categoryObj.UnwrapJsonElement()?.ToString();
+        return string.Equals(category, nameof(DiscountCategory.FreeShipping), StringComparison.OrdinalIgnoreCase);
+    }
+
+    /// <summary>
+    /// Returns true when a promotional discount line item has already had its pre-tax
+    /// monetary value calculated by DiscountEngine and stored as a FixedAmount.
+    /// Prevents LineItemService from reverse-calculating ApplyAfterTax a second time.
+    /// </summary>
+    public static bool IsPreConvertedPromotionalAfterTaxDiscount(this LineItem discount)
+    {
+        if (discount.LineItemType != LineItemType.Discount)
+        {
+            return false;
+        }
+
+        if (!discount.ExtendedData.ContainsKey(Constants.ExtendedDataKeys.DiscountId) ||
+            !discount.ExtendedData.ContainsKey("PromotionalDiscountValueType"))
+        {
+            return false;
+        }
+
+        if (!discount.ExtendedData.TryGetValue(Constants.ExtendedDataKeys.DiscountValueType, out var typeObj))
+        {
+            return false;
+        }
+
+        var valueType = typeObj.UnwrapJsonElement()?.ToString();
+        return string.Equals(valueType, nameof(DiscountValueType.FixedAmount), StringComparison.OrdinalIgnoreCase);
+    }
+
+    /// <summary>
+    /// Returns true when a discount line item needs after-tax reverse calculation during line-item calculation.
+    /// </summary>
+    public static bool NeedsAfterTaxReverseCalculation(this LineItem discount)
+    {
+        if (discount.LineItemType != LineItemType.Discount ||
+            discount.IsShippingDiscount() ||
+            discount.IsPreConvertedPromotionalAfterTaxDiscount())
+        {
+            return false;
+        }
+
+        if (!discount.ExtendedData.TryGetValue(Constants.ExtendedDataKeys.ApplyAfterTax, out var applyAfterTaxObj))
+        {
+            return false;
+        }
+
+        var unwrapped = applyAfterTaxObj.UnwrapJsonElement();
+        return unwrapped switch
+        {
+            bool b => b,
+            string s when bool.TryParse(s, out var parsed) => parsed,
+            _ => false
+        };
+    }
+
+    /// <summary>
+    /// Calculates the applied shipping discount capped at the gross shipping amount.
+    /// </summary>
+    public static decimal CalculateShippingDiscountApplied(
+        IEnumerable<LineItem> lineItems,
+        decimal shippingAmount,
+        ICurrencyService currencyService,
+        string currencyCode)
+    {
+        if (shippingAmount <= 0m)
+        {
+            return 0m;
+        }
+
+        var rawShippingDiscount = lineItems
+            .Where(IsShippingDiscount)
+            .Sum(d => Math.Abs(d.Amount));
+
+        if (rawShippingDiscount <= 0m)
+        {
+            return 0m;
+        }
+
+        return currencyService.Round(Math.Min(rawShippingDiscount, shippingAmount), currencyCode);
+    }
+
+    /// <summary>
+    /// Calculates the net taxable shipping amount after any FreeShipping discount is applied,
+    /// preserving the taxable/non-taxable split when some carriers have RatesIncludeTax = true.
+    /// </summary>
+    public static decimal CalculateNetTaxableShipping(
+        IEnumerable<LineItem> lineItems,
+        decimal shippingTotal,
+        decimal taxableShippingTotal,
+        ICurrencyService currencyService,
+        string currencyCode)
+    {
+        var clampedTotal = Math.Max(0m, shippingTotal);
+        var clampedTaxable = Math.Clamp(taxableShippingTotal, 0m, clampedTotal);
+        if (clampedTaxable <= 0m)
+        {
+            return 0m;
+        }
+
+        var shippingDiscountApplied = CalculateShippingDiscountApplied(lineItems, clampedTotal, currencyService, currencyCode);
+        if (shippingDiscountApplied <= 0m)
+        {
+            return clampedTaxable;
+        }
+
+        var netShipping = Math.Max(0m, clampedTotal - shippingDiscountApplied);
+        if (netShipping <= 0m)
+        {
+            return 0m;
+        }
+
+        return currencyService.Round(clampedTaxable * (netShipping / clampedTotal), currencyCode);
+    }
+
+    /// <summary>
+    /// Builds TaxableLineItem records for external tax providers (e.g., Avalara),
+    /// applying linked and pro-rated unlinked product/order discounts so external providers
+    /// calculate tax on net discounted amounts rather than full gross prices.
+    /// </summary>
+    public static List<TaxableLineItem> BuildDiscountedTaxableLineItems(
+        IEnumerable<LineItem> lineItems,
+        ICurrencyService currencyService,
+        string currencyCode)
+    {
+        var allItems = lineItems.ToList();
+        var productItems = allItems
+            .Where(li => li.LineItemType is LineItemType.Product or LineItemType.Custom or LineItemType.Addon)
+            .ToList();
+
+        if (productItems.Count == 0)
+        {
+            return [];
+        }
+
+        var discountItems = allItems
+            .Where(li => li.LineItemType == LineItemType.Discount && !li.IsShippingDiscount())
+            .ToList();
+
+        if (discountItems.Count == 0)
+        {
+            return productItems.Select(li => MapTaxableLineItem(li, li.Amount)).ToList();
+        }
+
+        var subTotal = productItems.Sum(li => currencyService.Round(li.Amount * li.Quantity, currencyCode));
+        var beforeTaxDiscounts = discountItems.Where(d => !d.NeedsAfterTaxReverseCalculation()).ToList();
+        var afterTaxDiscounts = discountItems.Where(d => d.NeedsAfterTaxReverseCalculation()).ToList();
+
+        // 1. Linked before-tax discounts reduce their matched product line item directly
+        var linkedDiscountByLineId = new Dictionary<Guid, decimal>();
+        foreach (var discount in beforeTaxDiscounts.Where(d => !string.IsNullOrEmpty(d.DependantLineItemSku)))
+        {
+            var linkedItem = FindLinkedItem(discount, productItems);
+            if (linkedItem == null)
+            {
+                continue;
+            }
+
+            var linkedTotal = currencyService.Round(linkedItem.Amount * linkedItem.Quantity, currencyCode);
+            var discountAbs = Math.Abs(ResolveDiscountAmount(discount, linkedTotal, currencyService, currencyCode));
+            linkedDiscountByLineId[linkedItem.Id] = linkedDiscountByLineId.GetValueOrDefault(linkedItem.Id) + discountAbs;
+        }
+
+        // 2. Unlinked before-tax order discounts pro-rate across remaining post-linked amounts
+        var unlinkedDiscountAbs = beforeTaxDiscounts
+            .Where(d => string.IsNullOrEmpty(d.DependantLineItemSku))
+            .Sum(d => Math.Abs(ResolveDiscountAmount(d, subTotal, currencyService, currencyCode)));
+
+        // 3. Manual after-tax discounts (reverse-calculated using current line item tax rates)
+        var manualAfterTaxByLineId = new Dictionary<Guid, decimal>();
+        if (afterTaxDiscounts.Count > 0)
+        {
+            var taxableItems = productItems.Where(li => li.IsTaxable).ToList();
+            var beforeTaxTotalSigned = -(linkedDiscountByLineId.Values.Sum() + unlinkedDiscountAbs);
+
+            foreach (var discount in afterTaxDiscounts)
+            {
+                var afterTaxAmount = ResolveAfterTaxDiscountAmount(
+                    discount, productItems, taxableItems, subTotal, beforeTaxTotalSigned, currencyService, currencyCode);
+                if (afterTaxAmount <= 0m)
+                {
+                    continue;
+                }
+
+                List<LineItem> applicable = !string.IsNullOrEmpty(discount.DependantLineItemSku)
+                    ? FindLinkedItem(discount, productItems) is { IsTaxable: true } li ? [li] : []
+                    : taxableItems;
+
+                var withAfterTax = applicable.Select(li => new
+                {
+                    Item = li,
+                    TaxRate = li.TaxRate / 100m,
+                    AfterTax = currencyService.Round(li.Amount * li.Quantity * (1m + (li.TaxRate / 100m)), currencyCode)
+                }).ToList();
+
+                var totalAfterTax = withAfterTax.Sum(x => x.AfterTax);
+                if (totalAfterTax <= 0m)
+                {
+                    continue;
+                }
+
+                foreach (var entry in withAfterTax)
+                {
+                    var proportion = entry.AfterTax / totalAfterTax;
+                    var itemAfterTax = currencyService.Round(afterTaxAmount * proportion, currencyCode);
+                    var itemPreTax = currencyService.Round(itemAfterTax / (1m + entry.TaxRate), currencyCode);
+                    manualAfterTaxByLineId[entry.Item.Id] = manualAfterTaxByLineId.GetValueOrDefault(entry.Item.Id) + itemPreTax;
+                }
+            }
+        }
+
+        var remainingByLineId = productItems.ToDictionary(
+            li => li.Id,
+            li => Math.Max(0m, currencyService.Round(li.Amount * li.Quantity, currencyCode) - linkedDiscountByLineId.GetValueOrDefault(li.Id)));
+
+        var totalTaxableRemaining = productItems
+            .Where(li => li.IsTaxable)
+            .Sum(li => remainingByLineId[li.Id]);
+        var totalAllRemaining = remainingByLineId.Values.Sum();
+        var useTaxablePool = totalTaxableRemaining > 0m;
+        var proRateDenominator = useTaxablePool ? totalTaxableRemaining : totalAllRemaining;
+
+        var results = new List<TaxableLineItem>(productItems.Count);
+        foreach (var li in productItems)
+        {
+            var remaining = remainingByLineId[li.Id];
+            var netLineTotal = remaining;
+
+            if (unlinkedDiscountAbs > 0m && proRateDenominator > 0m && remaining > 0m && (!useTaxablePool || li.IsTaxable))
+            {
+                var proportion = remaining / proRateDenominator;
+                var proRated = currencyService.Round(unlinkedDiscountAbs * proportion, currencyCode);
+                netLineTotal -= proRated;
+            }
+
+            if (manualAfterTaxByLineId.TryGetValue(li.Id, out var afterTaxPreTaxDiscount))
+            {
+                netLineTotal -= afterTaxPreTaxDiscount;
+            }
+
+            netLineTotal = Math.Max(0m, netLineTotal);
+            var unitAmount = li.Quantity > 0
+                ? netLineTotal / li.Quantity
+                : li.Amount;
+
+            results.Add(MapTaxableLineItem(li, unitAmount));
+        }
+
+        return results;
+    }
+
+    private static TaxableLineItem MapTaxableLineItem(LineItem li, decimal unitAmount)
+    {
+        var taxGroupId = li.TaxGroupId.HasValue && li.TaxGroupId.Value != Guid.Empty
+            ? li.TaxGroupId
+            : null;
+
+        return new TaxableLineItem
+        {
+            LineItemId = li.Id,
+            Sku = string.IsNullOrWhiteSpace(li.Sku) ? li.Id.ToString("N") : li.Sku!,
+            Name = li.Name ?? li.Sku ?? li.Id.ToString("N"),
+            Amount = unitAmount,
+            Quantity = li.Quantity,
+            TaxGroupId = taxGroupId,
+            IsTaxable = li.IsTaxable
+        };
+    }
+
+    private static decimal ResolveDiscountAmount(
+        LineItem discount,
+        decimal baseAmount,
+        ICurrencyService currencyService,
+        string currencyCode)
+    {
+        var (discountType, discountValue) = ExtractDiscountData(discount);
+        if (discountType == nameof(DiscountValueType.Percentage))
+        {
+            return -currencyService.Round(baseAmount * (discountValue / 100m), currencyCode);
+        }
+
+        if (discountType == nameof(DiscountValueType.Free))
+        {
+            return -baseAmount;
+        }
+
+        return discount.Amount;
+    }
+
+    private static decimal ResolveAfterTaxDiscountAmount(
+        LineItem discount,
+        List<LineItem> productItems,
+        List<LineItem> taxableItems,
+        decimal subTotal,
+        decimal beforeTaxDiscountTotal,
+        ICurrencyService currencyService,
+        string currencyCode)
+    {
+        var (discountType, discountValue) = ExtractDiscountData(discount);
+        if (discountType == nameof(DiscountValueType.FixedAmount))
+        {
+            return Math.Abs(discount.Amount);
+        }
+
+        if (discountType == nameof(DiscountValueType.Percentage))
+        {
+            if (!string.IsNullOrEmpty(discount.DependantLineItemSku))
+            {
+                var linked = FindLinkedItem(discount, productItems);
+                if (linked != null)
+                {
+                    var linkedAfterTax = currencyService.Round(
+                        linked.Amount * linked.Quantity * (1m + (linked.IsTaxable ? linked.TaxRate / 100m : 0m)),
+                        currencyCode);
+                    return currencyService.Round(linkedAfterTax * (discountValue / 100m), currencyCode);
+                }
+            }
+            else
+            {
+                var remainingRatio = subTotal > 0m ? Math.Max(0m, (subTotal + beforeTaxDiscountTotal) / subTotal) : 0m;
+                var totalAfterTax = productItems.Sum(li =>
+                {
+                    var itemAfterTax = li.Amount * li.Quantity * (1m + (li.IsTaxable ? li.TaxRate / 100m : 0m));
+                    return currencyService.Round(itemAfterTax * remainingRatio, currencyCode);
+                });
+                return currencyService.Round(totalAfterTax * (discountValue / 100m), currencyCode);
+            }
+        }
+
+        return Math.Abs(discount.Amount);
+    }
+
+    private static (string DiscountType, decimal DiscountValue) ExtractDiscountData(LineItem discount)
+    {
+        var discountType = nameof(DiscountValueType.FixedAmount);
+        var discountValue = Math.Abs(discount.Amount);
+
+        if (discount.ExtendedData.TryGetValue(Constants.ExtendedDataKeys.DiscountValueType, out var typeObj))
+        {
+            discountType = typeObj.UnwrapJsonElement()?.ToString() ?? discountType;
+        }
+
+        if (discount.ExtendedData.TryGetValue(Constants.ExtendedDataKeys.DiscountValue, out var valueObj))
+        {
+            var unwrapped = valueObj.UnwrapJsonElement();
+            if (unwrapped is decimal dec)
+            {
+                discountValue = dec;
+            }
+            else if (decimal.TryParse(unwrapped?.ToString(), NumberStyles.Number, CultureInfo.InvariantCulture, out var parsed))
+            {
+                discountValue = parsed;
+            }
+        }
+
+        return (discountType, discountValue);
+    }
+
+    private static LineItem? FindLinkedItem(LineItem discount, List<LineItem> productItems)
+    {
+        var parentLineItemId = discount.GetParentLineItemId();
+        if (parentLineItemId.HasValue)
+        {
+            var byParentId = productItems.FirstOrDefault(p => p.Id == parentLineItemId.Value);
+            if (byParentId != null)
+            {
+                return byParentId;
+            }
+        }
+
+        if (discount.OrderId.HasValue)
+        {
+            var byOrderAndSku = productItems.FirstOrDefault(p =>
+                p.OrderId == discount.OrderId &&
+                string.Equals(p.Sku, discount.DependantLineItemSku, StringComparison.OrdinalIgnoreCase));
+            if (byOrderAndSku != null)
+            {
+                return byOrderAndSku;
+            }
+        }
+
+        return productItems.FirstOrDefault(p =>
+            string.Equals(p.Sku, discount.DependantLineItemSku, StringComparison.OrdinalIgnoreCase));
+    }
+}

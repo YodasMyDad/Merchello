@@ -7,6 +7,7 @@ import type { UmbModalManagerContext } from "@umbraco-cms/backoffice/modal";
 import { UMB_NOTIFICATION_CONTEXT } from "@umbraco-cms/backoffice/notification";
 import type { UmbNotificationContext } from "@umbraco-cms/backoffice/notification";
 import { MerchelloApi } from "@api/merchello-api.js";
+import { isSimpleMode } from "@api/store-settings.js";
 import { formatCurrency, formatShortDate } from "@shared/utils/formatting.js";
 import type { FulfillmentSummaryDto, OrderDetailDto, ShipmentDetailDto } from "@orders/types/order.types.js";
 import { ShipmentStatus } from "@orders/types/order.types.js";
@@ -316,10 +317,14 @@ export class MerchelloShipmentsViewElement extends UmbElementMixin(LitElement) {
         ${this._renderStatusActions(shipment, isExpanded)}
 
         <div class="shipment-details">
-          <div class="detail-row">
-            <span class="label">Warehouse:</span>
-            <span class="value">${orderWarehouse}</span>
-          </div>
+          ${!isSimpleMode()
+            ? html`
+                <div class="detail-row">
+                  <span class="label">Warehouse:</span>
+                  <span class="value">${orderWarehouse}</span>
+                </div>
+              `
+            : nothing}
           ${shipment.shippedDate
             ? html`
                 <div class="detail-row">

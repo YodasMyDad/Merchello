@@ -35,6 +35,7 @@ export default defineConfig({
       "@seed-data": resolve(__dirname, "src/seed-data"),
       "@section": resolve(__dirname, "src/section"),
       "@settings": resolve(__dirname, "src/settings"),
+      "@setup": resolve(__dirname, "src/setup"),
       "@shared": resolve(__dirname, "src/shared"),
       "@shipping": resolve(__dirname, "src/shipping"),
       "@suppliers": resolve(__dirname, "src/suppliers"),

@@ -1,0 +1,375 @@
+import { html, nothing, type TemplateResult } from "lit";
+import { customElement, property, state } from "lit/decorators.js";
+import { CheckoutEngine } from "../engine/checkout-engine.js";
+import type { CheckoutInitialPayload, UpsellSuggestionDto } from "../types/checkout.types.js";
+import { formatCurrency } from "../utils/formatting.js";
+import { LightDomElement } from "./light-dom-element.js";
+import "./merchello-address-form.js";
+import "./merchello-contact-section.js";
+import "./merchello-express-checkout.js";
+import "./merchello-forgot-password-modal.js";
+import "./merchello-order-summary.js";
+import "./merchello-payment-section.js";
+import "./merchello-shipping-section.js";
+import "./merchello-terms-modal.js";
+
+@customElement("merchello-checkout")
+export class MerchelloCheckoutElement extends LightDomElement {
+  @property({ attribute: false })
+  public engine: CheckoutEngine | null = null;
+
+  @property({ type: String, attribute: "data-script-id" })
+  public dataScriptId = "checkout-initial-data";
+
+  @state()
+  private _bootError = "";
+
+  private _unsubscribe: (() => void) | null = null;
+  private _ownsEngine = false;
+  private _customSlots: Record<string, HTMLElement[]> = {};
+  private _slotsCaptured = false;
+
+  public override connectedCallback(): void {
+    // Capture optional Razor-injected customization slots BEFORE Lit renders into Light DOM
+    if (!this._slotsCaptured) {
+      this._captureCustomSlots();
+      this._slotsCaptured = true;
+    }
+    super.connectedCallback();
+    if (!this.engine) {
+      this._hydrateFromInitialScript();
+    }
+    if (this.engine) {
+      this._attachEngine(this.engine);
+      if (this._ownsEngine) {
+        void this.engine.bootstrap();
+      }
+    }
+  }
+
+  private _captureCustomSlots(): void {
+    const children = Array.from(this.children);
+    for (const child of children) {
+      if (!(child instanceof HTMLElement)) continue;
+      const slotName = (child.getAttribute("data-checkout-slot") || child.getAttribute("slot") || "").trim();
+      if (!slotName) continue;
+      if (!this._customSlots[slotName]) {
+        this._customSlots[slotName] = [];
+      }
+      child.remove();
+      this._customSlots[slotName].push(child);
+    }
+  }
+
+  private _renderSlot(slotName: string): HTMLElement[] | typeof nothing {
+    const nodes = this._customSlots[slotName];
+    return nodes && nodes.length > 0 ? nodes : nothing;
+  }
+
+  public override disconnectedCallback(): void {
+    super.disconnectedCallback();
+    this._unsubscribe?.();
+    this._unsubscribe = null;
+    if (this._ownsEngine && this.engine) {
+      this.engine.dispose();
+    }
+  }
+
+  private _hydrateFromInitialScript(): void {
+    const scriptEl = document.getElementById(this.dataScriptId);
+    if (!scriptEl?.textContent) {
+      this._bootError = "Checkout data could not be loaded. Please refresh the page.";
+      return;
+    }
+
+    try {
+      const payload = JSON.parse(scriptEl.textContent) as CheckoutInitialPayload;
+      this.engine = new CheckoutEngine(payload);
+      this._ownsEngine = true;
+    } catch (error) {
+      console.error("[merchello-checkout] Failed to parse initial payload:", error);
+      this._bootError = "Checkout initialization failed. Please refresh the page.";
+    }
+  }
+
+  private _attachEngine(engine: CheckoutEngine): void {
+    this._unsubscribe?.();
+    this._unsubscribe = engine.subscribe(() => {
+      this.requestUpdate();
+      // Trigger child re-renders since children share engine reference
+      this.querySelectorAll<LightDomElement>(
+        "merchello-contact-section, merchello-address-form, merchello-shipping-section, merchello-payment-section, merchello-order-summary, merchello-terms-modal, merchello-forgot-password-modal",
+      ).forEach((child) => child.requestUpdate());
+    });
+  }
+
+  public override updated(): void {
+    if (this.engine && this.engine.showInterstitial) {
+      this.engine.markUpsellSurfaceVisible("interstitial");
+    }
+  }
+
+  private _onFormSubmit(event: Event): void {
+    event.preventDefault();
+    if (!this.engine) return;
+    void this.engine.submitOrder().then(() => {
+      const s = this.engine?.state;
+      if (!s) return;
+      const firstInvalid = this.querySelector<HTMLElement>('[aria-invalid="true"]');
+      if (firstInvalid) {
+        firstInvalid.scrollIntoView({ behavior: "smooth", block: "center" });
+        firstInvalid.focus();
+      } else if (s.paymentError) {
+        const paymentHeading = this.querySelector<HTMLElement>("#checkout-payment-heading");
+        paymentHeading?.scrollIntoView({ behavior: "smooth", block: "center" });
+      } else if (s.generalError) {
+        const firstAlert = this.querySelector<HTMLElement>('[role="alert"]');
+        firstAlert?.scrollIntoView({ behavior: "smooth", block: "center" });
+      }
+    });
+  }
+
+  protected override render(): TemplateResult {
+    if (this._bootError) {
+      return html`
+        <div role="alert" class="max-w-lg mx-auto my-12 rounded-xl border border-red-200 bg-red-50 p-6 text-center">
+          <p class="text-sm font-medium text-red-800">${this._bootError}</p>
+          <a href="/" class="mt-4 inline-block text-sm text-accent underline">Return to store</a>
+        </div>
+      `;
+    }
+
+    if (!this.engine) {
+      return html`
+        <div class="py-10 space-y-4">
+          <div class="h-12 checkout-skeleton rounded-lg"></div>
+          <div class="h-40 checkout-skeleton rounded-lg"></div>
+          <div class="h-40 checkout-skeleton rounded-lg"></div>
+        </div>
+      `;
+    }
+
+    const s = this.engine.state;
+    const isSubmitting = s.phase === "submitting" || s.phase === "redirecting";
+    const totalLabel =
+      s.basket.formattedDisplayTotal ||
+      formatCurrency(
+        s.basket.displayTotal,
+        s.basket.displayCurrencySymbol || s.basket.currencySymbol,
+        s.currencyDecimalPlaces,
+      );
+    const showInterstitial = this.engine.showInterstitial;
+    const showMobilePayBar = !showInterstitial && !this.engine.isWidgetOwnedSubmit;
+
+    return html`
+      <!-- Accessible screen reader announcements -->
+      <div class="checkout-announcements" role="status" aria-live="polite" aria-atomic="true">
+        ${s.announcement}
+      </div>
+
+      <div class="grid grid-cols-1 lg:grid-cols-12 gap-0 ${showMobilePayBar ? "pb-32 lg:pb-10" : "pb-10"}">
+        <!-- Right Column on Desktop / TOP Collapsible Summary on Mobile -->
+        <aside
+          aria-label="Order summary"
+          class="order-first lg:order-last lg:col-span-5 relative lg:border-l lg:border-gray-200"
+        >
+          <div class="hidden lg:block absolute inset-y-0 left-0 w-[200vw] bg-[#fafafa] -z-10"></div>
+          <div class="lg:pl-8 lg:pt-8 lg:pr-2 lg:sticky lg:top-6">
+            <merchello-order-summary .engine=${this.engine}></merchello-order-summary>
+            ${this._renderSlot("summary-footer")}
+          </div>
+        </aside>
+
+        <!-- Left Column: Delivery-First Checkout Flow -->
+        <div class="order-last lg:order-first lg:col-span-7 pt-6 lg:pt-8 lg:pr-10">
+          ${showInterstitial
+            ? this._renderInterstitialUpsells(s.upsells.interstitial)
+            : html`
+                <!-- General Error Banner -->
+                ${s.generalError
+                  ? html`
+                      <div role="alert" class="mb-6 rounded-xl border border-red-200 bg-red-50 p-4 flex items-start gap-2.5">
+                        <svg class="w-5 h-5 text-red-600 flex-shrink-0 mt-0.5" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
+                          <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 8v4m0 4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z"></path>
+                        </svg>
+                        <p class="text-sm text-red-800">${s.generalError}</p>
+                      </div>
+                    `
+                  : nothing}
+
+                <!-- 1. Express Checkout (Apple Pay, Google Pay, PayPal, Link) -->
+                <merchello-express-checkout .engine=${this.engine}></merchello-express-checkout>
+
+                <!-- Main Checkout Form -->
+                <form @submit=${(e: Event) => this._onFormSubmit(e)} novalidate>
+                  ${this._renderSlot("before-contact")}
+
+                  <!-- 2. Contact & Account -->
+                  <merchello-contact-section .engine=${this.engine}></merchello-contact-section>
+
+                  <!-- 3. Delivery Address (Shopify Delivery-first — hidden for digital-only orders) -->
+                  ${!s.isDigitalOnly
+                    ? html`
+                        <section class="checkout-section" aria-labelledby="checkout-delivery-heading">
+                          <h2 id="checkout-delivery-heading" class="font-heading text-lg font-semibold text-gray-900 mb-3">
+                            Delivery
+                          </h2>
+                          <merchello-address-form
+                            .engine=${this.engine}
+                            addressType="shipping"
+                            ?requirePhone=${s.billingSameAsShipping && s.isBillingPhoneRequired}
+                          ></merchello-address-form>
+                        </section>
+                      `
+                    : nothing}
+
+                  ${this._renderSlot("after-delivery")}
+
+                  <!-- 4. Shipping Method (multi-warehouse + delivery date picker, or instant digital callout) -->
+                  <merchello-shipping-section .engine=${this.engine}></merchello-shipping-section>
+
+                  ${this._renderSlot("after-shipping")}
+
+                  <!-- 5. Payment, Saved Methods, Billing Address, Order Bumps & Terms -->
+                  <merchello-payment-section .engine=${this.engine}></merchello-payment-section>
+
+                  ${this._renderSlot("after-payment")}
+                </form>
+              `}
+        </div>
+      </div>
+
+      <!-- Mobile Sticky Action Bar -->
+      ${showMobilePayBar
+        ? html`
+            <div class="checkout-sticky-actions lg:hidden">
+              <div class="flex items-center justify-between mb-2">
+                <span class="text-sm text-gray-600">Total</span>
+                <span class="text-lg font-semibold text-gray-900">${totalLabel}</span>
+              </div>
+              <button
+                type="button"
+                @click=${(e: Event) => this._onFormSubmit(e)}
+                class="w-full checkout-button-primary py-3 text-base font-semibold"
+                ?disabled=${this.engine.isBusy}
+                aria-busy=${isSubmitting ? "true" : "false"}
+              >
+                ${isSubmitting
+                  ? html`
+                      <span class="inline-flex items-center justify-center gap-2">
+                        <svg class="animate-spin h-5 w-5" viewBox="0 0 24 24">
+                          <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4" fill="none"></circle>
+                          <path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z"></path>
+                        </svg>
+                        <span>Processing...</span>
+                      </span>
+                    `
+                  : html`<span>Pay ${totalLabel}</span>`}
+              </button>
+            </div>
+          `
+        : nothing}
+
+      <!-- Modals -->
+      <merchello-terms-modal .engine=${this.engine}></merchello-terms-modal>
+      <merchello-forgot-password-modal .engine=${this.engine}></merchello-forgot-password-modal>
+    `;
+  }
+
+  private _renderInterstitialUpsells(suggestions: UpsellSuggestionDto[]): TemplateResult {
+    const s = this.engine!.state;
+    return html`
+      <section class="space-y-6" aria-label="Before you checkout">
+        ${suggestions.map(
+          (suggestion) => html`
+            <div class="space-y-3">
+              <div>
+                <h2 class="font-heading text-xl font-semibold text-gray-900">
+                  ${suggestion.heading || "Before you checkout"}
+                </h2>
+                ${suggestion.message ? html`<p class="text-sm text-gray-600 mt-1">${suggestion.message}</p>` : nothing}
+              </div>
+
+              <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                ${suggestion.products.map((product) => {
+                  const isAdded = s.addedUpsellRootIds.includes(product.productRootId);
+                  const isAdding = s.addingUpsellProductId === product.productId;
+                  const selectedVariant = s.selectedUpsellVariants[product.productRootId] ?? "";
+                  const canAdd =
+                    product.availableForPurchase && (!product.hasVariants || Boolean(selectedVariant)) && !isAdded;
+
+                  return html`
+                    <div class="rounded-xl border border-gray-200 bg-white p-4 flex flex-col gap-3">
+                      ${product.imageUrl
+                        ? html`
+                            <div class="w-full h-36 rounded-lg overflow-hidden bg-gray-50">
+                              <img src=${product.imageUrl} alt=${product.name} class="w-full h-full object-cover" />
+                            </div>
+                          `
+                        : nothing}
+                      <div class="flex-1">
+                        <h3 class="text-sm font-semibold text-gray-900">${product.name}</h3>
+                        <div class="flex items-baseline gap-2 mt-1">
+                          <span class="text-base font-semibold text-gray-900">${product.formattedPrice}</span>
+                          ${product.formattedPreviousPrice
+                            ? html`<span class="text-xs text-gray-400 line-through">${product.formattedPreviousPrice}</span>`
+                            : nothing}
+                        </div>
+                        ${product.hasVariants && product.variants && product.variants.length > 0
+                          ? html`
+                              <select
+                                class="checkout-input-compact mt-2 text-xs"
+                                .value=${selectedVariant}
+                                @change=${(e: Event) =>
+                                  this.engine!.selectUpsellVariant(
+                                    product.productRootId,
+                                    (e.target as HTMLSelectElement).value,
+                                  )}
+                              >
+                                <option value="">Select option</option>
+                                ${product.variants.map(
+                                  (v) => html`
+                                    <option value=${v.productId} ?disabled=${!v.availableForPurchase}>
+                                      ${v.name} — ${v.formattedPrice}
+                                    </option>
+                                  `,
+                                )}
+                              </select>
+                            `
+                          : nothing}
+                      </div>
+                      <button
+                        type="button"
+                        ?disabled=${!canAdd || isAdding}
+                        @click=${() => void this.engine!.addUpsellProduct(product, suggestion.upsellRuleId)}
+                        class="w-full checkout-button-primary py-2 text-sm"
+                      >
+                        ${isAdded ? "Added to order" : isAdding ? "Adding..." : "Add to order"}
+                      </button>
+                    </div>
+                  `;
+                })}
+              </div>
+            </div>
+          `,
+        )}
+
+        <div class="pt-4 border-t border-gray-200">
+          <button
+            type="button"
+            @click=${() => this.engine!.dismissInterstitial()}
+            class="w-full checkout-button-secondary py-3 text-sm"
+          >
+            Continue to checkout
+          </button>
+        </div>
+      </section>
+    `;
+  }
+}
+
+declare global {
+  interface HTMLElementTagNameMap {
+    "merchello-checkout": MerchelloCheckoutElement;
+  }
+}

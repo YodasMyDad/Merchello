@@ -76,7 +76,7 @@ public class PostPurchaseUpsellController(
     public async Task<ActionResult<PostPurchaseResultDto>> AddToOrder(
         Guid invoiceId, [FromBody] AddPostPurchaseUpsellDto request, CancellationToken ct)
     {
-        if (!await IsAuthorizedForInvoiceAsync(invoiceId, ct))
+        if (!await IsAuthorizedForInvoiceAsync(invoiceId, requireAuthenticatedOwner: true, ct))
             return StatusCode(StatusCodes.Status403Forbidden, "You do not have permission to access this post-purchase session.");
 
         var result = await postPurchaseService.AddToOrderAsync(
@@ -107,7 +107,10 @@ public class PostPurchaseUpsellController(
         return result.Success ? NoContent() : BadRequest(result.ErrorMessage);
     }
 
-    private async Task<bool> IsAuthorizedForInvoiceAsync(Guid invoiceId, CancellationToken ct)
+    private Task<bool> IsAuthorizedForInvoiceAsync(Guid invoiceId, CancellationToken ct)
+        => IsAuthorizedForInvoiceAsync(invoiceId, requireAuthenticatedOwner: false, ct);
+
+    private async Task<bool> IsAuthorizedForInvoiceAsync(Guid invoiceId, bool requireAuthenticatedOwner, CancellationToken ct)
     {
         var confirmationToken = Request.Cookies[Core.Constants.Cookies.ConfirmationToken];
         if (!ConfirmationTokenHelper.TryValidateToken(dataProtectionProvider, confirmationToken, invoiceId))
@@ -120,6 +123,14 @@ public class PostPurchaseUpsellController(
         }
 
         var currentMember = await memberManager.GetCurrentMemberAsync();
+        if (requireAuthenticatedOwner && currentMember == null)
+        {
+            logger.LogWarning(
+                "Unauthenticated post-purchase charge attempt blocked for invoice {InvoiceId}",
+                invoiceId);
+            return false;
+        }
+
         if (currentMember != null)
         {
             var invoice = await invoiceService.GetInvoiceAsync(invoiceId, ct);

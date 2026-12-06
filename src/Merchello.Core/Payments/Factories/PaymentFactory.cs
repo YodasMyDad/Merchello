@@ -158,6 +158,23 @@ public class PaymentFactory(ICurrencyService currencyService)
         };
     }
 
+    /// <summary>
+    /// Creates an unpersisted Payment carrier holding a provider PaymentResult for RequiresAction / Pending states.
+    /// Never saved to the database (PaymentSuccess = false).
+    /// </summary>
+    public Payment CreateNonPersistedResultCarrier(
+        Guid invoiceId,
+        string providerAlias,
+        PaymentResult paymentResult) =>
+        new()
+        {
+            InvoiceId = invoiceId,
+            PaymentProviderAlias = providerAlias,
+            TransactionId = paymentResult.TransactionId,
+            PaymentSuccess = false,
+            PaymentResult = paymentResult
+        };
+
     private decimal? CalculateAmountInStoreCurrency(
         decimal amount,
         string currencyCode,

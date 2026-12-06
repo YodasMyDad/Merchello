@@ -357,6 +357,8 @@ export interface CreateVariantDto {
   sku?: string;
   price: number;
   costOfGoods: number;
+  trackStock?: boolean;
+  initialStock?: number;
 }
 
 export interface UpdateProductRootDto {

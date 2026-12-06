@@ -224,4 +224,19 @@ public class CheckoutViewModel
     /// Pre-built express checkout configuration to avoid redundant API call.
     /// </summary>
     public ExpressCheckoutConfigDto? ExpressCheckoutConfig { get; init; }
+
+    /// <summary>
+    /// Whether the store is running in Simple Mode.
+    /// </summary>
+    public bool IsSimpleMode { get; init; }
+
+    /// <summary>
+    /// Whether all sellable items in the basket are digital (no shipping required).
+    /// </summary>
+    public bool IsDigitalOnly { get; init; }
+
+    /// <summary>
+    /// Canonical checkout state snapshot for hydrating the compiled checkout frontend without extra round-trips.
+    /// </summary>
+    public CheckoutStateDto? InitialState { get; init; }
 }

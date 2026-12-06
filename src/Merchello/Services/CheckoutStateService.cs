@@ -1,0 +1,584 @@
+using System.Globalization;
+using System.Security.Cryptography;
+using System.Text;
+using Merchello.Core.AddressLookup.Services.Interfaces;
+using Merchello.Core.Checkout.Dtos;
+using Merchello.Core.Checkout.Models;
+using Merchello.Core.Checkout.Services.Interfaces;
+using Merchello.Core.Checkout.Services.Parameters;
+using Merchello.Core.Discounts.Services.Interfaces;
+using Merchello.Core.Locality.Factories;
+using Merchello.Core.Payments.Dtos;
+using Merchello.Core.Settings.Models;
+using Merchello.Core.Settings.Services.Interfaces;
+using Merchello.Core.Shared.Models;
+using Merchello.Core.Shared.Services.Interfaces;
+using Merchello.Core.Storefront.Models;
+using Merchello.Core.Storefront.Services.Interfaces;
+using Merchello.Core.Upsells.Dtos;
+using Merchello.Core.Upsells.Models;
+using Merchello.Core.Upsells.Services.Interfaces;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Options;
+using Umbraco.Cms.Core.Media;
+using Umbraco.Cms.Core.PropertyEditors;
+using Umbraco.Cms.Core.Security;
+using Umbraco.Cms.Core.Services;
+
+namespace Merchello.Services;
+
+/// <summary>
+/// Assembles the canonical, versioned <see cref="CheckoutStateDto"/> snapshot in a single read-safe pass.
+/// </summary>
+public class CheckoutStateService(
+    ICheckoutService checkoutService,
+    ICheckoutSessionService checkoutSessionService,
+    ICheckoutDtoMapper checkoutDtoMapper,
+    ICheckoutPaymentGuardService guardService,
+    ICheckoutSavedPaymentService savedPaymentService,
+    ICheckoutExpressPaymentService expressPaymentService,
+    IStorefrontContextService storefrontContext,
+    ICurrencyService currencyService,
+    IDiscountService discountService,
+    IAddressLookupService addressLookupService,
+    AddressFactory addressFactory,
+    IMemberManager memberManager,
+    IOptions<CheckoutSettings> checkoutSettings,
+    IOptions<MerchelloSettings> merchelloSettings,
+    ILogger<CheckoutStateService> logger,
+    IMerchelloStoreSettingsService? storeSettingsService = null,
+    IUpsellEngine? upsellEngine = null,
+    IUpsellContextBuilder? upsellContextBuilder = null,
+    IMediaService? mediaService = null,
+    MediaUrlGeneratorCollection? mediaUrlGenerators = null,
+    IRichTextRenderer? richTextRenderer = null) : ICheckoutStateService
+{
+    private readonly CheckoutSettings _checkoutSettings = checkoutSettings.Value;
+    private readonly MerchelloSettings _merchelloSettings = merchelloSettings.Value;
+
+    /// <inheritdoc />
+    public async Task<CheckoutStateDto> GetCheckoutStateAsync(
+        GetCheckoutStateParameters parameters,
+        CancellationToken ct = default)
+    {
+        var runtimeSettings = await GetRuntimeSettingsAsync(ct);
+        var effectiveCheckoutSettings = runtimeSettings.Checkout;
+        var effectiveMerchelloSettings = runtimeSettings.Merchello;
+
+        var basket = await checkoutService.GetBasket(new GetBasketParameters(), ct);
+        var displayContext = await storefrontContext.GetDisplayContextAsync(ct);
+        var storefrontLocation = await storefrontContext.GetShippingLocationAsync(ct);
+        var currentMember = await memberManager.GetCurrentMemberAsync();
+        var isLoggedIn = currentMember != null;
+        var hasActiveCodeDiscounts = await discountService.HasActiveCodeDiscountsAsync(ct);
+        var addressLookupConfig = await addressLookupService.GetClientConfigAsync(null, ct);
+
+        if (basket == null || basket.LineItems.Count == 0)
+        {
+            var storeCurrencySymbol = !string.IsNullOrWhiteSpace(displayContext.StoreCurrencyCode)
+                ? currencyService.GetCurrency(displayContext.StoreCurrencyCode).Symbol
+                : effectiveMerchelloSettings.CurrencySymbol;
+            var emptyCountry = !string.IsNullOrWhiteSpace(parameters.CountryCode)
+                ? parameters.CountryCode.Trim().ToUpperInvariant()
+                : storefrontLocation.CountryCode ?? effectiveMerchelloSettings.DefaultShippingCountry ?? "US";
+
+            return new CheckoutStateDto
+            {
+                StateVersion = "empty",
+                Basket = new CheckoutBasketDto
+                {
+                    IsEmpty = true,
+                    Currency = displayContext.StoreCurrencyCode,
+                    CurrencySymbol = storeCurrencySymbol,
+                    DisplayCurrencyCode = displayContext.CurrencyCode,
+                    DisplayCurrencySymbol = displayContext.CurrencySymbol,
+                    ExchangeRate = displayContext.ExchangeRate
+                },
+                IsLoggedIn = isLoggedIn,
+                MemberEmail = currentMember?.Email,
+                Email = currentMember?.Email ?? string.Empty,
+                HasActiveCodeDiscounts = hasActiveCodeDiscounts,
+                BillingPhoneRequired = effectiveCheckoutSettings.BillingPhoneRequired,
+                IsSimpleMode = runtimeSettings.IsSimpleMode,
+                DefaultCountryCode = emptyCountry,
+                DefaultRegionCode = parameters.RegionCode ?? storefrontLocation.RegionCode,
+                CurrencyDecimalPlaces = displayContext.DecimalPlaces,
+                AddressLookup = addressLookupConfig
+            };
+        }
+
+        var session = await checkoutSessionService.GetSessionAsync(basket.Id, ct);
+
+        // Resolve effective destination without mutating persisted session addresses
+        var resolvedCountryCode = ResolveEffectiveCountry(
+            parameters.CountryCode,
+            session.ShippingAddress.CountryCode,
+            basket.ShippingAddress.CountryCode,
+            storefrontLocation.CountryCode,
+            effectiveMerchelloSettings.DefaultShippingCountry);
+
+        var resolvedRegionCode = ResolveEffectiveRegion(
+            parameters.CountryCode,
+            parameters.RegionCode,
+            resolvedCountryCode,
+            session.ShippingAddress.CountryCode,
+            session.ShippingAddress.CountyState?.RegionCode,
+            basket.ShippingAddress.CountryCode,
+            basket.ShippingAddress.CountyState?.RegionCode,
+            storefrontLocation.CountryCode,
+            storefrontLocation.RegionCode);
+
+        var resolvedPostalCode = !string.IsNullOrWhiteSpace(parameters.PostalCode)
+            ? parameters.PostalCode.Trim()
+            : !string.IsNullOrWhiteSpace(session.ShippingAddress.PostalCode)
+                ? session.ShippingAddress.PostalCode
+                : basket.ShippingAddress.PostalCode;
+
+        var hasDigitalProducts = await checkoutService.BasketHasDigitalProductsAsync(
+            new BasketHasDigitalProductsParameters { Basket = basket },
+            ct);
+        var requiresShipping = guardService.BasketRequiresShipping(basket);
+        var isDigitalOnly = hasDigitalProducts && !requiresShipping;
+
+        List<ShippingGroupDto> shippingGroups = [];
+        if (requiresShipping && !string.IsNullOrWhiteSpace(resolvedCountryCode))
+        {
+            var effectiveSession = BuildReadOnlyGroupingSession(
+                basket,
+                session,
+                resolvedCountryCode,
+                resolvedRegionCode,
+                resolvedPostalCode);
+
+            var groupingResult = await checkoutService.GetOrderGroupsAsync(
+                new GetOrderGroupsParameters
+                {
+                    Basket = basket,
+                    Session = effectiveSession
+                },
+                ct);
+
+            if (groupingResult.Groups.Count > 0)
+            {
+                shippingGroups = checkoutDtoMapper.MapOrderGroupsToDto(
+                    groupingResult,
+                    session.SelectedShippingOptions,
+                    displayContext,
+                    basket.EffectiveShippingTaxRate,
+                    session.SelectedDeliveryDates);
+            }
+
+            if (groupingResult.Errors.Count > 0)
+            {
+                foreach (var error in groupingResult.Errors)
+                {
+                    if (basket.Errors.Any(e => string.Equals(e.Message, error, StringComparison.OrdinalIgnoreCase)))
+                    {
+                        continue;
+                    }
+
+                    var isStockError = groupingResult.StockErrors.Contains(error);
+                    basket.Errors.Add(new BasketError
+                    {
+                        Message = error,
+                        IsShippingError = !isStockError,
+                        IsStockError = isStockError
+                    });
+                }
+            }
+        }
+
+        var basketDto = checkoutDtoMapper.MapBasketToDto(basket, displayContext);
+        var billingAddress = checkoutDtoMapper.MapAddressToDto(
+            !string.IsNullOrWhiteSpace(session.BillingAddress.Name) ? session.BillingAddress : basket.BillingAddress);
+        var shippingAddress = checkoutDtoMapper.MapAddressToDto(
+            !string.IsNullOrWhiteSpace(session.ShippingAddress.Name) ? session.ShippingAddress : basket.ShippingAddress);
+
+        var resolvedEmail = !string.IsNullOrWhiteSpace(currentMember?.Email)
+            ? currentMember.Email
+            : !string.IsNullOrWhiteSpace(session.BillingAddress.Email)
+                ? session.BillingAddress.Email
+                : basket.BillingAddress.Email ?? string.Empty;
+
+        IReadOnlyCollection<PaymentMethodDto> paymentMethods = [];
+        List<StorefrontSavedMethodDto> savedPaymentMethods = [];
+        var canSavePaymentMethods = false;
+        ExpressCheckoutConfigDto? expressConfig = null;
+
+        if (parameters.IncludePaymentOptions)
+        {
+            var paymentOptionsResult = await savedPaymentService.GetPaymentOptionsAsync(ct);
+            if (paymentOptionsResult.Payload is CheckoutPaymentOptionsDto paymentOptions)
+            {
+                paymentMethods = paymentOptions.Providers;
+                savedPaymentMethods = paymentOptions.SavedPaymentMethods;
+                canSavePaymentMethods = paymentOptions.CanSavePaymentMethods;
+            }
+
+            try
+            {
+                expressConfig = await expressPaymentService.BuildExpressConfigFromBasketAsync(basket, ct);
+            }
+            catch (Exception ex)
+            {
+                logger.LogWarning(ex, "Failed to build express checkout config for checkout state on basket {BasketId}", basket.Id);
+            }
+        }
+
+        var upsells = parameters.IncludeUpsells
+            ? await BuildCheckoutUpsellsAsync(basket, displayContext, resolvedCountryCode, resolvedRegionCode, ct)
+            : new CheckoutUpsellsDto();
+
+        var stateVersion = ComputeStateVersion(
+            basket,
+            session,
+            displayContext,
+            resolvedCountryCode,
+            resolvedRegionCode,
+            resolvedPostalCode,
+            isLoggedIn);
+
+        return new CheckoutStateDto
+        {
+            StateVersion = stateVersion,
+            Basket = basketDto,
+            ShippingGroups = shippingGroups,
+            SelectedShippingOptions = new Dictionary<Guid, string>(session.SelectedShippingOptions),
+            SelectedDeliveryDates = new Dictionary<Guid, DateTime>(session.SelectedDeliveryDates),
+            BillingAddress = billingAddress,
+            ShippingAddress = shippingAddress,
+            ShippingSameAsBilling = session.ShippingSameAsBilling,
+            Email = resolvedEmail,
+            AcceptsMarketing = session.AcceptsMarketing,
+            CurrentStep = session.CurrentStep.ToString(),
+            HasDigitalProducts = hasDigitalProducts,
+            RequiresShipping = requiresShipping,
+            IsDigitalOnly = isDigitalOnly,
+            IsLoggedIn = isLoggedIn,
+            MemberEmail = currentMember?.Email,
+            HasActiveCodeDiscounts = hasActiveCodeDiscounts,
+            BillingPhoneRequired = effectiveCheckoutSettings.BillingPhoneRequired,
+            IsSimpleMode = runtimeSettings.IsSimpleMode,
+            DefaultCountryCode = resolvedCountryCode,
+            DefaultRegionCode = resolvedRegionCode,
+            CurrencyDecimalPlaces = displayContext.DecimalPlaces,
+            PaymentMethods = paymentMethods,
+            SavedPaymentMethods = savedPaymentMethods,
+            CanSavePaymentMethods = canSavePaymentMethods,
+            ExpressConfig = expressConfig,
+            AddressLookup = addressLookupConfig,
+            Upsells = upsells
+        };
+    }
+
+    private CheckoutSession BuildReadOnlyGroupingSession(
+        Basket basket,
+        CheckoutSession session,
+        string countryCode,
+        string? regionCode,
+        string? postalCode)
+    {
+        var sameDestination =
+            string.Equals(session.ShippingAddress.CountryCode, countryCode, StringComparison.OrdinalIgnoreCase) &&
+            string.Equals(session.ShippingAddress.CountyState?.RegionCode, regionCode, StringComparison.OrdinalIgnoreCase) &&
+            string.Equals(session.ShippingAddress.PostalCode, postalCode, StringComparison.OrdinalIgnoreCase);
+
+        if (sameDestination)
+        {
+            return session;
+        }
+
+        var previewAddress = addressFactory.CreateAddress(
+            name: session.ShippingAddress.Name ?? string.Empty,
+            addressOne: session.ShippingAddress.AddressOne ?? string.Empty,
+            addressTwo: session.ShippingAddress.AddressTwo,
+            townCity: session.ShippingAddress.TownCity ?? string.Empty,
+            postalCode: postalCode ?? string.Empty,
+            countryCode: countryCode,
+            countyState: regionCode,
+            regionCode: regionCode,
+            phone: session.ShippingAddress.Phone,
+            email: session.BillingAddress.Email);
+
+        return new CheckoutSession
+        {
+            BasketId = basket.Id,
+            BillingAddress = session.BillingAddress,
+            ShippingAddress = previewAddress,
+            ShippingSameAsBilling = session.ShippingSameAsBilling,
+            AcceptsMarketing = session.AcceptsMarketing,
+            CurrentStep = session.CurrentStep,
+            SelectedShippingOptions = new Dictionary<Guid, string>(session.SelectedShippingOptions),
+            SelectedDeliveryDates = new Dictionary<Guid, DateTime>(session.SelectedDeliveryDates),
+            QuotedShippingCosts = new Dictionary<Guid, QuotedShippingCost>(session.QuotedShippingCosts)
+        };
+    }
+
+    private async Task<CheckoutUpsellsDto> BuildCheckoutUpsellsAsync(
+        Basket basket,
+        StorefrontDisplayContext displayContext,
+        string countryCode,
+        string? regionCode,
+        CancellationToken ct)
+    {
+        var result = new CheckoutUpsellsDto();
+        if (upsellEngine == null || upsellContextBuilder == null)
+        {
+            return result;
+        }
+
+        try
+        {
+            var lineItems = await upsellContextBuilder.BuildLineItemsAsync(basket.LineItems, ct);
+            if (lineItems.Count == 0)
+            {
+                return result;
+            }
+
+            var upsellDisplayContext = displayContext with
+            {
+                TaxCountryCode = countryCode,
+                TaxRegionCode = regionCode
+            };
+
+            var context = new UpsellContext
+            {
+                CustomerId = basket.CustomerId,
+                BasketId = basket.Id,
+                Location = UpsellDisplayLocation.Checkout,
+                CountryCode = countryCode,
+                RegionCode = regionCode,
+                DisplayContext = upsellDisplayContext,
+                LineItems = lineItems
+            };
+
+            var suggestions = await upsellEngine.GetSuggestionsForLocationAsync(
+                context,
+                UpsellDisplayLocation.Checkout,
+                ct);
+
+            foreach (var suggestion in suggestions)
+            {
+                var dto = await MapUpsellSuggestionToDtoAsync(suggestion);
+                switch (suggestion.CheckoutMode)
+                {
+                    case CheckoutUpsellMode.Inline:
+                        result.Inline.Add(dto);
+                        break;
+                    case CheckoutUpsellMode.Interstitial:
+                        result.Interstitial.Add(dto);
+                        break;
+                    case CheckoutUpsellMode.OrderBump:
+                        result.OrderBump.Add(dto);
+                        break;
+                }
+            }
+        }
+        catch (Exception ex)
+        {
+            logger.LogWarning(ex, "Failed to load checkout upsells for basket {BasketId}", basket.Id);
+        }
+
+        return result;
+    }
+
+    private async Task<UpsellSuggestionDto> MapUpsellSuggestionToDtoAsync(UpsellSuggestion suggestion)
+    {
+        var products = new List<UpsellProductDto>(suggestion.Products.Count);
+        foreach (var product in suggestion.Products)
+        {
+            var renderedDescription = richTextRenderer != null
+                ? (await richTextRenderer.RenderAsync(product.Description))?.ToHtmlString() ?? string.Empty
+                : product.Description ?? string.Empty;
+
+            products.Add(new UpsellProductDto
+            {
+                ProductId = product.ProductId,
+                ProductRootId = product.ProductRootId,
+                Name = product.Name,
+                Description = renderedDescription,
+                Sku = product.Sku,
+                Price = product.Price,
+                FormattedPrice = product.FormattedPrice,
+                PriceIncludesTax = product.PriceIncludesTax,
+                TaxRate = product.TaxRate,
+                TaxAmount = product.TaxAmount,
+                FormattedTaxAmount = product.FormattedTaxAmount,
+                OnSale = product.OnSale,
+                PreviousPrice = product.PreviousPrice,
+                FormattedPreviousPrice = product.FormattedPreviousPrice,
+                Url = product.Url,
+                ImageUrl = ResolveFirstImageUrl(product.Images),
+                ProductTypeName = product.ProductTypeName,
+                AvailableForPurchase = product.AvailableForPurchase,
+                HasVariants = product.HasVariants,
+                Variants = product.Variants?.Select(v => new UpsellVariantDto
+                {
+                    ProductId = v.ProductId,
+                    Name = v.Name,
+                    Sku = v.Sku,
+                    Price = v.Price,
+                    FormattedPrice = v.FormattedPrice,
+                    AvailableForPurchase = v.AvailableForPurchase
+                }).ToList()
+            });
+        }
+
+        return new UpsellSuggestionDto
+        {
+            UpsellRuleId = suggestion.UpsellRuleId,
+            Heading = suggestion.Heading,
+            Message = suggestion.Message,
+            CheckoutMode = suggestion.CheckoutMode,
+            DefaultChecked = suggestion.DefaultChecked,
+            DisplayStyles = suggestion.DisplayStyles,
+            Products = products
+        };
+    }
+
+    private string? ResolveFirstImageUrl(List<string> images)
+    {
+        foreach (var image in images)
+        {
+            if (string.IsNullOrWhiteSpace(image)) continue;
+            if (image.StartsWith('/') || image.StartsWith("http", StringComparison.OrdinalIgnoreCase))
+            {
+                return image;
+            }
+
+            if (mediaService != null && mediaUrlGenerators != null && Guid.TryParse(image, out var mediaKey))
+            {
+                var media = mediaService.GetById(mediaKey);
+                if (media != null &&
+                    mediaUrlGenerators.TryGetMediaPath(media.ContentType.Alias, media.GetValue<string>("umbracoFile"), out var mediaPath))
+                {
+                    return mediaPath;
+                }
+            }
+        }
+
+        return null;
+    }
+
+    private async Task<MerchelloStoreRuntimeSettings> GetRuntimeSettingsAsync(CancellationToken ct)
+    {
+        if (storeSettingsService == null)
+        {
+            return new MerchelloStoreRuntimeSettings
+            {
+                Checkout = _checkoutSettings,
+                Merchello = _merchelloSettings
+            };
+        }
+
+        return await storeSettingsService.GetRuntimeSettingsAsync(ct);
+    }
+
+    private static string ResolveEffectiveCountry(
+        string? queryCountry,
+        string? sessionCountry,
+        string? basketCountry,
+        string? storefrontCountry,
+        string? defaultCountry)
+    {
+        var candidate = !string.IsNullOrWhiteSpace(queryCountry) ? queryCountry
+            : !string.IsNullOrWhiteSpace(sessionCountry) ? sessionCountry
+            : !string.IsNullOrWhiteSpace(basketCountry) ? basketCountry
+            : !string.IsNullOrWhiteSpace(storefrontCountry) ? storefrontCountry
+            : defaultCountry;
+
+        return string.IsNullOrWhiteSpace(candidate)
+            ? "US"
+            : candidate.Trim().ToUpperInvariant();
+    }
+
+    private static string? ResolveEffectiveRegion(
+        string? queryCountry,
+        string? queryRegion,
+        string resolvedCountry,
+        string? sessionCountry,
+        string? sessionRegion,
+        string? basketCountry,
+        string? basketRegion,
+        string? storefrontCountry,
+        string? storefrontRegion)
+    {
+        if (!string.IsNullOrWhiteSpace(queryRegion))
+        {
+            return queryRegion.Trim().ToUpperInvariant();
+        }
+
+        if (!string.IsNullOrWhiteSpace(queryCountry))
+        {
+            return null;
+        }
+
+        if (string.Equals(sessionCountry, resolvedCountry, StringComparison.OrdinalIgnoreCase) &&
+            !string.IsNullOrWhiteSpace(sessionRegion))
+        {
+            return sessionRegion.Trim().ToUpperInvariant();
+        }
+
+        if (string.Equals(basketCountry, resolvedCountry, StringComparison.OrdinalIgnoreCase) &&
+            !string.IsNullOrWhiteSpace(basketRegion))
+        {
+            return basketRegion.Trim().ToUpperInvariant();
+        }
+
+        if (string.Equals(storefrontCountry, resolvedCountry, StringComparison.OrdinalIgnoreCase) &&
+            !string.IsNullOrWhiteSpace(storefrontRegion))
+        {
+            return storefrontRegion.Trim().ToUpperInvariant();
+        }
+
+        return null;
+    }
+
+    private static string ComputeStateVersion(
+        Basket basket,
+        CheckoutSession session,
+        StorefrontDisplayContext displayContext,
+        string countryCode,
+        string? regionCode,
+        string? postalCode,
+        bool isLoggedIn)
+    {
+        var sb = new StringBuilder(256);
+        sb.Append(basket.Id.ToString("N")).Append('|')
+            .Append(basket.ConcurrencyStamp).Append('|')
+            .Append(basket.SubTotal.ToString(CultureInfo.InvariantCulture)).Append('|')
+            .Append(basket.Discount.ToString(CultureInfo.InvariantCulture)).Append('|')
+            .Append(basket.Shipping.ToString(CultureInfo.InvariantCulture)).Append('|')
+            .Append(basket.Tax.ToString(CultureInfo.InvariantCulture)).Append('|')
+            .Append(basket.Total.ToString(CultureInfo.InvariantCulture)).Append('|')
+            .Append(countryCode).Append('|')
+            .Append(regionCode ?? string.Empty).Append('|')
+            .Append(postalCode ?? string.Empty).Append('|')
+            .Append(displayContext.CurrencyCode).Append('|')
+            .Append(displayContext.ExchangeRate.ToString(CultureInfo.InvariantCulture)).Append('|')
+            .Append(displayContext.DisplayPricesIncTax ? '1' : '0').Append('|')
+            .Append(isLoggedIn ? '1' : '0').Append('|');
+
+        foreach (var li in basket.LineItems.OrderBy(l => l.Id))
+        {
+            sb.Append(li.Id.ToString("N")).Append(':')
+                .Append(li.Quantity).Append(':')
+                .Append(li.Amount.ToString(CultureInfo.InvariantCulture)).Append(';');
+        }
+
+        sb.Append('|');
+        foreach (var sel in session.SelectedShippingOptions.OrderBy(kvp => kvp.Key))
+        {
+            sb.Append(sel.Key.ToString("N")).Append('=').Append(sel.Value).Append(';');
+        }
+
+        sb.Append('|');
+        foreach (var dt in session.SelectedDeliveryDates.OrderBy(kvp => kvp.Key))
+        {
+            sb.Append(dt.Key.ToString("N")).Append('=').Append(dt.Value.ToString("O", CultureInfo.InvariantCulture)).Append(';');
+        }
+
+        var hash = SHA256.HashData(Encoding.UTF8.GetBytes(sb.ToString()));
+        return Convert.ToHexString(hash)[..16].ToLowerInvariant();
+    }
+}

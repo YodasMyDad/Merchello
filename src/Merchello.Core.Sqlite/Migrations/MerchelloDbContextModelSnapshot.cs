@@ -2687,6 +2687,13 @@ namespace Merchello.Core.Sqlite.Migrations
                     b.Property<DateTime>("DateUpdatedUtc")
                         .HasColumnType("TEXT");
 
+                    b.Property<string>("DefaultShippingCountry")
+                        .HasMaxLength(2)
+                        .HasColumnType("TEXT");
+
+                    b.Property<Guid?>("DefaultWarehouseId")
+                        .HasColumnType("TEXT");
+
                     b.Property<bool>("DisplayPricesIncTax")
                         .ValueGeneratedOnAdd()
                         .HasColumnType("INTEGER")
@@ -2696,6 +2703,11 @@ namespace Merchello.Core.Sqlite.Migrations
                         .IsRequired()
                         .HasColumnType("TEXT")
                         .HasColumnName("EmailJson");
+
+                    b.Property<bool>("GettingStartedDismissed")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("INTEGER")
+                        .HasDefaultValue(false);
 
                     b.Property<string>("InvoiceNumberPrefix")
                         .IsRequired()
@@ -2719,6 +2731,14 @@ namespace Merchello.Core.Sqlite.Migrations
                         .HasColumnType("TEXT")
                         .HasColumnName("PoliciesJson");
 
+                    b.Property<bool>("SetupCompleted")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("INTEGER")
+                        .HasDefaultValue(false);
+
+                    b.Property<DateTime?>("SetupCompletedUtc")
+                        .HasColumnType("TEXT");
+
                     b.Property<bool>("ShowStockLevels")
                         .ValueGeneratedOnAdd()
                         .HasColumnType("INTEGER")
@@ -2730,6 +2750,10 @@ namespace Merchello.Core.Sqlite.Migrations
                         .HasMaxLength(2000)
                         .HasColumnType("TEXT")
                         .HasDefaultValue("123 Commerce Street\nNew York, NY 10001\nUnited States");
+
+                    b.Property<string>("StoreCurrencyCode")
+                        .HasMaxLength(3)
+                        .HasColumnType("TEXT");
 
                     b.Property<string>("StoreEmail")
                         .HasMaxLength(254)
@@ -2744,6 +2768,11 @@ namespace Merchello.Core.Sqlite.Migrations
 
                     b.Property<Guid?>("StoreLogoMediaKey")
                         .HasColumnType("TEXT");
+
+                    b.Property<int>("StoreMode")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("INTEGER")
+                        .HasDefaultValue(0);
 
                     b.Property<string>("StoreName")
                         .IsRequired()

@@ -1,4 +1,6 @@
+using Merchello.Core.Accounting.Factories;
 using Merchello.Core.Accounting.Models;
+using Merchello.Core.Checkout.Factories;
 using Merchello.Core.Checkout.Models;
 using Merchello.Core.Checkout.Services.Interfaces;
 using Merchello.Core.Checkout.Services.Parameters;
@@ -48,26 +50,78 @@ public class BuildExpressConfigFromBasketTests
             .Setup(x => x.GetCurrencyContextAsync(It.IsAny<CancellationToken>()))
             .ReturnsAsync(new StorefrontCurrencyContext("GBP", "£", 2, 1m, "GBP"));
 
-        _service = new CheckoutPaymentsOrchestrationService(
-            _providerManager.Object,
-            new Mock<IPaymentService>().Object,
-            new Mock<ISavedPaymentMethodService>().Object,
-            new Mock<IInvoiceService>().Object,
-            new Mock<ICheckoutService>().Object,
-            new Mock<ICheckoutSessionService>().Object,
-            new Mock<ICheckoutMemberService>().Object,
-            new Mock<ICustomerService>().Object,
-            _storefrontContext.Object,
-            _currencyService.Object,
-            _exchangeRateCache.Object,
-            new Mock<IMerchelloNotificationPublisher>().Object,
+        _service = CreateService(new Mock<ICheckoutService>().Object);
+    }
+
+    private CheckoutPaymentsOrchestrationService CreateService(ICheckoutService checkoutService)
+    {
+        var paymentService = new Mock<IPaymentService>().Object;
+        var savedPaymentMethodService = new Mock<ISavedPaymentMethodService>().Object;
+        var invoiceService = new Mock<IInvoiceService>().Object;
+        var checkoutSessionService = new Mock<ICheckoutSessionService>().Object;
+        var customerService = new Mock<ICustomerService>().Object;
+        var memberManager = new Mock<IMemberManager>().Object;
+        var httpContextAccessor = new Mock<IHttpContextAccessor>().Object;
+
+        var guardService = new CheckoutPaymentGuardService(
+            paymentService,
+            checkoutService,
+            checkoutSessionService,
+            customerService,
             new Mock<IPostPurchaseUpsellService>().Object,
             new Mock<IMediaService>().Object,
             new MediaUrlGeneratorCollection(() => []),
-            new Mock<IMemberManager>().Object,
+            memberManager,
+            httpContextAccessor,
+            new Mock<ILogger<CheckoutPaymentGuardService>>().Object);
+
+        var expressService = new CheckoutExpressPaymentService(
+            _providerManager.Object,
+            paymentService,
+            savedPaymentMethodService,
+            invoiceService,
+            checkoutService,
+            checkoutSessionService,
+            new Mock<IBasketCalculationService>().Object,
+            customerService,
+            _storefrontContext.Object,
+            _currencyService.Object,
+            _exchangeRateCache.Object,
+            memberManager,
             new AddressFactory(),
+            new BasketFactory(),
+            new LineItemFactory(_currencyService.Object),
+            guardService,
             _settings,
-            new Mock<IHttpContextAccessor>().Object,
+            httpContextAccessor,
+            new Mock<ILogger<CheckoutExpressPaymentService>>().Object);
+
+        var savedService = new CheckoutSavedPaymentService(
+            _providerManager.Object,
+            paymentService,
+            savedPaymentMethodService,
+            invoiceService,
+            checkoutService,
+            customerService,
+            memberManager,
+            guardService,
+            new Mock<ILogger<CheckoutSavedPaymentService>>().Object);
+
+        return new CheckoutPaymentsOrchestrationService(
+            _providerManager.Object,
+            paymentService,
+            savedPaymentMethodService,
+            invoiceService,
+            checkoutService,
+            checkoutSessionService,
+            customerService,
+            _storefrontContext.Object,
+            new Mock<IMerchelloNotificationPublisher>().Object,
+            memberManager,
+            httpContextAccessor,
+            guardService,
+            expressService,
+            savedService,
             new Mock<ILogger<CheckoutPaymentsOrchestrationService>>().Object);
     }
 
@@ -188,27 +242,7 @@ public class BuildExpressConfigFromBasketTests
         // Arrange - the key point: no ICheckoutService shipping methods should be called
         var checkoutServiceMock = new Mock<ICheckoutService>();
 
-        var service = new CheckoutPaymentsOrchestrationService(
-            _providerManager.Object,
-            new Mock<IPaymentService>().Object,
-            new Mock<ISavedPaymentMethodService>().Object,
-            new Mock<IInvoiceService>().Object,
-            checkoutServiceMock.Object,
-            new Mock<ICheckoutSessionService>().Object,
-            new Mock<ICheckoutMemberService>().Object,
-            new Mock<ICustomerService>().Object,
-            _storefrontContext.Object,
-            _currencyService.Object,
-            _exchangeRateCache.Object,
-            new Mock<IMerchelloNotificationPublisher>().Object,
-            new Mock<IPostPurchaseUpsellService>().Object,
-            new Mock<IMediaService>().Object,
-            new MediaUrlGeneratorCollection(() => []),
-            new Mock<IMemberManager>().Object,
-            new AddressFactory(),
-            _settings,
-            new Mock<IHttpContextAccessor>().Object,
-            new Mock<ILogger<CheckoutPaymentsOrchestrationService>>().Object);
+        var service = CreateService(checkoutServiceMock.Object);
 
         _providerManager
             .Setup(x => x.GetExpressCheckoutMethodsAsync(It.IsAny<CancellationToken>()))

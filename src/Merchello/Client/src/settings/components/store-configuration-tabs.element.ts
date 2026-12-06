@@ -9,6 +9,8 @@ import {
 import { UmbElementMixin } from "@umbraco-cms/backoffice/element-api";
 import { UMB_NOTIFICATION_CONTEXT } from "@umbraco-cms/backoffice/notification";
 import type { UmbNotificationContext } from "@umbraco-cms/backoffice/notification";
+import { UMB_CONFIRM_MODAL, UMB_MODAL_MANAGER_CONTEXT } from "@umbraco-cms/backoffice/modal";
+import type { UmbModalManagerContext } from "@umbraco-cms/backoffice/modal";
 import { UmbDataTypeDetailRepository } from "@umbraco-cms/backoffice/data-type";
 import type { UmbPropertyDatasetElement, UmbPropertyValueData } from "@umbraco-cms/backoffice/property";
 import { UmbPropertyEditorConfigCollection } from "@umbraco-cms/backoffice/property-editor";
@@ -16,7 +18,9 @@ import type {
   UmbPropertyEditorConfig,
   UmbPropertyEditorConfigCollection as UmbPropertyEditorConfigCollectionType,
 } from "@umbraco-cms/backoffice/property-editor";
-import { MerchelloApi } from "@api/merchello-api.js";
+import { MerchelloApi, type CountryDto } from "@api/merchello-api.js";
+import { refreshStoreSettings, requestMerchelloTreeReload } from "@api/store-settings.js";
+import type { CurrencyDto, StoreModeValue } from "@setup/types/setup.types.js";
 import type {
   RichTextEditorValue,
   SettingsTabKey,
@@ -48,13 +52,26 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
   @state()
   private _descriptionEditorConfig: UmbPropertyEditorConfigCollectionType | undefined = undefined;
 
+  @state()
+  private _countries: CountryDto[] = [];
+
+  @state()
+  private _currencies: CurrencyDto[] = [];
+
+  @state()
+  private _isSwitchingMode = false;
+
   readonly #dataTypeRepository = new UmbDataTypeDetailRepository(this);
   #notificationContext?: UmbNotificationContext;
+  #modalManager?: UmbModalManagerContext;
 
   constructor() {
     super();
     this.consumeContext(UMB_NOTIFICATION_CONTEXT, (context) => {
       this.#notificationContext = context;
+    });
+    this.consumeContext(UMB_MODAL_MANAGER_CONTEXT, (context) => {
+      this.#modalManager = context;
     });
   }
 
@@ -83,11 +100,21 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
     this._isLoading = true;
     this._errorMessage = null;
 
-    const [configurationResult, editorSettingsResult] = await Promise.all([
+    const [configurationResult, editorSettingsResult, countriesResult, currenciesResult] = await Promise.all([
       MerchelloApi.getStoreConfiguration(),
       MerchelloApi.getDescriptionEditorSettings(),
+      MerchelloApi.getCountries(),
+      MerchelloApi.getCurrencies(),
     ]);
     if (!this.isConnected) return;
+
+    if (countriesResult.data) {
+      this._countries = countriesResult.data;
+    }
+
+    if (currenciesResult.data) {
+      this._currencies = currenciesResult.data;
+    }
 
     if (configurationResult.error || !configurationResult.data) {
       this._configuration = null;
@@ -194,6 +221,7 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
 
     this._configuration = data;
     this._errorMessage = null;
+    void refreshStoreSettings();
     this.#notificationContext?.peek("positive", {
       data: {
         headline: "Settings saved",
@@ -853,9 +881,150 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
     };
   }
 
+  private async _handleSwitchStoreMode(targetMode: StoreModeValue): Promise<void> {
+    if (!this._configuration || this._isSwitchingMode) return;
+
+    const isUpgrading = targetMode === "advanced";
+    const confirmModal = this.#modalManager?.open(this, UMB_CONFIRM_MODAL, {
+      data: {
+        headline: isUpgrading ? "Upgrade to Multi-Warehouse / Enterprise Mode" : "Switch to Simple Mode",
+        content: isUpgrading
+          ? "This enables Warehouses, Suppliers, per-warehouse inventory, and 3PL Fulfilment Providers. Your existing store location, products, and shipping rates stay completely intact."
+          : "This simplifies the backoffice to a single managed Shipping section and unified product inventory. Requires one or fewer active warehouses.",
+        confirmLabel: isUpgrading ? "Upgrade to Enterprise" : "Switch to Simple Mode",
+        color: isUpgrading ? "positive" : undefined,
+      },
+    });
+
+    try {
+      await confirmModal?.onSubmit();
+    } catch {
+      return;
+    }
+
+    if (!this.isConnected) return;
+    this._isSwitchingMode = true;
+
+    const { data, error } = await MerchelloApi.switchStoreMode(targetMode);
+    if (!this.isConnected) return;
+    this._isSwitchingMode = false;
+
+    if (error || !data) {
+      this.#notificationContext?.peek("danger", {
+        data: {
+          headline: "Could not switch store mode",
+          message: error?.message ?? "Store mode could not be updated.",
+        },
+      });
+      return;
+    }
+
+    this._configuration = data;
+    await refreshStoreSettings();
+    requestMerchelloTreeReload(this);
+
+    this.#notificationContext?.peek("positive", {
+      data: {
+        headline: isUpgrading ? "Enterprise mode enabled" : "Simple mode enabled",
+        message: isUpgrading
+          ? "Warehouses, Suppliers, and Fulfilment Providers are now available in the sidebar."
+          : "Backoffice simplified to single-location Shipping and Inventory.",
+      },
+    });
+  }
+
   private _renderStoreTab(): unknown {
+    const store = this._configuration!.store;
+    const isSimple = store.storeMode !== "advanced";
+    const currencyOptions = this._currencies.map((c) => ({
+      name: `${c.code} (${c.symbol}) — ${c.name}`,
+      value: c.code,
+      selected: c.code.toUpperCase() === (store.storeCurrencyCode ?? "USD").toUpperCase(),
+    }));
+    const countryOptions = [
+      { name: "Use default fallback", value: "", selected: !store.defaultShippingCountry },
+      ...this._countries.map((c) => ({
+        name: c.name,
+        value: c.code,
+        selected: c.code.toUpperCase() === (store.defaultShippingCountry ?? "").toUpperCase(),
+      })),
+    ];
+
     return html`
+      <uui-box headline="Store Mode">
+        <div class="store-mode-row">
+          <div class="store-mode-info">
+            <div class="store-mode-title">
+              <strong>${isSimple ? "Simple Store" : "Multi-Warehouse / Enterprise"}</strong>
+              <uui-tag color=${isSimple ? "positive" : "default"} look="secondary">
+                ${isSimple ? "Single Location + Split Shipments" : "Full Enterprise"}
+              </uui-tag>
+            </div>
+            <p class="store-mode-description">
+              ${isSimple
+                ? "Using a single managed shipping location with simplified Shipping and Inventory screens. Multiple split shipments per order remain fully supported."
+                : "Full access to Warehouses, Suppliers, multi-warehouse stock routing, and 3PL Fulfilment Providers."}
+            </p>
+          </div>
+          <uui-button
+            look=${isSimple ? "outline" : "secondary"}
+            label=${isSimple ? "Upgrade to Multi-Warehouse / Enterprise" : "Switch to Simple Mode"}
+            .state=${this._isSwitchingMode ? "waiting" : undefined}
+            ?disabled=${this._isSwitchingMode}
+            @click=${() => this._handleSwitchStoreMode(isSimple ? "advanced" : "simple")}>
+            ${isSimple ? "Upgrade to Enterprise" : "Switch to Simple Mode"}
+          </uui-button>
+        </div>
+      </uui-box>
+
       <uui-box headline="Store">
+        <umb-property-layout
+          label="Base Currency"
+          description=${store.isCurrencyLocked
+            ? "Currency is locked because orders already exist in this store."
+            : "Store currency used for product prices, basket storage, and accounting reports."}>
+          <div slot="editor">
+            <uui-select
+              label="Base Currency"
+              ?disabled=${store.isCurrencyLocked}
+              .options=${currencyOptions}
+              @change=${(e: Event) => {
+                if (!this._configuration) return;
+                const code = (e.target as HTMLSelectElement).value;
+                this._configuration = {
+                  ...this._configuration,
+                  store: {
+                    ...this._configuration.store,
+                    storeCurrencyCode: code,
+                  },
+                };
+              }}>
+            </uui-select>
+          </div>
+        </umb-property-layout>
+
+        <umb-property-layout
+          label="Default Shipping Country"
+          description="Default destination country used for initial storefront pricing and shipping estimates.">
+          <div slot="editor">
+            <uui-select
+              label="Default Shipping Country"
+              .options=${countryOptions}
+              @change=${(e: Event) => {
+                if (!this._configuration) return;
+                const code = (e.target as HTMLSelectElement).value || null;
+                this._configuration = {
+                  ...this._configuration,
+                  store: {
+                    ...this._configuration.store,
+                    defaultShippingCountry: code,
+                  },
+                };
+              }}>
+            </uui-select>
+          </div>
+        </umb-property-layout>
+
         <umb-property-dataset
           .value=${this._getStoreSettingsDatasetValue()}
           @change=${this._handleStoreSettingsDatasetChange}>
@@ -1417,6 +1586,40 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
       align-items: center;
       gap: var(--uui-size-space-2);
       min-height: 2rem;
+    }
+
+    .store-mode-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: var(--uui-size-space-4);
+      flex-wrap: wrap;
+    }
+
+    .store-mode-info {
+      display: flex;
+      flex-direction: column;
+      gap: var(--uui-size-space-1);
+      flex: 1;
+      min-width: 240px;
+    }
+
+    .store-mode-title {
+      display: flex;
+      align-items: center;
+      gap: var(--uui-size-space-2);
+      flex-wrap: wrap;
+    }
+
+    .store-mode-description {
+      margin: 0;
+      color: var(--uui-color-text-alt);
+      font-size: var(--uui-type-small-size);
+      line-height: 1.5;
+    }
+
+    umb-property-layout uui-select {
+      width: 100%;
     }
   `;
 }

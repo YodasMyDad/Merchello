@@ -48,4 +48,30 @@ public class CheckoutShippingOptionDto : Merchello.Core.Shipping.Dtos.ShippingOp
     /// Reason for using fallback rate (e.g., "carrier_api_unavailable").
     /// </summary>
     public string? FallbackReason { get; set; }
+
+    /// <summary>
+    /// Whether this shipping option allows customers to select a specific delivery date.
+    /// </summary>
+    public bool AllowsDeliveryDateSelection { get; set; }
+
+    /// <summary>
+    /// Minimum days from order date for delivery (null = no minimum).
+    /// </summary>
+    public int? MinDeliveryDays { get; set; }
+
+    /// <summary>
+    /// Maximum days from order date for delivery (null = no maximum).
+    /// </summary>
+    public int? MaxDeliveryDays { get; set; }
+
+    /// <summary>
+    /// Comma-separated list of allowed days of week (0=Sunday, 6=Saturday).
+    /// Null = all days allowed.
+    /// </summary>
+    public string? AllowedDaysOfWeek { get; set; }
+
+    /// <summary>
+    /// Whether the selected delivery date is guaranteed or best effort.
+    /// </summary>
+    public bool IsDeliveryDateGuaranteed { get; set; }
 }

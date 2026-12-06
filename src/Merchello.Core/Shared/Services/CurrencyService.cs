@@ -1,5 +1,6 @@
 using System.Collections.Frozen;
 using System.Globalization;
+using Merchello.Core.Shared.Dtos;
 using Merchello.Core.Shared.Helpers;
 using Merchello.Core.Shared.Models;
 using Merchello.Core.Shared.Services.Interfaces;
@@ -9,10 +10,7 @@ namespace Merchello.Core.Shared.Services;
 
 public class CurrencyService(IOptions<MerchelloSettings> settings) : ICurrencyService
 {
-    private readonly record struct CurrencyLookupEntry(CultureInfo Culture, string Symbol);
-
-    // Fixed one-time startup lookup table — avoids unbounded cache growth and repeated culture scans on untrusted input.
-    private static readonly FrozenDictionary<string, CurrencyLookupEntry> CurrencyLookup = BuildCurrencyLookup();
+    private readonly record struct CurrencyLookupEntry(CultureInfo Culture, string Symbol, string EnglishName);
 
     private static readonly HashSet<string> ZeroDecimalCurrencies = new(StringComparer.OrdinalIgnoreCase)
     {
@@ -23,6 +21,10 @@ public class CurrencyService(IOptions<MerchelloSettings> settings) : ICurrencySe
     {
         "BHD", "IQD", "JOD", "KWD", "LYD", "OMR", "TND"
     };
+
+    // Fixed one-time startup lookup table — avoids unbounded cache growth and repeated culture scans on untrusted input.
+    private static readonly FrozenDictionary<string, CurrencyLookupEntry> CurrencyLookup = BuildCurrencyLookup();
+    private static readonly IReadOnlyList<CurrencyDto> SupportedCurrencies = BuildSupportedCurrencies();
 
     public CurrencyInfo GetCurrency(string currencyCode)
     {
@@ -39,6 +41,8 @@ public class CurrencyService(IOptions<MerchelloSettings> settings) : ICurrencySe
             DecimalPlaces: decimals,
             SymbolBefore: symbolBefore);
     }
+
+    public IReadOnlyList<CurrencyDto> GetSupportedCurrencies() => SupportedCurrencies;
 
     public string FormatAmount(decimal amount, string currencyCode)
     {
@@ -158,7 +162,14 @@ public class CurrencyService(IOptions<MerchelloSettings> settings) : ICurrencySe
                             symbol = region.CurrencySymbol;
                         }
 
-                        map[isoCode] = new CurrencyLookupEntry(resolvedCulture, string.IsNullOrWhiteSpace(symbol) ? isoCode : symbol);
+                        var englishName = string.IsNullOrWhiteSpace(region.CurrencyEnglishName)
+                            ? isoCode
+                            : region.CurrencyEnglishName;
+
+                        map[isoCode] = new CurrencyLookupEntry(
+                            resolvedCulture,
+                            string.IsNullOrWhiteSpace(symbol) ? isoCode : symbol,
+                            englishName);
                     }
                 }
                 catch
@@ -173,6 +184,24 @@ public class CurrencyService(IOptions<MerchelloSettings> settings) : ICurrencySe
         }
 
         return map.ToFrozenDictionary(StringComparer.OrdinalIgnoreCase);
+    }
+
+    private static IReadOnlyList<CurrencyDto> BuildSupportedCurrencies()
+    {
+        return CurrencyLookup
+            .OrderBy(kvp => kvp.Key, StringComparer.OrdinalIgnoreCase)
+            .Select(kvp => new CurrencyDto
+            {
+                Code = kvp.Key.ToUpperInvariant(),
+                Name = kvp.Value.EnglishName,
+                Symbol = kvp.Value.Symbol,
+                DecimalPlaces = ZeroDecimalCurrencies.Contains(kvp.Key)
+                    ? 0
+                    : ThreeDecimalCurrencies.Contains(kvp.Key)
+                        ? 3
+                        : 2
+            })
+            .ToList();
     }
 }
 

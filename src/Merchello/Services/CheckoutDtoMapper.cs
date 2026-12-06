@@ -31,10 +31,11 @@ public class CheckoutDtoMapper(
 
     public CheckoutBasketDto MapBasketToDto(Basket basket, StorefrontDisplayContext displayContext)
     {
-        var storeCurrencyInfo = currencyService.GetCurrency(_settings.StoreCurrencyCode);
-        var storeCurrencySymbol = string.IsNullOrWhiteSpace(_settings.CurrencySymbol)
-            ? storeCurrencyInfo.Symbol
-            : _settings.CurrencySymbol;
+        var effectiveStoreCurrencyCode = !string.IsNullOrWhiteSpace(displayContext.StoreCurrencyCode)
+            ? displayContext.StoreCurrencyCode
+            : _settings.StoreCurrencyCode;
+        var storeCurrencyInfo = currencyService.GetCurrency(effectiveStoreCurrencyCode);
+        var storeCurrencySymbol = storeCurrencyInfo.Symbol;
         var storeDecimalPlaces = storeCurrencyInfo.DecimalPlaces;
         var displayCurrencyCode = displayContext.CurrencyCode;
         var displayCurrencySymbol = displayContext.CurrencySymbol;
@@ -110,19 +111,34 @@ public class CheckoutDtoMapper(
                 var displayDiscountAmount = li.GetDisplayDiscountTotal(
                     displayContext, currencyService, linkedTaxRate,
                     linkedItem: linkedItem, subTotal: basket.SubTotal);
-                var parsedDiscountId = Guid.TryParse(discountIdObj.UnwrapJsonElement()?.ToString(), out var discountId)
-                    ? discountId
-                    : li.Id;
+                var hasPromotionalId = Guid.TryParse(discountIdObj.UnwrapJsonElement()?.ToString(), out var discountId)
+                    && discountId != Guid.Empty;
+                var parsedDiscountId = hasPromotionalId ? discountId : li.Id;
                 var parsedDiscountCode = discountCodeObj.UnwrapJsonElement()?.ToString();
 
-                return new AppliedDiscountDto
+                return new
                 {
+                    GroupKey = parsedDiscountId,
                     Id = parsedDiscountId,
                     Name = li.Name ?? "Discount",
                     Code = parsedDiscountCode,
                     Amount = displayDiscountAmount,
-                    FormattedAmount = currencyService.FormatWithSymbol(displayDiscountAmount, displayCurrencySymbol, displayDecimalPlaces),
                     IsAutomatic = string.IsNullOrWhiteSpace(parsedDiscountCode)
+                };
+            })
+            .GroupBy(d => d.GroupKey)
+            .Select(group =>
+            {
+                var first = group.First();
+                var totalAmount = currencyService.Round(group.Sum(x => x.Amount), displayCurrencyCode);
+                return new AppliedDiscountDto
+                {
+                    Id = first.Id,
+                    Name = first.Name,
+                    Code = first.Code,
+                    Amount = totalAmount,
+                    FormattedAmount = currencyService.FormatWithSymbol(totalAmount, displayCurrencySymbol, displayDecimalPlaces),
+                    IsAutomatic = first.IsAutomatic
                 };
             })
             .ToList();
@@ -155,7 +171,7 @@ public class CheckoutDtoMapper(
             FormattedTax = currencyService.FormatWithSymbol(basket.Tax, storeCurrencySymbol, storeDecimalPlaces),
             FormattedShipping = currencyService.FormatWithSymbol(basket.Shipping, storeCurrencySymbol, storeDecimalPlaces),
             FormattedTotal = currencyService.FormatWithSymbol(basket.Total, storeCurrencySymbol, storeDecimalPlaces),
-            Currency = _settings.StoreCurrencyCode,
+            Currency = effectiveStoreCurrencyCode,
             CurrencySymbol = storeCurrencySymbol,
 
             // Display currency amounts (customer's selected currency, tax-inclusive when configured)
@@ -197,7 +213,8 @@ public class CheckoutDtoMapper(
         OrderGroupingResult result,
         Dictionary<Guid, string>? selectedOptions,
         StorefrontDisplayContext displayContext,
-        decimal? effectiveShippingTaxRate = null)
+        decimal? effectiveShippingTaxRate = null,
+        Dictionary<Guid, DateTime>? selectedDeliveryDates = null)
     {
         var exchangeRate = displayContext.ExchangeRate;
         var currencySymbol = displayContext.CurrencySymbol;
@@ -252,17 +269,25 @@ public class CheckoutDtoMapper(
                     ServiceCode = opt.ServiceCode,
                     EstimatedDeliveryDate = opt.EstimatedDeliveryDate,
                     IsFallbackRate = opt.IsFallbackRate,
-                    FallbackReason = opt.FallbackReason
+                    FallbackReason = opt.FallbackReason,
+                    AllowsDeliveryDateSelection = opt.AllowsDeliveryDateSelection,
+                    MinDeliveryDays = opt.MinDeliveryDays,
+                    MaxDeliveryDays = opt.MaxDeliveryDays,
+                    AllowedDaysOfWeek = opt.AllowedDaysOfWeek,
+                    IsDeliveryDateGuaranteed = opt.IsDeliveryDateGuaranteed
                 };
             }).ToList(),
             SelectedShippingOptionId = selectedOptions?.TryGetValue(group.GroupId, out var selectedId) == true
                 ? selectedId
                 : group.SelectedShippingOptionId,
+            SelectedDeliveryDate = selectedDeliveryDates != null && selectedDeliveryDates.TryGetValue(group.GroupId, out var deliveryDate)
+                ? deliveryDate
+                : null,
             HasFallbackRates = group.AvailableShippingOptions.Any(o => o.IsFallbackRate)
         }).ToList();
     }
 
-    private static AddressDto? MapAddressToDto(Address? address)
+    public AddressDto? MapAddressToDto(Address? address)
     {
         if (address == null || string.IsNullOrWhiteSpace(address.Name))
         {

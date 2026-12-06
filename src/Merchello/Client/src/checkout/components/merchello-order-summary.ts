@@ -1,0 +1,402 @@
+import { html, nothing, type TemplateResult } from "lit";
+import { customElement, property } from "lit/decorators.js";
+import type { CheckoutEngine } from "../engine/checkout-engine.js";
+import type { CheckoutLineItemDto, UpsellSuggestionDto } from "../types/checkout.types.js";
+import { formatCurrency, getEffectiveDiscount } from "../utils/formatting.js";
+import { LightDomElement } from "./light-dom-element.js";
+
+function isProductOrCustomLine(item: CheckoutLineItemDto): boolean {
+  return (
+    item.lineItemType === 0 ||
+    item.lineItemType === 1 ||
+    item.lineItemType === "Product" ||
+    item.lineItemType === "Custom"
+  );
+}
+
+function isAddonLine(item: CheckoutLineItemDto): boolean {
+  return item.lineItemType === 4 || item.lineItemType === "Addon";
+}
+
+@customElement("merchello-order-summary")
+export class MerchelloOrderSummaryElement extends LightDomElement {
+  @property({ attribute: false })
+  public engine!: CheckoutEngine;
+
+  public override updated(): void {
+    if (this.engine && this.engine.state.upsells.inline.length > 0) {
+      this.engine.markUpsellSurfaceVisible("inline");
+    }
+  }
+
+  protected override render(): TemplateResult | typeof nothing {
+    if (!this.engine) return nothing;
+    const s = this.engine.state;
+    const b = s.basket;
+    const symbol = b.displayCurrencySymbol || b.currencySymbol || "£";
+    const decimals = s.currencyDecimalPlaces;
+
+    const productItems = b.lineItems.filter(isProductOrCustomLine);
+    const addonItems = b.lineItems.filter(isAddonLine);
+
+    const formattedSubTotal = b.displayPricesIncTax
+      ? b.formattedTaxInclusiveDisplaySubTotal || formatCurrency(b.taxInclusiveDisplaySubTotal, symbol, decimals)
+      : b.formattedDisplaySubTotal || formatCurrency(b.displaySubTotal, symbol, decimals);
+
+    const effectiveDiscount = getEffectiveDiscount(
+      b.displayPricesIncTax,
+      b.taxInclusiveDisplayDiscount,
+      b.displayDiscount,
+    );
+    const formattedDiscount = b.displayPricesIncTax && b.taxInclusiveDisplayDiscount > 0
+      ? b.formattedTaxInclusiveDisplayDiscount || formatCurrency(b.taxInclusiveDisplayDiscount, symbol, decimals)
+      : b.formattedDisplayDiscount || formatCurrency(effectiveDiscount, symbol, decimals);
+
+    const formattedTotal = b.formattedDisplayTotal || formatCurrency(b.displayTotal, symbol, decimals);
+    const formattedTax = b.formattedDisplayTax || formatCurrency(b.displayTax, symbol, decimals);
+    const formattedShipping = b.formattedDisplayShipping || formatCurrency(b.displayShipping, symbol, decimals);
+
+    return html`
+      <div class="-mx-4 lg:mx-0 bg-[#fafafa] lg:bg-transparent">
+        <!-- Mobile Top Collapsible Order Summary Header (with live Total!) -->
+        <button
+          type="button"
+          @click=${() => this.engine.toggleMobileSummary()}
+          aria-expanded=${s.isMobileSummaryExpanded ? "true" : "false"}
+          aria-controls="order-summary-content"
+          class="lg:hidden w-full px-4 py-3.5 flex items-center justify-between gap-3 checkout-touch-target bg-[#fafafa] border-y border-gray-200"
+        >
+          <span class="flex items-center gap-2 text-accent text-sm font-medium min-w-0">
+            <svg class="w-5 h-5 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
+              <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M16 11V7a4 4 0 00-8 0v4M5 9h14l1 12H4L5 9z"></path>
+            </svg>
+            <span class="truncate">${s.isMobileSummaryExpanded ? "Hide order summary" : "Show order summary"}</span>
+            <svg
+              class="w-4 h-4 flex-shrink-0 transition-transform duration-200 ${s.isMobileSummaryExpanded ? "rotate-180" : ""}"
+              fill="none"
+              stroke="currentColor"
+              viewBox="0 0 24 24"
+              aria-hidden="true"
+            >
+              <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7"></path>
+            </svg>
+          </span>
+          <span class="text-base font-semibold text-gray-900 flex-shrink-0">${formattedTotal}</span>
+        </button>
+
+        <!-- Order Summary Body -->
+        <div
+          id="order-summary-content"
+          class="${s.isMobileSummaryExpanded ? "block" : "hidden"} lg:block"
+        >
+          <div class="p-4 lg:p-0 space-y-5">
+            <!-- Line Items -->
+            <div class="space-y-4">
+              ${productItems.map((item) => this._renderLineItem(item, addonItems, symbol, decimals))}
+            </div>
+
+            <!-- Inline Upsells -->
+            ${s.upsells.inline.length > 0 ? this._renderInlineUpsells(s.upsells.inline) : nothing}
+
+            <!-- Discount Code Input -->
+            ${s.hasActiveCodeDiscounts
+              ? html`
+                  <div class="pt-1">
+                    <div class="flex gap-2">
+                      <div class="flex-1">
+                        <label for="checkout-discount-code" class="sr-only">Discount code</label>
+                        <input
+                          id="checkout-discount-code"
+                          type="text"
+                          .value=${s.discountCodeInput}
+                          @input=${(e: Event) =>
+                            this.engine.setDiscountCodeInput((e.target as HTMLInputElement).value)}
+                          @keydown=${(e: KeyboardEvent) => {
+                            if (e.key === "Enter") {
+                              e.preventDefault();
+                              void this.engine.applyDiscountCode();
+                            }
+                          }}
+                          ?disabled=${s.isApplyingDiscount}
+                          placeholder="Discount code or gift card"
+                          class="checkout-input-compact bg-white"
+                        />
+                      </div>
+                      <button
+                        type="button"
+                        @click=${() => void this.engine.applyDiscountCode()}
+                        ?disabled=${!s.discountCodeInput.trim() || s.isApplyingDiscount}
+                        class="px-4 py-2 rounded-lg bg-gray-100 hover:bg-gray-200 border border-gray-200 text-sm font-medium text-gray-700 transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
+                      >
+                        ${s.isApplyingDiscount ? "Applying..." : "Apply"}
+                      </button>
+                    </div>
+                    ${s.discountError
+                      ? html`<p role="alert" class="text-xs text-red-600 mt-1.5">${s.discountError}</p>`
+                      : nothing}
+                    ${s.discountSuccess
+                      ? html`<p role="status" class="text-xs text-green-700 mt-1.5">${s.discountSuccess}</p>`
+                      : nothing}
+                  </div>
+                `
+              : nothing}
+
+            <!-- Applied Discounts (grouped, hiding remove X on automatic discounts) -->
+            ${b.appliedDiscounts.length > 0
+              ? html`
+                  <div class="flex flex-wrap gap-2">
+                    ${b.appliedDiscounts.map(
+                      (discount) => html`
+                        <span class="inline-flex items-center gap-1.5 rounded-lg bg-gray-200/70 px-2.5 py-1.5 text-xs font-medium text-gray-800">
+                          <svg class="w-3.5 h-3.5 text-gray-500" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
+                            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M7 7h.01M7 3h5c.512 0 1.024.195 1.414.586l7 7a2 2 0 010 2.828l-7 7a2 2 0 01-2.828 0l-7-7A1.994 1.994 0 013 12V7a4 4 0 014-4z"></path>
+                          </svg>
+                          <span>${discount.code || discount.name}</span>
+                          ${discount.isAutomatic
+                            ? html`<span class="text-[10px] uppercase tracking-wide text-gray-500">(Auto)</span>`
+                            : html`
+                                <button
+                                  type="button"
+                                  @click=${() => void this.engine.removeDiscount(discount.id)}
+                                  ?disabled=${s.removingDiscountId === discount.id}
+                                  aria-label="Remove discount ${discount.code || discount.name}"
+                                  class="ml-0.5 text-gray-500 hover:text-gray-900 disabled:opacity-40"
+                                >
+                                  <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"></path>
+                                  </svg>
+                                </button>
+                              `}
+                        </span>
+                      `,
+                    )}
+                  </div>
+                `
+              : nothing}
+
+            <!-- Totals Breakdown -->
+            <div class="border-t border-gray-200 pt-4 space-y-2.5 text-sm">
+              <div class="flex justify-between">
+                <span class="text-gray-600">Subtotal</span>
+                <span class="font-medium text-gray-900">${formattedSubTotal}</span>
+              </div>
+
+              ${effectiveDiscount > 0
+                ? html`
+                    <div class="flex justify-between">
+                      <span class="text-gray-600">Discount</span>
+                      <span class="font-medium text-green-700">-${formattedDiscount}</span>
+                    </div>
+                  `
+                : nothing}
+
+              ${!s.isDigitalOnly
+                ? html`
+                    <div class="flex justify-between">
+                      <span class="text-gray-600">Shipping</span>
+                      ${b.displayShipping > 0
+                        ? html`<span class="font-medium text-gray-900">${formattedShipping}</span>`
+                        : this.engine.allShippingSelected
+                          ? html`<span class="font-medium text-green-700">FREE</span>`
+                          : html`<span class="text-xs text-gray-500">Enter shipping address</span>`}
+                    </div>
+                  `
+                : nothing}
+
+              ${!b.displayPricesIncTax
+                ? html`
+                    <div class="flex justify-between">
+                      <span class="text-gray-600">
+                        ${b.isTaxEstimated ? "Estimated tax" : "Tax"}
+                      </span>
+                      <span class="font-medium text-gray-900">${formattedTax}</span>
+                    </div>
+                  `
+                : nothing}
+
+              <div class="flex justify-between items-baseline pt-3.5 border-t border-gray-200">
+                <span class="text-base font-semibold text-gray-900">Total</span>
+                <div class="text-right">
+                  ${b.displayCurrencyCode
+                    ? html`<span class="text-xs font-medium text-gray-500 mr-1.5">${b.displayCurrencyCode}</span>`
+                    : nothing}
+                  <span class="text-xl font-semibold text-gray-900">${formattedTotal}</span>
+                </div>
+              </div>
+
+              ${b.displayPricesIncTax && b.taxIncludedMessage
+                ? html`<p class="text-xs text-gray-500 text-right">${b.taxIncludedMessage}</p>`
+                : nothing}
+            </div>
+          </div>
+        </div>
+      </div>
+    `;
+  }
+
+  private _renderLineItem(
+    item: CheckoutLineItemDto,
+    allAddons: CheckoutLineItemDto[],
+    symbol: string,
+    decimals: number,
+  ): TemplateResult {
+    const linkedAddons = allAddons.filter(
+      (addon) =>
+        (addon.parentLineItemId && addon.parentLineItemId === item.id) ||
+        (!addon.parentLineItemId && addon.dependantLineItemSku === item.sku),
+    );
+
+    const linePrice =
+      item.formattedDisplayLineTotalWithAddons ||
+      item.formattedDisplayLineTotal ||
+      formatCurrency(item.displayLineTotalWithAddons || item.displayLineTotal, symbol, decimals);
+
+    return html`
+      <div class="flex items-start gap-3.5">
+        <div class="relative flex-shrink-0">
+          <div class="w-16 h-16 rounded-lg border border-gray-200 bg-white flex items-center justify-center overflow-hidden">
+            ${item.imageUrl
+              ? html`<img src=${item.imageUrl} alt=${item.productRootName || item.name} class="w-full h-full object-cover" />`
+              : html`
+                  <svg class="w-7 h-7 text-gray-300" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
+                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.5" d="M4 16l4.586-4.586a2 2 0 012.828 0L16 16m-2-2l1.586-1.586a2 2 0 012.828 0L20 14m-6-6h.01M6 20h12a2 2 0 002-2V6a2 2 0 00-2-2H6a2 2 0 00-2 2v12a2 2 0 002 2z"></path>
+                  </svg>
+                `}
+          </div>
+          <span
+            class="absolute -top-2 -right-2 min-w-[20px] h-5 px-1 bg-gray-600/90 text-white text-xs font-semibold rounded-full flex items-center justify-center"
+          >
+            ${item.quantity}
+          </span>
+        </div>
+
+        <div class="flex-1 min-w-0">
+          <p class="text-sm font-medium text-gray-900 leading-snug">${item.productRootName || item.name}</p>
+          ${item.selectedOptions && item.selectedOptions.length > 0
+            ? item.selectedOptions.map(
+                (opt) => html`<p class="text-xs text-gray-500 mt-0.5">${opt.optionName}: ${opt.valueName}</p>`,
+              )
+            : nothing}
+          ${linkedAddons.map(
+            (addon) => html`
+              <p class="text-xs text-gray-500 mt-0.5">
+                + ${addon.name || addon.productRootName}
+                (${addon.formattedDisplayUnitPriceWithAddons || addon.formattedDisplayUnitPrice || formatCurrency(addon.displayUnitPrice, symbol, decimals)})
+              </p>
+            `,
+          )}
+        </div>
+
+        <div class="text-sm font-medium text-gray-900 flex-shrink-0">${linePrice}</div>
+      </div>
+    `;
+  }
+
+  private _renderInlineUpsells(suggestions: UpsellSuggestionDto[]): TemplateResult | typeof nothing {
+    const visibleSuggestions = suggestions.filter(
+      (u) => u.products.length > 0 || Boolean(u.message?.trim()),
+    );
+    if (visibleSuggestions.length === 0) {
+      return nothing;
+    }
+
+    const s = this.engine.state;
+    const primaryHeading =
+      visibleSuggestions.length === 1
+        ? visibleSuggestions[0].heading || "You might also like"
+        : "Recommended for you";
+
+    return html`
+      <div class="border-t border-gray-200 pt-4">
+        <button
+          type="button"
+          @click=${() => this.engine.toggleInlineUpsells()}
+          class="w-full flex items-center justify-between text-xs font-semibold uppercase tracking-wider text-gray-600 mb-2.5"
+        >
+          <span>${primaryHeading}</span>
+          <span>${s.isInlineUpsellsCollapsed ? "Show" : "Hide"}</span>
+        </button>
+
+        ${!s.isInlineUpsellsCollapsed
+          ? html`
+              <div class="space-y-3">
+                ${visibleSuggestions.map(
+                  (suggestion) => html`
+                    <div class="space-y-2">
+                      ${visibleSuggestions.length > 1 && suggestion.heading
+                        ? html`<p class="text-xs font-semibold text-gray-800">${suggestion.heading}</p>`
+                        : nothing}
+                      ${suggestion.message
+                        ? html`
+                            <p class="rounded-lg border border-blue-100 bg-blue-50/70 px-3 py-2 text-xs text-blue-900">
+                              ${suggestion.message}
+                            </p>
+                          `
+                        : nothing}
+                      ${suggestion.products.map((product) => {
+                        const isAdded = s.addedUpsellRootIds.includes(product.productRootId);
+                        const isAdding = s.addingUpsellProductId === product.productId;
+                        const selectedVariant = s.selectedUpsellVariants[product.productRootId] ?? "";
+                        const canAdd =
+                          product.availableForPurchase && (!product.hasVariants || Boolean(selectedVariant)) && !isAdded;
+
+                        return html`
+                          <div class="flex items-start gap-3 rounded-lg border border-gray-200 bg-white p-2.5">
+                            ${product.imageUrl
+                              ? html`<img src=${product.imageUrl} alt=${product.name} class="w-12 h-12 rounded object-cover flex-shrink-0" />`
+                              : nothing}
+                            <div class="flex-1 min-w-0">
+                              <p class="text-xs font-medium text-gray-900 truncate">${product.name}</p>
+                              <p class="text-xs font-semibold text-gray-800 mt-0.5">${product.formattedPrice}</p>
+                              ${product.hasVariants && product.variants && product.variants.length > 0
+                                ? html`
+                                    <select
+                                      class="checkout-input-compact mt-1.5 py-1 text-xs"
+                                      .value=${selectedVariant}
+                                      @change=${(e: Event) =>
+                                        this.engine.selectUpsellVariant(
+                                          product.productRootId,
+                                          (e.target as HTMLSelectElement).value,
+                                        )}
+                                    >
+                                      <option value="">Select option</option>
+                                      ${product.variants.map(
+                                        (v) => html`
+                                          <option value=${v.productId} ?disabled=${!v.availableForPurchase}>
+                                            ${v.name} — ${v.formattedPrice}
+                                          </option>
+                                        `,
+                                      )}
+                                    </select>
+                                  `
+                                : nothing}
+                            </div>
+                            <button
+                              type="button"
+                              ?disabled=${!canAdd || isAdding}
+                              @click=${() => void this.engine.addUpsellProduct(product, suggestion.upsellRuleId)}
+                              class="px-2.5 py-1.5 rounded-md text-xs font-medium flex-shrink-0 ${isAdded
+                                ? "bg-green-100 text-green-800"
+                                : "bg-gray-900 text-white hover:opacity-90 disabled:opacity-40"}"
+                            >
+                              ${isAdded ? "Added" : isAdding ? "..." : "+ Add"}
+                            </button>
+                          </div>
+                        `;
+                      })}
+                    </div>
+                  `,
+                )}
+              </div>
+            `
+          : nothing}
+      </div>
+    `;
+  }
+}
+
+declare global {
+  interface HTMLElementTagNameMap {
+    "merchello-order-summary": MerchelloOrderSummaryElement;
+  }
+}

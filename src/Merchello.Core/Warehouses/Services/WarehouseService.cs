@@ -149,8 +149,14 @@ public class WarehouseService(
                 };
             }
 
-            // For tracked items, check available stock (Stock - ReservedStock)
-            var availableStock = productWarehouse.Stock - productWarehouse.ReservedStock;
+            // For tracked items, check available stock (Stock - effective ReservedStock, offsetting any
+            // releasable reservations held by this basket's own prior unpaid checkout invoice)
+            var releasableOffset = parameters.ReleasableReservations != null &&
+                parameters.ReleasableReservations.TryGetValue((product.Id, warehouse.Id), out var offset)
+                ? Math.Max(0, offset)
+                : 0;
+            var effectiveReservedStock = Math.Max(0, productWarehouse.ReservedStock - releasableOffset);
+            var availableStock = productWarehouse.Stock - effectiveReservedStock;
 
             // Track this warehouse for potential multi-warehouse allocation
             if (availableStock > 0)

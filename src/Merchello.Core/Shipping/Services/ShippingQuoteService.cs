@@ -9,6 +9,7 @@ using Merchello.Core.Locality.Models;
 using Merchello.Core.Products.Models;
 using Merchello.Core.Products.Extensions;
 using Merchello.Core.Caching.Services.Interfaces;
+using Merchello.Core.Settings.Services.Interfaces;
 using Merchello.Core.Shipping.Models;
 using Merchello.Core.Shipping.Extensions;
 using Merchello.Core.Shipping.Providers;
@@ -33,11 +34,24 @@ public class ShippingQuoteService(
     ICacheService cacheService,
     IOptions<MerchelloSettings> settings,
     ICurrencyService currencyService,
-    ILogger<ShippingQuoteService> logger) : IShippingQuoteService
+    ILogger<ShippingQuoteService> logger,
+    IMerchelloStoreSettingsService? storeSettingsService = null) : IShippingQuoteService
 {
     private static readonly TimeSpan _quoteCacheTtl = TimeSpan.FromMinutes(10);
     private readonly MerchelloSettings _settings = settings.Value;
     private readonly ICurrencyService _currencyService = currencyService;
+    private readonly IMerchelloStoreSettingsService? _storeSettingsService = storeSettingsService;
+
+    private async Task<string> GetStoreCurrencyCodeAsync(CancellationToken ct)
+    {
+        if (_storeSettingsService == null)
+        {
+            return _settings.StoreCurrencyCode;
+        }
+
+        var runtime = await _storeSettingsService.GetRuntimeSettingsAsync(ct);
+        return runtime.Merchello.StoreCurrencyCode;
+    }
 
     public async Task<IReadOnlyCollection<ShippingRateQuote>> GetQuotesAsync(
         Basket basket,
@@ -58,7 +72,7 @@ public class ShippingQuoteService(
         }
 
         // Build cache key from basket contents and destination
-        var cacheKey = BuildCacheKey(basket, countryCode, regionCode);
+        var cacheKey = BuildCacheKey(basket, countryCode, regionCode, request.CurrencyCode);
 
         var quotes = await cacheService.GetOrCreateAsync(
             cacheKey,
@@ -218,7 +232,7 @@ public class ShippingQuoteService(
         return $"{Constants.CacheKeys.ShippingQuotePrefix}wh:{warehouseId}:{destination}:{currency}:{packagesHash}";
     }
 
-    private string BuildCacheKey(Basket basket, string countryCode, string? regionCode)
+    private string BuildCacheKey(Basket basket, string countryCode, string? regionCode, string? currencyCode)
     {
         // Create a deterministic key based on basket contents and destination
         var productIds = string.Join("-", basket.LineItems
@@ -242,7 +256,7 @@ public class ShippingQuoteService(
             destination = $"{destination}-{postalCode}";
         }
 
-        var currency = _settings.StoreCurrencyCode;
+        var currency = string.IsNullOrWhiteSpace(currencyCode) ? _settings.StoreCurrencyCode : currencyCode;
 
         // Hash the product and addon IDs to keep key under HybridCache's 1024 char limit
         var contentHash = Convert.ToHexString(
@@ -463,7 +477,7 @@ public class ShippingQuoteService(
                 PostalCode = basket.ShippingAddress?.PostalCode,
                 City = basket.ShippingAddress?.TownCity,
                 DestinationAddress = basket.ShippingAddress,
-                CurrencyCode = _settings.StoreCurrencyCode,
+                CurrencyCode = await GetStoreCurrencyCodeAsync(cancellationToken),
                 Items = Array.Empty<ShippingQuoteItem>(),
                 Packages = Array.Empty<ShipmentPackage>()
             }, errors);
@@ -553,7 +567,7 @@ public class ShippingQuoteService(
             PostalCode = basket.ShippingAddress?.PostalCode,
             City = basket.ShippingAddress?.TownCity,
             DestinationAddress = basket.ShippingAddress,
-            CurrencyCode = _settings.StoreCurrencyCode,
+            CurrencyCode = await GetStoreCurrencyCodeAsync(cancellationToken),
             ItemsSubtotal = subtotal,
             Items = items,
             Packages = packages

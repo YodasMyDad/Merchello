@@ -9,6 +9,7 @@ using Merchello.Core.Reporting.Dtos;
 using Merchello.Core.Reporting.Models;
 using Merchello.Core.Reporting.Services.Interfaces;
 using Merchello.Core.Reporting.Services.Parameters;
+using Merchello.Core.Settings.Services.Interfaces;
 using Merchello.Core.Shared.Models;
 using Merchello.Core.Shared.Services.Interfaces;
 using Microsoft.EntityFrameworkCore;
@@ -21,10 +22,23 @@ public class ReportingService(
     IEFCoreScopeProvider<MerchelloDbContext> efCoreScopeProvider,
     IPaymentService paymentService,
     ICurrencyService currencyService,
-    IOptions<MerchelloSettings> settings) : IReportingService
+    IOptions<MerchelloSettings> settings,
+    IMerchelloStoreSettingsService? storeSettingsService = null) : IReportingService
 {
     private const int SqlInClauseChunkSize = 500;
     private readonly MerchelloSettings _settings = settings.Value;
+    private readonly IMerchelloStoreSettingsService? _storeSettingsService = storeSettingsService;
+
+    private async Task<string> GetStoreCurrencyCodeAsync(CancellationToken ct)
+    {
+        if (_storeSettingsService == null)
+        {
+            return _settings.StoreCurrencyCode;
+        }
+
+        var runtime = await _storeSettingsService.GetRuntimeSettingsAsync(ct);
+        return runtime.Merchello.StoreCurrencyCode;
+    }
 
     public Task<AnalyticsSummaryDto> GetAnalyticsSummaryAsync(
         DateTime startDate,
@@ -694,7 +708,7 @@ public class ReportingService(
         var today = DateTime.UtcNow.Date;
         var tomorrow = today.AddDays(1);
         var now = DateTime.UtcNow;
-        var storeCurrencyCode = _settings.StoreCurrencyCode;
+        var storeCurrencyCode = await GetStoreCurrencyCodeAsync(cancellationToken);
 
         using var scope = efCoreScopeProvider.CreateScope();
         var stats = await scope.ExecuteWithContextAsync(async db =>
@@ -903,6 +917,7 @@ public class ReportingService(
         var thisMonthStart = new DateTime(now.Year, now.Month, 1, 0, 0, 0, DateTimeKind.Utc);
         var lastMonthStart = thisMonthStart.AddMonths(-1);
         var lastMonthEnd = thisMonthStart;
+        var storeCurrencyCode = await GetStoreCurrencyCodeAsync(cancellationToken);
 
         using var scope = efCoreScopeProvider.CreateScope();
         var stats = await scope.ExecuteWithContextAsync(async db =>
@@ -970,8 +985,8 @@ public class ReportingService(
 
             return new DashboardStatsDto
             {
-                StoreCurrencyCode = _settings.StoreCurrencyCode,
-                StoreCurrencySymbol = currencyService.GetCurrency(_settings.StoreCurrencyCode).Symbol,
+                StoreCurrencyCode = storeCurrencyCode,
+                StoreCurrencySymbol = currencyService.GetCurrency(storeCurrencyCode).Symbol,
                 OrdersThisMonth = ordersThisMonth,
                 OrdersChangePercent = ordersChangePercent,
                 RevenueThisMonth = revenueThisMonth,

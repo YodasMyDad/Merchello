@@ -22,4 +22,10 @@ public class GetShippingOptionsParameters
     /// Previously selected shipping options (keyed by GroupId). Value is SelectionKey format.
     /// </summary>
     public Dictionary<Guid, string>? SelectedShippingOptions { get; init; }
+
+    /// <summary>
+    /// Optional reservations held by this basket's own prior unpaid checkout invoices that will be
+    /// superseded on order creation, keyed by (ProductId, WarehouseId).
+    /// </summary>
+    public IReadOnlyDictionary<(Guid ProductId, Guid WarehouseId), int>? ReleasableReservations { get; init; }
 }

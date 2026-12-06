@@ -1,12 +1,14 @@
 using Merchello.Core.Data;
 using Merchello.Core.HealthChecks.Interfaces;
+using Merchello.Core.Settings.Services.Interfaces;
 using Microsoft.EntityFrameworkCore;
 using Umbraco.Cms.Persistence.EFCore.Scoping;
 
 namespace Merchello.Core.HealthChecks.BuiltIn;
 
 public class ProductsMissingWarehousesHealthCheck(
-    IEFCoreScopeProvider<MerchelloDbContext> efCoreScopeProvider) : IHealthCheck
+    IEFCoreScopeProvider<MerchelloDbContext> efCoreScopeProvider,
+    IMerchelloStoreSettingsService? storeSettingsService = null) : IHealthCheck
 {
     public HealthCheckMetadata Metadata => new()
     {
@@ -28,19 +30,26 @@ public class ProductsMissingWarehousesHealthCheck(
                 .CountAsync(ct));
         scope.Complete();
 
+        var isSimpleMode = storeSettingsService != null &&
+            (await storeSettingsService.GetRuntimeSettingsAsync(ct)).IsSimpleMode;
+
         if (count == 0)
         {
             return new HealthCheckResult
             {
                 Status = HealthCheckStatus.Success,
-                Summary = "All physical products have a warehouse assigned.",
+                Summary = isSimpleMode
+                    ? "All physical products are linked to your store's shipping location."
+                    : "All physical products have a warehouse assigned.",
             };
         }
 
         return new HealthCheckResult
         {
             Status = HealthCheckStatus.Error,
-            Summary = $"{count} physical product{(count == 1 ? "" : "s")} without a warehouse.",
+            Summary = isSimpleMode
+                ? $"{count} physical product{(count == 1 ? "" : "s")} missing a shipping location."
+                : $"{count} physical product{(count == 1 ? "" : "s")} without a warehouse.",
             AffectedCount = count,
         };
     }

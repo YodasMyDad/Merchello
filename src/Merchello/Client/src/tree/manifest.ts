@@ -41,6 +41,7 @@ export const manifests: Array<UmbExtensionManifest> = [
       "merchello-discounts",
       "merchello-suppliers",
       "merchello-warehouses",
+      "merchello-shipping",
       "merchello-emails",
       "merchello-providers",
       "merchello-webhooks",

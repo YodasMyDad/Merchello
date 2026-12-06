@@ -5,6 +5,7 @@ import { MerchelloApi } from "@api/merchello-api.js";
 import type { ProductVariantDto, UpdateVariantDto } from "@products/types/product.types.js";
 import type { SelectOption } from "@shared/types/index.js";
 import { modalLayoutStyles } from "@shared/styles/modal-layout.styles.js";
+import { isSimpleMode } from "@api/store-settings.js";
 import type {
   VariantBatchEditableField,
   VariantBatchUpdateModalData,
@@ -112,6 +113,20 @@ export class MerchelloVariantBatchUpdateModalElement extends UmbModalBaseElement
     }));
   }
 
+  private _getAvailableFieldOptions(): BatchFieldOption[] {
+    if (!isSimpleMode()) {
+      return BATCH_FIELD_OPTIONS;
+    }
+
+    return BATCH_FIELD_OPTIONS
+      .filter((opt) => opt.key !== "supplierSku")
+      .map((opt) =>
+        opt.key === "trackStock"
+          ? { ...opt, description: "Toggle inventory tracking." }
+          : opt,
+      );
+  }
+
   private _toggleField(field: VariantBatchEditableField, checked: boolean): void {
     if (checked) {
       if (!this._selectedFields.includes(field)) {
@@ -124,7 +139,7 @@ export class MerchelloVariantBatchUpdateModalElement extends UmbModalBaseElement
   }
 
   private _selectAllFields(): void {
-    this._selectedFields = BATCH_FIELD_OPTIONS.map((field) => field.key);
+    this._selectedFields = this._getAvailableFieldOptions().map((field) => field.key);
   }
 
   private _clearFields(): void {
@@ -474,7 +489,7 @@ export class MerchelloVariantBatchUpdateModalElement extends UmbModalBaseElement
       </div>
 
       <div class="field-grid">
-        ${BATCH_FIELD_OPTIONS.map((field) => {
+        ${this._getAvailableFieldOptions().map((field) => {
           const isSelected = this._selectedFields.includes(field.key);
           return html`
             <div class="field-card ${isSelected ? "selected" : ""}">

@@ -1,7 +1,26 @@
 import { describe, expect, it, vi } from "vitest";
 
+let mockIsSimpleMode = true;
+
 vi.mock("@umbraco-cms/backoffice/class-api", () => ({
   UmbControllerBase: class {},
+}));
+
+vi.mock("@api/store-settings.js", () => ({
+  getStoreSettings: () =>
+    Promise.resolve({
+      currencyCode: "GBP",
+      currencySymbol: "£",
+      storeMode: mockIsSimpleMode ? "simple" : "advanced",
+      isSimpleMode: mockIsSimpleMode,
+      setupCompleted: true,
+      invoiceNumberPrefix: "INV-",
+      lowStockThreshold: 10,
+      discountCodeLength: 8,
+      defaultDiscountPriority: 1000,
+      defaultPaginationPageSize: 50,
+      refundQuickAmountPercentages: [50],
+    }),
 }));
 
 import { MerchelloTreeDataSource } from "@tree/services/tree-data-source.js";
@@ -10,6 +29,9 @@ import {
   MERCHELLO_PRODUCTS_ENTITY_TYPE,
   MERCHELLO_PRODUCT_IMPORT_EXPORT_ENTITY_TYPE,
   MERCHELLO_ROOT_ENTITY_TYPE,
+  MERCHELLO_SHIPPING_ENTITY_TYPE,
+  MERCHELLO_SUPPLIERS_ENTITY_TYPE,
+  MERCHELLO_WAREHOUSES_ENTITY_TYPE,
 } from "@tree/types/tree.types.js";
 
 describe("tree data source", () => {
@@ -88,5 +110,29 @@ describe("tree data source", () => {
     } as never);
 
     expect(result.data).toEqual([]);
+  });
+
+  it("shows Shipping and hides Warehouses and Suppliers in Simple Mode", async () => {
+    mockIsSimpleMode = true;
+    const dataSource = new MerchelloTreeDataSource({} as never);
+
+    const result = await dataSource.getRootItems({} as never);
+    const entityTypes = result.data!.items.map((item) => item.entityType);
+
+    expect(entityTypes).toContain(MERCHELLO_SHIPPING_ENTITY_TYPE);
+    expect(entityTypes).not.toContain(MERCHELLO_WAREHOUSES_ENTITY_TYPE);
+    expect(entityTypes).not.toContain(MERCHELLO_SUPPLIERS_ENTITY_TYPE);
+  });
+
+  it("shows Warehouses and Suppliers and hides Shipping in Advanced Mode", async () => {
+    mockIsSimpleMode = false;
+    const dataSource = new MerchelloTreeDataSource({} as never);
+
+    const result = await dataSource.getRootItems({} as never);
+    const entityTypes = result.data!.items.map((item) => item.entityType);
+
+    expect(entityTypes).toContain(MERCHELLO_WAREHOUSES_ENTITY_TYPE);
+    expect(entityTypes).toContain(MERCHELLO_SUPPLIERS_ENTITY_TYPE);
+    expect(entityTypes).not.toContain(MERCHELLO_SHIPPING_ENTITY_TYPE);
   });
 });

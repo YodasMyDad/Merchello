@@ -107,6 +107,7 @@ internal static partial class MerchelloBuilderExtensions
         // Fulfilment Handlers
         // =====================================================
         builder.AddNotificationAsyncHandler<PaymentCreatedNotification, FulfilmentOrderSubmissionHandler>();
+        builder.AddNotificationAsyncHandler<OrderStatusChangedNotification, FulfilmentHoldReleaseHandler>();
         builder.AddNotificationAsyncHandler<OrderStatusChangedNotification, FulfilmentCancellationHandler>();
         builder.AddNotificationAsyncHandler<Core.Fulfilment.Notifications.FulfilmentSubmittedNotification, Core.Fulfilment.Handlers.FulfilmentAutoShipmentHandler>();
         builder.AddNotificationAsyncHandler<Core.Fulfilment.Notifications.FulfilmentSubmittedNotification, Core.Fulfilment.Handlers.FulfilmentTimelineHandler>();
@@ -171,6 +172,7 @@ internal static partial class MerchelloBuilderExtensions
         // =====================================================
         builder.AddNotificationAsyncHandler<UmbracoApplicationStartedNotification, RunMerchMigration>();
         builder.AddNotificationAsyncHandler<UmbracoApplicationStartedNotification, EnsureBuiltInPaymentProvidersHandler>();
+        builder.AddNotificationAsyncHandler<UmbracoApplicationStartedNotification, EnsureAdminSectionAccessHandler>();
         builder.Services.AddSingleton<MerchelloDataTypeInitializer>();
         builder.AddNotificationAsyncHandler<UmbracoApplicationStartedNotification, InitializeMerchelloDataTypesHandler>();
 

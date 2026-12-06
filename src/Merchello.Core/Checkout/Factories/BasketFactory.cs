@@ -1,3 +1,4 @@
+using Merchello.Core.Accounting.Factories;
 using Merchello.Core.Checkout.Models;
 using Merchello.Core.Shared.Extensions;
 
@@ -26,6 +27,35 @@ public class BasketFactory
             CurrencySymbol = currencySymbol,
             DateCreated = now,
             DateUpdated = now
+        };
+    }
+
+    /// <summary>
+    /// Creates a detached in-memory copy of a basket for non-mutating shipping/tax quote calculations.
+    /// Preserves the basket ID so releasable reservation offsets remain accurate while ensuring
+    /// the tracked/cached basket instance is never modified.
+    /// </summary>
+    public Basket CloneForQuote(Basket source, LineItemFactory lineItemFactory)
+    {
+        return new Basket
+        {
+            Id = source.Id,
+            CustomerId = source.CustomerId,
+            Currency = source.Currency,
+            CurrencySymbol = source.CurrencySymbol,
+            DateCreated = source.DateCreated,
+            DateUpdated = source.DateUpdated,
+            ConcurrencyStamp = source.ConcurrencyStamp,
+            SubTotal = source.SubTotal,
+            Discount = source.Discount,
+            AdjustedSubTotal = source.AdjustedSubTotal,
+            Tax = source.Tax,
+            Shipping = source.Shipping,
+            Total = source.Total,
+            EffectiveShippingTaxRate = source.EffectiveShippingTaxRate,
+            LineItems = source.LineItems
+                .Select(li => lineItemFactory.CloneForBasketAdd(li, li.Quantity))
+                .ToList()
         };
     }
 }

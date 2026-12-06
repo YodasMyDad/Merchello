@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-const adapterScriptPath = "../../public/js/checkout/adapters/braintree-local-payment-adapter.js";
+const adapterScriptPath = "./adapters/braintree-local-payment-adapter.ts";
 const adapterKey = "braintree:sepa";
 const sdkUrl = "https://js.braintreegateway.com/web/3.136.0/js/client.min.js";
 
@@ -12,9 +12,8 @@ function addLoadedScript(url) {
 
 async function loadSepaAdapter() {
   window.MerchelloPaymentAdapters = {};
-  const cacheBuster = `${Date.now()}_${Math.random().toString(16).slice(2)}`;
-  await import(`${adapterScriptPath}?v=${cacheBuster}`);
-  return window.MerchelloPaymentAdapters[adapterKey];
+  const mod = await import(adapterScriptPath);
+  return window.MerchelloPaymentAdapters[adapterKey] || mod.default;
 }
 
 async function flushAsyncWork() {

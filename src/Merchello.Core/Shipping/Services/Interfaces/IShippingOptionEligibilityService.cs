@@ -21,12 +21,14 @@ public interface IShippingOptionEligibilityService
     /// Optional lookup of provider key to "uses live rates". If true, the
     /// option can be eligible without a resolved local cost.
     /// </param>
+    /// <param name="postalCode">Optional destination postal/ZIP code for postcode rule evaluation.</param>
     /// <returns>Eligible options with resolved cost metadata.</returns>
     IReadOnlyList<EligibleShippingOption> GetEligibleOptions(
         IEnumerable<ShippingOption> shippingOptions,
         string countryCode,
         string? regionCode = null,
         IReadOnlySet<string>? enabledProviderKeys = null,
-        IReadOnlyDictionary<string, bool>? usesLiveRatesLookup = null);
+        IReadOnlyDictionary<string, bool>? usesLiveRatesLookup = null,
+        string? postalCode = null);
 }
 

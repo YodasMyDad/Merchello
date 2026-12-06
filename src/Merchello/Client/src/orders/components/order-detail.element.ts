@@ -12,6 +12,7 @@ import { UMB_NOTIFICATION_CONTEXT } from "@umbraco-cms/backoffice/notification";
 import type { UmbNotificationContext } from "@umbraco-cms/backoffice/notification";
 import { UMB_CURRENT_USER_CONTEXT, type UmbCurrentUserModel } from "@umbraco-cms/backoffice/current-user";
 import type { OrderDetailDto, AddressDto, FulfillmentOrderDto, InvoiceNoteDto, LineItemDto } from "@orders/types/order.types.js";
+import { isSimpleMode } from "@api/store-settings.js";
 import type { MerchelloOrdersWorkspaceContext } from "@orders/contexts/orders-workspace.context.js";
 import { MERCHELLO_FULFILLMENT_MODAL } from "@orders/modals/fulfillment-modal.token.js";
 import { MERCHELLO_EDIT_ORDER_MODAL } from "@orders/modals/edit-order-modal.token.js";
@@ -605,7 +606,7 @@ export class MerchelloOrderDetailElement extends UmbElementMixin(LitElement) {
             <uui-icon name="icon-box"></uui-icon>
             ${fulfillmentOrder.statusLabel}
           </span>
-          ${fulfillmentOrder.fulfilmentProviderName ? html`
+          ${!isSimpleMode() && fulfillmentOrder.fulfilmentProviderName ? html`
             <span class="fulfillment-provider-badge">
               <uui-icon name="icon-server"></uui-icon>
               ${fulfillmentOrder.fulfilmentProviderName}
@@ -615,7 +616,7 @@ export class MerchelloOrderDetailElement extends UmbElementMixin(LitElement) {
             </span>
           ` : nothing}
         </div>
-        ${fulfillmentOrder.fulfilmentErrorMessage ? html`
+        ${!isSimpleMode() && fulfillmentOrder.fulfilmentErrorMessage ? html`
           <div class="fulfillment-error">
             <uui-icon name="icon-alert"></uui-icon>
             <span>${fulfillmentOrder.fulfilmentErrorMessage}</span>
@@ -647,7 +648,7 @@ export class MerchelloOrderDetailElement extends UmbElementMixin(LitElement) {
               .invoiceId=${this._order?.id}
               .orderId=${fulfillmentOrder.id}
             ></merchello-actions-dropdown>
-            ${fulfillmentOrder.canReleaseSupplierDirect
+            ${!isSimpleMode() && fulfillmentOrder.canReleaseSupplierDirect
               ? html`
                   <uui-button
                     look="secondary"

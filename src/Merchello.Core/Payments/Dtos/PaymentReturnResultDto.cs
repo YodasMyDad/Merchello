@@ -24,4 +24,9 @@ public class PaymentReturnResultDto
     /// Payment ID if payment was recorded
     /// </summary>
     public Guid? PaymentId { get; set; }
+
+    /// <summary>
+    /// Optional redirect URL (e.g., post-purchase upsell or order confirmation)
+    /// </summary>
+    public string? RedirectUrl { get; set; }
 }

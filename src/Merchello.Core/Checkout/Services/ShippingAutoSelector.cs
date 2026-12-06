@@ -115,24 +115,15 @@ public static class ShippingAutoSelector
                 continue;
             }
 
-            // Validate the option still exists for this group by matching SelectionKey
+            // Validate the option still exists for this group by exact SelectionKey match.
+            // Do not retain stale dynamic service codes that are no longer returned by the carrier,
+            // as doing so causes $0 shipping totals and order-creation failures; let auto-select pick a valid option.
             var optionExists = group.AvailableShippingOptions
                 .Any(o => o.SelectionKey == selectionKey);
 
             if (optionExists)
             {
                 validSelections[group.GroupId] = selectionKey;
-            }
-            else if (SelectionKeyExtensions.IsDynamicProvider(selectionKey))
-            {
-                // For dynamic providers, check if any option from the same provider exists
-                // This handles cases where service codes might have changed
-                if (SelectionKeyExtensions.TryParse(selectionKey, out _, out var providerKey, out _) &&
-                    group.AvailableShippingOptions.Any(o => o.ProviderKey == providerKey))
-                {
-                    // Keep the selection - backend will validate or get fresh rates
-                    validSelections[group.GroupId] = selectionKey;
-                }
             }
         }
 

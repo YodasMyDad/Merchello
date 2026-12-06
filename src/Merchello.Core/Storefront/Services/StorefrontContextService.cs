@@ -78,7 +78,8 @@ public class StorefrontContextService(
         // If cookie country is invalid, try settings default
         if (string.IsNullOrWhiteSpace(countryCode) || !availableCountryCodes.Contains(countryCode))
         {
-            countryCode = _settings.DefaultShippingCountry;
+            var effectiveSettings = await GetEffectiveSettingsAsync(ct);
+            countryCode = effectiveSettings.DefaultShippingCountry;
         }
 
         // If settings default is invalid, use fallback
@@ -165,7 +166,7 @@ public class StorefrontContextService(
         SetCurrency(currencyCode);
     }
 
-    public Task<StorefrontCurrency> GetCurrencyAsync(CancellationToken ct = default)
+    public async Task<StorefrontCurrency> GetCurrencyAsync(CancellationToken ct = default)
     {
         var httpContext = httpContextAccessor.HttpContext;
         string? currencyCode = null;
@@ -188,14 +189,15 @@ public class StorefrontContextService(
         // Validate currency code (must be a 3-letter ISO-4217 alphabetic code)
         if (!IsValidCurrencyCode(currencyCode))
         {
-            currencyCode = _settings.StoreCurrencyCode;
+            var effectiveSettings = await GetEffectiveSettingsAsync(ct);
+            currencyCode = effectiveSettings.StoreCurrencyCode;
         }
 
         var currencyInfo = currencyService.GetCurrency(currencyCode!);
-        return Task.FromResult(new StorefrontCurrency(
+        return new StorefrontCurrency(
             currencyInfo.Code,
             currencyInfo.Symbol,
-            currencyInfo.DecimalPlaces));
+            currencyInfo.DecimalPlaces);
     }
 
     public void SetCurrency(string currencyCode)
@@ -446,7 +448,8 @@ public class StorefrontContextService(
     public async Task<StorefrontCurrencyContext> GetCurrencyContextAsync(CancellationToken ct = default)
     {
         var customerCurrency = await GetCurrencyAsync(ct);
-        var storeCurrencyCode = _settings.StoreCurrencyCode;
+        var effectiveSettings = await GetEffectiveSettingsAsync(ct);
+        var storeCurrencyCode = effectiveSettings.StoreCurrencyCode;
 
         if (customerCurrency.CurrencyCode.Equals(storeCurrencyCode, StringComparison.OrdinalIgnoreCase))
         {
@@ -525,7 +528,8 @@ public class StorefrontContextService(
     /// </summary>
     private async Task<decimal> GetExchangeRateForCurrencyAsync(string targetCurrencyCode, CancellationToken ct)
     {
-        var storeCurrencyCode = _settings.StoreCurrencyCode;
+        var effectiveSettings = await GetEffectiveSettingsAsync(ct);
+        var storeCurrencyCode = effectiveSettings.StoreCurrencyCode;
 
         // Same currency - no conversion needed
         if (targetCurrencyCode.Equals(storeCurrencyCode, StringComparison.OrdinalIgnoreCase))
@@ -538,6 +542,17 @@ public class StorefrontContextService(
 
         // Return rate if valid, otherwise 1.0 (no conversion)
         return rate is > 0m ? rate.Value : 1.0m;
+    }
+
+    private async Task<MerchelloSettings> GetEffectiveSettingsAsync(CancellationToken ct)
+    {
+        if (_storeSettingsService == null)
+        {
+            return _settings;
+        }
+
+        var runtime = await _storeSettingsService.GetRuntimeSettingsAsync(ct);
+        return runtime.Merchello;
     }
 
     private static bool IsValidCurrencyCode(string? currencyCode)

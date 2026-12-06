@@ -4,6 +4,7 @@ import { UmbModalBaseElement } from "@umbraco-cms/backoffice/modal";
 import { UMB_NOTIFICATION_CONTEXT } from "@umbraco-cms/backoffice/notification";
 import type { CreateProductModalData, CreateProductModalValue } from "@products/modals/create-product-modal.token.js";
 import { MerchelloApi } from "@api/merchello-api.js";
+import { getStoreSettings } from "@api/store-settings.js";
 import type { UmbPropertyDatasetElement, UmbPropertyValueData } from "@umbraco-cms/backoffice/property";
 import { UmbPropertyEditorConfigCollection } from "@umbraco-cms/backoffice/property-editor";
 import type { UmbPropertyEditorConfig } from "@umbraco-cms/backoffice/property-editor";
@@ -24,6 +25,8 @@ interface FormData {
   taxGroupId: string;
   warehouseIds: string[];
   elementTypeAlias: string | null;
+  trackStock: boolean;
+  initialStock: number;
 }
 
 interface FormErrors {
@@ -44,6 +47,7 @@ export class MerchelloCreateProductModalElement extends UmbModalBaseElement<
 
   @state() private _isLoading = true;
   @state() private _isSaving = false;
+  @state() private _isSimpleMode = false;
   @state() private _productTypes: ProductTypeDto[] = [];
   @state() private _taxGroups: TaxGroupDto[] = [];
   @state() private _warehouses: WarehouseListDto[] = [];
@@ -56,6 +60,8 @@ export class MerchelloCreateProductModalElement extends UmbModalBaseElement<
     taxGroupId: "",
     warehouseIds: [],
     elementTypeAlias: null,
+    trackStock: false,
+    initialStock: 0,
   };
   @state() private _errors: FormErrors = {};
 
@@ -79,12 +85,15 @@ export class MerchelloCreateProductModalElement extends UmbModalBaseElement<
   private async _loadLookupData(): Promise<void> {
     this._isLoading = true;
 
-    const [productTypesResult, taxGroupsResult, warehousesResult, elementTypesResult] = await Promise.all([
+    const [storeSettings, productTypesResult, taxGroupsResult, warehousesResult, elementTypesResult] = await Promise.all([
+      getStoreSettings(),
       MerchelloApi.getProductTypes(),
       MerchelloApi.getTaxGroups(),
       MerchelloApi.getWarehousesList(),
       MerchelloApi.getElementTypes(),
     ]);
+
+    this._isSimpleMode = storeSettings.isSimpleMode;
 
     // Check for errors
     if (productTypesResult.error || taxGroupsResult.error || warehousesResult.error) {
@@ -111,14 +120,19 @@ export class MerchelloCreateProductModalElement extends UmbModalBaseElement<
       this._elementTypes = elementTypesResult.data;
     }
 
-    // Set default values if only one option exists
-    if (this._productTypes.length === 1) {
+    // Set default values if only one option exists (or pre-select sensible first option in Simple Mode)
+    if (this._productTypes.length === 1 || (this._isSimpleMode && this._productTypes.length > 0)) {
       this._formData = { ...this._formData, productTypeId: this._productTypes[0].id };
     }
-    if (this._taxGroups.length === 1) {
+    if (this._taxGroups.length === 1 || (this._isSimpleMode && this._taxGroups.length > 0)) {
       this._formData = { ...this._formData, taxGroupId: this._taxGroups[0].id };
     }
-    if (this._warehouses.length === 1) {
+    if (this._isSimpleMode) {
+      const defaultWhId = storeSettings.defaultWarehouseId ?? this._warehouses[0]?.id;
+      if (defaultWhId) {
+        this._formData = { ...this._formData, warehouseIds: [defaultWhId] };
+      }
+    } else if (this._warehouses.length === 1) {
       this._formData = { ...this._formData, warehouseIds: [this._warehouses[0].id] };
     }
 
@@ -148,7 +162,7 @@ export class MerchelloCreateProductModalElement extends UmbModalBaseElement<
       errors.taxGroupId = "Tax group is required";
     }
 
-    if (this._formData.warehouseIds.length === 0) {
+    if (!this._isSimpleMode && this._formData.warehouseIds.length === 0) {
       errors.warehouseIds = "At least one warehouse is required";
     }
 
@@ -174,6 +188,12 @@ export class MerchelloCreateProductModalElement extends UmbModalBaseElement<
         sku: this._formData.sku,
         price: this._formData.price,
         costOfGoods: 0,
+        ...(this._isSimpleMode
+          ? {
+              trackStock: this._formData.trackStock,
+              initialStock: this._formData.trackStock ? Math.max(0, this._formData.initialStock) : 0,
+            }
+          : {}),
       },
     };
 
@@ -477,17 +497,60 @@ export class MerchelloCreateProductModalElement extends UmbModalBaseElement<
 
         </umb-property-dataset>
 
-        <umb-property-layout
-          label="Warehouses"
-          description="Select which warehouses stock this product"
-          mandatory
-          ?invalid=${!!this._errors.warehouseIds}>
-          <div slot="editor">
-            ${this._renderWarehouseSelector()}
-          </div>
-          ${this._errors.warehouseIds ? html`<span class="error-message">${this._errors.warehouseIds}</span>` : nothing}
-        </umb-property-layout>
-        ${this._renderWarehouseSetupWarning()}
+        ${this._isSimpleMode
+          ? html`
+              <umb-property-layout
+                label="Track Inventory"
+                description="Enable to limit purchases to available stock. Leave off for unlimited availability.">
+                <div slot="editor">
+                  <uui-toggle
+                    label="Track inventory"
+                    .checked=${this._formData.trackStock}
+                    @change=${(e: Event) => {
+                      this._formData = {
+                        ...this._formData,
+                        trackStock: (e.target as HTMLInputElement).checked,
+                      };
+                    }}>
+                  </uui-toggle>
+                </div>
+              </umb-property-layout>
+
+              ${this._formData.trackStock
+                ? html`
+                    <umb-property-layout label="Quantity Available" description="Initial stock quantity for this product.">
+                      <div slot="editor">
+                        <uui-input
+                          label="Quantity available"
+                          type="number"
+                          min="0"
+                          .value=${String(this._formData.initialStock)}
+                          @input=${(e: Event) => {
+                            const val = parseInt((e.target as HTMLInputElement).value, 10);
+                            this._formData = {
+                              ...this._formData,
+                              initialStock: Number.isFinite(val) && val >= 0 ? val : 0,
+                            };
+                          }}>
+                        </uui-input>
+                      </div>
+                    </umb-property-layout>
+                  `
+                : nothing}
+            `
+          : html`
+              <umb-property-layout
+                label="Warehouses"
+                description="Select which warehouses stock this product"
+                mandatory
+                ?invalid=${!!this._errors.warehouseIds}>
+                <div slot="editor">
+                  ${this._renderWarehouseSelector()}
+                </div>
+                ${this._errors.warehouseIds ? html`<span class="error-message">${this._errors.warehouseIds}</span>` : nothing}
+              </umb-property-layout>
+              ${this._renderWarehouseSetupWarning()}
+            `}
       </div>
     `;
   }

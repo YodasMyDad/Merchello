@@ -3,6 +3,7 @@ import { customElement, state } from "@umbraco-cms/backoffice/external/lit";
 import { UmbModalBaseElement, UMB_MODAL_MANAGER_CONTEXT, UMB_CONFIRM_MODAL } from "@umbraco-cms/backoffice/modal";
 import type { UmbModalManagerContext } from "@umbraco-cms/backoffice/modal";
 import { MerchelloApi } from "@api/merchello-api.js";
+import { isSimpleMode } from "@api/store-settings.js";
 import { formatCurrency, formatShortDate } from "@shared/utils/formatting.js";
 import type {
   FulfillmentSummaryDto,
@@ -366,7 +367,7 @@ export class MerchelloFulfillmentModalElement extends UmbModalBaseElement<
         >
           <div class="header-info">
             <uui-icon name="${isExpanded ? "icon-navigation-down" : "icon-navigation-right"}"></uui-icon>
-            <span class="warehouse-name">${order.warehouseName}</span>
+            <span class="warehouse-name">${isSimpleMode() ? "Shipment" : order.warehouseName}</span>
             <span class="item-count">
               ${selectedCount > 0
                 ? `${totalSelected} of ${totalRemaining} selected`
@@ -550,7 +551,7 @@ export class MerchelloFulfillmentModalElement extends UmbModalBaseElement<
                         <span class="date">${formatShortDate(shipment.dateCreated)}</span>
                       </div>
                       <div class="existing-shipment-meta">
-                        <span class="warehouse">${warehouseName}</span>
+                        ${!isSimpleMode() ? html`<span class="warehouse">${warehouseName}</span>` : nothing}
                         <span class="item-count">
                           ${shipment.lineItems.reduce((sum, li) => sum + li.quantity, 0)} items
                         </span>

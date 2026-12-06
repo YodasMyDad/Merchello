@@ -1,3 +1,4 @@
+using Merchello.Core.Shared.Dtos;
 using Merchello.Core.Shared.Models;
 
 namespace Merchello.Core.Shared.Services.Interfaces;
@@ -5,6 +6,7 @@ namespace Merchello.Core.Shared.Services.Interfaces;
 public interface ICurrencyService
 {
     CurrencyInfo GetCurrency(string currencyCode);
+    IReadOnlyList<CurrencyDto> GetSupportedCurrencies();
     string FormatAmount(decimal amount, string currencyCode);
 
     /// <summary>

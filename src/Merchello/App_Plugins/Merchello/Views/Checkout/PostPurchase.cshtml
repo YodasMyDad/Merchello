@@ -5,6 +5,7 @@
     Layout = "Checkout/_Layout";
     var invoiceId = ViewData["InvoiceId"] as Guid?;
     var confirmationUrl = ViewData["ConfirmationUrl"] as string ?? "/";
+    var assetVersion = typeof(CheckoutViewModel).Assembly.GetName().Version?.ToString() ?? "1";
 }
 
 @if (invoiceId == null)
@@ -79,5 +80,5 @@ else
 }
 
 @section Scripts {
-    <script src="~/App_Plugins/Merchello/js/checkout/post-purchase.js"></script>
+    <script src="/App_Plugins/Merchello/js/checkout/post-purchase.js?v=@assetVersion"></script>
 }

@@ -13,10 +13,10 @@ namespace Merchello.Core.Upsells.Services;
 
 /// <summary>
 /// Notification handler that initializes post-purchase upsell flows for non-checkout
-/// payment flows (webhooks, API-created payments). Checkout flows call
-/// InitializePostPurchaseAsync directly from the controller.
+/// payment flows (webhooks, API-created payments). Runs at priority 1700 — BEFORE
+/// FulfilmentOrderSubmissionHandler (1800) so eligible orders are placed OnHold before 3PL submission.
 /// </summary>
-[NotificationHandlerPriority(1900)]
+[NotificationHandlerPriority(1700)]
 public class PaymentPostPurchaseHandler(
     IPostPurchaseUpsellService postPurchaseUpsellService,
     IPaymentProviderManager paymentProviderManager,

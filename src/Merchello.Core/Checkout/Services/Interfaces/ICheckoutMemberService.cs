@@ -85,4 +85,9 @@ public interface ICheckoutMemberService
     /// Signs out the current member.
     /// </summary>
     Task SignOutAsync(CancellationToken ct = default);
+
+    /// <summary>
+    /// Gets the currently authenticated Umbraco member's Key (GUID), or null if no member is signed in.
+    /// </summary>
+    Task<Guid?> GetCurrentMemberKeyAsync(CancellationToken ct = default) => Task.FromResult<Guid?>(null);
 }

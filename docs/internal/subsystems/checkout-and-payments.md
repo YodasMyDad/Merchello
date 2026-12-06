@@ -1,6 +1,6 @@
 # Checkout & Payments Engineering Reference
 
-Internal code-verified reference for Checkout, Alpine.js checkout frontend, Express Checkout, Payment Providers, Webhooks, Refunds, Payment Links, and Vaulted/Saved Payment Methods.
+Internal code-verified reference for Checkout, compiled TypeScript + Light-DOM Lit checkout frontend, Express Checkout, Payment Providers, Webhooks, Refunds, Payment Links, and Vaulted/Saved Payment Methods.
 See also: [Architecture](../architecture.md), [Services & APIs](../services-and-apis.md), [Events, Jobs & Caching](../events-jobs-caching.md).
 
 ---
@@ -20,7 +20,7 @@ See also: [Architecture](../architecture.md), [Services & APIs](../services-and-
 | `/checkout/cancel` | `PaymentCancelled=5` | Renders `Checkout/Cancel`. |
 | `/checkout/recover/{token}` | — | Restores abandoned basket from recovery token and redirects to `/checkout/information`. |
 
-All checkout views (`SinglePage`, `Confirmation`, `Return`, `Cancel`, `PostPurchase`, `ResetPassword`, `Terms`, `Privacy`, `_Layout`, `_OrderSummary`, `_AddressForm`, `_ExpressCheckout`, `_ViewImports`) live in `src/Merchello/App_Plugins/Merchello/Views/Checkout/`.
+All checkout views (`SinglePage`, `Confirmation`, `Return`, `Cancel`, `PostPurchase`, `ResetPassword`, `Terms`, `Privacy`, `_Layout`, `_OrderSummary`, `_ViewImports`) live in `src/Merchello/App_Plugins/Merchello/Views/Checkout/`.
 
 ### Cookies, Settings & Session State
 - **Cookies (`Constants.Cookies`):** `BasketId = "MerchBasketId"` (30 days, `HttpOnly`, `Secure`, `SameSite=Lax`); `ConfirmationToken = "Merchello.ConfirmationToken"` (24h, `HttpOnly`, `Secure`, `SameSite=Strict`).
@@ -37,55 +37,58 @@ All checkout views (`SinglePage`, `Confirmation`, `Return`, `Cancel`, `PostPurch
 - **Grouping errors:** `IOrderGroupingStrategy` failures map into `basket.Errors` tagged with `IsShippingError` vs `IsStockError`.
 
 ### Checkout Storefront API (`api/merchello/checkout`)
-- `CheckoutApiController` (`src/Merchello/Controllers/CheckoutApiController.cs`): `GET basket`, `GET shipping/countries`, `GET shipping/regions/{countryCode}`, `GET billing/countries`, `GET billing/regions/{countryCode}`, `POST addresses`, `GET address-lookup/config`, `POST address-lookup/suggestions` (**30/min/IP**), `POST address-lookup/resolve` (**20/min/IP**), `POST discount/apply` (**5/min/basket**), `DELETE discount/{discountId}`, `POST initialize`, `GET shipping-groups`, `POST shipping`, `GET terms/{key}` (`terms`/`privacy` from DB TipTap policies; other keys fall back to Razor view), `POST check-email` (always returns `false` to prevent enumeration), `POST credit-check` (requires authenticated member matching email for PO credit-limit check), `POST validate-password`, `POST sign-in` (links member to customer), `POST sign-out`, `POST forgot-password` (**5/15min/IP**, always returns success), `POST validate-reset-token`, `POST reset-password`, `POST capture-email`, `POST capture-address`, `GET recover/{token}` & `/validate` (**10/min/IP**).
+- `CheckoutApiController` (`src/Merchello/Controllers/CheckoutApiController.cs`): `GET state` (canonical versioned `CheckoutStateDto` via `ICheckoutStateService`), `GET basket`, `GET shipping/countries`, `GET shipping/regions/{countryCode}`, `GET billing/countries`, `GET billing/regions/{countryCode}`, `POST addresses`, `GET address-lookup/config`, `POST address-lookup/suggestions` (**30/min/IP**), `POST address-lookup/resolve` (**20/min/IP**), `POST discount/apply` (**5/min/basket**), `DELETE discount/{discountId}`, `POST initialize` (accepts `countryCode`, `regionCode`/`stateCode`, `postalCode`), `GET shipping-groups`, `POST shipping`, `GET terms/{key}` (`terms`/`privacy` from DB TipTap policies; disallowed internal checkout view names are blocked), `POST check-email` (always returns `false` to prevent enumeration), `POST credit-check` (requires authenticated member matching email for PO credit-limit check), `POST validate-password`, `POST sign-in` (links member to customer), `POST sign-out` (also deletes `ConfirmationToken` cookie), `POST forgot-password` (**5/15min/IP**, always returns success), `POST validate-reset-token` & `POST reset-password` (rate-limited per IP), `POST capture-email`, `POST capture-address`, `GET recover/{token}` & `/validate` (**10/min/IP**).
 - `CheckoutLogApiController`: `POST api/merchello/checkout/log` — always returns `204 NoContent`, **32KB** body limit, **20 req/min/IP**, max **25 entries/batch**.
 
 ---
 
-## 2. Alpine.js Checkout Frontend & Adapter Architecture
+## 2. Compiled TypeScript + Light-DOM Lit Checkout Frontend & Adapter Architecture
 
-Source of truth is `src/Merchello/Client/public/js/checkout/*`, copied verbatim by Vite to `/App_Plugins/Merchello/js/checkout/*` (`_Layout.cshtml` never uses `/_content/Merchello/`).
+Source of truth is `src/Merchello/Client/src/checkout/*`, compiled via `npm run build:checkout` (`vite.checkout.config.ts` + `scripts/build-checkout-adapters.mjs` + Tailwind CSS) to stable, version-query-busted paths under `/App_Plugins/Merchello/js/checkout/*` and `/App_Plugins/Merchello/css/checkout.css` — **zero external CDN dependencies**. Static standalone scripts (`analytics.js`, `confirmation.js`, `post-purchase.js`) live in `src/Merchello/Client/public/js/checkout/` and are copied by `npm run build:backoffice`.
 
-### Boot Order (`index.js`) & State (`stores/checkout.store.js`)
-1. Install `services/error-boundary.js` and `services/logger.js` (`window.MerchelloLogger` — scrubs PII, batches every 5s or 10 entries, flushes via `navigator.sendBeacon` on unload) **before** Alpine loads.
-2. Import Alpine.js (pinned `3.14.9`) and `@alpinejs/collapse` via importmap.
-3. Parse `#checkout-initial-data` JSON → `initCheckoutStore(initialData)` → register 6 `Alpine.data` components (`checkoutAddressForm`, `checkoutShipping`, `checkoutPayment`, `singlePageCheckout`, `orderSummary`, `expressCheckout`) → `loadGoogleAutoDiscount()` → `Alpine.start()`.
+### Boot Order (`entry.ts`), State Machine (`CheckoutEngine`) & Light-DOM Lit Components
+1. `SinglePage.cshtml` embeds canonical `CheckoutStateDto` JSON in `<script id="checkout-initial-data" type="application/json">` and mounts `<merchello-checkout data-script-id="checkout-initial-data">`.
+2. `checkout-app.js` (`entry.ts`) registers all Light-DOM Lit Web Components (`createRenderRoot() { return this; }` so Tailwind classes, third-party payment SDK iframes, and browser autofill work natively):
+   - `<merchello-checkout>` (shell, Delivery-first Shopify layout, desktop sticky Order Summary via `overflow-x-clip`, mobile top collapsible summary + bottom sticky Pay bar with footer clearance, pre-checkout upsell interstitial, and named Razor customization slots `data-checkout-slot="before-contact | after-delivery | after-shipping | after-payment | summary-footer"`).
+   - `<merchello-express-checkout>`, `<merchello-contact-section>`, `<merchello-address-form>` (Country FIRST, localized State/Province & ZIP/Postcode labels, keyboard-accessible address lookup), `<merchello-shipping-section>` (multi-warehouse shipment cards, Simple Mode header suppression, delivery date picker, unshippable/stock callouts), `<merchello-payment-section>` (saved methods, standard methods, vault checkboxes, billing address toggle inside Payment, `OrderBump` upsells, Terms), `<merchello-order-summary>` (mobile collapsible header with live total, inline upsells, promo code apply/remove, grouped automatic/code discount pills), `<merchello-terms-modal>` (DOMPurify-sanitized policy drawer), `<merchello-forgot-password-modal>`, `<merchello-payment-return>`, `<merchello-password-reset>`.
+3. `CheckoutEngine` (`engine/checkout-engine.ts`) owns the typed state machine (`idle | updatingShipping | initializingPayment | submitting | redirecting`), `AbortController` + monotonic request IDs for stale-response rejection, `DirectForm` immediate initialization (deferred while pre-checkout interstitial is displayed), `HostedFields`/`Widget` auto-initialization once email + address are complete, atomic upsell refreshes on country/currency change, and `window.MerchelloCheckout.engine` headless API.
 
-### Race-Condition & Phantom-Order Guards
-- `single-page-checkout.js`: monotonically increasing request IDs (`_shippingRequestId`, `_paymentInitRequestId`) discard stale async responses; `_emailCaptured` and `_lastAddressHash` deduplicate abandonment/address calls; `isSubmitting` blocks payment re-initialization to prevent phantom orders; payment re-init is debounced **300ms**.
-- `express-checkout.js`: `_skipReRender` + `_pendingReRender` flags defer button re-mounting while an express wallet popup is active.
-
-### Payment Engine (`payment.js`), Security & Adapter Registry
-- `window.MerchelloPayment` maps `IntegrationType` (`Redirect=0`, `HostedFields=10`, `Widget=20`, `DirectForm=30`), dynamically loads provider SDKs + adapter scripts, renders `DirectForm` inputs via XSS-safe DOM APIs (`createFormFields`, never `innerHTML`), and resolves adapters by `{provider}:{method}` first then `{provider}`.
-- `safeRedirect(url, { allowExternal })` (`utils/security.js`) restricts navigation to same-origin `/checkout*` paths unless `allowExternal: true` is explicitly passed for provider redirects.
-- Unified adapter interface (`adapters/adapter-interface.js`) manages `window.MerchelloPaymentAdapters` and `window.MerchelloExpressAdapters` (`registerAdapter`, `getAdapter`, `hasAdapter`, `getRegisteredAdapters`, `unregisterAdapter`, `createAdapterConfig`). `express-checkout.js` invokes **3-arg** `render(container, config, context)` for unified adapters (`adapter.config.supportsStandard`) and **4-arg** `render(container, method, config, checkout)` for express-only adapters.
+### Payment Engine (`PaymentHost`), Security & Adapter Registry
+- `PaymentHost` (`engine/payment-host.ts`, installed on `window.MerchelloPayment`) maps `IntegrationType` (`Redirect=0`, `HostedFields=10`, `Widget=20`, `DirectForm=30`), dynamically loads provider SDKs + compiled adapter scripts, renders `DirectForm` inputs via XSS-safe DOM APIs (`createFormFields`, scoped `clearErrors`, `aria-invalid`), resolves adapters by `{provider}:{method}` first then `{provider}`, and supplies full customer billing/shipping context (`getCustomerContext`) and vault choices (`getVaultSettings`).
+- `safeRedirect(url, { allowExternal })` (`utils/security.js`) restricts navigation to same-origin `/checkout*` paths unless `allowExternal: true` is explicitly passed for provider redirects. Rich HTML policies and icons are sanitized via DOMPurify (`sanitizeRichHtml` / `sanitizeIconHtml`).
+- All 9 payment adapters are written in strict TypeScript under `src/Merchello/Client/src/checkout/adapters/` against `IMerchelloPaymentAdapter` / `IMerchelloExpressAdapter` (`types/payment-adapter.types.ts`) and bundled into standalone IIFE chunks under `/App_Plugins/Merchello/js/checkout/adapters/*.js`. Express adapters query `POST /api/merchello/checkout/express/quote` for live wallet shipping/tax updates before capture.
 
 | Adapter File (`adapters/`) | Registry & Keys | Notes |
 | --- | --- | --- |
-| `stripe-payment-adapter.js` | `MerchelloPaymentAdapters['stripe']` | Stripe Payment Element (`cards-elements`). |
-| `stripe-card-elements-adapter.js` | `MerchelloPaymentAdapters['stripe']` | Individual Card Elements (`cards-hosted`). Shares key `'stripe'` because only one adapter loads for the active method. |
-| `stripe-express-adapter.js` | `MerchelloExpressAdapters['stripe', 'stripe:{applepay,googlepay,link,amazonpay,paypal,klarna}']` | Express Checkout Element. |
-| `braintree-payment-adapter.js` | `MerchelloPaymentAdapters['braintree']` | Hosted Fields + 3DS + data-collector. |
-| `braintree-express-adapter.js` | `MerchelloExpressAdapters['braintree', 'braintree:{paypal,applepay,googlepay,venmo}']` | Express wallets. |
-| `braintree-local-payment-adapter.js` | `MerchelloPaymentAdapters['braintree:{ideal,bancontact,eps,p24,sepa}']` | EU local redirect widgets. |
-| `paypal-unified-adapter.js` | `MerchelloPaymentAdapters['paypal']` & `MerchelloExpressAdapters['paypal', 'paypal:{paypal,paylater}']` | Unified (`supportsStandard: true`). |
-| `worldpay-payment-adapter.js` | `MerchelloPaymentAdapters['worldpay']` | Access Checkout SDK v2 + 3DS challenge. |
-| `worldpay-express-adapter.js` | `MerchelloExpressAdapters['worldpay', 'worldpay:{applepay,googlepay}']` | Express only (`supportsStandard: false`). |
+| `stripe-payment-adapter.ts` | `MerchelloPaymentAdapters['stripe']` | Stripe Payment Element (`cards-elements`), AVS billing details, `invoiceId` on `return_url`. |
+| `stripe-card-elements-adapter.ts` | `MerchelloPaymentAdapters['stripe']` | Individual Card Elements (`cards-hosted`). Shares key `'stripe'` because only one adapter loads for the active method. |
+| `stripe-express-adapter.ts` | `MerchelloExpressAdapters['stripe', 'stripe:{applepay,googlepay,link,amazonpay,paypal,klarna}']` | Express Checkout Element with `click` requirements + `shippingaddresschange`/`shippingratechange` live quotes via `/express/quote`. |
+| `braintree-payment-adapter.ts` | `MerchelloPaymentAdapters['braintree']` | Hosted Fields + 3DS 2.0 (full billing/shipping context) + data-collector. |
+| `braintree-express-adapter.ts` | `MerchelloExpressAdapters['braintree', 'braintree:{paypal,applepay,googlepay,venmo}']` | Express wallets; flat `ApplePayPaymentContact` parsing + `onshippingcontactselected` / Google Pay `onPaymentDataChanged` quotes + Venmo form address fallback. |
+| `braintree-local-payment-adapter.ts` | `MerchelloPaymentAdapters['braintree:{ideal,bancontact,eps,p24,sepa}']` | EU local redirect widgets using invoice currency & proper `braintree.sepa` / `localPayment` flows. |
+| `paypal-unified-adapter.ts` | `MerchelloPaymentAdapters['paypal']` & `MerchelloExpressAdapters['paypal', 'paypal:{paypal,paylater}']` | Unified (`supportsStandard: true`), single SDK load, `fundingSource` support, `onShippingAddressChange` quotes. |
+| `worldpay-payment-adapter.ts` | `MerchelloPaymentAdapters['worldpay']` | Access Checkout SDK v2 + end-to-end 3DS challenge iframe (`POST/GET /api/merchello/checkout/worldpay/3ds-return` + `challengeReference` verification). |
+| `worldpay-express-adapter.ts` | `MerchelloExpressAdapters['worldpay', 'worldpay:{applepay,googlepay}']` | Express only (`supportsStandard: false`); flat `ApplePayPaymentContact` + live `/express/quote` callbacks. |
 
 ### Analytics & Confirmation Hardening
-- `analytics.js` + `single-page-analytics.js` expose `window.MerchelloCheckout` (`on`, `onAny`, `off`, `emit`, `mapToGA4Item`, `mapToMetaContents`, `getContentIds`, `getTotalQuantity`) emitting `checkout:begin`, `checkout:add_contact_info`, `checkout:add_shipping_info`, `checkout:add_payment_info`, `checkout:purchase`, `checkout:error`. Custom merchant scripts hook via `CheckoutSettings.CustomScriptUrl`.
-- `confirmation.js` applies `history.replaceState` + `popstate` guard to block back-navigation into stale checkout state and deletes `merchello_checkout_*` keys from `sessionStorage`.
+- `analytics.js` + `engine/analytics-bridge.ts` expose `window.MerchelloCheckout` (`on`, `onAny`, `off`, `emit`, `engine`, `mapToGA4Item`, `mapToMetaContents`, `getContentIds`, `getTotalQuantity`) emitting `checkout:begin`, `checkout:shipping_selected`, `checkout:coupon_applied`, `checkout:purchase`, `checkout:error`. Custom merchant scripts hook via `CheckoutSettings.CustomScriptUrl`.
+- `confirmation.js` applies `history.replaceState` + `popstate` guard to block back-navigation into stale checkout state and deletes `merchello_checkout_*` keys from `sessionStorage`. `Confirmation.cshtml` renders instant digital download links when `OrderConfirmationDto.Downloads` are present.
 
 ---
 
 ## 3. Payment Orchestration, Flows & Express Checkout
 
 ### Layering & Public Checkout Payment Endpoints
-`CheckoutPaymentsApiController` (`[AllowAnonymous]`, `api/merchello/checkout`) → `CheckoutPaymentsOrchestrationService` (`src/Merchello/Services/CheckoutPaymentsOrchestrationService.cs`) → `PaymentService` → `IPaymentProviderManager` → `IPaymentProvider`.
+`CheckoutPaymentsApiController` (`[AllowAnonymous]`, `api/merchello/checkout`) → decomposed payment services:
+- `CheckoutPaymentsOrchestrationService` (`src/Merchello/Services/CheckoutPaymentsOrchestrationService.cs`) — standard sessions, HostedFields/3DS (`ProcessPaymentAsync` forwarding `Metadata` + `IdempotencyKey` and surfacing `RequiresAction` / `Pending`), DirectForm, returns & cancels.
+- `CheckoutPaymentGuardService` (`src/Merchello/Services/CheckoutPaymentGuardService.cs`) — central `ResolveAuthorizedStorefrontMethod` (`IsEnabled && ShowInCheckout` — locks `"manual"` to backoffice only), invoice payability, ownership checks, confirmation token cookies, post-purchase routing.
+- `CheckoutExpressPaymentService` (`src/Merchello/Services/CheckoutExpressPaymentService.cs`) — `POST express/quote` (non-mutating multi-warehouse wallet quotes), express intent, express capture, WorldPay Apple Pay merchant validation, widget `create-order` / `capture-order` (with PayPal invoice/amount/currency verification).
+- `CheckoutSavedPaymentService` (`src/Merchello/Services/CheckoutSavedPaymentService.cs`) — `GET payment-options`, `POST process-saved-payment`.
+- `UnpaidInvoiceExpirationJob` (`src/Merchello.Core/Checkout/Services/UnpaidInvoiceExpirationJob.cs`) — hosted background job releasing abandoned unpaid checkout stock reservations.
 
 - **Standard / Direct:** `GET payment-methods`, `POST {invoiceId}/pay`, `POST pay`, `POST process-payment`, `POST process-direct-payment`, `GET return`, `GET cancel`.
-- **Widget / Provider-specific:** `POST {providerAlias}/create-order`, `POST {providerAlias}/capture-order`, `POST worldpay/apple-pay-validate` (rejects any validation URL host not ending in `.apple.com`).
-- **Express:** `GET express-methods`, `GET express-config`, `POST express`, `POST express-payment-intent`.
+- **Widget / Provider-specific:** `POST {providerAlias}/create-order`, `POST {providerAlias}/capture-order`, `POST worldpay/apple-pay-validate` (rejects any validation URL host not ending in `.apple.com`), `POST/GET worldpay/3ds-return` (same-origin 3DS ACS iframe bridge).
+- **Express:** `GET express-methods`, `GET express-config`, `POST express/quote`, `POST express`, `POST express-payment-intent`.
 - **Saved methods at checkout:** `GET payment-options` (includes saved methods only when member is authenticated), `POST process-saved-payment` (enforces member auth + ownership).
 
 ### Ghost-Order Prevention, Ownership & Rate Limits

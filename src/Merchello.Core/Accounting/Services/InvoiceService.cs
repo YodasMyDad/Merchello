@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Globalization;
 using System.Text.Json;
 using Merchello.Core.Accounting.Dtos;
@@ -91,6 +92,66 @@ public class InvoiceService(
     private readonly MerchelloSettings _settings = settings.Value;
     private readonly IMerchelloStoreSettingsService? _storeSettingsService = storeSettingsService;
 
+    private static readonly ConcurrentDictionary<Guid, DeferredNotificationLockEntry> DeferredNotificationLocks = new();
+    private static readonly Lock DeferredNotificationLockGuard = new();
+
+    private sealed class DeferredNotificationLockEntry
+    {
+        public SemaphoreSlim Semaphore { get; } = new(1, 1);
+        public int RefCount;
+    }
+
+    private sealed class DeferredNotificationLockLease(Guid invoiceId, DeferredNotificationLockEntry entry) : IDisposable
+    {
+        private int _disposed;
+
+        public void Dispose()
+        {
+            if (Interlocked.Exchange(ref _disposed, 1) == 0)
+            {
+                entry.Semaphore.Release();
+                lock (DeferredNotificationLockGuard)
+                {
+                    entry.RefCount--;
+                    if (entry.RefCount == 0 && DeferredNotificationLocks.TryRemove(invoiceId, out var removed))
+                    {
+                        removed.Semaphore.Dispose();
+                    }
+                }
+            }
+        }
+    }
+
+    private static async Task<DeferredNotificationLockLease> AcquireDeferredNotificationLockAsync(
+        Guid invoiceId,
+        CancellationToken ct)
+    {
+        DeferredNotificationLockEntry entry;
+        lock (DeferredNotificationLockGuard)
+        {
+            entry = DeferredNotificationLocks.GetOrAdd(invoiceId, _ => new DeferredNotificationLockEntry());
+            entry.RefCount++;
+        }
+
+        try
+        {
+            await entry.Semaphore.WaitAsync(ct);
+            return new DeferredNotificationLockLease(invoiceId, entry);
+        }
+        catch
+        {
+            lock (DeferredNotificationLockGuard)
+            {
+                entry.RefCount--;
+                if (entry.RefCount == 0 && DeferredNotificationLocks.TryRemove(invoiceId, out var removed))
+                {
+                    removed.Semaphore.Dispose();
+                }
+            }
+            throw;
+        }
+    }
+
     public async Task<CrudResult<Invoice>> CreateOrderFromBasketAsync(
         Basket basket,
         CheckoutSession checkoutSession,
@@ -122,16 +183,19 @@ public class InvoiceService(
         basket.CustomerId = customer.Id;
 
         var requiresShipping = BasketRequiresShipping(basket);
+        var releasableReservations = await GetReleasableUnpaidInvoiceReservationsAsync(basket.Id, cancellationToken);
 
-        // Get the warehouse shipping groups using the same logic used during checkout
-        // IMPORTANT: Get shipping BEFORE refreshing discounts so free shipping discounts have accurate costs
+        // Get the warehouse shipping groups using the same logic used during checkout.
+        // Pass this basket's own releasable unpaid reservations so warehouse selection does not
+        // self-lock on the last remaining unit when superseding a prior unpaid checkout invoice.
         var shippingResult = requiresShipping
             ? await shippingService.GetShippingOptionsForBasket(
                 new GetShippingOptionsParameters
                 {
                     Basket = basket,
                     ShippingAddress = checkoutSession.ShippingAddress,
-                    SelectedShippingOptions = checkoutSession.SelectedShippingOptions
+                    SelectedShippingOptions = checkoutSession.SelectedShippingOptions,
+                    ReleasableReservations = releasableReservations
                 },
                 cancellationToken)
             : new ShippingSelectionResult
@@ -162,18 +226,18 @@ public class InvoiceService(
 
         if (stockValidationItems.Count > 0)
         {
-            var releasableReservations = await GetReleasableUnpaidInvoiceReservationsAsync(basket.Id, cancellationToken);
+            var remainingReleasable = new Dictionary<(Guid ProductId, Guid WarehouseId), int>(releasableReservations);
             var netStockValidationItems = new List<(Guid ProductId, Guid WarehouseId, int Quantity)>();
 
             foreach (var item in stockValidationItems)
             {
                 var key = (item.ProductId, item.WarehouseId);
                 var netQuantity = item.Quantity;
-                if (releasableReservations.TryGetValue(key, out var releasableQty) && releasableQty > 0)
+                if (remainingReleasable.TryGetValue(key, out var releasableQty) && releasableQty > 0)
                 {
                     var offset = Math.Min(netQuantity, releasableQty);
                     netQuantity -= offset;
-                    releasableReservations[key] = releasableQty - offset;
+                    remainingReleasable[key] = releasableQty - offset;
                 }
 
                 if (netQuantity > 0)
@@ -229,6 +293,10 @@ public class InvoiceService(
         var countryCode = checkoutSession.ShippingAddress.CountryCode ?? "US";
         basket = await checkoutDiscountService.Value.RefreshAutomaticDiscountsAsync(basket, countryCode, cancellationToken);
 
+        var effectiveStoreCurrency = _storeSettingsService != null
+            ? (await _storeSettingsService.GetRuntimeSettingsAsync(cancellationToken)).Merchello.StoreCurrencyCode
+            : _settings.StoreCurrencyCode;
+
         using var scope = efCoreScopeProvider.CreateScope();
         var (invoice, orders) = await scope.ExecuteWithContextAsync<(Invoice? Invoice, List<Order> Orders)>(async db =>
         {
@@ -248,13 +316,14 @@ public class InvoiceService(
 
             var shippingOptions = shippingOptionIds.Count > 0
                 ? await db.ShippingOptions
+                    .Include(so => so.Warehouse)
                     .Where(so => shippingOptionIds.Contains(so.Id))
                     .ToDictionaryAsync(so => so.Id, cancellationToken)
                 : new Dictionary<Guid, ShippingOption>();
 
             // Create the invoice
-            var presentmentCurrency = basket.Currency ?? _settings.StoreCurrencyCode;
-            var storeCurrency = _settings.StoreCurrencyCode;
+            var presentmentCurrency = basket.Currency ?? effectiveStoreCurrency;
+            var storeCurrency = effectiveStoreCurrency;
 
             var newInvoice = invoiceFactory.CreateFromBasket(
                 basket,
@@ -328,6 +397,7 @@ public class InvoiceService(
                 if (shippingOptionId.HasValue && !shippingOptions.ContainsKey(shippingOptionId.Value))
                 {
                     var autoOption = await db.ShippingOptions
+                        .Include(so => so.Warehouse)
                         .FirstOrDefaultAsync(so => so.Id == shippingOptionId.Value, cancellationToken);
                     if (autoOption != null)
                     {
@@ -352,14 +422,33 @@ public class InvoiceService(
                     {
                         logger.LogWarning("Shipping option {ShippingOptionId} not found for warehouse group {GroupId}",
                             shippingOptionId.Value, group.GroupId);
-                        continue;
+                        result.AddErrorMessage("Selected shipping option is no longer available. Please reselect shipping.");
+                        return (null, []);
                     }
 
                     orderShippingOptionId = shippingOptionId.Value;
                     orderProviderKey = shippingOption.ProviderKey;
                     var groupWeightKg = CalculateGroupTotalWeightKg(group, basket, products);
+                    var resolvedShippingCost = CalculateShippingCost(
+                        shippingOption,
+                        checkoutSession.ShippingAddress,
+                        storeCurrency,
+                        groupWeightKg);
+                    if (!resolvedShippingCost.HasValue)
+                    {
+                        logger.LogWarning(
+                            "Shipping option {ShippingOptionId} is not available for address {Country}/{Region}/{PostalCode} in group {GroupId}",
+                            shippingOption.Id,
+                            checkoutSession.ShippingAddress.CountryCode,
+                            checkoutSession.ShippingAddress.CountyState?.RegionCode,
+                            checkoutSession.ShippingAddress.PostalCode,
+                            group.GroupId);
+                        result.AddErrorMessage("Selected shipping option is not available for your shipping address. Please reselect shipping.");
+                        return (null, []);
+                    }
+
                     baseShippingCost = ConvertToPresentmentCurrency(
-                        CalculateShippingCost(shippingOption, checkoutSession.ShippingAddress, groupWeightKg),
+                        resolvedShippingCost.Value,
                         pricingQuote,
                         presentmentCurrency);
                     isDeliveryDateGuaranteed = shippingOption.IsDeliveryDateGuaranteed;
@@ -394,14 +483,16 @@ public class InvoiceService(
                     {
                         logger.LogWarning("No quoted cost found for dynamic shipping selection {SelectionKey} in group {GroupId}",
                             selectionKey, group.GroupId);
-                        continue;
+                        result.AddErrorMessage("Selected shipping rate has expired or is no longer available. Please reselect shipping.");
+                        return (null, []);
                     }
                 }
                 else
                 {
                     logger.LogWarning("Invalid shipping selection format for warehouse group {GroupId}: {SelectionKey}",
                         group.GroupId, selectionKey);
-                    continue;
+                    result.AddErrorMessage("Invalid shipping selection. Please reselect shipping.");
+                    return (null, []);
                 }
 
                 // Infer service category from delivery time data (works for both flat-rate and dynamic)
@@ -888,9 +979,10 @@ public class InvoiceService(
         return result;
     }
 
-    private decimal CalculateShippingCost(
+    private decimal? CalculateShippingCost(
         ShippingOption shippingOption,
         Merchello.Core.Locality.Models.Address shippingAddress,
+        string storeCurrency,
         decimal? totalWeightKg = null)
     {
         var countryCode = shippingAddress.CountryCode;
@@ -898,7 +990,7 @@ public class InvoiceService(
         {
             logger.LogWarning("No country code provided for shipping cost calculation for option {OptionId}",
                 shippingOption.Id);
-            return 0;
+            return null;
         }
 
         var regionCode = shippingAddress.CountyState?.RegionCode;
@@ -906,17 +998,42 @@ public class InvoiceService(
             shippingOption,
             countryCode,
             regionCode,
-            totalWeightKg);
+            totalWeightKg,
+            shippingAddress.PostalCode);
 
-        if (cost.HasValue)
+        if (!cost.HasValue)
         {
-            return Math.Max(0m, cost.Value);
+            logger.LogWarning("No shipping cost configured or destination/postcode blocked for option {OptionId} to {Country}/{State}/{Postal}",
+                shippingOption.Id, countryCode, regionCode, shippingAddress.PostalCode);
+            return null;
         }
 
-        logger.LogWarning("No shipping cost configured for option {OptionId} to {Country}/{State}",
-            shippingOption.Id, countryCode, regionCode);
+        var finalCost = Math.Max(0m, cost.Value);
 
-        return 0;
+        // Apply per-warehouse flat-rate exclusions and markup consistently with DefaultOrderGroupingStrategy
+        if (string.Equals(shippingOption.ProviderKey, "flat-rate", StringComparison.OrdinalIgnoreCase) &&
+            shippingOption.Warehouse != null)
+        {
+            var flatRateConfig = shippingOption.Warehouse.ProviderConfigs
+                .FirstOrDefault(c => string.Equals(c.ProviderKey, "flat-rate", StringComparison.OrdinalIgnoreCase));
+
+            if (flatRateConfig != null)
+            {
+                var serviceCode = $"flat-{shippingOption.Id}";
+                if (!flatRateConfig.IsEnabled || flatRateConfig.IsServiceExcluded(serviceCode))
+                {
+                    return null;
+                }
+
+                var markup = flatRateConfig.GetMarkupForService(serviceCode);
+                if (markup != 0m)
+                {
+                    finalCost = currencyService.Round(Math.Max(0m, finalCost * (1m + (markup / 100m))), storeCurrency);
+                }
+            }
+        }
+
+        return finalCost;
     }
 
     private static decimal CalculateGroupTotalWeightKg(
@@ -985,9 +1102,10 @@ public class InvoiceService(
         }
     }
 
-    private async Task<Dictionary<(Guid ProductId, Guid WarehouseId), int>> GetReleasableUnpaidInvoiceReservationsAsync(
+    /// <inheritdoc />
+    public async Task<Dictionary<(Guid ProductId, Guid WarehouseId), int>> GetReleasableUnpaidInvoiceReservationsAsync(
         Guid basketId,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken = default)
     {
         var releasable = new Dictionary<(Guid ProductId, Guid WarehouseId), int>();
         if (basketId == Guid.Empty)
@@ -2446,7 +2564,16 @@ public class InvoiceService(
         var shippingAddress = invoice.ShippingAddress ?? new Address();
         var countryCode = shippingAddress.CountryCode;
         var stateCode = shippingAddress.CountyState?.RegionCode;
-        var taxableLineItems = BuildTaxableLineItemsForTaxCalculation(allLineItems);
+        var taxableLineItems = LineItemTaxCalculationExtensions.BuildDiscountedTaxableLineItems(
+            allLineItems,
+            currencyService,
+            currencyCode);
+        var netTaxableShippingForProvider = LineItemTaxCalculationExtensions.CalculateNetTaxableShipping(
+            allLineItems,
+            shippingTotal,
+            taxableShippingTotal,
+            currencyService,
+            currencyCode);
 
         var orchestrationResult = taxOrchestrationService != null
             ? await taxOrchestrationService.CalculateAsync(
@@ -2456,7 +2583,7 @@ public class InvoiceService(
                     BillingAddress = invoice.BillingAddress,
                     CurrencyCode = currencyCode,
                     LineItems = taxableLineItems,
-                    ShippingAmount = taxableShippingTotal,
+                    ShippingAmount = netTaxableShippingForProvider,
                     CustomerId = invoice.CustomerId,
                     CustomerEmail = invoice.BillingAddress.Email,
                     IsTaxExempt = false,
@@ -2479,7 +2606,8 @@ public class InvoiceService(
             var baseResult = lineItemService.CalculateFromLineItems(new CalculateLineItemsParameters
             {
                 LineItems = allLineItems,
-                ShippingAmount = taxableShippingTotal,
+                ShippingAmount = shippingTotal,
+                TaxableShippingAmount = taxableShippingTotal,
                 CurrencyCode = currencyCode,
                 IsShippingTaxable = false,
                 ShippingTaxRate = 0m
@@ -2490,11 +2618,11 @@ public class InvoiceService(
             invoice.AdjustedSubTotal = baseResult.AdjustedSubTotal;
             invoice.Tax = currencyService.Round(orchestrationResult.ProviderResult.TotalTax, currencyCode);
             invoice.Total = currencyService.Round(
-                invoice.AdjustedSubTotal + invoice.Tax + shippingTotal,
+                invoice.AdjustedSubTotal + invoice.Tax + baseResult.NetShipping,
                 currencyCode);
 
-            decimal? effectiveShippingTaxRate = taxableShippingTotal > 0
-                ? Math.Round((orchestrationResult.ProviderResult.ShippingTax / taxableShippingTotal) * 100m, 4)
+            decimal? effectiveShippingTaxRate = netTaxableShippingForProvider > 0
+                ? Math.Round((orchestrationResult.ProviderResult.ShippingTax / netTaxableShippingForProvider) * 100m, 4)
                 : null;
             SetEffectiveShippingTaxRate(invoice, effectiveShippingTaxRate);
             SetInvoiceTaxMetadata(
@@ -2525,7 +2653,8 @@ public class InvoiceService(
         var calcResult = lineItemService.CalculateFromLineItems(new CalculateLineItemsParameters
         {
             LineItems = allLineItems,
-            ShippingAmount = taxableShippingTotal,
+            ShippingAmount = shippingTotal,
+            TaxableShippingAmount = taxableShippingTotal,
             CurrencyCode = currencyCode,
             IsShippingTaxable = isShippingTaxable,
             ShippingTaxRate = shippingTaxRate
@@ -2535,9 +2664,7 @@ public class InvoiceService(
         invoice.Discount = calcResult.Discount;
         invoice.AdjustedSubTotal = calcResult.AdjustedSubTotal;
         invoice.Tax = calcResult.Tax;
-        invoice.Total = currencyService.Round(
-            calcResult.AdjustedSubTotal + invoice.Tax + shippingTotal,
-            currencyCode);
+        invoice.Total = calcResult.Total;
 
         SetEffectiveShippingTaxRate(invoice, calcResult.EffectiveShippingTaxRate);
         SetInvoiceTaxMetadata(
@@ -2548,23 +2675,6 @@ public class InvoiceService(
             estimationReason: orchestrationResult.EstimationReason);
 
         return null;
-    }
-
-    private static List<TaxableLineItem> BuildTaxableLineItemsForTaxCalculation(IEnumerable<LineItem> lineItems)
-    {
-        return lineItems
-            .Where(li => li.LineItemType is LineItemType.Product or LineItemType.Custom or LineItemType.Addon)
-            .Select(li => new TaxableLineItem
-            {
-                LineItemId = li.Id,
-                Sku = string.IsNullOrWhiteSpace(li.Sku) ? li.Id.ToString("N") : li.Sku!,
-                Name = li.Name ?? li.Sku ?? li.Id.ToString("N"),
-                Amount = li.Amount,
-                Quantity = li.Quantity,
-                TaxGroupId = li.TaxGroupId,
-                IsTaxable = li.IsTaxable
-            })
-            .ToList();
     }
 
     private static void ApplyProviderLineResultsToLineItems(
@@ -3851,24 +3961,50 @@ public class InvoiceService(
     }
 
     /// <inheritdoc />
+    public async Task<bool> HasReleasableUnpaidInvoiceReservationsAsync(Guid basketId, CancellationToken cancellationToken = default)
+    {
+        if (basketId == Guid.Empty)
+        {
+            return false;
+        }
+
+        var releasable = await GetReleasableUnpaidInvoiceReservationsAsync(basketId, cancellationToken);
+        return releasable.Count > 0;
+    }
+
+    /// <inheritdoc />
     public async Task PublishDeferredInvoiceNotificationsAsync(Guid invoiceId, CancellationToken cancellationToken = default)
     {
-        // Idempotency: check if notifications were already published for this invoice
-        using var checkScope = efCoreScopeProvider.CreateScope();
-        var alreadyPublished = await checkScope.ExecuteWithContextAsync(async db =>
-        {
-            var inv = await db.Invoices
-                .AsNoTracking()
-                .FirstOrDefaultAsync(i => i.Id == invoiceId, cancellationToken);
-            if (inv == null) return true; // invoice not found, nothing to do
+        using var invoiceLock = await AcquireDeferredNotificationLockAsync(invoiceId, cancellationToken);
 
-            return inv.ExtendedData.ContainsKey("NotificationsPublished");
-        });
-        checkScope.Complete();
-
-        if (alreadyPublished)
+        // Atomically claim the publish flag inside a write scope BEFORE publishing notifications
+        // so concurrent return-URL and webhook calls cannot double-send emails or webhooks.
+        var claimed = false;
+        using (var claimScope = efCoreScopeProvider.CreateScope())
         {
-            logger.LogDebug("Deferred notifications already published for invoice {InvoiceId}, skipping", invoiceId);
+            claimed = await claimScope.ExecuteWithContextAsync(async db =>
+            {
+                var inv = await db.Invoices.FirstOrDefaultAsync(i => i.Id == invoiceId, cancellationToken);
+                if (inv == null || inv.IsDeleted || inv.IsCancelled)
+                {
+                    return false;
+                }
+
+                if (inv.ExtendedData.ContainsKey("NotificationsPublished"))
+                {
+                    return false;
+                }
+
+                inv.ExtendedData["NotificationsPublished"] = true;
+                await db.SaveChangesAsync(cancellationToken);
+                return true;
+            });
+            claimScope.Complete();
+        }
+
+        if (!claimed)
+        {
+            logger.LogDebug("Deferred notifications already published or invoice unavailable for {InvoiceId}, skipping", invoiceId);
             return;
         }
 
@@ -3911,37 +4047,30 @@ public class InvoiceService(
         }
         catch (Exception ex)
         {
-            // Don't set the flag on failure so a subsequent call (e.g. webhook) can retry
+            // Roll back the claimed flag so a subsequent retry (e.g., webhook) can deliver notifications
             logger.LogError(ex,
-                "Error publishing deferred notifications for invoice {InvoiceId}. Payment was recorded successfully.",
+                "Error publishing deferred notifications for invoice {InvoiceId}. Clearing publish claim for retry.",
                 invoiceId);
-            return;
-        }
-
-        // Mark as published AFTER successful notification publishing.
-        // This ensures failed publishes can be retried by a subsequent call (e.g. webhook).
-        // Slight risk of duplicate notifications on concurrent calls, but that's preferable
-        // to permanently lost notifications.
-        try
-        {
-            using var flagScope = efCoreScopeProvider.CreateScope();
-            await flagScope.ExecuteWithContextAsync<bool>(async db =>
+            try
             {
-                var inv = await db.Invoices.FirstOrDefaultAsync(i => i.Id == invoiceId, cancellationToken);
-                if (inv != null)
+                using var rollbackScope = efCoreScopeProvider.CreateScope();
+                await rollbackScope.ExecuteWithContextAsync<bool>(async db =>
                 {
-                    inv.ExtendedData["NotificationsPublished"] = true;
-                    await db.SaveChangesAsync(cancellationToken);
-                }
-                return true;
-            });
-            flagScope.Complete();
-        }
-        catch (Exception ex)
-        {
-            logger.LogWarning(ex,
-                "Failed to set NotificationsPublished flag for invoice {InvoiceId}. Duplicate notifications possible on retry.",
-                invoiceId);
+                    var inv = await db.Invoices.FirstOrDefaultAsync(i => i.Id == invoiceId, cancellationToken);
+                    if (inv != null && inv.ExtendedData.Remove("NotificationsPublished"))
+                    {
+                        await db.SaveChangesAsync(cancellationToken);
+                    }
+                    return true;
+                });
+                rollbackScope.Complete();
+            }
+            catch (Exception rollbackEx)
+            {
+                logger.LogWarning(rollbackEx,
+                    "Failed to roll back NotificationsPublished claim for invoice {InvoiceId}.",
+                    invoiceId);
+            }
         }
     }
 

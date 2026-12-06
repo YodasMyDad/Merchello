@@ -1,5 +1,19 @@
 
+import { MERCHELLO_SHIPPING_ENTITY_TYPE } from "@tree/types/tree.types.js";
+
 export const manifests: Array<UmbExtensionManifest> = [
+  // Simple Mode Shipping workspace (when clicking "Shipping" in tree in Simple Mode)
+  {
+    type: "workspace",
+    kind: "routable",
+    alias: "Merchello.SimpleShipping.Workspace",
+    name: "Merchello Simple Shipping Workspace",
+    api: () => import("@shipping/contexts/simple-shipping-workspace.context.js"),
+    meta: {
+      entityType: MERCHELLO_SHIPPING_ENTITY_TYPE,
+    },
+  },
+
   // Workspace view for shipping providers (under Providers workspace)
   {
     type: "workspaceView",

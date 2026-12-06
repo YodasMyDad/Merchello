@@ -522,6 +522,13 @@ import type {
   InstallSeedDataResultDto,
   SeedDataStatusDto,
 } from '@seed-data/types/seed-data.types.js';
+import type {
+  CompleteStoreSetupDto,
+  CompleteStoreSetupResultDto,
+  CurrencyDto,
+  StoreModeValue,
+  StoreSetupStatusDto,
+} from '@setup/types/setup.types.js';
 
 // Import notifications discovery types (developer tools)
 import type { NotificationDiscoveryResultDto } from '@notifications/types/notifications.types.js';
@@ -576,6 +583,11 @@ function buildQueryString(params?: Record<string, unknown>): string {
 export interface StoreSettingsDto {
   currencyCode: string;
   currencySymbol: string;
+  defaultShippingCountry?: string | null;
+  storeMode: StoreModeValue;
+  isSimpleMode: boolean;
+  defaultWarehouseId?: string | null;
+  setupCompleted: boolean;
   invoiceNumberPrefix: string;
   lowStockThreshold: number;
   /** Default length for auto-generated discount codes. */
@@ -600,6 +612,12 @@ export interface StoreConfigurationStorePanelDto {
   displayPricesIncTax: boolean;
   showStockLevels: boolean;
   lowStockThreshold: number;
+  storeCurrencyCode: string;
+  defaultShippingCountry?: string | null;
+  isCurrencyLocked: boolean;
+  storeMode: StoreModeValue;
+  defaultWarehouseId?: string | null;
+  setupCompleted: boolean;
 }
 
 export interface StoreConfigurationInvoiceRemindersDto {
@@ -911,7 +929,16 @@ export const MerchelloApi = {
   getStoreConfiguration: () => apiGet<StoreConfigurationDto>('settings/store-configuration'),
   saveStoreConfiguration: (configuration: StoreConfigurationDto) =>
     apiPut<StoreConfigurationDto>('settings/store-configuration', configuration),
+  switchStoreMode: (storeMode: StoreModeValue) =>
+    apiPut<StoreConfigurationDto>('settings/store-mode', { storeMode }),
+  getCurrencies: () => apiGet<CurrencyDto[]>('currencies'),
   getCountries: () => apiGet<CountryDto[]>('countries'),
+  getSetupStatus: () => apiGet<StoreSetupStatusDto>('setup/status'),
+  completeSetup: (request: CompleteStoreSetupDto) =>
+    apiPost<CompleteStoreSetupResultDto>('setup/complete', request),
+  skipSetup: () => apiPost<StoreSettingsDto>('setup/skip'),
+  setGettingStartedDismissed: (dismissed: boolean) =>
+    apiPost<boolean>('setup/getting-started', { dismissed }),
   getUcpFlowDiagnostics: () => apiGet<UcpFlowDiagnosticsDto>('ucp-test/diagnostics'),
   ucpTestManifest: (request: UcpTestManifestRequestDto) =>
     apiPost<UcpFlowStepResultDto>('ucp-test/manifest', request),

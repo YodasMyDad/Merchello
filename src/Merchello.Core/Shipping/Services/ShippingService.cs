@@ -326,7 +326,8 @@ public class ShippingService(
             CustomerEmail = basket.BillingAddress?.Email,
             Products = products,
             Warehouses = warehouses,
-            SelectedShippingOptions = selectedShippingOptions
+            SelectedShippingOptions = selectedShippingOptions,
+            ReleasableReservations = parameters.ReleasableReservations
         };
 
         // Get the configured strategy and execute grouping

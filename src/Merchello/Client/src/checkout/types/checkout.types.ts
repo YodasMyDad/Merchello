@@ -1,0 +1,596 @@
+export interface AddressDto {
+  name: string;
+  company: string;
+  addressOne: string;
+  addressTwo: string;
+  townCity: string;
+  countyState: string;
+  regionCode: string;
+  postalCode: string;
+  country: string;
+  countryCode: string;
+  email?: string;
+  phone: string;
+}
+
+export interface CountryDto {
+  code: string;
+  name: string;
+}
+
+export interface RegionDto {
+  regionCode: string;
+  name: string;
+}
+
+export interface SelectedOptionDto {
+  optionName: string;
+  valueName: string;
+}
+
+export interface CheckoutLineItemDto {
+  id: string;
+  sku: string;
+  name: string;
+  productRootName: string;
+  selectedOptions: SelectedOptionDto[];
+  quantity: number;
+  unitPrice: number;
+  lineTotal: number;
+  formattedUnitPrice: string;
+  formattedLineTotal: string;
+  displayUnitPrice: number;
+  displayLineTotal: number;
+  formattedDisplayUnitPrice: string;
+  formattedDisplayLineTotal: string;
+  displayUnitPriceWithAddons: number;
+  displayLineTotalWithAddons: number;
+  formattedDisplayUnitPriceWithAddons: string;
+  formattedDisplayLineTotalWithAddons: string;
+  taxRate: number;
+  isTaxable: boolean;
+  lineItemType: number | string;
+  dependantLineItemSku?: string | null;
+  parentLineItemId?: string | null;
+  imageUrl?: string | null;
+}
+
+export interface AppliedDiscountDto {
+  id: string;
+  name: string;
+  code?: string | null;
+  amount: number;
+  formattedAmount: string;
+  isAutomatic: boolean;
+}
+
+export interface BasketErrorDto {
+  message: string;
+  relatedLineItemId?: string | null;
+  isShippingError: boolean;
+  isStockError: boolean;
+}
+
+export interface CheckoutBasketDto {
+  id: string;
+  lineItems: CheckoutLineItemDto[];
+  subTotal: number;
+  discount: number;
+  adjustedSubTotal: number;
+  tax: number;
+  shipping: number;
+  total: number;
+  isTaxEstimated: boolean;
+  taxEstimationReason?: string | null;
+  formattedSubTotal: string;
+  formattedDiscount: string;
+  formattedAdjustedSubTotal: string;
+  formattedTax: string;
+  formattedShipping: string;
+  formattedTotal: string;
+  currency: string;
+  currencySymbol: string;
+  displaySubTotal: number;
+  displayDiscount: number;
+  displayTax: number;
+  displayShipping: number;
+  displayTotal: number;
+  formattedDisplaySubTotal: string;
+  formattedDisplayDiscount: string;
+  formattedDisplayTax: string;
+  formattedDisplayShipping: string;
+  formattedDisplayTotal: string;
+  displayCurrencyCode: string;
+  displayCurrencySymbol: string;
+  exchangeRate: number;
+  displayPricesIncTax: boolean;
+  taxInclusiveDisplaySubTotal: number;
+  formattedTaxInclusiveDisplaySubTotal: string;
+  taxInclusiveDisplayDiscount: number;
+  formattedTaxInclusiveDisplayDiscount: string;
+  taxIncludedMessage?: string | null;
+  billingAddress?: Partial<AddressDto> | null;
+  shippingAddress?: Partial<AddressDto> | null;
+  appliedDiscounts: AppliedDiscountDto[];
+  errors: BasketErrorDto[];
+  isEmpty: boolean;
+}
+
+export interface ShippingGroupLineItemDto {
+  id: string;
+  sku: string;
+  name: string;
+  productRootName: string;
+  selectedOptions: SelectedOptionDto[];
+  quantity: number;
+  amount: number;
+  formattedAmount: string;
+}
+
+export interface CheckoutShippingOptionDto {
+  id: string;
+  name: string;
+  daysFrom: number;
+  daysTo: number;
+  isNextDay: boolean;
+  cost: number;
+  formattedCost: string;
+  deliveryDescription: string;
+  selectionKey: string;
+  serviceCode?: string | null;
+  estimatedDeliveryDate?: string | null;
+  isFallbackRate: boolean;
+  fallbackReason?: string | null;
+  allowsDeliveryDateSelection: boolean;
+  minDeliveryDays?: number | null;
+  maxDeliveryDays?: number | null;
+  allowedDaysOfWeek?: string | null;
+  isDeliveryDateGuaranteed: boolean;
+}
+
+export interface ShippingGroupDto {
+  groupId: string;
+  groupName: string;
+  warehouseId?: string | null;
+  lineItems: ShippingGroupLineItemDto[];
+  shippingOptions: CheckoutShippingOptionDto[];
+  selectedShippingOptionId?: string | null;
+  selectedDeliveryDate?: string | null;
+  rateError?: string | null;
+  hasFallbackRates: boolean;
+}
+
+export interface PaymentMethodCheckoutStyleDto {
+  backgroundColor?: string | null;
+  borderColor?: string | null;
+  textColor?: string | null;
+  selectedBackgroundColor?: string | null;
+  selectedBorderColor?: string | null;
+  selectedTextColor?: string | null;
+}
+
+export interface PaymentMethodDto {
+  providerAlias: string;
+  methodAlias: string;
+  displayName: string;
+  icon?: string | null;
+  iconHtml?: string | null;
+  checkoutIconHtml?: string | null;
+  iconMediaKey?: string | null;
+  iconMediaUrl?: string | null;
+  checkoutStyle?: PaymentMethodCheckoutStyleDto | null;
+  description?: string | null;
+  integrationType: number;
+  supportsVaulting: boolean;
+  isExpressCheckout: boolean;
+  sortOrder: number;
+  showInCheckout: boolean;
+  methodType?: string | null;
+}
+
+export interface StorefrontSavedMethodDto {
+  id: string;
+  providerAlias: string;
+  methodType: number | string;
+  cardBrand?: string | null;
+  last4?: string | null;
+  expiryFormatted?: string | null;
+  isExpired: boolean;
+  displayLabel: string;
+  isDefault: boolean;
+  iconHtml?: string | null;
+}
+
+export interface CheckoutPaymentOptionsDto {
+  providers: PaymentMethodDto[];
+  savedPaymentMethods: StorefrontSavedMethodDto[];
+  canSavePaymentMethods: boolean;
+}
+
+export interface PaymentFormFieldOptionDto {
+  value: string;
+  label: string;
+}
+
+export interface PaymentFormFieldDto {
+  key: string;
+  label: string;
+  fieldType: string;
+  placeholder?: string | null;
+  description?: string | null;
+  defaultValue?: string | null;
+  isRequired?: boolean;
+  validationPattern?: string | null;
+  validationMessage?: string | null;
+  options?: PaymentFormFieldOptionDto[];
+}
+
+export interface PaymentSessionResultDto {
+  success: boolean;
+  errorMessage?: string | null;
+  invoiceId?: string | null;
+  sessionId?: string | null;
+  providerAlias?: string | null;
+  methodAlias?: string | null;
+  integrationType: number;
+  redirectUrl?: string | null;
+  clientToken?: string | null;
+  clientSecret?: string | null;
+  javaScriptSdkUrl?: string | null;
+  adapterUrl?: string | null;
+  sdkConfiguration?: Record<string, unknown> | null;
+  formFields?: PaymentFormFieldDto[] | null;
+}
+
+export interface ProcessPaymentResultDto {
+  success: boolean;
+  status?: string | null;
+  invoiceId?: string | null;
+  transactionId?: string | null;
+  redirectUrl?: string | null;
+  errorMessage?: string | null;
+  error?: string | null;
+  isFieldValidationError?: boolean;
+  actionRequired?: {
+    type?: string;
+    redirectUrl?: string | null;
+    challengeUrl?: string | null;
+    challengeData?: Record<string, unknown>;
+    clientSecret?: string | null;
+  } | null;
+}
+
+export interface ExpressCheckoutMethodDto {
+  providerAlias: string;
+  methodAlias: string;
+  displayName: string;
+  methodType: string;
+  sdkUrl?: string | null;
+  adapterUrl?: string | null;
+  sdkConfig?: Record<string, unknown> | null;
+}
+
+export interface ExpressCheckoutConfigDto {
+  methods: ExpressCheckoutMethodDto[];
+  amount: number;
+  subTotal: number;
+  shipping: number;
+  tax: number;
+  currency: string;
+  country: string;
+  decimalPlaces: number;
+  basketId?: string;
+  isDigitalOnly?: boolean;
+  requiresShipping?: boolean;
+}
+
+export interface ExpressQuoteRequestDto {
+  countryCode: string;
+  regionCode?: string | null;
+  postalCode?: string | null;
+  townCity?: string | null;
+  selectedSelectionKey?: string | null;
+  selectedShippingOptions?: Record<string, string> | null;
+  providerAlias?: string | null;
+}
+
+export interface ExpressQuoteShippingOptionDto {
+  groupId: string;
+  groupName: string;
+  selectionKey: string;
+  name: string;
+  description: string;
+  amount: number;
+  amountMinorUnits: number;
+  formattedAmount: string;
+  isSelected: boolean;
+}
+
+export interface ExpressQuoteResponseDto {
+  success: boolean;
+  isShippable: boolean;
+  errorMessage?: string | null;
+  errorCode?: string | null;
+  currencyCode: string;
+  decimalPlaces: number;
+  subTotal: number;
+  discount: number;
+  tax: number;
+  shipping: number;
+  total: number;
+  totalMinorUnits: number;
+  selectedSelectionKey?: string | null;
+  selectedShippingOptions: Record<string, string>;
+  shippingOptions: ExpressQuoteShippingOptionDto[];
+}
+
+export interface AddressLookupClientConfigDto {
+  isEnabled: boolean;
+  providerAlias?: string | null;
+  providerName?: string | null;
+  providerDescription?: string | null;
+  supportedCountries?: string[];
+  minQueryLength?: number;
+  maxSuggestions?: number;
+}
+
+export interface AddressLookupSuggestionDto {
+  id: string;
+  label: string;
+  description?: string | null;
+}
+
+export interface AddressLookupAddressDto {
+  company?: string | null;
+  addressOne?: string | null;
+  addressTwo?: string | null;
+  townCity?: string | null;
+  countyState?: string | null;
+  regionCode?: string | null;
+  postalCode?: string | null;
+  country?: string | null;
+  countryCode?: string | null;
+}
+
+export interface UpsellVariantDto {
+  productId: string;
+  name: string;
+  sku?: string | null;
+  price: number;
+  formattedPrice: string;
+  availableForPurchase: boolean;
+}
+
+export interface UpsellProductDto {
+  productId: string;
+  productRootId: string;
+  name: string;
+  description?: string | null;
+  sku?: string | null;
+  price: number;
+  formattedPrice: string;
+  priceIncludesTax: boolean;
+  taxRate: number;
+  taxAmount: number;
+  formattedTaxAmount: string;
+  onSale: boolean;
+  previousPrice?: number | null;
+  formattedPreviousPrice?: string | null;
+  url?: string | null;
+  imageUrl?: string | null;
+  productTypeName?: string | null;
+  availableForPurchase: boolean;
+  hasVariants: boolean;
+  variants?: UpsellVariantDto[] | null;
+}
+
+export interface UpsellElementStyleDto {
+  textColor?: string | null;
+  backgroundColor?: string | null;
+  borderColor?: string | null;
+  borderStyle?: string | null;
+  borderWidth?: number | null;
+  borderRadius?: number | null;
+}
+
+export interface UpsellSurfaceStyleDto {
+  container?: UpsellElementStyleDto | null;
+  heading?: UpsellElementStyleDto | null;
+  message?: UpsellElementStyleDto | null;
+  productCard?: UpsellElementStyleDto | null;
+  productName?: UpsellElementStyleDto | null;
+  productDescription?: UpsellElementStyleDto | null;
+  productPrice?: UpsellElementStyleDto | null;
+  badge?: UpsellElementStyleDto | null;
+  button?: UpsellElementStyleDto | null;
+  secondaryButton?: UpsellElementStyleDto | null;
+  variantSelector?: UpsellElementStyleDto | null;
+  statusText?: UpsellElementStyleDto | null;
+}
+
+export interface UpsellDisplayStylesDto {
+  checkoutInline?: UpsellSurfaceStyleDto | null;
+  checkoutInterstitial?: UpsellSurfaceStyleDto | null;
+  orderBump?: UpsellSurfaceStyleDto | null;
+  postPurchase?: UpsellSurfaceStyleDto | null;
+  confirmation?: UpsellSurfaceStyleDto | null;
+}
+
+export interface UpsellSuggestionDto {
+  upsellRuleId: string;
+  heading: string;
+  message?: string | null;
+  checkoutMode: number | string;
+  defaultChecked: boolean;
+  displayStyles?: UpsellDisplayStylesDto | null;
+  products: UpsellProductDto[];
+}
+
+export interface CheckoutUpsellsDto {
+  inline: UpsellSuggestionDto[];
+  interstitial: UpsellSuggestionDto[];
+  orderBump: UpsellSuggestionDto[];
+}
+
+export interface OrderTermsConfig {
+  showCheckbox: boolean;
+  checkboxText: string;
+  checkboxRequired: boolean;
+}
+
+export interface CheckoutStateDto {
+  stateVersion: string;
+  basket: CheckoutBasketDto;
+  shippingGroups: ShippingGroupDto[];
+  selectedShippingOptions: Record<string, string>;
+  selectedDeliveryDates: Record<string, string>;
+  billingAddress?: Partial<AddressDto> | null;
+  shippingAddress?: Partial<AddressDto> | null;
+  shippingSameAsBilling: boolean;
+  email: string;
+  acceptsMarketing: boolean;
+  currentStep: string;
+  hasDigitalProducts: boolean;
+  requiresShipping: boolean;
+  isDigitalOnly: boolean;
+  isLoggedIn: boolean;
+  memberEmail?: string | null;
+  hasActiveCodeDiscounts: boolean;
+  billingPhoneRequired: boolean;
+  isSimpleMode: boolean;
+  defaultCountryCode: string;
+  defaultRegionCode?: string | null;
+  currencyDecimalPlaces: number;
+  paymentMethods: PaymentMethodDto[];
+  savedPaymentMethods: StorefrontSavedMethodDto[];
+  canSavePaymentMethods: boolean;
+  expressConfig?: ExpressCheckoutConfigDto | null;
+  addressLookup?: AddressLookupClientConfigDto | null;
+  upsells: CheckoutUpsellsDto;
+}
+
+export interface CheckoutInitialPayload {
+  state: CheckoutStateDto;
+  shippingCountries: CountryDto[];
+  billingCountries: CountryDto[];
+  orderTerms: OrderTermsConfig;
+  storeName: string;
+  storeEmail?: string | null;
+  storePhone?: string | null;
+}
+
+export interface CheckoutAddressLookupState {
+  query: string;
+  suggestions: AddressLookupSuggestionDto[];
+  isLoading: boolean;
+  error: string;
+  isOpen: boolean;
+  activeIndex: number;
+  sessionId: string;
+}
+
+export type CheckoutPhase =
+  | "idle"
+  | "loading"
+  | "updatingShipping"
+  | "initializingPayment"
+  | "submitting"
+  | "redirecting";
+
+export interface CheckoutEngineState {
+  phase: CheckoutPhase;
+  stateVersion: string;
+  basket: CheckoutBasketDto;
+  shippingCountries: CountryDto[];
+  billingCountries: CountryDto[];
+  shippingRegions: RegionDto[];
+  billingRegions: RegionDto[];
+  isLoadingShippingRegions: boolean;
+  isLoadingBillingRegions: boolean;
+  shippingGroups: ShippingGroupDto[];
+  shippingSelections: Record<string, string>;
+  deliveryDates: Record<string, string>;
+  isShippingLoading: boolean;
+  showSlowShippingMessage: boolean;
+  shippingError: string | null;
+  hasCalculatedShipping: boolean;
+  email: string;
+  acceptsMarketing: boolean;
+  shippingAddress: AddressDto;
+  billingAddress: AddressDto;
+  billingSameAsShipping: boolean;
+  isLoggedIn: boolean;
+  memberEmail: string | null;
+  hasDigitalProducts: boolean;
+  requiresShipping: boolean;
+  isDigitalOnly: boolean;
+  hasActiveCodeDiscounts: boolean;
+  isBillingPhoneRequired: boolean;
+  isSimpleMode: boolean;
+  currencyDecimalPlaces: number;
+  orderTerms: OrderTermsConfig;
+  acceptedTerms: boolean;
+  storeName: string;
+
+  // Account & Auth UI state
+  isSignInPanelOpen: boolean;
+  signInPassword: string;
+  isSigningIn: boolean;
+  signInError: string;
+  showForgotPasswordHint: boolean;
+  createAccount: boolean;
+  newAccountPassword: string;
+  isValidatingPassword: boolean;
+  isPasswordValid: boolean;
+  passwordErrors: string[];
+  isForgotPasswordModalOpen: boolean;
+  isForgotPasswordLoading: boolean;
+  isForgotPasswordSuccess: boolean;
+  forgotPasswordError: string;
+
+  // Address lookup
+  addressLookupConfig: AddressLookupClientConfigDto;
+  shippingLookup: CheckoutAddressLookupState;
+  billingLookup: CheckoutAddressLookupState;
+
+  // Discounts
+  discountCodeInput: string;
+  isApplyingDiscount: boolean;
+  removingDiscountId: string | null;
+  discountError: string;
+  discountSuccess: string;
+
+  // Payment
+  paymentMethods: PaymentMethodDto[];
+  savedPaymentMethods: StorefrontSavedMethodDto[];
+  canSavePaymentMethods: boolean;
+  isPaymentLoading: boolean;
+  isPaymentFormInitializing: boolean;
+  paymentError: string | null;
+  selectedPaymentMethodKey: string;
+  selectedSavedMethodId: string | null;
+  savePaymentMethod: boolean;
+  setAsDefaultMethod: boolean;
+  paymentSession: PaymentSessionResultDto | null;
+  invoiceId: string | null;
+  isCreditLimitExceeded: boolean;
+  expressConfig: ExpressCheckoutConfigDto | null;
+
+  // Upsells
+  upsells: CheckoutUpsellsDto;
+  isInterstitialDismissed: boolean;
+  isInlineUpsellsCollapsed: boolean;
+  selectedUpsellVariants: Record<string, string>;
+  addingUpsellProductId: string | null;
+  addedUpsellRootIds: string[];
+
+  // Modals & errors & accessibility
+  isTermsModalOpen: boolean;
+  termsModalTitle: string;
+  termsModalHtml: string;
+  isTermsLoading: boolean;
+  isMobileSummaryExpanded: boolean;
+  errors: Record<string, string>;
+  generalError: string;
+  announcement: string;
+}

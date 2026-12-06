@@ -61,6 +61,22 @@ describe("product validation utilities", () => {
       expect(result.isValid).toBe(true);
       expect(result.errors.warehouseIds).toBeUndefined();
     });
+
+    it("skips warehouse validation for physical products in Simple Mode", () => {
+      const result = validateProductRoot(
+        {
+          rootName: "Simple Mode Candle",
+          taxGroupId: "tax-group-1",
+          productTypeId: "type-1",
+          isDigitalProduct: false,
+          warehouseIds: [],
+        },
+        { skipWarehouseValidation: true }
+      );
+
+      expect(result.isValid).toBe(true);
+      expect(result.errors.warehouseIds).toBeUndefined();
+    });
   });
 
   describe("validateVariant", () => {
@@ -138,6 +154,27 @@ describe("product validation utilities", () => {
           sku: "SKU-001",
           price: 12,
         }
+      );
+
+      expect(result.productResult.isValid).toBe(true);
+      expect(result.variantResult.isValid).toBe(true);
+      expect(result.isValid).toBe(true);
+    });
+
+    it("passes in Simple Mode without explicit warehouses", () => {
+      const result = validateProductWithVariant(
+        {
+          rootName: "Simple Product",
+          taxGroupId: "tax-group-1",
+          productTypeId: "type-1",
+          isDigitalProduct: false,
+          warehouseIds: [],
+        },
+        {
+          sku: "SIMPLE-001",
+          price: 19.99,
+        },
+        { skipWarehouseValidation: true }
       );
 
       expect(result.productResult.isValid).toBe(true);

@@ -90,6 +90,12 @@ describe("merchello api client", () => {
         displayPricesIncTax: true,
         showStockLevels: true,
         lowStockThreshold: 5,
+        storeCurrencyCode: "USD",
+        defaultShippingCountry: "US",
+        isCurrencyLocked: false,
+        storeMode: "simple" as const,
+        defaultWarehouseId: null,
+        setupCompleted: true,
       },
       invoiceReminders: {
         reminderDaysBeforeDue: 7,
@@ -177,6 +183,12 @@ describe("merchello api client", () => {
         displayPricesIncTax: true,
         showStockLevels: true,
         lowStockThreshold: 5,
+        storeCurrencyCode: "USD",
+        defaultShippingCountry: "US",
+        isCurrencyLocked: false,
+        storeMode: "simple" as const,
+        defaultWarehouseId: null,
+        setupCompleted: true,
       },
       invoiceReminders: {
         reminderDaysBeforeDue: 7,
@@ -791,5 +803,67 @@ describe("merchello api client", () => {
     expect(result.error).toBeUndefined();
     expect(result.fileName).toBe("shopify-export.csv");
     expect(result.blob).toBe(blob);
+  });
+
+  it("calls store setup, store mode, and currency endpoints with expected routes and verbs", async () => {
+    fetchMock
+      .mockResolvedValueOnce(createMockResponse({ jsonData: { setupCompleted: false, isSimpleMode: true } }))
+      .mockResolvedValueOnce(createMockResponse({ jsonData: { success: true, sampleDataInstalled: false } }))
+      .mockResolvedValueOnce(createMockResponse({ jsonData: { setupCompleted: true, storeMode: "simple" } }))
+      .mockResolvedValueOnce(createMockResponse({ jsonData: { dismissed: true } }))
+      .mockResolvedValueOnce(createMockResponse({ jsonData: { storeKey: "default" } }))
+      .mockResolvedValueOnce(createMockResponse({ jsonData: [{ code: "GBP", symbol: "£", decimalPlaces: 2, name: "British Pound" }] }));
+
+    await MerchelloApi.getSetupStatus();
+    await MerchelloApi.completeSetup({
+      storeMode: "simple",
+      storeName: "My Shop",
+      storeCurrencyCode: "GBP",
+      defaultShippingCountry: "GB",
+      displayPricesIncTax: true,
+      configureTax: true,
+      taxGroupName: "UK VAT",
+      taxRate: 20,
+      isShippingTaxable: true,
+      shippingRegionMode: "domestic",
+      shippingCountryCodes: ["GB"],
+      shippingOptions: [],
+      installSampleData: false,
+    });
+    await MerchelloApi.skipSetup();
+    await MerchelloApi.setGettingStartedDismissed(true);
+    await MerchelloApi.switchStoreMode("advanced");
+    await MerchelloApi.getCurrencies();
+
+    expect(fetchMock).toHaveBeenNthCalledWith(
+      1,
+      "/umbraco/api/v1/setup/status",
+      expect.objectContaining({ method: "GET" })
+    );
+    expect(fetchMock).toHaveBeenNthCalledWith(
+      2,
+      "/umbraco/api/v1/setup/complete",
+      expect.objectContaining({ method: "POST" })
+    );
+    expect(fetchMock).toHaveBeenNthCalledWith(
+      3,
+      "/umbraco/api/v1/setup/skip",
+      expect.objectContaining({ method: "POST" })
+    );
+    expect(fetchMock).toHaveBeenNthCalledWith(
+      4,
+      "/umbraco/api/v1/setup/getting-started",
+      expect.objectContaining({ method: "POST", body: JSON.stringify({ dismissed: true }) })
+    );
+    expect(fetchMock).toHaveBeenNthCalledWith(
+      5,
+      "/umbraco/api/v1/settings/store-mode",
+      expect.objectContaining({ method: "PUT", body: JSON.stringify({ storeMode: "advanced" }) })
+    );
+    expect(fetchMock).toHaveBeenNthCalledWith(
+      6,
+      "/umbraco/api/v1/currencies",
+      expect.objectContaining({ method: "GET" })
+    );
   });
 });

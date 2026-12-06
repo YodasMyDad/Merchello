@@ -15,7 +15,8 @@ public class ShippingOptionEligibilityService(
         string countryCode,
         string? regionCode = null,
         IReadOnlySet<string>? enabledProviderKeys = null,
-        IReadOnlyDictionary<string, bool>? usesLiveRatesLookup = null)
+        IReadOnlyDictionary<string, bool>? usesLiveRatesLookup = null,
+        string? postalCode = null)
     {
         if (string.IsNullOrWhiteSpace(countryCode))
         {
@@ -51,7 +52,7 @@ public class ShippingOptionEligibilityService(
             }
 
             var usesLiveRates = usesLiveRatesLookup?.GetValueOrDefault(option.ProviderKey, false) ?? false;
-            var cost = shippingCostResolver.GetTotalShippingCost(option, countryCode, regionCode);
+            var cost = shippingCostResolver.GetTotalShippingCost(option, countryCode, regionCode, postalCode: postalCode);
 
             // Local-rate options require a resolved destination cost.
             if (!usesLiveRates && !cost.HasValue)

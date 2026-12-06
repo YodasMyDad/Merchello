@@ -541,6 +541,12 @@ public class CheckoutDiscountService(
                 {
                     selectedShippingOptionIds.Add(shippingOptionId.Value);
                 }
+                else if (SelectionKeyExtensions.IsDynamicProvider(selection))
+                {
+                    // Include sentinel Guid.Empty so FreeShipping AllowedShippingOptionIds checks
+                    // fail closed when any group in a multi-warehouse basket uses a dynamic carrier.
+                    selectedShippingOptionIds.Add(Guid.Empty);
+                }
             }
 
             if (hasSelectedShippingContext && !string.IsNullOrWhiteSpace(session.ShippingAddress.CountryCode))
@@ -581,10 +587,15 @@ public class CheckoutDiscountService(
             }
         }
 
+        var customerEmail = !string.IsNullOrWhiteSpace(basket.BillingAddress?.Email)
+            ? basket.BillingAddress.Email
+            : basket.ShippingAddress?.Email;
+
         var selectedShippingOptionsList = selectedShippingOptionIds.ToList();
         var context = new DiscountContext
         {
             CustomerId = basket.CustomerId,
+            CustomerEmail = customerEmail,
             SubTotal = basket.SubTotal,
             ShippingTotal = basket.Shipping,
             CurrencyCode = _settings.StoreCurrencyCode,

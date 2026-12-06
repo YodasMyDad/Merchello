@@ -161,7 +161,8 @@ public class AutoAddUpsellHandler(
 
                 basket.DateUpdated = DateTime.UtcNow;
 
-                // Persist updated basket to per-request cache
+                // Persist updated basket to DB and update per-request cache so auto-added items survive subsequent requests
+                await checkoutService.SaveBasketAsync(new SaveBasketParameters { Basket = basket }, ct);
                 checkoutSessionService.CacheBasket(basket);
             }
         }

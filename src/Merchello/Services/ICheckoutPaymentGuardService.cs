@@ -1,0 +1,109 @@
+using Merchello.Core.Accounting.Models;
+using Merchello.Core.Checkout.Models;
+using Merchello.Core.Locality.Models;
+using Merchello.Core.Payments.Models;
+using Merchello.Core.Payments.Providers;
+
+namespace Merchello.Services;
+
+/// <summary>
+/// Shared security, ownership, storefront method authorization, and post-payment helpers
+/// for standard, express, widget, and saved checkout payment flows.
+/// </summary>
+public interface ICheckoutPaymentGuardService
+{
+    /// <summary>
+    /// Resolves and authorizes a storefront payment method against provider settings,
+    /// blocking backoffice-only and disabled methods.
+    /// </summary>
+    (PaymentMethodDefinition? Method, string? ErrorMessage) ResolveAuthorizedStorefrontMethod(
+        RegisteredPaymentProvider provider,
+        string? requestedMethodAlias,
+        bool requireExpress = false,
+        bool requireDirectForm = false);
+
+    /// <summary>
+    /// Validates whether an invoice is eligible to accept payment (not cancelled, refunded, or already paid).
+    /// </summary>
+    string? ValidateInvoicePayable(Invoice invoice);
+
+    /// <summary>
+    /// Validates that the active checkout session, basket, or authenticated customer owns the invoice.
+    /// </summary>
+    Task<(bool IsAuthorized, string ErrorMessage)> ValidateInvoiceCheckoutOwnershipAsync(
+        Invoice invoice,
+        Guid invoiceId,
+        string operationName,
+        Basket? currentBasket,
+        CheckoutSession? session,
+        CancellationToken cancellationToken = default,
+        Guid? requiredCustomerId = null);
+
+    /// <summary>
+    /// Validates invoice ownership in the gateway return context (where basket cookies may be absent).
+    /// </summary>
+    Task<bool> ValidateReturnOwnershipAsync(
+        Invoice invoice,
+        CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Checks whether the current storefront caller is an authenticated Umbraco member.
+    /// </summary>
+    Task<bool> IsAuthenticatedCustomerAsync(CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Validates that a checkout session has all required billing and shipping address fields.
+    /// </summary>
+    (bool IsValid, string? ErrorMessage) ValidateCheckoutSession(CheckoutSession session);
+
+    /// <summary>
+    /// Returns true if the basket contains any non-digital physical products requiring shipping.
+    /// </summary>
+    bool BasketRequiresShipping(Basket basket);
+
+    /// <summary>
+    /// Returns true if a line item represents a digital product.
+    /// </summary>
+    bool IsDigitalLineItem(LineItem lineItem);
+
+    /// <summary>
+    /// Checks whether an existing unpaid invoice matches the express session's addresses and shipping cost.
+    /// </summary>
+    bool ExpressInvoiceMatchesSession(Invoice invoice, CheckoutSession session, decimal expectedShippingTotal);
+
+    /// <summary>
+    /// Compares two addresses for value equality across checkout-relevant fields.
+    /// </summary>
+    bool AddressesMatch(Address? a, Address? b);
+
+    /// <summary>
+    /// Ensures provider data contains the authoritative invoiceId key.
+    /// </summary>
+    Dictionary<string, string> MergeInvoiceIdIntoProviderData(
+        Dictionary<string, string>? providerData,
+        Guid invoiceId);
+
+    /// <summary>
+    /// Resolves an Umbraco media key to a public media URL.
+    /// </summary>
+    string? ResolveMediaUrl(Guid mediaKey);
+
+    /// <summary>
+    /// Resolves the post-payment redirect URL (post-purchase upsell page when initialized, otherwise confirmation).
+    /// </summary>
+    Task<string> ResolvePostPurchaseRedirectAsync(
+        Guid invoiceId,
+        string providerAlias,
+        Guid? savedPaymentMethodId,
+        CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Sets the Data Protection-signed confirmation token cookie on the current HTTP response.
+    /// </summary>
+    void SetConfirmationToken(Guid invoiceId);
+
+    /// <summary>
+    /// Clears the basket cookie and per-request basket cache after successful payment.
+    /// </summary>
+    void ClearBasketCookieAndSession();
+}

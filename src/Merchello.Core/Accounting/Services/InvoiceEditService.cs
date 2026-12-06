@@ -127,11 +127,12 @@ public class InvoiceEditService(
                     : null;
             }
 
-            // Use centralized calculation method - handles before-tax, after-tax, and shipping tax
+            // Use centralized calculation method - handles before-tax, after-tax, FreeShipping, and shipping tax
             var calcResult = lineItemService.CalculateFromLineItems(new CalculateLineItemsParameters
             {
                 LineItems = allLineItems,
-                ShippingAmount = taxableShippingTotal,
+                ShippingAmount = shippingTotal,
+                TaxableShippingAmount = taxableShippingTotal,
                 CurrencyCode = currencyCode,
                 IsShippingTaxable = isShippingTaxable,
                 ShippingTaxRate = shippingTaxRate
@@ -140,7 +141,7 @@ public class InvoiceEditService(
             var discountTotal = calcResult.Discount;
             var adjustedSubTotal = calcResult.AdjustedSubTotal;
             var tax = calcResult.Tax;
-            var total = currencyService.Round(adjustedSubTotal + tax + shippingTotal, currencyCode);
+            var total = calcResult.Total;
 
             // Extract order-level discounts for display
             var productItems = allLineItems.Where(li =>
@@ -784,6 +785,12 @@ public class InvoiceEditService(
 
             // Authoritative calculation via ITaxOrchestrationService + LineItemService
             var shippingAddress = invoice.ShippingAddress ?? new Address();
+            var previewNetTaxableShipping = LineItemTaxCalculationExtensions.CalculateNetTaxableShipping(
+                proposedLineItems,
+                shippingTotal,
+                taxableShippingTotal,
+                currencyService,
+                currencyCode);
             var orchestrationResult = !request.ShouldRemoveTax && taxOrchestrationService != null
                 ? await taxOrchestrationService.CalculateAsync(
                     new TaxOrchestrationRequest
@@ -791,8 +798,11 @@ public class InvoiceEditService(
                         ShippingAddress = shippingAddress,
                         BillingAddress = invoice.BillingAddress,
                         CurrencyCode = currencyCode,
-                        LineItems = BuildTaxableLineItemsForTaxCalculation(proposedLineItems),
-                        ShippingAmount = taxableShippingTotal,
+                        LineItems = LineItemTaxCalculationExtensions.BuildDiscountedTaxableLineItems(
+                            proposedLineItems,
+                            currencyService,
+                            currencyCode),
+                        ShippingAmount = previewNetTaxableShipping,
                         CustomerId = invoice.CustomerId,
                         CustomerEmail = invoice.BillingAddress?.Email,
                         IsTaxExempt = false,
@@ -806,6 +816,7 @@ public class InvoiceEditService(
             decimal discountTotal;
             decimal adjustedSubTotal;
             decimal tax;
+            decimal netShippingTotal;
 
             if (!request.ShouldRemoveTax &&
                 orchestrationResult.Success &&
@@ -817,7 +828,8 @@ public class InvoiceEditService(
                 var baseResult = lineItemService.CalculateFromLineItems(new CalculateLineItemsParameters
                 {
                     LineItems = proposedLineItems,
-                    ShippingAmount = taxableShippingTotal,
+                    ShippingAmount = shippingTotal,
+                    TaxableShippingAmount = taxableShippingTotal,
                     CurrencyCode = currencyCode,
                     IsShippingTaxable = false,
                     ShippingTaxRate = 0m
@@ -826,6 +838,7 @@ public class InvoiceEditService(
                 subTotal = baseResult.SubTotal;
                 discountTotal = baseResult.Discount;
                 adjustedSubTotal = baseResult.AdjustedSubTotal;
+                netShippingTotal = baseResult.NetShipping;
                 tax = currencyService.Round(orchestrationResult.ProviderResult.TotalTax, currencyCode);
             }
             else
@@ -856,7 +869,8 @@ public class InvoiceEditService(
                 var calcResult = lineItemService.CalculateFromLineItems(new CalculateLineItemsParameters
                 {
                     LineItems = proposedLineItems,
-                    ShippingAmount = taxableShippingTotal,
+                    ShippingAmount = shippingTotal,
+                    TaxableShippingAmount = taxableShippingTotal,
                     CurrencyCode = currencyCode,
                     IsShippingTaxable = isShippingTaxable,
                     ShippingTaxRate = shippingTaxRate
@@ -865,10 +879,11 @@ public class InvoiceEditService(
                 subTotal = calcResult.SubTotal;
                 discountTotal = calcResult.Discount;
                 adjustedSubTotal = calcResult.AdjustedSubTotal;
+                netShippingTotal = calcResult.NetShipping;
                 tax = request.ShouldRemoveTax ? 0m : calcResult.Tax;
             }
 
-            var total = currencyService.Round(adjustedSubTotal + tax + shippingTotal, currencyCode);
+            var total = currencyService.Round(adjustedSubTotal + tax + netShippingTotal, currencyCode);
 
             // Build per-line-item preview DTOs using updated tax rates (including any external provider line rates)
             List<LineItemPreviewDto> lineItemPreviews = [];
@@ -2456,7 +2471,18 @@ public class InvoiceEditService(
         var shippingAddress = invoice.ShippingAddress ?? new Address();
         var countryCode = shippingAddress.CountryCode;
         var stateCode = shippingAddress.CountyState?.RegionCode;
-        var taxableLineItems = BuildTaxableLineItemsForTaxCalculation(allLineItems);
+        var taxableLineItems = LineItemTaxCalculationExtensions.BuildDiscountedTaxableLineItems(
+            allLineItems,
+            currencyService,
+            currencyCode);
+        var netTaxableShippingForProvider = !isTaxExempt
+            ? LineItemTaxCalculationExtensions.CalculateNetTaxableShipping(
+                allLineItems,
+                shippingTotal,
+                taxableShippingTotal,
+                currencyService,
+                currencyCode)
+            : 0m;
 
         var orchestrationResult = taxOrchestrationService != null
             ? await taxOrchestrationService.CalculateAsync(
@@ -2466,7 +2492,7 @@ public class InvoiceEditService(
                     BillingAddress = invoice.BillingAddress,
                     CurrencyCode = currencyCode,
                     LineItems = taxableLineItems,
-                    ShippingAmount = taxableShippingTotal,
+                    ShippingAmount = netTaxableShippingForProvider,
                     CustomerId = invoice.CustomerId,
                     CustomerEmail = invoice.BillingAddress.Email,
                     IsTaxExempt = isTaxExempt,
@@ -2489,7 +2515,8 @@ public class InvoiceEditService(
             var baseResult = lineItemService.CalculateFromLineItems(new CalculateLineItemsParameters
             {
                 LineItems = allLineItems,
-                ShippingAmount = taxableShippingTotal,
+                ShippingAmount = shippingTotal,
+                TaxableShippingAmount = taxableShippingTotal,
                 CurrencyCode = currencyCode,
                 IsShippingTaxable = false,
                 ShippingTaxRate = 0m
@@ -2502,11 +2529,11 @@ public class InvoiceEditService(
                 ? 0m
                 : currencyService.Round(orchestrationResult.ProviderResult.TotalTax, currencyCode);
             invoice.Total = currencyService.Round(
-                invoice.AdjustedSubTotal + invoice.Tax + shippingTotal,
+                invoice.AdjustedSubTotal + invoice.Tax + baseResult.NetShipping,
                 currencyCode);
 
-            decimal? effectiveShippingTaxRate = !isTaxExempt && taxableShippingTotal > 0
-                ? Math.Round((orchestrationResult.ProviderResult.ShippingTax / taxableShippingTotal) * 100m, 4)
+            decimal? effectiveShippingTaxRate = !isTaxExempt && netTaxableShippingForProvider > 0
+                ? Math.Round((orchestrationResult.ProviderResult.ShippingTax / netTaxableShippingForProvider) * 100m, 4)
                 : null;
             SetEffectiveShippingTaxRate(invoice, effectiveShippingTaxRate);
             SetInvoiceTaxMetadata(
@@ -2537,7 +2564,8 @@ public class InvoiceEditService(
         var calcResult = lineItemService.CalculateFromLineItems(new CalculateLineItemsParameters
         {
             LineItems = allLineItems,
-            ShippingAmount = taxableShippingTotal,
+            ShippingAmount = shippingTotal,
+            TaxableShippingAmount = taxableShippingTotal,
             CurrencyCode = currencyCode,
             IsShippingTaxable = isShippingTaxable,
             ShippingTaxRate = shippingTaxRate
@@ -2547,9 +2575,9 @@ public class InvoiceEditService(
         invoice.Discount = calcResult.Discount;
         invoice.AdjustedSubTotal = calcResult.AdjustedSubTotal;
         invoice.Tax = isTaxExempt ? 0m : calcResult.Tax;
-        invoice.Total = currencyService.Round(
-            calcResult.AdjustedSubTotal + invoice.Tax + shippingTotal,
-            currencyCode);
+        invoice.Total = isTaxExempt
+            ? currencyService.Round(calcResult.AdjustedSubTotal + calcResult.NetShipping, currencyCode)
+            : calcResult.Total;
 
         SetEffectiveShippingTaxRate(invoice, isTaxExempt ? null : calcResult.EffectiveShippingTaxRate);
         SetInvoiceTaxMetadata(
@@ -2560,23 +2588,6 @@ public class InvoiceEditService(
             estimationReason: orchestrationResult.EstimationReason);
 
         return null;
-    }
-
-    private static List<TaxableLineItem> BuildTaxableLineItemsForTaxCalculation(IEnumerable<LineItem> lineItems)
-    {
-        return lineItems
-            .Where(li => li.LineItemType is LineItemType.Product or LineItemType.Custom or LineItemType.Addon)
-            .Select(li => new TaxableLineItem
-            {
-                LineItemId = li.Id,
-                Sku = string.IsNullOrWhiteSpace(li.Sku) ? li.Id.ToString("N") : li.Sku!,
-                Name = li.Name ?? li.Sku ?? li.Id.ToString("N"),
-                Amount = li.Amount,
-                Quantity = li.Quantity,
-                TaxGroupId = li.TaxGroupId,
-                IsTaxable = li.IsTaxable
-            })
-            .ToList();
     }
 
     private static void ApplyProviderLineResultsToLineItems(
@@ -3462,10 +3473,10 @@ public class InvoiceEditService(
                     OptionId = addon.OptionId,
                     OptionValueId = addon.OptionValueId,
                     Name = BuildAddonDisplayName(option.Name, optionValue.Name, addon.Name),
-                    PriceAdjustment = addon.PriceAdjustment,
-                    CostAdjustment = addon.CostAdjustment,
-                    SkuSuffix = addon.SkuSuffix,
-                    WeightKg = addon.WeightKg,
+                    PriceAdjustment = optionValue.PriceAdjustment,
+                    CostAdjustment = optionValue.CostAdjustment,
+                    SkuSuffix = optionValue.SkuSuffix,
+                    WeightKg = optionValue.WeightKg,
                     LengthCm = addon.LengthCm,
                     WidthCm = addon.WidthCm,
                     HeightCm = addon.HeightCm

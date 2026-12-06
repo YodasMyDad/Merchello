@@ -22,4 +22,10 @@ public class SelectWarehouseForProductParameters
     /// The quantity required
     /// </summary>
     public int Quantity { get; init; } = 1;
+
+    /// <summary>
+    /// Optional stock reservations held by the caller's own prior unpaid checkout invoices
+    /// that will be superseded atomically, keyed by (ProductId, WarehouseId).
+    /// </summary>
+    public IReadOnlyDictionary<(Guid ProductId, Guid WarehouseId), int>? ReleasableReservations { get; init; }
 }

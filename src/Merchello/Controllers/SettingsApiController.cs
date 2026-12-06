@@ -2,9 +2,11 @@ using Asp.Versioning;
 using Merchello.Core.Data;
 using Merchello.Core.Locality.Services.Interfaces;
 using Merchello.Core.Settings.Dtos;
+using Merchello.Core.Settings.Models;
 using Merchello.Core.Settings.Services.Interfaces;
 using Merchello.Core.Shared.Dtos;
 using Merchello.Core.Shared.Models;
+using Merchello.Core.Shared.Services.Interfaces;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.Extensions.Configuration;
@@ -24,7 +26,8 @@ public class SettingsApiController(
     ILocalityCatalog localityCatalog,
     MerchelloDataTypeInitializer dataTypeInitializer,
     IMerchelloStoreSettingsService storeSettingsService,
-    ILogger<SettingsApiController> logger) : MerchelloApiControllerBase
+    ILogger<SettingsApiController> logger,
+    ICurrencyService? currencyService = null) : MerchelloApiControllerBase
 {
     private static readonly string[] DefaultOptionTypeAliases = ["colour", "size", "material", "pattern"];
     private static readonly string[] DefaultOptionUiAliases = ["dropdown", "colour", "image", "checkbox", "radiobutton"];
@@ -37,13 +40,71 @@ public class SettingsApiController(
     public async Task<IActionResult> GetSettings(CancellationToken ct = default)
     {
         var runtimeSettings = await storeSettingsService.GetRuntimeSettingsAsync(ct);
+        var currencyCode = string.IsNullOrWhiteSpace(runtimeSettings.Merchello.StoreCurrencyCode)
+            ? settings.Value.StoreCurrencyCode
+            : runtimeSettings.Merchello.StoreCurrencyCode;
+        var currencySymbol = string.IsNullOrWhiteSpace(runtimeSettings.Merchello.CurrencySymbol)
+            ? settings.Value.CurrencySymbol
+            : runtimeSettings.Merchello.CurrencySymbol;
+
         return Ok(new StoreSettingsDto
         {
-            CurrencyCode = settings.Value.StoreCurrencyCode,
-            CurrencySymbol = settings.Value.CurrencySymbol,
+            CurrencyCode = currencyCode,
+            CurrencySymbol = currencySymbol,
+            DefaultShippingCountry = runtimeSettings.Merchello.DefaultShippingCountry,
+            StoreMode = runtimeSettings.IsSimpleMode ? "simple" : "advanced",
+            IsSimpleMode = runtimeSettings.IsSimpleMode,
+            DefaultWarehouseId = runtimeSettings.DefaultWarehouseId,
+            SetupCompleted = runtimeSettings.SetupCompleted,
             InvoiceNumberPrefix = runtimeSettings.Merchello.InvoiceNumberPrefix,
             LowStockThreshold = runtimeSettings.Merchello.LowStockThreshold
         });
+    }
+
+    /// <summary>
+    /// Switches the store between Simple (single-location) and Advanced (multi-warehouse) mode.
+    /// </summary>
+    [HttpPut("settings/store-mode")]
+    [ProducesResponseType<StoreConfigurationDto>(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    public async Task<IActionResult> SwitchStoreMode(
+        [FromBody] SwitchStoreModeDto request,
+        CancellationToken ct)
+    {
+        if (request == null || string.IsNullOrWhiteSpace(request.StoreMode))
+        {
+            return BadRequest("Store mode is required.");
+        }
+
+        var normalized = request.StoreMode.Trim().ToLowerInvariant();
+        if (normalized is not ("simple" or "advanced"))
+        {
+            return BadRequest("Store mode must be 'simple' or 'advanced'.");
+        }
+
+        var targetMode = normalized == "advanced" ? StoreMode.Advanced : StoreMode.Simple;
+        var result = await storeSettingsService.SwitchStoreModeAsync(targetMode, ct);
+        if (CrudErrors(result) is { } error)
+        {
+            return error;
+        }
+
+        return Ok(result.ResultObject);
+    }
+
+    /// <summary>
+    /// Gets the list of supported ISO 4217 currencies with symbols and decimal precision.
+    /// </summary>
+    [HttpGet("currencies")]
+    [ProducesResponseType<IReadOnlyList<CurrencyDto>>(StatusCodes.Status200OK)]
+    public IActionResult GetCurrencies()
+    {
+        if (currencyService == null)
+        {
+            return Ok(Array.Empty<CurrencyDto>());
+        }
+
+        return Ok(currencyService.GetSupportedCurrencies());
     }
 
     /// <summary>

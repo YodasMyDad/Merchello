@@ -34,6 +34,7 @@ public static class Constants
         public const string Discounts = "merchello-discounts";
         public const string Suppliers = "merchello-suppliers";
         public const string Warehouses = "merchello-warehouses";
+        public const string Shipping = "merchello-shipping";
         public const string Emails = "merchello-emails";
         public const string Providers = "merchello-providers";
         public const string Webhooks = "merchello-webhooks";

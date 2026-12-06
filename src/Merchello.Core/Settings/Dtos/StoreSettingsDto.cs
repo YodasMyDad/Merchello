@@ -16,6 +16,31 @@ public class StoreSettingsDto
     public string CurrencySymbol { get; set; } = string.Empty;
 
     /// <summary>
+    /// Default shipping country code (ISO 3166-1 alpha-2), e.g., "GB", "US".
+    /// </summary>
+    public string? DefaultShippingCountry { get; set; }
+
+    /// <summary>
+    /// Store mode identifier ("simple" or "advanced").
+    /// </summary>
+    public string StoreMode { get; set; } = "simple";
+
+    /// <summary>
+    /// True when the store is operating in Simple (single-location) mode.
+    /// </summary>
+    public bool IsSimpleMode { get; set; } = true;
+
+    /// <summary>
+    /// Managed default warehouse ID used in Simple Mode.
+    /// </summary>
+    public Guid? DefaultWarehouseId { get; set; }
+
+    /// <summary>
+    /// True once initial backoffice store setup has been completed or auto-detected for an existing store.
+    /// </summary>
+    public bool SetupCompleted { get; set; }
+
+    /// <summary>
     /// Invoice number prefix, e.g., "INV-"
     /// </summary>
     public string InvoiceNumberPrefix { get; set; } = string.Empty;

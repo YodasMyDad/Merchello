@@ -24,6 +24,7 @@ internal static partial class MerchelloBuilderExtensions
         builder.Services.AddHostedService<OutboundDeliveryJob>();
         builder.Services.AddHostedService<UcpSigningKeyRotationJob>();
         builder.Services.AddHostedService<InvoiceReminderJob>();
+        builder.Services.AddHostedService<UnpaidInvoiceExpirationJob>();
         builder.Services.AddHostedService<AbandonedCheckoutDetectionJob>();
         builder.Services.AddHostedService<FulfilmentRetryJob>();
         builder.Services.AddHostedService<FulfilmentPollingJob>();

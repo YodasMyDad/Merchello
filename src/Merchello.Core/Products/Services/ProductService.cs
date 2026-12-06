@@ -11,6 +11,7 @@ using Merchello.Core.Products.Factories;
 using Merchello.Core.Products.Models;
 using Merchello.Core.Products.Services.Parameters;
 using Merchello.Core.Products.Services.Interfaces;
+using Merchello.Core.Settings.Models;
 using Merchello.Core.Settings.Services.Interfaces;
 using Merchello.Core.Shared.Extensions;
 using Merchello.Core.Shared.Models;
@@ -1474,6 +1475,14 @@ public class ProductService(
     {
         var result = new CrudResult<ProductRoot>();
         ProductRoot? productRoot = null;
+        MerchelloStoreRuntimeSettings? runtimeSettings = null;
+        if (!request.IsDigitalProduct &&
+            (request.WarehouseIds == null || request.WarehouseIds.Count == 0) &&
+            _storeSettingsService != null)
+        {
+            runtimeSettings = await _storeSettingsService.GetRuntimeSettingsAsync(cancellationToken);
+        }
+
         using var scope = efCoreScopeProvider.CreateScope();
 
         var saved = await scope.ExecuteWithContextAsync<bool>(async db =>
@@ -1596,30 +1605,72 @@ public class ProductService(
 
             db.Products.Add(defaultVariant);
 
-            // Handle warehouse assignments (only for non-digital products, deduplicated preserving order)
-            if (!request.IsDigitalProduct && request.WarehouseIds?.Any() == true)
+            // Handle warehouse assignments (only for non-digital products, deduplicated preserving order).
+            // In Simple Mode, automatically bind physical products to the managed default location when none are supplied.
+            if (!request.IsDigitalProduct)
             {
-                var distinctWarehouseIds = request.WarehouseIds.Distinct().ToList();
-                var validWarehouseIds = (await db.Warehouses
-                    .Where(w => distinctWarehouseIds.Contains(w.Id))
-                    .Select(w => w.Id)
-                    .ToListAsync(cancellationToken))
-                    .ToHashSet();
+                List<Guid> requestedWarehouseIds = request.WarehouseIds?.Distinct().ToList() ?? [];
+                var autoAssignedSimpleWarehouse = false;
 
-                var priority = 1;
-                foreach (var warehouseId in distinctWarehouseIds)
+                if (requestedWarehouseIds.Count == 0 && runtimeSettings?.IsSimpleMode == true)
                 {
-                    if (!validWarehouseIds.Contains(warehouseId))
-                    {
-                        continue;
-                    }
+                    var defaultWarehouseId = runtimeSettings.DefaultWarehouseId
+                        ?? await db.Warehouses
+                            .AsNoTracking()
+                            .OrderBy(w => w.DateCreated)
+                            .Select(w => (Guid?)w.Id)
+                            .FirstOrDefaultAsync(cancellationToken);
 
-                    db.ProductRootWarehouses.Add(new ProductRootWarehouse
+                    if (defaultWarehouseId.HasValue)
                     {
-                        ProductRootId = productRoot.Id,
-                        WarehouseId = warehouseId,
-                        PriorityOrder = priority++
-                    });
+                        requestedWarehouseIds.Add(defaultWarehouseId.Value);
+                        autoAssignedSimpleWarehouse = true;
+                    }
+                }
+
+                if (requestedWarehouseIds.Count > 0)
+                {
+                    var validWarehouseIds = (await db.Warehouses
+                        .Where(w => requestedWarehouseIds.Contains(w.Id))
+                        .Select(w => w.Id)
+                        .ToListAsync(cancellationToken))
+                        .ToHashSet();
+
+                    var shouldSeedInitialStockRow = autoAssignedSimpleWarehouse
+                        || request.DefaultVariant.TrackStock.HasValue
+                        || request.DefaultVariant.InitialStock.HasValue;
+                    var initialTrackStock = request.DefaultVariant.TrackStock ?? false;
+                    var initialStock = initialTrackStock
+                        ? Math.Max(0, request.DefaultVariant.InitialStock ?? 0)
+                        : 0;
+
+                    var priority = 1;
+                    foreach (var warehouseId in requestedWarehouseIds)
+                    {
+                        if (!validWarehouseIds.Contains(warehouseId))
+                        {
+                            continue;
+                        }
+
+                        db.ProductRootWarehouses.Add(new ProductRootWarehouse
+                        {
+                            ProductRootId = productRoot.Id,
+                            WarehouseId = warehouseId,
+                            PriorityOrder = priority++
+                        });
+
+                        if (shouldSeedInitialStockRow)
+                        {
+                            db.ProductWarehouses.Add(new ProductWarehouse
+                            {
+                                ProductId = defaultVariant.Id,
+                                WarehouseId = warehouseId,
+                                Stock = initialStock,
+                                ReservedStock = 0,
+                                TrackStock = initialTrackStock
+                            });
+                        }
+                    }
                 }
             }
 
@@ -1653,6 +1704,12 @@ public class ProductService(
     {
         var result = new CrudResult<ProductRoot>();
         ProductRoot? productRoot = null;
+        MerchelloStoreRuntimeSettings? runtimeSettings = null;
+        if (request.WarehouseIds == null && request.IsDigitalProduct == false && _storeSettingsService != null)
+        {
+            runtimeSettings = await _storeSettingsService.GetRuntimeSettingsAsync(cancellationToken);
+        }
+
         using var scope = efCoreScopeProvider.CreateScope();
 
         var saved = await scope.ExecuteWithContextAsync<bool>(async db =>
@@ -1661,6 +1718,7 @@ public class ProductService(
                 .Include(pr => pr.Collections)
                 .Include(pr => pr.ProductRootWarehouses)
                 .Include(pr => pr.Products)
+                    .ThenInclude(p => p.ProductWarehouses)
                 .FirstOrDefaultAsync(pr => pr.Id == productRootId, cancellationToken);
 
             if (productRoot == null)
@@ -1861,6 +1919,44 @@ public class ProductService(
                         };
                         productRoot.ProductRootWarehouses.Add(added);
                         db.ProductRootWarehouses.Add(added);
+                    }
+                }
+            }
+            else if (!productRoot.IsDigitalProduct &&
+                     productRoot.ProductRootWarehouses.Count == 0 &&
+                     runtimeSettings?.IsSimpleMode == true)
+            {
+                var defaultWarehouseId = runtimeSettings.DefaultWarehouseId
+                    ?? await db.Warehouses
+                        .AsNoTracking()
+                        .OrderBy(w => w.DateCreated)
+                        .Select(w => (Guid?)w.Id)
+                        .FirstOrDefaultAsync(cancellationToken);
+
+                if (defaultWarehouseId.HasValue)
+                {
+                    var added = new ProductRootWarehouse
+                    {
+                        ProductRootId = productRoot.Id,
+                        WarehouseId = defaultWarehouseId.Value,
+                        PriorityOrder = 1
+                    };
+                    productRoot.ProductRootWarehouses.Add(added);
+                    db.ProductRootWarehouses.Add(added);
+
+                    foreach (var variant in productRoot.Products)
+                    {
+                        if (!variant.ProductWarehouses.Any(pw => pw.WarehouseId == defaultWarehouseId.Value))
+                        {
+                            var pw = new ProductWarehouse
+                            {
+                                ProductId = variant.Id,
+                                WarehouseId = defaultWarehouseId.Value,
+                                TrackStock = false
+                            };
+                            variant.ProductWarehouses.Add(pw);
+                            db.ProductWarehouses.Add(pw);
+                        }
                     }
                 }
             }
@@ -3242,6 +3338,7 @@ public class ProductService(
         using var scope = efCoreScopeProvider.CreateScope();
         var result = await scope.ExecuteWithContextAsync(async db =>
             await db.Products
+                .AsNoTracking()
                 .Include(p => p.ProductRoot)
                     .ThenInclude(pr => pr!.ProductType)
                 .Include(p => p.ProductRoot)
@@ -3258,6 +3355,9 @@ public class ProductService(
                                 
                 .Include(p => p.ProductWarehouses)
                     .ThenInclude(pw => pw.Warehouse)
+                .Include(p => p.ShippingOptions)
+                .Include(p => p.AllowedShippingOptions)
+                .Include(p => p.ExcludedShippingOptions)
                 .AsSplitQuery()
                 .Where(p => idList.Contains(p.Id))
                 .ToListAsync(cancellationToken));
@@ -3343,6 +3443,7 @@ public class ProductService(
         using var scope = efCoreScopeProvider.CreateScope();
         var result = await scope.ExecuteWithContextAsync(async db =>
             await db.Products
+                .AsNoTracking()
                 .Include(p => p.ProductRoot)
                     .ThenInclude(pr => pr!.TaxGroup)
                 .ToListAsync(cancellationToken));

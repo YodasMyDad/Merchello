@@ -1,0 +1,223 @@
+import type {
+  AddressDto,
+  ExpressCheckoutConfigDto,
+  ExpressCheckoutMethodDto,
+  ExpressQuoteRequestDto,
+  ExpressQuoteResponseDto,
+  PaymentFormFieldDto,
+  PaymentMethodDto,
+  PaymentSessionResultDto,
+  ProcessPaymentResultDto,
+} from "./checkout.types.js";
+
+export interface VaultSettings {
+  savePaymentMethod: boolean;
+  setAsDefaultMethod: boolean;
+}
+
+export interface PaymentAddressContext {
+  firstName: string;
+  lastName: string;
+  name: string;
+  line1: string;
+  line2: string;
+  city: string;
+  region: string;
+  postalCode: string;
+  countryCode: string;
+  phone: string;
+  // Aliases supported by legacy/external adapters
+  address1?: string;
+  address2?: string;
+  addressOne?: string;
+  addressTwo?: string;
+  townCity?: string;
+  zip?: string;
+  country?: string;
+}
+
+export interface PaymentSubmitOptions {
+  invoiceId?: string;
+  email?: string;
+  customerEmail?: string;
+  customerName?: string;
+  returnUrl?: string;
+  billingAddress?: PaymentAddressContext | null;
+  shippingAddress?: PaymentAddressContext | null;
+  shippingMethod?: string;
+  productCode?: string;
+  savePaymentMethod?: boolean;
+  setAsDefaultMethod?: boolean;
+  idempotencyKey?: string;
+}
+
+export interface PaymentCustomerContext {
+  email: string;
+  billingAddress: PaymentAddressContext | null;
+  shippingAddress: PaymentAddressContext | null;
+  currency: string;
+  amount: number;
+  invoiceId: string | null;
+  isDigitalOnly: boolean;
+  storeName: string;
+  billingPhoneRequired: boolean;
+}
+
+export interface PaymentAdapterConfig {
+  name?: string;
+  supportsStandard?: boolean;
+  supportsExpress?: boolean;
+}
+
+export interface PaymentTokenizeResult {
+  success: boolean;
+  nonce?: string;
+  paymentIntentId?: string;
+  status?: string;
+  type?: string;
+  details?: unknown;
+  bin?: string;
+  deviceData?: string;
+  isButtonFlow?: boolean;
+  error?: string;
+  errorMessage?: string;
+  errorCode?: string;
+}
+
+export interface IMerchelloPaymentAdapter {
+  config?: PaymentAdapterConfig;
+  render(
+    container: HTMLElement,
+    session: PaymentSessionResultDto,
+    hostOrContext?: PaymentHostApi | Record<string, unknown>,
+  ): Promise<void> | void;
+  submit(invoiceId: string, options?: PaymentSubmitOptions): Promise<ProcessPaymentResultDto>;
+  tokenize?(): Promise<PaymentTokenizeResult>;
+  tokenizeWithVerification?(options?: PaymentSubmitOptions): Promise<PaymentTokenizeResult>;
+  teardown?(methodAlias?: string): Promise<void> | void;
+}
+
+export interface ExpressCustomerAddress {
+  line1: string;
+  line2: string;
+  city: string;
+  region: string;
+  postalCode: string;
+  countryCode: string;
+}
+
+export interface ExpressCustomerData {
+  email: string;
+  fullName: string;
+  phone: string;
+  shippingAddress: ExpressCustomerAddress | null;
+  billingAddress: ExpressCustomerAddress | null;
+}
+
+export interface ExpressProcessResult {
+  success: boolean;
+  stale?: boolean;
+  redirectUrl?: string;
+  invoiceId?: string;
+  errorMessage?: string;
+}
+
+export interface ExpressHostApi {
+  isProcessing: boolean;
+  error: string | null;
+  basketId?: string;
+  config: ExpressCheckoutConfigDto | null;
+  processExpressCheckout(
+    providerAlias: string,
+    methodAlias: string,
+    paymentToken: string,
+    customerData: ExpressCustomerData,
+    providerData?: Record<string, unknown>,
+    options?: { deferRedirect?: boolean },
+  ): Promise<ExpressProcessResult>;
+  quoteExpressCheckout(request: ExpressQuoteRequestDto): Promise<ExpressQuoteResponseDto>;
+  getFormAddressFallback?(): { email: string; shippingAddress: AddressDto | null; billingAddress: AddressDto | null };
+  setError?(message: string | null): void;
+}
+
+export interface IMerchelloExpressAdapter {
+  config?: PaymentAdapterConfig;
+  render(
+    container: HTMLElement,
+    methodOrConfig: ExpressCheckoutMethodDto | ExpressCheckoutConfigDto,
+    configOrContext: ExpressCheckoutConfigDto | Record<string, unknown>,
+    checkout?: ExpressHostApi,
+  ): Promise<void> | void;
+  teardown?(methodAlias?: string): Promise<void> | void;
+  teardownAll?(): Promise<void> | void;
+}
+
+export interface PaymentFlowOptions {
+  containerId?: string;
+  onReady?: (session: PaymentSessionResultDto) => void;
+  onError?: (error: Error) => void;
+}
+
+export interface PaymentHostApi {
+  IntegrationType: {
+    Redirect: number;
+    HostedFields: number;
+    Widget: number;
+    DirectForm: number;
+  };
+  currentSession: PaymentSessionResultDto | null;
+  currentAdapter: IMerchelloPaymentAdapter | null;
+  invoiceId?: string | null;
+  customerEmail?: string;
+  billingAddress?: PaymentAddressContext | null;
+  isProcessing?: boolean;
+  error?: string | null;
+  escapeHtml(str: string | null | undefined): string;
+  isValidRedirectUrl(url: string, options?: { allowExternal?: boolean }): boolean;
+  safeRedirect(url: string, options?: { fallback?: string; allowExternal?: boolean }): void;
+  getVaultSettings(): VaultSettings;
+  getCustomerContext(): PaymentCustomerContext;
+  fetchWithTimeout(url: string, options?: RequestInit, timeoutMs?: number): Promise<Response>;
+  loadScript(src: string): Promise<void>;
+  handlePaymentFlow(session: PaymentSessionResultDto, options?: PaymentFlowOptions): Promise<void>;
+  submitPayment(invoiceId: string, options?: PaymentSubmitOptions): Promise<ProcessPaymentResultDto>;
+  teardownCurrentAdapter(invalidateSequence?: boolean): Promise<void>;
+  createFormFields(fields: PaymentFormFieldDto[]): DocumentFragment;
+  collectFormData(fields: PaymentFormFieldDto[]): Record<string, string>;
+  validateFormData(fields: PaymentFormFieldDto[]): { isValid: boolean; errors: Record<string, string> };
+  displayErrors(errors: Record<string, string>): void;
+  clearErrors(): void;
+  getMethodIcon(method: PaymentMethodDto): string;
+  getMethodStyle(method: PaymentMethodDto, isSelected?: boolean): string;
+}
+
+export interface MerchelloCheckoutPublicApi {
+  on(eventName: string, handler: (payload: Record<string, unknown>, name?: string) => void): () => void;
+  onAny(handler: (eventName: string, payload: Record<string, unknown>) => void): () => void;
+  off(eventName: string, handler?: (payload: Record<string, unknown>) => void): void;
+  emit(eventName: string, payload?: Record<string, unknown>): void;
+  hasEmitted(eventName: string): boolean;
+  mapToGA4Item?(item: Record<string, unknown>, index?: number): Record<string, unknown>;
+  mapToMetaContents?(items: Record<string, unknown>[]): Record<string, unknown>[];
+  getContentIds?(items: Record<string, unknown>[]): string[];
+  getTotalQuantity?(items: Record<string, unknown>[]): number;
+  engine?: unknown;
+  registerAdapter?: (key: string, adapter: IMerchelloPaymentAdapter) => void;
+  registerExpressAdapter?: (key: string, adapter: IMerchelloExpressAdapter) => void;
+}
+
+declare global {
+  interface Window {
+    MerchelloCheckout?: MerchelloCheckoutPublicApi;
+    MerchelloSinglePageAnalytics?: Record<string, (...args: unknown[]) => void>;
+    MerchelloPayment?: PaymentHostApi;
+    MerchelloPaymentAdapters?: Record<string, IMerchelloPaymentAdapter>;
+    MerchelloExpressAdapters?: Record<string, IMerchelloExpressAdapter>;
+    MerchelloExpressConfig?: {
+      buttonHeight: number;
+      borderRadius: number;
+    };
+    merchelloCheckoutData?: Record<string, unknown>;
+    __merchelloScriptPromises?: Map<string, Promise<void>>;
+  }
+}

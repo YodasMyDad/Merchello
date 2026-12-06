@@ -10,6 +10,7 @@ import { MERCHELLO_PRODUCT_TYPE_PICKER_MODAL } from "@product-types/modals/produ
 import { MERCHELLO_SUPPLIER_PICKER_MODAL } from "@suppliers/modals/supplier-picker-modal.token.js";
 import { MERCHELLO_WAREHOUSE_PICKER_MODAL } from "@warehouses/modals/warehouse-picker-modal.token.js";
 import { MERCHELLO_FILTER_PICKER_MODAL } from "@filters/modals/filter-picker-modal.token.js";
+import { isSimpleMode } from "@api/store-settings.js";
 
 /** Target type options for the dropdown */
 const TARGET_TYPE_OPTIONS = [
@@ -24,11 +25,18 @@ const TARGET_TYPE_OPTIONS = [
 
 /** Get select options for target type dropdown with selected state */
 function getTargetTypeSelectOptions(currentValue: DiscountTargetType): Array<{ name: string; value: string; selected: boolean }> {
-  return TARGET_TYPE_OPTIONS.map((opt) => ({
-    name: opt.label,
-    value: String(opt.value),
-    selected: opt.value === currentValue,
-  }));
+  const simpleMode = isSimpleMode();
+  return TARGET_TYPE_OPTIONS
+    .filter((opt) =>
+      !simpleMode ||
+      opt.value === currentValue ||
+      (opt.value !== DiscountTargetType.Suppliers && opt.value !== DiscountTargetType.Warehouses),
+    )
+    .map((opt) => ({
+      name: opt.label,
+      value: String(opt.value),
+      selected: opt.value === currentValue,
+    }));
 }
 
 /** Get select options for include/exclude action with selected state */

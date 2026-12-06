@@ -19,6 +19,8 @@ export interface ValidationResult {
 export interface ProductRootValidationOptions {
   /** Whether the product is digital (skips warehouse validation) */
   isDigitalProduct?: boolean;
+  /** Skips explicit warehouse selection validation (used in Simple Mode where the managed default location is auto-assigned) */
+  skipWarehouseValidation?: boolean;
 }
 
 // ============================================
@@ -52,9 +54,9 @@ export function validateProductRoot(
     errors.productTypeId = "Product type is required";
   }
 
-  // Required for physical products: At least one warehouse
+  // Required for physical products in multi-warehouse mode: At least one warehouse
   const isDigital = options.isDigitalProduct ?? data.isDigitalProduct ?? false;
-  if (!isDigital && (!data.warehouseIds || data.warehouseIds.length === 0)) {
+  if (!isDigital && !options.skipWarehouseValidation && (!data.warehouseIds || data.warehouseIds.length === 0)) {
     errors.warehouseIds = "At least one warehouse is required for physical products";
   }
 

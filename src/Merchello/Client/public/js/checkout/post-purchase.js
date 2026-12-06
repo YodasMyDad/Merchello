@@ -218,7 +218,7 @@
     function renderSuggestions(suggestions) {
         if (!contentEl) return;
 
-        contentEl.innerHTML = '';
+        contentEl.replaceChildren();
 
         if (suggestions.length === 0) {
             showMessageOnly(
@@ -446,6 +446,7 @@
 
         isAdding = true;
         button.disabled = true;
+        skipButton.disabled = true;
         if (variantSelect) variantSelect.disabled = true;
         button.textContent = 'Adding...';
         setStatus(statusEl, 'Calculating total...', 'info', statusStyle);
@@ -500,9 +501,11 @@
             wasAdded = true;
             button.dataset.added = 'true';
             const charged = addResult.data.formattedAmountCharged || amountLabel || 'added';
-            setStatus(statusEl, `Added. Charged ${charged}.`, 'success', statusStyle);
+            setStatus(statusEl, `Added (${charged}). Taking you to your order confirmation...`, 'success', statusStyle);
             button.textContent = 'Added';
-            button.disabled = true;
+            contentEl.querySelectorAll('button').forEach((btn) => {
+                btn.disabled = true;
+            });
 
             emitEvent('checkout:post_purchase_add', {
                 invoice_id: invoiceId,
@@ -523,21 +526,50 @@
                     }
                 ]
             });
+
+            if (timerId) {
+                clearInterval(timerId);
+                timerId = null;
+            }
+            window.setTimeout(() => {
+                redirectToConfirmation();
+            }, 800);
         } finally {
             isAdding = false;
+            if (!wasAdded && !isSkipping) {
+                skipButton.disabled = false;
+            }
             if (variantSelect && !wasAdded) {
                 variantSelect.disabled = false;
             }
-            if (pendingExpiredRedirect) {
+            if (pendingExpiredRedirect && !wasAdded) {
                 pendingExpiredRedirect = false;
                 void skipAndRedirect('timer');
             }
         }
     }
 
+    function redirectToConfirmation() {
+        const fallbackUrl = `/checkout/confirmation/${encodeURIComponent(invoiceId)}`;
+        let safeTarget = fallbackUrl;
+        try {
+            const parsed = new URL(confirmationUrl, window.location.origin);
+            const isSafeProtocol = parsed.protocol === 'https:' ||
+                (parsed.protocol === 'http:' && parsed.origin === window.location.origin);
+            const isSafePath = parsed.origin === window.location.origin &&
+                (parsed.pathname === '/checkout' || parsed.pathname.startsWith('/checkout/'));
+            if (isSafeProtocol && isSafePath) {
+                safeTarget = confirmationUrl;
+            }
+        } catch {
+            safeTarget = fallbackUrl;
+        }
+        window.location.href = safeTarget;
+    }
+
     async function skipAndRedirect(reason) {
         if (isSkipping) return;
-        if (isAdding && reason === 'timer') {
+        if (isAdding) {
             pendingExpiredRedirect = true;
             return;
         }
@@ -563,27 +595,13 @@
         } catch (error) {
             console.warn('Skip request failed:', error);
         } finally {
-            const fallbackUrl = `/checkout/confirmation/${encodeURIComponent(invoiceId)}`;
-            let safeTarget = fallbackUrl;
-            try {
-                const parsed = new URL(confirmationUrl, window.location.origin);
-                const isSafeProtocol = parsed.protocol === 'https:' ||
-                    (parsed.protocol === 'http:' && parsed.origin === window.location.origin);
-                const isSafePath = parsed.origin === window.location.origin &&
-                    (parsed.pathname === '/checkout' || parsed.pathname.startsWith('/checkout/'));
-                if (isSafeProtocol && isSafePath) {
-                    safeTarget = confirmationUrl;
-                }
-            } catch {
-                safeTarget = fallbackUrl;
-            }
-            window.location.href = safeTarget;
+            redirectToConfirmation();
         }
     }
 
     function showMessageOnly(title, message) {
         if (!contentEl) return;
-        contentEl.innerHTML = '';
+        contentEl.replaceChildren();
 
         const wrapper = document.createElement('div');
         wrapper.className = 'bg-blue-50 border border-blue-200 rounded-lg p-4';

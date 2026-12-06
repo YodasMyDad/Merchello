@@ -49,10 +49,12 @@ public class MerchelloCheckoutController(
     ICurrencyService currencyService,
     IMemberManager memberManager,
     ICheckoutPaymentsOrchestrationService checkoutPaymentsService,
+    ICheckoutDtoMapper checkoutDtoMapper,
     IAbandonedCheckoutService? abandonedCheckoutService = null,
     IMerchelloStoreSettingsService? storeSettingsService = null,
     IDataProtectionProvider? dataProtectionProvider = null,
-    IRateLimiter? rateLimiter = null)
+    IRateLimiter? rateLimiter = null,
+    ICheckoutStateService? checkoutStateService = null)
     : RenderController(logger, compositeViewEngine, umbracoContextAccessor)
 {
     private readonly CheckoutSettings _settings = checkoutSettings.Value;
@@ -318,17 +320,18 @@ public class MerchelloCheckoutController(
         }
 
         // For all other steps (Information, Shipping, Payment), render single-page checkout
-        return await RenderSinglePageCheckoutAsync(checkoutSettings, merchelloSettings, ct);
+        return await RenderSinglePageCheckoutAsync(runtimeSettings, ct);
     }
 
     /// <summary>
     /// Renders the single-page checkout view.
     /// </summary>
     private async Task<IActionResult> RenderSinglePageCheckoutAsync(
-        CheckoutSettings checkoutSettings,
-        MerchelloSettings merchelloSettings,
+        MerchelloStoreRuntimeSettings runtimeSettings,
         CancellationToken ct)
     {
+        var checkoutSettings = runtimeSettings.Checkout;
+        var merchelloSettings = runtimeSettings.Merchello;
         // Load basket
         var basket = await checkoutService.GetBasket(new GetBasketParameters(), ct);
 
@@ -358,18 +361,35 @@ public class MerchelloCheckoutController(
             ct);
         var shippingCountries = shippingCountriesResult.Select(c => new CountryDto { Code = c.Code, Name = c.Name }).ToList();
 
-        // Determine default country - prioritize storefront cookie (user's current selection) over saved data
+        // Determine default country and matching state/region together to prevent cross-country state mismatches
+        // and preserve saved/recovered basket shipping countries when no explicit storefront country cookie is set.
         var storefrontLocation = await storefrontContext.GetShippingLocationAsync(ct);
+        var hasExplicitStorefrontCookie = Request.Cookies.ContainsKey(Core.Constants.Cookies.ShippingCountry);
 
-        var defaultCountryCode = storefrontLocation.CountryCode
-            ?? session?.ShippingAddress?.CountryCode
-            ?? basket.ShippingAddress?.CountryCode
-            ?? merchelloSettings.DefaultShippingCountry
-            ?? "US";
-
-        var defaultStateCode = storefrontLocation.RegionCode
-            ?? session?.ShippingAddress?.CountyState?.RegionCode
-            ?? basket.ShippingAddress?.CountyState?.RegionCode;
+        string defaultCountryCode;
+        string? defaultStateCode;
+        if (hasExplicitStorefrontCookie && !string.IsNullOrWhiteSpace(storefrontLocation.CountryCode))
+        {
+            defaultCountryCode = storefrontLocation.CountryCode;
+            defaultStateCode = storefrontLocation.RegionCode;
+        }
+        else if (!string.IsNullOrWhiteSpace(session?.ShippingAddress?.CountryCode))
+        {
+            defaultCountryCode = session.ShippingAddress.CountryCode;
+            defaultStateCode = session.ShippingAddress.CountyState?.RegionCode;
+        }
+        else if (!string.IsNullOrWhiteSpace(basket.ShippingAddress?.CountryCode))
+        {
+            defaultCountryCode = basket.ShippingAddress.CountryCode;
+            defaultStateCode = basket.ShippingAddress.CountyState?.RegionCode;
+        }
+        else
+        {
+            defaultCountryCode = storefrontLocation.CountryCode
+                ?? merchelloSettings.DefaultShippingCountry
+                ?? "US";
+            defaultStateCode = storefrontLocation.RegionCode;
+        }
 
         // Initialize checkout with default country to get shipping groups (depends on basket)
         List<ShippingGroupDto>? shippingGroups = null;
@@ -391,13 +411,12 @@ public class MerchelloCheckoutController(
                 basket = initResult.ResultObject.Basket;
 
                 // Get shipping groups with selections - use display context for tax-inclusive pricing
-                shippingGroups = MapOrderGroupsToDto(
+                shippingGroups = checkoutDtoMapper.MapOrderGroupsToDto(
                     initResult.ResultObject.GroupingResult,
-                    displayCurrencySymbol,
                     initResult.ResultObject.AutoSelectedShippingOptions,
                     displayContext,
-                    currencyService,
-                    basket.EffectiveShippingTaxRate);
+                    basket.EffectiveShippingTaxRate,
+                    session?.SelectedDeliveryDates);
             }
         }
 
@@ -431,8 +450,33 @@ public class MerchelloCheckoutController(
         // Build express config server-side to avoid redundant API call - client falls back if this fails
         var expressConfig = await BuildExpressConfigSafeAsync(basket, ct);
 
+        // Build canonical CheckoutStateDto snapshot for instant frontend hydration
+        CheckoutStateDto? initialState = null;
+        if (checkoutStateService != null)
+        {
+            try
+            {
+                initialState = await checkoutStateService.GetCheckoutStateAsync(new GetCheckoutStateParameters
+                {
+                    CountryCode = defaultCountryCode,
+                    RegionCode = defaultStateCode,
+                    IncludePaymentOptions = true,
+                    IncludeUpsells = true
+                }, ct);
+            }
+            catch (Exception ex)
+            {
+                logger.LogWarning(ex, "Failed to build canonical CheckoutStateDto during page render; falling back to minimal initial state");
+            }
+        }
+
+        // Use basket's effective shipping tax rate when context rate is null (proportional mode)
+        var effectiveDisplayContext = displayContext.ShippingTaxRate.HasValue
+            ? displayContext
+            : displayContext with { ShippingTaxRate = basket.EffectiveShippingTaxRate };
+
         // Calculate display amounts using centralized method (includes tax-inclusive calculations and GROSS reconciliation)
-        var displayAmounts = basket.GetDisplayAmounts(displayContext, currencyService);
+        var displayAmounts = basket.GetDisplayAmounts(effectiveDisplayContext, currencyService);
 
         var viewModel = new CheckoutViewModel(
             CheckoutStep.Information,
@@ -455,6 +499,9 @@ public class MerchelloCheckoutController(
             IsLoggedIn = isLoggedIn,
             MemberEmail = currentMember?.Email,
             HasDigitalProducts = hasDigitalProducts,
+            IsSimpleMode = runtimeSettings.IsSimpleMode,
+            IsDigitalOnly = initialState?.IsDigitalOnly ?? false,
+            InitialState = initialState,
             DisplayTotal = displayAmounts.Total,
             DisplaySubTotal = displayAmounts.SubTotal,
             DisplayShipping = displayAmounts.Shipping,
@@ -541,6 +588,12 @@ public class MerchelloCheckoutController(
         var basket = recoveryResult.ResultObject;
         await checkoutService.SaveBasketAsync(new SaveBasketParameters { Basket = basket }, ct);
         EnsureBasketCookie(basket);
+        if (!string.IsNullOrWhiteSpace(basket.ShippingAddress.CountryCode))
+        {
+            storefrontContext.SetShippingCountry(
+                basket.ShippingAddress.CountryCode,
+                basket.ShippingAddress.CountyState?.RegionCode);
+        }
 
         return Redirect("/checkout/information");
     }
@@ -559,76 +612,6 @@ public class MerchelloCheckoutController(
                 Secure = Request.IsHttps,
                 SameSite = SameSiteMode.Lax
             });
-    }
-
-    private static List<ShippingGroupDto> MapOrderGroupsToDto(
-        Core.Checkout.Strategies.Models.OrderGroupingResult result,
-        string currencySymbol,
-        Dictionary<Guid, string>? selectedOptions,
-        StorefrontDisplayContext displayContext,
-        ICurrencyService currencyService,
-        decimal? effectiveShippingTaxRate = null)
-    {
-        var exchangeRate = displayContext.ExchangeRate;
-
-        // Use basket's effective shipping tax rate when context rate is null (proportional mode)
-        var effectiveContext = displayContext.ShippingTaxRate.HasValue
-            ? displayContext
-            : displayContext with { ShippingTaxRate = effectiveShippingTaxRate };
-
-        return result.Groups.Select(group => new ShippingGroupDto
-        {
-            GroupId = group.GroupId,
-            GroupName = group.GroupName,
-            WarehouseId = group.WarehouseId,
-            LineItems = group.LineItems.Select(li =>
-            {
-                var lineTotal = li.Amount * li.Quantity;
-                var displayLineTotal = currencyService.Round(lineTotal * exchangeRate, displayContext.CurrencyCode);
-                return new ShippingGroupLineItemDto
-                {
-                    Id = li.LineItemId,
-                    Sku = li.Sku ?? "",
-                    Name = li.Name,
-                    ProductRootName = li.ProductRootName,
-                    SelectedOptions = li.SelectedOptions
-                        .Select(o => new SelectedOptionDto
-                        {
-                            OptionName = o.OptionName,
-                            ValueName = o.ValueName
-                        }).ToList(),
-                    Quantity = li.Quantity,
-                    Amount = displayLineTotal,
-                    FormattedAmount = currencyService.FormatWithSymbol(displayLineTotal, currencySymbol, displayContext.DecimalPlaces)
-                };
-            }).ToList(),
-            ShippingOptions = group.AvailableShippingOptions.Select(opt =>
-            {
-                var displayCost = DisplayCurrencyExtensions.GetDisplayShippingOptionCost(
-                    opt.Cost, effectiveContext, currencyService);
-                return new CheckoutShippingOptionDto
-                {
-                    Id = opt.ShippingOptionId,
-                    Name = opt.Name,
-                    DaysFrom = opt.DaysFrom,
-                    DaysTo = opt.DaysTo,
-                    IsNextDay = opt.IsNextDay,
-                    Cost = displayCost,
-                    FormattedCost = currencyService.FormatWithSymbol(displayCost, currencySymbol, displayContext.DecimalPlaces),
-                    DeliveryDescription = opt.DeliveryTimeDescription,
-                    ProviderKey = opt.ProviderKey,
-                    SelectionKey = opt.SelectionKey,
-                    ServiceCode = opt.ServiceCode,
-                    EstimatedDeliveryDate = opt.EstimatedDeliveryDate,
-                    IsFallbackRate = opt.IsFallbackRate,
-                    FallbackReason = opt.FallbackReason
-                };
-            }).ToList(),
-            SelectedShippingOptionId = selectedOptions?.TryGetValue(group.GroupId, out var selectedId) == true
-                ? selectedId
-                : group.SelectedShippingOptionId,
-            HasFallbackRates = group.AvailableShippingOptions.Any(o => o.IsFallbackRate)
-        }).ToList();
     }
 
     /// <summary>

@@ -8,6 +8,7 @@ import {
 } from "@umbraco-cms/backoffice/external/lit";
 import { UmbElementMixin } from "@umbraco-cms/backoffice/element-api";
 import { MerchelloApi } from "@api/merchello-api.js";
+import { refreshStoreSettings, requestMerchelloTreeReload } from "@api/store-settings.js";
 import "@seed-data/components/seed-data-workspace.element.js";
 import "@settings/components/store-configuration-tabs.element.js";
 
@@ -31,8 +32,10 @@ export class MerchelloSettingsWorkspaceElement extends UmbElementMixin(LitElemen
     this._isLoading = false;
   }
 
-  private _onSeedDataInstalled(): void {
+  private async _onSeedDataInstalled(): Promise<void> {
     this._showSeedData = false;
+    await refreshStoreSettings();
+    requestMerchelloTreeReload(this);
   }
 
   override render() {

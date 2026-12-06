@@ -98,6 +98,16 @@ public class CheckoutPaymentsApiController(
         CancellationToken cancellationToken = default) =>
         checkoutPaymentsOrchestrationService.GetExpressCheckoutConfigAsync(cancellationToken);
 
+    [HttpPost("express/quote")]
+    [ProducesResponseType<ExpressQuoteResponseDto>(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    public async Task<IActionResult> QuoteExpressCheckout(
+        [FromBody] ExpressQuoteRequestDto request,
+        CancellationToken cancellationToken = default) =>
+        ToActionResult(await checkoutPaymentsOrchestrationService.QuoteExpressCheckoutAsync(
+            request,
+            cancellationToken));
+
     [HttpPost("express-payment-intent")]
     [ProducesResponseType<ExpressPaymentIntentResponseDto>(StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
@@ -141,6 +151,36 @@ public class CheckoutPaymentsApiController(
         ToActionResult(await checkoutPaymentsOrchestrationService.ValidateWorldPayApplePayMerchantAsync(
             request,
             cancellationToken));
+
+    /// <summary>
+    /// WorldPay 3D Secure ACS challenge iframe return endpoint.
+    /// Notifies the parent checkout window via same-origin postMessage when the issuer challenge completes.
+    /// </summary>
+    [HttpPost("worldpay/3ds-return")]
+    [HttpGet("worldpay/3ds-return")]
+    [Produces("text/html")]
+    public IActionResult WorldPayThreeDsReturn()
+    {
+        const string html = """
+            <!DOCTYPE html>
+            <html lang="en">
+            <head><meta charset="utf-8" /><title>Verification Complete</title></head>
+            <body>
+            <script>
+            (function () {
+              try {
+                if (window.parent && window.parent !== window) {
+                  window.parent.postMessage({ type: "3ds-challenge-complete" }, window.location.origin);
+                }
+              } catch (_) {}
+            })();
+            </script>
+            </body>
+            </html>
+            """;
+
+        return Content(html, "text/html; charset=utf-8");
+    }
 
     [HttpGet("payment-options")]
     [ProducesResponseType<CheckoutPaymentOptionsDto>(StatusCodes.Status200OK)]

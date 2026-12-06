@@ -2,6 +2,8 @@ using Asp.Versioning;
 using Merchello.Core.Data;
 using Merchello.Core.Products.Services.Interfaces;
 using Merchello.Core.Settings.Dtos;
+using Merchello.Core.Settings.Models;
+using Merchello.Core.Settings.Services.Interfaces;
 using Merchello.Core.Shared.Models;
 using Merchello.Core.Shared.Services.Interfaces;
 using Microsoft.AspNetCore.Http;
@@ -21,7 +23,8 @@ public class SeedDataApiController(
     IProductService productService,
     DbSeeder dbSeeder,
     ISeedDataInstallationState seedDataInstallationState,
-    ILogger<SeedDataApiController> logger)
+    ILogger<SeedDataApiController> logger,
+    IMerchelloStoreSettingsService? storeSettingsService = null)
     : MerchelloApiControllerBase
 {
     /// <summary>
@@ -94,7 +97,11 @@ public class SeedDataApiController(
 
             try
             {
-                await dbSeeder.SeedAsync(cancellationToken);
+                var runtime = storeSettingsService != null
+                    ? await storeSettingsService.GetRuntimeSettingsAsync(cancellationToken)
+                    : null;
+                var storeMode = runtime?.StoreMode ?? StoreMode.Advanced;
+                await dbSeeder.SeedAsync(storeMode, runtime?.DefaultWarehouseId, cancellationToken);
                 var isInstalled = await productService.AnyProductsExistAsync(cancellationToken);
 
                 if (!isInstalled)

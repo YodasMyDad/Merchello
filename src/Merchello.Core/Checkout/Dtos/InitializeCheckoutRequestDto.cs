@@ -17,6 +17,16 @@ public class InitializeCheckoutRequestDto
     public string? StateCode { get; set; }
 
     /// <summary>
+    /// Alias for StateCode matching canonical AddressDto.RegionCode naming.
+    /// </summary>
+    public string? RegionCode { get; set; }
+
+    /// <summary>
+    /// Shipping postal/ZIP code (optional) for postcode rule evaluation and live carrier rates.
+    /// </summary>
+    public string? PostalCode { get; set; }
+
+    /// <summary>
     /// Whether to auto-select shipping. Strategy is determined by store settings.
     /// Defaults to true for single-page and express checkout scenarios.
     /// </summary>

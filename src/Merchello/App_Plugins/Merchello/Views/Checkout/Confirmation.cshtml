@@ -143,6 +143,59 @@ else
                 </div>
             }
 
+            @if (confirmation.DownloadLinks.Count > 0 && !confirmation.IsCancelled && !confirmation.IsRefunded)
+            {
+                <!-- Instant Digital Downloads -->
+                <div class="border border-green-200 bg-green-50/70 rounded-xl p-5 mb-6">
+                    <div class="flex items-center gap-2.5 mb-3">
+                        <div class="w-8 h-8 rounded-full bg-green-100 flex items-center justify-center flex-shrink-0">
+                            <svg class="w-4 h-4 text-green-700" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
+                                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4"></path>
+                            </svg>
+                        </div>
+                        <div>
+                            <h3 class="text-base font-semibold text-gray-900">Your downloads are ready</h3>
+                            <p class="text-xs text-gray-600">Download your files below or from your confirmation email.</p>
+                        </div>
+                    </div>
+                    <div class="space-y-2.5">
+                        @foreach (var link in confirmation.DownloadLinks)
+                        {
+                            <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3 rounded-lg bg-white border border-green-200/80 p-3.5">
+                                <div class="min-w-0">
+                                    <p class="text-sm font-medium text-gray-900 truncate">@link.FileName</p>
+                                    <p class="text-xs text-gray-500 mt-0.5">
+                                        @link.ProductName
+                                        @if (link.RemainingDownloads.HasValue)
+                                        {
+                                            <span> &middot; @link.RemainingDownloads remaining</span>
+                                        }
+                                        @if (link.ExpiresUtc.HasValue)
+                                        {
+                                            <span> &middot; Expires @link.ExpiresUtc.Value.ToString("d MMM yyyy")</span>
+                                        }
+                                    </p>
+                                </div>
+                                @if (!link.IsExpired && !link.IsDownloadLimitReached)
+                                {
+                                    <a href="@link.DownloadUrl"
+                                       class="inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded-lg bg-primary text-white text-xs font-semibold hover:opacity-90 transition-opacity flex-shrink-0">
+                                        <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
+                                            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4"></path>
+                                        </svg>
+                                        Download
+                                    </a>
+                                }
+                                else
+                                {
+                                    <span class="text-xs font-medium text-gray-500 flex-shrink-0">Unavailable</span>
+                                }
+                            </div>
+                        }
+                    </div>
+                </div>
+            }
+
             <!-- Order Details Section -->
             <div class="border border-gray-200 rounded-lg">
                 <h3 class="text-lg font-medium text-gray-900 p-4 pb-0">Order details</h3>
@@ -165,7 +218,12 @@ else
                     </div>
 
                     <!-- Addresses -->
-                    <div class="p-4 grid grid-cols-1 sm:grid-cols-2 gap-4">
+                    @{
+                        var isDigitalOnlyConfirmation = confirmation.HasDigitalProducts && confirmation.Shipments.Count == 0;
+                    }
+                    <div class="p-4 grid grid-cols-1 @(isDigitalOnlyConfirmation ? "" : "sm:grid-cols-2") gap-4">
+                        @if (!isDigitalOnlyConfirmation)
+                        {
                         <!-- Shipping Address -->
                         <div>
                             <h4 class="text-sm font-medium text-gray-500 mb-1">Shipping address</h4>
@@ -209,6 +267,7 @@ else
                                 }
                             </address>
                         </div>
+                        }
 
                         <!-- Billing Address -->
                         <div>
@@ -255,9 +314,11 @@ else
                         </div>
                     </div>
 
-                    <!-- Shipping Method -->
+                    <!-- Delivery / Shipping Method -->
                     <div class="p-4">
-                        <h4 class="text-sm font-medium text-gray-500 mb-1">Shipping method</h4>
+                        <h4 class="text-sm font-medium text-gray-500 mb-1">
+                            @(isDigitalOnlyConfirmation ? "Delivery" : "Shipping method")
+                        </h4>
                         @if (confirmation.Shipments.Count > 0)
                         {
                             @foreach (var shipment in confirmation.Shipments)
@@ -270,6 +331,10 @@ else
                                     }
                                 </p>
                             }
+                        }
+                        else if (isDigitalOnlyConfirmation)
+                        {
+                            <p class="text-sm text-gray-900">Instant digital delivery</p>
                         }
                         else
                         {

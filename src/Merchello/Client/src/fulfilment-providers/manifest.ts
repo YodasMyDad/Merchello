@@ -16,6 +16,10 @@ export const manifests: Array<UmbExtensionManifest> = [
         alias: "Umb.Condition.WorkspaceAlias",
         match: "Merchello.Providers.Workspace",
       },
+      {
+        alias: "Merchello.Condition.StoreMode",
+        match: "advanced",
+      },
     ],
   },
 

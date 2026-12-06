@@ -1,0 +1,1727 @@
+using Merchello.Core;
+using Merchello.Core.Accounting.Factories;
+using Merchello.Core.Accounting.Models;
+using Merchello.Core.Accounting.Services.Interfaces;
+using Merchello.Core.Checkout.Dtos;
+using Merchello.Core.Checkout.Factories;
+using Merchello.Core.Checkout.Models;
+using Merchello.Core.Checkout.Services;
+using Merchello.Core.Checkout.Services.Interfaces;
+using Merchello.Core.Checkout.Services.Parameters;
+using Merchello.Core.Customers.Services.Interfaces;
+using Merchello.Core.ExchangeRates.Services.Interfaces;
+using Merchello.Core.Locality.Factories;
+using Merchello.Core.Locality.Models;
+using Merchello.Core.Payments.Dtos;
+using Merchello.Core.Payments.Models;
+using Merchello.Core.Payments.Providers;
+using Merchello.Core.Payments.Providers.Interfaces;
+using Merchello.Core.Payments.Services.Interfaces;
+using Merchello.Core.Payments.Services.Parameters;
+using Merchello.Core.Settings.Services.Interfaces;
+using Merchello.Core.Shared.Models;
+using Merchello.Core.Shared.Services.Interfaces;
+using Merchello.Core.Storefront.Services.Interfaces;
+using Microsoft.AspNetCore.Http;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Options;
+using Umbraco.Cms.Core.Security;
+
+namespace Merchello.Services;
+
+/// <summary>
+/// Orchestrates express checkout wallets, non-mutating live wallet quotes,
+/// widget order create/capture flows, and Apple Pay merchant validation.
+/// </summary>
+public class CheckoutExpressPaymentService(
+    IPaymentProviderManager providerManager,
+    IPaymentService paymentService,
+    ISavedPaymentMethodService savedPaymentMethodService,
+    IInvoiceService invoiceService,
+    ICheckoutService checkoutService,
+    ICheckoutSessionService checkoutSessionService,
+    IBasketCalculationService basketCalculationService,
+    ICustomerService customerService,
+    IStorefrontContextService storefrontContextService,
+    ICurrencyService currencyService,
+    IExchangeRateCache exchangeRateCache,
+    IMemberManager memberManager,
+    AddressFactory addressFactory,
+    BasketFactory basketFactory,
+    LineItemFactory lineItemFactory,
+    ICheckoutPaymentGuardService guardService,
+    IOptions<MerchelloSettings> settings,
+    IHttpContextAccessor httpContextAccessor,
+    ILogger<CheckoutExpressPaymentService> logger,
+    IMerchelloStoreSettingsService? storeSettingsService = null) : ICheckoutExpressPaymentService
+{
+    private HttpContext CurrentHttpContext =>
+        httpContextAccessor.HttpContext ?? throw new InvalidOperationException("No active HTTP context.");
+
+    /// <inheritdoc />
+    public async Task<IReadOnlyCollection<ExpressCheckoutMethodDto>> GetExpressCheckoutMethodsAsync(
+        CancellationToken cancellationToken = default)
+    {
+        var methods = await providerManager.GetExpressCheckoutMethodsAsync(cancellationToken);
+
+        return methods.Select(m => new ExpressCheckoutMethodDto
+        {
+            ProviderAlias = m.ProviderAlias,
+            MethodAlias = m.MethodAlias,
+            DisplayName = m.DisplayName,
+            Icon = m.Icon,
+            MethodType = m.MethodType,
+            SortOrder = m.SortOrder
+        }).ToList();
+    }
+
+    /// <inheritdoc />
+    public async Task<CheckoutApiResult> QuoteExpressCheckoutAsync(
+        ExpressQuoteRequestDto request,
+        CancellationToken cancellationToken = default)
+    {
+        if (request == null || string.IsNullOrWhiteSpace(request.CountryCode))
+        {
+            return CheckoutApiResult.BadRequest(new ExpressQuoteResponseDto
+            {
+                Success = false,
+                IsShippable = false,
+                ErrorCode = "INVALID_SHIPPING_ADDRESS",
+                ErrorMessage = "CountryCode is required."
+            });
+        }
+
+        var sourceBasket = await checkoutService.GetBasket(new GetBasketParameters(), cancellationToken);
+        if (sourceBasket == null || sourceBasket.LineItems.Count == 0)
+        {
+            return CheckoutApiResult.BadRequest(new ExpressQuoteResponseDto
+            {
+                Success = false,
+                IsShippable = false,
+                ErrorCode = "EMPTY_BASKET",
+                ErrorMessage = "No items in basket."
+            });
+        }
+
+        // Work on a detached clone so wallet address/option probes NEVER mutate tracked basket or session.
+        var quoteBasket = basketFactory.CloneForQuote(sourceBasket, lineItemFactory);
+        var normalizedCountry = request.CountryCode.Trim().ToUpperInvariant();
+        var normalizedRegion = string.IsNullOrWhiteSpace(request.RegionCode)
+            ? null
+            : request.RegionCode.Trim().ToUpperInvariant();
+        var normalizedPostal = string.IsNullOrWhiteSpace(request.PostalCode)
+            ? string.Empty
+            : request.PostalCode.Trim();
+        var normalizedCity = string.IsNullOrWhiteSpace(request.TownCity)
+            ? string.Empty
+            : request.TownCity.Trim();
+
+        var quoteShippingAddress = addressFactory.CreateAddress(
+            name: sourceBasket.ShippingAddress.Name ?? string.Empty,
+            addressOne: sourceBasket.ShippingAddress.AddressOne ?? string.Empty,
+            addressTwo: sourceBasket.ShippingAddress.AddressTwo,
+            townCity: normalizedCity,
+            postalCode: normalizedPostal,
+            countryCode: normalizedCountry,
+            countyState: normalizedRegion,
+            regionCode: normalizedRegion,
+            phone: sourceBasket.ShippingAddress.Phone,
+            email: sourceBasket.BillingAddress.Email);
+
+        quoteBasket.ShippingAddress = quoteShippingAddress;
+        quoteBasket.BillingAddress = sourceBasket.BillingAddress;
+
+        var currencyCtx = await storefrontContextService.GetCurrencyContextAsync(cancellationToken);
+        var presentmentCurrency = currencyCtx.CurrencyCode;
+        var storeCurrency = await GetEffectiveStoreCurrencyCodeAsync(cancellationToken);
+
+        decimal? pricingRate = null;
+        if (!string.Equals(presentmentCurrency, storeCurrency, StringComparison.OrdinalIgnoreCase))
+        {
+            var pricingQuote = await exchangeRateCache.GetRateQuoteAsync(
+                presentmentCurrency, storeCurrency, cancellationToken);
+
+            if (pricingQuote == null || pricingQuote.Rate <= 0m)
+            {
+                return CheckoutApiResult.BadRequest(new ExpressQuoteResponseDto
+                {
+                    Success = false,
+                    IsShippable = false,
+                    CurrencyCode = presentmentCurrency,
+                    DecimalPlaces = currencyCtx.DecimalPlaces,
+                    ErrorCode = "EXCHANGE_RATE_UNAVAILABLE",
+                    ErrorMessage = $"No exchange rate available for {presentmentCurrency} → {storeCurrency}."
+                });
+            }
+
+            pricingRate = pricingQuote.Rate;
+        }
+
+        decimal ConvertToPresentment(decimal storeAmount) =>
+            pricingRate.HasValue
+                ? currencyService.ConvertToPresentmentCurrency(storeAmount, pricingRate.Value, presentmentCurrency)
+                : currencyService.Round(storeAmount, presentmentCurrency);
+
+        var requiresShipping = guardService.BasketRequiresShipping(quoteBasket);
+        Dictionary<Guid, string> effectiveSelections = [];
+        List<ExpressQuoteShippingOptionDto> quoteOptions = [];
+        var combinedShippingStore = 0m;
+        var taxableShippingStore = 0m;
+
+        if (requiresShipping)
+        {
+            var ephemeralSession = new CheckoutSession
+            {
+                BasketId = quoteBasket.Id,
+                BillingAddress = quoteBasket.BillingAddress,
+                ShippingAddress = quoteShippingAddress,
+                ShippingSameAsBilling = false,
+                SelectedShippingOptions = request.SelectedShippingOptions != null
+                    ? new Dictionary<Guid, string>(request.SelectedShippingOptions)
+                    : []
+            };
+
+            var groupingResult = await checkoutService.GetOrderGroupsAsync(
+                new GetOrderGroupsParameters
+                {
+                    Basket = quoteBasket,
+                    Session = ephemeralSession
+                },
+                cancellationToken);
+
+            if (!groupingResult.Success ||
+                groupingResult.Groups.Count == 0 ||
+                groupingResult.Groups.Any(g => g.AvailableShippingOptions.Count == 0))
+            {
+                var errorCode = groupingResult.StockErrors.Count > 0
+                    ? "STOCK_UNAVAILABLE"
+                    : "INVALID_SHIPPING_ADDRESS";
+                var errorMessage = groupingResult.StockErrors.Count > 0
+                    ? groupingResult.StockErrors[0]
+                    : groupingResult.Errors.FirstOrDefault()
+                      ?? "Unable to ship your order to this destination.";
+
+                return CheckoutApiResult.Ok(new ExpressQuoteResponseDto
+                {
+                    Success = false,
+                    IsShippable = false,
+                    CurrencyCode = presentmentCurrency,
+                    DecimalPlaces = currencyCtx.DecimalPlaces,
+                    ErrorCode = errorCode,
+                    ErrorMessage = errorMessage
+                });
+            }
+
+            // Resolve per-group selections, honoring requested option(s) when valid for the destination
+            var autoSelected = ShippingAutoSelector.SelectOptions(groupingResult.Groups);
+            var providerRatesIncludeTaxCache = new Dictionary<string, bool>(StringComparer.OrdinalIgnoreCase);
+
+            foreach (var group in groupingResult.Groups)
+            {
+                string? requestedKey = null;
+                if (request.SelectedShippingOptions != null &&
+                    request.SelectedShippingOptions.TryGetValue(group.GroupId, out var groupRequested))
+                {
+                    requestedKey = groupRequested;
+                }
+                else if (groupingResult.Groups.Count == 1 &&
+                         !string.IsNullOrWhiteSpace(request.SelectedSelectionKey))
+                {
+                    requestedKey = request.SelectedSelectionKey.Trim();
+                }
+
+                var selectedOption = !string.IsNullOrWhiteSpace(requestedKey)
+                    ? group.AvailableShippingOptions.FirstOrDefault(o =>
+                        string.Equals(o.SelectionKey, requestedKey, StringComparison.OrdinalIgnoreCase))
+                    : null;
+
+                if (selectedOption == null &&
+                    autoSelected.TryGetValue(group.GroupId, out var autoKey))
+                {
+                    selectedOption = group.AvailableShippingOptions.FirstOrDefault(o =>
+                        string.Equals(o.SelectionKey, autoKey, StringComparison.OrdinalIgnoreCase));
+                }
+
+                selectedOption ??= group.AvailableShippingOptions
+                    .OrderBy(o => o.Cost)
+                    .First();
+
+                effectiveSelections[group.GroupId] = selectedOption.SelectionKey;
+
+                var optionCostStore = Math.Max(0m, selectedOption.Cost);
+                combinedShippingStore += optionCostStore;
+                if (!await basketCalculationService.DoesShippingProviderIncludeTaxAsync(
+                        selectedOption.ProviderKey, providerRatesIncludeTaxCache, cancellationToken))
+                {
+                    taxableShippingStore += optionCostStore;
+                }
+
+                foreach (var option in group.AvailableShippingOptions)
+                {
+                    var presentmentCost = ConvertToPresentment(Math.Max(0m, option.Cost));
+                    quoteOptions.Add(new ExpressQuoteShippingOptionDto
+                    {
+                        GroupId = group.GroupId,
+                        GroupName = group.GroupName,
+                        SelectionKey = option.SelectionKey,
+                        Name = option.Name,
+                        Description = option.DeliveryTimeDescription,
+                        Amount = presentmentCost,
+                        AmountMinorUnits = currencyService.ToMinorUnits(presentmentCost, presentmentCurrency),
+                        FormattedAmount = currencyService.FormatWithSymbol(
+                            presentmentCost, currencyCtx.CurrencySymbol, currencyCtx.DecimalPlaces),
+                        IsSelected = string.Equals(option.SelectionKey, selectedOption.SelectionKey, StringComparison.OrdinalIgnoreCase)
+                    });
+                }
+            }
+        }
+
+        await checkoutService.CalculateBasketAsync(
+            new CalculateBasketParameters
+            {
+                Basket = quoteBasket,
+                CountryCode = normalizedCountry,
+                ShippingAmountOverride = combinedShippingStore,
+                TaxableShippingAmountOverride = taxableShippingStore
+            },
+            cancellationToken);
+
+        var presentmentSubTotal = ConvertToPresentment(quoteBasket.SubTotal);
+        var presentmentDiscount = ConvertToPresentment(quoteBasket.Discount);
+        var presentmentTax = ConvertToPresentment(quoteBasket.Tax);
+        var presentmentShipping = ConvertToPresentment(quoteBasket.Shipping);
+        var presentmentTotal = ConvertToPresentment(quoteBasket.Total);
+
+        return CheckoutApiResult.Ok(new ExpressQuoteResponseDto
+        {
+            Success = true,
+            IsShippable = true,
+            CurrencyCode = presentmentCurrency,
+            DecimalPlaces = currencyCtx.DecimalPlaces,
+            SubTotal = presentmentSubTotal,
+            Discount = presentmentDiscount,
+            Tax = presentmentTax,
+            Shipping = presentmentShipping,
+            Total = presentmentTotal,
+            TotalMinorUnits = currencyService.ToMinorUnits(presentmentTotal, presentmentCurrency),
+            SelectedSelectionKey = effectiveSelections.Count == 1
+                ? effectiveSelections.Values.First()
+                : null,
+            SelectedShippingOptions = effectiveSelections,
+            ShippingOptions = quoteOptions
+        });
+    }
+
+    /// <inheritdoc />
+    public async Task<CheckoutApiResult> ProcessExpressCheckoutAsync(
+        ExpressCheckoutRequestDto request,
+        CancellationToken cancellationToken = default)
+    {
+        if (string.IsNullOrWhiteSpace(request.ProviderAlias))
+        {
+            return CheckoutApiResult.BadRequest(new ExpressCheckoutResponseDto
+            {
+                Success = false,
+                ErrorMessage = "ProviderAlias is required."
+            });
+        }
+
+        if (string.IsNullOrWhiteSpace(request.PaymentToken))
+        {
+            return CheckoutApiResult.BadRequest(new ExpressCheckoutResponseDto
+            {
+                Success = false,
+                ErrorMessage = "PaymentToken is required."
+            });
+        }
+
+        if (request.CustomerData == null)
+        {
+            return CheckoutApiResult.BadRequest(new ExpressCheckoutResponseDto
+            {
+                Success = false,
+                ErrorMessage = "CustomerData is required."
+            });
+        }
+
+        if (string.IsNullOrWhiteSpace(request.CustomerData.Email))
+        {
+            return CheckoutApiResult.BadRequest(new ExpressCheckoutResponseDto
+            {
+                Success = false,
+                ErrorMessage = "Email address is required for checkout."
+            });
+        }
+
+        var basket = await checkoutService.GetBasket(new GetBasketParameters(), cancellationToken);
+
+        if (basket == null || basket.LineItems.Count == 0)
+        {
+            return CheckoutApiResult.BadRequest(new ExpressCheckoutResponseDto
+            {
+                Success = false,
+                ErrorMessage = "No items in basket."
+            });
+        }
+
+        if (await checkoutService.BasketHasDigitalProductsAsync(
+                new BasketHasDigitalProductsParameters { Basket = basket },
+                cancellationToken))
+        {
+            if (!await guardService.IsAuthenticatedCustomerAsync())
+            {
+                return CheckoutApiResult.BadRequest(new ExpressCheckoutResponseDto
+                {
+                    Success = false,
+                    ErrorMessage = "An account is required to purchase digital products. Please sign in or create an account."
+                });
+            }
+        }
+
+        var provider = await providerManager.GetProviderAsync(
+            request.ProviderAlias,
+            requireEnabled: true,
+            cancellationToken);
+
+        if (provider == null)
+        {
+            return CheckoutApiResult.BadRequest(new ExpressCheckoutResponseDto
+            {
+                Success = false,
+                ErrorMessage = $"Payment provider '{request.ProviderAlias}' is not available."
+            });
+        }
+
+        var (authorizedExpressMethod, expressMethodError) = guardService.ResolveAuthorizedStorefrontMethod(
+            provider,
+            request.MethodAlias,
+            requireExpress: true);
+        if (authorizedExpressMethod == null)
+        {
+            return CheckoutApiResult.BadRequest(new ExpressCheckoutResponseDto
+            {
+                Success = false,
+                ErrorMessage = expressMethodError ?? "Selected express payment method is not available in checkout."
+            });
+        }
+
+        try
+        {
+            var billingAddress = MapExpressAddress(
+                request.CustomerData.BillingAddress ?? request.CustomerData.ShippingAddress,
+                request.CustomerData.Email,
+                request.CustomerData.FullName,
+                request.CustomerData.Phone);
+
+            var shippingAddress = MapExpressAddress(
+                request.CustomerData.ShippingAddress,
+                request.CustomerData.Email,
+                request.CustomerData.FullName,
+                request.CustomerData.Phone);
+
+            if (billingAddress == null)
+            {
+                return CheckoutApiResult.BadRequest(new ExpressCheckoutResponseDto
+                {
+                    Success = false,
+                    ErrorMessage = "No address provided. Please complete the checkout form."
+                });
+            }
+
+            if (shippingAddress != null && string.IsNullOrWhiteSpace(billingAddress.AddressOne))
+            {
+                billingAddress.AddressOne = shippingAddress.AddressOne;
+                billingAddress.AddressTwo = shippingAddress.AddressTwo;
+                billingAddress.TownCity = shippingAddress.TownCity;
+                billingAddress.PostalCode = shippingAddress.PostalCode;
+                billingAddress.CountyState = shippingAddress.CountyState;
+                if (string.IsNullOrWhiteSpace(billingAddress.CountryCode))
+                {
+                    billingAddress.CountryCode = shippingAddress.CountryCode;
+                }
+            }
+
+            var requiresShipping = guardService.BasketRequiresShipping(basket);
+            Dictionary<Guid, string> shippingSelections = [];
+
+            if (requiresShipping)
+            {
+                var sameAsBilling = shippingAddress == null ||
+                                    request.CustomerData.BillingAddress == null ||
+                                    string.IsNullOrWhiteSpace(request.CustomerData.BillingAddress.AddressOne);
+                var effectiveShippingAddress = sameAsBilling ? billingAddress : (shippingAddress ?? billingAddress);
+
+                var transientSession = new CheckoutSession
+                {
+                    BasketId = basket.Id,
+                    BillingAddress = billingAddress,
+                    ShippingAddress = effectiveShippingAddress,
+                    ShippingSameAsBilling = sameAsBilling,
+                    AcceptsMarketing = false,
+                    CurrentStep = CheckoutStep.Shipping
+                };
+
+                var groupingResult = await checkoutService.GetOrderGroupsAsync(
+                    new GetOrderGroupsParameters
+                    {
+                        Basket = basket,
+                        Session = transientSession
+                    },
+                    cancellationToken);
+
+                if (!groupingResult.Success || groupingResult.Groups.Count == 0)
+                {
+                    string errorMessage;
+                    string? errorCode = null;
+
+                    if (groupingResult.StockErrors.Count > 0)
+                    {
+                        errorMessage = groupingResult.StockErrors.Count == 1
+                            ? groupingResult.StockErrors[0]
+                            : "Some items in your basket are currently out of stock.";
+                        errorCode = "STOCK_UNAVAILABLE";
+                    }
+                    else
+                    {
+                        var nonStockErrors = groupingResult.Errors
+                            .Where(e => !groupingResult.StockErrors.Contains(e))
+                            .ToList();
+
+                        errorMessage = nonStockErrors.Count > 0
+                            ? string.Join(" ", nonStockErrors)
+                            : "Unable to calculate shipping for your address. Please try a different address or use standard checkout.";
+                    }
+
+                    logger.LogWarning(
+                        "Express checkout: Order grouping failed for basket {BasketId}. Stock errors: {StockErrorCount}, Other errors: {OtherErrorCount}. Address not persisted.",
+                        basket.Id,
+                        groupingResult.StockErrors.Count,
+                        groupingResult.Errors.Count - groupingResult.StockErrors.Count);
+
+                    return CheckoutApiResult.BadRequest(new ExpressCheckoutResponseDto
+                    {
+                        Success = false,
+                        ErrorMessage = errorMessage,
+                        ErrorCode = errorCode
+                    });
+                }
+
+                var existingSession = await checkoutSessionService.GetSessionAsync(basket.Id, cancellationToken);
+
+                if (existingSession.SelectedShippingOptions.Count > 0)
+                {
+                    shippingSelections = existingSession.SelectedShippingOptions;
+
+                    logger.LogInformation(
+                        "Express checkout: Using {Count} existing shipping selections from session for basket {BasketId}",
+                        shippingSelections.Count,
+                        basket.Id);
+
+                    var currentGroupIds = groupingResult.Groups.Select(g => g.GroupId).ToHashSet();
+                    if (!shippingSelections.Keys.All(k => currentGroupIds.Contains(k)))
+                    {
+                        logger.LogInformation(
+                            "Express checkout: Existing shipping selections don't match current groups for basket {BasketId}. Auto-selecting.",
+                            basket.Id);
+                        shippingSelections = ShippingAutoSelector.SelectOptions(groupingResult.Groups);
+                    }
+                }
+                else
+                {
+                    shippingSelections = ShippingAutoSelector.SelectOptions(groupingResult.Groups);
+
+                    logger.LogInformation(
+                        "Express checkout: Auto-selected cheapest shipping for {Count} groups, basket {BasketId}",
+                        shippingSelections.Count,
+                        basket.Id);
+                }
+
+                if (shippingSelections.Count == 0)
+                {
+                    logger.LogWarning(
+                        "Express checkout: No shipping options available for basket {BasketId}. Address not persisted.",
+                        basket.Id);
+
+                    return CheckoutApiResult.BadRequest(new ExpressCheckoutResponseDto
+                    {
+                        Success = false,
+                        ErrorMessage = "No shipping methods available for your location."
+                    });
+                }
+
+                await checkoutSessionService.SaveAddressesAsync(new SaveSessionAddressesParameters
+                {
+                    BasketId = basket.Id,
+                    Billing = billingAddress,
+                    Shipping = sameAsBilling ? null : shippingAddress,
+                    SameAsBilling = sameAsBilling
+                }, cancellationToken);
+
+                await checkoutSessionService.SaveShippingSelectionsAsync(new SaveSessionShippingSelectionsParameters
+                {
+                    BasketId = basket.Id,
+                    Selections = shippingSelections
+                }, cancellationToken);
+
+                logger.LogInformation(
+                    "Express checkout: Shipping selections saved for {GroupCount} groups, combined total: {Total}",
+                    shippingSelections.Count,
+                    ShippingAutoSelector.CalculateCombinedTotal(groupingResult.Groups, shippingSelections));
+            }
+            else
+            {
+                await checkoutSessionService.SaveAddressesAsync(new SaveSessionAddressesParameters
+                {
+                    BasketId = basket.Id,
+                    Billing = billingAddress,
+                    Shipping = billingAddress,
+                    SameAsBilling = true
+                }, cancellationToken);
+            }
+
+            var session = await checkoutSessionService.GetSessionAsync(basket.Id, cancellationToken);
+
+            var expectedShippingTotal = requiresShipping
+                ? basket.Shipping
+                : 0m;
+            if (requiresShipping)
+            {
+                var updatedGrouping = await checkoutService.GetOrderGroupsAsync(
+                    new GetOrderGroupsParameters
+                    {
+                        Basket = basket,
+                        Session = session
+                    },
+                    cancellationToken);
+
+                if (updatedGrouping.Success && updatedGrouping.Groups.Count > 0)
+                {
+                    expectedShippingTotal = ShippingAutoSelector.CalculateCombinedTotal(updatedGrouping.Groups, shippingSelections);
+                }
+            }
+
+            var basketAddressOrShippingChanged =
+                !guardService.AddressesMatch(basket.BillingAddress, session.BillingAddress) ||
+                !guardService.AddressesMatch(basket.ShippingAddress, session.ShippingAddress) ||
+                basket.Shipping != expectedShippingTotal;
+
+            if (basketAddressOrShippingChanged)
+            {
+                basket.BillingAddress = session.BillingAddress;
+                basket.ShippingAddress = session.ShippingAddress;
+                await checkoutService.CalculateBasketAsync(new CalculateBasketParameters
+                {
+                    Basket = basket,
+                    CountryCode = session.ShippingAddress.CountryCode,
+                    ShippingAmountOverride = expectedShippingTotal
+                }, cancellationToken);
+                basket.DateUpdated = DateTime.UtcNow;
+                await checkoutService.SaveBasketAsync(new SaveBasketParameters { Basket = basket }, cancellationToken);
+            }
+
+            var existingInvoice = await invoiceService.GetUnpaidInvoiceForBasketAsync(basket.Id, cancellationToken);
+            Invoice invoice;
+            if (existingInvoice != null && guardService.ExpressInvoiceMatchesSession(existingInvoice, session, expectedShippingTotal))
+            {
+                logger.LogInformation(
+                    "Express checkout: Reusing existing unpaid invoice {InvoiceId} for basket {BasketId}",
+                    existingInvoice.Id,
+                    basket.Id);
+                invoice = existingInvoice;
+            }
+            else
+            {
+                var createResult = await invoiceService.CreateOrderFromBasketAsync(basket, session, source: null, cancellationToken, suppressNotifications: true);
+                if (!createResult.Success || createResult.ResultObject == null)
+                {
+                    var errorMsg = createResult.Messages.FirstOrDefault()?.Message ?? "Failed to create invoice";
+                    logger.LogError("Express checkout invoice creation failed for basket {BasketId}: {Error}", basket.Id, errorMsg);
+                    return CheckoutApiResult.Ok(new ExpressCheckoutResponseDto { Success = false, ErrorMessage = errorMsg });
+                }
+
+                invoice = createResult.ResultObject;
+                logger.LogInformation(
+                    "Express checkout: Invoice {InvoiceId} created from basket {BasketId} for {Email}",
+                    invoice.Id,
+                    basket.Id,
+                    request.CustomerData.Email);
+            }
+
+            await checkoutSessionService.SetInvoiceIdAsync(basket.Id, invoice.Id, cancellationToken);
+
+            var expressRequest = new ExpressCheckoutRequest
+            {
+                BasketId = basket.Id,
+                MethodAlias = request.MethodAlias ?? request.ProviderAlias,
+                PaymentToken = request.PaymentToken,
+                Amount = invoice.Total,
+                Currency = invoice.CurrencyCode,
+                CustomerData = new ExpressCheckoutCustomerData
+                {
+                    Email = request.CustomerData.Email,
+                    Phone = request.CustomerData.Phone,
+                    FullName = request.CustomerData.FullName,
+                    ShippingAddress = MapDtoToExpressAddress(request.CustomerData.ShippingAddress),
+                    BillingAddress = request.CustomerData.BillingAddress != null
+                        ? MapDtoToExpressAddress(request.CustomerData.BillingAddress)
+                        : null
+                },
+                ProviderData = guardService.MergeInvoiceIdIntoProviderData(request.ProviderData, invoice.Id)
+            };
+
+            var result = await provider.Provider.ProcessExpressCheckoutAsync(expressRequest, cancellationToken);
+
+            if (!result.Success)
+            {
+                logger.LogWarning(
+                    "Express checkout payment failed for invoice {InvoiceId}: {Error}",
+                    invoice.Id,
+                    result.ErrorMessage);
+
+                return CheckoutApiResult.Ok(new ExpressCheckoutResponseDto
+                {
+                    Success = false,
+                    ErrorMessage = result.ErrorMessage,
+                    ErrorCode = result.ErrorCode
+                });
+            }
+
+            if (result.Status != PaymentResultStatus.Completed &&
+                result.Status != PaymentResultStatus.Authorized)
+            {
+                logger.LogInformation(
+                    "Express checkout payment for invoice {InvoiceId} returned non-settled status {Status}; deferring payment recording until webhook confirmation.",
+                    invoice.Id,
+                    result.Status);
+
+                return CheckoutApiResult.Ok(new ExpressCheckoutResponseDto
+                {
+                    Success = false,
+                    InvoiceId = invoice.Id,
+                    ErrorMessage = result.ErrorMessage ?? "Your payment is still processing. Please wait for confirmation.",
+                    ErrorCode = result.Status == PaymentResultStatus.Pending ? "PAYMENT_PENDING" : result.ErrorCode
+                });
+            }
+
+            var expressIdempotencySeed = invoice.Id + ":" + request.ProviderAlias + ":" +
+                (request.MethodAlias ?? "") + ":" + request.PaymentToken;
+            var transactionId = result.TransactionId;
+            if (string.IsNullOrEmpty(transactionId))
+            {
+                var hashBytes = System.Security.Cryptography.SHA256.HashData(
+                    System.Text.Encoding.UTF8.GetBytes(expressIdempotencySeed));
+                transactionId = "express_" + Convert.ToHexString(hashBytes)[..16].ToLowerInvariant();
+            }
+
+            var paymentResult = await paymentService.RecordPaymentAsync(
+                new RecordPaymentParameters
+                {
+                    InvoiceId = invoice.Id,
+                    ProviderAlias = request.ProviderAlias,
+                    MethodAlias = authorizedExpressMethod.Alias,
+                    MethodDisplayName = authorizedExpressMethod.DisplayName,
+                    Amount = result.Amount,
+                    TransactionId = transactionId,
+                    IdempotencyKey = $"express_{Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(expressIdempotencySeed)))[..24].ToLowerInvariant()}"
+                },
+                cancellationToken);
+
+            if (!paymentResult.Success || paymentResult.ResultObject == null)
+            {
+                logger.LogError(
+                    "Failed to record payment for invoice {InvoiceId}: {Error}",
+                    invoice.Id,
+                    paymentResult.Messages.FirstOrDefault()?.Message ?? "Unknown error");
+
+                return CheckoutApiResult.Ok(new ExpressCheckoutResponseDto
+                {
+                    Success = false,
+                    ErrorMessage = "Payment was processed but failed to record. Please contact support."
+                });
+            }
+
+            var payment = paymentResult.ResultObject;
+
+            logger.LogInformation(
+                "Express checkout completed for invoice {InvoiceId}, PaymentId: {PaymentId}, TransactionId: {TransactionId}",
+                invoice.Id,
+                payment.Id,
+                transactionId);
+
+            await invoiceService.PublishDeferredInvoiceNotificationsAsync(invoice.Id, cancellationToken);
+            guardService.SetConfirmationToken(invoice.Id);
+            guardService.ClearBasketCookieAndSession();
+
+            var redirectUrl = await guardService.ResolvePostPurchaseRedirectAsync(
+                invoice.Id,
+                request.ProviderAlias,
+                null,
+                cancellationToken);
+
+            return CheckoutApiResult.Ok(new ExpressCheckoutResponseDto
+            {
+                Success = true,
+                InvoiceId = invoice.Id,
+                PaymentId = payment.Id,
+                TransactionId = transactionId,
+                RedirectUrl = redirectUrl,
+                Status = result.Status switch
+                {
+                    PaymentResultStatus.Completed => "completed",
+                    PaymentResultStatus.Pending => "pending",
+                    _ => "unknown"
+                }
+            });
+        }
+        catch (Exception ex)
+        {
+            logger.LogError(ex, "Express checkout failed for basket {BasketId}", basket.Id);
+
+            return CheckoutApiResult.Ok(new ExpressCheckoutResponseDto
+            {
+                Success = false,
+                ErrorMessage = "An error occurred processing your payment. Please try again."
+            });
+        }
+    }
+
+    /// <inheritdoc />
+    public async Task<ExpressCheckoutConfigDto> GetExpressCheckoutConfigAsync(
+        CancellationToken cancellationToken = default)
+    {
+        var methods = await providerManager.GetExpressCheckoutMethodsAsync(cancellationToken);
+        var basket = await checkoutService.GetBasket(new GetBasketParameters(), cancellationToken);
+
+        if (basket == null || !basket.LineItems.Any(li => li.ProductId.HasValue))
+        {
+            var emptyCurrency = basket?.Currency ?? await GetEffectiveStoreCurrencyCodeAsync(cancellationToken);
+            return new ExpressCheckoutConfigDto { Currency = emptyCurrency, Methods = [] };
+        }
+
+        var displayContext = await storefrontContextService.GetDisplayContextAsync(cancellationToken);
+        var countryCode = displayContext.TaxCountryCode;
+
+        var existingSession = await checkoutSessionService.GetSessionAsync(basket.Id, cancellationToken);
+        var shippingAddress = string.IsNullOrEmpty(existingSession.ShippingAddress.CountryCode)
+            ? addressFactory.CreateCountryOnly(countryCode)
+            : existingSession.ShippingAddress;
+
+        var estimatedShipping = 0m;
+        var tempSession = new CheckoutSession
+        {
+            BasketId = basket.Id,
+            ShippingAddress = shippingAddress,
+            SelectedShippingOptions = existingSession.SelectedShippingOptions
+        };
+
+        var groupingResult = await checkoutService.GetOrderGroupsAsync(
+            new GetOrderGroupsParameters
+            {
+                Basket = basket,
+                Session = tempSession
+            },
+            cancellationToken);
+        if (groupingResult.Success && groupingResult.Groups.Count > 0)
+        {
+            var shippingSelections = existingSession.SelectedShippingOptions.Count > 0
+                ? existingSession.SelectedShippingOptions
+                : ShippingAutoSelector.SelectOptions(groupingResult.Groups);
+
+            estimatedShipping = ShippingAutoSelector.CalculateCombinedTotal(
+                groupingResult.Groups,
+                shippingSelections);
+        }
+
+        await checkoutService.CalculateBasketAsync(
+            new CalculateBasketParameters
+            {
+                Basket = basket,
+                CountryCode = shippingAddress.CountryCode ?? countryCode,
+                ShippingAmountOverride = estimatedShipping
+            },
+            cancellationToken);
+
+        var currencyCtx = await storefrontContextService.GetCurrencyContextAsync(cancellationToken);
+        basket = await checkoutService.EnsureBasketCurrencyAsync(new EnsureBasketCurrencyParameters
+        {
+            Basket = basket,
+            CurrencyCode = currencyCtx.CurrencyCode,
+            CurrencySymbol = currencyCtx.CurrencySymbol
+        }, cancellationToken);
+
+        var amounts = await GetPresentmentAmountsAsync(basket, cancellationToken);
+
+        var config = new ExpressCheckoutConfigDto
+        {
+            Currency = amounts.Currency,
+            Amount = amounts.Total,
+            SubTotal = amounts.SubTotal,
+            Shipping = amounts.Shipping,
+            Tax = amounts.Tax,
+            DecimalPlaces = amounts.DecimalPlaces,
+            Methods = []
+        };
+
+        await PopulateMethodConfigsAsync(config, methods, cancellationToken);
+
+        return config;
+    }
+
+    /// <inheritdoc />
+    public async Task<ExpressCheckoutConfigDto> BuildExpressConfigFromBasketAsync(
+        Basket basket,
+        CancellationToken ct = default)
+    {
+        var methods = await providerManager.GetExpressCheckoutMethodsAsync(ct);
+
+        if (methods.Count == 0 || !basket.LineItems.Any(li => li.ProductId.HasValue))
+        {
+            var emptyCurrency = basket.Currency ?? await GetEffectiveStoreCurrencyCodeAsync(ct);
+            return new ExpressCheckoutConfigDto { Currency = emptyCurrency, Methods = [] };
+        }
+
+        var amounts = await GetPresentmentAmountsAsync(basket, ct);
+
+        var config = new ExpressCheckoutConfigDto
+        {
+            Currency = amounts.Currency,
+            Amount = amounts.Total,
+            SubTotal = amounts.SubTotal,
+            Shipping = amounts.Shipping,
+            Tax = amounts.Tax,
+            DecimalPlaces = amounts.DecimalPlaces,
+            Methods = []
+        };
+
+        await PopulateMethodConfigsAsync(config, methods, ct);
+
+        return config;
+    }
+
+    /// <inheritdoc />
+    public async Task<CheckoutApiResult> CreateExpressPaymentIntentAsync(
+        ExpressPaymentIntentRequestDto request,
+        CancellationToken cancellationToken = default)
+    {
+        var basket = await checkoutService.GetBasket(new GetBasketParameters(), cancellationToken);
+
+        if (basket == null || basket.LineItems.Count == 0)
+        {
+            return CheckoutApiResult.BadRequest(new ExpressPaymentIntentResponseDto
+            {
+                Success = false,
+                ErrorMessage = "No items in basket."
+            });
+        }
+
+        if (await checkoutService.BasketHasDigitalProductsAsync(
+                new BasketHasDigitalProductsParameters { Basket = basket },
+                cancellationToken))
+        {
+            if (!await guardService.IsAuthenticatedCustomerAsync())
+            {
+                return CheckoutApiResult.BadRequest(new ExpressPaymentIntentResponseDto
+                {
+                    Success = false,
+                    ErrorMessage = "An account is required to purchase digital products. Please sign in or create an account."
+                });
+            }
+        }
+
+        var provider = await providerManager.GetProviderAsync(
+            request.ProviderAlias,
+            requireEnabled: true,
+            cancellationToken);
+
+        if (provider == null)
+        {
+            return CheckoutApiResult.BadRequest(new ExpressPaymentIntentResponseDto
+            {
+                Success = false,
+                ErrorMessage = $"Payment provider '{request.ProviderAlias}' is not available."
+            });
+        }
+
+        var (authorizedMethod, methodAuthError) = guardService.ResolveAuthorizedStorefrontMethod(
+            provider,
+            request.MethodAlias,
+            requireExpress: true);
+        if (authorizedMethod == null)
+        {
+            return CheckoutApiResult.BadRequest(new ExpressPaymentIntentResponseDto
+            {
+                Success = false,
+                ErrorMessage = methodAuthError ?? "Selected express payment method is not available in checkout."
+            });
+        }
+
+        var displayContext = await storefrontContextService.GetDisplayContextAsync(cancellationToken);
+        var countryCode = displayContext.TaxCountryCode;
+
+        var existingSession = await checkoutSessionService.GetSessionAsync(basket.Id, cancellationToken);
+        var shippingAddress = string.IsNullOrEmpty(existingSession.ShippingAddress.CountryCode)
+            ? addressFactory.CreateCountryOnly(countryCode)
+            : existingSession.ShippingAddress;
+
+        var estimatedShipping = 0m;
+        var tempSession = new CheckoutSession
+        {
+            BasketId = basket.Id,
+            ShippingAddress = shippingAddress,
+            SelectedShippingOptions = existingSession.SelectedShippingOptions
+        };
+
+        var groupingResult = await checkoutService.GetOrderGroupsAsync(
+            new GetOrderGroupsParameters
+            {
+                Basket = basket,
+                Session = tempSession
+            },
+            cancellationToken);
+        if (groupingResult.Success && groupingResult.Groups.Count > 0)
+        {
+            var shippingSelections = existingSession.SelectedShippingOptions.Count > 0
+                ? existingSession.SelectedShippingOptions
+                : ShippingAutoSelector.SelectOptions(groupingResult.Groups);
+
+            estimatedShipping = ShippingAutoSelector.CalculateCombinedTotal(
+                groupingResult.Groups,
+                shippingSelections);
+        }
+
+        await checkoutService.CalculateBasketAsync(
+            new CalculateBasketParameters
+            {
+                Basket = basket,
+                CountryCode = shippingAddress.CountryCode ?? countryCode,
+                ShippingAmountOverride = estimatedShipping
+            },
+            cancellationToken);
+
+        var currencyCtx2 = await storefrontContextService.GetCurrencyContextAsync(cancellationToken);
+        basket = await checkoutService.EnsureBasketCurrencyAsync(new EnsureBasketCurrencyParameters
+        {
+            Basket = basket,
+            CurrencyCode = currencyCtx2.CurrencyCode,
+            CurrencySymbol = currencyCtx2.CurrencySymbol
+        }, cancellationToken);
+
+        var presentmentCurrency = currencyCtx2.CurrencyCode;
+        var storeCurrency = await GetEffectiveStoreCurrencyCodeAsync(cancellationToken);
+        decimal total;
+
+        if (!string.Equals(presentmentCurrency, storeCurrency, StringComparison.OrdinalIgnoreCase))
+        {
+            var pricingQuote = await exchangeRateCache.GetRateQuoteAsync(
+                presentmentCurrency, storeCurrency, cancellationToken);
+
+            if (pricingQuote == null || pricingQuote.Rate <= 0m)
+            {
+                return CheckoutApiResult.BadRequest(new ExpressPaymentIntentResponseDto
+                {
+                    Success = false,
+                    ErrorMessage = $"No exchange rate available: {presentmentCurrency} → {storeCurrency}"
+                });
+            }
+
+            total = currencyService.ConvertToPresentmentCurrency(basket.Total, pricingQuote.Rate, presentmentCurrency);
+        }
+        else
+        {
+            total = basket.Total;
+        }
+
+        var paymentRequest = new PaymentRequest
+        {
+            InvoiceId = Guid.Empty,
+            Amount = total,
+            Currency = presentmentCurrency,
+            MethodAlias = request.MethodAlias,
+            ReturnUrl = $"{CurrentHttpContext.Request.Scheme}://{CurrentHttpContext.Request.Host}/checkout/confirmation",
+            CancelUrl = $"{CurrentHttpContext.Request.Scheme}://{CurrentHttpContext.Request.Host}/checkout"
+        };
+
+        var sessionResult = await provider.Provider.CreatePaymentSessionAsync(paymentRequest, cancellationToken);
+
+        if (!sessionResult.Success)
+        {
+            return CheckoutApiResult.BadRequest(new ExpressPaymentIntentResponseDto
+            {
+                Success = false,
+                ErrorMessage = sessionResult.ErrorMessage ?? "Failed to create payment session."
+            });
+        }
+
+        return CheckoutApiResult.Ok(new ExpressPaymentIntentResponseDto
+        {
+            Success = true,
+            ClientSecret = sessionResult.ClientToken ?? sessionResult.ClientSecret,
+            PaymentIntentId = sessionResult.SessionId,
+            OrderId = sessionResult.SessionId
+        });
+    }
+
+    /// <inheritdoc />
+    public async Task<CheckoutApiResult> CreateWidgetOrderAsync(
+        string providerAlias,
+        CreateWidgetOrderDto request,
+        CancellationToken cancellationToken = default)
+    {
+        try
+        {
+            var provider = await providerManager.GetProviderAsync(
+                providerAlias,
+                requireEnabled: true,
+                cancellationToken);
+
+            if (provider == null)
+            {
+                return CheckoutApiResult.Ok(new CreateWidgetOrderResultDto
+                {
+                    Success = false,
+                    ErrorMessage = $"Payment provider '{providerAlias}' is not available."
+                });
+            }
+
+            var (authorizedWidgetMethod, widgetMethodError) = guardService.ResolveAuthorizedStorefrontMethod(provider, request.MethodAlias);
+            if (authorizedWidgetMethod == null)
+            {
+                return CheckoutApiResult.Ok(new CreateWidgetOrderResultDto
+                {
+                    Success = false,
+                    ErrorMessage = widgetMethodError ?? "Selected payment method is not available in checkout."
+                });
+            }
+
+            var shouldSavePaymentMethod = request.SavePaymentMethod
+                && provider.Metadata.SupportsVaultedPayments
+                && provider.Setting?.IsVaultingEnabled == true;
+
+            if (shouldSavePaymentMethod)
+            {
+                var member = await memberManager.GetCurrentMemberAsync();
+                if (member == null)
+                {
+                    shouldSavePaymentMethod = false;
+                }
+            }
+
+            var basket = await checkoutService.GetBasket(new GetBasketParameters(), cancellationToken);
+
+            if (basket == null || basket.LineItems.Count == 0)
+            {
+                return CheckoutApiResult.Ok(new CreateWidgetOrderResultDto
+                {
+                    Success = false,
+                    ErrorMessage = "No items in basket."
+                });
+            }
+
+            var session = await checkoutSessionService.GetSessionAsync(basket.Id, cancellationToken);
+
+            if (await checkoutService.BasketHasDigitalProductsAsync(
+                    new BasketHasDigitalProductsParameters { Basket = basket },
+                    cancellationToken))
+            {
+                if (!await guardService.IsAuthenticatedCustomerAsync())
+                {
+                    return CheckoutApiResult.Ok(new CreateWidgetOrderResultDto
+                    {
+                        Success = false,
+                        ErrorMessage = "An account is required to purchase digital products. Please sign in or create an account."
+                    });
+                }
+            }
+
+            if (string.IsNullOrWhiteSpace(session.BillingAddress.Name) &&
+                !string.IsNullOrWhiteSpace(basket.BillingAddress.Name))
+            {
+                session.BillingAddress = basket.BillingAddress;
+                session.ShippingAddress = basket.ShippingAddress;
+            }
+
+            var sessionValidation = guardService.ValidateCheckoutSession(session);
+            if (!sessionValidation.IsValid)
+            {
+                return CheckoutApiResult.Ok(new CreateWidgetOrderResultDto
+                {
+                    Success = false,
+                    ErrorMessage = sessionValidation.ErrorMessage ?? "Please complete the checkout information step first."
+                });
+            }
+
+            if (guardService.BasketRequiresShipping(basket) && session.SelectedShippingOptions.Count == 0)
+            {
+                return CheckoutApiResult.Ok(new CreateWidgetOrderResultDto
+                {
+                    Success = false,
+                    ErrorMessage = "Please select a shipping method before continuing."
+                });
+            }
+
+            var existingInvoice = await invoiceService.GetUnpaidInvoiceForBasketAsync(basket.Id, cancellationToken);
+            Invoice invoice;
+            if (existingInvoice != null)
+            {
+                logger.LogInformation(
+                    "Widget create-order ({Provider}): Reusing existing unpaid invoice {InvoiceId} for basket {BasketId}",
+                    providerAlias,
+                    existingInvoice.Id,
+                    basket.Id);
+                invoice = existingInvoice;
+            }
+            else
+            {
+                var createResult = await invoiceService.CreateOrderFromBasketAsync(basket, session, source: null, cancellationToken, suppressNotifications: true);
+                if (!createResult.Success || createResult.ResultObject == null)
+                {
+                    var errorMsg = createResult.Messages.FirstOrDefault()?.Message ?? "Failed to create invoice";
+                    logger.LogError("Widget create-order ({Provider}) invoice creation failed for basket {BasketId}: {Error}", providerAlias, basket.Id, errorMsg);
+                    return CheckoutApiResult.Ok(new CreateWidgetOrderResultDto { Success = false, ErrorMessage = errorMsg });
+                }
+
+                invoice = createResult.ResultObject;
+                logger.LogInformation(
+                    "Widget create-order ({Provider}): Invoice {InvoiceId} created from basket {BasketId}",
+                    providerAlias,
+                    invoice.Id,
+                    basket.Id);
+            }
+
+            await checkoutSessionService.SetInvoiceIdAsync(basket.Id, invoice.Id, cancellationToken);
+
+            var baseUrl = $"{CurrentHttpContext.Request.Scheme}://{CurrentHttpContext.Request.Host}";
+            var methodAlias = request.MethodAlias ?? providerAlias;
+            var result = await paymentService.CreatePaymentSessionAsync(
+                new CreatePaymentSessionParameters
+                {
+                    InvoiceId = invoice.Id,
+                    ProviderAlias = providerAlias,
+                    MethodAlias = methodAlias,
+                    ReturnUrl = $"{baseUrl}/checkout/confirmation/{invoice.Id}",
+                    CancelUrl = $"{baseUrl}/checkout/payment",
+                    SavePaymentMethod = shouldSavePaymentMethod,
+                    CustomerEmail = session.BillingAddress.Email,
+                    CustomerName = session.BillingAddress.Name
+                },
+                cancellationToken);
+
+            if (!result.Success || result.SdkConfiguration == null)
+            {
+                logger.LogWarning(
+                    "Widget create-order ({Provider}) failed for invoice {InvoiceId}: {Error}",
+                    providerAlias,
+                    invoice.Id,
+                    result.ErrorMessage);
+
+                return CheckoutApiResult.Ok(new CreateWidgetOrderResultDto
+                {
+                    Success = false,
+                    ErrorMessage = result.ErrorMessage ?? $"Failed to create {providerAlias} order."
+                });
+            }
+
+            var orderId = result.SdkConfiguration.TryGetValue("orderId", out var orderIdObj)
+                ? orderIdObj?.ToString()
+                : result.SessionId;
+
+            if (string.IsNullOrEmpty(orderId))
+            {
+                return CheckoutApiResult.Ok(new CreateWidgetOrderResultDto
+                {
+                    Success = false,
+                    ErrorMessage = $"Failed to get {providerAlias} order ID."
+                });
+            }
+
+            logger.LogInformation(
+                "Widget order ({Provider}) {OrderId} created for invoice {InvoiceId}",
+                providerAlias,
+                orderId,
+                invoice.Id);
+
+            return CheckoutApiResult.Ok(new CreateWidgetOrderResultDto
+            {
+                Success = true,
+                OrderId = orderId
+            });
+        }
+        catch (Exception ex)
+        {
+            logger.LogError(ex, "Widget create-order ({Provider}) failed", providerAlias);
+
+            return CheckoutApiResult.Ok(new CreateWidgetOrderResultDto
+            {
+                Success = false,
+                ErrorMessage = $"An error occurred creating the {providerAlias} order."
+            });
+        }
+    }
+
+    /// <inheritdoc />
+    public async Task<CheckoutApiResult> CaptureWidgetOrderAsync(
+        string providerAlias,
+        CaptureWidgetOrderDto request,
+        CancellationToken cancellationToken = default)
+    {
+        if (string.IsNullOrWhiteSpace(request.OrderId))
+        {
+            return CheckoutApiResult.Ok(new CaptureWidgetOrderResultDto
+            {
+                Success = false,
+                ErrorMessage = "OrderId is required."
+            });
+        }
+
+        try
+        {
+            var provider = await providerManager.GetProviderAsync(
+                providerAlias,
+                requireEnabled: true,
+                cancellationToken);
+
+            if (provider == null)
+            {
+                return CheckoutApiResult.Ok(new CaptureWidgetOrderResultDto
+                {
+                    Success = false,
+                    ErrorMessage = $"Payment provider '{providerAlias}' is not available."
+                });
+            }
+
+            var (authorizedCaptureMethod, captureMethodError) = guardService.ResolveAuthorizedStorefrontMethod(provider, request.MethodAlias);
+            if (authorizedCaptureMethod == null)
+            {
+                return CheckoutApiResult.Ok(new CaptureWidgetOrderResultDto
+                {
+                    Success = false,
+                    ErrorMessage = captureMethodError ?? "Selected payment method is not available in checkout."
+                });
+            }
+
+            var methodAlias = authorizedCaptureMethod.Alias;
+            var vaultingEnabled = provider.Metadata.SupportsVaultedPayments
+                && provider.Setting?.IsVaultingEnabled == true;
+            var shouldSavePaymentMethod = request.SavePaymentMethod && vaultingEnabled;
+
+            Guid? customerId = null;
+            if (shouldSavePaymentMethod)
+            {
+                var member = await memberManager.GetCurrentMemberAsync();
+                if (member != null)
+                {
+                    var customer = await customerService.GetByMemberKeyAsync(member.Key, cancellationToken);
+                    customerId = customer?.Id;
+                }
+
+                if (!customerId.HasValue)
+                {
+                    shouldSavePaymentMethod = false;
+                    logger.LogDebug("SavePaymentMethod requested but customer not found. Skipping vault.");
+                }
+            }
+
+            if (!request.InvoiceId.HasValue)
+            {
+                return CheckoutApiResult.Ok(new CaptureWidgetOrderResultDto
+                {
+                    Success = false,
+                    ErrorMessage = "InvoiceId is required."
+                });
+            }
+
+            var invoice = await invoiceService.GetInvoiceAsync(request.InvoiceId.Value, cancellationToken);
+
+            if (invoice == null)
+            {
+                return CheckoutApiResult.Ok(new CaptureWidgetOrderResultDto
+                {
+                    Success = false,
+                    ErrorMessage = "Invoice not found."
+                });
+            }
+
+            var capturePayableError = guardService.ValidateInvoicePayable(invoice);
+            if (capturePayableError != null)
+            {
+                logger.LogWarning("CaptureWidgetOrder ({Provider}) blocked for invoice {InvoiceId}: {Reason}", providerAlias, invoice.Id, capturePayableError);
+                return CheckoutApiResult.Ok(new CaptureWidgetOrderResultDto
+                {
+                    Success = false,
+                    ErrorMessage = capturePayableError
+                });
+            }
+
+            var currentBasket = await checkoutService.GetBasket(
+                new GetBasketParameters(),
+                cancellationToken);
+            var ownership = await guardService.ValidateInvoiceCheckoutOwnershipAsync(
+                invoice,
+                request.InvoiceId.Value,
+                $"CaptureWidgetOrder:{providerAlias}",
+                currentBasket,
+                session: null,
+                cancellationToken);
+            if (!ownership.IsAuthorized)
+            {
+                return CheckoutApiResult.Ok(new CaptureWidgetOrderResultDto
+                {
+                    Success = false,
+                    ErrorMessage = ownership.ErrorMessage
+                });
+            }
+
+            var processRequest = new ProcessPaymentRequest
+            {
+                InvoiceId = invoice.Id,
+                ProviderAlias = providerAlias,
+                MethodAlias = methodAlias,
+                SessionId = request.OrderId,
+                Amount = invoice.Total,
+                CustomerId = customerId,
+                CurrencyCode = invoice.CurrencyCode,
+                CustomerEmail = invoice.BillingAddress?.Email,
+                CustomerName = invoice.BillingAddress?.Name,
+                SavePaymentMethod = shouldSavePaymentMethod,
+                SetAsDefaultMethod = request.SetAsDefaultMethod
+            };
+
+            var result = await paymentService.ProcessPaymentAsync(processRequest, cancellationToken);
+
+            if (!result.Success || result.ResultObject == null)
+            {
+                var errorMessage = result.Messages
+                    .Where(m => m.ResultMessageType == Core.Shared.Models.Enums.ResultMessageType.Error)
+                    .Select(m => m.Message)
+                    .FirstOrDefault() ?? "Payment capture failed.";
+
+                logger.LogWarning(
+                    "Widget capture ({Provider}) failed for order {OrderId}, invoice {InvoiceId}: {Error}",
+                    providerAlias,
+                    request.OrderId,
+                    invoice.Id,
+                    errorMessage);
+
+                return CheckoutApiResult.Ok(new CaptureWidgetOrderResultDto
+                {
+                    Success = false,
+                    ErrorMessage = errorMessage
+                });
+            }
+
+            var payment = result.ResultObject;
+
+            var postCaptureStatus = await paymentService.GetInvoicePaymentStatusAsync(invoice.Id, cancellationToken);
+            if (postCaptureStatus != InvoicePaymentStatus.Paid)
+            {
+                logger.LogWarning(
+                    "Widget capture ({Provider}) for invoice {InvoiceId} did not settle full invoice total (Status={Status}, Captured={Amount}, InvoiceTotal={InvoiceTotal}).",
+                    providerAlias,
+                    invoice.Id,
+                    postCaptureStatus,
+                    payment.Amount,
+                    invoice.Total);
+
+                return CheckoutApiResult.Ok(new CaptureWidgetOrderResultDto
+                {
+                    Success = false,
+                    InvoiceId = invoice.Id,
+                    ErrorMessage = "Captured payment amount did not match the order total. Please contact support."
+                });
+            }
+
+            logger.LogInformation(
+                "Widget order ({Provider}) {OrderId} captured for invoice {InvoiceId}, PaymentId: {PaymentId}, TransactionId: {TransactionId}",
+                providerAlias,
+                request.OrderId,
+                invoice.Id,
+                payment.Id,
+                payment.TransactionId);
+
+            await invoiceService.PublishDeferredInvoiceNotificationsAsync(invoice.Id, cancellationToken);
+
+            var paymentMethodSaved = false;
+            Guid? savedPaymentMethodId = null;
+            if (shouldSavePaymentMethod
+                && customerId.HasValue
+                && payment.PaymentResult?.VaultedMethodDetails is { Success: true } vaultDetails)
+            {
+                var saveResult = await savedPaymentMethodService.SaveFromCheckoutAsync(
+                    new SavePaymentMethodFromCheckoutParameters
+                    {
+                        CustomerId = customerId.Value,
+                        ProviderAlias = providerAlias,
+                        ProviderMethodId = vaultDetails.ProviderMethodId!,
+                        ProviderCustomerId = vaultDetails.ProviderCustomerId,
+                        MethodType = vaultDetails.MethodType,
+                        CardBrand = vaultDetails.CardBrand,
+                        Last4 = vaultDetails.Last4,
+                        ExpiryMonth = vaultDetails.ExpiryMonth,
+                        ExpiryYear = vaultDetails.ExpiryYear,
+                        BillingName = invoice.BillingAddress?.Name,
+                        BillingEmail = invoice.BillingAddress?.Email,
+                        SetAsDefault = request.SetAsDefaultMethod,
+                        IpAddress = CurrentHttpContext.Connection.RemoteIpAddress?.ToString(),
+                        ExtendedData = vaultDetails.ExtendedData
+                    },
+                    cancellationToken);
+
+                if (saveResult.Success)
+                {
+                    paymentMethodSaved = true;
+                    savedPaymentMethodId = saveResult.ResultObject?.Id;
+                    logger.LogInformation(
+                        "Payment method saved for customer {CustomerId} with provider {Provider}",
+                        customerId.Value,
+                        providerAlias);
+                }
+                else
+                {
+                    logger.LogWarning(
+                        "Failed to save payment method after checkout for customer {CustomerId}: {Error}",
+                        customerId.Value,
+                        saveResult.Messages.FirstOrDefault()?.Message);
+                }
+            }
+            else if (shouldSavePaymentMethod)
+            {
+                logger.LogDebug(
+                    "SavePaymentMethod requested for provider {Provider}, but no vault details were returned.",
+                    providerAlias);
+            }
+
+            guardService.SetConfirmationToken(invoice.Id);
+            guardService.ClearBasketCookieAndSession();
+
+            var redirectUrl = await guardService.ResolvePostPurchaseRedirectAsync(
+                invoice.Id,
+                providerAlias,
+                savedPaymentMethodId,
+                cancellationToken);
+
+            return CheckoutApiResult.Ok(new CaptureWidgetOrderResultDto
+            {
+                Success = true,
+                InvoiceId = invoice.Id,
+                PaymentId = payment.Id,
+                TransactionId = payment.TransactionId,
+                RedirectUrl = redirectUrl,
+                PaymentMethodSaved = paymentMethodSaved
+            });
+        }
+        catch (Exception ex)
+        {
+            logger.LogError(ex, "Widget capture-order ({Provider}) failed for order {OrderId}", providerAlias, request.OrderId);
+
+            return CheckoutApiResult.Ok(new CaptureWidgetOrderResultDto
+            {
+                Success = false,
+                ErrorMessage = $"An error occurred capturing the {providerAlias} order."
+            });
+        }
+    }
+
+    /// <inheritdoc />
+    public async Task<CheckoutApiResult> ValidateWorldPayApplePayMerchantAsync(
+        ApplePayValidationRequestDto request,
+        CancellationToken cancellationToken = default)
+    {
+        if (string.IsNullOrWhiteSpace(request.ValidationUrl))
+        {
+            return CheckoutApiResult.BadRequest(new { success = false, error = "ValidationUrl is required." });
+        }
+
+        if (!Uri.TryCreate(request.ValidationUrl, UriKind.Absolute, out var uri) ||
+            !uri.Host.EndsWith(".apple.com", StringComparison.OrdinalIgnoreCase))
+        {
+            logger.LogWarning("Apple Pay validation rejected: invalid URL host {Url}", request.ValidationUrl);
+            return CheckoutApiResult.BadRequest(new { success = false, error = "Invalid validation URL." });
+        }
+
+        var provider = await providerManager.GetProviderAsync("worldpay", requireEnabled: true, cancellationToken);
+        if (provider == null)
+        {
+            return CheckoutApiResult.BadRequest(new { success = false, error = "WorldPay provider is not available." });
+        }
+
+        if (provider.Provider is not global::Merchello.Core.Payments.Providers.WorldPay.WorldPayPaymentProvider worldPayProvider)
+        {
+            return CheckoutApiResult.BadRequest(new { success = false, error = "Invalid provider type." });
+        }
+
+        var displayName = request.DisplayName;
+        if (string.IsNullOrWhiteSpace(displayName))
+        {
+            var runtimeSettings = storeSettingsService != null
+                ? await storeSettingsService.GetRuntimeSettingsAsync(cancellationToken)
+                : null;
+            displayName = runtimeSettings?.Merchello.Store.Name
+                ?? settings.Value.Store.Name
+                ?? "Store";
+        }
+
+        var merchantSession = await worldPayProvider.ValidateApplePayMerchantAsync(
+            request.ValidationUrl,
+            displayName,
+            cancellationToken);
+
+        if (merchantSession == null)
+        {
+            logger.LogWarning("Apple Pay merchant validation failed for URL: {Url}", request.ValidationUrl);
+            return CheckoutApiResult.BadRequest(new { success = false, error = "Merchant validation failed." });
+        }
+
+        return CheckoutApiResult.Ok(merchantSession);
+    }
+
+    private async Task<string> GetEffectiveStoreCurrencyCodeAsync(CancellationToken cancellationToken)
+    {
+        if (storeSettingsService != null)
+        {
+            var runtime = await storeSettingsService.GetRuntimeSettingsAsync(cancellationToken);
+            if (!string.IsNullOrWhiteSpace(runtime.Merchello.StoreCurrencyCode))
+            {
+                return runtime.Merchello.StoreCurrencyCode;
+            }
+        }
+
+        return settings.Value.StoreCurrencyCode;
+    }
+
+    private async Task<(decimal Total, decimal SubTotal, decimal Shipping, decimal Tax, string Currency, int DecimalPlaces)>
+        GetPresentmentAmountsAsync(Basket basket, CancellationToken cancellationToken)
+    {
+        var currencyCtx = await storefrontContextService.GetCurrencyContextAsync(cancellationToken);
+        var presentmentCurrency = currencyCtx.CurrencyCode;
+        var storeCurrency = await GetEffectiveStoreCurrencyCodeAsync(cancellationToken);
+
+        decimal total, subTotal, shipping, tax;
+
+        if (!string.Equals(presentmentCurrency, storeCurrency, StringComparison.OrdinalIgnoreCase))
+        {
+            var pricingQuote = await exchangeRateCache.GetRateQuoteAsync(
+                presentmentCurrency, storeCurrency, cancellationToken);
+
+            if (pricingQuote == null || pricingQuote.Rate <= 0m)
+            {
+                throw new InvalidOperationException(
+                    $"No exchange rate available for express checkout: {presentmentCurrency} → {storeCurrency}");
+            }
+
+            total = currencyService.ConvertToPresentmentCurrency(basket.Total, pricingQuote.Rate, presentmentCurrency);
+            subTotal = currencyService.ConvertToPresentmentCurrency(basket.SubTotal, pricingQuote.Rate, presentmentCurrency);
+            shipping = currencyService.ConvertToPresentmentCurrency(basket.Shipping, pricingQuote.Rate, presentmentCurrency);
+            tax = currencyService.ConvertToPresentmentCurrency(basket.Tax, pricingQuote.Rate, presentmentCurrency);
+        }
+        else
+        {
+            total = basket.Total;
+            subTotal = basket.SubTotal;
+            shipping = basket.Shipping;
+            tax = basket.Tax;
+        }
+
+        return (total, subTotal, shipping, tax, presentmentCurrency, currencyCtx.DecimalPlaces);
+    }
+
+    private async Task PopulateMethodConfigsAsync(
+        ExpressCheckoutConfigDto config,
+        IReadOnlyCollection<PaymentMethodDto> methods,
+        CancellationToken cancellationToken)
+    {
+        var methodsByProvider = methods.GroupBy(m => m.ProviderAlias);
+
+        foreach (var providerGroup in methodsByProvider)
+        {
+            var provider = await providerManager.GetProviderAsync(
+                providerGroup.Key,
+                requireEnabled: true,
+                cancellationToken);
+
+            if (provider == null)
+            {
+                continue;
+            }
+
+            foreach (var method in providerGroup)
+            {
+                var clientConfig = await provider.Provider.GetExpressCheckoutClientConfigAsync(
+                    method.MethodAlias,
+                    config.Amount,
+                    config.Currency,
+                    cancellationToken);
+
+                if (clientConfig != null)
+                {
+                    if (!clientConfig.IsAvailable)
+                    {
+                        continue;
+                    }
+
+                    config.Methods.Add(new ExpressMethodConfigDto
+                    {
+                        ProviderAlias = method.ProviderAlias,
+                        MethodAlias = method.MethodAlias,
+                        DisplayName = method.DisplayName,
+                        MethodType = clientConfig.MethodType ?? method.MethodType,
+                        SdkUrl = clientConfig.SdkUrl,
+                        AdapterUrl = clientConfig.CustomAdapterUrl,
+                        SdkConfig = clientConfig.SdkConfig
+                    });
+                }
+                else
+                {
+                    config.Methods.Add(new ExpressMethodConfigDto
+                    {
+                        ProviderAlias = method.ProviderAlias,
+                        MethodAlias = method.MethodAlias,
+                        DisplayName = method.DisplayName,
+                        MethodType = method.MethodType
+                    });
+                }
+            }
+        }
+    }
+
+    private Address? MapExpressAddress(
+        ExpressCheckoutAddressDto? source,
+        string email,
+        string? fullName,
+        string? phone)
+    {
+        if (source == null)
+        {
+            return null;
+        }
+
+        return addressFactory.CreateAddress(
+            name: fullName ?? string.Empty,
+            addressOne: source.AddressOne ?? string.Empty,
+            addressTwo: source.AddressTwo,
+            townCity: source.TownCity ?? string.Empty,
+            postalCode: source.PostalCode ?? string.Empty,
+            countryCode: source.CountryCode ?? string.Empty,
+            countyState: source.CountyState,
+            regionCode: source.CountyState,
+            phone: phone,
+            email: email);
+    }
+
+    private static ExpressCheckoutAddress? MapDtoToExpressAddress(ExpressCheckoutAddressDto? dto)
+    {
+        if (dto == null)
+        {
+            return null;
+        }
+
+        return new ExpressCheckoutAddress
+        {
+            AddressOne = dto.AddressOne,
+            AddressTwo = dto.AddressTwo,
+            TownCity = dto.TownCity,
+            CountyState = dto.CountyState,
+            PostalCode = dto.PostalCode,
+            CountryCode = dto.CountryCode
+        };
+    }
+}

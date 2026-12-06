@@ -52,8 +52,9 @@ public class DefaultOrderGroupingStrategyTests
                 It.IsAny<ShippingOption>(),
                 It.IsAny<string>(),
                 It.IsAny<string?>(),
-                It.IsAny<decimal?>()))
-            .Returns((ShippingOption so, string _, string? __, decimal? ___) => so.FixedCost ?? 0);
+                It.IsAny<decimal?>(),
+                It.IsAny<string?>()))
+            .Returns((ShippingOption so, string _, string? __, decimal? ___, string? ____) => so.FixedCost ?? 0);
         _shippingOptionEligibilityService = new ShippingOptionEligibilityService(_shippingCostResolverMock.Object);
         _shippingQuoteServiceMock = new Mock<IShippingQuoteService>();
         _shippingProviderManagerMock = new Mock<IShippingProviderManager>();
@@ -675,8 +676,9 @@ public class DefaultOrderGroupingStrategyTests
                 It.IsAny<ShippingOption>(),
                 It.IsAny<string>(),
                 It.IsAny<string?>(),
-                It.IsAny<decimal?>()))
-            .Returns((ShippingOption so, string _, string? __, decimal? weightKg) =>
+                It.IsAny<decimal?>(),
+                It.IsAny<string?>()))
+            .Returns((ShippingOption so, string _, string? __, decimal? weightKg, string? ___) =>
             {
                 var baseCost = so.FixedCost ?? 0m;
                 if (!weightKg.HasValue || weightKg.Value < 3m)

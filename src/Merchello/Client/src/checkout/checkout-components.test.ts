@@ -1,0 +1,312 @@
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { CheckoutApiClient } from "./api/checkout-api.js";
+import { CheckoutEngine } from "./engine/checkout-engine.js";
+import { IntegrationType, PaymentHost } from "./engine/payment-host.js";
+import type { CheckoutInitialPayload, CheckoutStateDto } from "./types/checkout.types.js";
+import "./components/merchello-address-form.js";
+import "./components/merchello-checkout.js";
+import "./components/merchello-order-summary.js";
+import "./components/merchello-payment-section.js";
+import "./components/merchello-shipping-section.js";
+import type { MerchelloAddressFormElement } from "./components/merchello-address-form.js";
+import type { MerchelloCheckoutElement } from "./components/merchello-checkout.js";
+import type { MerchelloOrderSummaryElement } from "./components/merchello-order-summary.js";
+import type { MerchelloPaymentSectionElement } from "./components/merchello-payment-section.js";
+import type { MerchelloShippingSectionElement } from "./components/merchello-shipping-section.js";
+
+function makePayload(overrides: Partial<CheckoutStateDto> = {}): CheckoutInitialPayload {
+  return {
+    state: {
+      stateVersion: "v1",
+      basket: {
+        id: "b1",
+        lineItems: [
+          {
+            id: "li-1",
+            sku: "SKU-1",
+            name: "Blue / L",
+            productRootName: "Hoodie",
+            selectedOptions: [{ optionName: "Color", valueName: "Blue" }],
+            quantity: 1,
+            unitPrice: 50,
+            lineTotal: 50,
+            formattedUnitPrice: "$50.00",
+            formattedLineTotal: "$50.00",
+            displayUnitPrice: 50,
+            displayLineTotal: 50,
+            formattedDisplayUnitPrice: "$50.00",
+            formattedDisplayLineTotal: "$50.00",
+            displayUnitPriceWithAddons: 50,
+            displayLineTotalWithAddons: 50,
+            formattedDisplayUnitPriceWithAddons: "$50.00",
+            formattedDisplayLineTotalWithAddons: "$50.00",
+            taxRate: 0,
+            isTaxable: true,
+            lineItemType: 0,
+          },
+        ],
+        subTotal: 50,
+        discount: 5,
+        adjustedSubTotal: 45,
+        tax: 0,
+        shipping: 5,
+        total: 50,
+        isTaxEstimated: false,
+        formattedSubTotal: "$50.00",
+        formattedDiscount: "$5.00",
+        formattedAdjustedSubTotal: "$45.00",
+        formattedTax: "$0.00",
+        formattedShipping: "$5.00",
+        formattedTotal: "$50.00",
+        currency: "USD",
+        currencySymbol: "$",
+        displaySubTotal: 50,
+        displayDiscount: 5,
+        displayTax: 0,
+        displayShipping: 5,
+        displayTotal: 50,
+        formattedDisplaySubTotal: "$50.00",
+        formattedDisplayDiscount: "$5.00",
+        formattedDisplayTax: "$0.00",
+        formattedDisplayShipping: "$5.00",
+        formattedDisplayTotal: "$50.00",
+        displayCurrencyCode: "USD",
+        displayCurrencySymbol: "$",
+        exchangeRate: 1,
+        displayPricesIncTax: false,
+        taxInclusiveDisplaySubTotal: 50,
+        formattedTaxInclusiveDisplaySubTotal: "$50.00",
+        taxInclusiveDisplayDiscount: 5,
+        formattedTaxInclusiveDisplayDiscount: "$5.00",
+        appliedDiscounts: [
+          {
+            id: "d-auto",
+            name: "VIP Auto",
+            code: null,
+            amount: 5,
+            formattedAmount: "$5.00",
+            isAutomatic: true,
+          },
+        ],
+        errors: [],
+        isEmpty: false,
+      },
+      shippingGroups: [
+        {
+          groupId: "g-1",
+          groupName: "West Warehouse",
+          lineItems: [
+            {
+              id: "li-1",
+              sku: "SKU-1",
+              name: "Hoodie",
+              productRootName: "Hoodie",
+              selectedOptions: [],
+              quantity: 1,
+              amount: 50,
+              formattedAmount: "$50.00",
+            },
+          ],
+          shippingOptions: [
+            {
+              id: "opt-1",
+              name: "Scheduled Courier",
+              daysFrom: 2,
+              daysTo: 4,
+              isNextDay: false,
+              cost: 5,
+              formattedCost: "$5.00",
+              deliveryDescription: "Pick your preferred day",
+              selectionKey: "so:opt-1",
+              isFallbackRate: false,
+              allowsDeliveryDateSelection: true,
+              minDeliveryDays: 2,
+              maxDeliveryDays: 10,
+              isDeliveryDateGuaranteed: true,
+            },
+          ],
+          selectedShippingOptionId: "so:opt-1",
+          hasFallbackRates: false,
+        },
+      ],
+      selectedShippingOptions: { "g-1": "so:opt-1" },
+      selectedDeliveryDates: {},
+      shippingSameAsBilling: true,
+      email: "buyer@example.com",
+      acceptsMarketing: false,
+      currentStep: "Information",
+      hasDigitalProducts: false,
+      requiresShipping: true,
+      isDigitalOnly: false,
+      isLoggedIn: true,
+      memberEmail: "buyer@example.com",
+      hasActiveCodeDiscounts: true,
+      billingPhoneRequired: false,
+      isSimpleMode: false,
+      defaultCountryCode: "US",
+      defaultRegionCode: "CA",
+      currencyDecimalPlaces: 2,
+      paymentMethods: [
+        {
+          providerAlias: "stripe",
+          methodAlias: "cards",
+          displayName: "Credit Card",
+          integrationType: IntegrationType.HostedFields,
+          supportsVaulting: true,
+          isExpressCheckout: false,
+          sortOrder: 1,
+          showInCheckout: true,
+        },
+      ],
+      savedPaymentMethods: [
+        {
+          id: "sm-1",
+          providerAlias: "stripe",
+          methodType: 0,
+          cardBrand: "Visa",
+          last4: "4242",
+          expiryFormatted: "12/29",
+          isExpired: false,
+          displayLabel: "Visa ending in 4242",
+          isDefault: true,
+        },
+      ],
+      canSavePaymentMethods: true,
+      upsells: { inline: [], interstitial: [], orderBump: [] },
+      ...overrides,
+    },
+    shippingCountries: [
+      { code: "US", name: "United States" },
+      { code: "GB", name: "United Kingdom" },
+    ],
+    billingCountries: [
+      { code: "US", name: "United States" },
+      { code: "GB", name: "United Kingdom" },
+    ],
+    orderTerms: {
+      showCheckbox: true,
+      checkboxText: "Accept {terms:Terms}",
+      checkboxRequired: true,
+    },
+    storeName: "Test Store",
+  };
+}
+
+describe("Light-DOM Lit Checkout Components", () => {
+  afterEach(() => {
+    document.body.innerHTML = "";
+    vi.restoreAllMocks();
+  });
+
+  it("renders live mobile total, automatic discount without remove button, and $0.00 tax in <merchello-order-summary>", async () => {
+    const engine = new CheckoutEngine(makePayload(), new CheckoutApiClient(), new PaymentHost());
+    const el = document.createElement("merchello-order-summary") as MerchelloOrderSummaryElement;
+    el.engine = engine;
+    document.body.appendChild(el);
+    await el.updateComplete;
+
+    // Mobile toggle button displays live total
+    const toggleBtn = el.querySelector<HTMLButtonElement>("button[aria-controls='order-summary-content']");
+    expect(toggleBtn?.textContent).toContain("$50.00");
+
+    // Automatic discount shows "(Auto)" and has NO remove button
+    expect(el.textContent).toContain("VIP Auto");
+    expect(el.textContent).toContain("(Auto)");
+    expect(el.querySelector("button[aria-label^='Remove discount']")).toBeNull();
+
+    // Ex-tax zero shows $0.00, NOT false "Included in total"
+    expect(el.textContent).toContain("$0.00");
+    expect(el.textContent).not.toContain("Included in total");
+  });
+
+  it("renders delivery date picker when allowsDeliveryDateSelection is true and instant digital callout for digital-only orders", async () => {
+    const engine = new CheckoutEngine(makePayload(), new CheckoutApiClient(), new PaymentHost());
+    const el = document.createElement("merchello-shipping-section") as MerchelloShippingSectionElement;
+    el.engine = engine;
+    document.body.appendChild(el);
+    await el.updateComplete;
+
+    const dateInput = el.querySelector<HTMLInputElement>("input[type='date']");
+    expect(dateInput).not.toBeNull();
+    expect(el.textContent).toContain("Guaranteed");
+
+    // Digital-only rendering
+    const digitalEngine = new CheckoutEngine(
+      makePayload({ hasDigitalProducts: true, requiresShipping: false, isDigitalOnly: true, shippingGroups: [] }),
+      new CheckoutApiClient(),
+      new PaymentHost(),
+    );
+    el.engine = digitalEngine;
+    await el.updateComplete;
+    expect(el.textContent).toContain("Instant digital delivery");
+    expect(el.querySelector("input[type='date']")).toBeNull();
+  });
+
+  it("renders Country FIRST and localized ZIP/Postcode label in <merchello-address-form>", async () => {
+    const engine = new CheckoutEngine(makePayload(), new CheckoutApiClient(), new PaymentHost());
+    const el = document.createElement("merchello-address-form") as MerchelloAddressFormElement;
+    el.engine = engine;
+    el.addressType = "shipping";
+    document.body.appendChild(el);
+    await el.updateComplete;
+
+    const firstControl = el.querySelector("select, input");
+    expect(firstControl?.id).toBe("shipping-country");
+    expect(el.textContent).toContain("ZIP code");
+
+    vi.spyOn(CheckoutApiClient.prototype, "getRegions").mockResolvedValue([]);
+    vi.spyOn(CheckoutApiClient.prototype, "initialize").mockResolvedValue({ success: true });
+    engine.updateAddressField("shipping", "countryCode", "GB");
+    el.requestUpdate();
+    await el.updateComplete;
+    expect(el.textContent).toContain("Postcode");
+  });
+
+  it("renders saved payment methods, billing address toggle, and clickable terms button in <merchello-payment-section>", async () => {
+    const engine = new CheckoutEngine(makePayload(), new CheckoutApiClient(), new PaymentHost());
+    const el = document.createElement("merchello-payment-section") as MerchelloPaymentSectionElement;
+    el.engine = engine;
+    document.body.appendChild(el);
+    await el.updateComplete;
+
+    expect(el.textContent).toContain("Saved payment methods");
+    expect(el.textContent).toContain("Visa ending in 4242");
+    expect(el.textContent).toContain("Use shipping address as billing address");
+
+    const termsButton = Array.from(el.querySelectorAll("button")).find((b) => b.textContent?.trim() === "Terms");
+    expect(termsButton).not.toBeUndefined();
+  });
+
+  it("projects Razor data-checkout-slot elements into named Light-DOM slots on <merchello-checkout>", async () => {
+    const engine = new CheckoutEngine(makePayload(), new CheckoutApiClient(), new PaymentHost());
+    const el = document.createElement("merchello-checkout") as MerchelloCheckoutElement;
+    el.engine = engine;
+
+    const beforeContact = document.createElement("div");
+    beforeContact.setAttribute("data-checkout-slot", "before-contact");
+    beforeContact.textContent = "Custom Storefront Notice";
+
+    const afterShipping = document.createElement("div");
+    afterShipping.setAttribute("data-checkout-slot", "after-shipping");
+    afterShipping.textContent = "Custom Delivery Instructions";
+
+    const summaryFooter = document.createElement("div");
+    summaryFooter.setAttribute("data-checkout-slot", "summary-footer");
+    summaryFooter.textContent = "30-Day Guarantee";
+
+    el.append(beforeContact, afterShipping, summaryFooter);
+    document.body.appendChild(el);
+    await el.updateComplete;
+
+    expect(el.textContent).toContain("Custom Storefront Notice");
+    expect(el.textContent).toContain("Custom Delivery Instructions");
+    expect(el.textContent).toContain("30-Day Guarantee");
+    expect(el.querySelector("aside")?.textContent).toContain("30-Day Guarantee");
+
+    // Verify slots persist across state updates
+    engine.setAcceptsMarketing(true);
+    await el.updateComplete;
+    expect(el.textContent).toContain("Custom Storefront Notice");
+    expect(el.querySelector("aside")?.textContent).toContain("30-Day Guarantee");
+  });
+});

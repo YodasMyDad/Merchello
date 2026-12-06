@@ -63,8 +63,10 @@ public class PaymentService(
         CreatePaymentSessionParameters parameters,
         CancellationToken cancellationToken = default)
     {
-        // Rate limit payment session creation per invoice using atomic rate limiter
-        var rateLimitKey = $"payment_rate_{parameters.InvoiceId}";
+        // Rate limit payment session creation per invoice (avoid shared Guid.Empty bucket for DirectForm)
+        var rateLimitKey = parameters.InvoiceId != Guid.Empty
+            ? $"payment_rate_{parameters.InvoiceId}"
+            : $"payment_rate_direct_{parameters.ProviderAlias}:{(parameters.CustomerEmail ?? "anonymous").Trim().ToLowerInvariant()}";
         var rateLimitResult = rateLimiter.TryAcquire(rateLimitKey, MaxPaymentSessionsPerMinute, RateLimitWindow);
 
         if (!rateLimitResult.IsAllowed)
@@ -243,6 +245,24 @@ public class PaymentService(
 
             if (!paymentResult.Success)
             {
+                if (paymentResult.Status == PaymentResultStatus.RequiresAction && paymentResult.ActionRequired != null)
+                {
+                    // Clear processing marker (never cache) so customer can complete 3DS challenge and resubmit
+                    if (!string.IsNullOrEmpty(request.IdempotencyKey))
+                    {
+                        idempotencyService.ClearProcessingMarker(request.IdempotencyKey);
+                    }
+
+                    // Attach unpersisted Payment carrier holding ActionRequired while keeping result.Success == false
+                    // so existing callers remain fail-closed while orchestration can surface the challenge to the adapter.
+                    result.ResultObject = paymentFactory.CreateNonPersistedResultCarrier(
+                        request.InvoiceId,
+                        request.ProviderAlias,
+                        paymentResult);
+                    result.AddErrorMessage(paymentResult.ErrorMessage ?? "Additional authentication is required.");
+                    return result;
+                }
+
                 if (!string.IsNullOrEmpty(request.IdempotencyKey))
                 {
                     idempotencyService.CachePaymentResult(request.IdempotencyKey, paymentResult);
@@ -320,6 +340,10 @@ public class PaymentService(
                     "Payment is pending external confirmation for invoice {InvoiceId} via {Provider}. Skipping payment recording until confirmed. TransactionId: {TransactionId}",
                     request.InvoiceId, request.ProviderAlias, paymentResult.TransactionId);
 
+                result.ResultObject = paymentFactory.CreateNonPersistedResultCarrier(
+                    request.InvoiceId,
+                    request.ProviderAlias,
+                    paymentResult);
                 result.AddSuccessMessage("Payment is pending confirmation. Payment will be recorded when confirmed.");
                 return result;
             }
@@ -372,6 +396,17 @@ public class PaymentService(
             if (invoice == null)
             {
                 result.AddErrorMessage("Invoice not found.");
+                return false;
+            }
+
+            if (invoice.IsDeleted || invoice.IsCancelled)
+            {
+                logger.LogWarning(
+                    "Refusing to record payment {TransactionId} against {State} invoice {InvoiceId}.",
+                    parameters.TransactionId,
+                    invoice.IsDeleted ? "deleted" : "cancelled",
+                    parameters.InvoiceId);
+                result.AddErrorMessage("Cannot record payment for a cancelled or deleted invoice.");
                 return false;
             }
 
@@ -1113,6 +1148,16 @@ public class PaymentService(
             if (invoice == null)
             {
                 result.AddErrorMessage("Invoice not found.");
+                return false;
+            }
+
+            if (invoice.IsDeleted || invoice.IsCancelled)
+            {
+                logger.LogWarning(
+                    "Refusing to record manual payment against {State} invoice {InvoiceId}.",
+                    invoice.IsDeleted ? "deleted" : "cancelled",
+                    parameters.InvoiceId);
+                result.AddErrorMessage("Cannot record payment for a cancelled or deleted invoice.");
                 return false;
             }
 

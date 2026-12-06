@@ -428,6 +428,50 @@ public class CheckoutPaymentsOrchestrationGhostOrderTests : IClassFixture<Servic
         var mediaUrlGenerators = new MediaUrlGeneratorCollection(() => []);
         memberManager ??= new Mock<IMemberManager>().Object;
 
+        var guardService = new CheckoutPaymentGuardService(
+            _paymentService,
+            _checkoutService,
+            _checkoutSessionService,
+            _customerService,
+            _postPurchaseUpsellService,
+            _mediaService,
+            mediaUrlGenerators,
+            memberManager,
+            _httpContextAccessor,
+            new Mock<ILogger<CheckoutPaymentGuardService>>().Object);
+
+        var expressService = new CheckoutExpressPaymentService(
+            _fixture.PaymentProviderManagerMock.Object,
+            _paymentService,
+            _savedPaymentMethodService,
+            _invoiceService,
+            _checkoutService,
+            _checkoutSessionService,
+            _fixture.GetService<IBasketCalculationService>(),
+            _customerService,
+            _storefrontContextService,
+            _currencyService,
+            _exchangeRateCache,
+            memberManager,
+            _addressFactory,
+            _fixture.GetService<Merchello.Core.Checkout.Factories.BasketFactory>(),
+            _fixture.GetService<Merchello.Core.Accounting.Factories.LineItemFactory>(),
+            guardService,
+            _settings,
+            _httpContextAccessor,
+            new Mock<ILogger<CheckoutExpressPaymentService>>().Object);
+
+        var savedService = new CheckoutSavedPaymentService(
+            _fixture.PaymentProviderManagerMock.Object,
+            _paymentService,
+            _savedPaymentMethodService,
+            _invoiceService,
+            _checkoutService,
+            _customerService,
+            memberManager,
+            guardService,
+            new Mock<ILogger<CheckoutSavedPaymentService>>().Object);
+
         return new CheckoutPaymentsOrchestrationService(
             _fixture.PaymentProviderManagerMock.Object,
             _paymentService,
@@ -435,19 +479,14 @@ public class CheckoutPaymentsOrchestrationGhostOrderTests : IClassFixture<Servic
             _invoiceService,
             _checkoutService,
             _checkoutSessionService,
-            _checkoutMemberService,
             _customerService,
             _storefrontContextService,
-            _currencyService,
-            _exchangeRateCache,
             _notificationPublisher,
-            _postPurchaseUpsellService,
-            _mediaService,
-            mediaUrlGenerators,
             memberManager,
-            _addressFactory,
-            _settings,
             _httpContextAccessor,
+            guardService,
+            expressService,
+            savedService,
             _logger);
     }
 

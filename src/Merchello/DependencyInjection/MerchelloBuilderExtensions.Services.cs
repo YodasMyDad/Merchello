@@ -186,6 +186,9 @@ internal static partial class MerchelloBuilderExtensions
         // =====================================================
 
         // Checkout & Orders
+        builder.Services.AddScoped<IBasketCalculationService, BasketCalculationService>();
+        builder.Services.AddScoped<IOrderConfirmationService, OrderConfirmationService>();
+        builder.Services.AddScoped<ICheckoutProtocolStateService, CheckoutProtocolStateService>();
         builder.Services.AddScoped<ICheckoutService, CheckoutService>();
         builder.Services.AddScoped(sp => new Lazy<ICheckoutService>(() => sp.GetRequiredService<ICheckoutService>()));
         builder.Services.AddScoped<ICheckoutDiscountService, CheckoutDiscountService>();
@@ -195,6 +198,7 @@ internal static partial class MerchelloBuilderExtensions
         builder.Services.AddScoped<IInvoiceService, InvoiceService>();
         builder.Services.AddScoped<IInvoiceEditService, InvoiceEditService>();
         builder.Services.AddScoped<IInvoiceReminderService, InvoiceReminderService>();
+        builder.Services.AddScoped<IUnpaidInvoiceExpirationService, UnpaidInvoiceExpirationService>();
         builder.Services.AddScoped<ILineItemService, LineItemService>();
         builder.Services.AddScoped<IOrderStatusHandler, DefaultOrderStatusHandler>();
         builder.Services.AddScoped<IOrderGroupingStrategyResolver, OrderGroupingStrategyResolver>();
@@ -337,6 +341,7 @@ internal static partial class MerchelloBuilderExtensions
         // Other Scoped
         builder.Services.AddScoped<DbSeeder>();
         builder.Services.AddScoped<IMerchelloStoreSettingsService, MerchelloStoreSettingsService>();
+        builder.Services.AddScoped<IStoreSetupService, StoreSetupService>();
         builder.Services.AddSingleton<ExtensionManager>();
         builder.Services.AddScoped<IMerchelloNotificationPublisher, MerchelloNotificationPublisher>();
 
@@ -360,7 +365,11 @@ internal static partial class MerchelloBuilderExtensions
         builder.Services.AddScoped<ICheckoutMemberService, CheckoutMemberService>();
         builder.Services.AddScoped<ICheckoutDtoMapper, CheckoutDtoMapper>();
         builder.Services.AddScoped<IStorefrontDtoMapper, StorefrontDtoMapper>();
+        builder.Services.AddScoped<ICheckoutPaymentGuardService, CheckoutPaymentGuardService>();
+        builder.Services.AddScoped<ICheckoutExpressPaymentService, CheckoutExpressPaymentService>();
+        builder.Services.AddScoped<ICheckoutSavedPaymentService, CheckoutSavedPaymentService>();
         builder.Services.AddScoped<ICheckoutPaymentsOrchestrationService, CheckoutPaymentsOrchestrationService>();
+        builder.Services.AddScoped<ICheckoutStateService, CheckoutStateService>();
         builder.Services.AddScoped<IOrdersDtoMapper, OrdersDtoMapper>();
         builder.Services.AddScoped<IOrdersRequestMapper, OrdersRequestMapper>();
         builder.Services.AddScoped<IMediaUrlResolver, MediaUrlResolver>();

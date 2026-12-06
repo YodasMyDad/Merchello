@@ -1,5 +1,6 @@
 namespace Merchello.Core.Checkout.Dtos;
 
+using Merchello.Core.DigitalProducts.Dtos;
 using Merchello.Core.Locality.Dtos;
 
 /// <summary>
@@ -222,6 +223,16 @@ public class OrderConfirmationDto
     /// Payment method used (e.g., "Visa ending in 4242").
     /// </summary>
     public string? PaymentMethod { get; set; }
+
+    /// <summary>
+    /// Whether the order contains digital products.
+    /// </summary>
+    public bool HasDigitalProducts { get; set; }
+
+    /// <summary>
+    /// Instant download links for digital products on paid, active orders.
+    /// </summary>
+    public List<DownloadLinkDto> DownloadLinks { get; set; } = [];
 
     /// <summary>
     /// Whether the order has been cancelled.

@@ -2694,6 +2694,13 @@ namespace Merchello.Core.SqlServer.Migrations
                     b.Property<DateTime>("DateUpdatedUtc")
                         .HasColumnType("datetime2");
 
+                    b.Property<string>("DefaultShippingCountry")
+                        .HasMaxLength(2)
+                        .HasColumnType("nvarchar(2)");
+
+                    b.Property<Guid?>("DefaultWarehouseId")
+                        .HasColumnType("uniqueidentifier");
+
                     b.Property<bool>("DisplayPricesIncTax")
                         .ValueGeneratedOnAdd()
                         .HasColumnType("bit")
@@ -2703,6 +2710,11 @@ namespace Merchello.Core.SqlServer.Migrations
                         .IsRequired()
                         .HasColumnType("nvarchar(max)")
                         .HasColumnName("EmailJson");
+
+                    b.Property<bool>("GettingStartedDismissed")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bit")
+                        .HasDefaultValue(false);
 
                     b.Property<string>("InvoiceNumberPrefix")
                         .IsRequired()
@@ -2726,6 +2738,14 @@ namespace Merchello.Core.SqlServer.Migrations
                         .HasColumnType("nvarchar(max)")
                         .HasColumnName("PoliciesJson");
 
+                    b.Property<bool>("SetupCompleted")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bit")
+                        .HasDefaultValue(false);
+
+                    b.Property<DateTime?>("SetupCompletedUtc")
+                        .HasColumnType("datetime2");
+
                     b.Property<bool>("ShowStockLevels")
                         .ValueGeneratedOnAdd()
                         .HasColumnType("bit")
@@ -2737,6 +2757,10 @@ namespace Merchello.Core.SqlServer.Migrations
                         .HasMaxLength(2000)
                         .HasColumnType("nvarchar(2000)")
                         .HasDefaultValue("123 Commerce Street\nNew York, NY 10001\nUnited States");
+
+                    b.Property<string>("StoreCurrencyCode")
+                        .HasMaxLength(3)
+                        .HasColumnType("nvarchar(3)");
 
                     b.Property<string>("StoreEmail")
                         .HasMaxLength(254)
@@ -2751,6 +2775,11 @@ namespace Merchello.Core.SqlServer.Migrations
 
                     b.Property<Guid?>("StoreLogoMediaKey")
                         .HasColumnType("uniqueidentifier");
+
+                    b.Property<int>("StoreMode")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("int")
+                        .HasDefaultValue(0);
 
                     b.Property<string>("StoreName")
                         .IsRequired()

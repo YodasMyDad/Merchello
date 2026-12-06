@@ -55,6 +55,31 @@ public class LineItemFactory(ICurrencyService currencyService)
     }
 
     /// <summary>
+    /// Creates a detached copy of a basket line item for a single concurrency-retry attempt
+    /// so in-place merge mutations inside LineItemService.AddLineItem do not compound across retries.
+    /// </summary>
+    public LineItem CloneForBasketAdd(LineItem source, int quantity)
+    {
+        return new LineItem
+        {
+            Id = source.Id,
+            ProductId = source.ProductId,
+            Name = source.Name,
+            Sku = source.Sku,
+            Quantity = quantity,
+            Amount = source.Amount,
+            OriginalAmount = source.OriginalAmount,
+            Cost = source.Cost,
+            TaxRate = source.TaxRate,
+            TaxGroupId = source.TaxGroupId,
+            IsTaxable = source.IsTaxable,
+            LineItemType = source.LineItemType,
+            DependantLineItemSku = source.DependantLineItemSku,
+            ExtendedData = new Dictionary<string, object>(source.ExtendedData)
+        };
+    }
+
+    /// <summary>
     /// Creates an add-on line item for a basket from a product option value.
     /// Ensures TaxGroupId is preserved and tax rate is resolved from the product's tax group.
     /// </summary>

@@ -63,6 +63,7 @@ using Merchello.Core.Products.Models;
 using Merchello.Core.ProductFeeds.Models;
 using Merchello.Core.Products.Services;
 using Merchello.Core.Products.Services.Interfaces;
+using Merchello.Core.Settings.Models;
 using Merchello.Core.Shared.Extensions;
 using Merchello.Core.Shared.Models;
 using Merchello.Core.Shared.Services;
@@ -100,6 +101,7 @@ using Merchello.Core.Payments.Providers;
 using Merchello.Core.Payments.Providers.Interfaces;
 using Merchello.Core.Shared.RateLimiting.Interfaces;
 using Merchello.Core.Shared.RateLimiting.Models;
+using Merchello.Core.Warehouses.Dtos;
 using Merchello.Core.Warehouses.Factories;
 using Merchello.Core.Warehouses.Models;
 using Merchello.Core.Warehouses.Services;
@@ -339,6 +341,7 @@ public class ServiceTestFixture : IDisposable
         RegisterNotificationHandler<WebhookNotificationHandler>(services);
         RegisterNotificationHandler<DigitalProductPaymentHandler>(services);
         RegisterNotificationHandler<FulfilmentOrderSubmissionHandler>(services);
+        RegisterNotificationHandler<FulfilmentHoldReleaseHandler>(services);
         RegisterNotificationHandler<FulfilmentAutoShipmentHandler>(services);
         RegisterNotificationHandler<FulfilmentCancellationHandler>(services);
         RegisterNotificationHandler<AbandonedCheckoutConversionHandler>(services);
@@ -532,6 +535,7 @@ public class ServiceTestFixture : IDisposable
 
         // Invoice service (uses Lazy<ICheckoutService> to break circular dependency)
         services.AddScoped<IInvoiceService, InvoiceService>();
+        services.AddScoped<IUnpaidInvoiceExpirationService, UnpaidInvoiceExpirationService>();
 
         // ============================================
         // CheckoutService Dependencies (Part B of Plan)
@@ -610,8 +614,11 @@ public class ServiceTestFixture : IDisposable
             .Returns((decimal amount, string symbol) => $"{symbol}{amount:N2}");
         services.AddSingleton(currencyConversionServiceMock.Object);
 
-        // Register CheckoutService
+        // Register CheckoutService and decomposed collaborators
         // Important: This creates a proper Lazy<ICheckoutService> that resolves to the real service
+        services.AddScoped<IBasketCalculationService, BasketCalculationService>();
+        services.AddScoped<IOrderConfirmationService, OrderConfirmationService>();
+        services.AddScoped<ICheckoutProtocolStateService, CheckoutProtocolStateService>();
         services.AddScoped<ICheckoutService, CheckoutService>();
         services.AddScoped(sp => new Lazy<ICheckoutService>(() => sp.GetRequiredService<ICheckoutService>()));
         services.AddScoped<ICheckoutDiscountService, CheckoutDiscountService>();
@@ -1166,6 +1173,11 @@ public class ServiceTestFixture : IDisposable
                     .Setup(s => s.ExecuteWithContextAsync(It.IsAny<Func<MerchelloDbContext, Task<UpsellDashboardDto>>>()))
                     .Returns((Func<MerchelloDbContext, Task<UpsellDashboardDto>> func) => func(dbContext));
 
+                // Shipping option name lookup (for OrderConfirmationService / InvoiceService.GetShippingOptionNamesAsync)
+                scopeMock
+                    .Setup(s => s.ExecuteWithContextAsync(It.IsAny<Func<MerchelloDbContext, Task<Dictionary<Guid, string>>>>()))
+                    .Returns((Func<MerchelloDbContext, Task<Dictionary<Guid, string>>> func) => func(dbContext));
+
                 // Download link return types
                 scopeMock
                     .Setup(s => s.ExecuteWithContextAsync(It.IsAny<Func<MerchelloDbContext, Task<DownloadLink?>>>()))
@@ -1241,6 +1253,31 @@ public class ServiceTestFixture : IDisposable
                 scopeMock
                     .Setup(s => s.ExecuteWithContextAsync(It.IsAny<Func<MerchelloDbContext, Task<(Invoice? Invoice, Basket? Basket)>>>()))
                     .Returns((Func<MerchelloDbContext, Task<(Invoice? Invoice, Basket? Basket)>> func) => func(dbContext));
+
+                // MerchelloStore & TaxGroup return types (for MerchelloStoreSettingsService & StoreSetupService integration tests)
+                scopeMock
+                    .Setup(s => s.ExecuteWithContextAsync(It.IsAny<Func<MerchelloDbContext, Task<MerchelloStore>>>()))
+                    .Returns((Func<MerchelloDbContext, Task<MerchelloStore>> func) => func(dbContext));
+
+                scopeMock
+                    .Setup(s => s.ExecuteWithContextAsync(It.IsAny<Func<MerchelloDbContext, Task<MerchelloStore?>>>()))
+                    .Returns((Func<MerchelloDbContext, Task<MerchelloStore?>> func) => func(dbContext));
+
+                scopeMock
+                    .Setup(s => s.ExecuteWithContextAsync(It.IsAny<Func<MerchelloDbContext, Task<(MerchelloStore? Store, bool HasInvoices)>>>()))
+                    .Returns((Func<MerchelloDbContext, Task<(MerchelloStore? Store, bool HasInvoices)>> func) => func(dbContext));
+
+                scopeMock
+                    .Setup(s => s.ExecuteWithContextAsync(It.IsAny<Func<MerchelloDbContext, Task<List<TaxGroup>>>>()))
+                    .Returns((Func<MerchelloDbContext, Task<List<TaxGroup>>> func) => func(dbContext));
+
+                scopeMock
+                    .Setup(s => s.ExecuteWithContextAsync(It.IsAny<Func<MerchelloDbContext, Task<TaxGroup?>>>()))
+                    .Returns((Func<MerchelloDbContext, Task<TaxGroup?>> func) => func(dbContext));
+
+                scopeMock
+                    .Setup(s => s.ExecuteWithContextAsync(It.IsAny<Func<MerchelloDbContext, Task<List<WarehouseListDto>>>>()))
+                    .Returns((Func<MerchelloDbContext, Task<List<WarehouseListDto>>> func) => func(dbContext));
 
                 // Fulfilment service return types
                 scopeMock

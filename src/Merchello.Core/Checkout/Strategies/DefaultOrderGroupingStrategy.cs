@@ -5,6 +5,7 @@ using Merchello.Core.Checkout.Strategies.Interfaces;
 using Merchello.Core.Checkout.Strategies.Models;
 using Merchello.Core.Products.Extensions;
 using Merchello.Core.Products.Models;
+using Merchello.Core.Settings.Services.Interfaces;
 using Merchello.Core.Shipping.Extensions;
 using Merchello.Core.Shipping.Models;
 using Merchello.Core.Shipping.Providers;
@@ -15,6 +16,7 @@ using Merchello.Core.Warehouses.Services.Interfaces;
 using Merchello.Core.Warehouses.Services.Parameters;
 using Merchello.Core.Shared.Extensions;
 using Merchello.Core.Shared.Models;
+using Merchello.Core.Shared.Services.Interfaces;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 
@@ -33,9 +35,13 @@ public class DefaultOrderGroupingStrategy(
     IShippingProviderManager shippingProviderManager,
     IWarehouseProviderConfigService warehouseProviderConfigService,
     IOptions<MerchelloSettings> settings,
-    ILogger<DefaultOrderGroupingStrategy> logger) : IOrderGroupingStrategy
+    ILogger<DefaultOrderGroupingStrategy> logger,
+    IMerchelloStoreSettingsService? storeSettingsService = null,
+    ICurrencyService? currencyService = null) : IOrderGroupingStrategy
 {
     private readonly MerchelloSettings _settings = settings.Value;
+    private readonly IMerchelloStoreSettingsService? _storeSettingsService = storeSettingsService;
+    private readonly ICurrencyService? _currencyService = currencyService;
 
     /// <inheritdoc />
     public OrderGroupingStrategyMetadata Metadata => new(
@@ -53,6 +59,12 @@ public class DefaultOrderGroupingStrategy(
             logger.LogWarning("Shipping address must have a valid country code");
             return OrderGroupingResult.Fail("Shipping address must have a valid country code");
         }
+
+        var runtimeSettings = _storeSettingsService != null
+            ? await _storeSettingsService.GetRuntimeSettingsAsync(cancellationToken)
+            : null;
+        var isSimpleMode = runtimeSettings?.IsSimpleMode ?? false;
+        var storeCurrencyCode = runtimeSettings?.Merchello.StoreCurrencyCode ?? _settings.StoreCurrencyCode;
 
         // Get enabled provider keys for filtering shipping options
         var enabledProviders = await shippingProviderManager.GetEnabledProvidersAsync(cancellationToken) ?? [];
@@ -83,7 +95,8 @@ public class DefaultOrderGroupingStrategy(
             {
                 Product = product,
                 ShippingAddress = context.ShippingAddress,
-                Quantity = lineItem.Quantity
+                Quantity = lineItem.Quantity,
+                ReleasableReservations = context.ReleasableReservations
             }, cancellationToken);
 
             if (!selectionResult.Success)
@@ -127,7 +140,8 @@ public class DefaultOrderGroupingStrategy(
                     lineItem.GetSelectedOptions(),
                     lineItem.Quantity,
                     lineItem.Amount,
-                    enabledProviderKeys);
+                    enabledProviderKeys,
+                    isSimpleMode);
             }
             // Handle multi-warehouse fulfillment (split across multiple warehouses)
             else if (selectionResult.WarehouseAllocations.Any())
@@ -162,7 +176,8 @@ public class DefaultOrderGroupingStrategy(
                         selectedOptions,
                         allocatedQuantity,
                         lineItem.Amount,
-                        enabledProviderKeys);
+                        enabledProviderKeys,
+                        isSimpleMode);
                 }
             }
         }
@@ -175,12 +190,15 @@ public class DefaultOrderGroupingStrategy(
                 string.Join("; ", errors));
         }
 
-        // Recompute flat-rate option costs using grouped package weight.
-        // This ensures weight tiers are applied from the final per-group package set.
+        // Recompute flat-rate option costs using grouped package weight and postcode rules.
+        // This ensures weight tiers and postcode surcharges are applied from the final per-group package set.
         ApplyFlatRateWeightPricing(orderGroups, context);
 
+        // Apply per-warehouse flat-rate exclusions and markup overrides consistently with ShippingQuoteService.
+        await ApplyFlatRateWarehouseConfigAsync(orderGroups, storeCurrencyCode, cancellationToken);
+
         // Populate dynamic provider rates for each group
-        await PopulateDynamicProviderRatesAsync(orderGroups, context, cancellationToken);
+        await PopulateDynamicProviderRatesAsync(orderGroups, context, storeCurrencyCode, cancellationToken);
 
         var result = new OrderGroupingResult
         {
@@ -209,11 +227,16 @@ public class DefaultOrderGroupingStrategy(
         List<SelectedOption> selectedOptions,
         int quantity,
         decimal amount,
-        HashSet<string> enabledProviderKeys)
+        HashSet<string> enabledProviderKeys,
+        bool isSimpleMode)
     {
-        // Get allowed shipping options for this product based on restrictions
-        var baseShippingOptions = product.ShippingOptions.Any()
-            ? product.ShippingOptions
+        var groupDisplayName = isSimpleMode ? "Shipping" : $"Shipment from {warehouseName}";
+        // Get allowed shipping options for this product scoped to the selected warehouse
+        var productWarehouseOptions = product.ShippingOptions
+            .Where(so => so.WarehouseId == Guid.Empty || so.WarehouseId == warehouseId)
+            .ToList();
+        var baseShippingOptions = productWarehouseOptions.Count > 0
+            ? productWarehouseOptions
             : warehouseShippingOptions;
 
         var allowedShippingOptions = product.GetAllowedShippingOptions(baseShippingOptions).ToList();
@@ -263,7 +286,7 @@ public class DefaultOrderGroupingStrategy(
                 group = new OrderGroup
                 {
                     GroupId = GenerateDeterministicGroupId(warehouseId, optionIds),
-                    GroupName = $"Shipment from {warehouseName}",
+                    GroupName = groupDisplayName,
                     WarehouseId = warehouseId,
                     SelectedShippingOptionId = lineItemSelectionKey,
                     AvailableShippingOptions = shippingOptionsForGroup
@@ -298,7 +321,8 @@ public class DefaultOrderGroupingStrategy(
             var productSupportsSelected = !string.IsNullOrEmpty(groupSelectionKey) &&
                 (selectedOptionId.HasValue
                     ? resolvedAllowedShippingOptions.Any(so => so.ShippingOptionId == selectedOptionId.Value) // Flat-rate: check available options for destination
-                    : SelectionKeyExtensions.IsDynamicProvider(groupSelectionKey)); // Dynamic: always supported if product allows external carriers
+                    : SelectionKeyExtensions.IsDynamicProvider(groupSelectionKey) &&
+                      (product.ProductRoot?.AllowExternalCarrierShipping ?? true)); // Dynamic: only supported if product allows external carriers
 
             if (productSupportsSelected)
             {
@@ -314,7 +338,7 @@ public class DefaultOrderGroupingStrategy(
                     group = new OrderGroup
                     {
                         GroupId = GenerateDeterministicGroupId(warehouseId, resolvedAllowedShippingOptionIds),
-                        GroupName = $"Shipment from {warehouseName}",
+                        GroupName = groupDisplayName,
                         WarehouseId = warehouseId,
                         SelectedShippingOptionId = groupSelectionKey,
                         AvailableShippingOptions = resolvedAllowedShippingOptions
@@ -342,7 +366,7 @@ public class DefaultOrderGroupingStrategy(
                     group = new OrderGroup
                     {
                         GroupId = GenerateDeterministicGroupId(warehouseId, resolvedAllowedShippingOptionIds),
-                        GroupName = $"Shipment from {warehouseName}",
+                        GroupName = groupDisplayName,
                         WarehouseId = warehouseId,
                         AvailableShippingOptions = resolvedAllowedShippingOptions
                     };
@@ -393,6 +417,7 @@ public class DefaultOrderGroupingStrategy(
 
         var countryCode = context.ShippingAddress.CountryCode!;
         var regionCode = context.ShippingAddress.CountyState?.RegionCode;
+        var postalCode = context.ShippingAddress.PostalCode;
         var optionsById = BuildShippingOptionLookup(context);
 
         foreach (var group in orderGroups)
@@ -404,8 +429,9 @@ public class DefaultOrderGroupingStrategy(
 
             var totalWeightKg = BuildPackagesForGroup(group, context).Sum(p => p.WeightKg);
 
-            foreach (var optionInfo in group.AvailableShippingOptions)
+            for (var i = group.AvailableShippingOptions.Count - 1; i >= 0; i--)
             {
+                var optionInfo = group.AvailableShippingOptions[i];
                 if (!string.Equals(optionInfo.ProviderKey, "flat-rate", StringComparison.OrdinalIgnoreCase))
                 {
                     continue;
@@ -421,12 +447,100 @@ public class DefaultOrderGroupingStrategy(
                     shippingOption,
                     countryCode,
                     regionCode,
-                    totalWeightKg);
+                    totalWeightKg,
+                    postalCode);
 
                 if (resolved.HasValue)
                 {
                     optionInfo.Cost = Math.Max(0m, resolved.Value);
                 }
+                else
+                {
+                    group.AvailableShippingOptions.RemoveAt(i);
+                }
+            }
+        }
+    }
+
+    private async Task ApplyFlatRateWarehouseConfigAsync(
+        List<OrderGroup> orderGroups,
+        string storeCurrencyCode,
+        CancellationToken cancellationToken)
+    {
+        var warehouseIds = orderGroups
+            .Where(g => g.WarehouseId.HasValue)
+            .Select(g => g.WarehouseId!.Value)
+            .Distinct()
+            .ToList();
+
+        if (warehouseIds.Count == 0)
+        {
+            return;
+        }
+
+        var flatRateConfigsByWarehouse = new Dictionary<Guid, WarehouseProviderConfig>();
+        foreach (var warehouseId in warehouseIds)
+        {
+            var configs = await warehouseProviderConfigService.GetByWarehouseAsync(warehouseId, cancellationToken);
+            var flatRateConfig = configs?.FirstOrDefault(c =>
+                string.Equals(c.ProviderKey, "flat-rate", StringComparison.OrdinalIgnoreCase));
+            if (flatRateConfig != null)
+            {
+                flatRateConfigsByWarehouse[warehouseId] = flatRateConfig;
+            }
+        }
+
+        if (flatRateConfigsByWarehouse.Count == 0)
+        {
+            return;
+        }
+
+        foreach (var group in orderGroups)
+        {
+            if (!group.WarehouseId.HasValue ||
+                !flatRateConfigsByWarehouse.TryGetValue(group.WarehouseId.Value, out var config))
+            {
+                continue;
+            }
+
+            if (!config.IsEnabled)
+            {
+                group.AvailableShippingOptions.RemoveAll(o =>
+                    string.Equals(o.ProviderKey, "flat-rate", StringComparison.OrdinalIgnoreCase));
+            }
+            else
+            {
+                for (var i = group.AvailableShippingOptions.Count - 1; i >= 0; i--)
+                {
+                    var option = group.AvailableShippingOptions[i];
+                    if (!string.Equals(option.ProviderKey, "flat-rate", StringComparison.OrdinalIgnoreCase))
+                    {
+                        continue;
+                    }
+
+                    var serviceCode = $"flat-{option.ShippingOptionId}";
+                    if (config.IsServiceExcluded(serviceCode))
+                    {
+                        group.AvailableShippingOptions.RemoveAt(i);
+                        continue;
+                    }
+
+                    var markup = config.GetMarkupForService(serviceCode);
+                    if (markup != 0m)
+                    {
+                        var markedUpCost = Math.Max(0m, option.Cost * (1m + (markup / 100m)));
+                        option.Cost = _currencyService != null
+                            ? _currencyService.Round(markedUpCost, storeCurrencyCode)
+                            : Math.Round(markedUpCost, 2, MidpointRounding.AwayFromZero);
+                    }
+                }
+            }
+
+            if (!string.IsNullOrEmpty(group.SelectedShippingOptionId) &&
+                !SelectionKeyExtensions.IsDynamicProvider(group.SelectedShippingOptionId) &&
+                !group.AvailableShippingOptions.Any(o => o.SelectionKey == group.SelectedShippingOptionId))
+            {
+                group.SelectedShippingOptionId = null;
             }
         }
     }
@@ -440,11 +554,12 @@ public class DefaultOrderGroupingStrategy(
     private async Task PopulateDynamicProviderRatesAsync(
         List<OrderGroup> orderGroups,
         OrderGroupingContext context,
+        string storeCurrencyCode,
         CancellationToken cancellationToken)
     {
         foreach (var group in orderGroups.Where(g => g.WarehouseId.HasValue))
         {
-            await FetchDynamicRatesForGroupAsync(group, context, cancellationToken);
+            await FetchDynamicRatesForGroupAsync(group, context, storeCurrencyCode, cancellationToken);
         }
     }
 
@@ -455,6 +570,7 @@ public class DefaultOrderGroupingStrategy(
     private async Task FetchDynamicRatesForGroupAsync(
         OrderGroup group,
         OrderGroupingContext context,
+        string storeCurrencyCode,
         CancellationToken cancellationToken)
     {
         // Check if all products in this group allow external carrier shipping
@@ -522,7 +638,7 @@ public class DefaultOrderGroupingStrategy(
                     DestinationCountry = context.ShippingAddress.CountryCode!,
                     DestinationState = context.ShippingAddress.CountyState?.RegionCode,
                     DestinationPostal = context.ShippingAddress.PostalCode,
-                    Currency = _settings.StoreCurrencyCode
+                    Currency = storeCurrencyCode
                 },
                 cancellationToken);
 
@@ -741,12 +857,14 @@ public class DefaultOrderGroupingStrategy(
     {
         var countryCode = context.ShippingAddress.CountryCode!;
         var regionCode = context.ShippingAddress.CountyState?.RegionCode;
+        var postalCode = context.ShippingAddress.PostalCode;
 
         var eligibleOptions = shippingOptionEligibilityService.GetEligibleOptions(
             shippingOptions,
             countryCode,
             regionCode,
-            enabledProviderKeys);
+            enabledProviderKeys,
+            postalCode: postalCode);
 
         return eligibleOptions
             .Where(x => x.Cost.HasValue)
@@ -758,7 +876,12 @@ public class DefaultOrderGroupingStrategy(
                 DaysTo = x.Option.DaysTo,
                 IsNextDay = x.Option.IsNextDay,
                 Cost = x.Cost!.Value,
-                ProviderKey = x.Option.ProviderKey
+                ProviderKey = x.Option.ProviderKey,
+                AllowsDeliveryDateSelection = x.Option.AllowsDeliveryDateSelection,
+                MinDeliveryDays = x.Option.MinDeliveryDays,
+                MaxDeliveryDays = x.Option.MaxDeliveryDays,
+                AllowedDaysOfWeek = x.Option.AllowedDaysOfWeek,
+                IsDeliveryDateGuaranteed = x.Option.IsDeliveryDateGuaranteed
             })
             .ToList();
     }

@@ -112,7 +112,17 @@ public static class DisplayCurrencyExtensions
                     ? basket.LineItems.FirstOrDefault(p => p.Sku == li.DependantLineItemSku)
                     : null;
                 var discountAmount = ResolveDiscountAmount(li, linkedItem, basket.SubTotal);
-                if (effectiveContext.DisplayPricesIncTax && linkedItem is { IsTaxable: true, TaxRate: > 0 })
+                if (li.IsShippingDiscount())
+                {
+                    if (effectiveContext.DisplayPricesIncTax &&
+                        effectiveContext.IsShippingTaxable &&
+                        effectiveContext.ShippingTaxRate.HasValue &&
+                        effectiveContext.ShippingTaxRate.Value > 0)
+                    {
+                        discountAmount *= TaxMultiplier(effectiveContext.ShippingTaxRate.Value);
+                    }
+                }
+                else if (effectiveContext.DisplayPricesIncTax && linkedItem is { IsTaxable: true, TaxRate: > 0 })
                 {
                     discountAmount *= TaxMultiplier(linkedItem.TaxRate);
                 }

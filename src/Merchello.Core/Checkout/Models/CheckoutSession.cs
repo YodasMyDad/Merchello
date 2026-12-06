@@ -23,7 +23,7 @@ public class CheckoutSession
     /// <summary>
     /// Whether shipping address is same as billing
     /// </summary>
-    public bool ShippingSameAsBilling { get; set; }
+    public bool ShippingSameAsBilling { get; set; } = true;
 
     /// <summary>
     /// Selected shipping option per warehouse shipping group.

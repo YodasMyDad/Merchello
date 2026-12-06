@@ -174,5 +174,22 @@ public interface IInvoiceService
     /// <param name="cancellationToken">Cancellation token</param>
     /// <returns>The unpaid invoice if found, null otherwise</returns>
     Task<Invoice?> GetUnpaidInvoiceForBasketAsync(Guid basketId, CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Returns true if the basket has any prior unpaid checkout invoice holding releasable stock reservations
+    /// that will be superseded atomically when a new invoice is created for this basket.
+    /// </summary>
+    Task<bool> HasReleasableUnpaidInvoiceReservationsAsync(Guid basketId, CancellationToken cancellationToken = default)
+        => Task.FromResult(false);
+
+    /// <summary>
+    /// Gets stock reservations held by prior unpaid, cancellable checkout invoices for this basket,
+    /// keyed by (ProductId, WarehouseId). Used to prevent a shopper's own unpaid reservation on the
+    /// last remaining unit from locking them out when editing shipping or retrying payment.
+    /// </summary>
+    Task<Dictionary<(Guid ProductId, Guid WarehouseId), int>> GetReleasableUnpaidInvoiceReservationsAsync(
+        Guid basketId,
+        CancellationToken cancellationToken = default)
+        => Task.FromResult(new Dictionary<(Guid ProductId, Guid WarehouseId), int>());
 }
 

@@ -420,6 +420,24 @@ public class PayPalPaymentProvider(
         {
             var ordersController = _client.OrdersController;
 
+            // Validate order binding (invoice, currency, amount) before capturing funds.
+            var existingOrderResponse = await ordersController.GetOrderAsync(new GetOrderInput { Id = orderId });
+            var existingOrder = existingOrderResponse.Data;
+            if (existingOrder is null)
+            {
+                return PaymentResult.Failed("PayPal order not found.");
+            }
+
+            var preCaptureValidationError = ValidatePayPalOrderAgainstExpected(
+                existingOrder,
+                request.InvoiceId,
+                request.Amount,
+                request.CurrencyCode);
+            if (preCaptureValidationError != null)
+            {
+                return PaymentResult.Failed(preCaptureValidationError, "ORDER_MISMATCH");
+            }
+
             // Capture the approved order
             var captureInput = new CaptureOrderInput()
             {
@@ -439,8 +457,14 @@ public class PayPalPaymentProvider(
             if (order.Status == OrderStatus.Completed)
             {
                 // Extract capture details
-                var capture = order.PurchaseUnits?.FirstOrDefault()?
-                    .Payments?.Captures?.FirstOrDefault();
+                var purchaseUnit = order.PurchaseUnits?.FirstOrDefault();
+                var capture = purchaseUnit?.Payments?.Captures?.FirstOrDefault();
+                if (capture?.Status is not null && capture.Status != CaptureStatus.Completed)
+                {
+                    return capture.Status == CaptureStatus.Pending
+                        ? PaymentResult.Pending(capture.Id ?? order.Id ?? orderId, request.Amount ?? 0m)
+                        : PaymentResult.Failed($"PayPal capture status was {capture.Status}.");
+                }
 
                 var transactionId = capture?.Id ?? order.Id ?? orderId;
                 var capturedAmount = decimal.TryParse(
@@ -450,6 +474,17 @@ public class PayPalPaymentProvider(
                     out var amt)
                     ? amt
                     : request.Amount ?? 0;
+
+                var capturedCurrency = capture?.Amount?.CurrencyCode ?? purchaseUnit?.Amount?.CurrencyCode;
+                var postCaptureValidationError = ValidatePayPalCapturedAmountAndCurrency(
+                    capturedAmount,
+                    capturedCurrency,
+                    request.Amount,
+                    request.CurrencyCode);
+                if (postCaptureValidationError != null)
+                {
+                    return PaymentResult.Failed(postCaptureValidationError, "AMOUNT_MISMATCH");
+                }
 
                 VaultConfirmResult? vaultDetails = null;
                 if (request.SavePaymentMethod)
@@ -597,6 +632,24 @@ public class PayPalPaymentProvider(
         {
             var ordersController = _client.OrdersController;
 
+            // Inspect the order before capture to prevent currency/amount mismatch against the final invoice.
+            var existingOrderResponse = await ordersController.GetOrderAsync(new GetOrderInput { Id = request.PaymentToken });
+            var existingOrder = existingOrderResponse.Data;
+            if (existingOrder is null)
+            {
+                return ExpressCheckoutResult.Failed("PayPal order not found.");
+            }
+
+            var preCaptureError = ValidatePayPalOrderAgainstExpected(
+                existingOrder,
+                expectedInvoiceId: Guid.Empty, // Express orders may be created before the invoice exists
+                expectedAmount: request.Amount,
+                expectedCurrency: request.Currency);
+            if (preCaptureError != null)
+            {
+                return ExpressCheckoutResult.Failed(preCaptureError, "AMOUNT_MISMATCH");
+            }
+
             // Capture the approved order
             // The PaymentToken is the PayPal Order ID that was approved
             var captureInput = new CaptureOrderInput()
@@ -616,8 +669,12 @@ public class PayPalPaymentProvider(
             if (order.Status == OrderStatus.Completed)
             {
                 // Extract capture details
-                var capture = order.PurchaseUnits?.FirstOrDefault()?
-                    .Payments?.Captures?.FirstOrDefault();
+                var purchaseUnit = order.PurchaseUnits?.FirstOrDefault();
+                var capture = purchaseUnit?.Payments?.Captures?.FirstOrDefault();
+                if (capture?.Status is not null && capture.Status != CaptureStatus.Completed)
+                {
+                    return ExpressCheckoutResult.Failed($"PayPal capture status was {capture.Status}.");
+                }
 
                 var transactionId = capture?.Id ?? order.Id ?? request.PaymentToken;
                 var capturedAmount = decimal.TryParse(
@@ -627,6 +684,17 @@ public class PayPalPaymentProvider(
                     out var amt)
                     ? amt
                     : request.Amount;
+
+                var capturedCurrency = capture?.Amount?.CurrencyCode ?? purchaseUnit?.Amount?.CurrencyCode;
+                var postCaptureError = ValidatePayPalCapturedAmountAndCurrency(
+                    capturedAmount,
+                    capturedCurrency,
+                    request.Amount,
+                    request.Currency);
+                if (postCaptureError != null)
+                {
+                    return ExpressCheckoutResult.Failed(postCaptureError, "AMOUNT_MISMATCH");
+                }
 
                 return ExpressCheckoutResult.Completed(
                     transactionId: transactionId,
@@ -2183,6 +2251,76 @@ public class PayPalPaymentProvider(
         }
 
         return PayPalZeroDecimalCurrencies.Contains(currencyCode) ? 0 : 2;
+    }
+
+    private string? ValidatePayPalOrderAgainstExpected(
+        PaypalServerSdk.Standard.Models.Order order,
+        Guid expectedInvoiceId,
+        decimal? expectedAmount,
+        string? expectedCurrency)
+    {
+        var purchaseUnit = order.PurchaseUnits?.FirstOrDefault();
+        if (purchaseUnit == null)
+        {
+            return "PayPal order contains no purchase unit.";
+        }
+
+        if (expectedInvoiceId != Guid.Empty)
+        {
+            var orderInvoiceRef = purchaseUnit.CustomId ?? purchaseUnit.ReferenceId;
+            if (!string.IsNullOrWhiteSpace(orderInvoiceRef) &&
+                Guid.TryParse(orderInvoiceRef, out var parsedInvoiceId) &&
+                parsedInvoiceId != Guid.Empty &&
+                parsedInvoiceId != expectedInvoiceId)
+            {
+                return "PayPal order does not match this invoice.";
+            }
+        }
+
+        if (decimal.TryParse(
+                purchaseUnit.Amount?.MValue,
+                NumberStyles.Number,
+                CultureInfo.InvariantCulture,
+                out var orderAmount))
+        {
+            var amountError = ValidatePayPalCapturedAmountAndCurrency(
+                orderAmount,
+                purchaseUnit.Amount?.CurrencyCode,
+                expectedAmount,
+                expectedCurrency);
+            if (amountError != null)
+            {
+                return amountError;
+            }
+        }
+
+        return null;
+    }
+
+    private string? ValidatePayPalCapturedAmountAndCurrency(
+        decimal actualAmount,
+        string? actualCurrency,
+        decimal? expectedAmount,
+        string? expectedCurrency)
+    {
+        if (!string.IsNullOrWhiteSpace(expectedCurrency) &&
+            !string.IsNullOrWhiteSpace(actualCurrency) &&
+            !string.Equals(actualCurrency, expectedCurrency, StringComparison.OrdinalIgnoreCase))
+        {
+            return $"PayPal currency mismatch: expected {expectedCurrency.ToUpperInvariant()}, got {actualCurrency.ToUpperInvariant()}.";
+        }
+
+        if (expectedAmount.HasValue)
+        {
+            var decimals = GetPayPalDecimalPlaces(expectedCurrency ?? actualCurrency);
+            var tolerance = decimals == 0 ? 1m : 0.01m;
+            if (Math.Abs(actualAmount - expectedAmount.Value) > tolerance)
+            {
+                return $"PayPal amount mismatch: expected {expectedAmount.Value:F2}, got {actualAmount:F2}.";
+            }
+        }
+
+        return null;
     }
 
     private static string TruncateRequestId(string key) =>

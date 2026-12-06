@@ -4,9 +4,11 @@ using Merchello.Core.Checkout;
 using Merchello.Core.Checkout.Models;
 using Merchello.Core.Data;
 using Merchello.Core.Email;
+using Merchello.Core.Products.Models;
 using Merchello.Core.Settings.Dtos;
 using Merchello.Core.Settings.Models;
 using Merchello.Core.Settings.Services.Interfaces;
+using Merchello.Core.Settings.Services.Parameters;
 using Merchello.Core.Shared.Extensions;
 using Merchello.Core.Shared.Models;
 using Merchello.Core.Shared.Services.Interfaces;
@@ -48,7 +50,8 @@ public class MerchelloStoreSettingsService(
     public async Task<StoreConfigurationDto> GetStoreConfigurationAsync(CancellationToken ct = default)
     {
         var store = await ResolveStoreAsync(DefaultStoreKey, ct);
-        return MapToConfigurationDto(store);
+        var isCurrencyLocked = await HasAnyInvoicesAsync(ct);
+        return MapToConfigurationDto(store, isCurrencyLocked);
     }
 
     public MerchelloStoreRuntimeSettings GetRuntimeSettings() =>
@@ -68,6 +71,8 @@ public class MerchelloStoreSettingsService(
         var ucpSection = store.Ucp ?? new MerchelloStoreUcpSettings();
 
         var merchello = CloneMerchelloSettings(merchelloOptions.CurrentValue);
+        merchello.StoreCurrencyCode = ResolveCurrencyCode(store.StoreCurrencyCode);
+        merchello.DefaultShippingCountry = ResolveDefaultShippingCountry(store.DefaultShippingCountry);
         merchello.InvoiceNumberPrefix = store.InvoiceNumberPrefix;
         merchello.DisplayPricesIncTax = store.DisplayPricesIncTax;
         merchello.ShowStockLevels = store.ShowStockLevels;
@@ -128,6 +133,11 @@ public class MerchelloStoreSettingsService(
 
         return new MerchelloStoreRuntimeSettings
         {
+            StoreMode = store.StoreMode,
+            DefaultWarehouseId = store.DefaultWarehouseId,
+            SetupCompleted = store.SetupCompleted,
+            SetupCompletedUtc = store.SetupCompletedUtc,
+            GettingStartedDismissed = store.GettingStartedDismissed,
             Merchello = merchello,
             Checkout = checkout,
             AbandonedCheckout = abandonedCheckout,
@@ -155,6 +165,19 @@ public class MerchelloStoreSettingsService(
             return result;
         }
 
+        var existingStore = await ResolveStoreAsync(DefaultStoreKey, ct);
+        var currentCurrency = ResolveCurrencyCode(existingStore.StoreCurrencyCode);
+        var requestedCurrency = NormalizeCurrencyCode(configuration.Store?.StoreCurrencyCode);
+        var isCurrencyChanging = requestedCurrency != null &&
+            !string.Equals(requestedCurrency, currentCurrency, StringComparison.OrdinalIgnoreCase);
+
+        var hasInvoices = await HasAnyInvoicesAsync(ct);
+        if (isCurrencyChanging && hasInvoices)
+        {
+            result.AddErrorMessage("Store currency cannot be changed after orders have been created.");
+            return result;
+        }
+
         // Single-store configuration always persists under the canonical default key
         // so client payloads cannot create unreachable orphan rows.
         const string normalizedStoreKey = DefaultStoreKey;
@@ -164,9 +187,288 @@ public class MerchelloStoreSettingsService(
 
         await cacheService.RemoveByTagAsync(Constants.CacheTags.StoreSettings, ct);
         await cacheService.RemoveByTagAsync(ProtocolsCacheTag, ct);
+        if (isCurrencyChanging)
+        {
+            await cacheService.RemoveByTagAsync(Constants.CacheTags.ExchangeRates, ct);
+        }
 
         logger.LogInformation("Saved store configuration for key {StoreKey}", normalizedStoreKey);
-        result.ResultObject = MapToConfigurationDto(persisted);
+        result.ResultObject = MapToConfigurationDto(persisted, hasInvoices);
+        return result;
+    }
+
+    public async Task<CrudResult<StoreConfigurationDto>> SwitchStoreModeAsync(
+        StoreMode targetMode,
+        CancellationToken ct = default)
+    {
+        var result = new CrudResult<StoreConfigurationDto>();
+        const string normalizedStoreKey = DefaultStoreKey;
+
+        using var scope = efCoreScopeProvider.CreateScope();
+        var outcome = await scope.ExecuteWithContextAsync(async db =>
+        {
+            var warehouseIds = await db.Warehouses
+                .AsNoTracking()
+                .OrderBy(w => w.DateCreated)
+                .Select(w => w.Id)
+                .ToListAsync(ct);
+
+            if (targetMode == StoreMode.Simple && warehouseIds.Count > 1)
+            {
+                result.AddErrorMessage(
+                    $"Cannot switch to Simple Mode while {warehouseIds.Count} warehouses exist. Consolidate to a single warehouse first.");
+                return (Store: (MerchelloStore?)null, HasInvoices: false);
+            }
+
+            var store = await db.MerchelloStores
+                .FirstOrDefaultAsync(x => x.StoreKey == normalizedStoreKey, ct);
+            if (store == null)
+            {
+                store = CreateDefaultStore(normalizedStoreKey);
+                store.DateCreatedUtc = DateTime.UtcNow;
+                db.MerchelloStores.Add(store);
+            }
+
+            store.StoreMode = targetMode;
+            if (targetMode == StoreMode.Simple && warehouseIds.Count == 1)
+            {
+                var singleWarehouseId = warehouseIds[0];
+                store.DefaultWarehouseId = singleWarehouseId;
+
+                // Ensure any physical products missing a warehouse link are attached to the managed default warehouse.
+                var unlinkedRoots = await db.RootProducts
+                    .Where(pr => !pr.IsDigitalProduct && !pr.ProductRootWarehouses.Any())
+                    .Include(pr => pr.Products)
+                        .ThenInclude(p => p.ProductWarehouses)
+                    .ToListAsync(ct);
+
+                foreach (var root in unlinkedRoots)
+                {
+                    db.ProductRootWarehouses.Add(new ProductRootWarehouse
+                    {
+                        ProductRootId = root.Id,
+                        WarehouseId = singleWarehouseId,
+                        PriorityOrder = 1
+                    });
+
+                    foreach (var variant in root.Products)
+                    {
+                        if (!variant.ProductWarehouses.Any(pw => pw.WarehouseId == singleWarehouseId))
+                        {
+                            db.ProductWarehouses.Add(new ProductWarehouse
+                            {
+                                ProductId = variant.Id,
+                                WarehouseId = singleWarehouseId,
+                                TrackStock = false
+                            });
+                        }
+                    }
+                }
+            }
+
+            store.DateUpdatedUtc = DateTime.UtcNow;
+            await db.SaveChangesAsync(ct);
+
+            var hasInvoices = await db.Invoices.AsNoTracking().AnyAsync(ct);
+            return (Store: store, HasInvoices: hasInvoices);
+        });
+
+        if (!result.Success || outcome.Store == null)
+        {
+            return result;
+        }
+
+        scope.Complete();
+        EnsureStoreSections(outcome.Store);
+        await cacheService.RemoveByTagAsync(Constants.CacheTags.StoreSettings, ct);
+
+        logger.LogInformation("Switched store mode to {StoreMode}", targetMode);
+        result.ResultObject = MapToConfigurationDto(outcome.Store, outcome.HasInvoices);
+        return result;
+    }
+
+    public async Task<CrudResult<StoreConfigurationDto>> ApplySetupStateAsync(
+        ApplyStoreSetupParameters parameters,
+        CancellationToken ct = default)
+    {
+        var result = new CrudResult<StoreConfigurationDto>();
+        if (parameters == null)
+        {
+            result.AddErrorMessage("Setup parameters are required.");
+            return result;
+        }
+
+        var normalizedCurrency = NormalizeCurrencyCode(parameters.StoreCurrencyCode);
+        if (normalizedCurrency == null)
+        {
+            result.AddErrorMessage("A valid 3-letter ISO currency code is required.");
+            return result;
+        }
+
+        var normalizedCountry = NormalizeCountryCode(parameters.DefaultShippingCountry);
+        if (!string.IsNullOrWhiteSpace(parameters.DefaultShippingCountry) && normalizedCountry == null)
+        {
+            result.AddErrorMessage("Default shipping country must be a valid 2-letter ISO country code.");
+            return result;
+        }
+
+        var existingStore = await ResolveStoreAsync(DefaultStoreKey, ct);
+        var currentCurrency = ResolveCurrencyCode(existingStore.StoreCurrencyCode);
+        var isCurrencyChanging = !string.Equals(normalizedCurrency, currentCurrency, StringComparison.OrdinalIgnoreCase);
+        var hasInvoices = await HasAnyInvoicesAsync(ct);
+        if (isCurrencyChanging && hasInvoices)
+        {
+            result.AddErrorMessage("Store currency cannot be changed after orders have been created.");
+            return result;
+        }
+
+        const string normalizedStoreKey = DefaultStoreKey;
+        var now = DateTime.UtcNow;
+
+        using var scope = efCoreScopeProvider.CreateScope();
+        var persisted = await scope.ExecuteWithContextAsync(async db =>
+        {
+            var store = await db.MerchelloStores
+                .FirstOrDefaultAsync(x => x.StoreKey == normalizedStoreKey, ct);
+            if (store == null)
+            {
+                store = CreateDefaultStore(normalizedStoreKey);
+                store.DateCreatedUtc = now;
+                db.MerchelloStores.Add(store);
+            }
+
+            store.StoreMode = parameters.StoreMode;
+            if (parameters.DefaultWarehouseId.HasValue)
+            {
+                store.DefaultWarehouseId = parameters.DefaultWarehouseId;
+            }
+
+            store.SetupCompleted = true;
+            store.SetupCompletedUtc ??= now;
+            store.StoreCurrencyCode = normalizedCurrency;
+            store.DefaultShippingCountry = normalizedCountry;
+            store.StoreName = string.IsNullOrWhiteSpace(parameters.StoreName) ? "Acme Store" : parameters.StoreName.Trim();
+            store.StoreEmail = NullIfWhiteSpace(parameters.StoreEmail);
+            store.StorePhone = NullIfWhiteSpace(parameters.StorePhone);
+            store.StoreWebsiteUrl = NullIfWhiteSpace(parameters.StoreWebsiteUrl);
+            if (!string.IsNullOrWhiteSpace(parameters.StoreAddress))
+            {
+                store.StoreAddress = parameters.StoreAddress.Trim();
+            }
+
+            store.DisplayPricesIncTax = parameters.DisplayPricesIncTax;
+            store.ShowStockLevels = parameters.ShowStockLevels;
+            store.LowStockThreshold = Math.Max(0, parameters.LowStockThreshold);
+            if (!string.IsNullOrWhiteSpace(parameters.InvoiceNumberPrefix))
+            {
+                store.InvoiceNumberPrefix = parameters.InvoiceNumberPrefix.Trim();
+            }
+
+            store.DateUpdatedUtc = now;
+            await db.SaveChangesAsync(ct);
+            return store;
+        });
+        scope.Complete();
+
+        EnsureStoreSections(persisted);
+        await cacheService.RemoveByTagAsync(Constants.CacheTags.StoreSettings, ct);
+        await cacheService.RemoveByTagAsync(ProtocolsCacheTag, ct);
+        if (isCurrencyChanging)
+        {
+            await cacheService.RemoveByTagAsync(Constants.CacheTags.ExchangeRates, ct);
+        }
+
+        logger.LogInformation(
+            "Applied initial store setup: Mode={StoreMode}, Currency={Currency}, Country={Country}, DefaultWarehouseId={WarehouseId}",
+            persisted.StoreMode,
+            persisted.StoreCurrencyCode,
+            persisted.DefaultShippingCountry,
+            persisted.DefaultWarehouseId);
+
+        result.ResultObject = MapToConfigurationDto(persisted, hasInvoices);
+        return result;
+    }
+
+    public async Task<CrudResult<StoreConfigurationDto>> MarkSetupSkippedAsync(CancellationToken ct = default)
+    {
+        var result = new CrudResult<StoreConfigurationDto>();
+        const string normalizedStoreKey = DefaultStoreKey;
+        var now = DateTime.UtcNow;
+
+        using var scope = efCoreScopeProvider.CreateScope();
+        var outcome = await scope.ExecuteWithContextAsync(async db =>
+        {
+            var store = await db.MerchelloStores
+                .FirstOrDefaultAsync(x => x.StoreKey == normalizedStoreKey, ct);
+            if (store == null)
+            {
+                store = CreateDefaultStore(normalizedStoreKey);
+                store.DateCreatedUtc = now;
+                db.MerchelloStores.Add(store);
+            }
+
+            store.SetupCompleted = true;
+            store.SetupCompletedUtc ??= now;
+
+            if (!store.DefaultWarehouseId.HasValue)
+            {
+                var warehouseIds = await db.Warehouses
+                    .AsNoTracking()
+                    .OrderBy(w => w.DateCreated)
+                    .Select(w => w.Id)
+                    .Take(2)
+                    .ToListAsync(ct);
+                if (warehouseIds.Count == 1)
+                {
+                    store.DefaultWarehouseId = warehouseIds[0];
+                }
+                else if (warehouseIds.Count > 1)
+                {
+                    store.StoreMode = StoreMode.Advanced;
+                    store.DefaultWarehouseId = warehouseIds[0];
+                }
+            }
+
+            store.DateUpdatedUtc = now;
+            await db.SaveChangesAsync(ct);
+            var hasInvoices = await db.Invoices.AsNoTracking().AnyAsync(ct);
+            return (Store: store, HasInvoices: hasInvoices);
+        });
+        scope.Complete();
+
+        EnsureStoreSections(outcome.Store);
+        await cacheService.RemoveByTagAsync(Constants.CacheTags.StoreSettings, ct);
+        result.ResultObject = MapToConfigurationDto(outcome.Store, outcome.HasInvoices);
+        return result;
+    }
+
+    public async Task<CrudResult<bool>> SetGettingStartedDismissedAsync(bool dismissed, CancellationToken ct = default)
+    {
+        var result = new CrudResult<bool>();
+        const string normalizedStoreKey = DefaultStoreKey;
+        var now = DateTime.UtcNow;
+
+        using var scope = efCoreScopeProvider.CreateScope();
+        await scope.ExecuteWithContextAsync(async db =>
+        {
+            var store = await db.MerchelloStores
+                .FirstOrDefaultAsync(x => x.StoreKey == normalizedStoreKey, ct);
+            if (store == null)
+            {
+                store = CreateDefaultStore(normalizedStoreKey);
+                store.DateCreatedUtc = now;
+                db.MerchelloStores.Add(store);
+            }
+
+            store.GettingStartedDismissed = dismissed;
+            store.DateUpdatedUtc = now;
+            await db.SaveChangesAsync(ct);
+            return true;
+        });
+        scope.Complete();
+
+        await cacheService.RemoveByTagAsync(Constants.CacheTags.StoreSettings, ct);
+        result.ResultObject = dismissed;
         return result;
     }
 
@@ -244,9 +546,49 @@ public class MerchelloStoreSettingsService(
             {
                 using var scope = efCoreScopeProvider.CreateScope();
                 var store = await scope.ExecuteWithContextAsync(async db =>
-                    await db.MerchelloStores
+                {
+                    var existing = await db.MerchelloStores
                         .AsNoTracking()
-                        .FirstOrDefaultAsync(x => x.StoreKey == normalized, token));
+                        .FirstOrDefaultAsync(x => x.StoreKey == normalized, token);
+
+                    // Auto-detect existing upgraded/seeded stores when setup hasn't explicitly completed.
+                    if (existing == null || !existing.SetupCompleted)
+                    {
+                        var warehouseIds = await db.Warehouses
+                            .AsNoTracking()
+                            .OrderBy(w => w.DateCreated)
+                            .Select(w => w.Id)
+                            .Take(2)
+                            .ToListAsync(token);
+
+                        var hasProducts = await db.RootProducts
+                            .AsNoTracking()
+                            .AnyAsync(token);
+
+                        if (warehouseIds.Count > 1)
+                        {
+                            existing ??= CreateDefaultStore(normalized);
+                            existing.StoreMode = StoreMode.Advanced;
+                            existing.SetupCompleted = true;
+                            existing.DefaultWarehouseId ??= warehouseIds[0];
+                        }
+                        else if (warehouseIds.Count == 1 && hasProducts)
+                        {
+                            existing ??= CreateDefaultStore(normalized);
+                            existing.SetupCompleted = true;
+                            existing.DefaultWarehouseId ??= warehouseIds[0];
+                        }
+                        else if (warehouseIds.Count == 1 &&
+                                 existing != null &&
+                                 existing.StoreMode == StoreMode.Simple &&
+                                 !existing.DefaultWarehouseId.HasValue)
+                        {
+                            existing.DefaultWarehouseId = warehouseIds[0];
+                        }
+                    }
+
+                    return existing;
+                });
                 scope.Complete();
 
                 if (store != null)
@@ -280,7 +622,25 @@ public class MerchelloStoreSettingsService(
         }
     }
 
-    private StoreConfigurationDto MapToConfigurationDto(MerchelloStore store)
+    private async Task<bool> HasAnyInvoicesAsync(CancellationToken ct)
+    {
+        try
+        {
+            using var scope = efCoreScopeProvider.CreateScope();
+            var task = scope.ExecuteWithContextAsync(async db =>
+                await db.Invoices.AsNoTracking().AnyAsync(ct));
+            var hasInvoices = task != null && await task;
+            scope.Complete();
+            return hasInvoices;
+        }
+        catch (Exception ex)
+        {
+            logger.LogWarning(ex, "Failed to check invoice existence for currency lock.");
+            return false;
+        }
+    }
+
+    private StoreConfigurationDto MapToConfigurationDto(MerchelloStore store, bool isCurrencyLocked = false)
     {
         var reminders = store.InvoiceReminders ?? new MerchelloStoreInvoiceRemindersSettings();
         var policies = store.Policies ?? new MerchelloStorePoliciesSettings();
@@ -306,7 +666,13 @@ public class MerchelloStoreSettingsService(
                 LogoUrl = mediaUrlResolver.ResolveMediaUrl(store.StoreLogoMediaKey),
                 DisplayPricesIncTax = store.DisplayPricesIncTax,
                 ShowStockLevels = store.ShowStockLevels,
-                LowStockThreshold = store.LowStockThreshold
+                LowStockThreshold = store.LowStockThreshold,
+                StoreCurrencyCode = ResolveCurrencyCode(store.StoreCurrencyCode),
+                DefaultShippingCountry = ResolveDefaultShippingCountry(store.DefaultShippingCountry),
+                IsCurrencyLocked = isCurrencyLocked,
+                StoreMode = FormatStoreMode(store.StoreMode),
+                DefaultWarehouseId = store.DefaultWarehouseId,
+                SetupCompleted = store.SetupCompleted
             },
             InvoiceReminders = new StoreConfigurationInvoiceRemindersDto
             {
@@ -436,6 +802,18 @@ public class MerchelloStoreSettingsService(
             if (storePanel.Address != null && storePanel.Address.Length > MaxStoreAddressLength)
             {
                 result.AddErrorMessage($"Store address must be {MaxStoreAddressLength} characters or fewer.");
+            }
+
+            if (!string.IsNullOrWhiteSpace(storePanel.StoreCurrencyCode) &&
+                NormalizeCurrencyCode(storePanel.StoreCurrencyCode) == null)
+            {
+                result.AddErrorMessage("Store currency code must be a valid 3-letter ISO 4217 code (e.g., USD, GBP, EUR).");
+            }
+
+            if (!string.IsNullOrWhiteSpace(storePanel.DefaultShippingCountry) &&
+                NormalizeCountryCode(storePanel.DefaultShippingCountry) == null)
+            {
+                result.AddErrorMessage("Default shipping country must be a valid 2-letter ISO country code (e.g., US, GB).");
             }
         }
 
@@ -567,6 +945,16 @@ public class MerchelloStoreSettingsService(
             ? "123 Commerce Street\nNew York, NY 10001\nUnited States"
             : storePanel.Address;
         store.StoreLogoMediaKey = storePanel.LogoMediaKey;
+        var normalizedCurrency = NormalizeCurrencyCode(storePanel.StoreCurrencyCode);
+        if (normalizedCurrency != null)
+        {
+            store.StoreCurrencyCode = normalizedCurrency;
+        }
+
+        if (storePanel.DefaultShippingCountry != null)
+        {
+            store.DefaultShippingCountry = NormalizeCountryCode(storePanel.DefaultShippingCountry);
+        }
         store.Ucp = new MerchelloStoreUcpSettings
         {
             TermsUrl = NullIfWhiteSpace(ucp.TermsUrl),
@@ -892,6 +1280,40 @@ public class MerchelloStoreSettingsService(
 
         return null;
     }
+
+    private string ResolveCurrencyCode(string? configuredCurrencyCode) =>
+        NormalizeCurrencyCode(configuredCurrencyCode)
+        ?? NormalizeCurrencyCode(merchelloOptions.CurrentValue.StoreCurrencyCode)
+        ?? "USD";
+
+    private string? ResolveDefaultShippingCountry(string? configuredCountryCode) =>
+        NormalizeCountryCode(configuredCountryCode)
+        ?? NormalizeCountryCode(merchelloOptions.CurrentValue.DefaultShippingCountry);
+
+    private static string? NormalizeCurrencyCode(string? value)
+    {
+        var trimmed = NullIfWhiteSpace(value);
+        if (trimmed == null || trimmed.Length != 3 || !trimmed.All(char.IsAsciiLetter))
+        {
+            return null;
+        }
+
+        return trimmed.ToUpperInvariant();
+    }
+
+    private static string? NormalizeCountryCode(string? value)
+    {
+        var trimmed = NullIfWhiteSpace(value);
+        if (trimmed == null || trimmed.Length != 2 || !trimmed.All(char.IsAsciiLetter))
+        {
+            return null;
+        }
+
+        return trimmed.ToUpperInvariant();
+    }
+
+    private static string FormatStoreMode(StoreMode mode) =>
+        mode == StoreMode.Advanced ? "advanced" : "simple";
 
     private static string? NullIfWhiteSpace(string? value) =>
         string.IsNullOrWhiteSpace(value) ? null : value.Trim();

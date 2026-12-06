@@ -549,3 +549,42 @@ export function getUpsellsListHref(): string {
 export function navigateToUpsellsList(): void {
   navigateToMerchelloWorkspace(UPSELLS_ENTITY_TYPE, "edit/upsells");
 }
+
+// ============================================
+// Setup, Settings, Shipping & Providers Navigation
+// ============================================
+
+export const ROOT_ENTITY_TYPE = "merchello-root";
+export const SHIPPING_ENTITY_TYPE = "merchello-shipping";
+export const PROVIDERS_ENTITY_TYPE = "merchello-providers";
+
+export function getStoreSettingsHref(): string {
+  return getMerchelloWorkspaceHref(ROOT_ENTITY_TYPE, "edit/root");
+}
+
+export function getSimpleShippingHref(): string {
+  return getMerchelloWorkspaceHref(SHIPPING_ENTITY_TYPE, "edit/shipping");
+}
+
+export function getProvidersViewHref(pathname: "payments" | "shipping" | "tax" | "fulfilment" | "exchange-rates" | "address-lookup"): string {
+  return getMerchelloWorkspaceHref(PROVIDERS_ENTITY_TYPE, `edit/providers/view/${pathname}`);
+}
+
+export function getChecklistTargetHref(target: string): string {
+  switch (target) {
+    case "settings":
+      return getStoreSettingsHref();
+    case "shipping":
+      return getSimpleShippingHref();
+    case "warehouses":
+      return getWarehousesListHref();
+    case "providers-tax":
+      return getProvidersViewHref("tax");
+    case "providers-payments":
+      return getProvidersViewHref("payments");
+    case "products":
+      return getProductsListHref();
+    default:
+      return `${MERCHELLO_SECTION_PATH}/dashboard/overview`;
+  }
+}

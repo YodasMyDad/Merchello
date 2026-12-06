@@ -60,9 +60,18 @@ public class CheckoutSessionService(
             return Task.FromResult(CreateFreshSession(basketId));
         }
 
-        // Update last activity time (sliding expiration)
-        checkoutSession.LastActivityAt = DateTime.UtcNow;
-        SaveSession(basketId, checkoutSession);
+        // Throttle sliding-expiration writes on pure reads to avoid unnecessary session lock contention
+        // under concurrent checkout requests while still keeping active sessions alive.
+        if (_settings.SessionSlidingTimeoutMinutes > 0)
+        {
+            var now = DateTime.UtcNow;
+            var writeThrottle = TimeSpan.FromMinutes(Math.Min(1.0, _settings.SessionSlidingTimeoutMinutes / 2.0));
+            if (checkoutSession.LastActivityAt == default || now - checkoutSession.LastActivityAt >= writeThrottle)
+            {
+                checkoutSession.LastActivityAt = now;
+                SaveSession(basketId, checkoutSession);
+            }
+        }
 
         return Task.FromResult(checkoutSession);
     }
@@ -120,15 +129,12 @@ public class CheckoutSessionService(
         var oldShippingPostal = checkoutSession.ShippingAddress.PostalCode;
         var newShippingPostal = newShippingAddress.PostalCode;
 
-        if (!string.Equals(oldShippingCountry, newShippingCountry, StringComparison.OrdinalIgnoreCase))
+        if (!string.Equals(oldShippingCountry, newShippingCountry, StringComparison.OrdinalIgnoreCase) ||
+            !string.Equals(oldShippingRegion, newShippingRegion, StringComparison.OrdinalIgnoreCase) ||
+            !string.Equals(oldShippingPostal, newShippingPostal, StringComparison.OrdinalIgnoreCase))
         {
             checkoutSession.SelectedShippingOptions.Clear();
             checkoutSession.SelectedDeliveryDates.Clear();
-            checkoutSession.QuotedShippingCosts.Clear();
-        }
-        else if (!string.Equals(oldShippingRegion, newShippingRegion, StringComparison.OrdinalIgnoreCase) ||
-                 !string.Equals(oldShippingPostal, newShippingPostal, StringComparison.OrdinalIgnoreCase))
-        {
             checkoutSession.QuotedShippingCosts.Clear();
         }
 
@@ -281,6 +287,7 @@ public class CheckoutSessionService(
 
     private void SaveSession(Guid basketId, CheckoutSession checkoutSession)
     {
+        checkoutSession.LastActivityAt = DateTime.UtcNow;
         var session = GetHttpSession();
         var key = GetSessionKey(basketId);
         var json = JsonSerializer.Serialize(checkoutSession, JsonOptions);

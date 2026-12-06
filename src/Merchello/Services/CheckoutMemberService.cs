@@ -342,7 +342,7 @@ public class CheckoutMemberService(
             return new ValidateResetTokenResultDto
             {
                 IsValid = false,
-                ErrorMessage = "This reset link has expired or is invalid. Please request a new one."
+                ErrorMessage = "Invalid or expired reset link."
             };
         }
 
@@ -385,18 +385,27 @@ public class CheckoutMemberService(
 
         if (!resetResult.Succeeded)
         {
-            var errorMessage = resetResult.Errors.FirstOrDefault()?.Description
-                ?? "Unable to reset password. The link may have expired.";
-
             return new ResetPasswordResultDto
             {
                 Success = false,
-                ErrorMessage = errorMessage
+                ErrorMessage = "Invalid or expired reset link."
             };
         }
 
         logger.LogInformation("Password reset completed for member: {Email}", parameters.Email);
 
         return new ResetPasswordResultDto { Success = true };
+    }
+
+    /// <inheritdoc />
+    public async Task<Guid?> GetCurrentMemberKeyAsync(CancellationToken ct = default)
+    {
+        if (!memberManager.IsLoggedIn())
+        {
+            return null;
+        }
+
+        var member = await memberManager.GetCurrentMemberAsync();
+        return member?.Key;
     }
 }
