@@ -206,10 +206,36 @@ public class InvoiceService(
                 Total = basket.Total
             };
 
+        if (requiresShipping && !shippingResult.Success)
+        {
+            result.AddErrorMessage(string.Join("; ", shippingResult.Errors));
+            return result;
+        }
+
         if (requiresShipping && !shippingResult.WarehouseGroups.Any())
         {
             result.AddErrorMessage("No warehouse shipping groups found for basket. Cannot create order.");
             return result;
+        }
+
+        // Verify every physical product line item was completely allocated across warehouse groups
+        if (requiresShipping)
+        {
+            var allocatedQtyByLineItem = shippingResult.WarehouseGroups
+                .SelectMany(g => g.LineItems)
+                .GroupBy(li => li.LineItemId)
+                .ToDictionary(g => g.Key, g => g.Sum(li => li.Quantity));
+
+            foreach (var physicalItem in basket.LineItems.Where(li => li.LineItemType == LineItemType.Product && !IsDigitalLineItem(li)))
+            {
+                var allocated = allocatedQtyByLineItem.GetValueOrDefault(physicalItem.Id, 0);
+                if (allocated != physicalItem.Quantity)
+                {
+                    result.AddErrorMessage(
+                        $"Unable to fulfill '{physicalItem.Name}': allocated {allocated} of {physicalItem.Quantity} required units.");
+                    return result;
+                }
+            }
         }
 
         // Pre-validate stock availability before any further processing.
@@ -261,7 +287,7 @@ public class InvoiceService(
 
         // Calculate total shipping cost from selected options before refreshing discounts
         // This ensures free shipping discounts have accurate shipping costs to work with
-        // Also resolves auto-select fallback early so discounts see the correct shipping total
+        // Also resolves auto-select fallback early so discounts see the exact same shipping total as order creation
         var basketFingerprint = QuotedShippingCost.ComputeBasketFingerprint(basket, checkoutSession.ShippingAddress);
         var totalShippingCost = 0m;
         if (requiresShipping)
@@ -269,18 +295,10 @@ public class InvoiceService(
             foreach (var group in shippingResult.WarehouseGroups)
             {
                 var selectionKey = ResolveShippingSelectionKey(group, checkoutSession);
-
-                var selectedOption = group.AvailableShippingOptions
-                    .FirstOrDefault(o => o.SelectionKey == selectionKey);
-                if (selectedOption != null)
+                var (resolvedCost, _) = ResolveGroupShippingCostInStoreCurrency(group, selectionKey, checkoutSession, basketFingerprint);
+                if (resolvedCost.HasValue)
                 {
-                    totalShippingCost += selectedOption.Cost;
-                }
-                else if (checkoutSession.QuotedShippingCosts.TryGetValue(group.GroupId, out var quotedCost) &&
-                         quotedCost.IsValidFor(selectionKey, basketFingerprint))
-                {
-                    // Fallback to quoted cost for dynamic providers when quote matches selection and basket
-                    totalShippingCost += quotedCost.Cost;
+                    totalShippingCost += resolvedCost.Value;
                 }
             }
         }
@@ -378,6 +396,11 @@ public class InvoiceService(
                     .ToDictionaryAsync(p => p.Id, cancellationToken)
                 : new Dictionary<Guid, Product>();
 
+            // Track cumulative allocated quantities and discount amounts per split basket line item
+            // so rounding remainders are reconciled on the final split chunk with zero cent loss.
+            var processedQuantityByBasketLineItem = new Dictionary<Guid, int>();
+            var allocatedDiscountByKey = new Dictionary<(Guid DiscountLineItemId, Guid BasketLineItemId), decimal>();
+
             foreach (var group in shippingResult.WarehouseGroups)
             {
                 // Determine which shipping option was selected for this group (uses same auto-select fallback as pre-discount calculation)
@@ -426,6 +449,29 @@ public class InvoiceService(
                         return (null, []);
                     }
 
+                    // Validate option is enabled, belongs to this warehouse, and is eligible in the group's available options
+                    var matchedGroupOption = group.AvailableShippingOptions
+                        .FirstOrDefault(o =>
+                            o.ShippingOptionId == shippingOption.Id ||
+                            string.Equals(o.SelectionKey, selectionKey, StringComparison.OrdinalIgnoreCase));
+
+                    if (!shippingOption.IsEnabled ||
+                        (shippingOption.WarehouseId != Guid.Empty &&
+                         group.WarehouseId != Guid.Empty &&
+                         shippingOption.WarehouseId != group.WarehouseId) ||
+                        matchedGroupOption == null)
+                    {
+                        logger.LogWarning(
+                            "Shipping option {ShippingOptionId} (Enabled: {IsEnabled}, OptionWarehouse: {OptionWarehouse}) is not eligible for warehouse group {GroupId} (Warehouse: {GroupWarehouse})",
+                            shippingOption.Id,
+                            shippingOption.IsEnabled,
+                            shippingOption.WarehouseId,
+                            group.GroupId,
+                            group.WarehouseId);
+                        result.AddErrorMessage("Selected shipping option is no longer available. Please reselect shipping.");
+                        return (null, []);
+                    }
+
                     orderShippingOptionId = shippingOptionId.Value;
                     orderProviderKey = shippingOption.ProviderKey;
                     var groupWeightKg = CalculateGroupTotalWeightKg(group, basket, products);
@@ -447,8 +493,10 @@ public class InvoiceService(
                         return (null, []);
                     }
 
+                    // Use matchedGroupOption.Cost so warehouse flat-rate markup/surcharges match checkout display & FreeShipping calculations
+                    var storeShippingCost = Math.Max(0m, matchedGroupOption.Cost);
                     baseShippingCost = ConvertToPresentmentCurrency(
-                        resolvedShippingCost.Value,
+                        storeShippingCost,
                         pricingQuote,
                         presentmentCurrency);
                     isDeliveryDateGuaranteed = shippingOption.IsDeliveryDateGuaranteed;
@@ -462,22 +510,21 @@ public class InvoiceService(
 
                     // Get the shipping info from the group's available options
                     var dynamicOption = group.AvailableShippingOptions
-                        .FirstOrDefault(o => o.SelectionKey == selectionKey);
+                        .FirstOrDefault(o => string.Equals(o.SelectionKey, selectionKey, StringComparison.OrdinalIgnoreCase));
                     orderServiceName = dynamicOption?.ServiceName ?? dynamicOption?.Name;
 
-                    // Use quoted cost from session only when valid for this exact selection, destination, and basket
-                    if (checkoutSession.QuotedShippingCosts.TryGetValue(group.GroupId, out var quoted) &&
-                        quoted.IsValidFor(selectionKey, basketFingerprint))
+                    // Use the unified helper (honors lower of valid quoted rate vs live rate, matching SaveShippingSelectionsAsync and pre-discount total)
+                    var (resolvedDynamicStoreCost, resolvedQuotedAt) = ResolveGroupShippingCostInStoreCurrency(
+                        group,
+                        selectionKey,
+                        checkoutSession,
+                        basketFingerprint);
+
+                    if (resolvedDynamicStoreCost.HasValue)
                     {
-                        baseShippingCost = ConvertToPresentmentCurrency(quoted.Cost, pricingQuote, presentmentCurrency);
-                        quotedShippingCost = quoted.Cost;
-                        quotedAt = quoted.QuotedAt;
-                    }
-                    else if (dynamicOption != null)
-                    {
-                        baseShippingCost = ConvertToPresentmentCurrency(dynamicOption.Cost, pricingQuote, presentmentCurrency);
-                        quotedShippingCost = dynamicOption.Cost;
-                        quotedAt = DateTime.UtcNow;
+                        baseShippingCost = ConvertToPresentmentCurrency(resolvedDynamicStoreCost.Value, pricingQuote, presentmentCurrency);
+                        quotedShippingCost = resolvedDynamicStoreCost.Value;
+                        quotedAt = resolvedQuotedAt ?? DateTime.UtcNow;
                     }
                     else
                     {
@@ -590,15 +637,47 @@ public class InvoiceService(
                                        li.DependantLineItemSku == basketLineItem.Sku)))
                         .ToList();
 
+                    var previousProcessedQty = processedQuantityByBasketLineItem.GetValueOrDefault(basketLineItem.Id, 0);
+                    var newProcessedQty = previousProcessedQty + shippingLineItem.Quantity;
+                    processedQuantityByBasketLineItem[basketLineItem.Id] = newProcessedQty;
+                    var isSplitLineItem = shippingLineItem.Quantity < basketLineItem.Quantity;
+                    var isFinalSplitChunk = isSplitLineItem && newProcessedQty >= basketLineItem.Quantity;
+
                     foreach (var discountLineItem in dependentDiscounts)
                     {
-                        // Convert discount amount from store currency to presentment currency, then scale
-                        var discountOrderLine = lineItemFactory.CreateDiscountForOrder(
+                        var discountOrderLine = CreateOrderDiscountLineItem(
                             discountLineItem,
-                            shippingLineItem.Quantity,
-                            basketLineItem.Quantity,
-                            ConvertToPresentmentCurrency(discountLineItem.Amount, pricingQuote, presentmentCurrency),
+                            linkedOrderLineItem: orderLineItem,
+                            orderSubTotal: 0m,
+                            allocatedQuantity: shippingLineItem.Quantity,
+                            originalQuantity: basketLineItem.Quantity,
+                            pricingQuote,
                             presentmentCurrency);
+
+                        // Reconcile split-order discount rounding residual on the final split chunk
+                        // so the sum across split orders matches the exact full-line discount.
+                        if (isSplitLineItem)
+                        {
+                            var discountKey = (discountLineItem.Id, basketLineItem.Id);
+                            if (isFinalSplitChunk)
+                            {
+                                var totalExpectedDiscount = CalculateExpectedFullLineDiscountAmount(
+                                    discountLineItem,
+                                    orderLineItem.Amount,
+                                    basketLineItem.Quantity,
+                                    pricingQuote,
+                                    presentmentCurrency);
+                                var alreadyAllocated = allocatedDiscountByKey.GetValueOrDefault(discountKey, 0m);
+                                var remainder = currencyService.Round(totalExpectedDiscount - alreadyAllocated, presentmentCurrency);
+                                discountOrderLine.Amount = totalExpectedDiscount <= 0m
+                                    ? Math.Min(0m, remainder)
+                                    : Math.Max(0m, remainder);
+                            }
+
+                            allocatedDiscountByKey[discountKey] =
+                                allocatedDiscountByKey.GetValueOrDefault(discountKey, 0m) + discountOrderLine.Amount;
+                        }
+
                         discountOrderLine.OrderId = order.Id;
                         discountOrderLine.SetParentLineItemId(orderLineItem.Id);
                         if (discountLineItem.OriginalAmount.HasValue)
@@ -632,8 +711,11 @@ public class InvoiceService(
                 .Select(li => li.LineItemId)
                 .ToHashSet();
 
+            // Only digital product items are expected to be ungrouped (physical items were validated above)
             var ungroupedProductItems = basket.LineItems
-                .Where(li => li.LineItemType == LineItemType.Product && !groupedLineItemIds.Contains(li.Id))
+                .Where(li => li.LineItemType == LineItemType.Product &&
+                             IsDigitalLineItem(li) &&
+                             !groupedLineItemIds.Contains(li.Id))
                 .ToList();
 
             if (ungroupedProductItems.Count > 0)
@@ -714,11 +796,13 @@ public class InvoiceService(
 
                     foreach (var discountLineItem in dependentDiscounts)
                     {
-                        var discountOrderLine = lineItemFactory.CreateDiscountForOrder(
+                        var discountOrderLine = CreateOrderDiscountLineItem(
                             discountLineItem,
-                            basketLineItem.Quantity,
-                            basketLineItem.Quantity,
-                            ConvertToPresentmentCurrency(discountLineItem.Amount, pricingQuote, presentmentCurrency),
+                            linkedOrderLineItem: orderLineItem,
+                            orderSubTotal: 0m,
+                            allocatedQuantity: basketLineItem.Quantity,
+                            originalQuantity: basketLineItem.Quantity,
+                            pricingQuote,
                             presentmentCurrency);
                         discountOrderLine.OrderId = targetOrder.Id;
                         discountOrderLine.SetParentLineItemId(orderLineItem.Id);
@@ -749,14 +833,20 @@ public class InvoiceService(
             var firstOrderLineItems = orders[0].LineItems;
             if (orderLevelDiscounts.Count > 0 && firstOrderLineItems != null)
             {
+                var orderProductsSubTotal = orders
+                    .SelectMany(o => o.LineItems ?? [])
+                    .Where(li => li.LineItemType is LineItemType.Product or LineItemType.Custom or LineItemType.Addon)
+                    .Sum(li => currencyService.Round(li.Amount * li.Quantity, presentmentCurrency));
+
                 foreach (var discountLineItem in orderLevelDiscounts)
                 {
-                    // Convert order-level discount amount from store currency to presentment currency
-                    var orderDiscountLine = lineItemFactory.CreateDiscountForOrder(
+                    var orderDiscountLine = CreateOrderDiscountLineItem(
                         discountLineItem,
+                        linkedOrderLineItem: null,
+                        orderSubTotal: orderProductsSubTotal,
                         allocatedQuantity: 1,
                         originalQuantity: 1,
-                        ConvertToPresentmentCurrency(discountLineItem.Amount, pricingQuote, presentmentCurrency),
+                        pricingQuote,
                         presentmentCurrency);
                     orderDiscountLine.OrderId = orders[0].Id;
                     if (discountLineItem.OriginalAmount.HasValue)
@@ -1087,13 +1177,142 @@ public class InvoiceService(
         }
     }
 
-    private static void SyncPromotionalFixedDiscountMetadata(LineItem discountLineItem)
+    private LineItem CreateOrderDiscountLineItem(
+        LineItem discountLineItem,
+        LineItem? linkedOrderLineItem,
+        decimal orderSubTotal,
+        int allocatedQuantity,
+        int originalQuantity,
+        ExchangeRateQuote? pricingQuote,
+        string presentmentCurrency)
     {
-        if (!discountLineItem.ExtendedData.ContainsKey(Constants.ExtendedDataKeys.DiscountId))
+        var discountTypeStr = discountLineItem.ExtendedData.TryGetValue(Constants.ExtendedDataKeys.DiscountValueType, out var typeObj)
+            ? typeObj.UnwrapJsonElement()?.ToString()
+            : null;
+
+        if (string.Equals(discountTypeStr, nameof(DiscountValueType.Percentage), StringComparison.OrdinalIgnoreCase))
         {
-            return;
+            var percentageValue = GetDecimalFromExtendedData(discountLineItem.ExtendedData, Constants.ExtendedDataKeys.DiscountValue);
+            if (percentageValue <= 0m)
+            {
+                percentageValue = Math.Abs(discountLineItem.Amount);
+            }
+
+            var baseTotal = linkedOrderLineItem != null
+                ? currencyService.Round(linkedOrderLineItem.Amount * linkedOrderLineItem.Quantity, presentmentCurrency)
+                : orderSubTotal;
+            var calculatedDiscount = -currencyService.Round(baseTotal * (percentageValue / 100m), presentmentCurrency);
+
+            return lineItemFactory.CreateDiscountForOrder(
+                discountLineItem,
+                allocatedQuantity: 1,
+                originalQuantity: 1,
+                calculatedDiscount,
+                presentmentCurrency);
         }
 
+        if (string.Equals(discountTypeStr, nameof(DiscountValueType.Free), StringComparison.OrdinalIgnoreCase))
+        {
+            var baseTotal = linkedOrderLineItem != null
+                ? currencyService.Round(linkedOrderLineItem.Amount * linkedOrderLineItem.Quantity, presentmentCurrency)
+                : orderSubTotal;
+
+            return lineItemFactory.CreateDiscountForOrder(
+                discountLineItem,
+                allocatedQuantity: 1,
+                originalQuantity: 1,
+                -baseTotal,
+                presentmentCurrency);
+        }
+
+        return lineItemFactory.CreateDiscountForOrder(
+            discountLineItem,
+            allocatedQuantity,
+            originalQuantity,
+            ConvertToPresentmentCurrency(discountLineItem.Amount, pricingQuote, presentmentCurrency),
+            presentmentCurrency);
+    }
+
+    private decimal CalculateExpectedFullLineDiscountAmount(
+        LineItem discountLineItem,
+        decimal unitAmountInPresentmentCurrency,
+        int fullQuantity,
+        ExchangeRateQuote? pricingQuote,
+        string presentmentCurrency)
+    {
+        var discountTypeStr = discountLineItem.ExtendedData.TryGetValue(Constants.ExtendedDataKeys.DiscountValueType, out var typeObj)
+            ? typeObj.UnwrapJsonElement()?.ToString()
+            : null;
+
+        if (string.Equals(discountTypeStr, nameof(DiscountValueType.Percentage), StringComparison.OrdinalIgnoreCase))
+        {
+            var percentageValue = GetDecimalFromExtendedData(discountLineItem.ExtendedData, Constants.ExtendedDataKeys.DiscountValue);
+            if (percentageValue <= 0m)
+            {
+                percentageValue = Math.Abs(discountLineItem.Amount);
+            }
+
+            var fullBaseTotal = currencyService.Round(unitAmountInPresentmentCurrency * fullQuantity, presentmentCurrency);
+            return -currencyService.Round(fullBaseTotal * (percentageValue / 100m), presentmentCurrency);
+        }
+
+        if (string.Equals(discountTypeStr, nameof(DiscountValueType.Free), StringComparison.OrdinalIgnoreCase))
+        {
+            return -currencyService.Round(unitAmountInPresentmentCurrency * fullQuantity, presentmentCurrency);
+        }
+
+        return currencyService.Round(
+            ConvertToPresentmentCurrency(discountLineItem.Amount, pricingQuote, presentmentCurrency),
+            presentmentCurrency);
+    }
+
+    private static (decimal? CostInStoreCurrency, DateTime? QuotedAt) ResolveGroupShippingCostInStoreCurrency(
+        WarehouseShippingGroup group,
+        string selectionKey,
+        CheckoutSession checkoutSession,
+        string basketFingerprint)
+    {
+        if (string.IsNullOrWhiteSpace(selectionKey))
+        {
+            return (null, null);
+        }
+
+        var matchedOption = group.AvailableShippingOptions
+            .FirstOrDefault(o => string.Equals(o.SelectionKey, selectionKey, StringComparison.OrdinalIgnoreCase));
+
+        if (Shipping.Extensions.SelectionKeyExtensions.IsDynamicProvider(selectionKey))
+        {
+            var hasValidQuote = checkoutSession.QuotedShippingCosts.TryGetValue(group.GroupId, out var quotedCost) &&
+                                quotedCost.IsValidFor(selectionKey, basketFingerprint);
+
+            if (matchedOption != null && hasValidQuote)
+            {
+                // Honor the lower of quoted vs live rate, matching CheckoutService.SaveShippingSelectionsAsync
+                return quotedCost!.Cost <= matchedOption.Cost
+                    ? (Math.Max(0m, quotedCost.Cost), quotedCost.QuotedAt)
+                    : (Math.Max(0m, matchedOption.Cost), DateTime.UtcNow);
+            }
+
+            if (hasValidQuote)
+            {
+                return (Math.Max(0m, quotedCost!.Cost), quotedCost.QuotedAt);
+            }
+
+            if (matchedOption != null)
+            {
+                return (Math.Max(0m, matchedOption.Cost), DateTime.UtcNow);
+            }
+
+            return (null, null);
+        }
+
+        return matchedOption != null
+            ? (Math.Max(0m, matchedOption.Cost), null)
+            : (null, null);
+    }
+
+    private static void SyncPromotionalFixedDiscountMetadata(LineItem discountLineItem)
+    {
         if (discountLineItem.ExtendedData.TryGetValue(Constants.ExtendedDataKeys.DiscountValueType, out var typeObj) &&
             string.Equals(typeObj.UnwrapJsonElement()?.ToString(), nameof(DiscountValueType.FixedAmount), StringComparison.OrdinalIgnoreCase))
         {
@@ -1120,6 +1339,9 @@ public class InvoiceService(
                 .Include(i => i.Payments)
                 .Include(i => i.Orders!)
                     .ThenInclude(o => o.LineItems)
+                .Include(i => i.Orders!)
+                    .ThenInclude(o => o.Shipments)
+                .AsSplitQuery()
                 .Where(i => i.BasketId == basketId && !i.IsDeleted && !i.IsCancelled)
                 .ToListAsync(cancellationToken));
         scope.Complete();
@@ -1157,10 +1379,10 @@ public class InvoiceService(
 
             foreach (var order in activeOrders)
             {
-                foreach (var lineItem in (order.LineItems ?? []).Where(li => li.ProductId.HasValue && !IsDigitalLineItem(li)))
+                foreach (var (lineItem, unallocatedQuantity) in GetUnallocatedPhysicalLineItems(order))
                 {
                     var key = (lineItem.ProductId!.Value, order.WarehouseId);
-                    releasable[key] = releasable.GetValueOrDefault(key) + lineItem.Quantity;
+                    releasable[key] = releasable.GetValueOrDefault(key) + unallocatedQuantity;
                 }
             }
         }
@@ -1281,10 +1503,10 @@ public class InvoiceService(
             return selectionKey;
         }
 
-        // Auto-select cheapest shipping as fallback (handles stale sessions after address changes)
+        // Auto-select cheapest shipping as fallback (handles sessions with no shipping selected yet)
         var autoSelected = group.AvailableShippingOptions
             .OrderBy(o => o.Cost)
-            .ThenBy(o => o.DaysTo)
+            .ThenBy(Checkout.Services.ShippingAutoSelector.GetEffectiveDeliveryDays)
             .Select(o => o.SelectionKey)
             .FirstOrDefault();
 
@@ -1444,6 +1666,9 @@ public class InvoiceService(
         {
             var order = await db.Orders
                 .Include(o => o.Invoice)
+                .Include(o => o.LineItems)
+                .Include(o => o.Shipments)
+                .AsSplitQuery()
                 .FirstOrDefaultAsync(o => o.Id == parameters.OrderId, cancellationToken);
 
             if (order == null)
@@ -1480,6 +1705,11 @@ public class InvoiceService(
                     ResultMessageType = ResultMessageType.Error
                 });
                 return false;
+            }
+
+            if (parameters.NewStatus == OrderStatus.Cancelled && oldStatus != OrderStatus.Cancelled)
+            {
+                await ReleaseOrderStockReservationsAsync(order, "order status cancellation", cancellationToken);
             }
 
             await statusHandler.OnStatusChangingAsync(order, oldStatus, parameters.NewStatus, cancellationToken);
@@ -1554,6 +1784,8 @@ public class InvoiceService(
             var order = await db.Orders
                 .Include(o => o.Invoice)
                 .Include(o => o.LineItems)
+                .Include(o => o.Shipments)
+                .AsSplitQuery()
                 .FirstOrDefaultAsync(o => o.Id == orderId, cancellationToken);
 
             if (order == null)
@@ -1724,10 +1956,13 @@ public class InvoiceService(
         using var scope = efCoreScopeProvider.CreateScope();
         var saved = await scope.ExecuteWithContextAsync<bool>(async db =>
         {
-            // Load invoice with orders and line items
+            // Load invoice with orders, line items, and shipments
             var invoice = await db.Invoices
                 .Include(i => i.Orders!)
                     .ThenInclude(o => o.LineItems)
+                .Include(i => i.Orders!)
+                    .ThenInclude(o => o.Shipments)
+                .AsSplitQuery()
                 .FirstOrDefaultAsync(i => i.Id == parameters.InvoiceId, cancellationToken);
 
             if (invoice == null)
@@ -2310,12 +2545,12 @@ public class InvoiceService(
         string context,
         CancellationToken cancellationToken)
     {
-        foreach (var lineItem in (order.LineItems ?? []).Where(li => li.ProductId.HasValue && !IsDigitalLineItem(li)))
+        foreach (var (lineItem, unallocatedQuantity) in GetUnallocatedPhysicalLineItems(order))
         {
             var releaseResult = await inventoryService.ReleaseReservationAsync(
                 lineItem.ProductId!.Value,
                 order.WarehouseId,
-                lineItem.Quantity,
+                unallocatedQuantity,
                 cancellationToken);
 
             if (!releaseResult.ResultObject)
@@ -2325,6 +2560,67 @@ public class InvoiceService(
                     lineItem.Id, order.Id, context);
             }
         }
+    }
+
+    /// <summary>
+    /// Returns physical product line items on an order along with their unallocated (still reserved) quantity,
+    /// subtracting quantities already allocated into non-cancelled shipments so cancelling a partially-shipped
+    /// or processing order never over-releases ReservedStock held by other orders.
+    /// </summary>
+    private static List<(LineItem LineItem, int UnallocatedQuantity)> GetUnallocatedPhysicalLineItems(Order order)
+    {
+        var physicalLineItems = (order.LineItems ?? [])
+            .Where(li => li.ProductId.HasValue && li.Quantity > 0 && !IsDigitalLineItem(li))
+            .ToList();
+
+        if (physicalLineItems.Count == 0)
+        {
+            return [];
+        }
+
+        var activeShipmentItems = (order.Shipments ?? [])
+            .Where(s => s.Status != ShipmentStatus.Cancelled)
+            .SelectMany(s => s.LineItems ?? [])
+            .Where(sli => sli.Quantity > 0)
+            .ToList();
+
+        var orderLineItemIds = physicalLineItems.Select(li => li.Id).ToHashSet();
+
+        // Primary tracking: shipment line items linked by exact Order LineItem.Id
+        var allocatedByLineItemId = activeShipmentItems
+            .Where(sli => orderLineItemIds.Contains(sli.Id))
+            .GroupBy(sli => sli.Id)
+            .ToDictionary(g => g.Key, g => g.Sum(x => x.Quantity));
+
+        // Legacy fallback: shipment line items with generated IDs matched by ProductId
+        var legacyAllocatedByProductId = activeShipmentItems
+            .Where(sli => !orderLineItemIds.Contains(sli.Id) && sli.ProductId.HasValue)
+            .GroupBy(sli => sli.ProductId!.Value)
+            .ToDictionary(g => g.Key, g => g.Sum(x => x.Quantity));
+
+        List<(LineItem LineItem, int UnallocatedQuantity)> result = [];
+
+        foreach (var lineItem in physicalLineItems)
+        {
+            var allocated = allocatedByLineItemId.GetValueOrDefault(lineItem.Id, 0);
+            var remaining = Math.Max(0, lineItem.Quantity - allocated);
+
+            if (remaining > 0 &&
+                legacyAllocatedByProductId.TryGetValue(lineItem.ProductId!.Value, out var legacyRemaining) &&
+                legacyRemaining > 0)
+            {
+                var consume = Math.Min(remaining, legacyRemaining);
+                remaining -= consume;
+                legacyAllocatedByProductId[lineItem.ProductId.Value] = legacyRemaining - consume;
+            }
+
+            if (remaining > 0)
+            {
+                result.Add((lineItem, remaining));
+            }
+        }
+
+        return result;
     }
 
     private async Task<CrudResult<T>> UpdateInvoiceFieldAsync<T>(
@@ -2554,7 +2850,8 @@ public class InvoiceService(
 
     private async Task<string?> RecalculateInvoiceTotalsAsync(Invoice invoice, List<Order> orders, CancellationToken ct)
     {
-        var currencyCode = string.IsNullOrWhiteSpace(invoice.CurrencyCode) ? _settings.StoreCurrencyCode : invoice.CurrencyCode;
+        var effectiveStoreCurrency = await GetEffectiveStoreCurrencyCodeAsync(ct);
+        var currencyCode = string.IsNullOrWhiteSpace(invoice.CurrencyCode) ? effectiveStoreCurrency : invoice.CurrencyCode;
         var allLineItems = orders.SelectMany(o => o.LineItems ?? []).ToList();
         var shippingTotal = orders.Sum(o => o.ShippingCost);
         var taxableShippingTotal = shippingTotal > 0
@@ -2936,10 +3233,32 @@ public class InvoiceService(
     /// <param name="pricingQuote">Exchange rate quote (presentment → store), or null if same currency</param>
     /// <param name="presentmentCurrency">Target currency code (e.g., "GBP")</param>
     /// <returns>Amount converted to presentment currency with proper rounding</returns>
+    private async Task<string> GetEffectiveStoreCurrencyCodeAsync(CancellationToken ct = default)
+    {
+        if (_storeSettingsService != null)
+        {
+            var runtime = await _storeSettingsService.GetRuntimeSettingsAsync(ct);
+            if (!string.IsNullOrWhiteSpace(runtime.Merchello.StoreCurrencyCode))
+            {
+                return runtime.Merchello.StoreCurrencyCode;
+            }
+        }
+
+        return _settings.StoreCurrencyCode;
+    }
+
+    private string GetEffectiveStoreCurrencyCode()
+    {
+        var runtimeCurrency = _storeSettingsService?.GetRuntimeSettings().Merchello.StoreCurrencyCode;
+        return !string.IsNullOrWhiteSpace(runtimeCurrency)
+            ? runtimeCurrency
+            : _settings.StoreCurrencyCode;
+    }
+
     private decimal ConvertPresentmentToStoreCurrency(Invoice invoice, decimal presentmentAmount)
     {
         var storeCurrency = string.IsNullOrWhiteSpace(invoice.StoreCurrencyCode)
-            ? _settings.StoreCurrencyCode
+            ? GetEffectiveStoreCurrencyCode()
             : invoice.StoreCurrencyCode;
 
         if (string.IsNullOrWhiteSpace(invoice.CurrencyCode) ||
@@ -3041,13 +3360,15 @@ public class InvoiceService(
         Invoice? createdInvoice = null;
         List<Order> createdOrders = [];
 
+        var effectiveStoreCurrency = await GetEffectiveStoreCurrencyCodeAsync(cancellationToken);
+
         using var scope = efCoreScopeProvider.CreateScope();
         var result = await scope.ExecuteWithContextAsync<OperationResult<CreateManualOrderResultDto>>(async db =>
         {
             // Generate next invoice number using bounded SQL MAX+1 (unique index prevents duplicates)
             var invoiceNumber = await GenerateNextInvoiceNumberAsync(db, invoiceNumberPrefix, cancellationToken);
 
-            var currencyCode = _settings.StoreCurrencyCode;
+            var currencyCode = effectiveStoreCurrency;
 
             // Create the invoice (totals are authoritatively calculated via RecalculateInvoiceTotalsAsync below)
             var invoice = invoiceFactory.CreateManual(
@@ -3464,7 +3785,7 @@ public class InvoiceService(
             }
 
             var storeCurrency = string.IsNullOrWhiteSpace(invoice.StoreCurrencyCode)
-                ? _settings.StoreCurrencyCode
+                ? await GetEffectiveStoreCurrencyCodeAsync(cancellationToken)
                 : invoice.StoreCurrencyCode;
             var invoiceCurrency = string.IsNullOrWhiteSpace(invoice.CurrencyCode)
                 ? storeCurrency
@@ -4091,6 +4412,9 @@ public class InvoiceService(
             .Include(i => i.Payments)
             .Include(i => i.Orders!)
                 .ThenInclude(o => o.LineItems)
+            .Include(i => i.Orders!)
+                .ThenInclude(o => o.Shipments)
+            .AsSplitQuery()
             .Where(i => i.BasketId == newInvoice.BasketId &&
                         i.Id != newInvoice.Id &&
                         !i.IsDeleted &&
@@ -4148,23 +4472,7 @@ public class InvoiceService(
 
             foreach (var order in activeOrders)
             {
-                foreach (var lineItem in (order.LineItems ?? []).Where(li => li.ProductId.HasValue && !IsDigitalLineItem(li)))
-                {
-                    var releaseResult = await inventoryService.ReleaseReservationAsync(
-                        lineItem.ProductId!.Value,
-                        order.WarehouseId,
-                        lineItem.Quantity,
-                        cancellationToken);
-
-                    if (!releaseResult.ResultObject)
-                    {
-                        logger.LogWarning(
-                            "Failed to release reservation for superseded invoice {InvoiceId}, order {OrderId}, line item {LineItemId}",
-                            staleInvoice.Id,
-                            order.Id,
-                            lineItem.Id);
-                    }
-                }
+                await ReleaseOrderStockReservationsAsync(order, "superseded unpaid invoice", cancellationToken);
 
                 var oldStatus = order.Status;
                 await statusHandler.OnStatusChangingAsync(order, oldStatus, OrderStatus.Cancelled, cancellationToken);
@@ -4204,6 +4512,13 @@ public class InvoiceService(
     /// </summary>
     private static bool BasketMatchesInvoice(Basket basket, Invoice invoice)
     {
+        if (!string.IsNullOrWhiteSpace(basket.Currency) &&
+            !string.IsNullOrWhiteSpace(invoice.CurrencyCode) &&
+            !string.Equals(basket.Currency, invoice.CurrencyCode, StringComparison.OrdinalIgnoreCase))
+        {
+            return false;
+        }
+
         var basketProductQuantities = basket.LineItems
             .Where(li => li.LineItemType == LineItemType.Product)
             .GroupBy(li => (li.ProductId, Sku: (li.Sku ?? string.Empty).ToUpperInvariant()))

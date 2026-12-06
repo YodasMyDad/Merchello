@@ -102,7 +102,13 @@ public class ShippingCostResolver(IPostcodeMatcher? postcodeMatcher = null) : IS
                 normalizedCountry,
                 normalizedState);
 
-            if (priority > matchPriority)
+            if (priority <= 0)
+            {
+                continue;
+            }
+
+            if (priority > matchPriority ||
+                (priority == matchPriority && matchingTier != null && IsMoreSpecificWeightTier(tier, matchingTier)))
             {
                 matchingTier = tier;
                 matchPriority = priority;
@@ -110,6 +116,32 @@ public class ShippingCostResolver(IPostcodeMatcher? postcodeMatcher = null) : IS
         }
 
         return matchingTier?.Surcharge ?? 0;
+    }
+
+    /// <summary>
+    /// Deterministic tie-breaker when overlapping weight tiers exist at the same location priority:
+    /// prefers narrower weight span (bounded over unbounded), then higher MinWeightKg, then higher Surcharge.
+    /// </summary>
+    private static bool IsMoreSpecificWeightTier(ShippingWeightTier candidate, ShippingWeightTier current)
+    {
+        var candidateSpan = candidate.MaxWeightKg.HasValue
+            ? candidate.MaxWeightKg.Value - candidate.MinWeightKg
+            : decimal.MaxValue;
+        var currentSpan = current.MaxWeightKg.HasValue
+            ? current.MaxWeightKg.Value - current.MinWeightKg
+            : decimal.MaxValue;
+
+        if (candidateSpan != currentSpan)
+        {
+            return candidateSpan < currentSpan;
+        }
+
+        if (candidate.MinWeightKg != current.MinWeightKg)
+        {
+            return candidate.MinWeightKg > current.MinWeightKg;
+        }
+
+        return candidate.Surcharge > current.Surcharge;
     }
 
     /// <inheritdoc />

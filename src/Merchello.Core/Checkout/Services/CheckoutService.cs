@@ -498,10 +498,13 @@ public class CheckoutService(
                 if (basket == null)
                 {
                     isNewBasket = true;
+                    var (initialCurrency, initialSymbol) = await ResolveInitialBasketCurrencyAsync(
+                        effectiveSettings,
+                        cancellationToken);
                     basket = basketFactory.Create(
                         parameters.CustomerId,
-                        effectiveSettings.StoreCurrencyCode,
-                        effectiveSettings.CurrencySymbol);
+                        initialCurrency,
+                        initialSymbol);
                 }
 
                 // Phase 2 (no scope): Run validation, cancelable notification, calculation, and discounts outside DB transaction
@@ -1325,10 +1328,53 @@ public class CheckoutService(
     /// </summary>
     public Basket CreateBasket(string? currency = null, string? currencySymbol = null, Guid? customerId = null)
     {
+        var effectiveSettings = _storeSettingsService?.GetRuntimeSettings().Merchello ?? _settings;
+        var resolvedCurrency = !string.IsNullOrWhiteSpace(currency)
+            ? currency
+            : effectiveSettings.StoreCurrencyCode;
+        var resolvedSymbol = !string.IsNullOrWhiteSpace(currencySymbol)
+            ? currencySymbol
+            : (string.Equals(resolvedCurrency, effectiveSettings.StoreCurrencyCode, StringComparison.OrdinalIgnoreCase) &&
+               !string.IsNullOrWhiteSpace(effectiveSettings.CurrencySymbol)
+                ? effectiveSettings.CurrencySymbol
+                : currencyService.GetCurrency(resolvedCurrency).Symbol);
+
         return basketFactory.Create(
             customerId,
-            currency ?? _settings.StoreCurrencyCode,
-            currencySymbol ?? _settings.CurrencySymbol);
+            resolvedCurrency,
+            resolvedSymbol);
+    }
+
+    private async Task<(string CurrencyCode, string CurrencySymbol)> ResolveInitialBasketCurrencyAsync(
+        MerchelloSettings effectiveSettings,
+        CancellationToken cancellationToken)
+    {
+        var storeCurrency = effectiveSettings.StoreCurrencyCode;
+        var storeSymbol = !string.IsNullOrWhiteSpace(effectiveSettings.CurrencySymbol)
+            ? effectiveSettings.CurrencySymbol
+            : currencyService.GetCurrency(storeCurrency).Symbol;
+
+        var httpContext = httpContextAccessor.HttpContext;
+        if (httpContext?.Request.Cookies.TryGetValue(Constants.Cookies.Currency, out var cookieCurrency) == true &&
+            !string.IsNullOrWhiteSpace(cookieCurrency))
+        {
+            var normalized = cookieCurrency.Trim().ToUpperInvariant();
+            if (normalized.Length == 3 && normalized.All(char.IsAsciiLetter))
+            {
+                if (string.Equals(normalized, storeCurrency, StringComparison.OrdinalIgnoreCase))
+                {
+                    return (storeCurrency, storeSymbol);
+                }
+
+                var rate = await exchangeRateCache.GetRateAsync(storeCurrency, normalized, cancellationToken);
+                if (rate is > 0m)
+                {
+                    return (normalized, currencyService.GetCurrency(normalized).Symbol);
+                }
+            }
+        }
+
+        return (storeCurrency, storeSymbol);
     }
 
     /// <summary>
@@ -1856,6 +1902,7 @@ public class CheckoutService(
                         // If currency changed, save it in a separate scope
                         if (!string.Equals(previousCurrency, updatedBasket.Currency, StringComparison.OrdinalIgnoreCase))
                         {
+                            updatedBasket.DateUpdated = DateTime.UtcNow;
                             using var currencyScope = efCoreScopeProvider.CreateScope();
                             await currencyScope.ExecuteWithContextAsync<bool>(async db =>
                             {
@@ -2482,7 +2529,8 @@ public class CheckoutService(
                                 // but also benefits from any rate decrease.
                                 costToCharge = Math.Min(selectedOption.Cost, quoted.Cost);
 
-                                var smallestUnit = 1m / (decimal)Math.Pow(10, currencyService.GetDecimalPlaces(_settings.StoreCurrencyCode));
+                                var effectiveStoreCurrency = (await GetEffectiveSettingsAsync(cancellationToken)).StoreCurrencyCode;
+                                var smallestUnit = 1m / (decimal)Math.Pow(10, currencyService.GetDecimalPlaces(effectiveStoreCurrency));
                                 if (Math.Abs(selectedOption.Cost - costToCharge) > smallestUnit)
                                 {
                                     logger.LogWarning(
@@ -3303,11 +3351,18 @@ public class CheckoutService(
             return GetEstimatedShippingResult.Fail("Basket is empty");
         }
 
-        // Create minimal checkout session with shipping address
+        // Create minimal checkout session with shipping address (preserve postal code when country matches)
+        var estimatedAddress = addressFactory.CreateCountryOnly(parameters.CountryCode, parameters.RegionCode);
+        if (!string.IsNullOrWhiteSpace(basket.ShippingAddress?.PostalCode) &&
+            string.Equals(basket.ShippingAddress.CountryCode, parameters.CountryCode, StringComparison.OrdinalIgnoreCase))
+        {
+            estimatedAddress.PostalCode = basket.ShippingAddress.PostalCode;
+        }
+
         var session = new CheckoutSession
         {
             BasketId = basket.Id,
-            ShippingAddress = addressFactory.CreateCountryOnly(parameters.CountryCode, parameters.RegionCode)
+            ShippingAddress = estimatedAddress
         };
 
         // Get order groups with shipping options
@@ -3318,10 +3373,32 @@ public class CheckoutService(
                 Session = session
             },
             cancellationToken);
-        if (!groupingResult.Success || groupingResult.Groups.Count == 0)
+
+        // OrderGroupingResult.Success requires Groups.Count > 0, so check Errors directly
+        // to distinguish real grouping failures from digital-only baskets (0 groups, 0 errors).
+        if (groupingResult.Errors.Count > 0)
         {
-            return GetEstimatedShippingResult.Fail(
-                groupingResult.Errors.FirstOrDefault() ?? "Unable to calculate shipping");
+            return GetEstimatedShippingResult.Fail(groupingResult.Errors.First());
+        }
+
+        // Digital-only basket: no shipping groups required -> $0 estimated shipping
+        if (groupingResult.Groups.Count == 0)
+        {
+            await CalculateBasketAsync(new CalculateBasketParameters
+            {
+                Basket = basket,
+                CountryCode = parameters.CountryCode,
+                RegionCode = parameters.RegionCode,
+                ShippingAmountOverride = 0m
+            }, cancellationToken);
+
+            return GetEstimatedShippingResult.Ok(0m, 0);
+        }
+
+        // Fail if any physical group has no available shipping options (e.g., postcode-blocked or destination-excluded)
+        if (groupingResult.Groups.Any(g => g.AvailableShippingOptions.Count == 0))
+        {
+            return GetEstimatedShippingResult.Fail("No shipping options available for the selected destination");
         }
 
         // Auto-select cheapest option for each group
@@ -3333,6 +3410,7 @@ public class CheckoutService(
         {
             Basket = basket,
             CountryCode = parameters.CountryCode,
+            RegionCode = parameters.RegionCode,
             ShippingAmountOverride = estimatedShipping
         }, cancellationToken);
 

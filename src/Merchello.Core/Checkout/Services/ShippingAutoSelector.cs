@@ -130,11 +130,35 @@ public static class ShippingAutoSelector
         return validSelections;
     }
 
+    /// <summary>
+    /// Computes an effective delivery-days value for sorting so options with unknown transit time
+    /// (DaysTo == 0 and not next-day) sort after options with known delivery times instead of beating Next-Day.
+    /// </summary>
+    public static int GetEffectiveDeliveryDays(ShippingOptionInfo option)
+    {
+        if (option.IsNextDay)
+        {
+            return 1;
+        }
+
+        if (option.DaysTo > 0)
+        {
+            return option.DaysTo;
+        }
+
+        if (option.DaysFrom > 0)
+        {
+            return option.DaysFrom;
+        }
+
+        return int.MaxValue;
+    }
+
     private static string? SelectCheapest(IEnumerable<ShippingOptionInfo> options)
     {
         return options
             .OrderBy(o => o.Cost)
-            .ThenBy(o => o.DaysTo) // Tie-breaker: faster delivery
+            .ThenBy(GetEffectiveDeliveryDays) // Tie-breaker: faster delivery
             .Select(o => o.SelectionKey)
             .FirstOrDefault();
     }
@@ -142,7 +166,7 @@ public static class ShippingAutoSelector
     private static string? SelectFastest(IEnumerable<ShippingOptionInfo> options)
     {
         return options
-            .OrderBy(o => o.DaysTo)
+            .OrderBy(GetEffectiveDeliveryDays)
             .ThenBy(o => o.Cost) // Tie-breaker: cheaper
             .Select(o => o.SelectionKey)
             .FirstOrDefault();
@@ -157,7 +181,7 @@ public static class ShippingAutoSelector
         var cheapestCost = optionsList.Min(o => o.Cost);
         return optionsList
             .Where(o => o.Cost == cheapestCost)
-            .OrderBy(o => o.DaysTo)
+            .OrderBy(GetEffectiveDeliveryDays)
             .Select(o => o.SelectionKey)
             .FirstOrDefault();
     }

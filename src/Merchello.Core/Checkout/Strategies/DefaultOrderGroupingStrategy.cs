@@ -12,6 +12,7 @@ using Merchello.Core.Shipping.Providers;
 using Merchello.Core.Shipping.Providers.Interfaces;
 using Merchello.Core.Shipping.Services.Interfaces;
 using Merchello.Core.Shipping.Services.Parameters;
+using Merchello.Core.Warehouses.Models;
 using Merchello.Core.Warehouses.Services.Interfaces;
 using Merchello.Core.Warehouses.Services.Parameters;
 using Merchello.Core.Shared.Extensions;
@@ -66,15 +67,30 @@ public class DefaultOrderGroupingStrategy(
         var isSimpleMode = runtimeSettings?.IsSimpleMode ?? false;
         var storeCurrencyCode = runtimeSettings?.Merchello.StoreCurrencyCode ?? _settings.StoreCurrencyCode;
 
-        // Get enabled provider keys for filtering shipping options
+        // Get enabled provider keys and live-rate provider keys for filtering shipping options
         var enabledProviders = await shippingProviderManager.GetEnabledProvidersAsync(cancellationToken) ?? [];
         var enabledProviderKeys = enabledProviders
             .Select(p => p.Provider.Metadata.Key)
             .ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var enabledLiveRateProviderKeys = enabledProviders
+            .Where(p => p.Provider.Metadata.ConfigCapabilities?.UsesLiveRates == true)
+            .Select(p => p.Provider.Metadata.Key)
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
+
+        // Pre-load WarehouseProviderConfig for candidate warehouses so we can evaluate warehouse shippability
+        // during warehouse selection and reuse the configs for flat-rate markup/exclusions and dynamic quotes.
+        var candidateWarehouseIds = context.Warehouses.Keys
+            .Concat(context.Products.Values
+                .SelectMany(p => p.ProductRoot?.ProductRootWarehouses ?? [])
+                .Select(prw => prw.WarehouseId))
+            .Distinct()
+            .ToList();
+        var warehouseConfigsByWarehouse = await LoadWarehouseProviderConfigsAsync(candidateWarehouseIds, cancellationToken);
 
         List<OrderGroup> orderGroups = [];
         List<string> errors = [];
         List<string> stockErrors = [];
+        Dictionary<(Guid ProductId, Guid WarehouseId), int> consumedStock = [];
 
         foreach (var lineItem in context.Basket.LineItems.Where(li => li.ProductId.HasValue))
         {
@@ -90,13 +106,27 @@ public class DefaultOrderGroupingStrategy(
                 continue;
             }
 
-            // Use WarehouseService to select best warehouse based on priority, region, and stock
+            var hasPackagesForCarrier = GetEffectivePackages(product).Count > 0 ||
+                context.Basket.LineItems
+                    .Where(li => li.IsAddonLinkedToParent(lineItem))
+                    .Any(addon => GetDecimalFromExtendedData(addon.ExtendedData, "WeightKg") > 0m);
+
+            // Use WarehouseService to select best warehouse based on priority, region, shipping eligibility, and remaining stock
             var selectionResult = await warehouseService.SelectWarehouseForProduct(new SelectWarehouseForProductParameters
             {
                 Product = product,
                 ShippingAddress = context.ShippingAddress,
                 Quantity = lineItem.Quantity,
-                ReleasableReservations = context.ReleasableReservations
+                ReleasableReservations = context.ReleasableReservations,
+                AlreadyAllocatedStock = consumedStock,
+                CanWarehouseShipToDestination = warehouse => CanWarehouseShipProductToDestination(
+                    product,
+                    warehouse,
+                    context,
+                    enabledProviderKeys,
+                    enabledLiveRateProviderKeys,
+                    warehouseConfigsByWarehouse,
+                    hasPackagesForCarrier)
             }, cancellationToken);
 
             if (!selectionResult.Success)
@@ -126,6 +156,8 @@ public class DefaultOrderGroupingStrategy(
             // Handle single warehouse fulfillment
             if (selectionResult.Warehouse != null)
             {
+                RecordConsumedStock(consumedStock, product.Id, selectionResult.Warehouse.Id, lineItem.Quantity);
+
                 AddLineItemToGroup(
                     orderGroups,
                     context,
@@ -161,6 +193,8 @@ public class DefaultOrderGroupingStrategy(
                     var warehouse = allocation.Warehouse;
                     var allocatedQuantity = allocation.AllocatedQuantity;
 
+                    RecordConsumedStock(consumedStock, product.Id, warehouse.Id, allocatedQuantity);
+
                     // ShippingLineItem.Amount is always unit price (multiplied by Quantity downstream).
                     AddLineItemToGroup(
                         orderGroups,
@@ -195,10 +229,10 @@ public class DefaultOrderGroupingStrategy(
         ApplyFlatRateWeightPricing(orderGroups, context);
 
         // Apply per-warehouse flat-rate exclusions and markup overrides consistently with ShippingQuoteService.
-        await ApplyFlatRateWarehouseConfigAsync(orderGroups, storeCurrencyCode, cancellationToken);
+        await ApplyFlatRateWarehouseConfigAsync(orderGroups, storeCurrencyCode, warehouseConfigsByWarehouse, cancellationToken);
 
         // Populate dynamic provider rates for each group
-        await PopulateDynamicProviderRatesAsync(orderGroups, context, storeCurrencyCode, cancellationToken);
+        await PopulateDynamicProviderRatesAsync(orderGroups, context, storeCurrencyCode, warehouseConfigsByWarehouse, cancellationToken);
 
         var result = new OrderGroupingResult
         {
@@ -459,12 +493,20 @@ public class DefaultOrderGroupingStrategy(
                     group.AvailableShippingOptions.RemoveAt(i);
                 }
             }
+
+            if (!string.IsNullOrEmpty(group.SelectedShippingOptionId) &&
+                !SelectionKeyExtensions.IsDynamicProvider(group.SelectedShippingOptionId) &&
+                !group.AvailableShippingOptions.Any(o => o.SelectionKey == group.SelectedShippingOptionId))
+            {
+                group.SelectedShippingOptionId = null;
+            }
         }
     }
 
     private async Task ApplyFlatRateWarehouseConfigAsync(
         List<OrderGroup> orderGroups,
         string storeCurrencyCode,
+        Dictionary<Guid, List<WarehouseProviderConfig>> warehouseConfigsByWarehouse,
         CancellationToken cancellationToken)
     {
         var warehouseIds = orderGroups
@@ -481,8 +523,8 @@ public class DefaultOrderGroupingStrategy(
         var flatRateConfigsByWarehouse = new Dictionary<Guid, WarehouseProviderConfig>();
         foreach (var warehouseId in warehouseIds)
         {
-            var configs = await warehouseProviderConfigService.GetByWarehouseAsync(warehouseId, cancellationToken);
-            var flatRateConfig = configs?.FirstOrDefault(c =>
+            var configs = await GetOrLoadWarehouseConfigsAsync(warehouseId, warehouseConfigsByWarehouse, cancellationToken);
+            var flatRateConfig = configs.FirstOrDefault(c =>
                 string.Equals(c.ProviderKey, "flat-rate", StringComparison.OrdinalIgnoreCase));
             if (flatRateConfig != null)
             {
@@ -555,11 +597,12 @@ public class DefaultOrderGroupingStrategy(
         List<OrderGroup> orderGroups,
         OrderGroupingContext context,
         string storeCurrencyCode,
+        Dictionary<Guid, List<WarehouseProviderConfig>> warehouseConfigsByWarehouse,
         CancellationToken cancellationToken)
     {
         foreach (var group in orderGroups.Where(g => g.WarehouseId.HasValue))
         {
-            await FetchDynamicRatesForGroupAsync(group, context, storeCurrencyCode, cancellationToken);
+            await FetchDynamicRatesForGroupAsync(group, context, storeCurrencyCode, warehouseConfigsByWarehouse, cancellationToken);
         }
     }
 
@@ -571,6 +614,7 @@ public class DefaultOrderGroupingStrategy(
         OrderGroup group,
         OrderGroupingContext context,
         string storeCurrencyCode,
+        Dictionary<Guid, List<WarehouseProviderConfig>> warehouseConfigsByWarehouse,
         CancellationToken cancellationToken)
     {
         // Check if all products in this group allow external carrier shipping
@@ -615,9 +659,8 @@ public class DefaultOrderGroupingStrategy(
         }
 
         // Fetch per-warehouse provider configs for days override
-        var warehouseConfigs = await warehouseProviderConfigService.GetByWarehouseAsync(warehouseId, cancellationToken);
-        var configByProvider = warehouseConfigs?.ToDictionary(c => c.ProviderKey, StringComparer.OrdinalIgnoreCase)
-            ?? new Dictionary<string, WarehouseProviderConfig>(StringComparer.OrdinalIgnoreCase);
+        var warehouseConfigs = await GetOrLoadWarehouseConfigsAsync(warehouseId, warehouseConfigsByWarehouse, cancellationToken);
+        var configByProvider = warehouseConfigs.ToDictionary(c => c.ProviderKey, StringComparer.OrdinalIgnoreCase);
 
         // Build packages from line items in this group
         var packages = BuildPackagesForGroup(group, context);
@@ -844,6 +887,118 @@ public class DefaultOrderGroupingStrategy(
         {
             return 0m;
         }
+    }
+
+    private static void RecordConsumedStock(
+        Dictionary<(Guid ProductId, Guid WarehouseId), int> consumedStock,
+        Guid productId,
+        Guid warehouseId,
+        int quantity)
+    {
+        if (quantity <= 0)
+        {
+            return;
+        }
+
+        var key = (productId, warehouseId);
+        consumedStock[key] = consumedStock.GetValueOrDefault(key) + quantity;
+    }
+
+    private async Task<Dictionary<Guid, List<WarehouseProviderConfig>>> LoadWarehouseProviderConfigsAsync(
+        IReadOnlyCollection<Guid> warehouseIds,
+        CancellationToken cancellationToken)
+    {
+        var configsByWarehouse = new Dictionary<Guid, List<WarehouseProviderConfig>>();
+        foreach (var warehouseId in warehouseIds)
+        {
+            var configs = await warehouseProviderConfigService.GetByWarehouseAsync(warehouseId, cancellationToken);
+            configsByWarehouse[warehouseId] = configs?.ToList() ?? [];
+        }
+
+        return configsByWarehouse;
+    }
+
+    private async Task<List<WarehouseProviderConfig>> GetOrLoadWarehouseConfigsAsync(
+        Guid warehouseId,
+        Dictionary<Guid, List<WarehouseProviderConfig>> cache,
+        CancellationToken cancellationToken)
+    {
+        if (cache.TryGetValue(warehouseId, out var existing))
+        {
+            return existing;
+        }
+
+        var loaded = (await warehouseProviderConfigService.GetByWarehouseAsync(warehouseId, cancellationToken))?.ToList() ?? [];
+        cache[warehouseId] = loaded;
+        return loaded;
+    }
+
+    /// <summary>
+    /// Determines whether a warehouse can ship the specified product to the destination address
+    /// via at least one eligible flat-rate shipping option (after exclusions, postcode rules, and
+    /// warehouse flat-rate config) or an enabled live-rate dynamic carrier.
+    /// </summary>
+    private bool CanWarehouseShipProductToDestination(
+        Product product,
+        Warehouse warehouse,
+        OrderGroupingContext context,
+        HashSet<string> enabledProviderKeys,
+        HashSet<string> enabledLiveRateProviderKeys,
+        Dictionary<Guid, List<WarehouseProviderConfig>> warehouseConfigsByWarehouse,
+        bool hasPackagesForCarrier)
+    {
+        warehouseConfigsByWarehouse.TryGetValue(warehouse.Id, out var warehouseConfigs);
+        warehouseConfigs ??= [];
+
+        var flatRateConfig = warehouseConfigs.FirstOrDefault(c =>
+            string.Equals(c.ProviderKey, "flat-rate", StringComparison.OrdinalIgnoreCase));
+
+        // 1. Check flat-rate / non-live shipping options if flat-rate is not disabled for this warehouse
+        if (flatRateConfig == null || flatRateConfig.IsEnabled)
+        {
+            var productWarehouseOptions = product.ShippingOptions
+                .Where(so => so.WarehouseId == Guid.Empty || so.WarehouseId == warehouse.Id)
+                .ToList();
+            var baseShippingOptions = productWarehouseOptions.Count > 0
+                ? productWarehouseOptions
+                : warehouse.ShippingOptions.ToList();
+
+            var allowedShippingOptions = product.GetAllowedShippingOptions(baseShippingOptions).ToList();
+            var resolvedOptions = ResolveShippingOptions(allowedShippingOptions, context, enabledProviderKeys);
+
+            if (flatRateConfig != null)
+            {
+                resolvedOptions = resolvedOptions
+                    .Where(o =>
+                        !string.Equals(o.ProviderKey, "flat-rate", StringComparison.OrdinalIgnoreCase) ||
+                        !flatRateConfig.IsServiceExcluded($"flat-{o.ShippingOptionId}"))
+                    .ToList();
+            }
+
+            if (resolvedOptions.Count > 0)
+            {
+                return true;
+            }
+        }
+
+        // 2. Check dynamic live-rate carriers (FedEx, UPS, etc.) if product allows external carriers and has packages
+        if ((product.ProductRoot?.AllowExternalCarrierShipping ?? true) &&
+            hasPackagesForCarrier &&
+            enabledLiveRateProviderKeys.Count > 0)
+        {
+            foreach (var providerKey in enabledLiveRateProviderKeys)
+            {
+                var providerConfig = warehouseConfigs.FirstOrDefault(c =>
+                    string.Equals(c.ProviderKey, providerKey, StringComparison.OrdinalIgnoreCase));
+                // Matches ShippingQuoteService behavior: absent WarehouseProviderConfig defaults to enabled
+                if (providerConfig == null || providerConfig.IsEnabled)
+                {
+                    return true;
+                }
+            }
+        }
+
+        return false;
     }
 
     /// <summary>

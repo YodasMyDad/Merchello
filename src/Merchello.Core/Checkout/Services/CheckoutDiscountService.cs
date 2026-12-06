@@ -12,6 +12,7 @@ using Merchello.Core.Discounts.Services;
 using Merchello.Core.Discounts.Services.Interfaces;
 using Merchello.Core.Notifications.CheckoutNotifications;
 using Merchello.Core.Notifications.Interfaces;
+using Merchello.Core.Settings.Services.Interfaces;
 using Merchello.Core.Shared.Extensions;
 using Merchello.Core.Shared.Models;
 using Merchello.Core.Shared.Models.Enums;
@@ -32,7 +33,8 @@ public class CheckoutDiscountService(
     IWarehouseService? warehouseService = null,
     IDiscountEngine? discountEngine = null,
     IDiscountService? discountService = null,
-    IAbandonedCheckoutService? abandonedCheckoutService = null) : ICheckoutDiscountService
+    IAbandonedCheckoutService? abandonedCheckoutService = null,
+    IMerchelloStoreSettingsService? storeSettingsService = null) : ICheckoutDiscountService
 {
     private const int MAX_DISCOUNT_CODE_ATTEMPTS_PER_MINUTE = 5;
     private static readonly TimeSpan DiscountCodeRateLimitWindow = TimeSpan.FromMinutes(1);
@@ -67,7 +69,7 @@ public class CheckoutDiscountService(
             basket.LineItems.Remove(existing);
         }
 
-        var currencyCode = _settings.StoreCurrencyCode;
+        var currencyCode = await GetEffectiveStoreCurrencyCodeAsync(cancellationToken);
         var errors = lineItemService.AddDiscountLineItem(new AddDiscountLineItemParameters
         {
             LineItems = basket.LineItems,
@@ -122,7 +124,7 @@ public class CheckoutDiscountService(
         var reason = parameters.Reason;
         var countryCode = parameters.CountryCode;
 
-        var currencyCode = _settings.StoreCurrencyCode;
+        var currencyCode = await GetEffectiveStoreCurrencyCodeAsync(cancellationToken);
         var errors = lineItemService.AddDiscountLineItem(new AddDiscountLineItemParameters
         {
             LineItems = basket.LineItems,
@@ -534,21 +536,7 @@ public class CheckoutDiscountService(
             var session = await checkoutSessionService.GetSessionAsync(basket.Id, cancellationToken);
             hasSelectedShippingContext = session.SelectedShippingOptions.Count > 0;
 
-            foreach (var selection in session.SelectedShippingOptions.Values)
-            {
-                if (SelectionKeyExtensions.TryParse(selection, out var shippingOptionId, out _, out _) &&
-                    shippingOptionId.HasValue)
-                {
-                    selectedShippingOptionIds.Add(shippingOptionId.Value);
-                }
-                else if (SelectionKeyExtensions.IsDynamicProvider(selection))
-                {
-                    // Include sentinel Guid.Empty so FreeShipping AllowedShippingOptionIds checks
-                    // fail closed when any group in a multi-warehouse basket uses a dynamic carrier.
-                    selectedShippingOptionIds.Add(Guid.Empty);
-                }
-            }
-
+            var populatedFromActiveGroups = false;
             if (hasSelectedShippingContext && !string.IsNullOrWhiteSpace(session.ShippingAddress.CountryCode))
             {
                 var groupingResult = await checkoutService.Value.GetOrderGroupsAsync(new GetOrderGroupsParameters
@@ -559,21 +547,43 @@ public class CheckoutDiscountService(
 
                 if (groupingResult.Success)
                 {
-                    var selectedGroupKeys = session.SelectedShippingOptions.Keys.ToHashSet();
+                    populatedFromActiveGroups = true;
 
-                    foreach (var group in groupingResult.Groups.Where(g => g.WarehouseId.HasValue))
+                    foreach (var group in groupingResult.Groups)
                     {
-                        if (!selectedGroupKeys.Contains(group.GroupId) &&
-                            (!group.WarehouseId.HasValue || !selectedGroupKeys.Contains(group.WarehouseId.Value)))
+                        var groupSelection = group.SelectedShippingOptionId;
+                        if (string.IsNullOrEmpty(groupSelection))
+                        {
+                            session.SelectedShippingOptions.TryGetValue(group.GroupId, out groupSelection);
+                        }
+                        if (string.IsNullOrEmpty(groupSelection) && group.WarehouseId.HasValue)
+                        {
+                            session.SelectedShippingOptions.TryGetValue(group.WarehouseId.Value, out groupSelection);
+                        }
+
+                        if (string.IsNullOrEmpty(groupSelection))
                         {
                             continue;
                         }
 
-                        foreach (var groupLineItem in group.LineItems)
+                        AddSelectedShippingOptionId(selectedShippingOptionIds, groupSelection);
+
+                        if (group.WarehouseId.HasValue)
                         {
-                            selectedWarehouseByLineItemId.TryAdd(groupLineItem.LineItemId, group.WarehouseId!.Value);
+                            foreach (var groupLineItem in group.LineItems)
+                            {
+                                selectedWarehouseByLineItemId.TryAdd(groupLineItem.LineItemId, group.WarehouseId.Value);
+                            }
                         }
                     }
+                }
+            }
+
+            if (!populatedFromActiveGroups)
+            {
+                foreach (var selection in session.SelectedShippingOptions.Values)
+                {
+                    AddSelectedShippingOptionId(selectedShippingOptionIds, selection);
                 }
             }
         }
@@ -591,6 +601,7 @@ public class CheckoutDiscountService(
             ? basket.BillingAddress.Email
             : basket.ShippingAddress?.Email;
 
+        var storeCurrencyCode = await GetEffectiveStoreCurrencyCodeAsync(cancellationToken);
         var selectedShippingOptionsList = selectedShippingOptionIds.ToList();
         var context = new DiscountContext
         {
@@ -598,7 +609,7 @@ public class CheckoutDiscountService(
             CustomerEmail = customerEmail,
             SubTotal = basket.SubTotal,
             ShippingTotal = basket.Shipping,
-            CurrencyCode = _settings.StoreCurrencyCode,
+            CurrencyCode = storeCurrencyCode,
             ShippingAddress = basket.ShippingAddress,
             SelectedShippingOptionId = selectedShippingOptionsList.Count > 0
                 ? selectedShippingOptionsList[0]
@@ -770,7 +781,7 @@ public class CheckoutDiscountService(
                     LineItems = basket.LineItems,
                     Amount = amount,
                     DiscountValueType = lineItemDiscountType,
-                    CurrencyCode = _settings.StoreCurrencyCode,
+                    CurrencyCode = GetEffectiveStoreCurrencyCodeSync(),
                     LinkedSku = basketLineItem.Sku,
                     Name = discount.Name,
                     Reason = isAutomatic ? "Automatic discount" : discountCode,
@@ -798,7 +809,7 @@ public class CheckoutDiscountService(
                 LineItems = basket.LineItems,
                 Amount = amount,
                 DiscountValueType = lineItemDiscountType,
-                CurrencyCode = _settings.StoreCurrencyCode,
+                CurrencyCode = GetEffectiveStoreCurrencyCodeSync(),
                 LinkedSku = null,
                 Name = discount.Name,
                 Reason = isAutomatic ? "Automatic discount" : discountCode,
@@ -809,6 +820,46 @@ public class CheckoutDiscountService(
         }
 
         return allErrors;
+    }
+
+    private async Task<string> GetEffectiveStoreCurrencyCodeAsync(CancellationToken ct)
+    {
+        if (storeSettingsService == null)
+        {
+            return _settings.StoreCurrencyCode;
+        }
+
+        try
+        {
+            var runtime = await storeSettingsService.GetRuntimeSettingsAsync(ct);
+            return string.IsNullOrWhiteSpace(runtime.Merchello.StoreCurrencyCode)
+                ? _settings.StoreCurrencyCode
+                : runtime.Merchello.StoreCurrencyCode;
+        }
+        catch
+        {
+            return _settings.StoreCurrencyCode;
+        }
+    }
+
+    private string GetEffectiveStoreCurrencyCodeSync()
+    {
+        if (storeSettingsService == null)
+        {
+            return _settings.StoreCurrencyCode;
+        }
+
+        try
+        {
+            var runtime = storeSettingsService.GetRuntimeSettings();
+            return string.IsNullOrWhiteSpace(runtime.Merchello.StoreCurrencyCode)
+                ? _settings.StoreCurrencyCode
+                : runtime.Merchello.StoreCurrencyCode;
+        }
+        catch
+        {
+            return _settings.StoreCurrencyCode;
+        }
     }
 
     private static decimal GetLineItemAmountForDiscount(
@@ -909,5 +960,20 @@ public class CheckoutDiscountService(
         }
 
         return Task.FromResult<(bool, string?)>((true, null));
+    }
+
+    private static void AddSelectedShippingOptionId(HashSet<Guid> selectedShippingOptionIds, string selection)
+    {
+        if (SelectionKeyExtensions.TryParse(selection, out var shippingOptionId, out _, out _) &&
+            shippingOptionId.HasValue)
+        {
+            selectedShippingOptionIds.Add(shippingOptionId.Value);
+        }
+        else if (SelectionKeyExtensions.IsDynamicProvider(selection))
+        {
+            // Include sentinel Guid.Empty so FreeShipping AllowedShippingOptionIds checks
+            // fail closed when any active group in a multi-warehouse basket uses a dynamic carrier.
+            selectedShippingOptionIds.Add(Guid.Empty);
+        }
     }
 }

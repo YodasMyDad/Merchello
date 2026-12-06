@@ -1,7 +1,10 @@
 using Merchello.Core.ExchangeRates.Services.Interfaces;
+using Merchello.Core.Settings.Services.Interfaces;
 using Merchello.Core.Shared.Models;
 using Merchello.Core.Shared.Services.Interfaces;
 using Merchello.Core.Shared.Providers;
+using Merchello.Core.Shipping.Models;
+using Merchello.Core.Shipping.Services;
 using Merchello.Core.Shipping.Services.Interfaces;
 using Microsoft.Extensions.Options;
 
@@ -15,12 +18,15 @@ public class FlatRateShippingProvider(
     IOptions<MerchelloSettings> settings,
     IExchangeRateCache exchangeRateCache,
     ICurrencyService currencyService,
-    IPostcodeMatcher postcodeMatcher) : ShippingProviderBase(currencyService)
+    IPostcodeMatcher postcodeMatcher,
+    IShippingCostResolver? shippingCostResolver = null,
+    IMerchelloStoreSettingsService? storeSettingsService = null) : ShippingProviderBase(currencyService)
 {
     private readonly MerchelloSettings _settings = settings.Value;
     private readonly IExchangeRateCache _exchangeRateCache = exchangeRateCache;
     private readonly ICurrencyService _currencyService = currencyService;
     private readonly IPostcodeMatcher _postcodeMatcher = postcodeMatcher;
+    private readonly IShippingCostResolver _shippingCostResolver = shippingCostResolver ?? new ShippingCostResolver(postcodeMatcher);
     /// <inheritdoc />
     public override ShippingProviderMetadata Metadata { get; } = new()
     {
@@ -107,7 +113,9 @@ public class FlatRateShippingProvider(
 
         var shippableItems = request.Items.Where(i => i.IsShippable).ToList();
         List<string> errors = [];
-        var storeCurrency = _settings.StoreCurrencyCode;
+        var storeCurrency = storeSettingsService != null
+            ? (await storeSettingsService.GetRuntimeSettingsAsync(cancellationToken)).Merchello.StoreCurrencyCode
+            : _settings.StoreCurrencyCode;
         var requestCurrency = request.CurrencyCode ?? storeCurrency;
         decimal? storeToRequestRate = null;
         if (!string.Equals(storeCurrency, requestCurrency, StringComparison.OrdinalIgnoreCase))
@@ -273,9 +281,19 @@ public class FlatRateShippingProvider(
             return (null, false, errors);
         }
 
-        // 3. Get weight tier surcharge (0 if no matching tier)
-        var weightSurcharge = ResolveWeightTierSurcharge(
-            option.WeightTiers,
+        // 3. Get weight tier surcharge via centralized ShippingCostResolver (single source of truth)
+        var weightTiers = option.WeightTiers
+            .Select(t => new ShippingWeightTier
+            {
+                CountryCode = t.CountryCode,
+                RegionCode = t.RegionCode,
+                MinWeightKg = t.MinWeightKg,
+                MaxWeightKg = t.MaxWeightKg,
+                Surcharge = t.Surcharge
+            })
+            .ToList();
+        var weightSurcharge = _shippingCostResolver.ResolveWeightTierSurcharge(
+            weightTiers,
             totalWeightKg,
             countryCode,
             regionCode);
@@ -287,63 +305,6 @@ public class FlatRateShippingProvider(
         var totalCost = baseCost.Value + weightSurcharge + postcodeSurcharge;
 
         return (totalCost, false, errors);
-    }
-
-    /// <summary>
-    /// Resolve the weight tier surcharge with priority: State > Country > Universal (*).
-    /// Returns 0 if no matching tier found.
-    /// </summary>
-    private static decimal ResolveWeightTierSurcharge(
-        IReadOnlyCollection<ShippingWeightTierSnapshot> tiers,
-        decimal weightKg,
-        string countryCode,
-        string? regionCode)
-    {
-        if (tiers.Count == 0 || weightKg <= 0)
-            return 0;
-
-        var normalizedCountry = countryCode.ToUpperInvariant();
-        var normalizedState = regionCode?.ToUpperInvariant();
-
-        // Find applicable tier with priority: state > country > universal
-        ShippingWeightTierSnapshot? matchingTier = null;
-        var matchPriority = 0;
-
-        foreach (var tier in tiers)
-        {
-            // Check weight range (min inclusive, max exclusive)
-            if (weightKg < tier.MinWeightKg)
-                continue;
-            if (tier.MaxWeightKg.HasValue && weightKg >= tier.MaxWeightKg.Value)
-                continue;
-
-            // Determine match priority
-            var priority = 0;
-
-            if (tier.CountryCode == "*")
-            {
-                priority = 1; // Universal
-            }
-            else if (string.Equals(tier.CountryCode, normalizedCountry, StringComparison.OrdinalIgnoreCase))
-            {
-                if (tier.RegionCode == null)
-                {
-                    priority = 2; // Country match
-                }
-                else if (string.Equals(tier.RegionCode, normalizedState, StringComparison.OrdinalIgnoreCase))
-                {
-                    priority = 3; // State match (highest priority)
-                }
-            }
-
-            if (priority > matchPriority)
-            {
-                matchingTier = tier;
-                matchPriority = priority;
-            }
-        }
-
-        return matchingTier?.Surcharge ?? 0;
     }
 
     private static DateTime? CalculateEstimatedDelivery(ShippingOptionSnapshot option)

@@ -1309,6 +1309,10 @@ public class ServiceTestFixture : IDisposable
                     .Setup(s => s.ExecuteWithContextAsync(It.IsAny<Func<MerchelloDbContext, Task<List<Core.Protocols.Webhooks.Models.SigningKey>>>>()))
                     .Returns((Func<MerchelloDbContext, Task<List<Core.Protocols.Webhooks.Models.SigningKey>>> func) => func(dbContext));
 
+                scopeMock
+                    .Setup(s => s.ExecuteWithContextAsync(It.IsAny<Func<MerchelloDbContext, Task<Dictionary<string, HashSet<Guid>>>>>()))
+                    .Returns((Func<MerchelloDbContext, Task<Dictionary<string, HashSet<Guid>>>> func) => func(dbContext));
+
                 scopeMock.Setup(s => s.Complete()).Returns(true);
                 scopeMock.Setup(s => s.Dispose()).Callback(dbContext.Dispose);
 

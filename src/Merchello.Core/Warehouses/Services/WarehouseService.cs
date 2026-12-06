@@ -98,27 +98,80 @@ public class WarehouseService(
             };
         }
 
-        // Collect eligible warehouses with stock info for potential multi-warehouse allocation
-        List<(Warehouse warehouse, int availableStock, bool trackStock)> warehousesWithStock = [];
-        var anyWarehouseCanServeRegion = false;
-
-        // PHASE 1: Try to find a single warehouse that can fulfill the full quantity
-        foreach (var warehouse in eligibleWarehouses)
-        {
-            // Check if warehouse can serve this region
-            if (!warehouse!.CanServeRegion(shippingAddress.CountryCode, shippingAddress.CountyState?.RegionCode))
+        // Filter to warehouses that can serve the destination region (in priority order)
+        var regionEligibleWarehouses = eligibleWarehouses
+            .Where(w => w != null)
+            .Select(w => w!)
+            .Where(warehouse =>
             {
+                if (warehouse.CanServeRegion(shippingAddress.CountryCode, shippingAddress.CountyState?.RegionCode))
+                {
+                    return true;
+                }
+
                 logger.LogDebug(
                     "Warehouse {WarehouseId} ({WarehouseName}) cannot serve region {Country}/{State}",
                     warehouse.Id,
                     warehouse.Name,
                     shippingAddress.CountryCode,
                     shippingAddress.CountyState?.RegionCode);
-                continue;
-            }
+                return false;
+            })
+            .ToList();
 
-            anyWarehouseCanServeRegion = true;
+        if (regionEligibleWarehouses.Count == 0)
+        {
+            var countryDisplayNone = !string.IsNullOrEmpty(shippingAddress.Country)
+                ? shippingAddress.Country
+                : shippingAddress.CountryCode;
+            return new WarehouseSelectionResult
+            {
+                IsStockFailure = false,
+                FailureReason = $"Not available for shipping to {countryDisplayNone}"
+            };
+        }
 
+        // When a shipping-method eligibility predicate is provided (e.g., postcode blocks, excluded regions,
+        // disabled flat-rate/carrier configs), prefer warehouses that can actually ship to the destination.
+        // Only fall back to blocked/unshippable region warehouses when ZERO warehouses can ship (preserves
+        // single-warehouse checkout UX where the group is returned with empty AvailableShippingOptions).
+        List<Warehouse> candidateWarehouses;
+        if (parameters.CanWarehouseShipToDestination != null)
+        {
+            var shippableWarehouses = regionEligibleWarehouses
+                .Where(w =>
+                {
+                    if (parameters.CanWarehouseShipToDestination(w))
+                    {
+                        return true;
+                    }
+
+                    logger.LogDebug(
+                        "Warehouse {WarehouseId} ({WarehouseName}) has no eligible shipping methods for {Country}/{State} ({PostalCode})",
+                        w.Id,
+                        w.Name,
+                        shippingAddress.CountryCode,
+                        shippingAddress.CountyState?.RegionCode,
+                        shippingAddress.PostalCode);
+                    return false;
+                })
+                .ToList();
+
+            candidateWarehouses = shippableWarehouses.Count > 0
+                ? shippableWarehouses
+                : regionEligibleWarehouses;
+        }
+        else
+        {
+            candidateWarehouses = regionEligibleWarehouses;
+        }
+
+        // Collect eligible warehouses with stock info for potential multi-warehouse allocation
+        List<(Warehouse warehouse, int availableStock, bool trackStock)> warehousesWithStock = [];
+
+        // PHASE 1: Try to find a single warehouse that can fulfill the full quantity
+        foreach (var warehouse in candidateWarehouses)
+        {
             // Check stock availability
             var productWarehouse = product.ProductWarehouses?
                 .FirstOrDefault(pw => pw.WarehouseId == warehouse.Id);
@@ -149,14 +202,18 @@ public class WarehouseService(
                 };
             }
 
-            // For tracked items, check available stock (Stock - effective ReservedStock, offsetting any
-            // releasable reservations held by this basket's own prior unpaid checkout invoice)
+            // For tracked items, check available stock (Stock - effective ReservedStock - already allocated in this basket).
+            // ReleasableReservations offsets reservations held by this basket's own prior unpaid checkout invoice.
             var releasableOffset = parameters.ReleasableReservations != null &&
                 parameters.ReleasableReservations.TryGetValue((product.Id, warehouse.Id), out var offset)
                 ? Math.Max(0, offset)
                 : 0;
             var effectiveReservedStock = Math.Max(0, productWarehouse.ReservedStock - releasableOffset);
-            var availableStock = productWarehouse.Stock - effectiveReservedStock;
+            var alreadyAllocated = parameters.AlreadyAllocatedStock != null &&
+                parameters.AlreadyAllocatedStock.TryGetValue((product.Id, warehouse.Id), out var allocated)
+                ? Math.Max(0, allocated)
+                : 0;
+            var availableStock = Math.Max(0, productWarehouse.Stock - effectiveReservedStock - alreadyAllocated);
 
             // Track this warehouse for potential multi-warehouse allocation
             if (availableStock > 0)
@@ -168,13 +225,14 @@ public class WarehouseService(
             if (availableStock >= quantity)
             {
                 logger.LogDebug(
-                    "Selected warehouse {WarehouseId} ({WarehouseName}) for product {ProductId} - Available stock: {Available} (Stock: {Stock}, Reserved: {Reserved})",
+                    "Selected warehouse {WarehouseId} ({WarehouseName}) for product {ProductId} - Available stock: {Available} (Stock: {Stock}, Reserved: {Reserved}, AlreadyAllocated: {AlreadyAllocated})",
                     warehouse.Id,
                     warehouse.Name,
                     product.Id,
                     availableStock,
                     productWarehouse.Stock,
-                    productWarehouse.ReservedStock);
+                    productWarehouse.ReservedStock,
+                    alreadyAllocated);
 
                 return new WarehouseSelectionResult
                 {
@@ -184,13 +242,14 @@ public class WarehouseService(
             }
 
             logger.LogDebug(
-                "Warehouse {WarehouseId} ({WarehouseName}) has insufficient available stock: {Available} < {Required} (Stock: {Stock}, Reserved: {Reserved})",
+                "Warehouse {WarehouseId} ({WarehouseName}) has insufficient available stock: {Available} < {Required} (Stock: {Stock}, Reserved: {Reserved}, AlreadyAllocated: {AlreadyAllocated})",
                 warehouse.Id,
                 warehouse.Name,
                 availableStock,
                 quantity,
                 productWarehouse.Stock,
-                productWarehouse.ReservedStock);
+                productWarehouse.ReservedStock,
+                alreadyAllocated);
         }
 
         // PHASE 2: No single warehouse can fulfill - try multi-warehouse allocation
@@ -245,14 +304,11 @@ public class WarehouseService(
         var countryDisplay = !string.IsNullOrEmpty(shippingAddress.Country)
             ? shippingAddress.Country
             : shippingAddress.CountryCode;
-        var isStockFailure = anyWarehouseCanServeRegion;
-        var failureReason = isStockFailure
-            ? $"Insufficient stock ({quantity} required, {warehousesWithStock.Sum(w => w.availableStock)} available) for shipping to {countryDisplay}"
-            : $"Not available for shipping to {countryDisplay}";
+        var failureReason = $"Insufficient stock ({quantity} required, {warehousesWithStock.Sum(w => w.availableStock)} available) for shipping to {countryDisplay}";
 
         return new WarehouseSelectionResult
         {
-            IsStockFailure = isStockFailure,
+            IsStockFailure = true,
             FailureReason = failureReason
         };
     }
@@ -779,21 +835,27 @@ public class WarehouseService(
                 .ToListAsync(cancellationToken))
                 .ToHashSet();
 
-            // Get max priority order
-            var maxPriority = await db.ProductRootWarehouses
-                .Where(prw => prw.WarehouseId == warehouseId)
-                .MaxAsync(prw => (int?)prw.PriorityOrder, cancellationToken) ?? 0;
+            // Get max priority order per ProductRoot (SQLite-safe: project minimal columns, aggregate in memory)
+            var existingPrioritiesByProductRoot = (await db.ProductRootWarehouses
+                .Where(prw => uniqueProductRootIds.Contains(prw.ProductRootId))
+                .Select(prw => new { prw.ProductRootId, prw.PriorityOrder })
+                .ToListAsync(cancellationToken))
+                .GroupBy(x => x.ProductRootId)
+                .ToDictionary(g => g.Key, g => g.Max(x => x.PriorityOrder));
 
             foreach (var productRootId in uniqueProductRootIds)
             {
                 if (existingProductRootIds.Contains(productRootId))
                     continue;
 
+                var nextPriority = existingPrioritiesByProductRoot.GetValueOrDefault(productRootId, 0) + 1;
+                existingPrioritiesByProductRoot[productRootId] = nextPriority;
+
                 db.ProductRootWarehouses.Add(new ProductRootWarehouse
                 {
                     ProductRootId = productRootId,
                     WarehouseId = warehouseId,
-                    PriorityOrder = ++maxPriority
+                    PriorityOrder = nextPriority
                 });
                 addedCount++;
             }
@@ -963,6 +1025,12 @@ public class WarehouseService(
                     ReorderQuantity = reorderQuantity
                 };
                 db.ProductWarehouses.Add(productWarehouse);
+
+                await EnsureProductRootWarehouseAssociationAsync(
+                    db,
+                    product.ProductRootId,
+                    warehouseId,
+                    cancellationToken);
 
                 // New record with tracking
                 if (productWarehouse.TrackStock)
@@ -1156,8 +1224,9 @@ public class WarehouseService(
         using var scope = efCoreScopeProvider.CreateScope();
         await scope.ExecuteWithContextAsync<bool>(async db =>
         {
-            // Get source warehouse stock
+            // Get source warehouse stock (include Product so we can ensure destination ProductRootWarehouse exists)
             var fromStock = await db.ProductWarehouses
+                .Include(pw => pw.Product)
                 .FirstOrDefaultAsync(
                     pw => pw.ProductId == productId && pw.WarehouseId == fromWarehouseId,
                     cancellationToken);
@@ -1219,6 +1288,15 @@ public class WarehouseService(
                     TrackStock = fromStock.TrackStock
                 };
                 db.ProductWarehouses.Add(toStock);
+
+                if (fromStock.Product != null)
+                {
+                    await EnsureProductRootWarehouseAssociationAsync(
+                        db,
+                        fromStock.Product.ProductRootId,
+                        toWarehouseId,
+                        cancellationToken);
+                }
             }
 
             // Perform transfer
@@ -1240,6 +1318,34 @@ public class WarehouseService(
         scope.Complete();
 
         return result;
+    }
+
+    private static async Task EnsureProductRootWarehouseAssociationAsync(
+        MerchelloDbContext db,
+        Guid productRootId,
+        Guid warehouseId,
+        CancellationToken cancellationToken)
+    {
+        var exists = await db.ProductRootWarehouses
+            .AnyAsync(prw => prw.ProductRootId == productRootId && prw.WarehouseId == warehouseId, cancellationToken);
+        if (exists)
+        {
+            return;
+        }
+
+        var existingPriorities = await db.ProductRootWarehouses
+            .Where(prw => prw.ProductRootId == productRootId)
+            .Select(prw => prw.PriorityOrder)
+            .ToListAsync(cancellationToken);
+
+        var nextPriority = existingPriorities.Count > 0 ? existingPriorities.Max() + 1 : 1;
+
+        db.ProductRootWarehouses.Add(new ProductRootWarehouse
+        {
+            ProductRootId = productRootId,
+            WarehouseId = warehouseId,
+            PriorityOrder = nextPriority
+        });
     }
 
     /// <summary>

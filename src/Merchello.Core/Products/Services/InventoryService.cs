@@ -614,6 +614,109 @@ public class InventoryService(
         return result;
     }
 
+    public async Task<CrudResult<bool>> RestoreAllocationToReservationAsync(
+        Guid productId,
+        Guid warehouseId,
+        int quantity,
+        CancellationToken cancellationToken = default)
+    {
+        var result = new CrudResult<bool>();
+
+        if (quantity <= 0)
+        {
+            result.Messages.Add(new ResultMessage
+            {
+                Message = "Quantity must be greater than zero",
+                ResultMessageType = ResultMessageType.Error
+            });
+            return result;
+        }
+
+        var previousStock = 0;
+        var newStock = 0;
+
+        for (var attempt = 1; attempt <= MaxRetryAttempts; attempt++)
+        {
+            using var scope = efCoreScopeProvider.CreateScope();
+            try
+            {
+                var stockMutated = await scope.ExecuteWithContextAsync<bool>(async db =>
+                {
+                    var productWarehouse = await db.ProductWarehouses
+                        .FirstOrDefaultAsync(pw => pw.ProductId == productId && pw.WarehouseId == warehouseId, cancellationToken);
+
+                    if (productWarehouse == null)
+                    {
+                        result.Messages.Add(new ResultMessage
+                        {
+                            Message = $"Product {productId} not found in warehouse {warehouseId}",
+                            ResultMessageType = ResultMessageType.Error
+                        });
+                        return false;
+                    }
+
+                    if (!productWarehouse.TrackStock)
+                    {
+                        logger.LogInformation(
+                            "Stock allocation-to-reservation restore skipped for product {ProductId} in warehouse {WarehouseId} (TrackStock=false)",
+                            productId, warehouseId);
+                        result.ResultObject = true;
+                        return false;
+                    }
+
+                    previousStock = productWarehouse.Stock;
+
+                    // Atomically restore both Stock and ReservedStock so the active order keeps its reservation
+                    productWarehouse.Stock += quantity;
+                    productWarehouse.ReservedStock += quantity;
+                    newStock = productWarehouse.Stock;
+
+                    await db.SaveChangesAsync(cancellationToken);
+
+                    logger.LogInformation(
+                        "Restored allocated {Quantity} units of product {ProductId} in warehouse {WarehouseId} back to reserved stock. " +
+                        "Stock: {PreviousStock} -> {NewStock}, ReservedStock: {ReservedStock}",
+                        quantity, productId, warehouseId, previousStock, newStock, productWarehouse.ReservedStock);
+
+                    result.ResultObject = true;
+                    return true;
+                });
+
+                scope.Complete();
+
+                if (stockMutated && result.ResultObject)
+                {
+                    await notificationPublisher.PublishAsync(
+                        new StockAdjustedNotification(productId, warehouseId, previousStock, newStock, "Shipment cancelled/deleted - returned to reserved stock"),
+                        cancellationToken);
+                }
+
+                return result;
+            }
+            catch (DbUpdateConcurrencyException ex)
+            {
+                logger.LogWarning(
+                    ex,
+                    "Concurrency conflict during stock restore-to-reservation for product {ProductId} in warehouse {WarehouseId}, attempt {Attempt}/{MaxAttempts}",
+                    productId, warehouseId, attempt, MaxRetryAttempts);
+
+                if (attempt == MaxRetryAttempts)
+                {
+                    result.Messages.Add(new ResultMessage
+                    {
+                        Message = "Stock restoration failed due to concurrent updates. Please try again.",
+                        ResultMessageType = ResultMessageType.Error
+                    });
+                    return result;
+                }
+
+                await Task.Delay(10 * attempt, cancellationToken);
+            }
+        }
+
+        return result;
+    }
+
     public async Task<ValidateBasketStockResult> ValidateBasketStockAsync(
         IEnumerable<(Guid ProductId, Guid WarehouseId, int Quantity)> items,
         CancellationToken cancellationToken = default)

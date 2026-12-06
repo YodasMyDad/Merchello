@@ -614,14 +614,15 @@ public class ProductService(
         if (!variant.AvailableForPurchase || !variant.CanPurchase)
             return false;
 
-        var trackedWarehouses = variant.ProductWarehouses?.Where(pw => pw.TrackStock).ToList();
+        if (variant.ProductWarehouses == null || variant.ProductWarehouses.Count == 0)
+            return true;
 
-        // If no tracked warehouses, variant is available (untracked inventory)
-        if (trackedWarehouses == null || trackedWarehouses.Count == 0)
+        // If any warehouse has stock tracking disabled, variant has unlimited availability
+        if (variant.ProductWarehouses.Any(pw => !pw.TrackStock))
             return true;
 
         // Check if any tracked warehouse has available stock
-        return trackedWarehouses.Any(pw => pw.Stock - pw.ReservedStock > 0);
+        return variant.ProductWarehouses.Any(pw => pw.Stock - pw.ReservedStock > 0);
     }
 
     /// <summary>
@@ -2071,6 +2072,7 @@ public class ProductService(
                 .AsNoTracking()
                 .Include(p => p.ProductWarehouses)
                     .ThenInclude(pw => pw.Warehouse)
+                        .ThenInclude(w => w!.ShippingOptions)
                 .Include(p => p.ExcludedShippingOptions)
                 .Include(p => p.ProductRoot)
                     .ThenInclude(pr => pr!.ProductRootWarehouses)
@@ -3355,6 +3357,7 @@ public class ProductService(
                                 
                 .Include(p => p.ProductWarehouses)
                     .ThenInclude(pw => pw.Warehouse)
+                        .ThenInclude(w => w!.ShippingOptions)
                 .Include(p => p.ShippingOptions)
                 .Include(p => p.AllowedShippingOptions)
                 .Include(p => p.ExcludedShippingOptions)
@@ -3477,6 +3480,19 @@ public class ProductService(
                 }
 
                 var regions = pw.Warehouse.ServiceRegions;
+                if (regions.Count == 0)
+                {
+                    // Unrestricted warehouse (no configured service regions) serves all countries
+                    if (!availability.TryGetValue("*", out var wildcardProductIds))
+                    {
+                        wildcardProductIds = [];
+                        availability["*"] = wildcardProductIds;
+                    }
+
+                    wildcardProductIds.Add(pw.ProductId);
+                    continue;
+                }
+
                 var candidateCountries = regions
                     .Where(sr => !sr.IsExcluded && !string.IsNullOrWhiteSpace(sr.CountryCode))
                     .Select(sr => sr.CountryCode.Trim().ToUpperInvariant())
@@ -3626,11 +3642,17 @@ public class ProductService(
         using var scope = efCoreScopeProvider.CreateScope();
         var result = await scope.ExecuteWithContextAsync<ProductRoot?>(async db =>
         {
-            // Load ProductRoot with Products and their ProductWarehouses
+            // Load ProductRoot with Products, warehouse associations, and shipping restrictions
             var query = db.RootProducts
                 .Include(pr => pr.Products)
                     .ThenInclude(p => p.ProductWarehouses)
                         .ThenInclude(pw => pw.Warehouse)
+                .Include(pr => pr.Products)
+                    .ThenInclude(p => p.ShippingOptions)
+                .Include(pr => pr.Products)
+                    .ThenInclude(p => p.AllowedShippingOptions)
+                .Include(pr => pr.Products)
+                    .ThenInclude(p => p.ExcludedShippingOptions)
                 // Also include ProductRootWarehouses for fallback location checking
                 .Include(pr => pr.ProductRootWarehouses)
                     .ThenInclude(prw => prw.Warehouse)

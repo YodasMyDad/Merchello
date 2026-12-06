@@ -276,11 +276,21 @@ public class StorefrontApiController(
             return BadRequest(new { message = "Invalid country code" });
         }
 
-        // This sets the currency cookie automatically based on country-to-currency mapping
+        // This sets the country cookie and tentative currency cookie based on country-to-currency mapping
         storefrontContext.SetShippingCountry(request.CountryCode, request.RegionCode);
 
-        // Get the new currency that was set
-        var currency = await storefrontContext.GetCurrencyAsync(ct);
+        // Resolve effective currency with exchange-rate validation (falls back to store currency if rate unavailable)
+        var currencyContext = await storefrontContext.GetCurrencyContextAsync(ct);
+        var tentativeCurrency = await storefrontContext.GetCurrencyAsync(ct);
+        if (!string.Equals(currencyContext.CurrencyCode, tentativeCurrency.CurrencyCode, StringComparison.OrdinalIgnoreCase))
+        {
+            storefrontContext.SetCurrency(currencyContext.CurrencyCode);
+        }
+
+        var currency = new StorefrontCurrency(
+            currencyContext.CurrencyCode,
+            currencyContext.CurrencySymbol,
+            currencyContext.DecimalPlaces);
 
         // Convert basket to new currency (if basket exists and has items)
         var conversionResult = await checkoutService.ConvertBasketCurrencyAsync(
@@ -368,6 +378,8 @@ public class StorefrontApiController(
             ProductId = productId,
             IncludeProductRoot = true,
             IncludeProductWarehouses = true,
+            IncludeProductRootWarehouses = true,
+            IncludeShippingRestrictions = true,
             NoTracking = true
         }, ct);
 

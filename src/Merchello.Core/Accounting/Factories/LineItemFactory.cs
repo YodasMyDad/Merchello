@@ -298,6 +298,7 @@ public class LineItemFactory(ICurrencyService currencyService)
         return new LineItem
         {
             Id = source.Id,
+            ProductId = source.ProductId,
             Sku = source.Sku,
             Name = source.Name,
             Quantity = quantity,

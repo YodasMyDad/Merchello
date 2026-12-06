@@ -42,11 +42,20 @@ public class ShippingService(
     /// <summary>
     /// Calculates the aggregate stock status based on available stock, track stock setting, and threshold.
     /// </summary>
-    private static StockStatus CalculateAggregateStockStatus(int totalAvailableStock, bool hasAnyTrackingWarehouse, int lowStockThreshold)
+    private static StockStatus CalculateAggregateStockStatus(
+        int totalAvailableStock,
+        bool hasAnyTrackingWarehouse,
+        bool hasAnyUntrackedWarehouse,
+        int lowStockThreshold)
     {
+        if (hasAnyUntrackedWarehouse)
+        {
+            return hasAnyTrackingWarehouse ? StockStatus.InStock : StockStatus.Untracked;
+        }
+
         if (!hasAnyTrackingWarehouse)
         {
-            return StockStatus.Untracked;
+            return StockStatus.OutOfStock;
         }
 
         if (totalAvailableStock <= 0)
@@ -64,6 +73,8 @@ public class ShippingService(
 
     /// <summary>
     /// Calculates warehouse stock information for a product.
+    /// When a destination country/region is provided, only warehouses capable of serving
+    /// that destination contribute to available stock and fulfillment eligibility.
     /// </summary>
     /// <param name="product">The product with loaded warehouse associations</param>
     /// <param name="destinationCountryCode">Optional destination country for region serviceability check</param>
@@ -93,16 +104,27 @@ public class ShippingService(
             .Where(prw => prw.Warehouse != null)
             .ToList() ?? [];
 
-        // Calculate total available stock across all warehouses
+        // Calculate total available stock across destination-eligible warehouses
         var totalAvailableStock = 0;
         var hasAnyStock = false;
         var hasAnyTrackingWarehouse = false;
+        var hasAnyUntrackedWarehouse = false;
         FulfillmentWarehouseDto? fulfillingWarehouse = null;
         var checkDestination = !string.IsNullOrEmpty(destinationCountryCode);
+        var anyWarehouseCanServeDestination = !checkDestination;
 
         foreach (var prw in productRootWarehouses)
         {
             var warehouse = prw.Warehouse!;
+
+            // Filter by destination region BEFORE accumulating stock so stock in warehouses
+            // that cannot ship to the destination is never counted as available for that destination.
+            if (checkDestination && !warehouse.CanServeRegion(destinationCountryCode!, destinationStateCode))
+            {
+                continue;
+            }
+
+            anyWarehouseCanServeDestination = true;
 
             // Get stock info for this warehouse
             var stockInfo = warehouseStock.GetValueOrDefault(warehouse.Id);
@@ -116,7 +138,7 @@ public class ShippingService(
             var trackStock = stockInfo.TrackStock;
             var availableStock = stockInfo.AvailableStock;
 
-            // Accumulate total available stock
+            // Accumulate total available stock from destination-eligible warehouses
             if (trackStock)
             {
                 hasAnyTrackingWarehouse = true;
@@ -129,6 +151,7 @@ public class ShippingService(
             else
             {
                 // Non-tracked stock is always available
+                hasAnyUntrackedWarehouse = true;
                 hasAnyStock = true;
             }
 
@@ -144,12 +167,6 @@ public class ShippingService(
                 continue;
             }
 
-            // Check if warehouse can serve the destination region (only if destination provided)
-            if (checkDestination && !warehouse.CanServeRegion(destinationCountryCode!, destinationStateCode))
-            {
-                continue;
-            }
-
             // This warehouse can fulfill the order
             fulfillingWarehouse = new FulfillmentWarehouseDto
             {
@@ -159,7 +176,13 @@ public class ShippingService(
             };
         }
 
-        return new WarehouseStockResult(totalAvailableStock, hasAnyStock, hasAnyTrackingWarehouse, fulfillingWarehouse);
+        return new WarehouseStockResult(
+            totalAvailableStock,
+            hasAnyStock,
+            hasAnyTrackingWarehouse,
+            fulfillingWarehouse,
+            hasAnyUntrackedWarehouse,
+            anyWarehouseCanServeDestination);
     }
 
     private async Task<(Products.Models.Product? Product, WarehouseStockResult StockResult, StockStatus AggregateStockStatus)>
@@ -195,6 +218,7 @@ public class ShippingService(
         var aggregateStockStatus = CalculateAggregateStockStatus(
             stockResult.TotalAvailableStock,
             stockResult.HasAnyTrackingWarehouse,
+            stockResult.HasAnyUntrackedWarehouse,
             lowStockThreshold);
 
         return (product, stockResult, aggregateStockStatus);
@@ -242,6 +266,7 @@ public class ShippingService(
             return new ShippingSelectionResult
             {
                 WarehouseGroups = [],
+                Errors = ["Shipping address must have a valid country code"],
                 SubTotal = basket.SubTotal,
                 Tax = basket.Tax,
                 Total = basket.Total
@@ -355,6 +380,7 @@ public class ShippingService(
             return new ShippingSelectionResult
             {
                 WarehouseGroups = [],
+                Errors = [modifyingNotification.CancelReason ?? "Order grouping cancelled"],
                 SubTotal = basket.SubTotal,
                 Tax = basket.Tax,
                 Total = basket.Total
@@ -381,6 +407,8 @@ public class ShippingService(
         return new ShippingSelectionResult
         {
             WarehouseGroups = warehouseGroups,
+            Errors = groupingResult.Errors,
+            StockErrors = groupingResult.StockErrors,
             SubTotal = groupingResult.SubTotal,
             Tax = groupingResult.Tax,
             Total = groupingResult.Total
@@ -450,26 +478,43 @@ public class ShippingService(
 
             if (optionId.HasValue && shippingOptions.TryGetValue(optionId.Value, out var shippingOption))
             {
-                // Prefer the calculated option from AvailableShippingOptions (includes destination costs, weight tiers, postcode rules)
+                // Prefer the calculated option from AvailableShippingOptions (includes destination costs, weight tiers, postcode rules, warehouse markup)
                 var matchedOption = warehouseGroup.AvailableShippingOptions
                     .FirstOrDefault(o =>
                         string.Equals(o.SelectionKey, selectionKey, StringComparison.OrdinalIgnoreCase) ||
                         o.ShippingOptionId == optionId.Value);
 
-                var shippingCost = matchedOption?.Cost
-                    ?? _shippingCostResolver.GetTotalShippingCost(
+                decimal? resolvedCost = matchedOption?.Cost;
+                if (!resolvedCost.HasValue)
+                {
+                    if (!shippingOption.IsEnabled ||
+                        (shippingOption.WarehouseId != Guid.Empty &&
+                         warehouseGroup.WarehouseId != Guid.Empty &&
+                         shippingOption.WarehouseId != warehouseGroup.WarehouseId))
+                    {
+                        continue;
+                    }
+
+                    resolvedCost = _shippingCostResolver.GetTotalShippingCost(
                         shippingOption,
                         shippingAddress.CountryCode ?? string.Empty,
-                        shippingAddress.CountyState?.RegionCode)
-                    ?? shippingOption.FixedCost
-                    ?? 0m;
+                        shippingAddress.CountyState?.RegionCode,
+                        weightKg: null,
+                        postalCode: shippingAddress.PostalCode);
+
+                    if (!resolvedCost.HasValue)
+                    {
+                        // Option is destination-excluded, postcode-blocked, or has no cost for this destination
+                        continue;
+                    }
+                }
 
                 summary = new ShipmentSummary
                 {
                     ShippingMethodName = matchedOption?.Name ?? shippingOption.Name ?? string.Empty,
                     DeliveryTimeDescription = matchedOption?.DeliveryTimeDescription
                         ?? ShippingOptionInfo.FormatDeliveryTime(shippingOption.DaysFrom, shippingOption.DaysTo, shippingOption.IsNextDay),
-                    ShippingCost = shippingCost,
+                    ShippingCost = Math.Max(0m, resolvedCost.Value),
                     LineItems = warehouseGroup.LineItems.Select(li => new ShipmentLineItemSummary
                     {
                         Name = li.Name,
@@ -820,6 +865,10 @@ public class ShippingService(
         if (!isAvailableForPurchase)
         {
             blockedReason = "Not available for purchase";
+        }
+        else if (!stockResult.AnyWarehouseCanServeDestination)
+        {
+            blockedReason = $"Cannot ship to {destinationCountryCode}";
         }
         else if (!stockResult.HasAnyStock)
         {

@@ -496,6 +496,9 @@ public class ShippingOptionService(
     {
         var result = new CrudResult<ShippingCost>();
 
+        if (!ValidateShippingCostDto(dto, result))
+            return result;
+
         using var scope = scopeProvider.CreateScope();
         var saved = await scope.ExecuteWithContextAsync<bool>(async db =>
         {
@@ -558,6 +561,9 @@ public class ShippingOptionService(
     public async Task<CrudResult<ShippingCost>> UpdateCostAsync(Guid costId, CreateShippingCostDto dto, CancellationToken ct = default)
     {
         var result = new CrudResult<ShippingCost>();
+
+        if (!ValidateShippingCostDto(dto, result))
+            return result;
 
         using var scope = scopeProvider.CreateScope();
         var saved = await scope.ExecuteWithContextAsync<bool>(async db =>
@@ -675,15 +681,8 @@ public class ShippingOptionService(
     {
         var result = new CrudResult<ShippingWeightTier>();
 
-        if (dto.MaxWeightKg.HasValue && dto.MaxWeightKg <= dto.MinWeightKg)
-        {
-            result.Messages.Add(new ResultMessage
-            {
-                Message = "Max weight must be greater than min weight",
-                ResultMessageType = ResultMessageType.Error
-            });
+        if (!ValidateWeightTierDto(dto, result))
             return result;
-        }
 
         using var scope = scopeProvider.CreateScope();
         var saved = await scope.ExecuteWithContextAsync<bool>(async db =>
@@ -699,17 +698,30 @@ public class ShippingOptionService(
                 return false;
             }
 
+            var countryCode = dto.CountryCode.Trim().ToUpperInvariant();
+            var regionCode = NormalizeRegionCode(dto.RegionCode);
+            var tiers = option.WeightTiers;
+
+            if (HasOverlappingWeightTier(tiers, excludeTierId: null, countryCode, regionCode, dto.MinWeightKg, dto.MaxWeightKg))
+            {
+                result.Messages.Add(new ResultMessage
+                {
+                    Message = "A weight tier with an overlapping range already exists for this destination",
+                    ResultMessageType = ResultMessageType.Error
+                });
+                return false;
+            }
+
             var tier = new ShippingWeightTier
             {
                 ShippingOptionId = optionId,
-                CountryCode = dto.CountryCode.Trim().ToUpperInvariant(),
-                RegionCode = NormalizeRegionCode(dto.RegionCode),
+                CountryCode = countryCode,
+                RegionCode = regionCode,
                 MinWeightKg = dto.MinWeightKg,
                 MaxWeightKg = dto.MaxWeightKg,
                 Surcharge = dto.Surcharge
             };
 
-            var tiers = option.WeightTiers;
             tiers.Add(tier);
             option.SetShippingWeightTiers(tiers);
             option.UpdateDate = DateTime.UtcNow;
@@ -733,15 +745,8 @@ public class ShippingOptionService(
     {
         var result = new CrudResult<ShippingWeightTier>();
 
-        if (dto.MaxWeightKg.HasValue && dto.MaxWeightKg <= dto.MinWeightKg)
-        {
-            result.Messages.Add(new ResultMessage
-            {
-                Message = "Max weight must be greater than min weight",
-                ResultMessageType = ResultMessageType.Error
-            });
+        if (!ValidateWeightTierDto(dto, result))
             return result;
-        }
 
         using var scope = scopeProvider.CreateScope();
         var saved = await scope.ExecuteWithContextAsync<bool>(async db =>
@@ -770,8 +775,21 @@ public class ShippingOptionService(
                 return false;
             }
 
-            updatedTier.CountryCode = dto.CountryCode.Trim().ToUpperInvariant();
-            updatedTier.RegionCode = NormalizeRegionCode(dto.RegionCode);
+            var countryCode = dto.CountryCode.Trim().ToUpperInvariant();
+            var regionCode = NormalizeRegionCode(dto.RegionCode);
+
+            if (HasOverlappingWeightTier(tiers, excludeTierId: updatedTier.Id, countryCode, regionCode, dto.MinWeightKg, dto.MaxWeightKg))
+            {
+                result.Messages.Add(new ResultMessage
+                {
+                    Message = "A weight tier with an overlapping range already exists for this destination",
+                    ResultMessageType = ResultMessageType.Error
+                });
+                return false;
+            }
+
+            updatedTier.CountryCode = countryCode;
+            updatedTier.RegionCode = regionCode;
             updatedTier.MinWeightKg = dto.MinWeightKg;
             updatedTier.MaxWeightKg = dto.MaxWeightKg;
             updatedTier.Surcharge = dto.Surcharge;
@@ -844,25 +862,8 @@ public class ShippingOptionService(
     {
         var result = new CrudResult<ShippingPostcodeRuleDto>();
 
-        if (!TryParseMatchType(dto.MatchType, out var matchType))
-        {
-            result.Messages.Add(new ResultMessage
-            {
-                Message = $"Invalid match type: {dto.MatchType}",
-                ResultMessageType = ResultMessageType.Error
-            });
+        if (!ValidatePostcodeRuleDto(dto, result, out var matchType, out var action, out var normalizedSurcharge))
             return result;
-        }
-
-        if (!TryParseRuleAction(dto.Action, out var action))
-        {
-            result.Messages.Add(new ResultMessage
-            {
-                Message = $"Invalid action: {dto.Action}",
-                ResultMessageType = ResultMessageType.Error
-            });
-            return result;
-        }
 
         using var scope = scopeProvider.CreateScope();
         var saved = await scope.ExecuteWithContextAsync<bool>(async db =>
@@ -878,18 +879,31 @@ public class ShippingOptionService(
                 return false;
             }
 
+            var countryCode = dto.CountryCode.Trim().ToUpperInvariant();
+            var pattern = dto.Pattern.Trim();
+            var rules = option.PostcodeRules;
+
+            if (HasDuplicatePostcodeRule(rules, excludeRuleId: null, countryCode, matchType, pattern))
+            {
+                result.Messages.Add(new ResultMessage
+                {
+                    Message = "A postcode rule with this country, match type, and pattern already exists",
+                    ResultMessageType = ResultMessageType.Error
+                });
+                return false;
+            }
+
             var rule = new ShippingPostcodeRule
             {
                 ShippingOptionId = optionId,
-                CountryCode = dto.CountryCode.Trim().ToUpperInvariant(),
-                Pattern = dto.Pattern.Trim(),
+                CountryCode = countryCode,
+                Pattern = pattern,
                 MatchType = matchType,
                 Action = action,
-                Surcharge = dto.Surcharge,
+                Surcharge = normalizedSurcharge,
                 Description = dto.Description
             };
 
-            var rules = option.PostcodeRules;
             rules.Add(rule);
             option.SetPostcodeRules(rules);
             option.UpdateDate = DateTime.UtcNow;
@@ -926,25 +940,8 @@ public class ShippingOptionService(
     {
         var result = new CrudResult<ShippingPostcodeRuleDto>();
 
-        if (!TryParseMatchType(dto.MatchType, out var matchType))
-        {
-            result.Messages.Add(new ResultMessage
-            {
-                Message = $"Invalid match type: {dto.MatchType}",
-                ResultMessageType = ResultMessageType.Error
-            });
+        if (!ValidatePostcodeRuleDto(dto, result, out var matchType, out var action, out var normalizedSurcharge))
             return result;
-        }
-
-        if (!TryParseRuleAction(dto.Action, out var action))
-        {
-            result.Messages.Add(new ResultMessage
-            {
-                Message = $"Invalid action: {dto.Action}",
-                ResultMessageType = ResultMessageType.Error
-            });
-            return result;
-        }
 
         using var scope = scopeProvider.CreateScope();
         var saved = await scope.ExecuteWithContextAsync<bool>(async db =>
@@ -973,11 +970,24 @@ public class ShippingOptionService(
                 return false;
             }
 
-            updatedRule.CountryCode = dto.CountryCode.Trim().ToUpperInvariant();
-            updatedRule.Pattern = dto.Pattern.Trim();
+            var countryCode = dto.CountryCode.Trim().ToUpperInvariant();
+            var pattern = dto.Pattern.Trim();
+
+            if (HasDuplicatePostcodeRule(rules, excludeRuleId: updatedRule.Id, countryCode, matchType, pattern))
+            {
+                result.Messages.Add(new ResultMessage
+                {
+                    Message = "A postcode rule with this country, match type, and pattern already exists",
+                    ResultMessageType = ResultMessageType.Error
+                });
+                return false;
+            }
+
+            updatedRule.CountryCode = countryCode;
+            updatedRule.Pattern = pattern;
             updatedRule.MatchType = matchType;
             updatedRule.Action = action;
-            updatedRule.Surcharge = dto.Surcharge;
+            updatedRule.Surcharge = normalizedSurcharge;
             updatedRule.Description = dto.Description;
             updatedRule.UpdateDate = DateTime.UtcNow;
             updatedRule.ShippingOptionId = targetOption.Id;
@@ -1164,6 +1174,201 @@ public class ShippingOptionService(
             PostcodeRuleAction.Surcharge => "Add surcharge",
             _ => action.ToString()
         };
+    }
+
+    private static bool ValidateShippingCostDto<T>(CreateShippingCostDto dto, CrudResult<T> result)
+    {
+        if (string.IsNullOrWhiteSpace(dto.CountryCode))
+        {
+            result.Messages.Add(new ResultMessage
+            {
+                Message = "Country code is required",
+                ResultMessageType = ResultMessageType.Error
+            });
+            return false;
+        }
+
+        if (dto.Cost < 0m)
+        {
+            result.Messages.Add(new ResultMessage
+            {
+                Message = "Shipping cost cannot be negative",
+                ResultMessageType = ResultMessageType.Error
+            });
+            return false;
+        }
+
+        return true;
+    }
+
+    private static bool ValidateWeightTierDto<T>(CreateShippingWeightTierDto dto, CrudResult<T> result)
+    {
+        if (string.IsNullOrWhiteSpace(dto.CountryCode))
+        {
+            result.Messages.Add(new ResultMessage
+            {
+                Message = "Country code is required",
+                ResultMessageType = ResultMessageType.Error
+            });
+            return false;
+        }
+
+        if (dto.MinWeightKg < 0m)
+        {
+            result.Messages.Add(new ResultMessage
+            {
+                Message = "Minimum weight cannot be negative",
+                ResultMessageType = ResultMessageType.Error
+            });
+            return false;
+        }
+
+        if (dto.MaxWeightKg.HasValue && dto.MaxWeightKg <= dto.MinWeightKg)
+        {
+            result.Messages.Add(new ResultMessage
+            {
+                Message = "Max weight must be greater than min weight",
+                ResultMessageType = ResultMessageType.Error
+            });
+            return false;
+        }
+
+        if (dto.Surcharge < 0m)
+        {
+            result.Messages.Add(new ResultMessage
+            {
+                Message = "Weight tier surcharge cannot be negative",
+                ResultMessageType = ResultMessageType.Error
+            });
+            return false;
+        }
+
+        return true;
+    }
+
+    private static bool HasOverlappingWeightTier(
+        IEnumerable<ShippingWeightTier> existingTiers,
+        Guid? excludeTierId,
+        string countryCode,
+        string? regionCode,
+        decimal minWeightKg,
+        decimal? maxWeightKg)
+    {
+        foreach (var existing in existingTiers)
+        {
+            if (excludeTierId.HasValue && existing.Id == excludeTierId.Value)
+                continue;
+
+            if (!string.Equals(existing.CountryCode, countryCode, StringComparison.OrdinalIgnoreCase) ||
+                !string.Equals(NormalizeRegionCode(existing.RegionCode), regionCode, StringComparison.OrdinalIgnoreCase))
+            {
+                continue;
+            }
+
+            // Half-open intervals [minA, maxA) and [minB, maxB) overlap iff minA < maxB && minB < maxA
+            var minALessThanMaxB = !existing.MaxWeightKg.HasValue || minWeightKg < existing.MaxWeightKg.Value;
+            var minBLessThanMaxA = !maxWeightKg.HasValue || existing.MinWeightKg < maxWeightKg.Value;
+            if (minALessThanMaxB && minBLessThanMaxA)
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private static bool ValidatePostcodeRuleDto<T>(
+        CreateShippingPostcodeRuleDto dto,
+        CrudResult<T> result,
+        out PostcodeMatchType matchType,
+        out PostcodeRuleAction action,
+        out decimal normalizedSurcharge)
+    {
+        matchType = default;
+        action = default;
+        normalizedSurcharge = 0m;
+
+        if (string.IsNullOrWhiteSpace(dto.CountryCode))
+        {
+            result.Messages.Add(new ResultMessage
+            {
+                Message = "Country code is required",
+                ResultMessageType = ResultMessageType.Error
+            });
+            return false;
+        }
+
+        if (!TryParseMatchType(dto.MatchType, out matchType))
+        {
+            result.Messages.Add(new ResultMessage
+            {
+                Message = $"Invalid match type: {dto.MatchType}",
+                ResultMessageType = ResultMessageType.Error
+            });
+            return false;
+        }
+
+        if (!TryParseRuleAction(dto.Action, out action))
+        {
+            result.Messages.Add(new ResultMessage
+            {
+                Message = $"Invalid action: {dto.Action}",
+                ResultMessageType = ResultMessageType.Error
+            });
+            return false;
+        }
+
+        if (!PostcodeMatcher.TryValidatePattern(matchType, dto.Pattern, out var patternError))
+        {
+            result.Messages.Add(new ResultMessage
+            {
+                Message = patternError ?? "Invalid postcode pattern",
+                ResultMessageType = ResultMessageType.Error
+            });
+            return false;
+        }
+
+        if (action == PostcodeRuleAction.Surcharge && dto.Surcharge < 0m)
+        {
+            result.Messages.Add(new ResultMessage
+            {
+                Message = "Postcode rule surcharge cannot be negative",
+                ResultMessageType = ResultMessageType.Error
+            });
+            return false;
+        }
+
+        normalizedSurcharge = action == PostcodeRuleAction.Block ? 0m : dto.Surcharge;
+        return true;
+    }
+
+    private static bool HasDuplicatePostcodeRule(
+        IEnumerable<ShippingPostcodeRule> existingRules,
+        Guid? excludeRuleId,
+        string countryCode,
+        PostcodeMatchType matchType,
+        string pattern)
+    {
+        var normalizedNew = PostcodeMatcher.NormalizePatternForComparison(matchType, pattern);
+        foreach (var existing in existingRules)
+        {
+            if (excludeRuleId.HasValue && existing.Id == excludeRuleId.Value)
+                continue;
+
+            if (!string.Equals(existing.CountryCode, countryCode, StringComparison.OrdinalIgnoreCase) ||
+                existing.MatchType != matchType)
+            {
+                continue;
+            }
+
+            var normalizedExisting = PostcodeMatcher.NormalizePatternForComparison(existing.MatchType, existing.Pattern);
+            if (string.Equals(normalizedExisting, normalizedNew, StringComparison.OrdinalIgnoreCase))
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     private static bool TryParseMatchType(string value, out PostcodeMatchType matchType)
