@@ -1,3 +1,7 @@
+---
+description: Organize products into many-to-many collections for storefront category pages, navigation menus, and merchandising.
+---
+
 # Product Collections
 
 Collections group `ProductRoot` entities into browsable categories (e.g., `"T-Shirts"`, `"Summer Sale"`, `"New Arrivals"`). The relationship is many-to-many: a product root can belong to multiple collections without duplicating data, and all of its variants inherit those collection memberships.

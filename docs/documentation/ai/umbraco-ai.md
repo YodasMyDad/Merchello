@@ -1,3 +1,7 @@
+---
+description: Integrate Merchello with Umbraco.AI for contextual Copilot tools, Prompt editing on products/discounts/emails/upsells, and MerchelloKnowledgeSet on Umbraco 17 LTS and 18.
+---
+
 # Umbraco.AI Integration
 
 Merchello integrates natively with [Umbraco.AI](https://github.com/umbraco/Umbraco.AI) on Umbraco v17+, so editors and merchants can use Umbraco's AI **Prompts**, **TipTap AI toolbar**, **Contextual Copilot**, and **Knowledge Sets** directly on Merchello products, orders, customer segments, discounts, emails, and upsells — using the exact same UX as native Umbraco CMS content.
@@ -66,3 +70,9 @@ Because Merchello read scopes are not restricted to a single entity type, editor
 - Catalog structure (`ProductRoot` vs `Product` variants, variant options vs add-on options, digital products, SEO/TipTap conventions)
 - Orders, invoices, multi-warehouse fulfillment, payment status, and inventory lifecycle
 - Store vs presentment multi-currency pricing, tax groups, discounts, upsells, and transactional emails
+
+## Related Guides
+
+- [Backoffice Overview](../backoffice/backoffice-overview.md)
+- [Products Overview](../products/products-overview.md)
+- [Admin API Overview](../api/admin-api.md)

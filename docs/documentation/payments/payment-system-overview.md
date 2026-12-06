@@ -1,54 +1,64 @@
+---
+description: Understand Merchello's three-layer payment architecture, checkout integration modes, webhook deduplication, payment status calculation, and multi-currency rules.
+---
+
 # Payment System Overview
 
-Merchello uses a provider-based payment architecture: gateway plugins (`IPaymentProvider`) handle provider-specific protocols while [`IPaymentService`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Payments/Services/Interfaces/IPaymentService.cs) owns the payment lifecycle — sessions, recording, deduplication, refunds, and status.
+Accepting payments in Merchello is organized into three layers so you can swap gateways, add wallets, or support offline B2B invoicing without rewriting checkout logic:
 
-!!! warning "Single source of truth"
-    Never recompute payment status, refund totals, or balance due in controllers, views, or JS. Call [`IPaymentService.CalculatePaymentStatus`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Payments/Services/Interfaces/IPaymentService.cs#L114) (sync, on loaded payments) or `GetInvoicePaymentStatusAsync` (async, loads payments). See [Architecture Reference](https://github.com/YodasMyDad/Merchello/blob/main/docs/internal/architecture.md).
+1. **Payment Provider** (e.g., Stripe, PayPal, Mollie) — a gateway plugin (`IPaymentProvider`) that talks to the external API, renders or redirects to the provider's UI, and verifies incoming webhooks.
+2. **Payment Methods** (e.g., Credit/Debit Cards, Apple Pay, PayPal, Purchase Order) — the individual checkout options a provider exposes. You toggle, label, and reorder these per provider in the backoffice.
+3. **Payment Lifecycle** (`Session → Webhook / Return → Recorded Payment`) — managed centrally by [`IPaymentService`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Payments/Services/Interfaces/IPaymentService.cs), which handles invoice creation, exchange-rate locking, idempotent payment recording, refunds, and balance status.
 
-## Key Concepts
+!!! warning "Single source of truth for payment status"
+    Never recompute payment status, refund totals, or balance due in controllers, views, or JavaScript. Always call `IPaymentService.CalculatePaymentStatus()` (synchronous, on already-loaded payments) or `GetInvoicePaymentStatusAsync()` (async, loads payments from the database).
 
-- **Payment providers** implement [`IPaymentProvider`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Payments/Providers/Interfaces/IPaymentProvider.cs) (or extend `PaymentProviderBase`), declare capabilities and methods, and are auto-discovered by `ExtensionManager`. See [Creating Payment Providers](../extending/creating-payment-providers.md).
-- **Payment methods** are individual options exposed by a provider (for example, Stripe exposes Cards, Apple Pay, Google Pay, Link, Amazon Pay, PayPal, and Klarna). Each method specifies an `IntegrationType`:
+## Choosing an Integration Experience (`IntegrationType`)
 
-| Integration Type | Frontend Behavior |
-|------------------|-------------------|
-| `Redirect` | Customer redirects to the provider's hosted payment page |
-| `HostedFields` | Provider SDK renders card fields inside iframes on the checkout page (e.g., Stripe Elements, Braintree Hosted Fields) |
-| `Widget` | Provider renders an embedded button/widget (e.g., PayPal Buttons, Apple Pay, Google Pay) |
-| `DirectForm` | Checkout renders simple form fields (e.g., Purchase Order number); invoice creation is deferred until form submission |
+Each payment method declares an `IntegrationType` that controls how customers pay, how polished checkout feels, and what your PCI compliance scope looks like:
 
-- **Payment sessions** represent a single payment attempt: create or reuse an unpaid invoice (locking the multi-currency exchange rate snapshot; deferred for `DirectForm`), call `CreatePaymentSessionAsync()` to obtain frontend config/redirect URL/form fields, then record the outcome via `ProcessPaymentAsync()` or webhook.
+| Integration Type | Customer Experience | PCI Scope & Store-Owner Trade-Off | Examples |
+|------------------|---------------------|-----------------------------------|----------|
+| `HostedFields` | Card fields render seamlessly inside your checkout page via provider-hosted iframes. | **Low (SAQ A / A-EP):** card details go straight to the gateway, never your server. Best on-page checkout polish and conversion. | Stripe Payment Element (`cards-elements`), Braintree Hosted Fields, WorldPay Access Checkout |
+| `Widget` | Provider renders its own branded button or modal sheet (often usable as one-click Express Checkout). | **Lowest (SAQ A):** provider handles authentication, biometrics, and address autofill. Great for mobile conversion. | Apple Pay, Google Pay, PayPal Buttons, Shop Pay, Klarna |
+| `Redirect` | Customer is redirected to the provider's hosted payment page, then sent back to `/checkout/return`. | **Lowest (SAQ A):** minimal frontend effort and automatic support for local bank methods (iDEAL, MobilePay, etc.), at the cost of leaving your domain briefly. | Stripe Checkout (`cards`), Mollie, Quickpay, Revolut, Amazon Pay |
+| `DirectForm` | Checkout collects simple store-defined fields (such as a Purchase Order number) without calling an external gateway. | **None (no card data):** invoice creation is **deferred until form submission**, avoiding abandoned unpaid invoices if the customer switches methods. | Manual Purchase Order (`purchaseorder`) |
 
-## Payment Flow
+## End-to-End Payment Flow
 
 Storefront payment endpoints live under `/api/merchello/checkout/*` (see [Checkout API](../checkout/checkout-api.md), implemented in [`CheckoutPaymentsApiController.cs`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello/Controllers/CheckoutPaymentsApiController.cs)):
 
 ```text
 Customer clicks "Pay"
   └─ POST /api/merchello/checkout/pay (InitiatePaymentDto)
-       ├─ CheckoutPaymentsOrchestrationService creates/reuses unpaid invoice (deferred for DirectForm)
-       ├─ Invoice locks PricingExchangeRate + source + timestamp
+       ├─ Creates or reuses an unpaid invoice (deferred for DirectForm)
+       ├─ Locks PricingExchangeRate + source + timestamp on the invoice
        ├─ IPaymentService.CreatePaymentSessionAsync -> provider.CreatePaymentSessionAsync
        └─ Returns PaymentSessionResultDto { integrationType, clientSecret, clientToken,
                                             sdkConfiguration, javaScriptSdkUrl, adapterUrl,
                                             redirectUrl, formFields }
-  └─ Frontend completes payment UI per integrationType
+  └─ Browser completes payment UI per integrationType
   └─ Confirmation:
        ├─ HostedFields/Widget : POST /api/merchello/checkout/process-payment (or /{provider}/create-order & capture-order)
        ├─ DirectForm          : POST /api/merchello/checkout/process-direct-payment
        ├─ Redirect            : GET /api/merchello/checkout/return (rendered via /checkout/return)
-       └─ Async confirmation  : POST /umbraco/merchello/webhooks/payments/{providerAlias}
+       └─ Async webhook       : POST /umbraco/merchello/webhooks/payments/{providerAlias}
             ├─ IPaymentService.RecordPaymentAsync persists Payment (deduped by IdempotencyKey, WebhookEventId, TransactionId)
             └─ Publishes PaymentCreatedNotification + deferred invoice/order notifications
   └─ Redirect to /checkout/confirmation/{invoiceId}
 ```
 
+!!! tip "Why Webhooks Are Essential"
+    Do not rely on the customer's browser returning to `/checkout/return` alone. Customers close tabs early, lose mobile connectivity after 3D Secure, or pay via asynchronous bank methods that settle minutes later.
+
+    Configuring each provider's webhook endpoint (`/umbraco/merchello/webhooks/payments/{providerAlias}`) guarantees that Merchello still records the payment, fires order confirmation emails, and submits orders to fulfilment even if the browser disappears. If both the return URL and the webhook arrive for the same payment, Merchello deduplicates them safely so the invoice is never double-credited.
+
 !!! note "Digital-only invoices"
-    `DigitalProductPaymentHandler` (priority `1500` on `PaymentCreatedNotification`) creates download links and auto-completes orders on digital-only invoices once fully paid. See [Digital Products](../products/digital-products.md) and [Events, Jobs & Caching](https://github.com/YodasMyDad/Merchello/blob/main/docs/internal/events-jobs-caching.md).
+    When a digital-only invoice is fully paid, `DigitalProductPaymentHandler` (priority `1500` on `PaymentCreatedNotification`) automatically generates secure download links and completes the order without requiring shipment. See [Digital Products](../products/digital-products.md).
 
 ## Payment Status
 
-[`IPaymentService.CalculatePaymentStatus`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Payments/Services/Interfaces/IPaymentService.cs#L114) is intentionally synchronous (in-memory only) and returns [`PaymentStatusDetails`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Payments/Models/PaymentStatusDetails.cs):
+[`IPaymentService.CalculatePaymentStatus`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Payments/Services/Interfaces/IPaymentService.cs#L114) is intentionally synchronous (in-memory calculation over loaded payments) and returns [`PaymentStatusDetails`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Payments/Models/PaymentStatusDetails.cs):
 
 | Property | Description |
 |----------|-------------|
@@ -76,12 +86,43 @@ var details = paymentService.CalculatePaymentStatus(new CalculatePaymentStatusPa
 var status = await paymentService.GetInvoicePaymentStatusAsync(invoiceId, ct);
 ```
 
-## Idempotency & Dedupe (Invariant)
+## Idempotency and Deduplication
 
-`Payment.IdempotencyKey` and `Payment.WebhookEventId` (on [`Payment`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Accounting/Models/Payment.cs)) prevent double-charges and must be preserved by every payment-recording flow.
+`Payment.IdempotencyKey` and `Payment.WebhookEventId` (on [`Payment`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Accounting/Models/Payment.cs)) prevent double-charges and duplicate payment rows across retries and concurrent webhook deliveries. Every custom payment flow must preserve them:
 
-- **Idempotency keys:** Accepted on `ProcessPaymentRequest`, `RecordPaymentParameters`, `ProcessRefundParameters`, `ProcessSavedPaymentMethodDto`, and `ChargeSavedMethodParameters`. `IPaymentIdempotencyService` checks `Payment.IdempotencyKey` in the database and holds a 5-minute in-flight marker to block concurrent retries. `RecordPaymentAsync` also checks `IdempotencyKey`, `WebhookEventId`, and `TransactionId` (with unique-constraint catch fallback for concurrent inserts).
-- **Webhook event IDs:** `PaymentWebhookController` sets `Payment.WebhookEventId` from `WebhookProcessingResult.TransactionId` (fallback GUID) and deduplicates via `IWebhookSecurityService` (DB + 5-minute in-flight marker) and `GetPaymentByTransactionIdAsync`. Custom providers must return a stable `TransactionId` (or `AlreadyProcessed = true`) from `ProcessWebhookAsync`.
+- **Idempotency keys:** Accepted on `ProcessPaymentRequest`, `RecordPaymentParameters`, `ProcessRefundParameters`, `ProcessSavedPaymentMethodDto`, and `ChargeSavedMethodParameters`. `IPaymentIdempotencyService` checks `Payment.IdempotencyKey` in the database and holds a 5-minute in-flight marker to block concurrent retries. `RecordPaymentAsync` also checks `IdempotencyKey`, `WebhookEventId`, and `TransactionId` (with a database unique-constraint fallback for concurrent inserts).
+- **Webhook event IDs:** `PaymentWebhookController` populates `Payment.WebhookEventId` from `WebhookProcessingResult` and deduplicates via `IWebhookSecurityService` (database check + 5-minute in-flight marker) and `GetPaymentByTransactionIdAsync`. Custom providers must return a stable `TransactionId` (or `AlreadyProcessed = true`) from `ProcessWebhookAsync`.
+
+## Incoming Webhooks
+
+All payment providers POST webhook notifications to [`PaymentWebhookController`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello/Controllers/PaymentWebhookController.cs):
+
+```text
+POST /umbraco/merchello/webhooks/payments/{providerAlias}
+```
+
+Processing pipeline:
+
+1. **Rate limiting:** Enforces 60 requests/minute per provider and IP via `IWebhookSecurityService` (returns `429` when exceeded).
+2. **Provider lookup:** Resolves the provider with `requireEnabled: false`, so disabled providers still process delayed webhooks for in-flight orders. Supports both raw JSON bodies and Braintree's `application/x-www-form-urlencoded` (`bt_signature` / `bt_payload`).
+3. **Signature verification:** Calls `provider.ValidateWebhookAsync()`, which fails closed (`false` by default) if the signature is missing, invalid, or the webhook secret is not configured.
+4. **Parsing & deduplication:** Calls `provider.ProcessWebhookAsync()` and deduplicates via `WebhookEventId` and `TransactionId`.
+5. **Recording & notifications:** Persists the payment via `RecordPaymentAsync()` and publishes deferred invoice/order notifications.
+
+See [Built-in Payment Providers](payment-providers.md) for per-provider webhook URLs and events, and [Webhook API](../api/webhook-api.md) for contract details.
+
+## Multi-Currency Rules
+
+See [Multi-Currency Overview](../multi-currency/multi-currency-overview.md) for full math. When working with payments:
+
+- Invoices store amounts in **both** presentment currency (charged to the customer) and store currency (`*InStoreCurrency` for reporting).
+- `PricingExchangeRate`, `PricingExchangeRateSource`, and `PricingExchangeRateTimestampUtc` are locked at invoice creation and reused by all edits, payments, and refunds.
+- `PricingExchangeRate` is stored **presentment-to-store** (for example, `1.25` means `1 GBP = 1.25 USD`): invoice creation divides store amounts (`storeAmount / rate`) to get presentment amounts; reporting multiplies presentment amounts (`presentmentAmount * rate`) into `*InStoreCurrency`. Storefront display multiplies by `StorefrontDisplayContext.ExchangeRate` (store-to-presentment).
+- Always pass `InvoiceTotalInStoreCurrency` and `StoreCurrencyCode` to `CalculatePaymentStatus` when available.
+- Provider settlement fields (`Payment.SettlementCurrencyCode`, `SettlementAmount`, `SettlementExchangeRate`, `SettlementExchangeRateSource`) are informational only and never drive balance math.
+
+!!! warning "Never charge from display amounts"
+    Display currency calculations are for storefront presentation only. Always charge the authoritative amount locked on the invoice.
 
 ## IPaymentService Reference
 
@@ -105,18 +146,18 @@ Full interface: [`IPaymentService.cs`](https://github.com/YodasMyDad/Merchello/b
 
 ## Notifications
 
-Handlers run by ascending `[NotificationHandlerPriority(N)]` (default `1000`). Side-effect handlers must catch and log — never rethrow. See [Notification System](../notifications/notification-system.md) and [Events, Jobs & Caching](https://github.com/YodasMyDad/Merchello/blob/main/docs/internal/events-jobs-caching.md).
+Handlers execute in ascending `[NotificationHandlerPriority(N)]` order (default `1000`). Side-effect handlers (emails, webhooks, analytics) should catch and log errors rather than rethrowing so a transient downstream error does not roll back payment recording. See [Notification System](../notifications/notification-system.md).
 
 | Notification | Cancelable | Built-in Handlers / Topics |
 |--------------|------------|----------------------------|
-| `PaymentCreatingNotification` | Yes | Pre-save validation/modification before a payment row is inserted |
+| `PaymentCreatingNotification` | Yes | Pre-save validation or modification before a payment row is inserted |
 | `PaymentCreatedNotification` | No | `DigitalProductPaymentHandler` (1500), `AbandonedCheckoutConversionHandler` (1500), `FulfilmentOrderSubmissionHandler` (1800), `PaymentPostPurchaseHandler` (1900), `InvoiceTimelineHandler` (2000), emails (`payment.created`, `invoice.paid`), webhook (`invoice.paid`) |
 | `PaymentRefundingNotification` | Yes | Pre-refund validation before calling the provider |
 | `PaymentRefundedNotification` | No | `InvoiceTimelineHandler` (2000), emails (`payment.refunded`, `invoice.refunded`), webhook (`invoice.refunded`) |
 
-## Provider Interface
+## Provider Interface Summary
 
-Providers implement [`IPaymentProvider`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Payments/Providers/Interfaces/IPaymentProvider.cs) (extend `PaymentProviderBase` for defaults):
+Providers implement [`IPaymentProvider`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Payments/Providers/Interfaces/IPaymentProvider.cs) (extend `PaymentProviderBase` for sensible defaults) and are auto-discovered by `ExtensionManager`:
 
 | Required / Optional | Methods | `PaymentProviderBase` Default |
 |---------------------|---------|-------------------------------|
@@ -128,44 +169,9 @@ Providers implement [`IPaymentProvider`](https://github.com/YodasMyDad/Merchello
 | Payment links | `CreatePaymentLinkAsync()`, `DeactivatePaymentLinkAsync()` | "Not supported" / `false` |
 | Vaulting | `CreateVaultSetupSessionAsync()`, `ConfirmVaultSetupAsync()`, `ChargeVaultedMethodAsync()`, `DeleteVaultedMethodAsync()` | "Not supported" / `false` |
 
-## Webhooks
+## Where to Go Next
 
-Incoming provider webhooks POST to [`PaymentWebhookController.cs`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello/Controllers/PaymentWebhookController.cs):
-
-```text
-POST /umbraco/merchello/webhooks/payments/{providerAlias}
-```
-
-Pipeline:
-
-1. Enforce rate limit (60 req/min per provider and IP via `IWebhookSecurityService` -> `429`).
-2. Resolve provider (`requireEnabled: false`, so disabled providers still process webhooks) and parse body (supports Braintree `application/x-www-form-urlencoded` `bt_signature`/`bt_payload` and raw JSON).
-3. Verify signature via `provider.ValidateWebhookAsync()` (fails closed — default returns `false`).
-4. Parse event via `provider.ProcessWebhookAsync()` and deduplicate via `WebhookEventId` + `TransactionId`.
-5. Record payment via `RecordPaymentAsync()` and publish deferred invoice/order notifications.
-
-See [Built-in Payment Providers](payment-providers.md) for provider-specific events and [Webhook API](../api/webhook-api.md) for contract details.
-
-## Multi-Currency Payments (Invariant)
-
-See [Multi-Currency Overview](../multi-currency/multi-currency-overview.md) for full math. Payment rules:
-
-- Invoices store amounts in **both** presentment currency (charged to customer) and store currency (`*InStoreCurrency` for reporting).
-- `PricingExchangeRate`, `PricingExchangeRateSource`, and `PricingExchangeRateTimestampUtc` are locked at invoice creation and reused by all edits, payments, and refunds.
-- `PricingExchangeRate` is stored **presentment-to-store** (e.g., `1.25` means `1 GBP = 1.25 USD`): invoice creation divides store amounts (`storeAmount / rate`) to get presentment amounts; reporting multiplies presentment amounts (`presentmentAmount * rate`) into `*InStoreCurrency`. Storefront display multiplies by `StorefrontDisplayContext.ExchangeRate` (store-to-presentment).
-- Always pass `InvoiceTotalInStoreCurrency` and `StoreCurrencyCode` to `CalculatePaymentStatus` when available.
-- Provider settlement fields (`Payment.SettlementCurrencyCode`, `SettlementAmount`, `SettlementExchangeRate`, `SettlementExchangeRateSource`) are informational only and never drive balance math.
-
-!!! warning
-    Never charge from display amounts. Always charge the invoice amount — display currency is for presentation only.
-
-## Related
-
-- [Built-in Payment Providers](payment-providers.md) — provider capabilities, methods, and setup
-- [Refunds](refunds.md) — provider refunds, manual refunds, and previews
-- [Saved Payment Methods](saved-payment-methods.md) — vaulting and off-session charging
-- [Payment Links & Invoice Reminders](payment-links.md) — admin payment URLs and automated follow-ups
-- [Orders Overview](../orders/orders-overview.md) — how payments attach to invoices and orders
-- [Checkout API](../checkout/checkout-api.md) — storefront payment endpoints
-- [Webhook API](../api/webhook-api.md) — incoming provider webhooks
-- [Creating Payment Providers](../extending/creating-payment-providers.md) and [Checkout & Payments Architecture](https://github.com/YodasMyDad/Merchello/blob/main/docs/internal/subsystems/checkout-and-payments.md)
+1. **Choose and configure a gateway:** Follow [Built-in Payment Providers](payment-providers.md) to pick a provider, set up test credentials, test webhooks locally, and go live.
+2. **Handle post-order payments:** Read [Refunds](refunds.md) for gateway and manual refunds, [Payment Links and Invoice Reminders](payment-links.md) for shareable pay URLs, and [Saved Payment Methods](saved-payment-methods.md) for card vaulting.
+3. **Wire custom storefront flows:** See [Checkout Flow](../checkout/checkout-flow.md), [Express Checkout](../checkout/express-checkout.md), and [Checkout API](../checkout/checkout-api.md).
+4. **Build a custom gateway:** Follow the step-by-step guide in [Creating Payment Providers](../extending/creating-payment-providers.md).

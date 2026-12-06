@@ -1,6 +1,13 @@
+---
+description: Configure Merchello suppliers (vendors) to group warehouses, apply fulfilment defaults, enable Supplier Direct drop-ship delivery, or drive vendor-based order grouping.
+---
+
 # Suppliers
 
 Suppliers (vendors) represent companies that own one or more [warehouses](./warehouses.md). They are optional for single-vendor stores and primarily used for drop-ship / Supplier Direct fulfilment and multi-vendor setups.
+
+!!! note "Simple Mode vs Advanced Mode"
+    The **Suppliers** tree item is visible in **Advanced Mode**. In **Simple Mode** (the default for fresh installs), Merchello manages a single default warehouse automatically and hides Suppliers and 3PL Fulfilment Providers to keep the backoffice streamlined. Switch to Advanced Mode anytime under **Merchello > Settings** (see [Store Settings & Modes](./store-settings.md#simple-mode-vs-advanced-mode-setup-wizard)).
 
 ## Model & Backoffice Configuration
 
@@ -42,6 +49,7 @@ See [Fulfilment Overview](../fulfilment/fulfilment-overview.md) and [Supplier Di
 
 ## Next Steps
 
+- [Store Settings & Modes](./store-settings.md) — switching between Simple and Advanced Mode
 - [Warehouses](./warehouses.md) — linking warehouses to suppliers and fulfilment overrides
 - [Supplier Direct](../fulfilment/supplier-direct.md) — configuring Email, FTP/SFTP, and CSV profiles
 - [Order Grouping](../shipping/order-grouping.md) — default warehouse grouping and custom strategies

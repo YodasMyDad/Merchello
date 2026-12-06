@@ -1,20 +1,33 @@
+---
+description: Connect Merchello to ShipBob for automated 3PL order submission, webhook shipment tracking, polling fallback, and product/inventory sync.
+---
+
 # ShipBob Integration
 
 The built-in **ShipBob** provider (`key: "shipbob"`, [`ShipBobFulfilmentProvider.cs`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Fulfilment/Providers/ShipBob/ShipBobFulfilmentProvider.cs)) connects Merchello to [ShipBob's](https://www.shipbob.com) REST API for order submission, cancellation, real-time webhook tracking, status polling, product sync, and inventory sync.
 
+!!! note "Requires Advanced Mode"
+    Fulfilment providers are configured under **Merchello > Providers > Fulfilment**, which is only visible in **Advanced Mode**. Switch modes in **Merchello > Settings** if you do not see the **Fulfilment** tab (see [Store Settings & Modes](../store-configuration/store-settings.md)).
+
 ## Capabilities
 
-Supports order submission, cancellation, webhooks, status polling, product sync, and inventory sync. `CreatesShipmentOnSubmission` is `false` — shipments and tracking details are created from incoming ShipBob webhooks.
+Supports order submission, cancellation, webhooks, status polling, product sync, and inventory sync. `CreatesShipmentOnSubmission` is `false` — shipments and tracking details are created from incoming ShipBob webhooks (with `FulfilmentPollingJob` as a fallback).
 
-## Configuration
+## Step-by-Step Setup & Testing
 
-Generate a Personal Access Token (PAT) in ShipBob (**Settings > Integrations > Developer API**) with scopes: `orders_read`, `orders_write`, `products_read`, `products_write`, `inventory_read`, `webhooks_read`, `webhooks_write`.
+1. **Generate a ShipBob PAT:** In your ShipBob Dashboard (**Settings > Integrations > Developer API**), create a Personal Access Token with scopes: `orders_read`, `orders_write`, `products_read`, `products_write`, `inventory_read`, `webhooks_read`, `webhooks_write`. Also note your numeric **Channel ID** (**Settings > Channels**).
+2. **Configure in Merchello:** Open **Merchello > Providers > Fulfilment**, click **Configure** on **ShipBob**, enter your credentials and shipping-speed category mappings, and save.
+3. **Register webhooks & copy `WebhookSecret`:** Configure ShipBob webhooks to POST to `https://your-site.com/umbraco/merchello/webhooks/fulfilment/shipbob` and paste the **Webhook Secret** back into Merchello.
+4. **Verify connection & webhooks:** Click **Test** on the ShipBob card to verify API connectivity (`TestConnectionAsync` returns your active fulfillment center count) and run simulated webhook deliveries before assigning ShipBob to a supplier or warehouse.
+5. **Link to a Supplier or Warehouse:** Assign ShipBob under **Merchello > Suppliers > [Supplier]** (default) or **Merchello > Warehouses > [Warehouse]** (override).
+
+## Configuration Fields
 
 | Setting Key | Label | Required | Default / Notes |
 | ----------- | ----- | -------- | --------------- |
 | `PersonalAccessToken` | Personal Access Token | Yes | Stored encrypted |
 | `ChannelId` | Channel ID | Yes | Numeric ShipBob channel ID |
-| `WebhookSecret` | Webhook Secret | No | Strongly recommended; HMAC-SHA256 verification |
+| `WebhookSecret` | Webhook Secret | Yes (for webhooks) | HMAC-SHA256 verification — **webhooks fail closed if omitted** |
 | `ApiVersion` | API Version | No | `2026-01` |
 | `DefaultFulfillmentCenterId` | Default Fulfillment Center | No | Optional numeric ID to route all orders to one center |
 | `EnableDebugLogging` | Debug Logging | No | `false` |
@@ -28,7 +41,10 @@ Shipping method resolution follows priority: **category mapping → `DefaultShip
 
 ## Order Submission & Cancellation
 
-- **Submission:** Maps recipient, address, products, and resolved shipping method to ShipBob, attaching `internal_notes`, `requested_delivery` (`yyyy-MM-dd`), and `ExtendedData` entries as ShipBob order tags. Returns the numeric ShipBob order ID as `ProviderReference` and stores `ShipBobOrderNumber`, `ShipBobReferenceId`, `ShipBobStatus`, and `ShipBobCreatedAt` in order `ExtendedData` (prefixed `Fulfilment:`).
+- **Submission & unit pricing:** Maps recipient, shipping address, line items, and resolved shipping method to ShipBob. Line-item `UnitPrice` is sent in **store currency** (`UnitPriceInStoreCurrency ?? UnitPrice`). Returns the numeric ShipBob order ID as `ProviderReference` and stores `ShipBobOrderNumber`, `ShipBobReferenceId`, `ShipBobStatus`, and `ShipBobCreatedAt` in order `ExtendedData` (prefixed `Fulfilment:`).
+- **Order tags (`ExtendedData` allowlist):** Merchello attaches `internal_notes`, `requested_delivery` (`yyyy-MM-dd`), and **only explicitly allowlisted `ExtendedData` keys** as ShipBob order tags:
+  - Allowed keys: `WarehouseId`, `WarehouseName`, `GiftMessage`, `CustomerNotes`, `PurchaseOrderNumber`, `Priority`, and any custom key prefixed with **`ShipBob:`**.
+  - Keys prefixed with `SupplierDirect:` or `Fulfilment:` — as well as any key containing secret-like substrings (`password`, `secret`, `token`, `apikey`, `credential`, `auth`, `fingerprint`, `privatekey`, `connectionstring`) — are always blocked so sensitive metadata is never leaked to ShipBob.
 - **Cancellation:** Fetches the ShipBob order and cancels each shipment individually. Orders already in `fulfilled`, `completed`, or `delivered` status cannot be cancelled.
 
 ## Webhooks & Polling
@@ -49,9 +65,11 @@ POST /umbraco/merchello/webhooks/fulfilment/shipbob
 | `order.shipment.on_hold` | `shipment_onhold` | `OnHold` |
 | `order.shipment.cancelled` | `shipment_cancelled` | `Cancelled` |
 
-*Note: The backoffice webhook simulator provides four test templates (`order.shipped`, `order.delivered`, `order.cancelled`, `shipment.created`).*
+*The backoffice webhook simulator provides test templates for all five topics (`order.shipped`, `order.shipment.delivered`, `order.shipment.cancelled`, `order.shipment.exception`, `order.shipment.on_hold`).*
 
-- **Signature validation:** [`ShipBobWebhookValidator`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Fulfilment/Providers/ShipBob/ShipBobWebhookValidator.cs) verifies `webhook-signature` (`v1,{base64}` HMAC-SHA256 over `{webhook-id}.{webhook-timestamp}.{body}`) with a 300-second replay window and constant-time comparison. Without a `WebhookSecret`, signature verification is skipped with a warning — always configure one in production.
+!!! warning "Webhook signature validation fails closed"
+    [`ShipBobWebhookValidator`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Fulfilment/Providers/ShipBob/ShipBobWebhookValidator.cs) verifies `webhook-signature` (`v1,{base64}` HMAC-SHA256 over `{webhook-id}.{webhook-timestamp}.{body}`) with a 300-second replay window and constant-time comparison. If `WebhookSecret` is not configured, Merchello **rejects all incoming ShipBob webhooks** — always configure `WebhookSecret` before enabling webhooks.
+
 - **Shipment extraction:** Tracking numbers, tracking URLs, carrier names, shipped dates, and shipped SKUs/quantities are extracted into Merchello `Shipment` records.
 - **Polling fallback:** `FulfilmentPollingJob` (every 15 minutes by default) queries numeric references by ShipBob order ID and falls back to `reference_id` lookup for non-numeric references.
 
@@ -63,10 +81,11 @@ POST /umbraco/merchello/webhooks/fulfilment/shipbob
 ## Troubleshooting
 
 - **Connection test fails:** Confirm `ChannelId` and PAT scopes; enable `EnableDebugLogging` to inspect raw API responses.
-- **Webhooks not arriving or rejected:** Verify the public URL, `WebhookSecret`, and server clock sync (300-second timestamp window), and check delivery history in ShipBob.
-- **Orders stuck in `Processing`:** Verify ShipBob webhook subscriptions are active; `FulfilmentPollingJob` will pick up status updates as a fallback.
+- **Webhooks rejected (`401`/`400`) or not arriving:** Confirm `WebhookSecret` is configured (empty secrets fail closed), verify your public HTTPS URL and server clock sync (300-second timestamp window), and inspect delivery logs in ShipBob.
+- **Orders stuck in `Processing`:** Verify ShipBob webhook subscriptions are active; `FulfilmentPollingJob` will pick up status updates every 15 minutes as a fallback.
 
-## Related Topics
+## Next Steps
 
-- [Fulfilment System Overview](fulfilment-overview.md)
-- [Supplier Direct Fulfilment](supplier-direct.md)
+- [Fulfilment System Overview](fulfilment-overview.md) — trigger policies, retry backoff, and background jobs
+- [Supplier Direct Fulfilment](supplier-direct.md) — sending orders directly to non-API suppliers
+- [Shipments](../shipping/shipments.md) — viewing shipments and tracking details in Merchello

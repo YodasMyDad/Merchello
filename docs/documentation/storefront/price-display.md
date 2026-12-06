@@ -1,36 +1,44 @@
+---
+description: Render tax-inclusive and multi-currency product prices in Merchello Razor views and JavaScript storefronts without duplicating money math or breaking rounding.
+---
+
 # Price Display and Tax-Inclusive Pricing
 
-Storefront price rendering combines tax-inclusive pricing, multi-currency display conversion, and currency-specific rounding through `StorefrontDisplayContext`.
+Product prices in Merchello's database are always stored as **net amounts in your store currency**. When rendering a storefront page, `StorefrontDisplayContext` handles two layers on top of that net price:
+
+1. **Tax-inclusive display** (for regions like the UK, EU, AU, and NZ where shoppers expect VAT/GST included).
+2. **Multi-currency display** (converting store currency to the shopper's selected currency on the fly).
 
 ## The Display Pipeline
 
 ```text
 Net Price (store currency)
-  -> Apply tax (if DisplayPricesIncTax = true)
-  -> Multiply by StorefrontDisplayContext.ExchangeRate (store -> customer)
-  -> Round via ICurrencyService.Round()
-  -> Format with CurrencySymbol and DecimalPlaces
+  → Apply tax (if DisplayPricesIncTax = true)
+  → Multiply by StorefrontDisplayContext.ExchangeRate (store → customer)
+  → Round via ICurrencyService.Round()
+  → Format with CurrencySymbol and DecimalPlaces
 ```
 
-`DisplayPricesIncTax` (default `false`) is configured in store settings (via `IMerchelloStoreSettingsService` with fallback to `MerchelloSettings.DisplayPricesIncTax`) and exposed on `StorefrontDisplayContext`. Product prices in the database always remain **net amounts in store currency**.
+!!! note "Default value on fresh installs"
+    On fresh installs, Backoffice Store Settings (`MerchelloStore`) defaults **`DisplayPricesIncTax = true`**, which overrides the `appsettings.json` fallback of `false` at runtime via `IMerchelloStoreSettingsService`. You can toggle this anytime under **Merchello → Settings** (see [Store Settings](../store-configuration/store-settings.md)).
 
-## Reference Pattern (Starter Site)
+## Rendering Prices in Razor
 
-From [Views/Products/Default.cshtml](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Site/Views/Products/Default.cshtml#L23-L79):
+Combine `IStorefrontContextService`, `ITaxService`, and `ICurrencyService` to calculate and format customer-facing prices (based on the starter site's [Default.cshtml](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Site/Views/Products/Default.cshtml#L23-L79)):
 
 ```csharp
 var displayContext = await StorefrontContext.GetDisplayContextAsync();
 
 decimal taxRate = 0m;
-if (displayContext.DisplayPricesIncTax && productRoot.TaxGroupId is Guid taxGroupId)
+if (displayContext.DisplayPricesIncTax && productRoot.TaxGroupId != Guid.Empty)
 {
     taxRate = await TaxService.GetApplicableRateAsync(
-        taxGroupId,
+        productRoot.TaxGroupId,
         displayContext.TaxCountryCode,
         displayContext.TaxRegionCode);
 }
 
-var taxMultiplier = displayContext.DisplayPricesIncTax ? 1 + (taxRate / 100m) : 1m;
+var taxMultiplier = displayContext.DisplayPricesIncTax ? 1m + (taxRate / 100m) : 1m;
 var includesTax = displayContext.DisplayPricesIncTax && taxRate > 0;
 
 decimal CalculateDisplayPrice(decimal netPrice)
@@ -45,16 +53,22 @@ var displayPrice = CalculateDisplayPrice(product.Price);
 var formattedPrice = $"{displayContext.CurrencySymbol}{displayPrice.ToString($"N{displayContext.DecimalPlaces}")}";
 ```
 
-`ICurrencyService.Round()` applies the currency's decimal precision (e.g. `0` for JPY, `3` for BHD, `2` by default) using `MerchelloSettings.DefaultRounding`.
+`ICurrencyService.Round()` applies the currency's decimal precision (`0` for JPY, `3` for BHD, `2` by default) using `MerchelloSettings.DefaultRounding`.
 
-## Tax-Inclusive vs Net Display
+!!! tip "Avoid copy-pasting pricing logic across views"
+    If you render prices in product cards, search results, quick-view modals, and product detail pages, extract the snippet above into a shared Razor `@helper` / static extension or an ASP.NET Core `ViewComponent` (for example, `<vc:product-price product="product" />`). `GetDisplayContextAsync()` is already cached per HTTP request, so calling it inside a ViewComponent adds zero extra database queries.
+
+## Tax-Inclusive vs. Net Display
 
 | Setting | Price Shown | Typical Use |
 |---------|-------------|-------------|
-| `DisplayPricesIncTax = false` | Net price only | B2B, US/Canada storefronts |
-| `DisplayPricesIncTax = true` | Gross price including VAT/GST | B2C EU, UK, AU/NZ storefronts |
+| `DisplayPricesIncTax = true` *(DB default)* | Gross price including VAT/GST | B2C UK, EU, AU/NZ storefronts |
+| `DisplayPricesIncTax = false` | Net price (tax added at checkout) | B2B, US/Canada storefronts |
+
+Show a clear tax cue next to the price when VAT/GST is included:
 
 ```razor
+<span class="price">@formattedPrice</span>
 @if (includesTax)
 {
     <span class="text-sm text-gray-500">inc. VAT</span>
@@ -63,50 +77,64 @@ var formattedPrice = $"{displayContext.CurrencySymbol}{displayPrice.ToString($"N
 
 ## Multi-Currency Display
 
-Display conversion happens on the fly using `StorefrontDisplayContext.ExchangeRate` (**store → customer** direction):
+Display conversion multiplies by `StorefrontDisplayContext.ExchangeRate` (**store → customer** direction):
 
 ```text
 Store currency: GBP   | Customer currency: USD
-Display rate (GBP -> USD): 1.25  ->  20.00 GBP * 1.25 = $25.00 USD
-Invoice rate (USD -> GBP): 0.80  ->  20.00 GBP / 0.80 = $25.00 USD
+Display rate (GBP → USD): 1.25  →  20.00 GBP * 1.25 = $25.00 USD
+Invoice rate (USD → GBP): 0.80  →  20.00 GBP / 0.80 = $25.00 USD
 ```
 
-> **Warning:** Never charge a customer from display amounts. Display multiplies by the store-to-customer rate; invoice creation locks the presentment-to-store `PricingExchangeRate` and divides (`storeAmount / PricingExchangeRate`). See [Multi-Currency Overview](../multi-currency/multi-currency-overview.md).
+!!! warning "Never charge from display amounts"
+    Display conversion is for presentation only. When checkout creates an invoice, Merchello locks the presentment-to-store `PricingExchangeRate` and divides (`storeAmount / PricingExchangeRate`). See [Multi-Currency Overview](../multi-currency/multi-currency-overview.md).
 
-## Variant Pricing
+## Pre-Calculating Variant Prices for JavaScript
 
-Pre-calculate display prices for every variant server-side so client JavaScript can switch prices immediately when options change without duplicating tax or rounding math:
+When building an interactive variant picker, pre-calculate display prices and formatted strings for every variant server-side so your browser JavaScript simply swaps strings instead of re-implementing tax and currency math:
 
 ```csharp
-var variantData = viewModel.AllVariants.Select(v => new
+var variantData = viewModel.AllVariants.Select(v =>
 {
-    v.Id,
-    DisplayPrice = CalculateDisplayPrice(v.Price),
-    DisplayPreviousPrice = v.PreviousPrice.HasValue
-        ? CalculateDisplayPrice(v.PreviousPrice.Value)
-        : (decimal?)null
+    var price = CalculateDisplayPrice(v.Price);
+    var prev = v.PreviousPrice.HasValue ? CalculateDisplayPrice(v.PreviousPrice.Value) : (decimal?)null;
+    return new
+    {
+        v.Id,
+        DisplayPrice = price,
+        FormattedDisplayPrice = $"{displayContext.CurrencySymbol}{price.ToString($"N{displayContext.DecimalPlaces}")}",
+        DisplayPreviousPrice = prev,
+        FormattedDisplayPreviousPrice = prev.HasValue
+            ? $"{displayContext.CurrencySymbol}{prev.Value.ToString($"N{displayContext.DecimalPlaces}")}"
+            : null
+    };
 });
 ```
 
 ## Formatting Currencies
 
 - **Server-side (C#/Razor):** Use `ICurrencyService.FormatAmount(amount, displayContext.CurrencyCode)` or `$"{displayContext.CurrencySymbol}{price.ToString($"N{displayContext.DecimalPlaces}")}"`.
-- **Checkout / storefront JS:** Use `formatCurrency(value, symbol, decimals)` or `formatCurrencyLocale(value, locale, currencyCode)` from `/App_Plugins/Merchello/js/checkout/utils/formatters.js` (or `Intl.NumberFormat`).
-- **Backoffice TypeScript:** Import `formatCurrency` / `formatNumber` from `@shared/utils/formatting.js`:
+- **Storefront & Headless JavaScript:** Prefer the pre-formatted strings already returned on Merchello API DTOs (`formattedDisplayPrice`, `formattedDisplayTotal`, `formattedDisplayLineTotal`). When you must format a dynamic client-side total (for example, base price + add-on price), use the browser's built-in `Intl.NumberFormat`:
 
-```typescript
-import { formatCurrency } from "@shared/utils/formatting.js";
-
-const formatted = formatCurrency(amount, currencyCode, currencySymbol);
+```javascript
+function formatPrice(amount, currencyCode, locale = navigator.language) {
+    return new Intl.NumberFormat(locale, {
+        style: 'currency',
+        currency: currencyCode
+    }).format(amount);
+}
 ```
 
-> **Warning:** Never use JavaScript `.toFixed()` for prices — it suffers from floating-point rounding discrepancies and omits locale/currency formatting.
+- **Umbraco Backoffice UI TypeScript extensions only:** Import `formatCurrency` / `formatNumber` from `@shared/utils/formatting.js` (not available on the public storefront).
+
+!!! warning "Avoid JavaScript `.toFixed()`"
+    Never use `.toFixed(2)` for currency formatting — it breaks zero-decimal (JPY) and three-decimal (BHD) currencies, drops locale separators, and exposes floating-point rounding quirks.
 
 ## Stock Count Display
 
-Whether to expose numeric stock counts is controlled by store settings (`MerchelloSettings.ShowStockLevels`, default `false`) and returned on `ProductLocationAvailability.ShowStockLevels` (not on `StorefrontDisplayContext`). See [Product Availability](product-availability.md):
+Whether to expose exact numeric stock counts is controlled by `ShowStockLevels` (default **`true`** in Backoffice Store Settings on fresh installs, `false` fallback in `appsettings.json`) and returned on `ProductLocationAvailability.ShowStockLevels` rather than `StorefrontDisplayContext`. See [Product Availability](./product-availability.md).
 
-```csharp
-var availability = await StorefrontContext.GetProductAvailabilityAsync(product, 1, ct);
-// Use availability.ShowStockLevels and availability.AvailableStock
-```
+## Next Steps
+
+- [Product Availability](./product-availability.md) — show accurate, region-aware stock badges
+- [Basket Service (C#)](../shopping/basket-service.md) — calculate cart totals and discounts server-side
+- [Multi-Currency Overview](../multi-currency/multi-currency-overview.md) — exchange rate providers and invoice rate locking

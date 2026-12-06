@@ -1,6 +1,22 @@
+---
+description: Understand Merchello's fulfilment architecture, Advanced Mode requirement, built-in ShipBob and Supplier Direct providers, webhooks, polling, and retries.
+---
+
 # Fulfilment System Overview
 
-Merchello keeps **shipping** (customer-facing checkout rates) strictly separate from **fulfilment** (post-payment 3PL order submission, tracking, and inventory sync). This lets you quote rates from one carrier while fulfilling through any 3PL, mix self-fulfilment with 3PLs, or assign different providers per supplier/warehouse.
+Merchello keeps **shipping** (customer-facing checkout rates) strictly separate from **fulfilment** (post-payment 3PL order submission, tracking updates, and inventory sync). This lets you quote checkout rates from one carrier while fulfilling through any 3PL, mix self-fulfilment with dropship suppliers, or assign different fulfilment providers per supplier or warehouse.
+
+!!! note "Fulfilment Providers require Advanced Mode"
+    The **Fulfilment** tab under **Merchello > Providers > Fulfilment** (along with **Warehouses** and **Suppliers**) is only visible in **Advanced Mode** — it is hidden in **Simple Mode** for single-warehouse stores. To enable fulfilment providers, switch to **Advanced Mode** under **Merchello > Settings** (see [Store Settings & Modes](../store-configuration/store-settings.md)).
+
+## Choosing a Fulfilment Approach
+
+| Approach | Best For | How Orders Move |
+|----------|----------|-----------------|
+| **Self-Fulfilment (no provider)** | Fulfilling orders from your own stockroom | Staff pack orders and create shipments directly in **Merchello > Orders** (see [Shipments](../shipping/shipments.md)). |
+| **[ShipBob](shipbob.md)** (`shipbob`) | Outsourced 3PL warehousing with live tracking & inventory sync | Submits paid orders via REST API; webhooks (plus 15-minute polling fallback) create Merchello shipments and tracking numbers automatically. |
+| **[Supplier Direct](supplier-direct.md)** (`supplier-direct`) | Dropshipping or non-API suppliers | Sends paid (or explicitly released) orders via **Email**, **FTP**, or **SFTP** CSV upload and auto-creates a `Preparing` shipment. |
+| **[Custom Provider](../extending/creating-fulfilment-providers.md)** | In-house WMS, ERP, or another 3PL (ShipHero, Linnworks, etc.) | Extend `FulfilmentProviderBase`; auto-discovered by `ExtensionManager`. |
 
 ## Built-in Providers
 
@@ -8,6 +24,13 @@ Merchello keeps **shipping** (customer-facing checkout rates) strictly separate 
 | -------- | --- | --------- | ----------------- | ------------ |
 | [ShipBob](shipbob.md) | `shipbob` | `Rest` | Via webhook | Submission, cancellation, webhooks, polling, product & inventory sync |
 | [Supplier Direct](supplier-direct.md) | `supplier-direct` | `Sftp` | On submission | Email/FTP/SFTP order transmission (CSV for FTP/SFTP) |
+
+## Quick Setup Sequence
+
+1. **Enable Advanced Mode** under **Merchello > Settings** so **Suppliers**, **Warehouses**, and **Merchello > Providers > Fulfilment** appear in the navigation tree.
+2. **Configure your provider** under **Merchello > Providers > Fulfilment** (enter API credentials, map shipping speed categories, and run **Test** to verify connectivity).
+3. **Assign to a Supplier or Warehouse:** Set the provider as a default on a supplier (**Merchello > Suppliers > [Supplier]**) or as a warehouse-specific override (**Merchello > Warehouses > [Warehouse]**). Resolution priority is **warehouse override > supplier default**.
+4. **Verify webhooks (for 3PLs):** Register `https://your-site.com/umbraco/merchello/webhooks/fulfilment/{providerKey}` in your 3PL portal and test using the backoffice **Test** modal.
 
 ## Provider Architecture
 
@@ -93,37 +116,13 @@ Configuration in `appsettings.json` (`FulfilmentSettings`):
 
 ## Building a Custom Provider
 
-Extend `FulfilmentProviderBase`, declare `Metadata`, and override only the operations you support. `ExtensionManager` discovers the class automatically (pass external assemblies to `AddMerchello(pluginAssemblies)` if not loaded at startup):
+Extend `FulfilmentProviderBase`, declare `Metadata`, and override only the operations your 3PL supports — `ExtensionManager` discovers implementations automatically and registers them under **Merchello > Providers > Fulfilment**. See [Creating Fulfilment Providers](../extending/creating-fulfilment-providers.md) for the complete guide.
 
-```csharp
-public class MyWarehouseProvider(IMyWarehouseClient client) : FulfilmentProviderBase
-{
-    public override FulfilmentProviderMetadata Metadata => new()
-    {
-        Key = "my-warehouse",
-        DisplayName = "My Warehouse",
-        SupportsOrderSubmission = true,
-        SupportsWebhooks = true,
-        CreatesShipmentOnSubmission = false,
-        ApiStyle = FulfilmentApiStyle.Rest
-    };
+## Next Steps
 
-    public override async Task<FulfilmentOrderResult> SubmitOrderAsync(
-        FulfilmentOrderRequest request,
-        CancellationToken ct = default)
-    {
-        var response = await client.PostOrderAsync(request, ct);
-        return response.Success
-            ? FulfilmentOrderResult.Succeeded(response.OrderId)
-            : FulfilmentOrderResult.Failed(response.Error);
-    }
-}
-```
-
-## Related Topics
-
-- [ShipBob Integration](shipbob.md)
-- [Supplier Direct Fulfilment](supplier-direct.md)
-- [Creating Fulfilment Providers](../extending/creating-fulfilment-providers.md)
-- [Background Jobs](../background-jobs/background-jobs.md)
-- [Notification System](../notifications/notification-system.md)
+- [ShipBob Integration](shipbob.md) — REST 3PL setup, webhooks, tags, and inventory sync
+- [Supplier Direct Fulfilment](supplier-direct.md) — dropship Email/FTP/SFTP profiles and security
+- [Store Settings & Modes](../store-configuration/store-settings.md) — switching to Advanced Mode
+- [Creating Fulfilment Providers](../extending/creating-fulfilment-providers.md) — building your own 3PL plugin
+- [Background Jobs](../background-jobs/background-jobs.md) — polling, retry, and cleanup job details
+- [Notification System](../notifications/notification-system.md) — `FulfilmentSubmittingNotification` and failure hooks

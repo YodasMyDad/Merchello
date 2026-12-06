@@ -122,35 +122,34 @@ If you left InstallSeedData = true and now click on the main Merchello root bran
 - **Product routing** — products render at root-level URLs without Umbraco content nodes
 - **Address lookup** — pluggable providers (GetAddress.io built-in) for postcode lookup and autocomplete
 
-### Payments
+### Payments (10 Built-in Providers)
 
-- **Stripe** — cards, Apple Pay, Google Pay, Link, Klarna
-- **PayPal** — PayPal Checkout
-- **Amazon Pay** — Amazon Checkout
-- **Braintree** — cards, PayPal, Venmo, local payment methods
-- **WorldPay** — cards, Apple Pay, Google Pay
-- **Mollie** — iDEAL, cards, Apple Pay, Bancontact, Klarna, SEPA, and European methods
-- **Quickpay** — Nordic/European cards, MobilePay, Apple Pay, Vipps
-- **Revolut** — Revolut Pay & cards
-- **Shop Pay** — Shop Pay checkout widget
-- **Manual** — offline / test payments
-- Saved payment methods (vaulting), payment links, and invoice reminders
+- **Stripe** — cards, Apple Pay, Google Pay, Link, Amazon Pay, PayPal, Klarna
+- **PayPal** — PayPal Checkout and Pay Later
+- **Braintree** — cards (3DS), PayPal, Apple Pay, Google Pay, Venmo, EU local methods
+- **WorldPay** — Access Worldpay cards (3DS), Apple Pay, Google Pay
+- **Amazon Pay** — Amazon Checkout v2
+- **Mollie** — hosted checkout plus iDEAL, Bancontact, Klarna, EPS, Przelewy24, bank transfer
+- **Quickpay** — Payment Window, cards, MobilePay, Klarna, ViaBill
+- **Revolut** — Revolut Checkout (Revolut Pay, cards, Apple Pay, Google Pay)
+- **Shop Pay** — Shopify Commerce Components widget integration
+- **Manual** — backoffice payment recording & B2B Purchase Orders
+- Saved payment methods (vaulting), payment links, refunds, and invoice reminders
 
 ### Shipping & Fulfilment
 
-- **Flat rate** — configurable cost/weight tiers and postcode rules per warehouse
-- **UPS / FedEx / DHL Express** — direct live carrier rates
-- **EasyPost / Shipmondo** — multi-carrier live-rate aggregators (US & Nordic/European carriers)
+- **Flat rate** — configurable cost, weight tiers, and postcode rules per warehouse
+- **Live carrier rates** — **UPS**, **FedEx**, **DHL Express**, **EasyPost** (multi-carrier), and **Shipmondo** (Nordic/EU multi-carrier)
 - **ShipBob** — 3PL fulfilment: order submission, webhook status updates, product and inventory sync
 - **Supplier Direct** — CSV-based fulfilment via SFTP/FTP/email to supplier warehouses
 - Multi-warehouse inventory with priority-based warehouse selection, region restrictions, and pluggable order grouping strategies
 
-### Tax
+### Tax (4 Built-in Providers)
 
 - **Manual** — tax groups with country/state rate overrides
-- **Avalara AvaTax** — real-time tax calculation
-- **Stripe Tax** — real-time Stripe Tax calculation
-- **TaxJar** — real-time TaxJar calculation
+- **Avalara AvaTax** — real-time tax calculation & transaction recording
+- **Stripe Tax** — real-time tax calculation via Stripe Tax
+- **TaxJar** — real-time sales tax calculation via TaxJar API v2
 - Proportional shipping tax calculation for EU/UK VAT compliance
 
 ### Products & Catalogue

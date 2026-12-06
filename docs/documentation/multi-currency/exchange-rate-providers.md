@@ -1,3 +1,7 @@
+---
+description: Configure pluggable exchange rate providers (including the built-in Frankfurter ECB provider) and rate caching.
+---
+
 # Exchange Rate Providers
 
 Merchello fetches exchange rates through a pluggable provider system, shipping with the free **Frankfurter** (European Central Bank) provider out of the box. For custom or real-time feeds, see [Creating Custom Exchange Rate Providers](../extending/creating-exchange-rate-providers.md).

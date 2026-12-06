@@ -1,0 +1,65 @@
+---
+description: Pre-launch production checklist for Merchello stores — currency lock, Data Protection keys, live payments and webhooks, shipping and tax verification, email, permissions, and health checks.
+---
+
+# Go-Live Checklist
+
+Run through this checklist before pointing production traffic at your Merchello store. Most launch-day issues come from missed sandbox toggles, ephemeral ASP.NET Core Data Protection keys, or missing webhook secrets.
+
+## 1. Store Configuration & Currency Lock
+
+- [ ] **Disable seed data:** Set `"Merchello:InstallSeedData": false` in production configuration and verify no sample products, customers, or test orders remain in the database.
+- [ ] **Lock in `StoreCurrencyCode`:** Confirm your ISO 4217 base currency in `appsettings.json` and **Merchello > Settings**. Merchello **locks `StoreCurrencyCode` permanently once the first invoice is created**.
+- [ ] **Set `Store:WebsiteUrl`:** Configure your canonical `https://` production URL (e.g. `https://shop.example.com`) under **Merchello > Settings** or `Merchello:Store:WebsiteUrl`. Used for email links, digital download links, payment return URLs, and UCP discovery.
+- [ ] **Complete store identity & policies:** Populate Store Name, Contact Email, Phone, Physical Address, Logo, Terms, and Privacy Policy under **Merchello > Settings**.
+- [ ] **Verify storefront display defaults:** Confirm `DisplayPricesIncTax`, `ShowStockLevels`, and `LowStockThreshold` in **Merchello > Settings** (remember that `MerchelloStore` DB defaults differ from `appsettings.json` fallbacks).
+
+## 2. Security & Data Protection
+
+- [ ] **Persist and share ASP.NET Core Data Protection keys:** Configure persistent shared key storage (Azure Blob Storage + Key Vault, Redis, SQL, or a mounted volume) for containers, Kubernetes, Azure App Service, or multi-node hosting.
+
+!!! warning "Why persistent Data Protection keys are mandatory in containers & multi-node hosting"
+    Merchello encrypts saved provider credentials, Supplier Direct FTP/SFTP passwords, UCP signing keys, and `Merchello.ConfirmationToken` order-confirmation cookies using ASP.NET Core Data Protection. If keys are ephemeral or not shared across nodes, saved secrets fail to decrypt after restarts and order confirmation pages fail validation behind load balancers.
+
+- [ ] **Configure `Merchello:DownloadTokenSecret` (digital products):** Supply a cryptographically random secret of **at least 32 characters** via environment variables or a secret store (`DownloadLinkFactory` fails closed if unset or shorter than 32 characters).
+
+```bash
+# Example: generate a 64-character hex secret (Linux/macOS/Git Bash)
+openssl rand -hex 32
+```
+
+- [ ] **Enforce HTTPS & check outbound URLs:** Outbound HTTP clients (webhooks, CSV product image imports, UCP) disable auto-redirects and block private/loopback IP ranges at connect time. Confirm all configured webhook endpoints use final `https://` URLs with no `301`/`302` hops.
+
+## 3. Payments
+
+- [ ] **Switch providers out of Test / Sandbox Mode:** In **Merchello > Providers > Payments**, disable Test Mode and enter live API credentials (e.g. Stripe `sk_live_*`/`pk_live_*`, PayPal live Client ID/Secret).
+- [ ] **Register production webhooks & signing secrets:** Point each active gateway to `https://your-site.com/umbraco/merchello/webhooks/payments/{alias}` and save its live signing secret in Merchello (see [Built-in Payment Providers](../payments/payment-providers.md)).
+- [ ] **Review Purchase Order availability:** The built-in Manual Payment provider shows **Purchase Order** in checkout by default. Unless you want B2B customers placing PO orders online, disable **Purchase Order** in checkout under **Merchello > Providers > Payments > Manual Payment**.
+- [ ] **Check multi-currency & express wallet setup:** Map Braintree Merchant Account IDs for every non-default currency you charge, and complete domain verification for Apple Pay where enabled.
+
+## 4. Shipping & Tax
+
+- [ ] **Verify warehouse origin addresses & service regions:** Check street, city, postal code, country, and included/excluded delivery regions on every warehouse (or your Simple Mode shipping origin).
+- [ ] **Check product weights & package dimensions:** Live carriers (FedEx, UPS, DHL Express, EasyPost, Shipmondo) require accurate weights and box dimensions (see [Package Configuration](../shipping/package-configuration.md)).
+- [ ] **Switch carriers & external tax providers to `production`:** Move live shipping carriers and external tax providers (Avalara AvaTax, Stripe Tax, TaxJar) from `sandbox` to `production` and run **Test Connection**.
+- [ ] **Keep Manual tax rates configured as fallback:** Even when using Avalara, Stripe Tax, or TaxJar, maintain accurate [Manual Tax Rates](../tax/tax-overview.md) so checkout can gracefully fall back to estimated rates if an external API is temporarily unreachable.
+- [ ] **Verify shipping tax configuration:** Confirm your [Shipping Tax](../tax/shipping-tax.md) mode (`NotTaxed`, `FixedRate`, `Proportional`, or `ProviderCalculated`) matches local VAT/sales tax rules.
+
+## 5. Email, Recovery & Reminders
+
+- [ ] **Configure production SMTP / email transport:** Configure Umbraco's SMTP settings (or custom `IEmailSender`), set `DefaultFromAddress` and `DefaultFromName` in **Merchello > Settings**, and verify SPF/DKIM/DMARC DNS records.
+- [ ] **Send test emails:** Open **Merchello > Emails**, review active topics (order confirmation, shipping, refunds, digital downloads), and send a test email to an external inbox.
+- [ ] **Confirm background automation schedules:** Review Abandoned Cart delays, Invoice Reminder schedules, and `Merchello:Checkout:UnpaidInvoiceExpirationHours` (default `24` hours; see [Configuration Reference](./configuration-reference.md)).
+
+## 6. Backoffice Permissions & Health Checks
+
+- [ ] **Grant `Merchello` section access to non-Admin groups:** Administrators receive access automatically, but Editors, Store Managers, Fulfillment staff, and Management API service users must be granted **Merchello** (`Merchello.Section`) under **Settings > User Groups** (otherwise `/umbraco/api/v1/*` returns `403 Forbidden`).
+- [ ] **Run all Health Checks:** Open **Merchello > Health Checks** and run every built-in check (`products-missing-warehouses`, `unpublished-products`, `products-missing-images`, `option-values-missing-media`). Resolve all `Error` items and review every `Warning` (see [Health Checks](../health-checks/health-checks.md)).
+- [ ] **Verify live end-to-end smoke test:** Place one low-value real order on production, verify the payment webhook marks the invoice **Paid**, confirm the confirmation page and email arrive cleanly, then issue a refund and inspect logs for zero warnings or errors.
+
+## Related Guides
+
+- [Configuration Reference](./configuration-reference.md) — production `appsettings.json` recipe and all 14 settings sections
+- [Built-in Payment Providers](../payments/payment-providers.md) — webhook URLs, required events, and live credential fields
+- [Health Checks](../health-checks/health-checks.md) — built-in diagnostics and custom checks
+- [Background Jobs](../background-jobs/background-jobs.md) — schedule and monitoring for all 16 hosted workers

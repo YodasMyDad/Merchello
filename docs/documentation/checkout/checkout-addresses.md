@@ -1,3 +1,7 @@
+---
+description: Capture customer email, billing and shipping addresses, and trigger destination-based tax, shipping, and discount recalculations.
+---
+
 # Checkout Addresses
 
 Captures customer email, billing/shipping addresses, marketing opt-in, and optional account creation. Saving addresses triggers basket recalculation because tax rates, shipping options, currency mapping, and automatic discounts can depend on the destination.

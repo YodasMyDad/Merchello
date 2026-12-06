@@ -1,122 +1,134 @@
-# Checkout API Reference
+---
+description: Step-by-step client integration guide for Merchello's Checkout API — covering initialization, addresses, shipping selection, discounts, authentication, payment flows, cookies, and rate limits.
+---
 
-Public (anonymous) JSON REST API under `/api/merchello/checkout`, split across three controllers:
+# Checkout API Walkthrough
 
-- [`CheckoutApiController`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello/Controllers/CheckoutApiController.cs) — basket, locations, addresses, init, shipping, discounts, auth, credit check, address lookup, terms, recovery.
-- [`CheckoutPaymentsApiController`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello/Controllers/CheckoutPaymentsApiController.cs) — payment methods/options, sessions, processing, redirect callbacks, express checkout, widget orders.
-- [`CheckoutLogApiController`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello/Controllers/CheckoutLogApiController.cs) — batched client-side logging.
+Use this guide when building a custom or headless checkout on top of Merchello's public JSON API at `/api/merchello/checkout`.
 
-!!! warning "Invariants"
-    Controllers contain no business logic — basket totals come from `CheckoutService.CalculateBasketAsync()`. Basket amounts stay in **store currency**; display amounts multiply by `exchangeRate`; invoicing divides by the locked rate (never charge `displayTotal`). See [Multi-Currency Overview](../multi-currency/multi-currency-overview.md).
+!!! info "Looking for full JSON schemas?"
+    This walkthrough explains **how the endpoints fit together in order**, along with cookies, headers, and rate limits. For every endpoint's complete request and response payloads, see the [Checkout API Reference](../api/checkout-api.md).
 
-## Basket & Initialization
+!!! warning "Money & multi-currency invariant"
+    Never compute totals, tax, discounts, or currency conversions in your frontend. Basket amounts always stay in **store currency**; render DTO-provided `display*` / `formattedDisplay*` fields in your UI and let the server calculate the authoritative invoice charge.
 
-### `GET /basket` → `200 OK` [`CheckoutBasketDto`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Checkout/Dtos/CheckoutBasketDto.cs)
+## Prerequisites: Cookies, Credentials & Headers
 
-Carries store-currency amounts, display-currency amounts, pre-formatted strings, and tax-inclusive fields (`isEmpty: true` when empty):
+Merchello's checkout API is anonymous by default and relies on HTTP cookies + ASP.NET Core session state:
 
-```json
-{
-  "id": "8b0a...", "isEmpty": false, "lineItems": [],
-  "subTotal": 99.99, "discount": 0, "adjustedSubTotal": 99.99, "tax": 17.50, "shipping": 5.00, "total": 122.49,
-  "isTaxEstimated": false, "taxEstimationReason": null, "currency": "GBP", "currencySymbol": "£", "formattedTotal": "£122.49",
-  "displaySubTotal": 122.49, "displayDiscount": 0, "displayTax": 21.46, "displayShipping": 6.13, "displayTotal": 150.08,
-  "displayCurrencyCode": "USD", "displayCurrencySymbol": "$", "formattedDisplayTotal": "$150.08", "exchangeRate": 1.2253,
-  "displayPricesIncTax": false, "taxInclusiveDisplaySubTotal": 0, "taxInclusiveDisplayDiscount": 0, "taxIncludedMessage": null,
-  "billingAddress": null, "shippingAddress": null, "appliedDiscounts": [], "errors": []
-}
+- **Headers:** Send `Content-Type: application/json` on `POST` requests.
+- **Cookies sent automatically (same-origin) or via `credentials: 'include'` (cross-origin SPA):**
+  - `MerchBasketId` (`HttpOnly`) — identifies the shopper's basket.
+  - ASP.NET Core session cookie — holds `CheckoutSession` (shipping selections, server-quoted rates, active `InvoiceId`).
+  - `Merchello.ShippingCountry` / `Merchello.ShippingRegion` / `Merchello.Currency` — storefront location and display currency preferences.
+  - `Merchello.ConfirmationToken` (`HttpOnly`, `SameSite=Strict`) — Data Protection-signed token issued after payment to authorize confirmation and post-purchase endpoints.
+
+## Step-by-Step Client Flow
+
+### Step 1: Hydrate State & Initialize Checkout
+
+Start by fetching the canonical snapshot or initializing shipping for the shopper's destination:
+
+- **`GET /api/merchello/checkout/state`** — single-call snapshot (`CheckoutStateDto`) returning the basket, shipping groups, addresses, payment options, saved methods, express config, address lookup config, and checkout upsells.
+- **`POST /api/merchello/checkout/initialize`** — updates shipping country/region/postal code, syncs display currency, groups items by warehouse, restores `previousShippingSelections`, and optionally auto-selects shipping (`autoSelectShipping: true`):
+
+```javascript
+const init = await fetch('/api/merchello/checkout/initialize', {
+    method: 'POST',
+    credentials: 'include',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+        countryCode: 'GB',
+        stateCode: null,
+        autoSelectShipping: true
+    })
+}).then(r => r.json());
+// HTTP 422 if items cannot ship to this destination (inspect init.basket.errors)
 ```
 
-### `POST /initialize` → `200 OK` `InitializeCheckoutResponseDto` (`422` if items cannot ship)
+Need country/region dropdowns? Call `GET /shipping/countries` & `/shipping/regions/{countryCode}` (filtered to warehouse service regions) and `GET /billing/countries` & `/billing/regions/{countryCode}` (all countries).
 
-Sets shipping location, syncs currency, groups items, restores valid `previousShippingSelections`, and optionally auto-selects shipping (`autoSelectShipping` defaults to `true`):
+---
 
-```json
-// Request (InitializeCheckoutRequestDto)
-{ "countryCode": "US", "stateCode": "CA", "autoSelectShipping": true, "email": null, "previousShippingSelections": null }
+### Step 2: Capture & Save Contact + Addresses
 
-// Response (InitializeCheckoutResponseDto)
-{
-  "success": true, "basket": { ... },
-  "shippingGroups": [{
-    "groupId": "...", "groupName": "Shipment from Warehouse 1", "warehouseId": "...", "lineItems": [...],
-    "shippingOptions": [{ "id": "...", "name": "Standard", "daysFrom": 3, "daysTo": 5, "isNextDay": false, "cost": 5.99, "formattedCost": "$5.99", "selectionKey": "so:abc123...", "providerKey": "flat-rate" }],
-    "selectedShippingOptionId": "so:abc123...", "hasFallbackRates": false
-  }],
-  "combinedShippingTotal": 5.99, "formattedCombinedShippingTotal": "$5.99", "shippingAutoSelected": true, "currencyDecimalPlaces": 2
-}
+- **Early abandoned-cart capture (optional):** Call `POST /capture-email` on email blur and `POST /capture-address` for partial auto-saves without recalculating totals.
+- **Address autocomplete (optional):** Check `GET /address-lookup/config`, then call `POST /address-lookup/suggestions` and `POST /address-lookup/resolve`.
+- **Full save:** Call `POST /addresses` with `billingAddress`, `shippingAddress` (or `shippingSameAsBilling: true`), `email`, `acceptsMarketing`, and optional `password` (to register/link an Umbraco member inline). Validation failures return `400` with field-keyed `errors`.
+
+*(Digital products require an authenticated member — see [Checkout Authentication](./checkout-authentication.md) for `/sign-in`, `/validate-password`, `/forgot-password`, and `/reset-password`.)*
+
+---
+
+### Step 3: Display & Save Shipping Selections
+
+Each group returned in `shippingGroups` needs one selection key in `POST /shipping`:
+
+- Flat-rate option: `so:{shippingOptionGuid}`
+- Dynamic live carrier option: `dyn:{providerKey}:{serviceCode}` (e.g., `dyn:fedex:FEDEX_GROUND`)
+
+```javascript
+const shipping = await fetch('/api/merchello/checkout/shipping', {
+    method: 'POST',
+    credentials: 'include',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+        selections: { [groupId]: selectedOption.selectionKey },
+        deliveryDates: null
+    })
+}).then(r => r.json());
 ```
 
-## Locations, Addresses & Shipping
+Server-stored quotes in `CheckoutSession` are authoritative (`Math.Min(liveCost, quotedCost)` within the 30-minute quote window). Missing or invalid selections return `422 Unprocessable Entity`. See [Checkout Shipping Selection](./checkout-shipping.md).
 
-| Method | Endpoint | Notes |
-|--------|----------|-------|
-| `GET` | `/shipping/countries`, `/shipping/regions/{countryCode}` | `CountryDto[]` / `RegionDto[]` restricted to warehouse service regions |
-| `GET` | `/billing/countries`, `/billing/regions/{countryCode}` | `CountryDto[]` / `RegionDto[]` (all countries/regions) |
-| `POST` | `/addresses` | `SaveAddressesRequestDto` → `200` `SaveAddressesResponseDto` (`400` validation errors). Optional `password` creates/links member ([Checkout Addresses](checkout-addresses.md), [Checkout Authentication](checkout-authentication.md)). |
-| `POST` | `/capture-email` | `{ "email" }` → early email save + abandoned-cart tracking |
-| `POST` | `/capture-address` | `SaveAddressesRequestDto` → partial save (`IsPartial = true`, no recalculation) |
-| `GET` | `/shipping-groups` | `SelectShippingResponseDto` (`basket` + `shippingGroups`; `422` on grouping failure) |
-| `POST` | `/shipping` | `SelectShippingRequestDto` → validates & saves selections (`so:{guid}` or `dyn:{provider}:{serviceCode}`), recalculates basket (`422` on error). Server-stored quotes (`Math.Min(liveCost, quotedCost)`) are authoritative ([Checkout Shipping](checkout-shipping.md)). |
+---
 
-**`POST /shipping` request (`SelectShippingRequestDto`):**
+### Step 4: Apply or Remove Promo Codes (Optional)
 
-```json
-{ "selections": { "group-1": "so:option-guid", "group-2": "dyn:fedex:FEDEX_GROUND" }, "quotedCosts": { "group-2": 12.50 }, "deliveryDates": null }
-```
+- **`POST /discount/apply`** with `{ "code": "SAVE10" }` — validates the code, recalculates totals + automatic discounts, and returns `{ success, message, basket, discountDelta }`. Returns `400` for invalid/unmet codes or **`429 Too Many Requests`** after 5 attempts/min per basket.
+- **`DELETE /discount/{discountId}`** — removes a promotional discount and recalculates.
 
-## Discounts, Auth & Utilities
+---
 
-| Method | Endpoint | Rate Limit | Request / Response |
-|--------|----------|------------|--------------------|
-| `POST` | `/discount/apply` | 5/min/basket | `{ "code" }` → `ApplyDiscountResponseDto` (`success`, `message`, `basket`, `discountDelta`) |
-| `DELETE` | `/discount/{discountId:guid}` | — | Removes promotional discount → `ApplyDiscountResponseDto` |
-| `POST` | `/check-email` | — | `{ "email" }` → always `200` `{ "hasExistingAccount": false }` |
-| `POST` | `/validate-password` | — | `{ "password" }` → `{ "isValid", "errors" }` |
-| `POST` | `/sign-in` | Lockout | `{ "email", "password" }` → `SignInResultDto` |
-| `POST` | `/sign-out` | — | Signs out member → `{ "success": true }` |
-| `POST` | `/forgot-password` | 5/15m/IP (`200`) | `{ "email", "resetBaseUrl"? }` → always `200` `ForgotPasswordResultDto` |
-| `POST` | `/validate-reset-token` | — | `{ "email", "token" }` → `ValidateResetTokenResultDto` |
-| `POST` | `/reset-password` | — | `{ "email", "token", "newPassword" }` → `ResetPasswordResultDto` |
-| `POST` | `/credit-check` | — | `{ "email" }` → `CreditCheckResultDto` (requires signed-in member matching `email`; else `{ false, false }`) |
-| `GET` | `/address-lookup/config` | — | `AddressLookupClientConfigDto` |
-| `POST` | `/address-lookup/suggestions` | 30/min/IP (`429`) | `{ "query", "countryCode", "limit", "sessionId"? }` → `{ "success", "suggestions" }` |
-| `POST` | `/address-lookup/resolve` | 20/min/IP (`429`) | `{ "id", "countryCode", "sessionId"? }` → `{ "success", "address" }` |
-| `GET` | `/terms/{key}` | — | DB store policy for `terms`/`privacy`, else RCL view `{Key}.cshtml` → `{ "success", "html" }` |
-| `GET` | `/recover/{token}` | 10/min/IP (`429`) | Restores basket + checks availability → `{ "success", "message", "basket", "hasUnavailableItems", "unavailableItems" }` ([Abandoned Cart Recovery](abandoned-cart.md)) |
-| `GET` | `/recover/{token}/validate` | 10/min/IP (`429`) | Validates token without restoring → `{ "valid", "basketTotal", "formattedTotal", "itemCount", "customerEmail" }` |
-| `POST` | `/log` | 20/min/IP (`204`) | `CheckoutLogBatchDto` (max 25 entries, 32 KB) → always `204 No Content` |
+### Step 5: Discover Payment Options & Pay
 
-## Payment Endpoints
+Fetch available methods via `GET /payment-options` (returns standard methods plus a signed-in member's saved payment methods) or `GET /payment-methods`. Then branch based on the chosen method's `integrationType`:
 
-Handled by `CheckoutPaymentsApiController` ([Payment System Overview](../payments/payment-system-overview.md)):
+| `integrationType` | Client Flow |
+|-------------------|-------------|
+| `Redirect` (`0`) | Call `POST /pay` with `{ providerAlias, methodAlias, returnUrl, cancelUrl }` → redirect browser to `response.redirectUrl` → handle return at `GET /return` (or cancel at `GET /cancel`). |
+| `HostedFields` (`10`) | Call `POST /pay` → mount provider SDK using `clientSecret` / `clientToken` / `sdkConfiguration` → tokenize card → submit token to `POST /process-payment`. |
+| `Widget` (`20`) | Use `POST /{providerAlias}/create-order` + `POST /{providerAlias}/capture-order` (e.g., PayPal / Shop Pay) or the [Express Checkout](./express-checkout.md) flow (`POST /express`). |
+| `DirectForm` (`30`) | Call `POST /pay` to retrieve `formFields` (invoice is **not** created yet) → render fields → submit values to `POST /process-direct-payment`. |
+| *Saved method* | Authenticated members only: create/reuse invoice via `POST /pay` (or `/{invoiceId}/pay`), then charge via `POST /process-saved-payment` with a unique `idempotencyKey`. |
 
-| Method | Endpoint | Request / Purpose |
-|--------|----------|-------------------|
-| `GET` | `/payment-methods` | `PaymentMethodDto[]` (`ShowInCheckout = true`) |
-| `GET` | `/payment-options` | `CheckoutPaymentOptionsDto` (methods, saved methods, express options) |
-| `POST` | `/pay` | `InitiatePaymentDto` → creates/reuses unpaid invoice (deferred for `DirectForm`) + `PaymentSessionResultDto` |
-| `POST` | `/{invoiceId:guid}/pay` | `InitiatePaymentDto` → payment session for existing invoice (validates session ownership) |
-| `POST` | `/process-payment` | `ProcessPaymentDto` → client-tokenized payment (`HostedFields` / SDK) |
-| `POST` | `/process-direct-payment` | `ProcessDirectPaymentDto` → validates direct form (e.g., Purchase Order), creates invoice, records payment |
-| `POST` | `/process-saved-payment` | `ProcessSavedPaymentMethodDto` → charges saved method (`401` if anonymous) |
-| `GET` | `/return`, `/cancel` | `PaymentReturnQueryDto` query params → handles redirect gateway return (completes Amazon Pay or checks webhook payment) / cancellation |
+On retry for an existing unpaid invoice, call `POST /{invoiceId}/pay` instead of `POST /pay` (requires matching session/basket/customer ownership).
 
-**`InitiatePaymentDto`** (`providerAlias`, `returnUrl`, `cancelUrl` are required):
+---
 
-```json
-{ "providerAlias": "stripe", "methodAlias": "cards-elements", "returnUrl": "https://shop.example.com/checkout/return", "cancelUrl": "https://shop.example.com/checkout/cancel", "savePaymentMethod": false }
-```
+### Step 6: Handle Redirect Returns & Confirmation
 
-## Express Checkout
+- After a `Redirect` gateway returns to your `returnUrl`, call `GET /api/merchello/checkout/return` with the gateway query parameters (`invoiceId`, `transactionId`, `sessionId`, `provider`). If a webhook hasn't arrived yet, poll every ~3 seconds until payment is recorded.
+- Once confirmed, redirect to `response.redirectUrl` (which routes to `/checkout/post-purchase/{invoiceId}` if eligible, or `/checkout/confirmation/{invoiceId}`).
 
-Handled by `CheckoutPaymentsApiController` — see [Express Checkout](express-checkout.md) for DTO schemas and adapters:
+## Rate Limits Summary
 
-| Method | Endpoint | Purpose |
-|--------|----------|---------|
-| `GET` | `/express-methods` | `ExpressCheckoutMethodDto[]` |
-| `GET` | `/express-config` | `ExpressCheckoutConfigDto` (totals + per-method SDK/adapter config) |
-| `POST` | `/express-payment-intent` | `ExpressPaymentIntentRequestDto` → Stripe PaymentIntent |
-| `POST` | `/express` | `ExpressCheckoutRequestDto` → single-call order creation + express capture |
-| `POST` | `/{providerAlias}/create-order`, `/{providerAlias}/capture-order` | External widget order creation & capture (e.g., PayPal Buttons) |
-| `POST` | `/worldpay/apple-pay-validate` | `ApplePayValidationRequestDto` → server-side Apple Pay merchant validation for WorldPay |
+Plan your client error handling around these built-in rate limits (see [Rate Limiting](../advanced/rate-limiting.md)):
+
+| Endpoint | Limit | Status on Exceed |
+|----------|-------|------------------|
+| `POST /discount/apply` | 5 req / 1 min per basket | `429` (`ApplyDiscountResponseDto`) |
+| `POST /sign-in` | 30 req / 5 min per IP; 10 req / 5 min per IP+email (+ Umbraco lockout) | `429` (`SignInResultDto`) |
+| `POST /forgot-password` | 5 req / 15 min per IP | `200` (anti-enumeration) |
+| `POST /validate-reset-token`, `POST /reset-password` | 10 req / 1 min per IP | `429` |
+| `POST /address-lookup/suggestions` / `/resolve` | 30 / 20 req / 1 min per IP | `429` |
+| `GET /recover/{token}` & `/validate` | 10 req / 1 min per IP | `429` |
+| `POST /pay` & `/{invoiceId}/pay` | 10 sessions / 1 min per invoice | `400` / error |
+| `POST /log` | 20 req / 1 min per IP (max 25 entries, 32 KB) | `204` (silent) |
+
+## Next Steps
+
+- [Checkout API Reference](../api/checkout-api.md) — complete DTO schemas for every checkout endpoint
+- [Session Management](./checkout-session.md) — how `CheckoutSession` stores in-flight state and quoted shipping
+- [Shipping Selection](./checkout-shipping.md) — order grouping and selection keys
+- [Express Checkout](./express-checkout.md) — Apple Pay, Google Pay, PayPal, and adapter scripts

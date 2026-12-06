@@ -1,3 +1,7 @@
+---
+description: Use Merchello's tag-based ICacheService cache-aside API and multi-server MerchelloCacheRefresher invalidation.
+---
+
 # Caching
 
 Merchello provides cache-aside operations through [`ICacheService`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Caching/Services/Interfaces/ICacheService.cs) (wrapping Umbraco's `AppCaches.RuntimeCache` with tag-based invalidation) and multi-server broadcast invalidation via [`MerchelloCacheRefresher`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Caching/Refreshers/MerchelloCacheRefresher.cs).

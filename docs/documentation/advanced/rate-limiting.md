@@ -1,21 +1,26 @@
+---
+description: How Merchello protects downloads, UCP protocol endpoints, checkout sign-in, discount codes, webhooks, and upsell tracking with ASP.NET Core Rate Limiter policies and IRateLimiter.
+---
+
 # Rate Limiting
 
-Merchello uses two rate-limiting mechanisms to protect sensitive endpoints:
+Merchello uses two rate-limiting mechanisms to protect sensitive storefront, checkout, webhook, and protocol endpoints:
 
-1. **ASP.NET Core Rate Limiter (`"downloads"` policy)** — fixed-window HTTP middleware policy protecting digital download endpoints.
-2. **`IRateLimiter` (`AtomicRateLimiter`)** — singleton in-memory rate limiter for fine-grained per-key throttling inside services and controllers.
+1. **ASP.NET Core Rate Limiter policies (`"downloads"` and `"ucp"`)** — fixed-window HTTP middleware policies registered via `AddRateLimiter` in [`MerchelloBuilderExtensions.Host.cs`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello/DependencyInjection/MerchelloBuilderExtensions.Host.cs).
+2. **`IRateLimiter` (`AtomicRateLimiter`)** — singleton in-memory rate limiter registered in [`MerchelloBuilderExtensions.Services.cs`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello/DependencyInjection/MerchelloBuilderExtensions.Services.cs) for fine-grained per-key throttling inside services and controllers.
 
-## ASP.NET Core `"downloads"` Policy
+## ASP.NET Core Rate Limiter Policies
 
-Registered in `Startup.cs` via `AddRateLimiter` and applied with `[EnableRateLimiting("downloads")]` on `DownloadsController.Download` (`GET /api/merchello/downloads/{token}`):
+Registered in `MerchelloBuilderExtensions.Host.cs` (`options.RejectionStatusCode = 429`) and applied via `[EnableRateLimiting("...")]`:
 
-- **Algorithm:** Fixed window
-- **Permit limit:** `30` requests per `1 minute`
-- **Queue:** `5` requests (`QueueProcessingOrder.OldestFirst`)
+| Policy | Applied To | Partition Key | Permit Limit | Window | Queue (`OldestFirst`) |
+| --- | --- | --- | ---: | --- | ---: |
+| `"downloads"` | `DownloadsController.Download` (`GET /api/merchello/downloads/{token}`) | Authenticated username (`user:{name}`) or IP (`ip:{ip}`) | `30` | `1 minute` | `5` |
+| `"ucp"` | UCP protocol endpoints (`/api/v1/...`) | `UCP-Agent` header (`ucp-agent:{header}`) or IP (`ucp-ip:{ip}`) | `120` | `1 minute` | `10` |
 
 ## Application Rate Limiter (`IRateLimiter`)
 
-Registered as a singleton (`IRateLimiter` → `AtomicRateLimiter`):
+Registered as a singleton (`IRateLimiter` → `AtomicRateLimiter`) in `MerchelloBuilderExtensions.Services.cs`:
 
 ```csharp
 public interface IRateLimiter
@@ -47,14 +52,19 @@ public interface IRateLimiter
 
 | Flow | Component | Key Pattern | Limit |
 | --- | --- | --- | --- |
-| Discount code validation | `CheckoutDiscountService` | `discount-code-attempts:{basketId}` | 5 / 1 min |
+| Discount code validation | `CheckoutDiscountService` | `discount-code-attempts:{basketId}` | 5 / 1 min (`429`) |
 | Payment session creation | `PaymentService` | `payment_rate_{invoiceId}` | 10 / 1 min |
-| Payment webhooks | `WebhookSecurityService` | `webhook_rate_{providerAlias}_{ip}` | 60 / 1 min |
-| Address lookup suggestions | `CheckoutApiController` | `address-lookup:suggestions:{ip}` | 30 / 1 min |
-| Address lookup resolve | `CheckoutApiController` | `address-lookup:resolve:{ip}` | 20 / 1 min |
-| Password reset requests | `CheckoutApiController` | `forgot-password:{ip}` | 5 / 15 min |
-| Abandoned cart recovery | `CheckoutApiController` | `cart-recovery:{ip}` | 10 / 1 min |
-| Client checkout logging | `CheckoutLogApiController` | `checkout-log:{ip}` | 20 / 1 min |
+| Payment webhooks | `WebhookSecurityService` | `webhook_rate_{providerAlias}_{ip}` | 60 / 1 min (`429`) |
+| Address lookup suggestions | `CheckoutApiController` | `address-lookup:suggestions:{ip}` | 30 / 1 min (`429`) |
+| Address lookup resolve | `CheckoutApiController` | `address-lookup:resolve:{ip}` | 20 / 1 min (`429`) |
+| Checkout sign-in (IP) | `CheckoutApiController` | `checkout-sign-in-ip:{ip}` | 30 / 5 min (`429`) |
+| Checkout sign-in (IP + email) | `CheckoutApiController` | `checkout-sign-in:{ip}:{email}` | 10 / 5 min (`429`) |
+| Password reset requests | `CheckoutApiController` | `forgot-password:{ip}` | 5 / 15 min *(returns `200` to prevent enumeration)* |
+| Reset token validation | `CheckoutApiController` | `checkout-reset-validate:{ip}` | 10 / 1 min (`429`) |
+| Password reset submission | `CheckoutApiController` | `checkout-reset-password:{ip}` | 10 / 1 min (`429`) |
+| Abandoned cart recovery & validation | `CheckoutApiController` | `cart-recovery:{ip}` | 10 / 1 min (`429`) |
+| Client checkout logging | `CheckoutLogApiController` | `checkout-log:{ip}` | 20 / 1 min *(silently returns `204`)* |
+| Upsell analytics event batching | `StorefrontUpsellController` | `upsell-events:{ip}` | 60 / 1 min (`429`) |
 
 ## Custom Usage Example
 
@@ -93,4 +103,12 @@ Use `rateLimiter.GetCurrentCount(key)` to inspect the active count without consu
 | `src/Merchello.Core/Shared/RateLimiting/AtomicRateLimiter.cs` | Singleton implementation & 5-min cleanup |
 | `src/Merchello.Core/Shared/RateLimiting/RateLimitBucket.cs` | Per-key lock and fixed-window counter |
 | `src/Merchello.Core/Shared/RateLimiting/Models/RateLimitResult.cs` | Result model (`Allowed` / `RateLimited`) |
-| `src/Merchello/Startup.cs` | `"downloads"` policy & `IRateLimiter` registration |
+| `src/Merchello/DependencyInjection/MerchelloBuilderExtensions.Host.cs` | `"downloads"` and `"ucp"` ASP.NET Core policies |
+| `src/Merchello/DependencyInjection/MerchelloBuilderExtensions.Services.cs` | `IRateLimiter` singleton registration |
+
+## Related Guides
+
+- [Checkout API Reference](../api/checkout-api.md)
+- [Storefront API Reference](../api/storefront-api.md)
+- [Webhook API](../api/webhook-api.md)
+- [Universal Commerce Protocol](../ucp/ucp-overview.md)

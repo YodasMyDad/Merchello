@@ -1,6 +1,34 @@
+---
+description: Build a custom Merchello payment provider by extending PaymentProviderBase, integrating HostedFields or Widget adapters, handling webhooks idempotently, and testing in the backoffice.
+---
+
 # Creating Custom Payment Providers
 
-Extend [`PaymentProviderBase`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Payments/Providers/PaymentProviderBase.cs) and implement 4 abstract members (`Metadata`, `GetAvailablePaymentMethods()`, `CreatePaymentSessionAsync()`, `ProcessPaymentAsync()`). Reference the assembly from your web project and Merchello discovers it automatically via [Extension Manager](extension-manager.md).
+Extend [`PaymentProviderBase`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Payments/Providers/PaymentProviderBase.cs) and implement 4 abstract members (`Metadata`, `GetAvailablePaymentMethods()`, `CreatePaymentSessionAsync()`, `ProcessPaymentAsync()`). Merchello discovers your provider via [Extension Manager](extension-manager.md) (pass `pluginAssemblies` to `AddMerchello()` if the provider lives in a separate class library).
+
+## Provider Lifecycle
+
+Every checkout payment follows this sequence across server and browser:
+
+```text
+1. ConfigureAsync(configuration)
+     -> Merchello loads saved backoffice settings (decrypted) and initializes the provider.
+2. GetAvailablePaymentMethods()
+     -> Returns the method definitions shown in backoffice settings and checkout.
+3. CreatePaymentSessionAsync(PaymentRequest)
+     -> Called when checkout starts a payment session for an invoice (amount & currency already locked).
+     -> Returns PaymentSessionResult (Redirect, HostedFields, Widget, or DirectForm).
+4. Client UI / Gateway Interaction
+     -> Redirect: browser navigates to RedirectUrl and returns to /checkout/return.
+     -> HostedFields / Widget: PaymentHost loads JavaScriptSdkUrl + AdapterUrl and renders the UI.
+     -> DirectForm: PaymentHost renders FormFields inline.
+5. Confirmation (Synchronous and/or Asynchronous)
+     -> ProcessPaymentAsync(ProcessPaymentRequest): confirms redirect params, token, or form data.
+     -> ValidateWebhookAsync() + ProcessWebhookAsync(): confirms async gateway webhooks safely.
+```
+
+!!! tip "Synchronous confirmation + webhooks"
+    For card and wallet gateways, treat webhooks as the authoritative fallback in case a customer closes their browser tab before returning. Merchello deduplicates `ProcessPaymentAsync()` and webhook recording via `TransactionId` and `WebhookEventId`.
 
 ## Minimal Example
 
@@ -40,7 +68,11 @@ public class AcmePaymentProvider(ILogger<AcmePaymentProvider> logger) : PaymentP
         CancellationToken cancellationToken = default)
     {
         // request.Amount & request.Currency are already in invoice currency
-        var redirectUrl = $"https://pay.acme.com/checkout?amount={request.Amount}&currency={request.Currency}&returnUrl={Uri.EscapeDataString(request.ReturnUrl)}";
+        var baseUrl = (Configuration?.IsTestMode ?? true)
+            ? "https://sandbox.acme.com"
+            : "https://pay.acme.com";
+
+        var redirectUrl = $"{baseUrl}/checkout?amount={request.Amount}&currency={request.Currency}&returnUrl={Uri.EscapeDataString(request.ReturnUrl)}";
         return Task.FromResult(PaymentSessionResult.Redirect(redirectUrl, Guid.NewGuid().ToString("N")));
     }
 
@@ -60,7 +92,7 @@ public class AcmePaymentProvider(ILogger<AcmePaymentProvider> logger) : PaymentP
 ### `PaymentProviderMetadata`
 
 | Property | Default | Purpose |
-|---|---|---|
+| --- | --- | --- |
 | `Alias` *(required)* | — | Unique, immutable key used for storage, routing, and `WebhookPath` (`/umbraco/merchello/webhooks/payments/{Alias}`) |
 | `DisplayName` *(required)* | — | Shown in backoffice UI |
 | `Icon` / `IconHtml` | `null` | Umbraco icon class or custom SVG markup (`IconHtml` takes precedence) |
@@ -77,11 +109,85 @@ public class AcmePaymentProvider(ILogger<AcmePaymentProvider> logger) : PaymentP
 Return one or more `PaymentMethodDefinition` entries from `GetAvailablePaymentMethods()`. Set `MethodType` using constants in `PaymentMethodTypes` (`Cards`, `ApplePay`, `GooglePay`, `AmazonPay`, `PayPal`, `Link`, `BuyNowPayLater`, `BankTransfer`, `Venmo`, `Manual`) so duplicate methods across enabled providers deduplicate cleanly by `SortOrder` (leave `null` or use a unique string to skip deduplication).
 
 | `PaymentIntegrationType` | Checkout UI | `ProcessPaymentRequest` Input | `PaymentSessionResult` Helper |
-|---|---|---|---|
+| --- | --- | --- | --- |
 | `Redirect` | External hosted page | `RedirectParams` | `PaymentSessionResult.Redirect(...)` |
 | `HostedFields` | Provider SDK iframes | `PaymentMethodToken` | `PaymentSessionResult.HostedFields(...)` |
 | `Widget` | Embedded SDK widget/button | `AuthorizationToken` | `PaymentSessionResult.Widget(...)` |
 | `DirectForm` | Inline HTML form fields | `FormData` | `PaymentSessionResult.DirectForm(...)` |
+
+## Frontend Integration (`HostedFields` & `Widget` Adapters)
+
+When a method uses `PaymentIntegrationType.HostedFields` or `PaymentIntegrationType.Widget`, Merchello's checkout `PaymentHost` dynamically loads your provider's third-party SDK and your adapter script at runtime.
+
+### 1. Return adapter metadata from `CreatePaymentSessionAsync()`
+
+Populate `AdapterUrl`, `JavaScriptSdkUrl`, and `SdkConfiguration` using `PaymentSessionResult.HostedFields(...)` or `PaymentSessionResult.Widget(...)`:
+
+```csharp
+return PaymentSessionResult.HostedFields(
+    providerAlias: Metadata.Alias,
+    methodAlias: "card",
+    adapterUrl: "/App_Plugins/AcmePayments/acme-payment-adapter.js",
+    jsSdkUrl: "https://js.acme.com/v2/sdk.js",
+    sdkConfig: new Dictionary<string, object>
+    {
+        ["publishableKey"] = Configuration?.GetValue("publishableKey") ?? "",
+        ["isTestMode"] = Configuration?.IsTestMode ?? true
+    },
+    clientSecret: gatewaySession.ClientSecret,
+    sessionId: gatewaySession.Id);
+```
+
+### 2. Register the adapter in JavaScript
+
+When the shopper selects the method, `PaymentHost` loads `javaScriptSdkUrl` (if provided), loads `adapterUrl`, and looks up your adapter on `window.MerchelloPaymentAdapters["{providerAlias}:{methodAlias}"]` (falling back to `window.MerchelloPaymentAdapters["{providerAlias}"]`). Express checkout buttons register on `window.MerchelloExpressAdapters["{providerAlias}"]` or `window.MerchelloExpressAdapters["{providerAlias}:{methodAlias}"]`.
+
+```javascript
+(function () {
+  window.MerchelloPaymentAdapters = window.MerchelloPaymentAdapters || {};
+
+  let mountedWidget = null;
+
+  window.MerchelloPaymentAdapters["acme:card"] = {
+    async render(container, session, checkout) {
+      // session contains clientSecret, clientToken, sdkConfiguration, invoiceId, etc.
+      mountedWidget = window.AcmeSdk.createCardElement(session.sdkConfiguration.publishableKey);
+      mountedWidget.mount(container);
+    },
+
+    async submit(invoiceId, options) {
+      const { token, error } = await mountedWidget.tokenize();
+      if (error) {
+        return { success: false, errorMessage: error.message };
+      }
+
+      const response = await fetch("/api/merchello/checkout/process-payment", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          invoiceId,
+          providerAlias: "acme",
+          methodAlias: "card",
+          paymentMethodToken: token,
+          savePaymentMethod: options.savePaymentMethod,
+          setAsDefaultMethod: options.setAsDefaultMethod,
+          idempotencyKey: options.idempotencyKey
+        })
+      });
+
+      return response.json();
+    },
+
+    async teardown() {
+      mountedWidget?.unmount();
+      mountedWidget = null;
+    }
+  };
+})();
+```
+
+!!! tip "Keep adapter URLs unhashed and self-contained"
+    Ship your adapter as a standalone IIFE bundle at a stable, unhashed URL (such as `/_content/YourLibrary/acme-payment-adapter.js` or `/App_Plugins/YourPlugin/acme-payment-adapter.js`). See [Checkout Frontend Asset Pipeline](../advanced/checkout-asset-pipeline.md) for how Merchello compiles and loads its 10 built-in adapters.
 
 ## Configuration Fields and Reading Settings
 
@@ -137,11 +243,9 @@ public override Task<WebhookProcessingResult> ProcessWebhookAsync(
 }
 ```
 
-Optionally override `GetWebhookEventTemplatesAsync()` and `GenerateTestWebhookPayloadAsync()` to support webhook simulation in the backoffice.
-
 !!! warning "Idempotency and Webhook Deduplication (Critical)"
-    - **`Payment.IdempotencyKey`:** [`PaymentIdempotencyService`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Payments/Services/PaymentIdempotencyService.cs) provides permanent database-backed deduplication on `Payment.IdempotencyKey` (survives restarts) plus a 5-minute in-memory in-flight marker. Never strip or regenerate `ProcessPaymentRequest.IdempotencyKey` or `RefundRequest.IdempotencyKey`.
-    - **`Payment.WebhookEventId`:** `PaymentWebhookController` derives `webhookEventId` from `WebhookProcessingResult.TransactionId` (passing it to `IWebhookSecurityService` and `RecordPaymentParameters.WebhookEventId`), checks `GetPaymentByTransactionIdAsync()`, and [`PaymentService`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Payments/Services/PaymentService.cs) deduplicates on `Payment.WebhookEventId`. Always return a stable `TransactionId` (or `WebhookProcessingResult.Duplicate(transactionId)` if your provider detects a repeat).
+    - **`Payment.IdempotencyKey`:** [`PaymentIdempotencyService`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Payments/Services/PaymentIdempotencyService.cs) provides permanent database-backed deduplication on `Payment.IdempotencyKey` (survives restarts) plus a 5-minute in-flight marker. Always forward `ProcessPaymentRequest.IdempotencyKey` and `RefundRequest.IdempotencyKey` to your gateway and never strip or regenerate them.
+    - **`Payment.WebhookEventId`:** `PaymentWebhookController` derives `webhookEventId` from `WebhookProcessingResult.EventId` (falling back to `{EventType}:{TransactionId}`), checks `GetPaymentByTransactionIdAsync()`, and [`PaymentService`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Payments/Services/PaymentService.cs) deduplicates on `Payment.WebhookEventId`. Always return a stable `EventId` / `TransactionId` (or `WebhookProcessingResult.Duplicate(transactionId)` if your provider detects a repeat).
 
 !!! warning "Multi-Currency and Rate Locking"
     - Never charge from display amounts. `PaymentRequest.Amount` and `PaymentRequest.Currency` are already in the invoice's locked currency (`PricingExchangeRate`, `PricingExchangeRateSource`, `PricingExchangeRateTimestampUtc`); use `ICurrencyService.ToMinorUnits()` when converting to minor units.
@@ -152,7 +256,7 @@ Optionally override `GetWebhookEventTemplatesAsync()` and `GenerateTestWebhookPa
 Override any of these virtual methods on `PaymentProviderBase` and set the corresponding `Metadata` flags:
 
 | Capability | Methods to Override |
-|---|---|
+| --- | --- |
 | **Auth & Capture** | `CapturePaymentAsync(string transactionId, decimal? amount, CancellationToken)` |
 | **Refunds** | `RefundPaymentAsync(RefundRequest request, CancellationToken)` |
 | **Express Checkout** | `GetExpressCheckoutClientConfigAsync(methodAlias, amount, currency, ct)`, `ProcessExpressCheckoutAsync(ExpressCheckoutRequest, ct)` |
@@ -213,15 +317,62 @@ public override Task<PaymentLinkResult> CreatePaymentLinkAsync(
         "https://pay.acme.com/link/abc123", "abc123", DateTime.UtcNow.AddDays(7)));
 ```
 
-## DI and Testing
+## Testing Your Custom Provider
 
-- Use **constructor injection only** (see [Extension Manager](extension-manager.md)).
-- Reference your assembly, start the site, open **Merchello > Providers > Payments** in the backoffice, enter credentials (use `Configuration.IsTestMode` to toggle sandbox vs production), enable the provider/methods, and test via checkout or the backoffice test modal.
+Merchello includes two built-in test workflows under **Merchello > Providers > Payments**:
+
+1. **Test modal (`Test`):** Exercises `CreatePaymentSessionAsync()`, renders your redirect/hosted-fields/widget/direct-form flow against a test amount, and runs `ProcessPaymentAsync()` without needing a full storefront basket.
+2. **Simulate Webhook modal (`Simulate Webhook`):** Lets admins trigger realistic webhook payloads locally without setting up a public tunnel. Override `GetWebhookEventTemplatesAsync()` and `GenerateTestWebhookPayloadAsync()` to opt in:
+
+```csharp
+public override ValueTask<IReadOnlyList<WebhookEventTemplate>> GetWebhookEventTemplatesAsync(
+    CancellationToken cancellationToken = default) => ValueTask.FromResult<IReadOnlyList<WebhookEventTemplate>>(
+[
+    new()
+    {
+        EventType = "payment.succeeded",
+        DisplayName = "Payment Succeeded",
+        Description = "Simulates a completed payment webhook from Acme.",
+        Category = WebhookEventCategory.Payment,
+        MerchelloEventType = WebhookEventType.PaymentCompleted
+    }
+]);
+
+public override ValueTask<(string Payload, IDictionary<string, string> Headers)> GenerateTestWebhookPayloadAsync(
+    TestWebhookParameters parameters,
+    CancellationToken cancellationToken = default)
+{
+    var payload = JsonSerializer.Serialize(new
+    {
+        status = "succeeded",
+        transactionId = parameters.TransactionId ?? $"tx_test_{Guid.NewGuid():N}",
+        invoiceId = parameters.InvoiceId,
+        amount = parameters.Amount,
+        currency = parameters.Currency
+    });
+
+    var headers = new Dictionary<string, string>
+    {
+        ["X-Acme-Signature"] = ComputeTestSignature(payload)
+    };
+
+    return ValueTask.FromResult<(string, IDictionary<string, string>)>((payload, headers));
+}
+```
+
+## Common Mistakes to Avoid
+
+- **Mutating `Metadata.Alias` after deployment:** `Alias` is persisted in `ProviderConfiguration`, `Payment`, `SavedPaymentMethod`, and webhook routes. Changing it orphans existing records and breaks webhooks.
+- **Ignoring `Configuration.IsTestMode`:** Always branch API endpoints (sandbox vs live) or validate key prefixes against `IsTestMode` so staging stores never accidentally hit production gateways.
+- **Charging display amounts instead of `request.Amount`:** Always charge `request.Amount` in `request.Currency` — never re-convert from display currency or read basket totals directly.
+- **Dropping `IdempotencyKey`:** Forward `request.IdempotencyKey` to the gateway API on payment and refund calls so retries never double-charge customers.
+- **Storing per-request mutable state in provider fields:** Configured provider instances are cached across concurrent requests by `PaymentProviderManager`. Only cache thread-safe config/clients initialized in `ConfigureAsync()`; keep request state local.
+- **Forgetting `pluginAssemblies` for a class library:** If your provider lives in its own `.csproj`, register it via `AddMerchello(pluginAssemblies: [typeof(AcmePaymentProvider).Assembly])`.
 
 ## Built-in Providers for Reference
 
 | Provider | Source | Notes |
-|---|---|---|
+| --- | --- | --- |
 | Manual Payment | [ManualPaymentProvider.cs](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Payments/Providers/BuiltIn/ManualPaymentProvider.cs) | Minimal `DirectForm` provider |
 | Stripe | [StripePaymentProvider.cs](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Payments/Providers/Stripe/StripePaymentProvider.cs) | Elements, Checkout, webhooks, refunds, auth/capture, vaulting, payment links |
 | PayPal | [PayPalPaymentProvider.cs](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Payments/Providers/PayPal/PayPalPaymentProvider.cs) | Redirect and widget flows |
@@ -234,3 +385,10 @@ public override Task<PaymentLinkResult> CreatePaymentLinkAsync(
 | Shop Pay | [ShopPayPaymentProvider.cs](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Payments/Providers/ShopPay/ShopPayPaymentProvider.cs) | Shopify Commerce Components Widget (`shoppay-payment-adapter.ts`), GraphQL sessions & refunds |
 
 Contracts: [IPaymentProvider.cs](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Payments/Providers/Interfaces/IPaymentProvider.cs) · [PaymentProviderBase.cs](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Payments/Providers/PaymentProviderBase.cs) · [PaymentProviderMetadata.cs](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Payments/Providers/PaymentProviderMetadata.cs)
+
+## Related Guides
+
+- [Extension Manager](extension-manager.md)
+- [Checkout Frontend Asset Pipeline](../advanced/checkout-asset-pipeline.md)
+- [Payment System Overview](../payments/payment-system-overview.md)
+- [Webhook API](../api/webhook-api.md)

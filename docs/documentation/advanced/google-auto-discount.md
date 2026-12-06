@@ -1,3 +1,7 @@
+---
+description: How Merchello validates Google Shopping Auto Discount (?pv2) JWTs, persists encrypted discount cookies, and applies offers automatically at add-to-basket.
+---
+
 # Google Auto Discount Integration
 
 Merchello integrates with Google Shopping's automatic discounts so discounted prices clicked through from Google (`?pv2=<jwt>`) are validated, persisted in an encrypted cookie, and applied when the shopper adds the matching product to their basket.
@@ -74,3 +78,9 @@ Any validation failure, key-fetch error, or cookie decryption error is logged (W
 | `src/Merchello.Core/ProductFeeds/ProductFeedSettings.cs` | `GoogleAutoDiscountPublicKeyUrl` setting |
 | `src/Merchello/Controllers/ProductFeedsPublicController.cs` | `GET /api/merchello/feeds/auto-discount/active` |
 | `src/Merchello/Controllers/StorefrontApiController.cs` | Applies active auto-discount on basket add |
+
+## Related Guides
+
+- [Google Shopping Feeds](../product-feeds/product-feeds-overview.md)
+- [Storefront API Reference](../api/storefront-api.md)
+- [Discount Engine](../discounts/discounts-overview.md)

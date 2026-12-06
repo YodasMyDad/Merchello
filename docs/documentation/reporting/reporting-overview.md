@@ -1,3 +1,7 @@
+---
+description: Merchello reporting and analytics API reference covering store-currency KPIs, sales/COGS breakdowns, time-series validation, best sellers, and order CSV exports.
+---
+
 # Reporting and Analytics
 
 All reporting queries run through [`IReportingService`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Reporting/Services/Interfaces/IReportingService.cs) ([implementation](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Reporting/Services/ReportingService.cs)) and aggregate monetary values in **store currency** (`*InStoreCurrency` fields on invoices, orders, payments, and line items). Backoffice endpoints live under `/umbraco/api/v1` on [`ReportingApiController.cs`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello/Controllers/ReportingApiController.cs) and [`OrdersApiController.cs`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello/Controllers/OrdersApiController.cs).
@@ -12,6 +16,9 @@ Summary, breakdown, and `-with-totals` time series endpoints accept `startDate`,
 | `PreviousYear` | Same calendar dates one year earlier |
 | `Custom` | Explicit `comparisonStartDate` and `comparisonEndDate` (falls back to `Previous` if omitted) |
 | `None` | Disables comparison (deltas return `0` or `null`) |
+
+!!! warning "Date Range Validation (`400 Bad Request`)"
+    Every `/umbraco/api/v1/reporting/*` endpoint validates date ranges strictly and returns **`400 Bad Request`** (`{ "error": "..." }`) rather than silently clamping when `endDate < startDate`, `(endDate - startDate) > 730 days`, a custom comparison range is reversed or exceeds 730 days, or `startDate` is too early for the requested `compareMode`.
 
 ## KPI Summary
 
@@ -56,7 +63,7 @@ GET /umbraco/api/v1/reporting/sales-timeseries-with-totals?startDate=2025-01-01&
 GET /umbraco/api/v1/reporting/aov-timeseries-with-totals?startDate=2025-01-01&endDate=2025-01-31
 ```
 
-Raw point-only endpoints (`/sales-timeseries` and `/aov-timeseries`) return `List<TimeSeriesDataPointDto>` (`Date`, `Value`, `ComparisonValue`) and cap `endDate` to a maximum of **730 days** (2 years) from `startDate`.
+Raw point-only endpoints (`/sales-timeseries` and `/aov-timeseries`) return `List<TimeSeriesDataPointDto>` (`Date`, `Value`, `ComparisonValue`) and enforce the same **730-day maximum** (`400 Bad Request` if exceeded).
 
 ## Best Sellers (Service Only)
 
@@ -84,10 +91,10 @@ Exposed on [`OrdersApiController.cs`](https://github.com/YodasMyDad/Merchello/bl
 | --- | --- | --- |
 | `GET` | `/umbraco/api/v1/reporting/summary` | KPI summary, deltas, and sparklines |
 | `GET` | `/umbraco/api/v1/reporting/breakdown` | Sales, COGS, and profit breakdown |
-| `GET` | `/umbraco/api/v1/reporting/sales-timeseries` | Daily sales points (730-day cap) |
-| `GET` | `/umbraco/api/v1/reporting/sales-timeseries-with-totals` | Daily sales with server totals & comparison |
-| `GET` | `/umbraco/api/v1/reporting/aov-timeseries` | Daily AOV points (730-day cap) |
-| `GET` | `/umbraco/api/v1/reporting/aov-timeseries-with-totals` | Daily AOV with server totals & comparison |
+| `GET` | `/umbraco/api/v1/reporting/sales-timeseries` | Daily sales points (`400` if range > 730 days) |
+| `GET` | `/umbraco/api/v1/reporting/sales-timeseries-with-totals` | Daily sales with server totals & comparison (`400` if range > 730 days) |
+| `GET` | `/umbraco/api/v1/reporting/aov-timeseries` | Daily AOV points (`400` if range > 730 days) |
+| `GET` | `/umbraco/api/v1/reporting/aov-timeseries-with-totals` | Daily AOV with server totals & comparison (`400` if range > 730 days) |
 | `GET` | `/umbraco/api/v1/orders/stats` | Today's order counts and unpaid/overdue totals |
 | `GET` | `/umbraco/api/v1/orders/dashboard-stats` | Monthly dashboard stats with percent change |
 | `POST` | `/umbraco/api/v1/orders/export` | Invoice-level rows for CSV export |

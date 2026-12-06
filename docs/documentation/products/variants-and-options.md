@@ -1,3 +1,7 @@
+---
+description: Configure variant options that generate distinct SKUs versus add-on modifiers with price, cost, and weight adjustments.
+---
+
 # Variants, Options, and Add-ons
 
 Merchello's option system handles both **variant generation** (distinct SKUs like `"Red - S"`) and **add-on modifiers** (optional extras like `"Gift Wrap"`), controlled by `ProductOption.IsVariant`.

@@ -1,21 +1,39 @@
+---
+description: Enable card and wallet vaulting, build a My Account Add Card flow, and charge saved payment methods during checkout or off-session.
+---
+
 # Saved Payment Methods (Vaulting)
 
-Saved payment methods vault card and wallet credentials at the payment provider — Merchello stores only provider tokens and display metadata (provider alias, card brand, last 4 digits, expiry, display label, and consent fields), never full card numbers or CVVs.
+Saved payment methods vault card and wallet credentials directly at the payment provider — Merchello stores only provider tokens and safe display metadata (provider alias, card brand, last 4 digits, expiry, display label, and customer consent fields), never raw card numbers or CVVs.
 
-Service interface: [`ISavedPaymentMethodService.cs`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Payments/Services/Interfaces/ISavedPaymentMethodService.cs). Internal wiring: [Checkout & Payments Architecture](https://github.com/YodasMyDad/Merchello/blob/main/docs/internal/subsystems/checkout-and-payments.md).
+Service interface: [`ISavedPaymentMethodService.cs`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Payments/Services/Interfaces/ISavedPaymentMethodService.cs).
 
 ## Supported Providers
 
-Enable vaulting per provider via **Enable Card Vaulting** in the provider's backoffice settings.
+Vaulting is opt-in per provider. Only **Stripe**, **PayPal**, and **Braintree** currently support vaulting:
 
-| Provider | Vaulting | `RequiresProviderCustomerId` |
-|----------|----------|------------------------------|
-| Stripe | Yes | Yes (creates Stripe Customer) |
-| PayPal | Yes | No (standalone vault tokens) |
-| Braintree | Yes | Yes (creates Braintree Customer) |
-| WorldPay | No | N/A |
-| Amazon Pay | No | N/A |
-| Manual | No | N/A |
+| Provider | Vaulting Supported | `RequiresProviderCustomerId` |
+|----------|--------------------|------------------------------|
+| **Stripe** | Yes | Yes (creates Stripe Customer) |
+| **PayPal** | Yes | No (standalone vault tokens) |
+| **Braintree** | Yes | Yes (creates Braintree Customer) |
+| **WorldPay** | No | N/A |
+| **Amazon Pay** | No | N/A |
+| **Mollie** | No | N/A |
+| **Quickpay** | No | N/A |
+| **Revolut** | No | N/A |
+| **Shop Pay** | No | N/A |
+| **Manual** | No | N/A |
+
+## Enabling Vaulting in the Backoffice
+
+1. Open **Merchello > Providers > Payments**.
+2. Click **Configure** on a supported provider (**Stripe**, **PayPal**, or **Braintree**).
+3. Toggle **Enable Card Vaulting** (`IsVaultingEnabled = true`) and save.
+4. *(Optional)* Click **Test** on the provider card and open the **Vault** tab to verify setup-session creation, token confirmation, and off-session test charges in sandbox mode.
+
+!!! note "Member authentication required"
+    Only signed-in Umbraco members can save or reuse payment methods. Guest checkouts ignore `savePaymentMethod: true` and cannot call `/api/merchello/storefront/payment-methods/*`.
 
 ## Saving Methods During Checkout
 
@@ -31,13 +49,27 @@ Pass `savePaymentMethod: true` in [`InitiatePaymentDto`](https://github.com/Yoda
 }
 ```
 
-Vaulting during checkout requires an authenticated member and a provider with `SupportsVaultedPayments` and `IsVaultingEnabled = true` (otherwise `savePaymentMethod` is ignored). On successful payment, `ISavedPaymentMethodService.SaveFromCheckoutAsync()` persists the token reference, display metadata, and `ConsentDateUtc` / `ConsentIpAddress`.
+When the customer is authenticated and the selected provider has `SupportsVaultedPayments` and `IsVaultingEnabled = true`, Merchello configures the session for future off-session use. On successful payment, `ISavedPaymentMethodService.SaveFromCheckoutAsync()` persists the token reference, display metadata, and `ConsentDateUtc` / `ConsentIpAddress`.
 
-## Standalone Vault Setup
+## Building a "My Account > Add Card" Flow
 
-Customers can add payment methods from an account page via a two-step flow on [`StorefrontSavedPaymentMethodsController`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello/Controllers/StorefrontSavedPaymentMethodsController.cs):
+To let signed-in customers save a card or wallet outside checkout, wire a three-step browser flow against [`StorefrontSavedPaymentMethodsController`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello/Controllers/StorefrontSavedPaymentMethodsController.cs) so card details never touch your server:
 
-### 1. Create Setup Session
+```text
+Browser (My Account)                 Merchello API                         Payment Provider
+        │                                  │                                      │
+        ├─ 1. POST /payment-methods/setup ─►── CreateVaultSetupSessionAsync ──────►
+        ◄─ { setupSessionId, clientSecret, sdkConfig / redirectUrl } ─────────────┤
+        │                                                                         │
+        ├─ 2. Mount provider SDK (e.g. Stripe Elements / Braintree) ─────────────►
+        │     Customer enters card; provider returns paymentMethodToken           │
+        ◄───────────────────────── token / verified setup ────────────────────────┤
+        │                                  │                                      │
+        ├─ 3. POST /payment-methods/confirm ►── ConfirmVaultSetupAsync ──────────►
+        ◄─ { success: true, paymentMethod: StorefrontSavedMethodDto } ────────────┤
+```
+
+### Step 1: Create Setup Session
 
 `POST /api/merchello/storefront/payment-methods/setup`
 
@@ -52,9 +84,17 @@ Customers can add payment methods from an account page via a two-step flow on [`
 
 Returns [`VaultSetupResponseDto`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Payments/Dtos/VaultSetupResponseDto.cs): `{ success, setupSessionId, clientSecret, redirectUrl, providerCustomerId, sdkConfig, errorMessage }`.
 
-### 2. Confirm Setup
+### Step 2: Mount the Provider SDK (or Redirect) in the Browser
 
-After the customer completes the provider SDK or redirect flow, confirm and persist:
+Between `/setup` and `/confirm`, your frontend hands off card/wallet collection to the provider:
+
+- **Stripe:** Initialize `Stripe(sdkConfig.publishableKey)`, mount Elements with `clientSecret`, and call `stripe.confirmSetup()` to obtain the `paymentMethod` ID (`pm_*`).
+- **Braintree:** Initialize the Braintree Web SDK with `clientSecret` (client token), tokenize the card in Hosted Fields or Drop-in, and read the returned payment method nonce.
+- **PayPal:** Redirect the buyer to `redirectUrl` (or launch the PayPal vault approval flow) and capture the returned setup token on `returnUrl`.
+
+### Step 3: Confirm Setup
+
+Post the provider's returned token or session reference back to Merchello to verify and persist the vaulted method:
 
 `POST /api/merchello/storefront/payment-methods/confirm`
 
@@ -73,7 +113,7 @@ Returns `{ "success": true, "paymentMethod": StorefrontSavedMethodDto }`.
 ## Using Saved Methods at Checkout
 
 1. `GET /api/merchello/checkout/payment-options` returns [`CheckoutPaymentOptionsDto`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Checkout/Dtos/CheckoutPaymentOptionsDto.cs) containing active `providers`, the logged-in customer's `savedPaymentMethods` (filtered to enabled vaulting providers), `hasSavedPaymentMethods`, and `canSavePaymentMethods`.
-2. Pay off-session (no CVV) by posting [`ProcessSavedPaymentMethodDto`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Payments/Dtos/ProcessSavedPaymentMethodDto.cs) to `POST /api/merchello/checkout/process-saved-payment`:
+2. Pay off-session (no CVV required) by posting [`ProcessSavedPaymentMethodDto`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Payments/Dtos/ProcessSavedPaymentMethodDto.cs) to `POST /api/merchello/checkout/process-saved-payment`:
 
 ```json
 {
@@ -83,13 +123,13 @@ Returns `{ "success": true, "paymentMethod": StorefrontSavedMethodDto }`.
 }
 ```
 
-Checkout verifies member authentication (`401`), method ownership (`403`), invoice ownership (`403`), and expiry (`400`), charges the provider, and records the `Payment` with `IdempotencyKey`.
+Checkout verifies member authentication (`401`), method ownership (`403`), invoice ownership (`403`), and card expiry (`400`), charges the provider, and records the `Payment` with `IdempotencyKey`.
 
 ## API Endpoints
 
 ### Storefront API (`/api/merchello/storefront/payment-methods`)
 
-All routes require member authentication (`401` if anonymous) and enforce ownership against the signed-in customer.
+All routes require member authentication (`401` if anonymous) and enforce ownership against the signed-in customer. See also [Storefront API](../api/storefront-api.md#saved-payment-methods).
 
 | Endpoint | Purpose |
 |----------|---------|
@@ -106,7 +146,7 @@ Example `StorefrontSavedMethodDto`:
 {
   "id": "...",
   "providerAlias": "stripe",
-  "methodType": "Card",
+  "methodType": 0,
   "cardBrand": "Visa",
   "last4": "4242",
   "expiryFormatted": "12/28",
@@ -116,6 +156,8 @@ Example `StorefrontSavedMethodDto`:
   "iconHtml": "<svg>...</svg>"
 }
 ```
+
+`methodType` (`SavedPaymentMethodType`) serializes as an integer: `0` (`Card`), `1` (`PayPal`), `2` (`BankAccount`), `3` (`Other`).
 
 ### Backoffice API (`/umbraco/api/v1`)
 
@@ -161,7 +203,7 @@ var result = await savedPaymentMethodService.ChargeAsync(
 ```
 
 !!! warning "Direct caller responsibilities"
-    `ISavedPaymentMethodService.ChargeAsync()` charges the provider and returns `CrudResult<PaymentResult>` — it does **not** verify `savedMethod.CustomerId == invoice.CustomerId` or persist the `Payment` row. Direct callers (outside checkout) must check customer ownership first and call `IPaymentService.RecordPaymentAsync()` after a successful charge.
+    `ISavedPaymentMethodService.ChargeAsync()` charges the provider and returns `CrudResult<PaymentResult>` — it does **not** verify `savedMethod.CustomerId == invoice.CustomerId` or persist the `Payment` row. Direct callers (outside checkout) must verify customer ownership first and call `IPaymentService.RecordPaymentAsync()` after a successful charge.
 
 ## Security
 
@@ -169,4 +211,10 @@ var result = await savedPaymentMethodService.ChargeAsync(
 - **Authentication:** Storefront endpoints return `401 Unauthorized` for anonymous requests.
 - **Consent tracking:** `ConsentDateUtc` and `ConsentIpAddress` are recorded when a method is saved.
 - **Expiry detection:** Cards are flagged `IsExpired = true` once UTC time reaches the first day of the month after `ExpiryMonth`/`ExpiryYear`.
-- **Idempotency:** Supply `IdempotencyKey` on saved-method charges to make retries safe (see [Idempotency & Dedupe](payment-system-overview.md#idempotency-dedupe-invariant)).
+- **Idempotency:** Always pass `IdempotencyKey` on saved-method charges so retries are safe (see [Idempotency and Deduplication](payment-system-overview.md#idempotency-and-deduplication)).
+
+## Next Steps
+
+- [Payment System Overview](payment-system-overview.md) — checkout payment lifecycle and idempotency
+- [Built-in Payment Providers](payment-providers.md) — configuring Stripe, PayPal, and Braintree
+- [Storefront API](../api/storefront-api.md#saved-payment-methods) — full endpoint request/response reference

@@ -1,3 +1,7 @@
+---
+description: Essential Umbraco EFCoreScope rules for Merchello — avoiding Task.WhenAll and nested transactions, gating background jobs, SQLite projection limits, and JsonElement unwrapping.
+---
+
 # Umbraco EF Core Integration Notes
 
 Merchello accesses the database through EF Core and Umbraco's `EFCoreScope` (`IEFCoreScopeProvider<MerchelloDbContext>`). Note that Umbraco 18 renamed the scope interface from `IEfCoreScope<T>` (Umbraco 17) to `IEFCoreScope<T>` (capital `FC`). Follow these three rules whenever code touches the database:
@@ -156,3 +160,10 @@ Always generate migrations for both providers together using `.\scripts\add-migr
 | `src/Merchello.Core/Shared/Extensions/JsonElementExtensions.cs` | `UnwrapJsonElement()` helper |
 | `scripts/add-migration.ps1` | Dual-provider migration generator |
 | [docs/internal/ef-core-and-migrations.md](https://github.com/YodasMyDad/Merchello/blob/main/docs/internal/ef-core-and-migrations.md) | Internal EF Core & migration architecture reference |
+
+## Related Guides
+
+- [Entity Relationships](entity-relationships.md)
+- [Background Jobs](../background-jobs/background-jobs.md)
+- [Custom Notification Handlers](../extending/notification-handlers.md)
+- [Custom Order Grouping](../extending/custom-order-grouping.md)

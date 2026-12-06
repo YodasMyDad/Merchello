@@ -1,8 +1,84 @@
+---
+description: Complete Merchello appsettings.json configuration reference — starter recipes for Development, Production, and Headless SPA, backoffice override precedence, and all 14 settings sections.
+---
+
 # Configuration Reference
 
-All 14 `appsettings.json` configuration sections bound under `"Merchello"` in [Startup.cs](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello/Startup.cs). See the [starter site appsettings.json](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Site/appsettings.json) for a full working example.
+Merchello binds 14 `appsettings.json` configuration sections under `"Merchello"` in [MerchelloBuilderExtensions.Configuration.cs](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello/DependencyInjection/MerchelloBuilderExtensions.Configuration.cs). See the [starter site appsettings.json](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Site/appsettings.json) for a full working file.
 
-> **Backoffice precedence:** Store identity, storefront display toggles (`DisplayPricesIncTax`, `ShowStockLevels`, `LowStockThreshold`, `InvoiceNumberPrefix`), checkout branding/terms, abandoned checkout timings, invoice reminders, email sender/theme, policies, and UCP toggles can also be edited in the backoffice (**Merchello** root workspace). Database-persisted values take precedence over `appsettings.json` at runtime via `IMerchelloStoreSettingsService` (see [Store Settings](../store-configuration/store-settings.md)).
+## Common Configuration Recipes
+
+Start with the snippet that matches your environment and layer additional sections below only when you need to change a default.
+
+=== "Development"
+
+    ```json
+    {
+      "Merchello": {
+        "InstallSeedData": true,
+        "StoreCurrencyCode": "USD",
+        "DefaultShippingCountry": "US",
+        "DownloadTokenSecret": "dev-only-secret-change-in-production-min-32-chars"
+      }
+    }
+    ```
+
+=== "Production Store"
+
+    ```json
+    {
+      "Merchello": {
+        "InstallSeedData": false,
+        "StoreCurrencyCode": "GBP",
+        "DefaultShippingCountry": "GB",
+        "DownloadTokenSecret": "",
+        "Store": {
+          "WebsiteUrl": "https://shop.example.com"
+        },
+        "Checkout": {
+          "PrimaryColor": "#111827",
+          "AccentColor": "#2563EB",
+          "UnpaidInvoiceExpirationHours": 24
+        }
+      }
+    }
+    ```
+
+    !!! tip "Keep secrets out of `appsettings.json`"
+        Provide `Merchello__DownloadTokenSecret` via environment variables, Azure Key Vault, or User Secrets rather than committing secrets to source control.
+
+=== "Headless SPA"
+
+    ```json
+    {
+      "Merchello": {
+        "EnableCheckout": false,
+        "EnableProductRendering": false,
+        "InstallSeedData": false,
+        "StoreCurrencyCode": "USD",
+        "DefaultShippingCountry": "US",
+        "Store": {
+          "WebsiteUrl": "https://shop.example.com"
+        }
+      }
+    }
+    ```
+
+## Backoffice Store Settings Override Precedence
+
+Many merchant-facing settings can be edited directly in the Umbraco backoffice (**Merchello > Settings**). At runtime, `IMerchelloStoreSettingsService.GetRuntimeSettingsAsync()` resolves database-persisted `MerchelloStore` values **on top of** `appsettings.json` (falling back to `appsettings.json` for fields not stored in the DB or left blank, such as `StoreCurrencyCode` and `DefaultShippingCountry` prior to saving).
+
+!!! warning "Watch out for different `MerchelloStore` DB defaults"
+    When `MerchelloStore` initializes its default row in the database, three storefront display defaults differ from the raw `MerchelloSettings` C# class defaults:
+
+    | Setting | `appsettings.json` (`MerchelloSettings`) Default | Backoffice (`MerchelloStore`) Runtime Default |
+    | --- | --- | --- |
+    | `DisplayPricesIncTax` | `false` | **`true`** |
+    | `ShowStockLevels` | `false` | **`true`** |
+    | `LowStockThreshold` | `10` | **`5`** |
+    | `InvoiceNumberPrefix` | `"INV-"` | `"INV-"` |
+
+    If you want tax-exclusive prices (`false`), hidden stock counts (`false`), or a custom threshold, update them in the Setup Wizard or **Merchello > Settings** (not only in `appsettings.json`). See [Store Settings & Modes](../store-configuration/store-settings.md) for the full list of DB-overridable fields.
 
 ## Top-Level Settings
 
@@ -13,21 +89,21 @@ Bound from `"Merchello"` to [MerchelloSettings.cs](https://github.com/YodasMyDad
 | `EnableCheckout` | `bool` | `true` | Enables integrated checkout route hijacking (`/checkout/*`). Set `false` for headless checkouts. |
 | `EnableProductRendering` | `bool` | `true` | Enables virtual product routing via `ProductContentFinder`. Set `false` for headless installs. |
 | `InstallSeedData` | `bool` | `false` | Exposes the **Install Sample Data** panel in the backoffice. Essential DataTypes always install. |
-| `StoreCurrencyCode` | `string` | `"USD"` | ISO 4217 base currency code. All prices and baskets are stored in this currency. |
+| `StoreCurrencyCode` | `string` | `"USD"` | ISO 4217 base currency code. All prices and baskets are stored in this currency (locked once orders exist). |
 | `DefaultShippingCountry` | `string?` | `null` | ISO 3166-1 alpha-2 default shipping country (falls back to `"US"` when unset). |
-| `DisplayPricesIncTax` | `bool` | `false` | Displays storefront prices inclusive of tax; stored product prices remain net. |
-| `ShowStockLevels` | `bool` | `false` | Shows exact stock counts (`true`) or availability status only (`false`). |
-| `InvoiceNumberPrefix` | `string` | `"INV-"` | Prefix for generated invoice numbers. |
+| `DisplayPricesIncTax` | `bool` | `false` *(DB default: `true`)* | Displays storefront prices inclusive of tax; stored product prices remain net. Overridden by Backoffice Store Settings. |
+| `ShowStockLevels` | `bool` | `false` *(DB default: `true`)* | Shows exact stock counts (`true`) or availability status only (`false`). Overridden by Backoffice Store Settings. |
+| `InvoiceNumberPrefix` | `string` | `"INV-"` | Prefix for generated invoice numbers. Overridden by Backoffice Store Settings. |
 | `DefaultRounding` | `MidpointRounding` | `AwayFromZero` | Monetary rounding (`AwayFromZero` for commerce; `ToEven` for banker's rounding). |
 | `OrderGroupingStrategy` | `string?` | `null` | Custom strategy key (e.g. `"vendor-grouping"`) or fully qualified type name. `null` uses `"default-warehouse"`. |
 | `ShippingAutoSelectStrategy` | `string` | `"cheapest"` | Auto-selection during checkout init: `"cheapest"`, `"fastest"`, or `"cheapest-then-fastest"`. |
-| `LowStockThreshold` | `int` | `10` | Stock at or below this value (`> 0`) is flagged as low stock. |
+| `LowStockThreshold` | `int` | `10` *(DB default: `5`)* | Stock at or below this value (`> 0`) is flagged as low stock. Overridden by Backoffice Store Settings. |
 | `MaxProductOptions` | `int` | `5` | Maximum options per product (higher values cause exponential variant growth). |
 | `MaxOptionValuesPerOption` | `int` | `20` | Maximum values per option. |
 | `ProductDescriptionDataTypeKey` | `Guid?` | `null` | Umbraco DataType GUID for the product description TipTap editor; created automatically if `null`. |
 | `DefaultMemberGroup` | `string` | `"MerchelloCustomer"` | Member group assigned to accounts created at checkout (auto-created if missing). |
 | `DefaultMemberTypeAlias` | `string` | `"Member"` | Umbraco member type alias for checkout account creation. |
-| `DownloadTokenSecret` | `string` | `""` | **Required** HMAC-SHA256 secret for digital download tokens (min 32 chars; throws `InvalidOperationException` if unset when generating links; e.g. `Guid.NewGuid().ToString("N") + Guid.NewGuid().ToString("N")`). |
+| `DownloadTokenSecret` | `string` | `""` | **Required for digital products:** HMAC-SHA256 secret for download tokens (min 32 chars; throws `InvalidOperationException` if unset when generating links). |
 | `DefaultDownloadLinkExpiryDays` | `int` | `30` | Days until download links expire (`0` = never). Overridable per product. |
 | `DefaultMaxDownloadsPerLink` | `int` | `0` | Max downloads per link (`0` = unlimited). Overridable per product. |
 
@@ -46,7 +122,7 @@ Bound from `"Merchello"` to [MerchelloSettings.cs](https://github.com/YodasMyDad
 
 ## Store Settings
 
-Bound from `"Merchello:Store"` to [StoreSettings.cs](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Shared/Models/StoreSettings.cs). All fields default to `null`:
+Bound from `"Merchello:Store"` to [StoreSettings.cs](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Shared/Models/StoreSettings.cs). All fields default to `null` (editable in Backoffice Store Settings):
 
 | Setting | Description |
 | --- | --- |
@@ -72,7 +148,7 @@ Bound from `"Merchello:Checkout"` to [CheckoutSettings.cs](https://github.com/Yo
 | `BackgroundColor` / `TextColor` / `ErrorColor` | `"#FFFFFF"` / `"#333333"` / `"#DC2626"` | Page background, body text, and validation error colors. |
 | `HeadingFontFamily` / `BodyFontFamily` | `"system-ui"` / `"system-ui"` | Checkout heading and body typography. |
 | `BillingPhoneRequired` (`RequirePhone`) | `true` | Require phone on billing address (`RequirePhone` is a legacy alias). |
-| `ConfirmationRedirectUrl` | `null` | Optional post-order redirect URL (receives invoice number in query string). |
+| `ConfirmationRedirectUrl` | `null` | Optional post-order redirect URL (receives invoice ID and invoice number in query string). |
 | `CustomScriptUrl` | `null` | Optional JS file loaded in checkout (can listen via `window.MerchelloCheckout.on(...)`). |
 | `OrderTerms.ShowCheckbox` | `false` | Show agreement checkbox above the place-order button. |
 | `OrderTerms.CheckboxText` | `null` | Label text; supports `{key:Label}` tokens opening side-pane modals. |
@@ -166,6 +242,7 @@ Bound from `"Merchello:Fulfilment"` to [FulfilmentSettings.cs](https://github.co
 | `ProductFeeds:RefreshIntervalHours` | `3` | Hours between feed rebuilds. |
 | `ProductFeeds:GoogleAutoDiscountPublicKeyUrl` | `"https://www.gstatic.com/shopping/merchant/auto_discount/signing_key.json"` | Google ES256 public key URL for verifying auto-discount JWTs. |
 | `ProductSync:WorkerIntervalSeconds` | `10` | Polling interval for queued CSV runs (`ProductSyncSettings`). |
+| `ProductSync:StaleRunTimeoutMinutes` | `60` | Minutes after which a stuck running CSV import/export job is marked failed so the queue can recover. |
 | `ProductSync:RunRetentionDays` / `ArtifactRetentionDays` | `90` / `30` | Retention for sync runs and stored CSV artifacts. |
 | `ProductSync:MaxCsvBytes` / `MaxValidationIssuesReturned` | `15728640` (15 MB) / `1000` | CSV size limit and max validation issues returned. |
 | `ProductSync:ImageDownloadTimeoutSeconds` / `MaxImageRedirects` / `MaxImageBytes` | `30` / `5` / `20971520` (20 MB) | Remote image import limits. |
@@ -202,5 +279,7 @@ Bound from `"Merchello:Protocols"` to [ProtocolSettings.cs](https://github.com/Y
 
 ## Next Steps
 
-- [Installation](./installation.md) — initial setup
-- [Store Settings](../store-configuration/store-settings.md) — backoffice-persisted store configuration
+- [Go-Live Checklist](./go-live-checklist.md) — production security, payment, shipping, tax, and health check verification
+- [Store Settings & Modes](../store-configuration/store-settings.md) — backoffice-persisted settings and Simple vs Advanced Mode
+- [Seed Data](./seed-data.md) — local development sample data
+- [Background Jobs](../background-jobs/background-jobs.md) — schedule and tuning for all 16 hosted workers

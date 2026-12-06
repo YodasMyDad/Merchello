@@ -1,9 +1,35 @@
+---
+description: Complete Storefront API reference for Merchello baskets, location and currency cookies, product availability, upsells, and customer saved payment methods.
+---
+
 # Storefront API Reference
 
 Public JSON API for server-rendered and headless storefronts: baskets, location/currency preferences, stock availability, upsells, and saved payment methods.
 
 **Base URL:** `/api/merchello/storefront`  
 **Authentication:** Anonymous by default unless noted.
+
+## Sessions, Cookies & Headless Usage
+
+Merchello tracks shopper context across requests using cookies (or the authenticated Umbraco member record when signed in):
+
+| Cookie | Purpose |
+| --- | --- |
+| `MerchBasketId` | `HttpOnly` basket identifier for guest shoppers (30-day sliding expiry). Automatically merged when a guest signs in. |
+| `Merchello.ShippingCountry` | Selected ISO alpha-2 shipping country (drives tax display, warehouse availability, and default currency). |
+| `Merchello.ShippingRegion` | Selected state/province/region code (when applicable). |
+| `Merchello.Currency` | Explicit display currency override (basket amounts always remain stored in store currency). |
+
+!!! warning "Headless / SPA Fetch Calls Must Include Cookies"
+    Always pass `credentials: "include"` on `fetch()` requests (or `withCredentials: true` in Axios) so `MerchBasketId` and location/currency cookies persist across calls. If your storefront runs on a separate origin from Umbraco, configure ASP.NET Core CORS with explicit origins and `.AllowCredentials()` (never `AllowAnyOrigin()` with credentials).
+
+## Typical 5-Step Storefront Flow
+
+1. **Bootstrap context on page load:** Call `GET /context` once to fetch country, region, currency, and basket badge count in a single round-trip.
+2. **Switch location or currency (optional):** Call `POST /shipping/country` (auto-updates display currency) or `POST /currency` (explicit currency override).
+3. **Check variant availability on product pages:** Call `GET /products/{productId}/availability` before enabling "Add to Basket".
+4. **Mutate the basket:** Call `POST /basket/add`, `POST /basket/update`, or `DELETE /basket/{lineItemId}` and update your header badge from the returned `itemCount` and `formattedTotal`.
+5. **Render the cart & enter checkout:** Call `GET /basket?includeAvailability=true` to review items, display totals, and stock/shipping eligibility, then transition to the [Checkout API](checkout-api.md).
 
 ---
 
@@ -234,7 +260,8 @@ Set the customer's shipping country/region. Updates the currency cookie automati
 
 Returns `400` if the country code is invalid or no exchange rate is available.
 
-> **Note:** Basket amounts always remain stored in **store currency**. Changing country or currency updates the display currency preference; display amounts are calculated on-the-fly at the current exchange rate.
+!!! note "Store Currency vs Display Currency"
+    Basket amounts always remain stored in **store currency**. Changing country or currency updates the display currency preference; display amounts are calculated on-the-fly at the current exchange rate.
 
 ### GET `/shipping/countries/{countryCode}/regions`
 
@@ -344,11 +371,13 @@ Get upsell suggestions for the current basket at a display location. Automatical
 
 ### GET `/product/{productId}`
 
-Get `ProductPage` upsell suggestions for a product (`productId`: Guid). Accepts `countryCode` and `regionCode` query parameters. Returns `UpsellSuggestionDto[]` (does not record basket session impressions).
+Get `ProductPage` upsell suggestions for a product (`productId`: Guid). Accepts `countryCode` and `regionCode` query parameters. Returns `UpsellSuggestionDto[]` (records basket session impressions if the shopper already has an active basket).
 
 ### POST `/events`
 
 Record batched upsell `Impression` or `Click` analytics events. Returns `204 No Content`.
+
+- **Limits:** Maximum **50 events per batch** (`400 Bad Request` if exceeded) and **60 requests/minute per IP** (`429 Too Many Requests`, key `upsell-events:{ip}`).
 
 ```json
 {
@@ -363,7 +392,8 @@ Record batched upsell `Impression` or `Click` analytics events. Returns `204 No 
 }
 ```
 
-> **Note:** `displayLocation` serializes as the `UpsellDisplayLocation` integer flag (`1` Checkout, `2` Basket, `4` ProductPage, `8` Email, `16` Confirmation), while `eventType` accepts string values (`"Impression"`, `"Click"`).
+!!! note "Enum Serialization"
+    `displayLocation` serializes as the `UpsellDisplayLocation` integer flag (`1` Checkout, `2` Basket, `4` ProductPage, `8` Email, `16` Confirmation), while `eventType` accepts string values (`"Impression"`, `"Click"`).
 
 ---
 
@@ -404,7 +434,7 @@ Create a provider vault setup session (e.g., Stripe SetupIntent).
 ```json
 {
   "providerAlias": "stripe",
-  "methodAlias": "cards",
+  "methodAlias": "cards-elements",
   "returnUrl": "https://example.com/account/payment-methods",
   "cancelUrl": "https://example.com/account/payment-methods"
 }
@@ -464,7 +494,16 @@ List enabled payment providers that support vaulted payments and have vaulting t
     "alias": "stripe",
     "displayName": "Stripe",
     "iconHtml": "<svg>...</svg>",
-    "requiresProviderCustomerId": false
+    "requiresProviderCustomerId": true
   }
 ]
 ```
+
+---
+
+## Next Steps
+
+- [Checkout API Reference](checkout-api.md) — complete checkout, shipping, discount, and payment endpoints
+- [Storefront Context](../storefront/storefront-context.md) — server-side location, currency, and tax-inclusive display helpers
+- [Basket API (JavaScript)](../shopping/basket-api.md) — frontend integration patterns and examples
+- [OpenAPI / Swagger Documentation](openapi-swagger.md) — generating typed TypeScript clients

@@ -1,20 +1,48 @@
+---
+description: Transmit dropship orders directly to non-API suppliers via Email, FTP, or SFTP CSV upload with encrypted credentials and fail-closed SFTP host key verification.
+---
+
 # Supplier Direct Fulfilment
 
-The built-in **Supplier Direct** provider (`key: "supplier-direct"`, [`SupplierDirectFulfilmentProvider.cs`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Fulfilment/Providers/SupplierDirect/SupplierDirectFulfilmentProvider.cs)) transmits orders directly to dropship or non-API suppliers via **Email**, **FTP**, or **SFTP** (generating a CSV file for FTP/SFTP). Enable or disable registration via `Merchello:Fulfilment:SupplierDirect:Enabled` (default: `true`).
+The built-in **Supplier Direct** provider (`key: "supplier-direct"`, [`SupplierDirectFulfilmentProvider.cs`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Fulfilment/Providers/SupplierDirect/SupplierDirectFulfilmentProvider.cs)) transmits orders directly to dropship or non-API suppliers via **Email**, **FTP**, or **SFTP** (uploading a UTF-8 CSV file for FTP/SFTP). Enable or disable provider registration via `Merchello:Fulfilment:SupplierDirect:Enabled` (default: `true`).
+
+!!! note "Requires Advanced Mode"
+    **Suppliers** and **Merchello > Providers > Fulfilment** are only available when your store is in **Advanced Mode** (they are hidden in Simple Mode). Switch to **Advanced Mode** under **Merchello > Settings** before setting up Supplier Direct (see [Store Settings & Modes](../store-configuration/store-settings.md)).
 
 ## Capabilities
 
-Supports **order submission** only (`SupportsOrderCancellation`, `SupportsWebhooks`, `SupportsPolling`, `SupportsProductSync`, `SupportsInventorySync` are all `false`). `CreatesShipmentOnSubmission` is `true`, so a `Preparing` shipment is auto-created on submission.
+Supports **order submission** only (`SupportsOrderCancellation`, `SupportsWebhooks`, `SupportsPolling`, `SupportsProductSync`, `SupportsInventorySync` are all `false`). `CreatesShipmentOnSubmission` is `true`, so a `Preparing` shipment is automatically created upon submission.
 
-There are **no provider-level delivery defaults** — each supplier must have a configured Supplier Direct profile or submission fails fast.
+There are **no provider-level delivery defaults** — each supplier must have a configured Supplier Direct profile or submission fails fast with a `ConfigurationError`.
+
+## Step-by-Step Setup
+
+1. **Enable Advanced Mode** under **Merchello > Settings**.
+2. **Verify provider status** under **Merchello > Providers > Fulfilment > Supplier Direct** (if using **Email** delivery, confirm you have an enabled email configuration for topic `fulfilment.supplier_order` under **Merchello > Emails**).
+3. **Configure each supplier** under **Merchello > Suppliers > [Supplier]** (or via the Suppliers Admin API below):
+   - Assign **Supplier Direct** as the supplier's default fulfilment provider (or assign it on a warehouse linked to that supplier).
+   - Choose `Email`, `Ftp`, or `Sftp`, set the trigger policy (`OnPaid` or `ExplicitRelease`), and enter recipient or server details.
+   - For **SFTP**, enter the server's verified **`HostFingerprint`** (required — see SFTP Security below).
+4. **Test with a sandbox or manual order:** Pay a test order containing a product stocked at that supplier's warehouse (or call `/orders/{orderId}/fulfillment/release` if using `ExplicitRelease`) and verify the email or uploaded CSV file.
 
 ## Delivery Methods
 
 | Method | Behavior & Defaults | Provider Reference |
 | ------ | ------------------- | ------------------ |
-| `Email` | Queues delivery for all enabled email configs on topic `fulfilment.supplier_order` (default subject `"New Order: {OrderNumber}"`; supports `{OrderNumber}` and `{SupplierName}` placeholders). Recipient priority: explicit `SupplierDirect:OrderEmail` > profile `recipientEmail` > `Supplier.ContactEmail`. Supports `ccAddresses` and sends store copy. | `email:{deliveryId}` |
-| `Ftp` | Uploads UTF-8 (with BOM) CSV file. Default port `21`, passive mode and TLS enabled, 30 s timeout, default path `/orders`. | `ftp:{remoteFilePath}` |
-| `Sftp` | Uploads UTF-8 (with BOM) CSV over SSH (default port `22`, 30 s timeout). Supports `hostFingerprint` verification; recommended over FTP. | `sftp:{remoteFilePath}` |
+| `Email` | Queues delivery for all enabled email configs on topic `fulfilment.supplier_order` (default subject `"New Order: {OrderNumber}"`; supports `{OrderNumber}` and `{SupplierName}` placeholders). Recipient priority: explicit `SupplierDirect:OrderEmail` > profile `recipientEmail` > `Supplier.ContactEmail`. Supports `ccAddresses` and sends a store copy. | `email:{deliveryId}` |
+| `Ftp` | Uploads UTF-8 (with BOM) CSV file. Default port `21`, passive mode and TLS (FTPS) enabled, 30 s timeout, default path `/orders`. | `ftp:{remoteFilePath}` |
+| `Sftp` | Uploads UTF-8 (with BOM) CSV over SSH (default port `22`, 30 s timeout). **Requires `HostFingerprint` (fail-closed)**; strongly recommended over FTP. | `sftp:{remoteFilePath}` |
+
+### SFTP Host Key Verification & Password Security
+
+!!! warning "SFTP `HostFingerprint` is required (fail-closed)"
+    For man-in-the-middle (MITM) protection, Merchello **rejects SFTP connections when `HostFingerprint` is blank or mismatched** unless `AllowUntrustedHostKey = true` is explicitly set in connection settings (insecure; disabled by default).
+
+    - **Accepted formats:** OpenSSH `SHA256:<base64>` (recommended), `MD5:<hex>`, or legacy colon-hex MD5.
+    - **Finding a server's fingerprint:** If a connection test fails because `HostFingerprint` is missing or changed, the error and log output include the server's observed `SHA256:...` fingerprint — verify it out-of-band with your supplier before saving it.
+
+- **Passwords encrypted at rest:** When saved on a supplier, FTP/SFTP passwords are automatically encrypted at rest using ASP.NET Core Data Protection (`IProviderSettingsProtector`) and decrypted only at upload time.
+- **Secret redaction:** All error messages pass through `SupplierDirectSecretRedactor` so passwords, tokens, and credentials are never written to logs or API error responses.
 
 ### File Naming & Idempotency (FTP/SFTP)
 
@@ -33,7 +61,7 @@ POST /umbraco/api/v1/orders/{orderId}/fulfillment/release
 
 ## Supplier Profile Configuration
 
-Configure per-supplier delivery settings via the Suppliers Admin API (`POST /umbraco/api/v1/suppliers` or `PUT /umbraco/api/v1/suppliers/{id}` using `supplierDirectProfile`). The controller maps `SupplierDirectProfileDto` to `SupplierDirectProfile` and stores it in `Supplier.ExtendedData["Fulfilment:SupplierDirect:Profile"]`:
+Configure per-supplier delivery settings in the backoffice (**Merchello > Suppliers > [Supplier]**) or via the Suppliers Admin API (`POST /umbraco/api/v1/suppliers` or `PUT /umbraco/api/v1/suppliers/{id}` using `supplierDirectProfile`). The controller maps `SupplierDirectProfileDto` to `SupplierDirectProfile` and stores it in `Supplier.ExtendedData["Fulfilment:SupplierDirect:Profile"]`:
 
 ```json
 {
@@ -50,7 +78,7 @@ Configure per-supplier delivery settings via the Suppliers Admin API (`POST /umb
     "password": "***",
     "remotePath": "/orders/incoming",
     "useSftp": true,
-    "hostFingerprint": "ssh-rsa 2048 xx:xx:xx..."
+    "hostFingerprint": "SHA256:AbCdEfGhIjKlMnOpQrStUvWxYz0123456789+/abcde"
   },
   "csvSettings": {
     "columns": { "OrderNumber": "PO Number", "Sku": "Item Code", "Quantity": "Qty" },
@@ -66,17 +94,16 @@ Configure per-supplier delivery settings via the Suppliers Admin API (`POST /umb
 - **`columns`** — Ordered map of internal field key → CSV header. Defaults to 14 columns: `OrderNumber`, `Sku`, `ProductName`, `Quantity`, `UnitPrice`, `RecipientName`, `Company`, `AddressOne`, `AddressTwo`, `TownCity`, `CountyState`, `PostalCode`, `CountryCode`, `Phone`. Additional built-in keys: `CustomerEmail`, `CustomerPhone`, `RequestedDeliveryDate`, `InternalNotes`, `ShippingServiceCode`, `Weight`, `Barcode`; any other key resolves from line-item then order `ExtendedData`.
 - **`staticColumns`** — Fixed `Header: Value` pairs appended to every row.
 
-## Error Handling & Secret Redaction
+## Error Handling & Retries
 
 [`SupplierDirectErrorClassifier`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Fulfilment/Providers/SupplierDirect/SupplierDirectErrorClassifier.cs) maps failures to `ErrorClassification`:
 
-- **Retryable:** `TransientNetwork`, `TransientAuth`, `Unknown` — retried by `FulfilmentRetryJob`.
-- **Non-retryable (fail fast → `OrderStatus.FulfilmentFailed`):** `ConfigurationError`, `PermissionError`.
+- **Retryable:** `TransientNetwork`, `TransientAuth`, `Unknown` — automatically retried by `FulfilmentRetryJob`.
+- **Non-retryable (fail fast → `OrderStatus.FulfilmentFailed`):** `ConfigurationError`, `PermissionError` (including missing `HostFingerprint` or missing supplier profile).
 
-All error messages pass through `SupplierDirectSecretRedactor` so passwords, tokens, and credentials are never written to logs or error responses.
+## Next Steps
 
-## Related Topics
-
-- [Fulfilment System Overview](fulfilment-overview.md)
-- [ShipBob Integration](shipbob.md)
-- [Email System](../email/email-overview.md)
+- [Fulfilment System Overview](fulfilment-overview.md) — provider resolution, retry schedule, and background jobs
+- [ShipBob Integration](shipbob.md) — REST 3PL fulfilment with webhook tracking
+- [Suppliers](../store-configuration/suppliers.md) — managing suppliers and linked warehouses
+- [Email System](../email/email-overview.md) — configuring the `fulfilment.supplier_order` email template

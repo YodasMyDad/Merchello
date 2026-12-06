@@ -1,3 +1,7 @@
+---
+description: Understand Merchello's priority-ordered notification pipeline, cancelable before-events, and fault-isolated event handling.
+---
+
 # Notification and Event System
 
 Merchello publishes domain events via Umbraco's notification pipeline wrapped by [`IMerchelloNotificationPublisher`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Notifications/MerchelloNotificationPublisher.cs), adding priority-ordered execution, shared per-event state, and graceful handler fault isolation. Built-in [Email](../email/email-overview.md) and [Webhook](../webhooks/webhooks-overview.md) integrations are themselves notification handlers.

@@ -1,13 +1,51 @@
+---
+description: Issue full or partial gateway refunds, record manual refunds in the backoffice or API, and check refund capabilities across all 10 payment providers.
+---
+
 # Refunds
 
-[`IPaymentService`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Payments/Services/Interfaces/IPaymentService.cs) handles gateway refunds, manual (externally processed) refund recording, and refund previews.
+[`IPaymentService`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Payments/Services/Interfaces/IPaymentService.cs) handles gateway refunds, manual (accounting-only) refund recording, and pre-refund balance previews.
 
-## Refund Types
+## Provider Refund vs Manual Refund
 
-- **Provider refund:** Calls the gateway (`Stripe`, `PayPal`, `Braintree`, `WorldPay`) to reverse the charge and records a child `Payment` linked via `ParentPaymentId`.
-- **Manual refund:** Records an accounting-only refund row when money was returned externally (provider dashboard, cash in-store, bank reversal) with no gateway call.
+Choose the right refund mode before issuing a refund:
 
-## Processing a Provider Refund
+| Mode | When to Use It | Calls Gateway? |
+|------|----------------|----------------|
+| **Provider Refund** | You want Merchello to send money back to the customer's card or wallet via the payment provider API (Stripe, PayPal, Braintree, WorldPay, Mollie, Quickpay, Revolut, or Shop Pay with `adminAccessToken`). | **Yes** |
+| **Manual Refund** | Money was already returned outside Merchello (for example, directly in the Stripe/Amazon Pay dashboard, by bank transfer, or cash in-store), or the original payment used a provider without API refund support (Amazon Pay, Manual). | **No** (accounting record only) |
+
+!!! warning "What a refund does — and does not — do"
+    A refund records a negative child `Payment` row, updates the invoice's payment status and balance due, logs a timeline event, and fires `PaymentRefundedNotification` (triggering refund emails and webhooks).
+
+    A refund does **not** automatically restock inventory, cancel active shipments, or cancel a 3PL fulfilment order. If the customer cancelled before dispatch or returned physical goods, adjust stock or cancel fulfilment separately.
+
+## Refunding in the Backoffice
+
+1. Open **Merchello > Orders** and select the order/invoice.
+2. Locate the recorded payment in the payments section and click **Refund**.
+3. Choose whether to refund via the **Provider** (default when supported) or record a **Manual Refund**.
+4. Enter either a **Full** refund or a **Partial** amount (or percentage) — the modal previews the exact remaining refundable balance via `PreviewRefundAsync`.
+5. Enter a **Reason** (required; shown in the order timeline and sent to supported gateways) and confirm.
+
+## Provider Refund Support
+
+Disabled providers can still refund existing payments (`requireEnabled: false`). Fall back to a manual refund only when the provider is uninstalled, `manual`, or does not support API refunds.
+
+| Provider | Full Refund | Partial Refund | Notes |
+|----------|-------------|----------------|-------|
+| **Stripe** | Yes | Yes | Stripe Refunds API |
+| **PayPal** | Yes | Yes | PayPal Payments V2 API |
+| **Braintree** | Yes | Yes | Braintree Transaction API |
+| **WorldPay** | Yes | Yes | Access Worldpay API |
+| **Mollie** | Yes | Yes | Mollie Payments API v2 Refunds |
+| **Quickpay** | Yes | Yes | Quickpay API v10 Refund endpoint |
+| **Revolut** | Yes | Yes | Revolut Merchant API Refund endpoint |
+| **Shop Pay** | Yes | Yes | Shopify Admin GraphQL `refundCreate` — requires `adminAccessToken` (`read_orders`, `write_orders`) |
+| **Amazon Pay** | No | No | Refund in the Amazon Pay Dashboard, then record a manual refund |
+| **Manual** | Yes | Yes | Accounting record only (no gateway call) |
+
+## Processing a Provider Refund in Code
 
 Use [`ProcessRefundParameters`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Payments/Services/Parameters/ProcessRefundParameters.cs) (`Reason` is required):
 
@@ -27,7 +65,7 @@ Processing flow:
 
 1. Load the original payment (rejects refunding a refund or amounts exceeding the remaining refundable balance).
 2. Publish cancelable `PaymentRefundingNotification`.
-3. Resolve the provider (`requireEnabled: false` — disabled providers can still refund existing payments) and verify `Metadata.SupportsRefunds` / `SupportsPartialRefunds`.
+3. Resolve the provider (`requireEnabled: false`) and verify `Metadata.SupportsRefunds` / `SupportsPartialRefunds`.
 4. Call `provider.RefundPaymentAsync()`.
 5. Persist a child `Payment` with `ParentPaymentId = originalPaymentId`, `PaymentType = Refund` or `PartialRefund`, and **negative** `Amount` / `AmountInStoreCurrency` (`-refundAmount`). `CalculatePaymentStatus` sums `Math.Abs(Amount)` into positive `TotalRefunded`.
 6. Publish `PaymentRefundedNotification` (dispatches email topics `payment.refunded` and `invoice.refunded`, and webhook topic `invoice.refunded`).
@@ -49,7 +87,7 @@ var preview = await paymentService.PreviewRefundAsync(
     ct);
 ```
 
-Returns `CrudResult<`[`RefundPreviewDto`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Payments/Dtos/RefundPreviewDto.cs)`>` (if both `Amount` and `Percentage` are `null`, defaults to full refundable amount; rounded via `ICurrencyService` and clamped to `RefundableAmount`):
+Returns `CrudResult<`[`RefundPreviewDto`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Payments/Dtos/RefundPreviewDto.cs)`>` (if both `Amount` and `Percentage` are `null`, defaults to the full refundable amount; rounded via `ICurrencyService` and clamped to `RefundableAmount`):
 
 | Property | Description |
 |----------|-------------|
@@ -68,7 +106,7 @@ var result = await paymentService.RecordManualRefundAsync(
     {
         PaymentId = originalPaymentId,              // required
         Amount = 50.00m,                            // required, must be > 0
-        Reason = "Refunded via Stripe Dashboard"    // required
+        Reason = "Refunded via Amazon Pay Dashboard" // required
     },
     ct);
 ```
@@ -119,19 +157,6 @@ Status is always derived by `IPaymentService.CalculatePaymentStatus()`:
 | Multiple partial refunds totaling full paid amount | `Refunded` |
 | Refund on a partially-paid invoice | `PartiallyRefunded` if `NetPayment > 0`, else `Refunded` |
 
-## Provider Refund Support
-
-Disabled providers can still refund existing payments; fall back to a manual refund only when the provider is uninstalled, `manual`, or `SupportsRefunds == false`.
-
-| Provider | Full Refund | Partial Refund | Notes |
-|----------|-------------|----------------|-------|
-| Stripe | Yes | Yes | Stripe Refunds API |
-| PayPal | Yes | Yes | PayPal Payments V2 API |
-| Braintree | Yes | Yes | Braintree Transaction API |
-| WorldPay | Yes | Yes | Access Worldpay API |
-| Amazon Pay | No | No | Refund in Amazon Pay Dashboard, then record manually |
-| Manual | Yes | Yes | Recording only (no gateway call) |
-
 ## Error Handling
 
 Refund methods return `CrudResult<Payment>`:
@@ -149,8 +174,9 @@ if (!result.Success)
 !!! warning "Reconciling failed local saves"
     If the gateway refund succeeds but saving the Merchello record fails, reconcile with `RecordManualRefundAsync` (or `isManualRefund: true`) rather than retrying the provider refund.
 
-## Related
+## Next Steps
 
 - [Payment System Overview](payment-system-overview.md) — payment status, idempotency, and `IPaymentService`
-- [Built-in Payment Providers](payment-providers.md) — per-provider refund support
+- [Built-in Payment Providers](payment-providers.md) — per-provider setup and Shop Pay `adminAccessToken` config
 - [Orders Overview](../orders/orders-overview.md) — how refunds appear on invoices and statements
+- [Inventory and Stock](../products/inventory-and-stock.md) — adjusting stock after a return or cancellation

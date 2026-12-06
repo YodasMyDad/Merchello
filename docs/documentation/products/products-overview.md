@@ -1,82 +1,44 @@
+---
+description: Understand Merchello's two-level ProductRoot and Product data model, product URLs, storefront queries, shipping restrictions, and how to create simple, variant, add-on, and digital products.
+---
+
 # Products Overview
 
-Merchello models products in a two-level hierarchy: **`ProductRoot`** (shared parent configuration) and **`Product`** (purchasable variant/SKU).
+Merchello models every item in your catalogue with a two-level hierarchy: a **`ProductRoot`** for shared parent settings, and one or more **`Product`** rows for the actual purchasable SKUs.
 
-> **Invariant:** `ProductRoot` owns parent-level config (`TaxGroupId`, `ProductTypeId`, option definitions, default packages, SEO, collections, `AllowExternalCarrierShipping`). `Product` owns SKU, price, per-warehouse stock, and per-variant shipping/package overrides. Tax groups live only on the root and flow through to every variant and line item.
+## The Mental Model
 
-## ProductRoot vs Product
+Think of a **Classic Cotton Tee** sold in 3 colours (Black, White, Navy) and 4 sizes (S, M, L, XL):
 
-| Concern | `ProductRoot` ([source](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Products/Models/ProductRoot.cs)) | `Product` ([source](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Products/Models/Product.cs)) |
-|---------|-------------|-----------|
-| Identity | `Id`, `RootName`, `RootUrl` | `Id`, `ProductRootId`, `Default`, `Name`, `Url`, `Sku`, `Gtin`, `SupplierSku` |
-| Pricing | — | `Price` (net), `CostOfGoods`, `PreviousPrice`, `OnSale` |
-| Availability & Stock | `ProductRootWarehouses` (priority) | `AvailableForPurchase`, `CanPurchase`, `ProductWarehouses` (stock), `TotalStock` |
-| Tax & Classification | `TaxGroupId`, `ProductTypeId`, `Collections` | Inherited from root; `Filters` assigned per variant |
-| Options | `ProductOptions` (variant + add-on) | `VariantOptionsKey` (comma-separated option value IDs) |
-| Media & Content | `RootImages`, `Description`, `ViewAlias`, `ElementTypeAlias`, `ElementPropertyData` | `Images`, `ExcludeRootProductImages` |
-| SEO & Feeds | `PageTitle`, `MetaDescription`, `CanonicalUrl`, `OpenGraphImage`, `NoIndex`, `GoogleShoppingFeedCategory`, `ShoppingFeedBrand`, `ShoppingFeedCondition` | `RemoveFromFeed`, variant feed overrides (`ShoppingFeed*`) |
-| Shipping & Packages | `IsDigitalProduct`, `AllowExternalCarrierShipping` (default `true`), `DefaultPackageConfigurations` | `ShippingRestrictionMode`, `ShippingOptions`, `AllowedShippingOptions`, `ExcludedShippingOptions`, `PackageConfigurations`, `HsCode` |
-| Extensibility | `ExtendedData` (`Dictionary<string, object>`) | — |
+- **1 `ProductRoot`** holds everything shared across the shirt: the product name, URL slug (`/classic-cotton-tee`), tax group, description, root gallery images, collections, SEO metadata, and option definitions.
+- **12 `Product` variants** (3 × 4) hold what changes per SKU: SKU code (`TEE-BLK-M`), net price, sale price, per-warehouse stock, and variant-specific photos.
 
-Every `ProductRoot` has at least one `Product` (its default variant, `Default = true`). When a product has variant options, each combination generates a separate `Product` (e.g., `Name = "Blue - Large"`, `Url = "blue-large"`).
+Even a single-SKU product follows this model: it has 1 `ProductRoot` and 1 default `Product` (`Default = true`).
+
+!!! warning "Key invariant"
+    `TaxGroupId`, `ProductTypeId`, option definitions, default packages, and `AllowExternalCarrierShipping` live on **`ProductRoot`** and flow down to every variant and order line item. SKU, net `Price`, stock (`ProductWarehouses`), and shipping restrictions live on **`Product`**.
+
+### The Four Product Shapes
+
+| Shape | How it is modeled | Typical example |
+|-------|-------------------|-----------------|
+| **Simple product** | 1 `ProductRoot` + 1 default `Product` (no variant options) | Ceramic mug, book, single-size accessory |
+| **Variant product** | 1 `ProductRoot` + N `Product` variants generated from `IsVariant = true` options | Apparel (colour × size), furniture finishes |
+| **Product with add-ons** | Simple or variant product + `IsVariant = false` options with `PriceAdjustment`, `CostAdjustment`, and `SkuSuffix` | Gift wrapping (+£4.99), monogram engraving (+£10) |
+| **Digital product** | `IsDigitalProduct = true`, 1 default `Product`, no warehouses/shipping, add-on options only (no variant options), customer account required | Ebooks, software licenses, downloadable audio |
 
 ## Product URLs
 
-Products render at root-level URLs without Umbraco content nodes:
+Merchello serves product pages directly at root-level URLs — no Umbraco content nodes are required:
 
-- **Default variant:** `/{RootUrl}` (e.g., `/mesh-office-chair`)
-- **Specific variant:** `/{RootUrl}/{VariantUrl}` (e.g., `/mesh-office-chair/blue-large`)
+- **Default variant:** `/{RootUrl}` (e.g., `/classic-cotton-tee`)
+- **Specific variant:** `/{RootUrl}/{VariantUrl}` (e.g., `/classic-cotton-tee/navy-large`)
 
-`RootUrl` and `Product.Url` are auto-generated from `RootName` and `Name` via `SlugHelper`.
+`RootUrl` and `Product.Url` are auto-generated from `RootName` and `Name` via `SlugHelper` when a product is created. See [Product Page Routing](./product-routing.md) to learn how requests map to Razor views and how Umbraco content nodes take precedence.
 
-## Creating Products
+## Querying Products for the Storefront
 
-Create products through [`IProductService`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Products/Services/Interfaces/IProductService.cs). Create the root with a default variant first, then add options via `SaveProductOptions()` to generate variants:
-
-```csharp
-var createResult = await productService.CreateProductRoot(new CreateProductRootDto
-{
-    RootName = "Classic T-Shirt",
-    TaxGroupId = taxGroup.Id,
-    ProductTypeId = productType.Id,
-    CollectionIds = [collectionId],
-    WarehouseIds = [warehouseId],
-    DefaultVariant = new CreateVariantDto
-    {
-        Name = "Classic T-Shirt",
-        Sku = "CLASSIC-TSHIRT",
-        Price = 29.99m,
-        CostOfGoods = 12.00m,
-        AvailableForPurchase = true,
-        CanPurchase = true
-    }
-}, cancellationToken);
-```
-
-> **Warning:** Never instantiate `ProductRoot` or `Product` directly with `new`. Always use `IProductService` (or internal factories), which handle slug generation, variant key calculation, notifications, and database consistency.
-
-## Key Capabilities
-
-- **Tax Groups:** Every `ProductRoot` requires a `TaxGroupId`. The ID flows through `LineItem` to orders and invoices, where tax providers resolve applicable rates.
-- **Product Types:** Logical categories (e.g., `"Clothing"`, `"Electronics"`) managed via `IProductTypeService` and assigned on `ProductRoot.ProductTypeId`. See [Product Types](./product-types.md).
-- **Digital Products:** Setting `IsDigitalProduct = true` removes warehouse/shipping requirements, enforces customer accounts (no guest checkout), disallows variant options (`IsVariant = true`), auto-completes digital-only invoices on payment, and stores download settings in `ProductRoot.ExtendedData`. See [Digital Products](./digital-products.md).
-- **Images:** Stored as Umbraco media GUID strings and resolved with `MediaCache` (`ToMedia()`). Views combine `Product.Images` followed by `ProductRoot.RootImages`, unless `Product.ExcludeRootProductImages = true` (which hides root images for that variant).
-
-## Shipping Restrictions
-
-Control eligible shipping options per variant via `Product.ShippingRestrictionMode`:
-
-| Mode | Behavior |
-|------|----------|
-| `None` | Use base shipping options from assigned warehouses (or `Product.ShippingOptions`) |
-| `AllowList` | Restrict to `Product.AllowedShippingOptions` only |
-| `ExcludeList` | Base options minus `Product.ExcludedShippingOptions` |
-
-On the root, `AllowExternalCarrierShipping` (default `true`) controls whether dynamic carrier providers (UPS, FedEx, DHL Express, EasyPost, Shipmondo) can quote for the product; when `false`, only flat-rate options apply.
-
-## Querying Products
-
-Use `IProductService.QueryProducts()` with `ProductQueryParameters`:
+For category pages, search results, and featured product grids, inject `IProductService` and call `QueryProducts()` with `ProductQueryParameters`:
 
 ```csharp
 var results = await productService.QueryProducts(new ProductQueryParameters
@@ -90,15 +52,79 @@ var results = await productService.QueryProducts(new ProductQueryParameters
     AmountPerPage = 12,
     AvailabilityFilter = ProductAvailabilityFilter.Available,
     NoTracking = true
-});
+}, cancellationToken);
 ```
 
-By default, `QueryProducts()` returns only the default variant per root (`AllVariants = false`). When `FilterKeys` is provided, it collapses matching variants to one per `ProductRoot` (preferring the default variant). Use `QueryProductsSummary()` for lightweight projected list DTOs.
+- By default (`AllVariants = false`), `QueryProducts()` returns **one row per `ProductRoot`** (its default variant).
+- When `FilterKeys` is supplied, matching variants still collapse to one result per `ProductRoot` (preferring the default variant).
+- Need a fast listing grid without full navigation graphs? Call `QueryProductsSummary()` for lightweight projected DTOs.
 
-## Next Steps
+## Creating Products: Backoffice vs. Code
 
-- [Variants, Options, and Add-ons](./variants-and-options.md) -- variant generation and add-on modifiers
-- [Product Page Routing](./product-routing.md) -- virtual root-level URL routing
-- [Building Product Views](./product-views.md) -- Razor views, pricing, and availability
-- [Product Collections](./collections-and-categories.md) -- categories and catalog queries
-- [Inventory and Stock](./inventory-and-stock.md) -- per-warehouse stock lifecycle
+Most merchants create and maintain products in the **Merchello → Products** workspace in the Umbraco backoffice (or bulk-import via [CSV Import / Export](./product-import-export.md)).
+
+When importing from an ERP, PIM, or custom seed script, always go through [`IProductService`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Products/Services/Interfaces/IProductService.cs). Create the `ProductRoot` with its default variant first, then call `SaveProductOptions()` if you need to generate a variant matrix or add-ons:
+
+```csharp
+var createResult = await productService.CreateProductRoot(new CreateProductRootDto
+{
+    RootName = "Classic Cotton Tee",
+    TaxGroupId = taxGroup.Id,
+    ProductTypeId = productType.Id,
+    CollectionIds = [collectionId],
+    WarehouseIds = [warehouseId],
+    DefaultVariant = new CreateVariantDto
+    {
+        Name = "Classic Cotton Tee",
+        Sku = "CLASSIC-TEE",
+        Price = 29.99m,
+        CostOfGoods = 12.00m,
+        AvailableForPurchase = true,
+        CanPurchase = true
+    }
+}, cancellationToken);
+```
+
+!!! warning "Never instantiate entities with `new`"
+    Do not create `ProductRoot` or `Product` with `new ProductRoot { ... }`. Always use `IProductService` so slug generation, variant option keys, notifications, and database invariants stay consistent.
+
+### Images, Tax Groups, and Product Types
+
+- **Tax Groups:** Every `ProductRoot` requires a `TaxGroupId`. That ID flows onto every `LineItem`, `Order`, and `Invoice` so tax providers calculate accurate regional rates.
+- **Product Types:** Logical groupings (e.g., `"Clothing"`, `"Electronics"`) managed through `IProductTypeService` and assigned on `ProductRoot.ProductTypeId`. See [Product Types](./product-types.md).
+- **Images:** Stored as Umbraco media GUID strings and resolved in Razor with `MediaCache` via `.ToMedia(MediaCache)`. Product views merge `Product.Images` followed by `ProductRoot.RootImages`, unless `Product.ExcludeRootProductImages = true` hides the root gallery for that variant.
+
+## Shipping Restrictions
+
+You can limit how a product ships at both the variant and root levels:
+
+| Setting | Level | Behavior |
+|---------|-------|----------|
+| `ShippingRestrictionMode.None` | `Product` | Uses eligible shipping options from assigned warehouses (or `Product.ShippingOptions`) |
+| `ShippingRestrictionMode.AllowList` | `Product` | Restricts the variant to `Product.AllowedShippingOptions` only |
+| `ShippingRestrictionMode.ExcludeList` | `Product` | Allows base options minus `Product.ExcludedShippingOptions` |
+| `AllowExternalCarrierShipping = false` | `ProductRoot` | Blocks dynamic carrier providers (**FedEx**, **UPS**, **DHL Express**, **EasyPost**, **Shipmondo**) for the entire shipping group so only flat-rate options apply (default: `true`) |
+
+## Property Reference
+
+| Concern | `ProductRoot` ([source](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Products/Models/ProductRoot.cs)) | `Product` ([source](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Products/Models/Product.cs)) |
+|---------|-------------|-----------|
+| **Identity** | `Id`, `RootName`, `RootUrl` | `Id`, `ProductRootId`, `Default`, `Name`, `Url`, `Sku`, `Gtin`, `SupplierSku` |
+| **Pricing** | — | `Price` (net store currency), `CostOfGoods`, `PreviousPrice`, `OnSale` |
+| **Availability & Stock** | `ProductRootWarehouses` (priority) | `AvailableForPurchase`, `CanPurchase`, `ProductWarehouses` (stock), `TotalStock` |
+| **Tax & Classification** | `TaxGroupId`, `ProductTypeId`, `Collections` | Inherited from root; `Filters` assigned per variant |
+| **Options** | `ProductOptions` (variant + add-on) | `VariantOptionsKey` (comma-separated option value IDs) |
+| **Media & Content** | `RootImages`, `Description`, `ViewAlias`, `ElementTypeAlias`, `ElementPropertyData` | `Images`, `ExcludeRootProductImages` |
+| **SEO & Feeds** | `PageTitle`, `MetaDescription`, `CanonicalUrl`, `OpenGraphImage`, `NoIndex`, `GoogleShoppingFeedCategory`, `ShoppingFeedBrand`, `ShoppingFeedCondition` | `RemoveFromFeed`, variant feed overrides (`ShoppingFeed*`) |
+| **Shipping & Packages** | `IsDigitalProduct`, `AllowExternalCarrierShipping` (default `true`), `DefaultPackageConfigurations` | `ShippingRestrictionMode`, `ShippingOptions`, `AllowedShippingOptions`, `ExcludedShippingOptions`, `PackageConfigurations`, `HsCode` |
+| **Extensibility** | `ExtendedData` (`Dictionary<string, object>`) | — |
+
+## Related Guides
+
+- [Variants, Options, and Add-ons](./variants-and-options.md) — variant matrices and non-variant add-on modifiers
+- [Product Page Routing](./product-routing.md) — virtual root-level URLs and view resolution
+- [Building Product Views](./product-views.md) — Razor templates, pricing, stock badges, and add-to-basket
+- [Digital Products](./digital-products.md) — downloadable files, signed tokens, and auto-completion
+- [Product Collections](./collections-and-categories.md) — organizing products into categories
+- [Inventory and Stock](./inventory-and-stock.md) — per-warehouse stock reservation and allocation
+- [Product Import / Export (CSV)](./product-import-export.md) — Shopify-compatible CSV imports and bulk exports

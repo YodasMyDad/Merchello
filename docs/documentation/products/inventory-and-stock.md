@@ -1,3 +1,7 @@
+---
+description: Track per-warehouse product stock, reservations, allocations, and concurrency-safe updates through IInventoryService.
+---
+
 # Inventory and Stock Management
 
 Merchello tracks inventory per product variant per warehouse via `ProductWarehouse`.
