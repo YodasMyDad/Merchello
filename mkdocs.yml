@@ -123,7 +123,7 @@ nav:
   - Shipping:
     - Shipping Overview: shipping/shipping-overview.md
     - Flat Rate Shipping: shipping/flat-rate-shipping.md
-    - Dynamic Providers (UPS, FedEx): shipping/dynamic-shipping-providers.md
+    - Dynamic Providers: shipping/dynamic-shipping-providers.md
     - Order Grouping: shipping/order-grouping.md
     - Package Configuration: shipping/package-configuration.md
     - Shipments: shipping/shipments.md
