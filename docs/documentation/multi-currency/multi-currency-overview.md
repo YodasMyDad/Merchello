@@ -1,3 +1,7 @@
+---
+description: Multi-currency storefront display, checkout exchange-rate locking, store-currency reporting, and currency rounding rules in Merchello.
+---
+
 # Multi-Currency Support
 
 Merchello sells in multiple presentment currencies while keeping a single **store currency** (`MerchelloSettings.StoreCurrencyCode`, default `"USD"`) as the financial source of truth.
@@ -82,7 +86,7 @@ POST /api/merchello/storefront/currency   { "currencyCode": "EUR" }
 ## Rounding and Formatting Rules
 
 - Use `ICurrencyService.Round()` / `FormatAmount()` / `ToMinorUnits()` on the server — decimal places vary by currency (0 for JPY/KRW/CLP, 3 for BHD/KWD/OMR, 2 by default).
-- Never use JavaScript `.toFixed()`. Use `/App_Plugins/Merchello/js/checkout/utils/formatters.js` (or `Intl.NumberFormat`) in storefronts and `formatCurrency` / `formatNumber` from `@shared/utils/formatting.js` in backoffice TypeScript.
+- Never use JavaScript `.toFixed()`. Use server-formatted strings from `ICurrencyService.FormatAmount()` (or browser `Intl.NumberFormat`) in storefronts, and `formatCurrency` / `formatNumber` from `@shared/utils/formatting.js` in backoffice TypeScript.
 
 ## Next Steps
 

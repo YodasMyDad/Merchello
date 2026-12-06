@@ -1,3 +1,7 @@
+---
+description: Configure faceted product filter groups and query filtered variants on storefront category pages.
+---
+
 # Product Filters
 
 Product filters enable faceted browsing on category pages (such as Colour, Size, or Material). Filters use a two-level hierarchy managed in the backoffice or via `IProductFilterService`:

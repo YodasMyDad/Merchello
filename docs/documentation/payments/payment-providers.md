@@ -1,13 +1,34 @@
+---
+description: Compare Merchello's 10 built-in payment providers, configure credentials and webhooks in the backoffice, test safely in sandbox mode, and go live.
+---
+
 # Built-in Payment Providers
 
-Merchello includes ten payment providers discovered automatically by `ExtensionManager` and configured under **Settings > Payment Providers**. For internal provider mechanics (hosted fields, webhooks, vaulting, express checkout, payment links), see [Checkout & Payments Architecture](https://github.com/YodasMyDad/Merchello/blob/main/docs/internal/subsystems/checkout-and-payments.md). To build your own, see [Creating Payment Providers](../extending/creating-payment-providers.md).
+Merchello ships with **ten built-in payment providers** discovered automatically by `ExtensionManager` and managed in the backoffice under **Merchello > Providers > Payments**. You can run multiple providers side-by-side — for example, Stripe for cards/wallets alongside PayPal and Manual Purchase Orders.
 
 !!! warning "Alias stability"
-    A provider's `Alias` is immutable — it is used in webhook URLs, stored settings, and `Payment.PaymentProviderAlias`. Never change it after deployment.
+    A provider's `Alias` is immutable — it is used in webhook URLs (`/umbraco/merchello/webhooks/payments/{alias}`), stored settings, and `Payment.PaymentProviderAlias`. Never rename it after deployment.
 
-## Provider Comparison
+## Choosing a Payment Provider
 
-Capabilities from each provider's `PaymentProviderMetadata` and `GetAvailablePaymentMethods()`:
+Not sure where to start? Pick the provider that matches your target regions and checkout features:
+
+| Provider | Best For | Key Strengths |
+|----------|----------|---------------|
+| **[Stripe](#stripe)** | Best all-rounder for most stores | Embedded cards, Apple Pay, Google Pay, Link, Klarna, payment links, card vaulting, and effortless local testing with the Stripe CLI. |
+| **[PayPal](#paypal)** | Global consumer wallet & Pay Later | High buyer trust worldwide; pairs cleanly alongside Stripe or another card gateway. Supports refunds, payment links, and vaulting. |
+| **[Braintree](#braintree)** | Unified PayPal + Venmo + cards | Single gateway for cards (3DS), PayPal, Venmo (US), Apple/Google Pay, EU local methods (iDEAL, Bancontact, SEPA, eps, P24), and vaulting. |
+| **[WorldPay](#worldpay)** | UK & European enterprise acquiring | Access Worldpay hosted card fields with 3DS, Apple Pay, Google Pay, and auth/capture backed by a dedicated Implementation Manager. |
+| **[Mollie](#mollie)** | Benelux & European local methods | Quick onboarding for iDEAL, Bancontact, Klarna, SEPA Bank Transfer, EPS, Przelewy24, cards, payment links, and simple `test_*` sandbox keys. |
+| **[Quickpay](#quickpay)** | Nordics & Northern Europe | Popular Nordic acquirer hub with MobilePay, ViaBill, Klarna, cards, and payment links. |
+| **[Revolut](#revolut)** | Revolut Pay + cards/wallets | Hosted checkout with Revolut Pay, cards, Apple Pay, and Google Pay, plus refunds and payment links. |
+| **[Shop Pay](#shop-pay-shopify-commerce-components)** | Stores using Shopify Commerce Components | Fast Shop Pay wallet widget backed by your Shopify conduit store. |
+| **[Amazon Pay](#amazon-pay)** | Buyers who prefer their Amazon account | Familiar redirect checkout using the buyer's Amazon account (no gateway refunds or webhooks). |
+| **[Manual Payment](#manual-payment)** | B2B Purchase Orders & offline payments | Auto-enabled on install; lets B2B buyers submit a PO number at checkout and staff record cash, check, or bank transfers. |
+
+## Feature Comparison
+
+Capabilities declared by each provider's `PaymentProviderMetadata` and `GetAvailablePaymentMethods()`:
 
 | Feature | Stripe | PayPal | Amazon Pay | Braintree | WorldPay | Mollie | Quickpay | Revolut | Shop Pay | Manual |
 |---------|--------|--------|------------|-----------|----------|--------|----------|---------|----------|--------|
@@ -15,17 +36,48 @@ Capabilities from each provider's `PaymentProviderMetadata` and `GetAvailablePay
 | PayPal | Yes (Express) | Yes | No | Yes | No | Via Hosted | No | No | No | No |
 | Apple Pay | Yes | No | No | Yes | Yes | Via Hosted | No | Via Hosted | No | No |
 | Google Pay | Yes | No | No | Yes | Yes | No | No | Via Hosted | No | No |
-| Refunds | Yes | Yes | **No** | Yes | Yes | Yes | Yes | Yes | Yes | Yes (recording) |
-| Partial Refunds | Yes | Yes | **No** | Yes | Yes | Yes | Yes | Yes | Yes | Yes (recording) |
+| Refunds | Yes | Yes | **No** | Yes | Yes | Yes | Yes | Yes | Yes* | Yes (recording) |
+| Partial Refunds | Yes | Yes | **No** | Yes | Yes | Yes | Yes | Yes | Yes* | Yes (recording) |
 | Auth & Capture | Yes | Yes | No | Yes | Yes | Yes | Yes | Yes | No | No |
 | Webhooks | Required | Required | No | Required | Required | Required | Required | Required | Required | No |
 | Payment Links | Yes | Yes | No | No | No | Yes | Yes | Yes | No | No |
 | Saved Methods (Vaulting) | Yes | Yes | No | Yes | **No** | No | No | No | No | No |
 | Purchase Orders | No | No | No | No | No | No | No | No | No | Yes |
 
+*\*Shop Pay gateway refunds require an `adminAccessToken` with `read_orders` and `write_orders` scopes.*
+
+## Step-by-Step Setup, Sandbox Testing & Going Live
+
+Follow this sequence for any payment provider so you never test against real cards or miss a webhook:
+
+1. **Open the provider and read its built-in guide:** Go to **Merchello > Providers > Payments**, locate the provider, and click the **Setup Instructions** (`?`) button for provider-specific portal steps and test card numbers.
+2. **Configure in Test Mode first:** Click **Configure**, keep **Test Mode** (`IsTestMode`) enabled, and paste your sandbox/test credentials (such as Stripe `sk_test_*`/`pk_test_*` or Mollie `test_*`). Credentials marked sensitive are encrypted at rest and masked in the UI.
+3. **Choose payment methods and preview checkout:** Toggle the provider on (**In Checkout**), click **Methods** to enable, rename, or reorder individual methods (cards, Apple Pay, PayPal, local redirects), and inspect the live **Checkout Preview** panel at the bottom of the Payments view.
+4. **Verify in the built-in Test modal & wire local webhooks:** Click **Test** on the provider card to run safe backoffice tests across its tabs:
+   - **Session / Payment / Express** — verifies API authentication and lets you run a test checkout session or card/wallet tokenization without leaving Umbraco.
+   - **Webhooks** — uses **Simulate Webhook** templates to verify your local signature and order reconciliation flow.
+   - **Payment Links / Vault** — tests link generation and saved-method setup on supported providers.
+   - To receive *real* sandbox webhooks on `localhost`, forward events using the provider's CLI (e.g., `stripe listen --forward-to https://localhost:<port>/umbraco/merchello/webhooks/payments/stripe`) or a temporary HTTPS tunnel (Visual Studio Dev Tunnels, Cloudflare Tunnel, or ngrok).
+5. **Confirm Return and Cancel URLs:** Redirect-based providers send customers back to `/checkout/return` (success/completion) and `/checkout/cancel` (abandoned payment). If your gateway portal requires allowlisting return URLs (such as Amazon Pay), register your storefront's full HTTPS `/checkout/return` URL.
+
+!!! tip "Going Live Checklist"
+    Before turning off **Test Mode** on production (see also the full [Go-Live Checklist](../getting-started/go-live-checklist.md)):
+
+    - **Swap credentials:** Replace sandbox keys with production keys and verify the store currency matches your merchant account.
+    - **Register production webhooks:** Create a live webhook endpoint pointing to `https://your-site.com/umbraco/merchello/webhooks/payments/{alias}` and paste the **production** signing secret into Merchello.
+    - **Uncheck Test Mode:** Open **Configure**, uncheck **Test Mode**, and save.
+    - **Run a real end-to-end penny test:** Complete one low-value live order, confirm the webhook marks the invoice **Paid**, and issue a full refund from **Merchello > Orders** to verify refunds work too.
+
+---
+
 ## Stripe
 
-**Alias:** `stripe` — supports cards (`HostedFields` or `Redirect`), express wallets (`Widget`), full/partial refunds, auth & capture, payment links (Stripe Payment Links API), and vaulting (`RequiresProviderCustomerId = true`).
+**Alias:** `stripe`
+
+- **Best for:** Most ecommerce stores needing embedded cards, Apple Pay, Google Pay, Klarna, payment links, and card vaulting in one gateway.
+- **Sandbox notes:** Toggle **Test mode** in the Stripe Dashboard, use `pk_test_*` / `sk_test_*`, and test cards like `4242 4242 4242 4242`. Use `stripe listen --forward-to https://localhost:<port>/umbraco/merchello/webhooks/payments/stripe` for local webhooks.
+
+Supports cards (`HostedFields` or `Redirect`), express wallets (`Widget`), full/partial refunds, auth & capture, payment links (Stripe Payment Links API), and vaulting (`RequiresProviderCustomerId = true`).
 
 ### Configuration Fields
 
@@ -56,7 +108,12 @@ Capabilities from each provider's `PaymentProviderMetadata` and `GetAvailablePay
 
 ## PayPal
 
-**Alias:** `paypal` — uses PayPal Server SDK (Orders V2 / Payments V2) with `Widget` buttons, full/partial refunds, auth & capture, payment links (PayPal Invoicing V2 API), and vaulting (`RequiresProviderCustomerId = false`).
+**Alias:** `paypal`
+
+- **Best for:** Global stores wanting trusted PayPal Checkout and Pay Later installment buttons alongside a card gateway.
+- **Sandbox notes:** Create a **Merchant** app under **Sandbox** at [developer.paypal.com](https://developer.paypal.com) and sign into checkout using a Sandbox Buyer account from **Sandbox > Accounts**.
+
+Uses the PayPal Server SDK (Orders V2 / Payments V2) with `Widget` buttons, full/partial refunds, auth & capture, payment links (PayPal Invoicing V2 API), and vaulting (`RequiresProviderCustomerId = false`).
 
 ### Configuration Fields
 
@@ -81,7 +138,12 @@ Capabilities from each provider's `PaymentProviderMetadata` and `GetAvailablePay
 
 ## Amazon Pay
 
-**Alias:** `amazonpay` — uses Amazon Pay API v2 Checkout Sessions with `Redirect` integration (`amazonpay` method).
+**Alias:** `amazonpay`
+
+- **Best for:** Stores with high Amazon Prime customer overlap wanting a quick redirect wallet option.
+- **Sandbox notes:** Generate Sandbox keys in the Amazon Pay developer portal, keep **Test Mode** enabled, and allowlist `https://your-site.com/checkout/return`.
+
+Uses Amazon Pay API v2 Checkout Sessions with `Redirect` integration (`amazonpay` method).
 
 ### Configuration Fields
 
@@ -99,7 +161,12 @@ Configure `https://your-site.com/checkout/return` as an allowed return URL in th
 
 ## Braintree
 
-**Alias:** `braintree` — supports cards (`HostedFields` with 3D Secure), express wallets and EU local payment methods (`Widget`), full/partial refunds, auth & capture, and vaulting (`RequiresProviderCustomerId = true`).
+**Alias:** `braintree`
+
+- **Best for:** Merchants consolidating cards, PayPal, Venmo (US), Apple/Google Pay, and EU local payment methods under one PayPal-owned account with card vaulting.
+- **Sandbox notes:** Create a free sandbox at [sandbox.braintreegateway.com](https://sandbox.braintreegateway.com), copy keys from **Settings > API**, and test with card `4111 1111 1111 1111`. Link a PayPal sandbox account in Braintree before enabling PayPal via Braintree.
+
+Supports cards (`HostedFields` with 3D Secure), express wallets and EU local payment methods (`Widget`), full/partial refunds, auth & capture, and vaulting (`RequiresProviderCustomerId = true`).
 
 ### Configuration Fields
 
@@ -132,7 +199,12 @@ Configure `https://your-site.com/checkout/return` as an allowed return URL in th
 
 ## WorldPay
 
-**Alias:** `worldpay` — Access Worldpay REST API supporting cards (`HostedFields` via Access Checkout SDK with 3D Secure), Apple Pay and Google Pay (`Widget`), full/partial refunds, and auth & capture. Does not support payment links or vaulting.
+**Alias:** `worldpay`
+
+- **Best for:** UK and European enterprises with an existing Access Worldpay acquiring contract requiring embedded 3D Secure cards plus Apple Pay and Google Pay.
+- **Sandbox notes:** Request Access Worldpay try-environment credentials (`https://try.access.worldpay.com/`) from your Implementation Manager and test with `4444 3333 2222 1111` (standard) or `4000 0000 0000 1091` (3DS challenge).
+
+Access Worldpay REST API supporting cards (`HostedFields` via Access Checkout SDK with 3D Secure), Apple Pay and Google Pay (`Widget`), full/partial refunds, and auth & capture. Does not support payment links or vaulting.
 
 ### Configuration Fields
 
@@ -142,10 +214,15 @@ Configure `https://your-site.com/checkout/return` as an allowed return URL in th
 | `clientKey` | Yes | Basic Auth password (from WorldPay Implementation Manager) |
 | `merchantEntity` | Yes | Entity for billing/reporting (e.g., `default`) |
 | `merchantId` | Yes | `AccessCheckoutIdentity` for the Checkout SDK |
+| `webhookSecret` | Yes (for webhooks) | Shared secret or HMAC signing key for authenticating incoming webhooks (**required** — webhooks fail closed if omitted) |
 | `narrativeLine1` | No | Statement descriptor (max 25 chars) |
 | `appleMerchantId` | No | Apple Pay Merchant ID |
+| `appleMerchantDomain` | No | Verified storefront domain for Apple Pay (defaults to your Store `WebsiteUrl` host) |
 | `googleMerchantId` | No | Google Pay Gateway Merchant ID |
 | `defaultCurrency` | No | Default currency code (default: `GBP`) |
+
+!!! warning "Webhook secret fails closed"
+    WorldPay webhook validation rejects all incoming webhooks if `webhookSecret` is empty. Configure a shared secret or HMAC signing key with your WorldPay Implementation Manager before enabling webhooks.
 
 ### Webhook Setup
 
@@ -164,7 +241,12 @@ Request webhook setup through your WorldPay Implementation Manager:
 
 ## Mollie
 
-**Alias:** `mollie` — uses the Mollie Payments API v2 with `Redirect` integration (hosted checkout plus optional method-specific shortcuts), full/partial refunds, auth & capture (`captureMode`), payment links, and dual Classic (`application/x-www-form-urlencoded` fetch-verified) + Next-Gen (`X-Mollie-Signature` HMAC-SHA256) webhooks.
+**Alias:** `mollie`
+
+- **Best for:** Benelux and European storefronts needing iDEAL, Bancontact, Klarna, SEPA, EPS, and Przelewy24 with quick setup and payment links.
+- **Sandbox notes:** Copy your `test_*` key from **Developers > API keys** in the Mollie Dashboard. Mollie's test checkout screen lets you click **Paid**, **Failed**, or **Canceled** without entering card details.
+
+Uses the Mollie Payments API v2 with `Redirect` integration (hosted checkout plus optional method-specific shortcuts), full/partial refunds, auth & capture (`captureMode`), payment links, and dual Classic (`application/x-www-form-urlencoded` fetch-verified) + Next-Gen (`X-Mollie-Signature` HMAC-SHA256) webhooks.
 
 ### Configuration Fields
 
@@ -189,7 +271,12 @@ Request webhook setup through your WorldPay Implementation Manager:
 
 ## Quickpay
 
-**Alias:** `quickpay` — uses Quickpay Payment API v10 (`Accept-Version: v10`) with `Redirect` Payment Window (`POST /payments` + `PUT /payments/{id}/link`), full/partial refunds, auth & capture (`autoCapture`), payment links, and `QuickPay-Checksum-Sha256` HMAC-SHA256 callback verification.
+**Alias:** `quickpay`
+
+- **Best for:** Danish, Nordic, and Northern European merchants needing MobilePay, ViaBill, Klarna, and local acquiring through Quickpay.
+- **Sandbox notes:** Generate an API User key and copy your Account Private Key from Quickpay Manager (**Settings > Integration**), keep **Test Mode** enabled, and enable Quickpay's test acquirer for sandbox card tests.
+
+Uses Quickpay Payment API v10 (`Accept-Version: v10`) with `Redirect` Payment Window (`POST /payments` + `PUT /payments/{id}/link`), full/partial refunds, auth & capture (`autoCapture`), payment links, and `QuickPay-Checksum-Sha256` HMAC-SHA256 callback verification.
 
 ### Configuration Fields
 
@@ -214,7 +301,12 @@ Request webhook setup through your WorldPay Implementation Manager:
 
 ## Revolut
 
-**Alias:** `revolut` — uses the Revolut Merchant API (`Revolut-Api-Version: 2025-12-04`) with `Redirect` Hosted Checkout (supporting Revolut Pay, Cards, Apple Pay, and Google Pay), full/partial refunds, auth & capture (`captureMode`), payment links, and `Revolut-Signature` + `Revolut-Request-Timestamp` HMAC-SHA256 webhook verification (with 5-minute replay tolerance and secret rotation support).
+**Alias:** `revolut`
+
+- **Best for:** UK/EU merchants using Revolut Business who want Revolut Pay alongside cards, Apple Pay, and Google Pay on a single hosted checkout with payment links.
+- **Sandbox notes:** Create a sandbox merchant account at [sandbox-business.revolut.com](https://sandbox-business.revolut.com), copy the sandbox secret key from **Merchant > APIs**, and keep **Test Mode** enabled so Merchello targets `sandbox-merchant.revolut.com`.
+
+Uses the Revolut Merchant API (`Revolut-Api-Version: 2025-12-04`) with `Redirect` Hosted Checkout (supporting Revolut Pay, Cards, Apple Pay, and Google Pay), full/partial refunds, auth & capture (`captureMode`), payment links, and `Revolut-Signature` + `Revolut-Request-Timestamp` HMAC-SHA256 webhook verification (with 5-minute replay tolerance and secret rotation support).
 
 ### Configuration Fields
 
@@ -230,9 +322,20 @@ Request webhook setup through your WorldPay Implementation Manager:
 - **Endpoint:** `https://your-site.com/umbraco/merchello/webhooks/payments/revolut`
 - **Events:** `ORDER_COMPLETED`, `ORDER_AUTHORISED`, `ORDER_PAYMENT_DECLINED`, `ORDER_PAYMENT_FAILED`, `ORDER_CANCELLED`
 
+### Payment Methods
+
+| Alias | Integration | Express | Default Visibility | Notes |
+|-------|-------------|---------|--------------------|-------|
+| `revolut` | `Redirect` | No | Shown | Revolut Hosted Checkout (Revolut Pay, cards, Apple Pay, Google Pay) |
+
 ## Shop Pay (Shopify Commerce Components)
 
-**Alias:** `shoppay` — integrates the [Shop Pay Component](https://shopify.dev/docs/api/commerce-components/pay) (`shop-pay-payment-request.js`) via Shopify Storefront GraphQL (`shopPayPaymentRequestSessionCreate` / `shopPayPaymentRequestSessionSubmit`), Admin GraphQL (`shopPayPaymentRequestReceipt` / `refundCreate`), a built-in checkout widget adapter (`shoppay-payment-adapter.js`), and `X-Shopify-Hmac-Sha256` webhook verification.
+**Alias:** `shoppay`
+
+- **Best for:** Enterprise merchants running Shopify Commerce Components who want to offer Shop Pay wallet checkout on an Umbraco storefront.
+- **Sandbox notes:** Test with a Shopify development/conduit store and Bogus/test gateway enabled in Shopify Payments; supply `adminAccessToken` if you also want to test refunds from Merchello.
+
+Integrates the [Shop Pay Component](https://shopify.dev/docs/api/commerce-components/pay) (`shop-pay-payment-request.js`) via Shopify Storefront GraphQL (`shopPayPaymentRequestSessionCreate` / `shopPayPaymentRequestSessionSubmit`), Admin GraphQL (`shopPayPaymentRequestReceipt` / `refundCreate`), a built-in checkout widget adapter (`shoppay-payment-adapter.js`), and `X-Shopify-Hmac-Sha256` webhook verification.
 
 ### Configuration Fields
 
@@ -242,7 +345,7 @@ Request webhook setup through your WorldPay Implementation Manager:
 | `shopId` | Yes | Numeric Shopify Shop ID for `window.ShopPay.PaymentRequest.configure` |
 | `clientId` | Yes | Shop Pay Client ID |
 | `storefrontAccessToken` | Yes | Storefront GraphQL API access token |
-| `adminAccessToken` | No | Admin GraphQL API access token (required for gateway refunds) |
+| `adminAccessToken` | No | Admin GraphQL API access token (`read_orders`, `write_orders` — required for gateway refunds) |
 | `webhookSecret` | No | Shopify App Client Secret for `X-Shopify-Hmac-Sha256` verification |
 | `apiVersion` | No | Shopify GraphQL API version (default: `2025-10`) |
 
@@ -251,9 +354,22 @@ Request webhook setup through your WorldPay Implementation Manager:
 - **Endpoint:** `https://your-site.com/umbraco/merchello/webhooks/payments/shoppay`
 - **Topics:** `orders/paid`, `orders/cancelled`, `refunds/create`
 
+### Payment Methods
+
+| Alias | Integration | Express | Default Visibility | Notes |
+|-------|-------------|---------|--------------------|-------|
+| `shoppay` | `Widget` | No | Shown | Embedded Shop Pay wallet button using `shop-pay-payment-request.js` |
+
 ## Manual Payment
 
-**Alias:** `manual` ([`ManualPaymentProvider.cs`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Payments/Providers/BuiltIn/ManualPaymentProvider.cs)) — auto-enabled on install with no configuration required. Supports full/partial refund recording (accounting only); no auth/capture, webhooks, payment links, or vaulting.
+**Alias:** `manual`
+
+- **Best for:** B2B stores accepting Purchase Orders on net terms, plus recording offline cash, check, or bank transfer payments in the backoffice.
+- **Sandbox notes:** Auto-enabled on install with zero configuration — useful for testing end-to-end checkout and fulfilment flows before connecting an external gateway.
+
+Implemented in [`ManualPaymentProvider.cs`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Payments/Providers/BuiltIn/ManualPaymentProvider.cs). Supports full/partial refund recording (accounting only); no auth/capture, webhooks, payment links, or vaulting.
+
+### Payment Methods
 
 | Alias | Integration | Checkout Visibility | Behavior |
 |-------|-------------|---------------------|----------|
@@ -262,37 +378,14 @@ Request webhook setup through your WorldPay Implementation Manager:
 
 Form field values are returned on `PaymentResult.ProviderData` at processing time (not stored as a column on `Payment`).
 
-## Creating a Custom Provider
+## Need Another Gateway?
 
-Extend `PaymentProviderBase` — `ExtensionManager` discovers it automatically and adds it to the backoffice. See [Creating Payment Providers](../extending/creating-payment-providers.md).
+Merchello discovers custom `IPaymentProvider` implementations automatically via `ExtensionManager` and adds them to **Merchello > Providers > Payments**. See [Creating Payment Providers](../extending/creating-payment-providers.md) for a complete implementation guide.
 
-```csharp
-public class MyGatewayProvider : PaymentProviderBase
-{
-    public override PaymentProviderMetadata Metadata => new()
-    {
-        Alias = "mygateway",
-        DisplayName = "My Gateway",
-        Description = "Accept payments via My Gateway",
-        SupportsRefunds = true
-    };
+## Next Steps
 
-    public override IReadOnlyList<PaymentMethodDefinition> GetAvailablePaymentMethods() =>
-    [
-        new PaymentMethodDefinition
-        {
-            Alias = "card",
-            DisplayName = "Credit Card",
-            IntegrationType = PaymentIntegrationType.Redirect
-        }
-    ];
-
-    public override Task<PaymentSessionResult> CreatePaymentSessionAsync(
-        PaymentRequest request, CancellationToken ct = default)
-        => /* Create gateway session and return Redirect/HostedFields/Widget/DirectForm result */;
-
-    public override Task<PaymentResult> ProcessPaymentAsync(
-        ProcessPaymentRequest request, CancellationToken ct = default)
-        => /* Verify payment with gateway and return PaymentResult */;
-}
-```
+- [Payment System Overview](payment-system-overview.md) — lifecycle, status math, and idempotency
+- [Refunds](refunds.md) — backoffice and API refunds across all 10 providers
+- [Payment Links and Invoice Reminders](payment-links.md) — collecting unpaid invoices
+- [Saved Payment Methods](saved-payment-methods.md) — card vaulting with Stripe, PayPal, and Braintree
+- [Express Checkout](../checkout/express-checkout.md) — wiring Apple Pay, Google Pay, and PayPal buttons

@@ -1,61 +1,78 @@
+---
+description: Learn how Merchello routes virtual product URLs to Razor views without Umbraco content nodes, how to customize controllers or URL prefixes, and how to troubleshoot 404 errors.
+---
+
 # Product Page Routing
 
-Merchello renders products at root-level URLs (such as `/mesh-office-chair` or `/mesh-office-chair/blue-large`) without Umbraco content nodes by inserting a virtual `IPublishedContent` into Umbraco's routing pipeline.
+Merchello renders product pages directly at root-level URLs — such as `/classic-cotton-tee` or `/classic-cotton-tee/navy-large` — without requiring you to create Umbraco content nodes for every product. It does this by inserting a virtual `IPublishedContent` into Umbraco's routing pipeline whenever no real content node claims the URL.
 
-## Routing Pipeline
+## How a Product Request Is Routed
 
-Three components handle product requests:
+Three components work together to turn a URL into a rendered Razor view:
 
-1. **[ProductContentFinder](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello/Routing/ProductContentFinder.cs)** — registered via `InsertAfter<ContentFinderByUrlNew, ProductContentFinder>()` on Umbraco 17 (`InsertAfter<ContentFinderByUrl, ProductContentFinder>()` on Umbraco 18), before `CheckoutContentFinder`, so real Umbraco content nodes always take priority.
-2. **[MerchelloPublishedProduct](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello/Models/MerchelloPublishedProduct.cs)** — virtual `IPublishedContent` wrapping `ProductRoot`, `MerchelloProductViewModel`, and any optional `IPublishedElement`.
-3. **[MerchelloProductController](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello/Controllers/MerchelloProductController.cs)** — Umbraco `RenderController` invoked via route hijacking (`ContentType.Alias = "MerchelloProduct"`).
+1. **[ProductContentFinder](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello/Routing/ProductContentFinder.cs)** — registered right after Umbraco's built-in URL finder (`InsertAfter<ContentFinderByUrlNew, ProductContentFinder>()` on Umbraco 17; `InsertAfter<ContentFinderByUrl, ProductContentFinder>()` on Umbraco 18) and before `CheckoutContentFinder`.
+2. **[MerchelloPublishedProduct](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello/Models/MerchelloPublishedProduct.cs)** — virtual `IPublishedContent` wrapping the `ProductRoot`, `MerchelloProductViewModel`, and any optional Umbraco `IPublishedElement`.
+3. **[MerchelloProductController](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello/Controllers/MerchelloProductController.cs)** — Umbraco `RenderController` invoked automatically via route hijacking (`ContentType.Alias = "MerchelloProduct"`).
 
 ```text
-Request: /mesh-office-chair/blue-large
+Request: /classic-cotton-tee/navy-large
   ↓
 Umbraco ContentFinderByUrl (ContentFinderByUrlNew on v17) → no content node found
   ↓
 ProductContentFinder:
-  1. Split path into at most 2 segments: ["mesh-office-chair", "blue-large"]
+  1. Split path into at most 2 segments: ["classic-cotton-tee", "navy-large"]
   2. Look up ProductRoot by RootUrl (IProductService.GetByRootUrlAsync)
   3. 2 segments → match variant by Product.Url (case-insensitive); if missing, return false (404)
      1 segment  → pick Product.Default == true, or first variant
   4. Build optional IPublishedElement when ElementTypeAlias and stored properties exist
   5. Wrap in MerchelloPublishedProduct and call request.SetPublishedContent(...)
   ↓
-MerchelloProductController.Index() → renders resolved Razor view (or 404 if view missing)
+MerchelloProductController.Index() → resolves ~/Views/Products/{ViewAlias}.cshtml (or 404 if view missing)
 ```
 
-If no `ProductRoot` matches the first segment — or a second segment does not match any variant — `ProductContentFinder` returns `false` and Umbraco falls through to normal 404 handling.
+If no `ProductRoot` matches the first segment — or if a second segment does not match any variant — `ProductContentFinder` returns `false` and Umbraco falls through to normal 404 handling.
 
-### Key `MerchelloPublishedProduct` Properties
+## Root-Level URLs vs. Custom Prefixes
 
-| Property | Value |
-|----------|-------|
-| `ContentType.Alias` | `"MerchelloProduct"` (triggers route hijacking to `MerchelloProductController`) |
-| `Name` / `Key` / `UrlSegment` | `ProductRoot.RootName`, `ProductRoot.Id`, `ProductRoot.RootUrl` |
-| `ViewModel` | `MerchelloProductViewModel` for the matched root and variant |
-| `ViewAlias` | `ProductRoot.ViewAlias` |
-| `Properties` / `GetProperty(alias)` | Delegated to the product's `IPublishedElement` (if configured) |
+Because `ProductContentFinder` runs **after** Umbraco's URL content finder, **real Umbraco content nodes always win**:
+
+- Creating an Umbraco page at `/classic-cotton-tee` intentionally overrides the virtual product route (useful for custom campaign or editorial landing pages).
+- Out of the box, virtual product URLs live at the site root (`/{RootUrl}` and `/{RootUrl}/{VariantUrl}`).
+
+Need a URL prefix such as `/shop/{slug}` or `/products/{slug}`? You have two options:
+
+1. **Custom `IContentFinder`:** Disable built-in routing (`"EnableProductRendering": false`), register your own `IContentFinder` that matches paths starting with `/shop/`, and reuse `IProductService.GetByRootUrlAsync()` + `MerchelloPublishedProduct`.
+2. **Headless / custom MVC routes:** Disable `"EnableProductRendering"` and expose your own ASP.NET Core controller or frontend framework route (Next.js, Nuxt, Astro, etc.) backed by `IProductService` or your own API endpoints.
 
 ## View Resolution
 
-`MerchelloProductController.ResolveViewPath()` maps `ProductRoot.ViewAlias` to a Razor view:
+`MerchelloProductController.ResolveViewPath()` maps `ProductRoot.ViewAlias` to a Razor view inside `~/Views/Products/`:
 
-| `ViewAlias` | Resolved Path |
-|-------------|---------------|
-| `null` | `~/Views/Products/Default.cshtml` |
+| `ProductRoot.ViewAlias` | Resolved View Path |
+|-------------------------|--------------------|
+| `null` or empty | `~/Views/Products/Default.cshtml` |
 | `"Default"` | `~/Views/Products/Default.cshtml` |
 | `"Gallery"` | `~/Views/Products/Gallery.cshtml` |
 | `"Digital"` | `~/Views/Products/Digital.cshtml` |
 
-If `compositeViewEngine.GetView(null, viewPath, true)` fails, the controller returns `NotFound()` (404) instead of throwing.
+!!! warning "A missing `Default.cshtml` returns 404"
+    If `compositeViewEngine.GetView(null, viewPath, true)` cannot find the view file, `MerchelloProductController` safely returns **`404 Not Found`** instead of throwing an unhandled exception. Even if the product exists in the database, hitting `/{RootUrl}` will return 404 until `~/Views/Products/Default.cshtml` (or the assigned `ViewAlias` file) exists in your web project.
 
-> **Note:** `Merchello:ProductViewLocations` (default `["~/Views/Products/"]`) controls where `IProductService.GetAvailableViews()` discovers physical `.cshtml` files and precompiled Razor Class Library views for the backoffice dropdown. To render views from a custom location at runtime, also override `ResolveViewPath()` in a custom controller.
+!!! note "Discovering views for the backoffice dropdown"
+    `Merchello:ProductViewLocations` (default `["~/Views/Products/"]`) controls which folders `IProductService.GetAvailableViews()` scans for `.cshtml` files and precompiled Razor Class Library views shown in the backoffice View selector. If you move views to another folder at runtime, also override `ResolveViewPath()` in a custom controller (below).
 
-## Enabling and Disabling
+## Troubleshooting 404s on Product Pages
 
-For headless storefronts that provide their own product routing, disable integrated rendering in `appsettings.json`:
+If a product URL unexpectedly returns `404 Not Found`, check these four items in order:
+
+1. **`EnableProductRendering` is enabled:** Confirm `Merchello:EnableProductRendering` is `true` (the default) in `appsettings.json`. If set to `false`, `ProductContentFinder` is not registered.
+2. **The Razor view file exists:** Verify `~/Views/Products/Default.cshtml` (or `~/Views/Products/{ViewAlias}.cshtml` if the product uses a custom `ViewAlias`) exists in your host project. Remember that a missing view returns `404`, not `500`.
+3. **The `RootUrl` (and variant `Url`) slug matches:** Check the product's **URL** field in the backoffice. Product URLs have at most two segments (`/{RootUrl}` or `/{RootUrl}/{VariantUrl}`) — extra path prefixes like `/shop/classic-cotton-tee` will 404 unless you added a custom `IContentFinder`.
+4. **No Umbraco content node is overriding the slug:** Check the Umbraco **Content** tree for a published or unpublished node using the same root URL segment, because Umbraco content nodes always take priority over `ProductContentFinder`.
+
+## Disabling Virtual Product Routing
+
+For headless storefronts or sites that manage their own product routes, disable integrated rendering in `appsettings.json`:
 
 ```json
 {
@@ -65,11 +82,11 @@ For headless storefronts that provide their own product routing, disable integra
 }
 ```
 
-When `false`, `ProductContentFinder` is not registered (while `CheckoutContentFinder`, if enabled, still registers after Umbraco's URL content finder).
+When `false`, `ProductContentFinder` is skipped while `CheckoutContentFinder` (if `EnableCheckout` is `true`) continues to work normally.
 
 ## Customizing the Controller
 
-Because Umbraco route hijacking matches the controller name to `ContentType.Alias` (`"MerchelloProduct"`), define your own `MerchelloProductController` inheriting `Merchello.Controllers.MerchelloProductController`:
+Because Umbraco route hijacking matches the controller class name to `ContentType.Alias` (`"MerchelloProduct"`), create your own `MerchelloProductController` inheriting `Merchello.Controllers.MerchelloProductController`:
 
 ```csharp
 namespace MySite.Controllers;
@@ -96,13 +113,18 @@ public class MerchelloProductController(
 }
 ```
 
-## Umbraco Content Precedence and Element Properties
+## Reference: `MerchelloPublishedProduct`
 
-- **Content wins:** Because `ProductContentFinder` runs after Umbraco's URL content finder (`ContentFinderByUrlNew` on v17 / `ContentFinderByUrl` on v18), creating an Umbraco content node at `/mesh-office-chair` overrides the virtual product route.
-- **Element properties:** When `ProductRoot.ElementTypeAlias` is set and `ElementPropertyData` contains values, `ProductContentFinder` builds an `IPublishedElement` and attaches it to `MerchelloPublishedProduct` so views can call `Model.Content.Value<T>("alias")`. See [Element Type Properties](./element-type-properties.md).
+| Property | Value |
+|----------|-------|
+| `ContentType.Alias` | `"MerchelloProduct"` (triggers route hijacking to `MerchelloProductController`) |
+| `Name` / `Key` / `UrlSegment` | `ProductRoot.RootName`, `ProductRoot.Id`, `ProductRoot.RootUrl` |
+| `ViewModel` | `MerchelloProductViewModel` for the matched root and variant |
+| `ViewAlias` | `ProductRoot.ViewAlias` |
+| `Properties` / `GetProperty(alias)` | Delegated to the product's `IPublishedElement` when `ElementTypeAlias` and `ElementPropertyData` are configured (see [Element Type Properties](./element-type-properties.md)) |
 
 ## Next Steps
 
-- [Building Product Views](./product-views.md) -- rendering product views with `MerchelloProductViewModel`
-- [Element Type Properties](./element-type-properties.md) -- adding custom Umbraco properties to products
-- [Products Overview](./products-overview.md) -- product root and variant model
+- [Building Product Views](./product-views.md) — build `Default.cshtml` with pricing, stock, variants, and add-to-basket
+- [Element Type Properties](./element-type-properties.md) — attach Umbraco Element Type properties to products
+- [Products Overview](./products-overview.md) — `ProductRoot` and `Product` data model

@@ -1,3 +1,7 @@
+---
+description: Expose your Merchello store via the Universal Commerce Protocol (UCP) for AI agents and external commerce platforms.
+---
+
 # Universal Commerce Protocol (UCP)
 
 Merchello implements the Universal Commerce Protocol (UCP) **`v2026-08-25`** through [`UCPProtocolAdapter`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Protocols/UCP/UCPProtocolAdapter.cs), enabling AI agents and external commerce platforms to discover store capabilities, search and inspect catalogs, manage carts and checkout sessions, complete payments (including AP2 cryptographic mandates), and track orders via a standard JSON/HTTP contract. Orders created through UCP are tagged with `Invoice.Source.Type = "ucp"`.

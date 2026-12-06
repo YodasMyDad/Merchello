@@ -1,3 +1,7 @@
+---
+description: Query Merchello's built-in ISO country and subdivision catalog for checkout addresses, warehouse regions, shipping rates, and tax lookups.
+---
+
 # Countries, Regions, and Locality
 
 Merchello provides a built-in locality catalog for checkout addresses, warehouse service regions, shipping rates, and tax lookups.
@@ -26,7 +30,7 @@ Static subdivision data in [LocalityData.cs](https://github.com/YodasMyDad/Merch
 | [CountryInfo](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Locality/Models/CountryInfo.cs) | `record` | `CountryInfo(string Code, string Name)` |
 | [SubdivisionInfo](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Locality/Models/SubdivisionInfo.cs) | `record` | `SubdivisionInfo(string CountryCode, string RegionCode, string Name)` |
 
-> **Cross-boundary naming invariant:** Across C# DTOs ([AddressDto.cs](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Locality/Dtos/AddressDto.cs)) and TypeScript/JSON, always use canonical names: `AddressOne` (not `address1`), `TownCity` (not `city`), `CountyState` (not `state`), and `RegionCode` (not `stateCode`). See [AGENTS.md](https://github.com/YodasMyDad/Merchello/blob/main/AGENTS.md).
+> **Canonical address property names:** Across C# DTOs ([AddressDto.cs](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Locality/Dtos/AddressDto.cs)) and TypeScript/JSON payloads, Merchello always uses `AddressOne` (not `address1`), `TownCity` (not `city`), `CountyState` (not `state`), and `RegionCode` (not `stateCode`).
 
 ## Querying `ILocalityCatalog`
 

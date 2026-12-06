@@ -1,8 +1,21 @@
+---
+description: Choose between flat-rate and live carrier shipping, understand Simple vs Advanced mode setup, and follow Merchello's shipping architecture and selection key contract.
+---
+
 # Shipping System Overview
 
-Merchello supports flat-rate destination-based shipping and dynamic real-time carrier rates, organized around warehouses and order groups.
+Merchello supports both **flat-rate** destination-based shipping and **dynamic real-time carrier rates** across six built-in providers, organized around warehouses and order groups.
 
-## Provider Types & Built-in Providers
+## Which Shipping Setup Should I Choose?
+
+| Approach | Best For | Pros & Trade-Offs |
+|----------|----------|-------------------|
+| **[Flat Rate](flat-rate-shipping.md)** (`flat-rate`) | Simple pricing, free shipping, weight tiers, postcode surcharges, Click & Collect | Zero external API latency or credentials; predictable checkout pricing and delivery-date picker support. |
+| **Direct Carrier** ([FedEx](dynamic-shipping-providers.md#fedex), [UPS](dynamic-shipping-providers.md#ups), [DHL Express](dynamic-shipping-providers.md#dhl-express)) | Stores with their own carrier contract & negotiated rates | Live quotes from your shipper account based on exact box weights, dimensions, and addresses. Requires carrier developer credentials and accurate product packaging. |
+| **Multi-Carrier Aggregator** ([EasyPost](dynamic-shipping-providers.md#easypost), [Shipmondo](dynamic-shipping-providers.md#shipmondo)) | Quoting multiple carriers through a single API key | EasyPost covers US/global carriers (USPS, UPS, FedEx, DHL); Shipmondo covers Nordic/European carriers (GLS, PostNord, DAO, Bring, DHL). |
+| **Hybrid (Flat Rate + Dynamic)** | Most growing stores | Offer a flat-rate Standard/Free option alongside live Express/Overnight carrier rates — and keep flat-rate options selectable if a carrier API ever times out. |
+
+## Built-in Providers
 
 | Provider | Key | Type | Live Rates | Delivery Dates | Tracking | International |
 | -------- | --- | ---- | ---------- | -------------- | -------- | ------------- |
@@ -10,14 +23,31 @@ Merchello supports flat-rate destination-based shipping and dynamic real-time ca
 | [FedEx](dynamic-shipping-providers.md#fedex) | `fedex` | Dynamic (REST API) | Yes | No | Yes | Yes |
 | [UPS](dynamic-shipping-providers.md#ups) | `ups` | Dynamic (REST API) | Yes | No | Yes | Yes |
 | [DHL Express](dynamic-shipping-providers.md#dhl-express) | `dhl` | Dynamic (REST API) | Yes | No | Yes | Yes |
-| [EasyPost](dynamic-shipping-providers.md#easypost) | `easypost` | Dynamic (Aggregator API) | Yes | No | Yes | Yes |
-| [Shipmondo](dynamic-shipping-providers.md#shipmondo) | `shipmondo` | Dynamic (Aggregator API) | Yes | No | Yes | Yes |
+| [EasyPost](dynamic-shipping-providers.md#easypost) | `easypost` | Dynamic (Aggregator) | Yes | No | Yes | Yes |
+| [Shipmondo](dynamic-shipping-providers.md#shipmondo) | `shipmondo` | Dynamic (Aggregator) | Yes | No | Yes | Yes |
 
 - **Flat-rate providers** resolve pre-configured costs from `ShippingOption`, `ShippingCost`, weight tiers, and postcode rules with no external API calls.
-- **Dynamic providers** (`ConfigCapabilities.UsesLiveRates = true`) fetch live rates from carrier APIs using package weights, dimensions, and origin/destination addresses. They discover services dynamically per route (filtered and marked up via `WarehouseProviderConfig`) or by configured `ServiceType`.
+- **Dynamic providers** (`ConfigCapabilities.UsesLiveRates = true`) fetch live rates from carrier APIs using package weights, dimensions, and origin/destination addresses. Services are discovered dynamically per route and filtered or marked up per warehouse via `WarehouseProviderConfig`.
 
 !!! important "Never mix live-rate providers with fixed costs"
-    Dynamic providers (`UsesLiveRates = true`) must not rely on fixed-cost entries in the database. If you want a carrier-named option at a fixed price (e.g., "FedEx Ground $8.99"), create it with `ProviderKey = "flat-rate"`.
+    Dynamic providers (`UsesLiveRates = true`) must not rely on fixed-cost entries in the database. If you want a carrier-named option at a fixed price (for example, `"FedEx Ground $8.99"`), create it with `ProviderKey = "flat-rate"`.
+
+## Simple Mode vs Advanced Mode
+
+Where you manage shipping options in the backoffice depends on your store mode (configured under **Merchello > Settings** — see [Store Settings & Modes](../store-configuration/store-settings.md)):
+
+- **Simple Mode** (single-warehouse stores, default on fresh installs): manage service regions, flat-rate options, and warehouse carrier settings in one place under **Merchello > Shipping**. Checkout displays a single simplified `"Shipping"` group label.
+- **Advanced Mode** (multi-warehouse, supplier, or 3PL stores): manage service regions, flat-rate options, and per-warehouse dynamic provider configs individually under **Merchello > Warehouses > [Warehouse]**.
+- **Global carrier credentials** (FedEx, UPS, DHL Express, EasyPost, Shipmondo) are always configured under **Merchello > Providers > Shipping** in both modes.
+
+## Before Shipping Works at Checkout
+
+If checkout shows *"No shipping options available"*, verify these four prerequisites in order:
+
+1. **Warehouse with origin address:** You have at least one warehouse with an origin country and postal code (created automatically by the Simple Mode Setup Wizard).
+2. **Service regions enabled:** The warehouse lists the customer's shipping country/state as a serviceable region — otherwise `Warehouse.CanServeRegion()` excludes it.
+3. **Products assigned & packaged:** Each shippable product is linked to that warehouse (with available stock or untracked stock) and has package weights/dimensions configured when using weight tiers or live carriers.
+4. **Rates configured:** The warehouse has at least one Flat Rate shipping option **or** a Dynamic Shipping Provider enabled both globally (**Merchello > Providers > Shipping**) and on the warehouse (`WarehouseProviderConfig`).
 
 ## Architecture
 
@@ -117,18 +147,16 @@ Shipping tax configuration is queried from [`ITaxProviderManager.GetShippingTaxC
 | `NotTaxed` | Shipping is exempt from tax |
 | `FixedRate` | Applies the returned fixed tax rate to shipping |
 | `Proportional` | Weighted average of basket item tax rates (EU/UK VAT) via [`ITaxCalculationService.CalculateProportionalShippingTax()`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Tax/Services/Interfaces/ITaxCalculationService.cs) |
-| `ProviderCalculated` | Active tax provider calculates shipping tax from full order context (e.g., Avalara) |
+| `ProviderCalculated` | Active external tax provider calculates shipping tax from full order context (Avalara, Stripe Tax, TaxJar) |
 
 Never hardcode shipping tax rates or reimplement the proportional formula outside `ITaxCalculationService`. See [Shipping Tax](../tax/shipping-tax.md).
 
-## Related Topics
+## Next Steps
 
-- [Flat Rate Shipping](flat-rate-shipping.md)
-- [Dynamic Shipping Providers](dynamic-shipping-providers.md)
-- [Order Grouping Strategies](order-grouping.md)
-- [Package Configuration](package-configuration.md)
-- [Shipments](shipments.md)
-- [Checkout Shipping Selection](../checkout/checkout-shipping.md)
-- [Fulfilment Overview](../fulfilment/fulfilment-overview.md)
-- [Tax Overview](../tax/tax-overview.md)
-- [Creating Shipping Providers](../extending/creating-shipping-providers.md)
+- [Flat Rate Shipping](flat-rate-shipping.md) — destination pricing, weight tiers, postcode rules, and setup recipes
+- [Dynamic Shipping Providers](dynamic-shipping-providers.md) — FedEx, UPS, DHL Express, EasyPost, and Shipmondo setup
+- [Package Configuration](package-configuration.md) — product weights, box dimensions, and HS codes
+- [Order Grouping Strategies](order-grouping.md) — how baskets split into shipment groups
+- [Shipments](shipments.md) — creating shipments and tracking numbers after checkout
+- [Checkout Shipping Selection](../checkout/checkout-shipping.md) — wiring shipping selectors on the storefront
+- [Creating Shipping Providers](../extending/creating-shipping-providers.md) — authoring a custom carrier integration

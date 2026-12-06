@@ -1,3 +1,7 @@
+---
+description: How Merchello services return business validation errors and warnings without exceptions using CrudResult<T> and CrudResultExtensions.
+---
+
 # CrudResult Pattern
 
 Merchello uses `CrudResult<T>` for service mutations that can fail for business reasons (duplicate codes, invalid date ranges, missing references), reserving exceptions for unexpected failures.
@@ -146,3 +150,9 @@ if (!result.Success)
 | `src/Merchello.Core/Shared/Models/ResultMessage.cs` | `ResultMessage` class |
 | `src/Merchello.Core/Shared/Models/Enums/ResultMessageType.cs` | `ResultMessageType` enum |
 | `src/Merchello.Core/Shared/Extensions/CrudResultExtensions.cs` | Message, filter, and logging extensions |
+
+## Related Guides
+
+- [Factories Reference](factories.md)
+- [Umbraco EF Core Notes](umbraco-ef-core.md)
+- [Admin API Overview](../api/admin-api.md)

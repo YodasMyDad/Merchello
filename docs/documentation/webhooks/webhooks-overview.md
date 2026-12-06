@@ -1,3 +1,7 @@
+---
+description: Send signed HTTP webhooks for store events using Merchello's shared outbound delivery queue, signing, and retry pipeline.
+---
+
 # Outbound Webhooks
 
 Merchello posts signed JSON (or form-encoded) HTTP webhooks to external endpoints whenever store events fire. Subscriptions are driven by the [notification pipeline](../notifications/notification-system.md) and share the `OutboundDelivery` queue and [`OutboundDeliveryJob`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Webhooks/Services/OutboundDeliveryJob.cs) with the [email system](../email/email-overview.md).

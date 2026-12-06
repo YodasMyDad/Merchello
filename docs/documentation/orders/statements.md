@@ -1,3 +1,7 @@
+---
+description: Generate B2B customer statements, aged debtor summaries, PDF exports, and outstanding balance reports using IStatementService.
+---
+
 # Customer Statements
 
 For B2B account customers, [`IStatementService`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Accounting/Services/Interfaces/IStatementService.cs) generates chronological transaction statements, aged debtor breakdowns, PDF exports, and outstanding balance summaries.
@@ -95,3 +99,4 @@ For simple unpaid filtering inside general order queries, use `InvoiceQueryParam
 - [Orders Overview](orders-overview.md) — invoice hierarchy and querying
 - [Payment System Overview](../payments/payment-system-overview.md) — `CalculatePaymentStatus` source of truth
 - [Payment Links & Invoice Reminders](../payments/payment-links.md) — automated due-soon and overdue follow-ups
+- [PDF Generation](../advanced/pdf-generation.md) — underlying PdfSharp `IPdfService` rendering pipeline

@@ -1,35 +1,45 @@
+---
+description: Enable Apple Pay, Google Pay, PayPal, Link, and Venmo express checkout in Merchello in 3 steps with zero frontend code, or integrate express endpoints into a headless storefront.
+---
+
 # Express Checkout
 
-Express checkout completes payment in one tap using a digital wallet or embedded payment button — skipping address and shipping forms. The wallet returns an authorized payment token plus customer/shipping data, and Merchello creates the order and captures payment in a single call.
+Express checkout lets shoppers complete an order in one tap using Apple Pay, Google Pay, PayPal, Link, or Venmo — skipping address and shipping forms. The wallet supplies the shopper's contact details, shipping address, and authorized payment token, while Merchello quotes live shipping and tax inside the wallet sheet and creates + captures the order in a single call.
 
-Related: [Payment Providers](../payments/payment-providers.md) · [Payment System Overview](../payments/payment-system-overview.md) · [Checkout Flow](checkout-flow.md) · [Checkout Shipping](checkout-shipping.md) · [Checkout API Reference](checkout-api.md#express-checkout)
+## How to Enable Express Checkout (3 Steps — No Frontend Code Needed)
 
-## Supported Built-In Providers
+If you use Merchello's built-in `/checkout`, express buttons work out of the box with **zero JavaScript or Razor changes**:
+
+1. **Configure a supported provider:** Open **Merchello → Settings → Payment Providers** and configure **Stripe**, **PayPal**, **Braintree**, or **WorldPay** with your API credentials.
+2. **Enable wallet methods & verify your domain:** Toggle on the express methods you want (e.g., Apple Pay, Google Pay, PayPal) under the provider's methods tab. For **Apple Pay**, complete domain verification in your payment provider's dashboard (Stripe Dashboard, Braintree Control Panel, or WorldPay merchant setup) and serve your site over HTTPS.
+3. **Visit `/checkout`:** Merchello automatically embeds `ExpressCheckoutConfig` on the page, loads the matching adapter script, detects device/browser support (Apple Pay on Safari, Google Pay on Chrome, Venmo on US mobile, PayPal everywhere), and renders the express wallet bar above the Contact form.
+
+!!! note "Single-provider winner rule"
+    When multiple enabled payment providers offer express methods (for example, both Stripe and PayPal), **only the provider with the lowest `SortOrder`** renders express wallet buttons in checkout so duplicate Apple Pay / PayPal buttons never collide. Drag providers in **Settings → Payment Providers** to control priority.
+
+### Supported Built-In Providers
 
 Methods declared with `IsExpressCheckout = true` in `GetAvailablePaymentMethods()`:
 
 | Provider | Express Methods | Integration & Setup |
 |----------|-----------------|---------------------|
-| **Stripe** | `applepay`, `googlepay`, `link`, `amazonpay`, `paypal`, `klarna` | **Stripe Express Checkout Element** (`stripe-express-adapter.js`). Configure API keys; verify Apple Pay domain in Stripe Dashboard. |
+| **Stripe** | `applepay`, `googlepay`, `link`, `amazonpay`, `paypal`, `klarna` | **Stripe Express Checkout Element** (`stripe-express-adapter.js`). Configure API keys; verify your Apple Pay domain in Stripe Dashboard. |
 | **PayPal** | `paypal` | **PayPal Buttons SDK** (`paypal-unified-adapter.js`). Configure Client ID & Secret (`paylater` is non-express). |
-| **Braintree** | `paypal`, `applepay`, `googlepay`, `venmo` | **Braintree Web SDK** (`braintree-express-adapter.js`). Enable wallets in Braintree console (Apple Pay needs Apple developer setup; Venmo is US mobile). |
-| **WorldPay** | `applepay`, `googlepay` | **WorldPay express adapter** (`worldpay-express-adapter.js`). Configure credentials + `appleMerchantId`/`googleMerchantId`; Apple Pay uses WorldPay merchant validation endpoint. |
+| **Braintree** | `paypal`, `applepay`, `googlepay`, `venmo` | **Braintree Web SDK** (`braintree-express-adapter.js`). Enable wallets in Braintree Control Panel (Apple Pay requires Apple developer setup; Venmo is US mobile). |
+| **WorldPay** | `applepay`, `googlepay` | **WorldPay express adapter** (`worldpay-express-adapter.js`). Configure credentials + `appleMerchantId` / `googleMerchantId`; Apple Pay uses WorldPay's server-side merchant validation endpoint. |
 
-*Standalone `amazonpay` uses `PaymentIntegrationType.Redirect` (`IsExpressCheckout = false`); enable Amazon Pay via Stripe for an express wallet button.*
+*Note: Standalone `amazonpay` uses `PaymentIntegrationType.Redirect` (`IsExpressCheckout = false`). Enable Amazon Pay via **Stripe** if you want an express wallet button.*
 
-## API Endpoints (`/api/merchello/checkout`)
+---
 
-Handled by `CheckoutPaymentsApiController`:
+## Headless & Custom Storefront Integration
 
-### `GET /express-methods` → `ExpressCheckoutMethodDto[]`
+Building a custom or headless checkout? Drive the express endpoints on `CheckoutPaymentsApiController` under `/api/merchello/checkout`:
 
-```json
-[{ "providerAlias": "stripe", "methodAlias": "applepay", "displayName": "Apple Pay", "icon": "icon-apple", "methodType": "apple-pay", "sortOrder": 0 }]
-```
+### 1. Discover Methods & SDK Config
 
-### `GET /express-config` → `ExpressCheckoutConfigDto`
-
-`MerchelloCheckoutController` pre-builds this into `CheckoutViewModel.ExpressCheckoutConfig` (client falls back to this endpoint on failure):
+- **`GET /express-methods`** → `ExpressCheckoutMethodDto[]` (enabled express methods for the winning provider).
+- **`GET /express-config`** → `ExpressCheckoutConfigDto` (presentment totals, currency, country code, and per-method `sdkUrl`, `adapterUrl`, and `sdkConfig`). Built-in `/checkout` pre-embeds this in `CheckoutViewModel.ExpressCheckoutConfig` and uses this endpoint as a refresh fallback.
 
 ```json
 {
@@ -44,49 +54,64 @@ Handled by `CheckoutPaymentsApiController`:
 }
 ```
 
-### `POST /express-payment-intent` → Stripe PaymentIntent
+### 2. Quote Live Shipping Inside the Wallet Sheet
 
-`ExpressPaymentIntentRequestDto` (`amount` and `currency` are optional overrides defaulting to basket values):
+- **`POST /express/quote`** — non-mutating multi-warehouse shipping and tax quote called when the shopper picks or changes a shipping address inside Apple Pay, Google Pay, or PayPal before authorizing payment.
 
-```json
-{ "providerAlias": "stripe", "methodAlias": "applepay", "amount": null, "currency": null }
-```
+### 3. Create Payment Intent (Stripe) or Widget Orders
 
-### `POST /express` → Single-Shot Order & Capture
+- **`POST /express-payment-intent`** — creates a Stripe PaymentIntent (`{ "providerAlias": "stripe", "methodAlias": "applepay", "amount": null, "currency": null }`; optional amount/currency default to basket values).
+- **`POST /{providerAlias}/create-order`** — creates an external widget order (e.g., PayPal Buttons) and returns the provider order ID.
+- **`POST /{providerAlias}/capture-order`** — captures an approved widget order and creates the Merchello invoice/orders.
+- **`POST /worldpay/apple-pay-validate`** — proxies Apple Pay `onvalidatemerchant` (`{ "validationUrl", "displayName"? }`) server-side for WorldPay (rejects any URL host not ending in `.apple.com`).
+
+### 4. Complete Order & Capture (`POST /express`)
+
+Submit the authorized wallet token and customer/address data to create the invoice, reserve stock, and capture payment in one call:
 
 ```json
 // Request (ExpressCheckoutRequestDto)
 {
-  "providerAlias": "stripe", "methodAlias": "applepay", "paymentToken": "pi_...",
+  "providerAlias": "stripe",
+  "methodAlias": "applepay",
+  "paymentToken": "pi_...",
   "customerData": {
-    "email": "customer@example.com", "phone": "+447700900000", "fullName": "Jane Smith",
-    "shippingAddress": { "line1": "123 High Street", "line2": "", "city": "London", "region": "", "postalCode": "SW1A 1AA", "countryCode": "GB" },
+    "email": "customer@example.com",
+    "phone": "+447700900000",
+    "fullName": "Jane Smith",
+    "shippingAddress": {
+      "line1": "123 High Street", "line2": "", "city": "London",
+      "region": "", "postalCode": "SW1A 1AA", "countryCode": "GB"
+    },
     "billingAddress": null
   },
   "providerData": null
 }
 
 // 200 OK (ExpressCheckoutResponseDto)
-{ "success": true, "invoiceId": "...", "paymentId": "...", "transactionId": "...", "redirectUrl": "/checkout/confirmation/...", "status": "completed", "errorMessage": null, "errorCode": null, "correlationId": null }
+{
+  "success": true, "invoiceId": "...", "paymentId": "...", "transactionId": "...",
+  "redirectUrl": "/checkout/confirmation/...", "status": "completed",
+  "errorMessage": null, "errorCode": null, "correlationId": null
+}
 ```
 
-`ExpressCheckoutAddressDto` maps JSON `line1`/`line2`/`city`/`region` to C# `AddressOne`/`AddressTwo`/`TownCity`/`CountyState` for external SDK compatibility. When `billingAddress` is `null`, billing mirrors shipping.
+`ExpressCheckoutAddressDto` maps JSON `line1` / `line2` / `city` / `region` to C# `AddressOne` / `AddressTwo` / `TownCity` / `CountyState` for external wallet SDK compatibility. When `billingAddress` is `null`, billing mirrors shipping.
 
-### Widget & Merchant Validation
+### Express Adapter Scripts
 
-| Method | Endpoint | Purpose |
-|--------|----------|---------|
-| `POST` | `/{providerAlias}/create-order` | Creates external widget order (e.g., PayPal Buttons) and returns provider order ID |
-| `POST` | `/{providerAlias}/capture-order` | Captures approved widget order and creates Merchello order |
-| `POST` | `/worldpay/apple-pay-validate` | Proxies Apple Pay `onvalidatemerchant` (`{ "validationUrl", "displayName"? }`) server-side for WorldPay |
-
-## Express Adapter Scripts
-
-Registered on `window.MerchelloExpressAdapters` from stable, unhashed paths sourced from `src/Merchello/Client/public/js/checkout/adapters/` ([Asset Pipeline](../advanced/checkout-asset-pipeline.md)):
+Express adapters are written in TypeScript under **`src/Merchello/Client/src/checkout/adapters/`** and compiled via `npm run build:checkout` into standalone IIFE bundles at `wwwroot/App_Plugins/Merchello/js/checkout/adapters/` (see [Checkout Asset Pipeline](../advanced/checkout-asset-pipeline.md)). They register onto `window.MerchelloExpressAdapters` from stable, unhashed runtime URLs:
 
 - `/App_Plugins/Merchello/js/checkout/adapters/stripe-express-adapter.js`
 - `/App_Plugins/Merchello/js/checkout/adapters/paypal-unified-adapter.js`
 - `/App_Plugins/Merchello/js/checkout/adapters/braintree-express-adapter.js`
 - `/App_Plugins/Merchello/js/checkout/adapters/worldpay-express-adapter.js`
 
-Adapters load provider SDKs, auto-detect browser/device capability (Apple Pay on Safari, Google Pay on Chrome, Venmo on US mobile, PayPal on any browser), handle the wallet sheet, and submit tokens to `/api/merchello/checkout`.
+Each adapter lazily loads its provider SDK, detects device/wallet capability, queries `POST /api/merchello/checkout/express/quote` when shipping addresses change, and submits the authorized token to `/api/merchello/checkout/express` (or `/{provider}/capture-order`).
+
+## Next Steps
+
+- [Payment Providers](../payments/payment-providers.md) — API keys, webhooks, and per-provider setup details
+- [Checkout Flow Overview](./checkout-flow.md) — standard vs. express checkout lifecycle
+- [Checkout Shipping Selection](./checkout-shipping.md) — warehouse grouping and live carrier rates
+- [Checkout API Reference](../api/checkout-api.md) — full endpoint and DTO reference

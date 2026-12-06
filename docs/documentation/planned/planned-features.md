@@ -1,3 +1,7 @@
+---
+description: Roadmap of Merchello's scaffolded EF Core entities for Gift Cards, Subscriptions, Returns/RMA, Product Search, Audit Trail, and Customer Portal saved addresses.
+---
+
 # Planned Features
 
 Merchello scaffolds **10 EF Core tables and domain models** in [`MerchelloDbContext`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Data/Context/MerchelloDbContext.cs) for roadmap features that do not yet have service layers, API controllers, or backoffice UI. Design specs live in [`docs/future/`](https://github.com/YodasMyDad/Merchello/tree/main/docs/future).
@@ -68,6 +72,12 @@ Storefront self-service portal for signed-in customers covering order history, R
 To implement a planned feature, review its spec in [`docs/future/`](https://github.com/YodasMyDad/Merchello/tree/main/docs/future) and follow [`AGENTS.md`](https://github.com/YodasMyDad/Merchello/blob/main/AGENTS.md):
 
 1. Add a singleton [factory](../advanced/factories.md) and scoped service using `IEFCoreScopeProvider<MerchelloDbContext>`, RORO parameter models, and [`CrudResult<T>`](../advanced/crud-result-pattern.md).
-2. Register the factory, service, and any notifications/jobs in `Startup.cs` (and add a plugin interface to [`ExtensionManager`](../extending/extension-manager.md) if pluggable).
+2. Register the factory, service, and any notifications/jobs in the modular DI files under `src/Merchello/DependencyInjection/MerchelloBuilderExtensions.*.cs` (`Services`, `Notifications`, `BackgroundJobs`, `Configuration`, `Host`) — and add a plugin interface to [`ExtensionManager`](../extending/extension-manager.md) if pluggable.
 3. Add DTOs and a thin controller inheriting `MerchelloApiControllerBase` (`/umbraco/api/v1/...`).
 4. Add backoffice UI components (TypeScript/Lit) and storefront views/controllers where applicable, backed by xUnit/Shouldly integration tests.
+
+## Related Guides
+
+- [Entity Relationships](../advanced/entity-relationships.md)
+- [Factories Reference](../advanced/factories.md)
+- [Extension Manager](../extending/extension-manager.md)

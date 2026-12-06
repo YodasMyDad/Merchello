@@ -1,3 +1,7 @@
+---
+description: Classify products into logical product types for catalog organization, filtering, and storefront view selection.
+---
+
 # Product Types
 
 Product types classify `ProductRoot` entities into logical groups such as `"Clothing"`, `"Electronics"`, or `"Gift Cards"`.

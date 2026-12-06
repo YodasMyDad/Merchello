@@ -1,3 +1,7 @@
+---
+description: Run built-in Merchello catalog health checks to detect missing warehouses, unpublished variants, and missing product media.
+---
+
 # Health Checks
 
 Merchello ships built-in catalog health checks that detect data quality issues (missing warehouses, unavailable products, missing images, and missing option media) and link directly to the affected backoffice editors.

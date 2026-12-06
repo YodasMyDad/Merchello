@@ -1,8 +1,13 @@
+---
+description: Authenticate to the Merchello Admin API with an Umbraco API User OAuth Bearer token, understand pagination and error formats, and browse all /umbraco/api/v1 route areas.
+---
+
 # Admin API Overview
 
-The Admin API powers the Merchello backoffice UI and exposes full store management under `/umbraco/api/v1`.
+The Admin API powers the Merchello backoffice UI and exposes full store management under `/umbraco/api/v1`. Use it when building ERP/PIM sync pipelines, B2B self-service portals, automated catalog/CSV workflows, or custom reporting dashboards.
 
-> **Note:** Most site builders do not call these endpoints directly. Use the interactive Swagger UI documented in [OpenAPI / Swagger Documentation](openapi-swagger.md) for exact request/response schemas and live testing.
+!!! tip "Explore live schemas in Swagger UI"
+    Most site builders do not need to hand-craft DTOs. Use the interactive Swagger UI documented in [OpenAPI / Swagger Documentation](openapi-swagger.md) to inspect exact request/response schemas, test endpoints live, or generate typed clients.
 
 ---
 
@@ -10,9 +15,58 @@ The Admin API powers the Merchello backoffice UI and exposes full store manageme
 
 All Admin API controllers inherit from `MerchelloApiControllerBase` (`[BackOfficeRoute("api/v{version:apiVersion}")]`, `[Authorize(Policy = MerchelloAuthorizationPolicies.SectionAccessMerchello)]`, `[MapToApi("merchello")]`) and declare `[ApiVersion("1.0")]`.
 
-- Uses Umbraco Management API authentication (OpenIddict OAuth 2.0 Bearer tokens / authenticated backoffice user session).
-- Returns `401 Unauthorized` when unauthenticated and `403 Forbidden` when the user lacks **Merchello** section (`Merchello.Section`) access.
-- For headless/external automation (ERP, PIM, B2B portals), authenticate via an Umbraco API user belonging to a group with **Merchello** section access to obtain a Bearer token.
+- Uses Umbraco Management API authentication (OpenIddict OAuth 2.0 Bearer tokens or an authenticated backoffice user session).
+- Returns **`401 Unauthorized`** when no valid token/session is present and **`403 Forbidden`** when the authenticated user lacks access to the **Merchello** section (`Merchello.Section`).
+
+### Authenticating with an Umbraco API User
+
+For server-to-server automation (ERP, PIM, scheduled jobs, B2B backends), authenticate with an Umbraco API User using OAuth 2.0 `client_credentials`:
+
+1. **Grant section access on a User Group:** In the Umbraco Backoffice, go to **Users > User Groups** and edit (or create) a group that has the **Merchello** section (`Merchello.Section`) enabled.
+2. **Create an API User:** Go to **Users > Create > API User**, assign it to that User Group, and create a new **Client Secret**. Copy both the **Client ID** and **Client Secret** (the secret is shown only once).
+3. **Request an access token:** Exchange your credentials at Umbraco's backoffice token endpoint:
+
+```bash
+curl -X POST "https://yourdomain.com/umbraco/management/api/v1/security/back-office/token" \
+  -H "Content-Type: application/x-www-form-urlencoded" \
+  -d "grant_type=client_credentials" \
+  -d "client_id=YOUR_API_USER_CLIENT_ID" \
+  -d "client_secret=YOUR_API_USER_CLIENT_SECRET"
+```
+
+Response (`200 OK`):
+
+```json
+{
+  "access_token": "eyJhbGciOiJSUzI1NiIs...",
+  "token_type": "Bearer",
+  "expires_in": 3600
+}
+```
+
+4. **Call any Merchello Admin API endpoint with the Bearer token:**
+
+```bash
+curl -X GET "https://yourdomain.com/umbraco/api/v1/orders?page=1&pageSize=25" \
+  -H "Authorization: Bearer eyJhbGciOiJSUzI1NiIs..." \
+  -H "Accept: application/json"
+```
+
+!!! warning "Protect API User Credentials"
+    Never embed API User `client_secret` values in browser JavaScript or mobile apps. Keep OAuth token exchange strictly on trusted backend servers and rotate secrets periodically.
+
+---
+
+## Pagination, Filtering & Error Conventions
+
+- **Pagination query parameters:** List endpoints accept `page` (1-based, default `1`), `pageSize` (typically `25`–`50`, capped server-side), `sortBy`, `sortDirection` (`asc` / `desc`), and resource-specific filters (e.g., `searchTerm`, `status`, `fromDate`, `toDate`).
+- **Paged response shape:** Returns `{ "items": [...], "page": 1, "pageSize": 25, "totalItems": 142, "totalPages": 6 }` (matching `PaginatedList<T>` / `*PageDto`).
+- **Status codes & errors:**
+  - `200 OK` / `201 Created` / `204 No Content` — successful query, creation, or deletion.
+  - `400 Bad Request` — domain validation or `CrudResult<T>` failure (returns validation messages in the response body — see [CrudResult Pattern](../advanced/crud-result-pattern.md)).
+  - `401 Unauthorized` / `403 Forbidden` — expired/missing Bearer token or missing `Merchello.Section` permission.
+  - `404 Not Found` — target entity ID does not exist.
+- **Store currency reporting:** Financial metrics and exports return both presentment currency fields and `*InStoreCurrency` equivalents.
 
 ---
 
@@ -29,7 +83,8 @@ All Admin API controllers inherit from `MerchelloApiControllerBase` (`[BackOffic
 | **Shipping, Warehouses & Tax** | `/warehouses*`, `/suppliers*`, `/shipping-options*`, `/shipping-costs*`, `/shipping-weight-tiers*`, `/shipping-postcode-rules*`, `/tax-groups*`, `/shipping-tax-overrides*` | Warehouses, service regions, suppliers, flat-rate shipping tiers/postcode rules, tax groups/rates, regional shipping tax overrides |
 | **Providers** | `/payment-providers*`, `/shipping-providers*`, `/tax-providers*`, `/fulfilment-providers*`, `/exchange-rate-providers*`, `/address-lookup-providers*` | Install, configure, toggle, test connections, inspect sync logs, and simulate payment/fulfilment webhooks |
 | **Email & Webhooks** | `/emails*`, `/webhooks*` | Email template config, topics/tokens/attachments, preview & test send; outbound webhook subscriptions & deliveries (see [Webhook API](webhook-api.md)) |
-| **Reporting & Settings** | `/reporting/*`, `/settings*`, `/countries*` | Sales summaries, time-series & AOV analytics, store configuration, country/region lookups |
+| **Setup & Onboarding** | `/setup/status`, `/setup/complete`, `/setup/skip`, `/setup/getting-started` | Check store setup status and Getting Started checklist, run or skip the initial Setup Wizard, dismiss/restore checklist (`SetupApiController`) |
+| **Reporting & Settings** | `/reporting/*`, `/settings*`, `/countries*` | Sales summaries, time-series & AOV analytics, store configuration & mode switching, country/region lookups |
 | **Platform & Dev Tools** | `/actions*`, `/health-checks*`, `/ucp-test/*`, `/notifications`, `/seed-data/*`, `/ping` | Custom [Merchello Actions](../advanced/actions-system.md) (server-side, sidebar, download), store health checks, UCP flow test runner, notification/handler priority introspection, seed data install, connectivity ping |
 
 ---
@@ -42,3 +97,10 @@ Use the [Storefront API](storefront-api.md) and [Checkout API](checkout-api.md) 
 - Scheduled automation (bulk catalog updates, CSV exports, sync jobs)
 - ERP / PIM / warehouse integrations
 - Custom reporting dashboards
+
+## Related Guides
+
+- [OpenAPI / Swagger Documentation](openapi-swagger.md)
+- [Webhook API](webhook-api.md)
+- [Backoffice Overview](../backoffice/backoffice-overview.md)
+- [Reporting and Analytics](../reporting/reporting-overview.md)

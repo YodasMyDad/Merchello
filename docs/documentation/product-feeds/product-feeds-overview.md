@@ -1,3 +1,7 @@
+---
+description: Configure and serve cached Google Merchant Center XML product and promotions feeds with custom value resolvers.
+---
+
 # Product Feeds (Google Shopping)
 
 Merchello generates Google Merchant Center XML product and promotions feeds from backoffice-configured feed definitions (**Settings > Product Feeds**). Snapshots are cached in the database, refreshed automatically on a schedule, and served at public XML URLs.

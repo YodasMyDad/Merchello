@@ -1,6 +1,10 @@
+---
+description: Complete MerchelloDbContext entity map covering all 53 DbSets, Invoice-Order-Shipment relationships, stock lifecycle, and scaffolded planned tables.
+---
+
 # Entity Relationships
 
-`MerchelloDbContext` registers 51 `DbSet<T>` tables across Merchello's domains. For the full internal architecture reference, see [architecture.md](https://github.com/YodasMyDad/Merchello/blob/main/docs/internal/architecture.md).
+`MerchelloDbContext` registers 53 `DbSet<T>` tables across Merchello's domains. For the full internal architecture reference, see [architecture.md](https://github.com/YodasMyDad/Merchello/blob/main/docs/internal/architecture.md).
 
 ## Relationship Overview
 
@@ -97,7 +101,9 @@ Tracked stock lifecycle (`TrackStock = true`):
 | `WebhookSubscription` | Configured outbound webhook endpoints and topic subscriptions. |
 | `EmailConfiguration` | Maps notification topics (e.g., `order.created`) to Razor/MJML templates, `{{token}}` expressions, and attachment aliases (SMTP transport uses Umbraco's `IEmailSender`). |
 | `OutboundDelivery` | Unified retry queue for webhooks (`DeliveryType.Webhook`) and emails (`DeliveryType.Email`). |
-| `SigningKey` | ES256 cryptographic keys for UCP protocol webhook signing. |
+| `SigningKey` | ES256 cryptographic keys for UCP protocol webhook and HTTP message signing. |
+| `ProtocolSession` | Durable UCP / commerce protocol checkout and cart session state persisted across restarts. |
+| `ProtocolIdempotencyRecord` | Durable idempotency keys and cached responses for UCP protocol mutations. |
 | `MerchelloStore` | Runtime store configuration overrides. |
 
 ## The Invoice–Order–Shipment Flow
@@ -136,4 +142,10 @@ These tables and models exist in `MerchelloDbContext` without a service layer ye
 
 ## Key File
 
-`src/Merchello.Core/Data/Context/MerchelloDbContext.cs` registers all 51 `DbSet<T>` properties and applies `IEntityTypeConfiguration<T>` mappings via `modelBuilder.ApplyConfigurationsFromAssembly()` from each feature's `Mapping/` folder.
+`src/Merchello.Core/Data/Context/MerchelloDbContext.cs` registers all 53 `DbSet<T>` properties and applies `IEntityTypeConfiguration<T>` mappings via `modelBuilder.ApplyConfigurationsFromAssembly()` from each feature's `Mapping/` folder.
+
+## Related Guides
+
+- [Factories Reference](factories.md)
+- [Umbraco EF Core Notes](umbraco-ef-core.md)
+- [Planned Features](../planned/planned-features.md)

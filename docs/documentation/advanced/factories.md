@@ -1,6 +1,10 @@
+---
+description: Reference for Merchello's 27 singleton domain entity factories registered in MerchelloBuilderExtensions.Services.cs and how to build custom factories.
+---
+
 # Factories Reference
 
-Merchello centralizes domain entity creation in dedicated **singleton factories** registered in `Startup.cs` and injected via constructor injection. Routing creation through factories guarantees consistent defaults (sequential GUIDs, UTC timestamps, currency rounding) and keeps construction logic in one testable place.
+Merchello centralizes domain entity creation in dedicated **singleton factories** registered in [`MerchelloBuilderExtensions.Services.cs`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello/DependencyInjection/MerchelloBuilderExtensions.Services.cs) and injected via constructor injection. Routing creation through factories guarantees consistent defaults (sequential GUIDs, UTC timestamps, currency rounding) and keeps construction logic in one testable place.
 
 !!! warning "Architecture Rule"
     Never instantiate domain entities with `new Entity { ... }` directly in controllers or services. Always use the appropriate factory.
@@ -199,3 +203,9 @@ public class MyWidgetFactory(ICurrencyService currencyService)
     };
 }
 ```
+
+## Related Guides
+
+- [Entity Relationships](entity-relationships.md)
+- [CrudResult Pattern](crud-result-pattern.md)
+- [Umbraco EF Core Notes](umbraco-ef-core.md)

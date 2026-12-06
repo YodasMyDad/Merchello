@@ -1,3 +1,7 @@
+---
+description: Track physical order fulfilment through Preparing, Shipped, Delivered, and Cancelled shipment lifecycles.
+---
+
 # Shipments
 
 Shipments track physical fulfilment of an order — picking, packing, carrier handoff, and delivery. Each order supports one or more shipments for full or partial fulfilment.

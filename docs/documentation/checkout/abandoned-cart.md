@@ -1,3 +1,7 @@
+---
+description: Track inactive checkouts automatically, trigger staged recovery emails, and restore customer baskets via recovery links.
+---
+
 # Abandoned Cart Recovery
 
 Merchello tracks checkouts once a customer's email is captured, marks inactive carts as abandoned, triggers up to three recovery emails, and restores baskets via recovery links. `IAbandonedCheckoutService`, `AbandonedCheckoutDetectionJob`, and `AbandonedCheckoutConversionHandler` are registered automatically by `AddMerchello()` — configure recovery email templates (or webhooks/handlers) in the backoffice to begin outreach.

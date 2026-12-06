@@ -1,70 +1,113 @@
+---
+description: Choose between Merchello's built-in /checkout flow and headless Checkout API, understand when inventory is reserved and invoices are created, and review payment integration types.
+---
+
 # Checkout Flow Overview
 
-Merchello provides a built-in, Shopify-style checkout rendered from Razor Class Library (RCL) views powered by a self-hosted Light-DOM Lit + TypeScript application (zero CDN dependencies). It works with any enabled payment and shipping provider, supporting multi-currency, tax-inclusive display, express checkout, and abandoned-cart recovery. Override views only for custom layouts ([Customizing Checkout Views](checkout-razor.md)).
+Merchello gives you two ways to run checkout — both powered by the exact same server-side pricing, tax, shipping, discount, and payment engine:
 
-## Architecture
+=== "Path 1: Built-In Checkout (Recommended)"
 
-| Layer | Role | Source |
-|-------|------|--------|
-| `CheckoutContentFinder` | Maps `/checkout/*` to virtual `MerchelloCheckoutPage` | [CheckoutContentFinder.cs](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello/Routing/CheckoutContentFinder.cs) |
-| `MerchelloCheckoutController` | Umbraco `RenderController` building `CheckoutViewModel` and rendering RCL views | [MerchelloCheckoutController.cs](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello/Controllers/MerchelloCheckoutController.cs) |
-| `CheckoutApiController` | Public AJAX API at `/api/merchello/checkout` | [CheckoutApiController.cs](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello/Controllers/CheckoutApiController.cs) |
-| `CheckoutPaymentsApiController` | Payment, express checkout, and widget routes on `/api/merchello/checkout` | [CheckoutPaymentsApiController.cs](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello/Controllers/CheckoutPaymentsApiController.cs) |
-| `CheckoutLogApiController` | Client-side checkout log ingestion (`POST /api/merchello/checkout/log`) | [CheckoutLogApiController.cs](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello/Controllers/CheckoutLogApiController.cs) |
-| `ICheckoutService` | Basket math, order grouping, addresses, shipping, init, confirmation | [ICheckoutService.cs](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Checkout/Services/Interfaces/ICheckoutService.cs) |
-| `ICheckoutSessionService` | Per-basket `HttpContext.Session` state | [ICheckoutSessionService.cs](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Checkout/Services/Interfaces/ICheckoutSessionService.cs) |
+    **Just link your cart button to `/checkout`.**
 
-!!! warning "Invariant"
-    Controllers never access `DbContext` or calculate money. All basket math flows through `ICheckoutService.CalculateBasketAsync()`.
+    Merchello ships a complete, Shopify-style single-page checkout inside its Razor Class Library — powered by a self-hosted Light-DOM Lit + TypeScript app with **zero external CDN dependencies**.
 
-## Virtual Routing & Steps
+    - Works automatically with every enabled payment, shipping, tax, and address-lookup provider.
+    - Supports multi-currency, tax-inclusive display, express wallets (Apple Pay, Google Pay, PayPal), saved payment methods, discounts, upsells, and abandoned-cart recovery.
+    - Customize branding, colors, fonts, and policies in **Merchello → Settings**, or inject custom Razor markup using named slots without forking the checkout app. See [Customizing Views](./checkout-razor.md).
 
-`CheckoutContentFinder` runs after Umbraco's `ContentFinderByUrl` (so Umbraco content nodes take priority if created). Unmatched `/checkout/*` paths resolve to a `CheckoutStep` and render RCL views under `~/App_Plugins/Merchello/Views/Checkout/`:
+=== "Path 2: Headless / Custom Checkout API"
 
-| `CheckoutStep` | URL | View |
-|----------------|-----|------|
-| `Information` (`0`), `Shipping` (`1`), `Payment` (`2`) | `/checkout`, `/checkout/information`, `/checkout/shipping`, `/checkout/payment` | `SinglePage.cshtml` |
-| `Confirmation` (`3`) | `/checkout/confirmation/{invoiceId}` | `Confirmation.cshtml` |
-| `PaymentReturn` (`4`) | `/checkout/return` | `Return.cshtml` |
-| `PaymentCancelled` (`5`) | `/checkout/cancel` | `Cancel.cshtml` |
-| `PostPurchase` (`6`) | `/checkout/post-purchase/{invoiceId}` (or `/checkout/postpurchase/{invoiceId}`) | `PostPurchase.cshtml` |
+    **Disable built-in routes and drive `/api/merchello/checkout/*` directly.**
 
-Additional routes: `/checkout/recover/{token}` (abandoned-cart restore in `MerchelloCheckoutController`) and `/checkout/reset-password` (`CheckoutPasswordResetController`).
+    If you are building a separate Next.js, Nuxt, React, or mobile checkout:
 
-## Single-Page Initialization
+    1. Set `"Merchello:EnableCheckout": false` in `appsettings.json` so `/checkout/*` is not intercepted.
+    2. Follow the step-by-step client integration in [Checkout API Walkthrough](./checkout-api.md) and full DTO schemas in [Checkout API Reference](../api/checkout-api.md).
+    3. Use `GET /api/merchello/checkout/state` or `POST /api/merchello/checkout/initialize` to hydrate your UI, save addresses and shipping selections, and initiate payments against any enabled provider.
 
-`POST /api/merchello/checkout/initialize` ([Checkout API Reference](checkout-api.md)) initializes and updates checkout state:
+## The Shopper Lifecycle
 
-```javascript
-await fetch('/api/merchello/checkout/initialize', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ countryCode: 'GB', stateCode: null, autoSelectShipping: true, email: null })
-});
+Understanding **when** Merchello checks stock, reserves inventory, creates the invoice, and clears the basket saves hours of debugging:
+
+```text
+  [1. Shopping & Basket]
+      Basket stored in store currency; stock is checked, NOT reserved yet
+            ↓
+  [2. Checkout Page (/checkout or POST /initialize)]
+      Addresses entered → items split into shipping groups → live/flat rates quoted
+      (still a Basket + CheckoutSession; no Invoice exists yet)
+            ↓
+  [3. Payment Initiated (POST /pay, /express, or /process-direct-payment)]
+      Stock re-validated → Invoice + Order(s) created → Exchange rate locked
+      Tracked inventory RESERVED (ReservedStock += qty)
+      Order notifications DEFERRED until payment succeeds (no ghost emails!)
+            ↓
+  [4. Payment Confirmed (Card / Wallet / Webhook / DirectForm)]
+      Payment recorded → Deferred notifications fire (emails, webhooks, downloads)
+      Signed ConfirmationToken cookie set → Basket & Session CLEARED
+            ↓
+  [5. Optional Post-Purchase Offer → Confirmation (/checkout/confirmation/{invoiceId})]
+      ConfirmationToken validated → Receipt & instant digital downloads shown
 ```
 
-1. Sets the storefront shipping country cookie and syncs basket currency to the storefront context.
-2. Rejects early if the basket has digital products without a customer account.
-3. Recalculates basket totals and runs `IOrderGroupingStrategy`.
-4. Restores valid `previousShippingSelections` if provided, or auto-selects shipping per store settings (cheapest by default).
-5. Returns basket, shipping groups, and display-currency combined shipping total.
+### What Happens Behind the Scenes
+
+- **When inventory is reserved:** Adding an item to the basket or opening `/checkout` does **not** lock stock. Tracked inventory is validated and reserved (`ReservedStock += qty`) when payment starts and the unpaid `Invoice` is created. If a shopper abandons payment, `UnpaidInvoiceExpirationJob` automatically cancels the unpaid invoice after `UnpaidInvoiceExpirationHours` (default **24 hours**) and releases the reservation.
+- **When the invoice is created:** `POST /pay` (or `POST /express`) creates the `Invoice` and one `Order` per shipping group, locking the presentment-to-store exchange rate. Retrying payment on the same basket reuses the matching unpaid invoice instead of creating duplicate orders. `DirectForm` methods (such as Purchase Order) defer invoice creation until form validation passes in `POST /process-direct-payment`.
+- **When the basket clears:** As soon as payment succeeds, Merchello deletes the `MerchBasketId` cookie and clears the checkout session. Rendering `/checkout/confirmation/{invoiceId}` also clears the cookie and per-request cache defensively before displaying the receipt or redirecting to `ConfirmationRedirectUrl`.
+
+!!! warning "Single source of truth invariant"
+    Controllers never access `DbContext` or calculate money. All basket subtotals, discounts, tax, and shipping totals come from `ICheckoutService.CalculateBasketAsync()`. Never charge a payment gateway from display-currency estimates — invoicing always uses the locked rate conversion path.
+
+## Virtual Routes (Built-In Checkout)
+
+When `EnableCheckout` is `true` (default), `CheckoutContentFinder` runs after Umbraco's URL content finder — so real Umbraco content nodes always take priority if you create one. Unmatched `/checkout/*` routes resolve automatically:
+
+| URL | Step | View |
+|-----|------|------|
+| `/checkout`, `/checkout/information`, `/checkout/shipping`, `/checkout/payment` | `Information`, `Shipping`, `Payment` | `SinglePage.cshtml` |
+| `/checkout/post-purchase/{invoiceId}` *(or `/checkout/postpurchase/{invoiceId}`)* | `PostPurchase` | `PostPurchase.cshtml` |
+| `/checkout/confirmation/{invoiceId}` | `Confirmation` | `Confirmation.cshtml` |
+| `/checkout/return` | `PaymentReturn` | `Return.cshtml` |
+| `/checkout/cancel` | `PaymentCancelled` | `Cancel.cshtml` |
+| `/checkout/recover/{token}` | Abandoned-cart restore | Redirects to `/checkout/information` |
+| `/checkout/reset-password` | Password reset (`CheckoutPasswordResetController`) | `ResetPassword.cshtml` |
 
 ## Payment Provider Integration Types
 
-Checkout is provider-agnostic via `IPaymentProvider`. Each method declares a `PaymentIntegrationType`:
+Checkout is completely provider-agnostic via `IPaymentProvider`. Each enabled payment method declares a `PaymentIntegrationType` that tells checkout how to collect payment:
 
-| `PaymentIntegrationType` | Behaviour | Examples |
-|--------------------------|-----------|----------|
-| `Redirect` (`0`) | External hosted payment page | Stripe Checkout (redirect), Amazon Pay |
-| `HostedFields` (`10`) | Inline card iframes via provider SDK | Stripe Elements, Braintree Hosted Fields |
-| `Widget` (`20`) | Embedded widget or express wallet | Apple Pay, Google Pay, PayPal Buttons, Klarna |
-| `DirectForm` (`30`) | Direct form fields (invoice deferred until validation passes) | Purchase Order (checkout), Manual Payment (backoffice only) |
+| `PaymentIntegrationType` | How It Works | Built-In Examples |
+|--------------------------|--------------|-------------------|
+| `Redirect` (`0`) | Redirects shopper to an external hosted payment page, then returns to `/checkout/return` | Stripe Checkout, Amazon Pay, **Mollie**, **Quickpay**, **Revolut** |
+| `HostedFields` (`10`) | Embeds PCI-compliant card iframes inline via provider SDK | Stripe Elements, Stripe Card Elements, Braintree Hosted Fields, WorldPay Access Checkout |
+| `Widget` (`20`) | Renders an embedded wallet button or local payment widget | Apple Pay, Google Pay, PayPal Buttons, Klarna, **Shop Pay**, Braintree EU local methods |
+| `DirectForm` (`30`) | Renders server-defined form fields (invoice deferred until validation passes) | Purchase Order (checkout), Manual Payment (backoffice only) |
 
-Methods with `IsExpressCheckout = true` skip address/shipping forms and create + capture the order in one call ([Express Checkout](express-checkout.md)).
+Methods with `IsExpressCheckout = true` appear at the top of checkout, skip address/shipping forms, and create + capture the order in one call. See [Express Checkout](./express-checkout.md).
 
-## Guest Checkout, Post-Payment & Recovery
+## Guest Checkout, Digital Products & Security
 
-- **Guest vs account:** Physical orders need only an email (auto-creates a `Customer`). Digital products require an Umbraco member account, enforced server-side via `BasketHasDigitalProductsAsync` ([Checkout Authentication](checkout-authentication.md)).
-- **Confirmation security:** Validates the `ConfirmationToken` cookie against `invoiceId`, sends `no-store` cache headers, and clears the `BasketId` cookie + `merchello:Basket` per-request cache before rendering or redirecting.
-- **Custom redirect & downloads:** `CheckoutSettings.ConfirmationRedirectUrl` redirects to `{url}?invoiceId={id}&invoiceNumber={number}`. `DigitalDeliveryMethod.InstantDownload` displays download links immediately ([Digital Products](../products/digital-products.md)).
-- **Post-purchase & recovery:** Optionally routes through `/checkout/post-purchase/{invoiceId}` before confirmation. `IAbandonedCheckoutService` is registered by default; `/checkout/recover/{token}` restores abandoned baskets ([Abandoned Cart Recovery](abandoned-cart.md)).
+- **Guest vs. member accounts:** Physical orders only require an email address (a `Customer` record is auto-created at invoice creation). Digital products require an Umbraco member account — enforced server-side via `BasketHasDigitalProductsAsync` ([Checkout Authentication](./checkout-authentication.md)).
+- **Confirmation security:** `/checkout/confirmation/{invoiceId}` and `/checkout/post-purchase/{invoiceId}` require a Data Protection-signed, time-bound `Merchello.ConfirmationToken` cookie bound to `invoiceId` and send `Cache-Control: no-store` headers so shared browsers cannot inspect past orders.
+- **Custom redirect & downloads:** Set `Merchello:Checkout:ConfirmationRedirectUrl` to send completed shoppers to your own thank-you page (`{url}?invoiceId={id}&invoiceNumber={number}`). Products using `DigitalDeliveryMethod.InstantDownload` show download links directly on confirmation ([Digital Products](../products/digital-products.md)).
+- **Post-purchase & recovery:** Eligible logged-in shoppers with a vaulted payment method can see one-click post-purchase offers at `/checkout/post-purchase/{invoiceId}` before confirmation. Abandoned carts restore via `/checkout/recover/{token}` ([Abandoned Cart Recovery](./abandoned-cart.md)).
+
+??? info "Reference: Internal Controllers & Services"
+    | Layer | Role | Source |
+    |-------|------|--------|
+    | `CheckoutContentFinder` | Maps `/checkout/*` to virtual `MerchelloCheckoutPage` | [CheckoutContentFinder.cs](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello/Routing/CheckoutContentFinder.cs) |
+    | `MerchelloCheckoutController` | Umbraco `RenderController` building `CheckoutViewModel` and rendering RCL views | [MerchelloCheckoutController.cs](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello/Controllers/MerchelloCheckoutController.cs) |
+    | `CheckoutApiController` | Public JSON API at `/api/merchello/checkout` | [CheckoutApiController.cs](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello/Controllers/CheckoutApiController.cs) |
+    | `CheckoutPaymentsApiController` | Payment, express checkout, and widget routes on `/api/merchello/checkout` | [CheckoutPaymentsApiController.cs](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello/Controllers/CheckoutPaymentsApiController.cs) |
+    | `CheckoutLogApiController` | Client-side checkout log ingestion (`POST /api/merchello/checkout/log`) | [CheckoutLogApiController.cs](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello/Controllers/CheckoutLogApiController.cs) |
+    | `ICheckoutService` | Basket math, order grouping, addresses, shipping, initialization, confirmation | [ICheckoutService.cs](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Checkout/Services/Interfaces/ICheckoutService.cs) |
+    | `ICheckoutSessionService` | Per-basket `HttpContext.Session` state | [ICheckoutSessionService.cs](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Checkout/Services/Interfaces/ICheckoutSessionService.cs) |
+
+## Next Steps
+
+- [Customizing Views](./checkout-razor.md) — branding, analytics hooks, named Razor slots, and view overrides
+- [Express Checkout](./express-checkout.md) — enable Apple Pay, Google Pay, and PayPal in 3 steps
+- [Payment Providers](../payments/payment-providers.md) — configure Stripe, PayPal, Braintree, WorldPay, Mollie, Quickpay, Revolut, Shop Pay, or Amazon Pay
+- [Shipping Overview](../shipping/shipping-overview.md) — set up flat-rate rules and live carrier rates

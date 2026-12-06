@@ -1,8 +1,15 @@
+---
+description: Sell downloadable files in Merchello with HMAC-SHA256 signed download links, expiry and download count limits, member authentication, and automatic order completion.
+---
+
 # Digital Products
 
-Digital products sell downloadable files stored in the Umbraco Media Library (ebooks, software, audio, etc.) with HMAC-SHA256 signed links, expiry/download limits, and automatic order completion.
+Digital products sell downloadable files stored in the Umbraco Media Library (ebooks, software installers, audio, license PDFs, etc.) with HMAC-SHA256 signed links, configurable expiry and download limits, and automatic order completion upon payment.
 
-> **Invariant:** Store all digital settings in `ProductRoot.ExtendedData` via `Constants.ExtendedDataKeys` — never add model properties for them. Digital products require a customer account (no guest checkout) and cannot use variant options (`IsVariant = true`); use add-on options (`IsVariant = false`) with `PriceAdjustment`, `CostAdjustment`, and `SkuSuffix` instead.
+!!! warning "Digital product invariants"
+    - Store all digital settings in `ProductRoot.ExtendedData` via `Constants.ExtendedDataKeys` (or `ProductRootDigitalExtensions`) — never add custom model properties for them.
+    - Digital products **require a customer account** (guest checkout is blocked server-side).
+    - Digital products **cannot use variant options** (`IsVariant = true`). Use add-on options (`IsVariant = false`) with `PriceAdjustment`, `CostAdjustment`, and `SkuSuffix` instead.
 
 Sources: [ProductRootDigitalExtensions.cs](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/DigitalProducts/Extensions/ProductRootDigitalExtensions.cs), [IDigitalProductService.cs](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/DigitalProducts/Services/Interfaces/IDigitalProductService.cs).
 
@@ -24,12 +31,12 @@ Sources: [ProductRootDigitalExtensions.cs](https://github.com/YodasMyDad/Merchel
 ```
 
 - **`Merchello:Store:WebsiteUrl`** — required base URL used to build `DownloadLink.DownloadUrl` at runtime (safe behind reverse proxies).
-- **`Merchello:DownloadTokenSecret`** — required HMAC-SHA256 signing key (minimum 32 characters).
-- **`DefaultDownloadLinkExpiryDays`** (`30`) / **`DefaultMaxDownloadsPerLink`** (`0` = unlimited) — store-level defaults.
+- **`Merchello:DownloadTokenSecret`** — required HMAC-SHA256 signing key (minimum 32 characters). Store this in user secrets or environment variables in production.
+- **`DefaultDownloadLinkExpiryDays`** (`30`) and **`DefaultMaxDownloadsPerLink`** (`0` = unlimited) — store-level defaults used when a product does not specify its own overrides.
 
 ## Configuring a Digital Product
 
-Set `ProductRoot.IsDigitalProduct = true` (no warehouses or shipping required), then read/write settings through `ProductRootDigitalExtensions`:
+Set `ProductRoot.IsDigitalProduct = true` (no warehouses or shipping options are needed), then read and write settings through `ProductRootDigitalExtensions`:
 
 ```csharp
 using Merchello.Core.DigitalProducts.Extensions;
@@ -42,32 +49,32 @@ productRoot.SetMaxDownloadsPerLink(5);     // 0 = unlimited
 
 var method = productRoot.GetDigitalDeliveryMethod();
 var fileIds = productRoot.GetDigitalFileIds();
-var expiryDays = productRoot.GetDownloadLinkExpiryDays();
-var maxDownloads = productRoot.GetMaxDownloadsPerLink();
-var hasFiles = productRoot.HasDigitalFiles();
+int? expiryDays = productRoot.GetDownloadLinkExpiryDays(); // null = use store default (30)
+int maxDownloads = productRoot.GetMaxDownloadsPerLink();   // 0 = unlimited
+bool hasFiles = productRoot.HasDigitalFiles();
 ```
 
 ### Delivery Methods and `ExtendedData` Keys
 
-- **`DigitalDeliveryMethod.InstantDownload` (`0`)** — links display on the order confirmation page and are emailed.
-- **`DigitalDeliveryMethod.EmailDelivered` (`1`)** — links are delivered by email only (useful for license keys or controlled access).
+- **`DigitalDeliveryMethod.InstantDownload` (`0`)** — links appear immediately on the order confirmation page and are included in the confirmation email.
+- **`DigitalDeliveryMethod.EmailDelivered` (`1`)** — links are sent by email only (useful for controlled access or manual fulfillment workflows).
 
-| `Constants.ExtendedDataKeys` | Stored Value | Extension Default |
-|------------------------------|--------------|-------------------|
-| `DigitalDeliveryMethod` | `"InstantDownload"` or `"EmailDelivered"` | `InstantDownload` |
-| `DigitalFileIds` | JSON array of Umbraco media GUID strings | `[]` |
-| `DownloadLinkExpiryDays` | Integer string (`"0"` = never expires) | `30` |
-| `MaxDownloadsPerLink` | Integer string (`"0"` = unlimited) | `0` |
+| `Constants.ExtendedDataKeys` | Stored Value | Extension Return Type & Default |
+|------------------------------|--------------|---------------------------------|
+| `DigitalDeliveryMethod` | `"InstantDownload"` or `"EmailDelivered"` | `DigitalDeliveryMethod` — `InstantDownload` |
+| `DigitalFileIds` | JSON array of Umbraco media GUID strings | `List<string>` — `[]` |
+| `DownloadLinkExpiryDays` | Integer string (`"0"` = never expires) | `int?` — `null` (falls back to `Merchello:DefaultDownloadLinkExpiryDays` = `30` at link creation) |
+| `MaxDownloadsPerLink` | Integer string (`"0"` = unlimited) | `int` — `0` (unlimited) |
 
 ## `IDigitalProductService`
 
-Download links are persisted in the `merchelloDownloadLinks` table (`DownloadUrl` is computed at runtime).
+Download links are persisted in the `merchelloDownloadLinks` table (`DownloadUrl` is computed dynamically from `WebsiteUrl`).
 
 | Method | Purpose |
 |--------|---------|
 | `CreateDownloadLinksAsync(parameters, ct)` | Idempotently creates links for all digital items on an invoice (returns existing links if already created) |
 | `ValidateDownloadTokenAsync(parameters, ct)` | Verifies token format, HMAC-SHA256 signature, customer ownership, expiry, and download count |
-| `RecordDownloadAsync(downloadLinkId, ct)` | Increments `DownloadCount` and sets `LastDownloadUtc` |
+| `RecordDownloadAsync(downloadLinkId, ct)` | Increments `DownloadCount` and updates `LastDownloadUtc` |
 | `GetCustomerDownloadsAsync(parameters, ct)` | Returns a customer's links (`IncludeExpired` optional, ordered newest first) |
 | `GetInvoiceDownloadsAsync(invoiceId, ct)` | Returns all links for an invoice (including expired, ordered by `FileName`) |
 | `IsDigitalOnlyInvoiceAsync(invoiceId, ct)` | Returns `true` if the invoice has products and none are physical |
@@ -75,7 +82,7 @@ Download links are persisted in the `merchelloDownloadLinks` table (`DownloadUrl
 
 ## Download Security and Endpoints
 
-`DownloadsController` serves files and customer download lists under `/api/merchello/downloads` (see also [Downloads API](../api/downloads-api.md)):
+`DownloadsController` serves files and customer download lists under `/api/merchello/downloads` (see [Downloads API](../api/downloads-api.md)):
 
 | Method | Endpoint | Description |
 |--------|----------|-------------|
@@ -83,14 +90,14 @@ Download links are persisted in the `merchelloDownloadLinks` table (`DownloadUrl
 | `GET` | `/api/merchello/downloads/customer?includeExpired=false` | Lists downloads for the authenticated customer |
 | `GET` | `/api/merchello/downloads/invoice/{invoiceId}` | Lists downloads for an invoice (verifies customer owns the invoice) |
 
-Security layers enforced on download requests:
+Security layers enforced on every download request:
 
-1. **Authentication & ownership:** `[Authorize]` resolves the logged-in member to a `Customer` and enforces `link.CustomerId == customer.Id`.
-2. **HMAC-SHA256 tokens:** Tokens use `{linkId:N}-{urlSafeBase64Signature}` signed over `{link.Id}:{link.CustomerId}:{link.MediaId}` and compared with `CryptographicOperations.FixedTimeEquals`.
+1. **Authentication & ownership:** `[Authorize]` resolves the logged-in Umbraco member to a `Customer` and enforces `link.CustomerId == customer.Id`.
+2. **HMAC-SHA256 tokens:** Tokens use `{linkId:N}-{urlSafeBase64Signature}` signed over `{link.Id}:{link.CustomerId}:{link.MediaId}` and verified with `CryptographicOperations.FixedTimeEquals`.
 3. **Rate limiting:** Fixed-window `"downloads"` policy allows **30 requests/minute** (queue limit 5, oldest-first).
 4. **Path traversal & limits:** Resolved file paths must stay inside `wwwroot`; expired links return `404` and exhausted limits return `403`.
 
-Example `DownloadLinkDto` response item:
+Example `DownloadLinkDto` item:
 
 ```json
 {
@@ -110,15 +117,15 @@ Example `DownloadLinkDto` response item:
 
 ## Automatic Order Completion
 
-`DigitalProductPaymentHandler` (`[NotificationHandlerPriority(1500)]`) handles `PaymentCreatedNotification`. When `PaymentSuccess` is `true` and the invoice reaches `InvoicePaymentStatus.Paid`, it:
+`DigitalProductPaymentHandler` (`[NotificationHandlerPriority(1500)]`) listens for `PaymentCreatedNotification`. When `PaymentSuccess` is `true` and the invoice reaches `InvoicePaymentStatus.Paid`, it:
 
-1. Calls `CreateDownloadLinksAsync()` for digital items.
+1. Calls `CreateDownloadLinksAsync()` for all digital items on the invoice.
 2. Auto-completes all orders on the invoice (`OrderStatus.Completed`) when `IsDigitalOnlyInvoiceAsync()` is `true`.
-3. Publishes `DigitalProductDeliveredNotification` (for email/webhook delivery) whenever the invoice contains digital products with files.
+3. Publishes `DigitalProductDeliveredNotification` (for email and webhook delivery) whenever the invoice includes digital products with files.
 
 ## Supported Content Types
 
-`DownloadsController` maps media file extensions automatically:
+`DownloadsController` maps common file extensions automatically:
 
 | Extension | Content Type |
 |-----------|--------------|
@@ -130,3 +137,9 @@ Example `DownloadLinkDto` response item:
 | `.doc` / `.docx` | `application/msword` / `application/vnd.openxmlformats-officedocument.wordprocessingml.document` |
 | `.xls` / `.xlsx` | `application/vnd.ms-excel` / `application/vnd.openxmlformats-officedocument.spreadsheetml.sheet` |
 | Other | `application/octet-stream` |
+
+## Related Guides
+
+- [Products Overview](./products-overview.md) — `ProductRoot` and add-on options
+- [Downloads API](../api/downloads-api.md) — download endpoint schemas
+- [Checkout Authentication](../checkout/checkout-authentication.md) — how member sign-in is enforced for digital products

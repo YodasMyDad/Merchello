@@ -1,3 +1,7 @@
+---
+description: How Merchello builds and serves its backoffice bundle, self-hosted checkout-app.js, Tailwind CSS, static checkout scripts, and 10 standalone IIFE payment adapters.
+---
+
 # Checkout Frontend Asset Pipeline
 
 Merchello uses two separate Vite/TypeScript frontend pipelines with different bundling and serving strategies:
@@ -48,7 +52,7 @@ src/Merchello/
         confirmation.js              # Order confirmation page helper
         post-purchase.js             # Post-purchase upsell page helper
     scripts/
-      build-checkout-adapters.mjs    # Compiles all 9 TS adapters as standalone IIFE scripts
+      build-checkout-adapters.mjs    # Compiles all 10 TS adapters as standalone IIFE scripts
     vite.config.ts                   # Backoffice build
     vite.checkout.config.ts          # Self-contained checkout-app.js build
   wwwroot/App_Plugins/Merchello/     # Generated build output (DO NOT edit)
@@ -145,3 +149,9 @@ On load, `checkout-app.js`:
 | `src/Merchello/Client/public/` | Static helper scripts (`analytics.js`, `confirmation.js`, `post-purchase.js`) and images |
 | `src/Merchello/Styles/checkout.css` | Tailwind CSS input for checkout |
 | `src/Merchello/Client/src/bundle.manifests.ts` | Backoffice UI entry point |
+
+## Related Guides
+
+- [Customizing Checkout Views](../checkout/checkout-razor.md)
+- [Creating Custom Payment Providers](../extending/creating-payment-providers.md)
+- [Backoffice Overview](../backoffice/backoffice-overview.md)

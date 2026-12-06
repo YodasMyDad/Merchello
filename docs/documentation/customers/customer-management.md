@@ -1,3 +1,7 @@
+---
+description: How Merchello creates and matches customers at checkout, links Umbraco members, and manages B2B account terms and tags.
+---
+
 # Customer Management
 
 Merchello creates and matches customers automatically at checkout—no storefront registration code is required.
