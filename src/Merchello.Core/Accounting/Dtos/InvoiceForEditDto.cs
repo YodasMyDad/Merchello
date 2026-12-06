@@ -19,6 +19,10 @@ public class InvoiceForEditDto
     public string? CannotEditReason { get; set; }
     public string CurrencySymbol { get; set; } = string.Empty;
     public string CurrencyCode { get; set; } = string.Empty;
+    public string StoreCurrencyCode { get; set; } = string.Empty;
+    public string StoreCurrencySymbol { get; set; } = string.Empty;
+    public decimal? PricingExchangeRate { get; set; }
+    public decimal? TotalInStoreCurrency { get; set; }
 
     /// <summary>
     /// All orders with their line items

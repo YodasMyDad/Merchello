@@ -2,7 +2,7 @@ import { LitElement, html, css, nothing } from "@umbraco-cms/backoffice/external
 import { customElement, state, property } from "@umbraco-cms/backoffice/external/lit";
 import { UmbElementMixin } from "@umbraco-cms/backoffice/element-api";
 import { MerchelloApi } from "@api/merchello-api.js";
-import { formatShortDate } from "@shared/utils/formatting.js";
+import { formatCurrency, formatShortDate } from "@shared/utils/formatting.js";
 import type { PaymentLinkInfoDto, PaymentLinkProviderDto } from "@payment-providers/types/payment-providers.types.js";
 
 /**
@@ -12,6 +12,9 @@ import type { PaymentLinkInfoDto, PaymentLinkProviderDto } from "@payment-provid
 @customElement("merchello-payment-link-panel")
 export class MerchelloPaymentLinkPanelElement extends UmbElementMixin(LitElement) {
   @property({ type: String }) invoiceId: string = "";
+  @property({ type: String }) currencyCode: string = "";
+  @property({ type: String }) currencySymbol: string = "";
+  @property({ type: Number }) balanceDue: number = 0;
 
   @state() private _providers: PaymentLinkProviderDto[] = [];
   @state() private _linkInfo: PaymentLinkInfoDto | null = null;
@@ -315,7 +318,14 @@ export class MerchelloPaymentLinkPanelElement extends UmbElementMixin(LitElement
 
     return html`
       <div class="payment-link-panel">
-        <h3>Payment Link</h3>
+        <div class="panel-header-row">
+          <h3>Payment Link</h3>
+          ${this.currencyCode && this.balanceDue > 0 && !this._linkInfo?.isPaid
+            ? html`<span class="link-amount-badge">
+                Charges ${formatCurrency(this.balanceDue, this.currencyCode, this.currencySymbol)} (${this.currencyCode})
+              </span>`
+            : nothing}
+        </div>
 
         ${this._errorMessage
           ? html`
@@ -357,6 +367,20 @@ export class MerchelloPaymentLinkPanelElement extends UmbElementMixin(LitElement
       margin: 0;
       font-size: 1rem;
       font-weight: 600;
+    }
+
+    .panel-header-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: var(--uui-size-space-2);
+      flex-wrap: wrap;
+    }
+
+    .link-amount-badge {
+      font-size: 0.8125rem;
+      font-weight: 500;
+      color: var(--uui-color-text-alt);
     }
 
     .error {

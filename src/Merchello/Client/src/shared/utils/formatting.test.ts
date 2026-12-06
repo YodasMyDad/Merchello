@@ -8,6 +8,8 @@ import {
   formatDate,
   formatDateTime,
   formatRelativeDate,
+  getCurrencyDecimalPlaces,
+  getCurrencyStep,
 } from "@shared/utils/formatting.js";
 
 describe("formatting utilities", () => {
@@ -36,6 +38,42 @@ describe("formatting utilities", () => {
       const result = formatCurrency(100, "INVALID", "$");
       expect(result).toContain("$");
       expect(result).toMatch(/100\.00/);
+    });
+
+    it("formats zero-decimal currencies (JPY, KRW) without decimal places", () => {
+      const jpy = formatCurrency(1500, "JPY");
+      expect(jpy).toMatch(/1[,.]?500/);
+      expect(jpy).not.toMatch(/\.00$/);
+
+      const krw = formatCurrency(25000, "KRW");
+      expect(krw).toMatch(/25[,.]?000/);
+      expect(krw).not.toMatch(/\.00$/);
+    });
+
+    it("formats three-decimal currencies (KWD, BHD) with three decimal places", () => {
+      const kwd = formatCurrency(12.345, "KWD");
+      expect(kwd).toMatch(/12\.345/);
+
+      const bhd = formatCurrency(5.5, "BHD");
+      expect(bhd).toMatch(/5\.500/);
+    });
+  });
+
+  describe("getCurrencyDecimalPlaces and getCurrencyStep", () => {
+    it("returns ISO 4217 precision for 0, 2, and 3 decimal currencies", () => {
+      expect(getCurrencyDecimalPlaces("JPY")).toBe(0);
+      expect(getCurrencyDecimalPlaces("KRW")).toBe(0);
+      expect(getCurrencyDecimalPlaces("USD")).toBe(2);
+      expect(getCurrencyDecimalPlaces("GBP")).toBe(2);
+      expect(getCurrencyDecimalPlaces("KWD")).toBe(3);
+      expect(getCurrencyDecimalPlaces("BHD")).toBe(3);
+    });
+
+    it("returns matching HTML input step values", () => {
+      expect(getCurrencyStep("JPY")).toBe("1");
+      expect(getCurrencyStep("USD")).toBe("0.01");
+      expect(getCurrencyStep("EUR")).toBe("0.01");
+      expect(getCurrencyStep("KWD")).toBe("0.001");
     });
   });
 

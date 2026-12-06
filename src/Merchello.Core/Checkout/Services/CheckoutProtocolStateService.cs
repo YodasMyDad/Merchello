@@ -95,8 +95,10 @@ public class CheckoutProtocolStateService(
 
         // Map to protocol state
         var effectiveStoreCurrency = (await GetEffectiveSettingsAsync(cancellationToken)).StoreCurrencyCode;
-        var currencyCode = basket.Currency ?? effectiveStoreCurrency;
-        var displayRate = await ResolveDisplayRateAsync(currencyCode, effectiveStoreCurrency, cancellationToken);
+        var requestedCurrencyCode = string.IsNullOrWhiteSpace(basket.Currency)
+            ? effectiveStoreCurrency
+            : basket.Currency.Trim().ToUpperInvariant();
+        var (currencyCode, displayRate) = await ResolveDisplayRateAsync(requestedCurrencyCode, effectiveStoreCurrency, cancellationToken);
 
         return new CheckoutSessionState
         {
@@ -445,27 +447,28 @@ public class CheckoutProtocolStateService(
             .ToList();
     }
 
-    private async Task<decimal> ResolveDisplayRateAsync(
+    private async Task<(string EffectiveCurrencyCode, decimal DisplayRate)> ResolveDisplayRateAsync(
         string currencyCode,
         string effectiveStoreCurrency,
         CancellationToken cancellationToken)
     {
         if (string.Equals(currencyCode, effectiveStoreCurrency, StringComparison.OrdinalIgnoreCase))
         {
-            return 1m;
+            return (effectiveStoreCurrency, 1m);
         }
 
         var rate = await exchangeRateCache.GetRateAsync(effectiveStoreCurrency, currencyCode, cancellationToken);
         if (rate is > 0m)
         {
-            return rate.Value;
+            return (currencyCode, rate.Value);
         }
 
         logger.LogWarning(
-            "No exchange rate available for protocol session display conversion {StoreCurrency}->{DisplayCurrency}; using 1.0 fallback.",
+            "No exchange rate available for protocol session display conversion {StoreCurrency}->{DisplayCurrency}; falling back to store currency {StoreCurrency}.",
             effectiveStoreCurrency,
-            currencyCode);
-        return 1m;
+            currencyCode,
+            effectiveStoreCurrency);
+        return (effectiveStoreCurrency, 1m);
     }
 
     private decimal ConvertAmountForDisplay(

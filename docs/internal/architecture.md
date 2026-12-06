@@ -115,6 +115,13 @@ Rates are stored as **presentment-to-store** (e.g., `1.25` means `1 GBP = 1.25 U
 - **Invoice:** `CurrencyCode`, `CurrencySymbol`, `StoreCurrencyCode`, `PricingExchangeRate`, `PricingExchangeRateSource`, `PricingExchangeRateTimestampUtc`, `Total`/`SubTotal`/`Tax`/`Discount` (presentment) + `*InStoreCurrency` (reporting).
 - **Order:** `ShippingOptionId` (`Guid.Empty` for dynamic), `ShippingProviderKey`, `ShippingServiceCode`, `ShippingServiceName`, `ShippingServiceCategory`, `ShippingCost`/`ShippingCostInStoreCurrency`, `QuotedShippingCost`, `QuotedAt`, `DeliveryDateSurcharge`/`DeliveryDateSurchargeInStoreCurrency`.
 - **LineItem:** `Amount`/`AmountInStoreCurrency`, `Cost`/`CostInStoreCurrency` (COGS; add-on cost from `ExtendedData["CostAdjustment"]`).
+- **AbandonedCheckout:** `CurrencyCode`, `CurrencySymbol`, `BasketTotal` (customer display currency), `BasketTotalInStoreCurrency` (canonical store currency for analytics/totals).
+
+### Enterprise Multi-Currency Guardrails
+- **Runtime store currency:** Always resolve store currency from `IMerchelloStoreSettingsService.GetRuntimeSettings().Merchello.StoreCurrencyCode` (with `IOptions<MerchelloSettings>` fallback) — never assume static startup `StoreCurrencyCode` when backoffice store settings can change at runtime.
+- **Payment currency validation & settlement backfill:** `PaymentService.RecordPaymentAsync()` fails closed when `CurrencyCode != invoice.CurrencyCode`, and on duplicate `TransactionId` backfills missing settlement (`SettlementCurrencyCode`, `SettlementExchangeRate`, `SettlementAmount`, `SettlementExchangeRateSource`) and risk fields. `CalculatePaymentStatus()` never sums raw foreign `Payment.Amount` into store totals when `AmountInStoreCurrency` is null.
+- **Provider currency quirks:** Stripe multiplies `UGX`/`ISK` whole units by `100` and rounds 3-decimal currencies (`BHD`/`JOD`/`KWD`/`OMR`/`TND`) to the nearest `10` minor units; PayPal treats `HUF`/`TWD` (plus `JPY`/`KRW`) as zero-decimal; Braintree routes multi-currency merchant accounts via `merchantAccountIdsByCurrency` and fails closed on unmapped currencies; WorldPay requires `currencyCode` for partial capture/refund and parses webhook `exponent`.
+- **Unpaid invoice currency invalidation:** `BasketMatchesInvoice` rejects reusing an unpaid invoice when `basket.Currency != invoice.CurrencyCode`. Checkout entry points sync `basket.Currency` from `IStorefrontContextService.GetCurrencyContextAsync()` before invoice lookup/creation.
 
 ## 5. Checkout Flow & Asset Pipeline
 

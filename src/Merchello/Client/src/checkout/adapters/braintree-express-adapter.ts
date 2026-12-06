@@ -13,6 +13,7 @@ import {
   type ApplePayPaymentLike,
   extractApplePayCustomerData,
   formatFixedSdkAmount,
+  getCurrencyDecimalPlaces,
   getCustomerContext,
   loadScript,
   requestExpressQuote,
@@ -369,7 +370,10 @@ async function renderPayPal(
     createOrder: () =>
       ppInstance.createPayment({
         flow: "checkout",
-        amount: config.amount,
+        amount: formatFixedSdkAmount(
+          config.amount,
+          getCurrencyDecimalPlaces(config.currency, config.decimalPlaces),
+        ),
         currency: config.currency,
         intent: "capture",
         enableShippingAddress: config.isDigitalOnly !== true,
@@ -445,11 +449,16 @@ async function renderApplePay(
     evt.preventDefault();
     if (checkout?.isProcessing) return;
 
-    const decimals = Number.isFinite(config.decimalPlaces) ? config.decimalPlaces : 2;
+    const decimals = getCurrencyDecimalPlaces(
+      config.currency,
+      Number.isFinite(config.decimalPlaces) ? config.decimalPlaces : 2,
+    );
     let selectedShippingKey: string | undefined;
     let lastContact: ApplePayContactLike | undefined;
 
     const paymentRequest = applePayInstance.createPaymentRequest({
+      countryCode: String(sdkConfig.countryCode || config.country || "US"),
+      currencyCode: String(config.currency || sdkConfig.currency || ""),
       total: {
         label: storeLabel,
         amount: formatFixedSdkAmount(config.amount, decimals),
@@ -526,7 +535,7 @@ async function renderApplePay(
         status: quote.success && quote.isShippable ? ApplePayCtor.STATUS_SUCCESS : ApplePayCtor.STATUS_FAILURE,
         newTotal: {
           label: storeLabel,
-          amount: formatFixedSdkAmount(quote.total || config.amount, quote.decimalPlaces ?? decimals),
+          amount: formatFixedSdkAmount(quote.total ?? config.amount, quote.decimalPlaces ?? decimals),
         },
       });
     };

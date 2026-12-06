@@ -11,6 +11,7 @@ using Merchello.Core.Accounting.Services.Interfaces;
 using MerchelloAddress = Merchello.Core.Locality.Models.Address;
 using Merchello.Core.Payments.Models;
 using Merchello.Core.Shared.Providers;
+using Merchello.Core.Shared.Services.Interfaces;
 using Microsoft.Extensions.Logging;
 
 namespace Merchello.Core.Payments.Providers.AmazonPay;
@@ -28,10 +29,12 @@ namespace Merchello.Core.Payments.Providers.AmazonPay;
 /// </remarks>
 public class AmazonPayPaymentProvider(
     IInvoiceService invoiceService,
-    ILogger<AmazonPayPaymentProvider> logger) : PaymentProviderBase
+    ILogger<AmazonPayPaymentProvider> logger,
+    ICurrencyService? currencyService = null) : PaymentProviderBase
 {
     private readonly IInvoiceService _invoiceService = invoiceService;
     private readonly ILogger<AmazonPayPaymentProvider> _logger = logger;
+    private readonly ICurrencyService? _currencyService = currencyService;
 
     private WebStoreClient? _client;
     private string? _publicKeyId;
@@ -302,7 +305,10 @@ public class AmazonPayPaymentProvider(
             return PaymentResult.Failed($"Unsupported currency for Amazon Pay: {request.CurrencyCode}");
         }
 
-        var amount = request.Amount ?? 0;
+        var rawAmount = request.Amount ?? 0m;
+        var amount = _currencyService != null && !string.IsNullOrWhiteSpace(request.CurrencyCode)
+            ? _currencyService.Round(rawAmount, request.CurrencyCode)
+            : rawAmount;
         if (amount <= 0)
         {
             return PaymentResult.Failed("Payment amount is required.");
@@ -367,6 +373,16 @@ public class AmazonPayPaymentProvider(
 
             var status = chargeResponse.StatusDetails?.State?.ToLowerInvariant();
             var transactionId = chargeResponse.ChargeId ?? completeResponse.ChargeId ?? checkoutSessionId;
+
+            var reportedCurrency = chargeResponse.CaptureAmount?.CurrencyCode
+                ?? chargeResponse.ChargeAmount?.CurrencyCode;
+            if (reportedCurrency.HasValue && reportedCurrency.Value != currency)
+            {
+                return PaymentResult.Failed(
+                    $"Amazon Pay charge currency ({reportedCurrency.Value}) does not match expected currency ({currency}).",
+                    "currency_mismatch");
+            }
+
             var chargedAmount = chargeResponse.CaptureAmount?.Amount
                 ?? chargeResponse.ChargeAmount?.Amount
                 ?? amount;
@@ -471,7 +487,10 @@ public class AmazonPayPaymentProvider(
     private static bool TryParseCurrency(string? currencyCode, out Currency currency)
     {
         if (!string.IsNullOrWhiteSpace(currencyCode) &&
-            Enum.TryParse(currencyCode, true, out Currency parsed))
+            currencyCode.Trim().Length == 3 &&
+            currencyCode.Trim().All(char.IsAsciiLetter) &&
+            Enum.TryParse(currencyCode.Trim(), true, out Currency parsed) &&
+            Enum.IsDefined(parsed))
         {
             currency = parsed;
             return true;

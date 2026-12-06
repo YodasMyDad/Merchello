@@ -67,9 +67,13 @@ public interface ICheckoutPaymentGuardService
     bool IsDigitalLineItem(LineItem lineItem);
 
     /// <summary>
-    /// Checks whether an existing unpaid invoice matches the express session's addresses and shipping cost.
+    /// Checks whether an existing unpaid invoice matches the express session's addresses, currency, and shipping cost.
     /// </summary>
-    bool ExpressInvoiceMatchesSession(Invoice invoice, CheckoutSession session, decimal expectedShippingTotal);
+    bool ExpressInvoiceMatchesSession(
+        Invoice invoice,
+        CheckoutSession session,
+        decimal expectedShippingTotal,
+        string? expectedCurrencyCode = null);
 
     /// <summary>
     /// Compares two addresses for value equality across checkout-relevant fields.

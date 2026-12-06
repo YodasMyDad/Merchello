@@ -207,6 +207,8 @@ export interface OrderListItemDto {
   daysUntilDue?: number | null;
   /** Outstanding balance due on this invoice */
   balanceDue?: number;
+  /** Outstanding balance due in store currency */
+  balanceDueInStoreCurrency?: number | null;
   /** Maximum fraud/risk score across all payments (0-100 scale). */
   maxRiskScore?: number | null;
   /** Source of the maximum risk score. */
@@ -662,6 +664,10 @@ export interface InvoiceForEditDto {
   cannotEditReason: string | null;
   currencySymbol: string;
   currencyCode: string;
+  storeCurrencyCode?: string;
+  storeCurrencySymbol?: string;
+  pricingExchangeRate?: number | null;
+  totalInStoreCurrency?: number | null;
   orders: OrderForEditDto[];
   /** Order-level discounts (coupons, etc.) - can be viewed and removed */
   orderDiscounts: DiscountLineItemDto[];

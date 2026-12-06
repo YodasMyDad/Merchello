@@ -63,9 +63,9 @@ public static class CsvAttachmentHelper
     /// <summary>
     /// Formats a decimal as currency for CSV.
     /// </summary>
-    public static string FormatCurrency(decimal value, string currencySymbol = "$")
+    public static string FormatCurrency(decimal value, string currencySymbol = "$", int decimalPlaces = 2)
     {
-        return $"{currencySymbol}{value.ToString("N2", CultureInfo.InvariantCulture)}";
+        return $"{currencySymbol}{value.ToString($"N{decimalPlaces}", CultureInfo.InvariantCulture)}";
     }
 
     /// <summary>

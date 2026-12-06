@@ -72,7 +72,9 @@ public class BasketCalculationService(
         // Resolve country code from settings if not provided
         var effectiveSettings = await GetEffectiveSettingsAsync(cancellationToken);
         var resolvedCountryCode = countryCode ?? effectiveSettings.DefaultShippingCountry ?? "US";
-        var stateCode = basket.ShippingAddress.CountyState.RegionCode;
+        var stateCode = !string.IsNullOrWhiteSpace(parameters.RegionCode)
+            ? parameters.RegionCode
+            : basket.ShippingAddress.CountyState.RegionCode;
         basket.IsTaxEstimated = false;
         basket.TaxEstimationReason = null;
 

@@ -6,6 +6,8 @@ export interface RefundModalData {
   payment: PaymentDto;
   /** Suggested refund amount (e.g., overpayment credit due). If provided, defaults the amount field. */
   suggestedRefundAmount?: number;
+  storeCurrencyCode?: string;
+  storeCurrencySymbol?: string;
 }
 
 export interface RefundModalValue {

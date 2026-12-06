@@ -5,10 +5,12 @@ using Merchello.Core.Payments.Models;
 using Merchello.Core.Payments.Providers;
 using Merchello.Core.Payments.Providers.Interfaces;
 using Merchello.Core.Payments.Services.Parameters;
+using Merchello.Core.Settings.Services.Interfaces;
 using Merchello.Core.Shared.Extensions;
 using Merchello.Core.Shared.Models;
 using Merchello.Core.Shared.Dtos;
 using Merchello.Core.Shared.Providers;
+using Merchello.Core.Shared.Services.Interfaces;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.Extensions.Options;
@@ -27,9 +29,25 @@ public class PaymentProvidersApiController(
     IPaymentProviderManager providerManager,
     IOptions<MerchelloSettings> merchelloSettings,
     IMediaService mediaService,
-    MediaUrlGeneratorCollection mediaUrlGenerators) : MerchelloApiControllerBase
+    MediaUrlGeneratorCollection mediaUrlGenerators,
+    IMerchelloStoreSettingsService? storeSettingsService = null,
+    ICurrencyService? currencyService = null) : MerchelloApiControllerBase
 {
     private readonly MerchelloSettings _settings = merchelloSettings.Value;
+
+    private async Task<string> GetStoreCurrencyCodeAsync(CancellationToken ct)
+    {
+        if (storeSettingsService != null)
+        {
+            var runtime = await storeSettingsService.GetRuntimeSettingsAsync(ct);
+            if (!string.IsNullOrWhiteSpace(runtime.Merchello.StoreCurrencyCode))
+            {
+                return runtime.Merchello.StoreCurrencyCode;
+            }
+        }
+
+        return _settings.StoreCurrencyCode;
+    }
 
     /// <summary>
     /// Get all available payment providers discovered from assemblies
@@ -310,11 +328,12 @@ public class PaymentProvidersApiController(
         var returnUrl = $"{baseUrl}/umbraco#/merchello/payment-providers?test-return=true&sessionId={testInvoiceId}";
         var cancelUrl = $"{baseUrl}/umbraco#/merchello/payment-providers?test-cancel=true&sessionId={testInvoiceId}";
 
+        var storeCurrency = await GetStoreCurrencyCodeAsync(cancellationToken);
         var paymentRequest = new PaymentRequest
         {
             InvoiceId = testInvoiceId,
             Amount = request.Amount,
-            Currency = request.CurrencyCode ?? _settings.StoreCurrencyCode,
+            Currency = string.IsNullOrWhiteSpace(request.CurrencyCode) ? storeCurrency : request.CurrencyCode.Trim().ToUpperInvariant(),
             ReturnUrl = returnUrl,
             CancelUrl = cancelUrl,
             Description = "Test payment session",
@@ -393,6 +412,7 @@ public class PaymentProvidersApiController(
 
         try
         {
+            var storeCurrency = await GetStoreCurrencyCodeAsync(cancellationToken);
             var processRequest = new ProcessPaymentRequest
             {
                 InvoiceId = request.TestInvoiceId ?? Guid.NewGuid(),
@@ -402,6 +422,7 @@ public class PaymentProvidersApiController(
                 PaymentMethodToken = request.PaymentMethodToken,
                 FormData = request.FormData,
                 Amount = request.Amount,
+                CurrencyCode = string.IsNullOrWhiteSpace(request.CurrencyCode) ? storeCurrency : request.CurrencyCode.Trim().ToUpperInvariant(),
                 IsTestMode = true // Skip features requiring production configuration
             };
 
@@ -438,10 +459,11 @@ public class PaymentProvidersApiController(
             return NotFound("Provider not found.");
         }
 
+        var storeCurrency = await GetStoreCurrencyCodeAsync(cancellationToken);
         var config = await provider.Provider.GetExpressCheckoutClientConfigAsync(
             methodAlias,
             amount,
-            _settings.StoreCurrencyCode,
+            storeCurrency,
             cancellationToken);
 
         if (config == null)
@@ -528,13 +550,14 @@ public class PaymentProvidersApiController(
             else
             {
                 // Try to generate payload from provider template
+                var storeCurrency = await GetStoreCurrencyCodeAsync(cancellationToken);
                 var parameters = new TestWebhookParameters
                 {
                     EventType = request.EventType,
                     TransactionId = request.TransactionId ?? $"test_{Guid.NewGuid():N}",
                     InvoiceId = request.InvoiceId ?? Guid.NewGuid(),
                     Amount = request.Amount,
-                    Currency = _settings.StoreCurrencyCode
+                    Currency = storeCurrency
                 };
 
                 (payload, headers) = await provider.Provider.GenerateTestWebhookPayloadAsync(parameters, cancellationToken);
@@ -571,7 +594,15 @@ public class PaymentProvidersApiController(
                 if (result.TransactionId != null)
                     response.ActionsPerformed.Add($"Transaction ID: {result.TransactionId}");
                 if (result.Amount.HasValue)
-                    response.ActionsPerformed.Add($"Amount: {result.Amount:C}");
+                {
+                    var amountCurrency = !string.IsNullOrWhiteSpace(result.CurrencyCode)
+                        ? result.CurrencyCode
+                        : await GetStoreCurrencyCodeAsync(cancellationToken);
+                    var formatted = currencyService != null
+                        ? currencyService.FormatAmount(result.Amount.Value, amountCurrency)
+                        : $"{result.Amount.Value:N2} {amountCurrency}";
+                    response.ActionsPerformed.Add($"Amount: {formatted}");
+                }
             }
         }
         catch (Exception ex)
@@ -616,11 +647,12 @@ public class PaymentProvidersApiController(
         try
         {
             // Create a payment link request with test data
+            var storeCurrency = await GetStoreCurrencyCodeAsync(cancellationToken);
             var linkRequest = new PaymentLinkRequest
             {
                 InvoiceId = Guid.NewGuid(), // Dummy invoice ID for testing
                 Amount = request.Amount > 0 ? request.Amount : 100.00m,
-                Currency = _settings.StoreCurrencyCode,
+                Currency = storeCurrency,
                 CustomerEmail = "test@example.com",
                 CustomerName = "Test Customer",
                 Description = "Test Payment Link",
@@ -832,6 +864,7 @@ public class PaymentProvidersApiController(
 
         try
         {
+            var storeCurrency = await GetStoreCurrencyCodeAsync(cancellationToken);
             var chargeRequest = new ChargeVaultedMethodRequest
             {
                 InvoiceId = Guid.NewGuid(), // Test invoice
@@ -839,7 +872,7 @@ public class PaymentProvidersApiController(
                 ProviderMethodId = request.ProviderMethodId,
                 ProviderCustomerId = request.ProviderCustomerId,
                 Amount = request.Amount,
-                CurrencyCode = request.CurrencyCode ?? _settings.StoreCurrencyCode,
+                CurrencyCode = string.IsNullOrWhiteSpace(request.CurrencyCode) ? storeCurrency : request.CurrencyCode.Trim().ToUpperInvariant(),
                 Description = "Test vault charge",
                 IdempotencyKey = $"test_{Guid.NewGuid():N}"
             };

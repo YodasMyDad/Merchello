@@ -3,6 +3,7 @@ import { customElement, property, state } from "@umbraco-cms/backoffice/external
 import { UmbElementMixin } from "@umbraco-cms/backoffice/element-api";
 import type { PickerProductRoot, PickerVariant } from "@shared/product-picker/product-picker.types.js";
 import { formatPriceRange } from "@shared/product-picker/product-picker.types.js";
+import { getCurrencyCode, getCurrencySymbol } from "@api/store-settings.js";
 import "@shared/product-picker/product-picker-variant-row.element.js";
 
 /**
@@ -21,7 +22,10 @@ export class MerchelloProductPickerListElement extends UmbElementMixin(LitElemen
   selectedIds: string[] = [];
 
   @property({ type: String })
-  currencySymbol = "£";
+  currencySymbol = "";
+
+  @property({ type: String })
+  currencyCode = "";
 
   @property({ type: Boolean })
   showImages = true;
@@ -100,7 +104,12 @@ export class MerchelloProductPickerListElement extends UmbElementMixin(LitElemen
   }
 
   private _renderPriceRange(root: PickerProductRoot) {
-    return formatPriceRange(root.minPrice, root.maxPrice, this.currencySymbol);
+    return formatPriceRange(
+      root.minPrice,
+      root.maxPrice,
+      this.currencySymbol || getCurrencySymbol(),
+      this.currencyCode || getCurrencyCode()
+    );
   }
 
   /**
@@ -168,7 +177,8 @@ export class MerchelloProductPickerListElement extends UmbElementMixin(LitElemen
                     <merchello-product-picker-variant-row
                       .variant=${variant}
                       .selected=${this.selectedIds.includes(variant.id)}
-                      .currencySymbol=${this.currencySymbol}
+                      .currencySymbol=${this.currencySymbol || getCurrencySymbol()}
+                      .currencyCode=${this.currencyCode || getCurrencyCode()}
                       .showImage=${this.showImages}
                       @select=${() => this._handleVariantSelect(variant)}
                     ></merchello-product-picker-variant-row>

@@ -4,6 +4,8 @@ import { UmbElementMixin } from "@umbraco-cms/backoffice/element-api";
 import { UMB_MODAL_MANAGER_CONTEXT, type UmbModalManagerContext } from "@umbraco-cms/backoffice/modal";
 import { UpsellTriggerType, type UpsellTriggerRuleDto } from "@upsells/types/upsell.types.js";
 import { MERCHELLO_PRODUCT_PICKER_MODAL } from "@shared/product-picker/product-picker-modal.token.js";
+import { getCurrencyCode, getCurrencySymbol } from "@api/store-settings.js";
+import { getCurrencyStep } from "@shared/utils/formatting.js";
 import { MERCHELLO_COLLECTION_PICKER_MODAL } from "@collections/modals/collection-picker-modal.token.js";
 import { MERCHELLO_PRODUCT_TYPE_PICKER_MODAL } from "@product-types/modals/product-type-picker-modal.token.js";
 import { MERCHELLO_SUPPLIER_PICKER_MODAL } from "@suppliers/modals/supplier-picker-modal.token.js";
@@ -139,7 +141,7 @@ export class MerchelloUpsellTriggerRuleBuilderElement extends UmbElementMixin(Li
     switch (rule.triggerType) {
       case UpsellTriggerType.SpecificProducts: {
         const modal = this.#modalManager.open(this, MERCHELLO_PRODUCT_PICKER_MODAL, {
-          data: { config: { currencySymbol: "", excludeProductIds: rule.triggerIds ?? [] } },
+          data: { config: { currencySymbol: getCurrencySymbol(), currencyCode: getCurrencyCode(), excludeProductIds: rule.triggerIds ?? [] } },
         });
         const result = await modal.onSubmit().catch(() => undefined);
         if (result?.selections?.length) {
@@ -380,7 +382,7 @@ export class MerchelloUpsellTriggerRuleBuilderElement extends UmbElementMixin(Li
             <div class="cart-value-grid">
               <uui-input
                 type="number"
-                step="0.01"
+                step=${getCurrencyStep()}
                 min="0"
                 label="Minimum cart value"
                 .value=${rule.min != null ? String(rule.min) : ""}
@@ -388,7 +390,7 @@ export class MerchelloUpsellTriggerRuleBuilderElement extends UmbElementMixin(Li
               ></uui-input>
               <uui-input
                 type="number"
-                step="0.01"
+                step=${getCurrencyStep()}
                 min="0"
                 label="Maximum cart value"
                 .value=${rule.max != null ? String(rule.max) : ""}
@@ -399,14 +401,14 @@ export class MerchelloUpsellTriggerRuleBuilderElement extends UmbElementMixin(Li
           : html`
             <uui-input
               type="number"
-              step="0.01"
+              step=${getCurrencyStep()}
               min="0"
               label=${rule.triggerType === UpsellTriggerType.MinimumCartValue ? "Minimum cart value" : "Maximum cart value"}
               .value=${rule.value != null ? String(rule.value) : ""}
               @input=${(e: Event) => this._handleCartValueChange(index, "value", (e.target as HTMLInputElement).value)}
             ></uui-input>
           `}
-        <div class="cart-value-help">Amount uses store currency.</div>
+        <div class="cart-value-help">Amount uses store currency (${getCurrencyCode()}).</div>
       </div>
     `;
   }

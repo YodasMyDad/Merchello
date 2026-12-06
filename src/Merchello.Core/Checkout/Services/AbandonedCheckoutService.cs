@@ -58,7 +58,7 @@ public class AbandonedCheckoutService(
 
             var displaySnapshot = basket != null
                 ? await ResolveBasketCurrencyAndTotalAsync(basket, ct)
-                : ((decimal BasketTotal, string CurrencyCode, string CurrencySymbol)?)null;
+                : ((decimal BasketTotal, decimal BasketTotalInStoreCurrency, string CurrencyCode, string CurrencySymbol)?)null;
 
             UpdateCheckoutFromBasket(existing, basket, email: null, displaySnapshot);
             await db.SaveChangesAsync(ct);
@@ -164,11 +164,11 @@ public class AbandonedCheckoutService(
                 if (isSqlite)
                 {
                     var minValue = (double)parameters.MinValue.Value;
-                    query = query.Where(ac => (double)ac.BasketTotal >= minValue);
+                    query = query.Where(ac => (double)(ac.BasketTotalInStoreCurrency ?? ac.BasketTotal) >= minValue);
                 }
                 else
                 {
-                    query = query.Where(ac => ac.BasketTotal >= parameters.MinValue.Value);
+                    query = query.Where(ac => (ac.BasketTotalInStoreCurrency ?? ac.BasketTotal) >= parameters.MinValue.Value);
                 }
             }
 
@@ -183,11 +183,11 @@ public class AbandonedCheckoutService(
                     : query.OrderBy(ac => ac.LastActivityUtc),
                 AbandonedCheckoutOrderBy.Total => parameters.Descending
                     ? (isSqlite
-                        ? query.OrderByDescending(ac => (double)ac.BasketTotal)
-                        : query.OrderByDescending(ac => ac.BasketTotal))
+                        ? query.OrderByDescending(ac => (double)(ac.BasketTotalInStoreCurrency ?? ac.BasketTotal))
+                        : query.OrderByDescending(ac => ac.BasketTotalInStoreCurrency ?? ac.BasketTotal))
                     : (isSqlite
-                        ? query.OrderBy(ac => (double)ac.BasketTotal)
-                        : query.OrderBy(ac => ac.BasketTotal)),
+                        ? query.OrderBy(ac => (double)(ac.BasketTotalInStoreCurrency ?? ac.BasketTotal))
+                        : query.OrderBy(ac => ac.BasketTotalInStoreCurrency ?? ac.BasketTotal)),
                 AbandonedCheckoutOrderBy.Email => parameters.Descending
                     ? query.OrderByDescending(ac => ac.Email)
                     : query.OrderBy(ac => ac.Email),
@@ -293,7 +293,8 @@ public class AbandonedCheckoutService(
                     abandoned.BasketId,
                     abandoned.Email,
                     abandoned.BasketTotal,
-                    abandoned.DateAbandoned ?? abandoned.DateCreated),
+                    abandoned.DateAbandoned ?? abandoned.DateCreated,
+                    abandoned.CurrencyCode),
                 ct);
         }
     }
@@ -343,7 +344,8 @@ public class AbandonedCheckoutService(
                     abandoned.Email,
                     abandoned.BasketTotal,
                     abandoned.DateAbandoned ?? abandoned.DateCreated,
-                    abandoned.DateRecovered ?? DateTime.UtcNow),
+                    abandoned.DateRecovered ?? DateTime.UtcNow,
+                    abandoned.CurrencyCode),
                 ct);
         }
     }
@@ -512,7 +514,8 @@ public class AbandonedCheckoutService(
                             abandoned.BasketId,
                             abandoned.Email,
                             abandoned.BasketTotal,
-                            abandoned.DateAbandoned ?? abandoned.DateCreated),
+                            abandoned.DateAbandoned ?? abandoned.DateCreated,
+                            abandoned.CurrencyCode),
                         ct);
                 }
             }
@@ -530,70 +533,120 @@ public class AbandonedCheckoutService(
         DateTime? to = null,
         CancellationToken ct = default)
     {
-        var currencySymbol = _merchelloSettings.CurrencySymbol;
-        var currencyCode = _merchelloSettings.StoreCurrencyCode;
+        var (currencyCode, currencySymbol) = await ResolveStoreCurrencyAsync(ct);
 
-        using var scope = efCoreScopeProvider.CreateScope();
-        var stats = await scope.ExecuteWithContextAsync(async db =>
+        List<(AbandonedCheckoutStatus Status, decimal BasketTotal, decimal? BasketTotalInStoreCurrency, string? CurrencyCode)> rows = [];
+        using (var scope = efCoreScopeProvider.CreateScope())
         {
-            var query = db.AbandonedCheckouts.AsNoTracking().AsQueryable();
-
-            if (from.HasValue)
+            await scope.ExecuteWithContextAsync(async db =>
             {
-                query = query.Where(ac => ac.DateCreated >= from.Value);
+                var query = db.AbandonedCheckouts.AsNoTracking().AsQueryable();
+
+                if (from.HasValue)
+                {
+                    query = query.Where(ac => ac.DateCreated >= from.Value);
+                }
+
+                if (to.HasValue)
+                {
+                    query = query.Where(ac => ac.DateCreated <= to.Value);
+                }
+
+                var projected = await query
+                    .Where(ac => ac.Status == AbandonedCheckoutStatus.Abandoned ||
+                                 ac.Status == AbandonedCheckoutStatus.Recovered ||
+                                 ac.Status == AbandonedCheckoutStatus.Converted)
+                    .Select(ac => new
+                    {
+                        ac.Status,
+                        ac.BasketTotal,
+                        ac.BasketTotalInStoreCurrency,
+                        ac.CurrencyCode
+                    })
+                    .ToListAsync(ct);
+
+                rows = projected
+                    .Select(x => (x.Status, x.BasketTotal, x.BasketTotalInStoreCurrency, x.CurrencyCode))
+                    .ToList();
+                return true;
+            });
+            scope.Complete();
+        }
+
+        // Resolve exchange rates once per distinct legacy currency lacking BasketTotalInStoreCurrency
+        var legacyRates = new Dictionary<string, decimal>(StringComparer.OrdinalIgnoreCase);
+        if (exchangeRateCache != null)
+        {
+            var legacyCurrencies = rows
+                .Where(r => !r.BasketTotalInStoreCurrency.HasValue &&
+                            !string.IsNullOrWhiteSpace(r.CurrencyCode) &&
+                            !string.Equals(r.CurrencyCode, currencyCode, StringComparison.OrdinalIgnoreCase))
+                .Select(r => r.CurrencyCode!.Trim().ToUpperInvariant())
+                .Distinct(StringComparer.OrdinalIgnoreCase);
+
+            foreach (var foreignCode in legacyCurrencies)
+            {
+                var rate = await exchangeRateCache.GetRateAsync(foreignCode, currencyCode, ct);
+                if (rate is > 0m)
+                {
+                    legacyRates[foreignCode] = rate.Value;
+                }
+            }
+        }
+
+        decimal ResolveStoreAmount((AbandonedCheckoutStatus Status, decimal BasketTotal, decimal? BasketTotalInStoreCurrency, string? CurrencyCode) row)
+        {
+            if (row.BasketTotalInStoreCurrency.HasValue)
+            {
+                return row.BasketTotalInStoreCurrency.Value;
             }
 
-            if (to.HasValue)
+            if (string.IsNullOrWhiteSpace(row.CurrencyCode) ||
+                string.Equals(row.CurrencyCode, currencyCode, StringComparison.OrdinalIgnoreCase))
             {
-                query = query.Where(ac => ac.DateCreated <= to.Value);
+                return row.BasketTotal;
             }
 
-            var abandoned = await query
-                .Where(ac => ac.Status == AbandonedCheckoutStatus.Abandoned ||
-                            ac.Status == AbandonedCheckoutStatus.Recovered ||
-                            ac.Status == AbandonedCheckoutStatus.Converted)
-                .CountAsync(ct);
-
-            var recovered = await query
-                .Where(ac => ac.Status == AbandonedCheckoutStatus.Recovered ||
-                            ac.Status == AbandonedCheckoutStatus.Converted)
-                .CountAsync(ct);
-
-            var converted = await query
-                .Where(ac => ac.Status == AbandonedCheckoutStatus.Converted)
-                .CountAsync(ct);
-
-            // Cast to double for SQLite compatibility (avoids ef_sum error)
-            var valueAbandoned = (decimal)await query
-                .Where(ac => ac.Status == AbandonedCheckoutStatus.Abandoned ||
-                            ac.Status == AbandonedCheckoutStatus.Recovered ||
-                            ac.Status == AbandonedCheckoutStatus.Converted)
-                .Select(ac => (double)ac.BasketTotal)
-                .SumAsync(ct);
-
-            var valueRecovered = (decimal)await query
-                .Where(ac => ac.Status == AbandonedCheckoutStatus.Converted)
-                .Select(ac => (double)ac.BasketTotal)
-                .SumAsync(ct);
-
-            return new AbandonedCheckoutStatsDto
+            if (legacyRates.TryGetValue(row.CurrencyCode.Trim(), out var rate))
             {
-                TotalAbandoned = abandoned,
-                TotalRecovered = recovered,
-                TotalConverted = converted,
-                RecoveryRate = abandoned > 0 ? Math.Round((decimal)recovered / abandoned * 100, 2) : 0,
-                ConversionRate = abandoned > 0 ? Math.Round((decimal)converted / abandoned * 100, 2) : 0,
-                TotalValueAbandoned = valueAbandoned,
-                TotalValueRecovered = valueRecovered,
-                FormattedValueAbandoned = FormatAmount(valueAbandoned, currencyCode, currencySymbol),
-                FormattedValueRecovered = FormatAmount(valueRecovered, currencyCode, currencySymbol),
-                CurrencyCode = currencyCode,
-                CurrencySymbol = currencySymbol
-            };
-        });
-        scope.Complete();
+                var converted = row.BasketTotal * rate;
+                return currencyService != null
+                    ? currencyService.Round(converted, currencyCode)
+                    : Math.Round(converted, 2, MidpointRounding.AwayFromZero);
+            }
 
-        return stats;
+            return 0m;
+        }
+
+        var abandoned = rows.Count;
+        var recovered = rows.Count(r => r.Status == AbandonedCheckoutStatus.Recovered ||
+                                        r.Status == AbandonedCheckoutStatus.Converted);
+        var convertedCount = rows.Count(r => r.Status == AbandonedCheckoutStatus.Converted);
+        var valueAbandoned = rows.Sum(ResolveStoreAmount);
+        var valueRecovered = rows
+            .Where(r => r.Status == AbandonedCheckoutStatus.Converted)
+            .Sum(ResolveStoreAmount);
+
+        if (currencyService != null)
+        {
+            valueAbandoned = currencyService.Round(valueAbandoned, currencyCode);
+            valueRecovered = currencyService.Round(valueRecovered, currencyCode);
+        }
+
+        return new AbandonedCheckoutStatsDto
+        {
+            TotalAbandoned = abandoned,
+            TotalRecovered = recovered,
+            TotalConverted = convertedCount,
+            RecoveryRate = abandoned > 0 ? Math.Round((decimal)recovered / abandoned * 100, 2) : 0,
+            ConversionRate = abandoned > 0 ? Math.Round((decimal)convertedCount / abandoned * 100, 2) : 0,
+            TotalValueAbandoned = valueAbandoned,
+            TotalValueRecovered = valueRecovered,
+            FormattedValueAbandoned = FormatAmount(valueAbandoned, currencyCode, currencySymbol),
+            FormattedValueRecovered = FormatAmount(valueRecovered, currencyCode, currencySymbol),
+            CurrencyCode = currencyCode,
+            CurrencySymbol = currencySymbol
+        };
     }
 
     // =====================================================
@@ -887,7 +940,7 @@ public class AbandonedCheckoutService(
     private AbandonedCheckout CreateCheckoutSnapshot(
         Basket basket,
         string email,
-        (decimal BasketTotal, string CurrencyCode, string CurrencySymbol) displaySnapshot)
+        (decimal BasketTotal, decimal BasketTotalInStoreCurrency, string CurrencyCode, string CurrencySymbol) displaySnapshot)
     {
         var snapshot = new AbandonedCheckout
         {
@@ -895,6 +948,7 @@ public class AbandonedCheckoutService(
             CustomerId = basket.CustomerId,
             Email = email,
             BasketTotal = displaySnapshot.BasketTotal,
+            BasketTotalInStoreCurrency = displaySnapshot.BasketTotalInStoreCurrency,
             CurrencyCode = displaySnapshot.CurrencyCode,
             CurrencySymbol = displaySnapshot.CurrencySymbol,
             ItemCount = CountBasketItems(basket),
@@ -910,7 +964,7 @@ public class AbandonedCheckoutService(
         AbandonedCheckout checkout,
         Basket? basket,
         string? email,
-        (decimal BasketTotal, string CurrencyCode, string CurrencySymbol)? displaySnapshot)
+        (decimal BasketTotal, decimal BasketTotalInStoreCurrency, string CurrencyCode, string CurrencySymbol)? displaySnapshot)
     {
         checkout.LastActivityUtc = DateTime.UtcNow;
         ResetRecoveredOrAbandonedToActive(checkout);
@@ -926,6 +980,7 @@ public class AbandonedCheckoutService(
         }
 
         checkout.BasketTotal = displaySnapshot.Value.BasketTotal;
+        checkout.BasketTotalInStoreCurrency = displaySnapshot.Value.BasketTotalInStoreCurrency;
         checkout.ItemCount = CountBasketItems(basket);
         checkout.CurrencyCode = displaySnapshot.Value.CurrencyCode;
         checkout.CurrencySymbol = displaySnapshot.Value.CurrencySymbol;
@@ -940,51 +995,78 @@ public class AbandonedCheckoutService(
             .Sum(li => li.Quantity);
     }
 
-    private async Task<(decimal BasketTotal, string CurrencyCode, string CurrencySymbol)> ResolveBasketCurrencyAndTotalAsync(
+    private async Task<(decimal BasketTotal, decimal BasketTotalInStoreCurrency, string CurrencyCode, string CurrencySymbol)> ResolveBasketCurrencyAndTotalAsync(
         Basket basket,
         CancellationToken ct)
     {
-        var (storeCurrencyCode, storeCurrencySymbol) = ResolveStoreCurrency();
+        var (storeCurrencyCode, storeCurrencySymbol) = await ResolveStoreCurrencyAsync(ct);
+        var storeTotal = currencyService != null
+            ? currencyService.Round(basket.Total, storeCurrencyCode)
+            : basket.Total;
+
         var targetCurrencyCode = !string.IsNullOrWhiteSpace(basket.Currency)
             ? basket.Currency.Trim().ToUpperInvariant()
             : storeCurrencyCode;
-        var targetCurrencySymbol = !string.IsNullOrWhiteSpace(basket.CurrencySymbol)
-            ? basket.CurrencySymbol
-            : currencyService?.GetCurrency(targetCurrencyCode).Symbol ?? storeCurrencySymbol;
+
+        if (string.Equals(targetCurrencyCode, storeCurrencyCode, StringComparison.OrdinalIgnoreCase))
+        {
+            return (storeTotal, storeTotal, storeCurrencyCode, storeCurrencySymbol);
+        }
 
         // Basket.Total is always in store currency; convert to the customer's display currency
-        // so recovery restores the customer's currency while displaying a matching total.
-        var displayTotal = basket.Total;
-        if (!string.Equals(targetCurrencyCode, storeCurrencyCode, StringComparison.OrdinalIgnoreCase)
-            && exchangeRateCache != null)
+        // only when a valid exchange rate is available. Otherwise fall back to store currency
+        // so store amounts are never labeled with a foreign currency code/symbol.
+        if (exchangeRateCache != null)
         {
             var rate = await exchangeRateCache.GetRateAsync(storeCurrencyCode, targetCurrencyCode, ct);
             if (rate is > 0m)
             {
                 var converted = basket.Total * rate.Value;
-                displayTotal = currencyService != null
+                var displayTotal = currencyService != null
                     ? currencyService.Round(converted, targetCurrencyCode)
                     : Math.Round(converted, 2, MidpointRounding.AwayFromZero);
+                var targetCurrencySymbol = currencyService?.GetCurrency(targetCurrencyCode).Symbol
+                    ?? (!string.IsNullOrWhiteSpace(basket.CurrencySymbol) ? basket.CurrencySymbol : storeCurrencySymbol);
+                return (displayTotal, storeTotal, targetCurrencyCode, targetCurrencySymbol);
             }
         }
 
-        return (displayTotal, targetCurrencyCode, targetCurrencySymbol);
+        return (storeTotal, storeTotal, storeCurrencyCode, storeCurrencySymbol);
+    }
+
+    private async Task<(string CurrencyCode, string CurrencySymbol)> ResolveStoreCurrencyAsync(CancellationToken ct = default)
+    {
+        var effectiveMerchello = _storeSettingsService != null
+            ? (await _storeSettingsService.GetRuntimeSettingsAsync(ct)).Merchello
+            : _merchelloSettings;
+
+        var code = !string.IsNullOrWhiteSpace(effectiveMerchello.StoreCurrencyCode)
+            ? effectiveMerchello.StoreCurrencyCode.Trim().ToUpperInvariant()
+            : _merchelloSettings.StoreCurrencyCode;
+        var symbol = !string.IsNullOrWhiteSpace(effectiveMerchello.CurrencySymbol)
+            ? effectiveMerchello.CurrencySymbol
+            : currencyService?.GetCurrency(code).Symbol ?? code;
+        return (code, symbol);
     }
 
     private (string CurrencyCode, string CurrencySymbol) ResolveStoreCurrency()
     {
-        var code = _merchelloSettings.StoreCurrencyCode;
-        var symbol = !string.IsNullOrWhiteSpace(_merchelloSettings.CurrencySymbol)
-            ? _merchelloSettings.CurrencySymbol
+        var effectiveMerchello = _storeSettingsService?.GetRuntimeSettings().Merchello ?? _merchelloSettings;
+        var code = !string.IsNullOrWhiteSpace(effectiveMerchello.StoreCurrencyCode)
+            ? effectiveMerchello.StoreCurrencyCode.Trim().ToUpperInvariant()
+            : _merchelloSettings.StoreCurrencyCode;
+        var symbol = !string.IsNullOrWhiteSpace(effectiveMerchello.CurrencySymbol)
+            ? effectiveMerchello.CurrencySymbol
             : currencyService?.GetCurrency(code).Symbol ?? code;
         return (code, symbol);
     }
 
     private string FormatAmount(decimal amount, string? currencyCode, string? currencySymbol)
     {
+        var (storeCode, storeSymbol) = ResolveStoreCurrency();
         var code = !string.IsNullOrWhiteSpace(currencyCode)
             ? currencyCode
-            : _merchelloSettings.StoreCurrencyCode;
+            : storeCode;
 
         if (currencyService != null)
         {
@@ -997,7 +1079,7 @@ public class AbandonedCheckoutService(
 
         var symbol = !string.IsNullOrWhiteSpace(currencySymbol)
             ? currencySymbol
-            : _merchelloSettings.CurrencySymbol;
+            : storeSymbol;
         return $"{symbol}{amount:N2}";
     }
 

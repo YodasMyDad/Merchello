@@ -63,7 +63,10 @@ public class UpsellContextBuilder(IProductService productService) : IUpsellConte
 
     private static UpsellContextLineItem MapLineItem(LineItem lineItem, Product product)
     {
-        return MapLineItem(product, lineItem.Quantity, lineItem.Amount, lineItem.Id, lineItem.Sku);
+        // Basket line items are already in store currency (AmountInStoreCurrency is null);
+        // Invoice/order line items are in presentment currency, so use AmountInStoreCurrency for store-currency rules.
+        var storeCurrencyUnitPrice = lineItem.AmountInStoreCurrency ?? lineItem.Amount;
+        return MapLineItem(product, lineItem.Quantity, storeCurrencyUnitPrice, lineItem.Id, lineItem.Sku);
     }
 
     private static UpsellContextLineItem MapLineItem(

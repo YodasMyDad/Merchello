@@ -131,7 +131,23 @@ public class OrdersDtoMapper(
         });
 
         var shippingCost = orders.Sum(o => o.ShippingCost);
-        var shippingCostInStoreCurrency = orders.Sum(o => o.ShippingCostInStoreCurrency ?? o.ShippingCost);
+        var isMultiCurrency = !string.IsNullOrWhiteSpace(invoice.CurrencyCode) &&
+                              !string.IsNullOrWhiteSpace(invoice.StoreCurrencyCode) &&
+                              !string.Equals(invoice.CurrencyCode, invoice.StoreCurrencyCode, StringComparison.OrdinalIgnoreCase);
+        decimal? shippingCostInStoreCurrency = null;
+        if (isMultiCurrency)
+        {
+            var convertedOrders = orders.Select(o =>
+                o.ShippingCostInStoreCurrency ??
+                (invoice.PricingExchangeRate is > 0m
+                    ? _currencyService.Round(o.ShippingCost * invoice.PricingExchangeRate.Value, invoice.StoreCurrencyCode)
+                    : (decimal?)null)).ToList();
+
+            if (convertedOrders.All(v => v.HasValue))
+            {
+                shippingCostInStoreCurrency = convertedOrders.Sum(v => v!.Value);
+            }
+        }
         var supplierDirectContexts = await ResolveSupplierDirectContextsAsync(orders, ct);
 
         // Get discount line items

@@ -8,6 +8,8 @@ import type {
 } from "../types/payment-adapter.types.js";
 import {
   fetchWithTimeout,
+  formatFixedSdkAmount,
+  getCurrencyDecimalPlaces,
   getCustomerContext,
   getVaultSettings,
   loadScript,
@@ -200,14 +202,24 @@ async function startLocalPayment(methodAlias: string, config: Record<string, unk
   const ctx = getCustomerContext();
   const billing = currentCheckout?.billingAddress ?? ctx?.billingAddress;
   const email = currentCheckout?.customerEmail || ctx?.email || String(config.email ?? "");
-  const currency =
-    String(config.currencyCode || config.currency || ctx?.currency || DEFAULT_CURRENCIES[methodAlias] || "EUR").toUpperCase();
+  const currency = String(
+    config.currencyCode || config.currency || ctx?.currency || DEFAULT_CURRENCIES[methodAlias] || ""
+  ).trim().toUpperCase();
+  if (!currency) {
+    throw new Error("Currency is required for local payment methods.");
+  }
+  const decimals = getCurrencyDecimalPlaces(currency, 2);
   const countryCode =
     String(billing?.countryCode || config.countryCode || DEFAULT_COUNTRIES[methodAlias] || "DE").toUpperCase();
 
+  const rawAmount =
+    typeof config.amount === "number" || typeof config.amount === "string"
+      ? config.amount
+      : (ctx?.amount ?? 0);
+
   const paymentOptions: Record<string, unknown> = {
     paymentType: methodAlias,
-    amount: String(config.amount ?? ctx?.amount ?? "0"),
+    amount: formatFixedSdkAmount(rawAmount, decimals),
     currencyCode: currency,
     fallback: {
       url: String(config.returnUrl || window.location.href),

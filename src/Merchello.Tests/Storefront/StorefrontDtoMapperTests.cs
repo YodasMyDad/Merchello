@@ -140,8 +140,15 @@ public class StorefrontDtoMapperTests
             .Setup(x => x.Format(It.IsAny<decimal>(), It.IsAny<string>()))
             .Returns((decimal amount, string symbol) => $"{symbol}{amount:N2}");
         currencyConversion
+            .Setup(x => x.Format(It.IsAny<decimal>(), It.IsAny<string>(), It.IsAny<int>()))
+            .Returns((decimal amount, string symbol, int decimals) => $"{symbol}{amount.ToString($"N{decimals}", System.Globalization.CultureInfo.InvariantCulture)}");
+        currencyConversion
             .Setup(x => x.Convert(It.IsAny<decimal>(), It.IsAny<decimal>(), It.IsAny<string>()))
             .Returns((decimal amount, decimal rate, string _) => amount * rate);
+
+        currencyService
+            .Setup(x => x.GetDecimalPlaces(It.IsAny<string>()))
+            .Returns(2);
 
         currencyService
             .Setup(x => x.GetCurrency(It.IsAny<string>()))

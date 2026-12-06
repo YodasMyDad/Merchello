@@ -273,7 +273,7 @@ public class UcpOrderWebhookHandler(
         MerchelloStoreRuntimeSettings? runtimeSettings)
     {
         var currencyCode = string.IsNullOrWhiteSpace(invoice.CurrencyCode)
-            ? _merchelloSettings?.StoreCurrencyCode ?? "USD"
+            ? runtimeSettings?.Merchello?.StoreCurrencyCode ?? _merchelloSettings?.StoreCurrencyCode ?? "USD"
             : invoice.CurrencyCode;
 
         // Determine overall fulfillment status from orders

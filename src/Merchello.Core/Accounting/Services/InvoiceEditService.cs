@@ -16,6 +16,7 @@ using Merchello.Core.Discounts.Services.Interfaces;
 using Merchello.Core.Locality.Models;
 using Merchello.Core.Products.Models;
 using Merchello.Core.Products.Services.Interfaces;
+using Merchello.Core.Settings.Services.Interfaces;
 using Merchello.Core.Shared;
 using Merchello.Core.Shared.Extensions;
 using Merchello.Core.Shared.Models;
@@ -51,9 +52,19 @@ public class InvoiceEditService(
     ILogger<InvoiceEditService> logger,
     IDiscountEngine? discountEngine = null,
     IDiscountService? discountService = null,
-    ITaxOrchestrationService? taxOrchestrationService = null) : IInvoiceEditService
+    ITaxOrchestrationService? taxOrchestrationService = null,
+    IMerchelloStoreSettingsService? storeSettingsService = null) : IInvoiceEditService
 {
     private readonly MerchelloSettings _settings = settings.Value;
+    private readonly IMerchelloStoreSettingsService? _storeSettingsService = storeSettingsService;
+
+    private string GetEffectiveStoreCurrencyCode()
+    {
+        var runtimeCurrency = _storeSettingsService?.GetRuntimeSettings().Merchello.StoreCurrencyCode;
+        return !string.IsNullOrWhiteSpace(runtimeCurrency)
+            ? runtimeCurrency
+            : _settings.StoreCurrencyCode;
+    }
 
     /// <inheritdoc />
     public async Task<InvoiceForEditDto?> GetInvoiceForEditAsync(Guid invoiceId, CancellationToken cancellationToken = default)
@@ -77,7 +88,9 @@ public class InvoiceEditService(
 
             var orders = invoice.Orders?.ToList() ?? [];
             var (canEdit, cannotEditReason) = CanEditInvoice(orders);
-            var currencyCode = string.IsNullOrWhiteSpace(invoice.CurrencyCode) ? _settings.StoreCurrencyCode : invoice.CurrencyCode;
+            var effectiveStoreCurrency = GetEffectiveStoreCurrencyCode();
+            var currencyCode = string.IsNullOrWhiteSpace(invoice.CurrencyCode) ? effectiveStoreCurrency : invoice.CurrencyCode;
+            var storeCurrencyCode = string.IsNullOrWhiteSpace(invoice.StoreCurrencyCode) ? effectiveStoreCurrency : invoice.StoreCurrencyCode;
 
             // Get shipping option names for orders
             var shippingOptionIds = orders.Select(o => o.ShippingOptionId).Distinct().ToList();
@@ -164,6 +177,13 @@ public class InvoiceEditService(
                 CannotEditReason = cannotEditReason,
                 CurrencySymbol = invoice.CurrencySymbol,
                 CurrencyCode = currencyCode,
+                StoreCurrencyCode = storeCurrencyCode,
+                StoreCurrencySymbol = currencyService.GetCurrency(storeCurrencyCode).Symbol,
+                PricingExchangeRate = invoice.PricingExchangeRate,
+                TotalInStoreCurrency = !string.Equals(currencyCode, storeCurrencyCode, StringComparison.OrdinalIgnoreCase) &&
+                                       invoice.PricingExchangeRate is > 0m
+                    ? currencyService.Round(total * invoice.PricingExchangeRate.Value, storeCurrencyCode)
+                    : invoice.TotalInStoreCurrency,
                 Orders = orders.Select(o => MapOrderForEdit(o, shippingOptionNames, stockInfoMap)).ToList(),
                 OrderDiscounts = orderLevelDiscounts,
                 ShippingCountryCode = invoice.ShippingAddress?.CountryCode,
@@ -197,7 +217,16 @@ public class InvoiceEditService(
 
             if (invoice == null) return null;
 
-            var currencyCode = string.IsNullOrWhiteSpace(invoice.CurrencyCode) ? _settings.StoreCurrencyCode : invoice.CurrencyCode;
+            var effectiveStoreCurrency = GetEffectiveStoreCurrencyCode();
+            var currencyCode = string.IsNullOrWhiteSpace(invoice.CurrencyCode) ? effectiveStoreCurrency : invoice.CurrencyCode;
+            var storeCurrencyCode = string.IsNullOrWhiteSpace(invoice.StoreCurrencyCode) ? effectiveStoreCurrency : invoice.StoreCurrencyCode;
+
+            if (!string.Equals(currencyCode, storeCurrencyCode, StringComparison.OrdinalIgnoreCase) &&
+                (!invoice.PricingExchangeRate.HasValue || invoice.PricingExchangeRate.Value <= 0m))
+            {
+                return null;
+            }
+
             var orders = invoice.Orders?.ToList() ?? [];
             List<string> warnings = [];
 
@@ -939,8 +968,8 @@ public class InvoiceEditService(
             {
                 CurrencyCode = currencyCode,
                 CurrencySymbol = invoice.CurrencySymbol,
-                StoreCurrencyCode = invoice.StoreCurrencyCode,
-                StoreCurrencySymbol = currencyService.GetCurrency(invoice.StoreCurrencyCode).Symbol,
+                StoreCurrencyCode = storeCurrencyCode,
+                StoreCurrencySymbol = currencyService.GetCurrency(storeCurrencyCode).Symbol,
                 PricingExchangeRate = invoice.PricingExchangeRate,
                 SubTotal = currencyService.Round(subTotal, currencyCode),
                 DiscountTotal = currencyService.Round(discountTotal, currencyCode),
@@ -948,9 +977,9 @@ public class InvoiceEditService(
                 ShippingTotal = shippingTotal,
                 Tax = tax,
                 Total = total,
-                TotalInStoreCurrency = !string.Equals(invoice.CurrencyCode, invoice.StoreCurrencyCode, StringComparison.OrdinalIgnoreCase) &&
-                                       invoice.PricingExchangeRate.HasValue
-                    ? currencyService.Round(total * invoice.PricingExchangeRate.Value, invoice.StoreCurrencyCode)
+                TotalInStoreCurrency = !string.Equals(currencyCode, storeCurrencyCode, StringComparison.OrdinalIgnoreCase) &&
+                                       invoice.PricingExchangeRate is > 0m
+                    ? currencyService.Round(total * invoice.PricingExchangeRate.Value, storeCurrencyCode)
                     : null,
                 LineItems = lineItemPreviews,
                 Warnings = warnings
@@ -968,7 +997,7 @@ public class InvoiceEditService(
     {
         var currencyCode = !string.IsNullOrWhiteSpace(request.CurrencyCode)
             ? request.CurrencyCode
-            : _settings.StoreCurrencyCode;
+            : GetEffectiveStoreCurrencyCode();
 
         var lineTotal = request.LineItemPrice * request.Quantity;
         var discountAmount = request.DiscountType == DiscountValueType.FixedAmount
@@ -1018,7 +1047,7 @@ public class InvoiceEditService(
             if (!string.IsNullOrWhiteSpace(invoice.CurrencyCode) &&
                 !string.IsNullOrWhiteSpace(invoice.StoreCurrencyCode) &&
                 !string.Equals(invoice.CurrencyCode, invoice.StoreCurrencyCode, StringComparison.OrdinalIgnoreCase) &&
-                !invoice.PricingExchangeRate.HasValue)
+                (!invoice.PricingExchangeRate.HasValue || invoice.PricingExchangeRate.Value <= 0m))
             {
                 return OperationResult<EditInvoiceResultDto>.Fail(
                     "Cannot edit a multi-currency invoice without a locked pricing exchange rate. This is required for auditability.");
@@ -1155,7 +1184,7 @@ public class InvoiceEditService(
                     // Apply discount
                     if (editItem.Discount != null)
                     {
-                        var discountAmount = CalculateDiscountAmount(editItem.Discount, lineItem.Amount, lineItem.Quantity);
+                        var discountAmount = CalculateDiscountAmount(editItem.Discount, lineItem.Amount, lineItem.Quantity, invoice.CurrencyCode);
                         if (discountAmount > 0)
                         {
                             // Remove any existing discount for this line item
@@ -1208,7 +1237,7 @@ public class InvoiceEditService(
 
                             var discountDisplay = editItem.Discount.Type == DiscountValueType.Percentage
                                 ? $"{editItem.Discount.Value}%"
-                                : $"{invoice.CurrencySymbol}{editItem.Discount.Value}";
+                                : currencyService.FormatAmount(editItem.Discount.Value, invoice.CurrencyCode);
                             changes.Add($"Applied {discountDisplay} discount to {lineItem.Name}");
                         }
                     }
@@ -1359,7 +1388,7 @@ public class InvoiceEditService(
 
                         if (createdNewOrder && groupShippingCost > 0)
                         {
-                            changes.Add($"  + Shipping added: {invoice.CurrencySymbol}{groupShippingCost}");
+                            changes.Add($"  + Shipping added: {currencyService.FormatAmount(groupShippingCost, invoice.CurrencyCode)}");
                         }
 
                         targetOrder.LineItems ??= [];
@@ -1544,7 +1573,7 @@ public class InvoiceEditService(
                         // Calculate the discount amount
                         var discountAmount = orderDiscount.Type == DiscountValueType.Percentage
                             ? currencyService.Round(currentSubTotal * (orderDiscount.Value / 100m), invoice.CurrencyCode)
-                            : orderDiscount.Value;
+                            : currencyService.Round(orderDiscount.Value, invoice.CurrencyCode);
 
                         var discountDisplayName = string.IsNullOrWhiteSpace(orderDiscount.DisplayName)
                             ? orderDiscount.Reason?.Trim()
@@ -1573,7 +1602,7 @@ public class InvoiceEditService(
 
                         var discountDisplay = orderDiscount.Type == DiscountValueType.Percentage
                             ? $"{orderDiscount.Value}%"
-                            : $"{invoice.CurrencySymbol}{orderDiscount.Value}";
+                            : currencyService.FormatAmount(discountAmount, invoice.CurrencyCode);
                         changes.Add($"Added order discount: {(discountDisplayName ?? "Order Discount")} ({discountDisplay} off)");
                     }
                 }
@@ -1582,11 +1611,12 @@ public class InvoiceEditService(
                 foreach (var shippingUpdate in request.OrderShippingUpdates)
                 {
                     var order = orders.FirstOrDefault(o => o.Id == shippingUpdate.OrderId);
-                    if (order != null && order.ShippingCost != shippingUpdate.ShippingCost)
+                    var roundedShippingCost = currencyService.Round(shippingUpdate.ShippingCost, invoice.CurrencyCode);
+                    if (order != null && order.ShippingCost != roundedShippingCost)
                     {
                         var oldCost = order.ShippingCost;
-                        order.ShippingCost = shippingUpdate.ShippingCost;
-                        changes.Add($"Changed shipping for order from {invoice.CurrencySymbol}{oldCost} to {invoice.CurrencySymbol}{shippingUpdate.ShippingCost}");
+                        order.ShippingCost = roundedShippingCost;
+                        changes.Add($"Changed shipping for order from {currencyService.FormatAmount(oldCost, invoice.CurrencyCode)} to {currencyService.FormatAmount(roundedShippingCost, invoice.CurrencyCode)}");
                     }
                 }
 
@@ -1889,7 +1919,7 @@ public class InvoiceEditService(
             appliedDiscountIds,
             cancellationToken);
 
-        var invoiceCurrency = string.IsNullOrWhiteSpace(invoice.CurrencyCode) ? _settings.StoreCurrencyCode : invoice.CurrencyCode;
+        var invoiceCurrency = string.IsNullOrWhiteSpace(invoice.CurrencyCode) ? GetEffectiveStoreCurrencyCode() : invoice.CurrencyCode;
 
         foreach (var code in orderDiscountCodes)
         {
@@ -1952,8 +1982,9 @@ public class InvoiceEditService(
             .Distinct()
             .ToList();
 
-        var currencyCode = string.IsNullOrWhiteSpace(invoice.CurrencyCode) ? _settings.StoreCurrencyCode : invoice.CurrencyCode;
-        var storeCurrency = string.IsNullOrWhiteSpace(invoice.StoreCurrencyCode) ? _settings.StoreCurrencyCode : invoice.StoreCurrencyCode;
+        var effectiveStoreCurrency = GetEffectiveStoreCurrencyCode();
+        var currencyCode = string.IsNullOrWhiteSpace(invoice.CurrencyCode) ? effectiveStoreCurrency : invoice.CurrencyCode;
+        var storeCurrency = string.IsNullOrWhiteSpace(invoice.StoreCurrencyCode) ? effectiveStoreCurrency : invoice.StoreCurrencyCode;
         var subTotal = orders
             .SelectMany(o => o.LineItems ?? [])
             .Where(li => li.LineItemType is LineItemType.Product or LineItemType.Custom or LineItemType.Addon)
@@ -2050,7 +2081,7 @@ public class InvoiceEditService(
         CancellationToken cancellationToken)
     {
         var storeCurrency = string.IsNullOrWhiteSpace(invoice.StoreCurrencyCode)
-            ? _settings.StoreCurrencyCode
+            ? GetEffectiveStoreCurrencyCode()
             : invoice.StoreCurrencyCode;
 
         var productIds = virtualLineItems
@@ -2143,7 +2174,7 @@ public class InvoiceEditService(
         CancellationToken cancellationToken)
     {
         var storeCurrency = string.IsNullOrWhiteSpace(invoice.StoreCurrencyCode)
-            ? _settings.StoreCurrencyCode
+            ? GetEffectiveStoreCurrencyCode()
             : invoice.StoreCurrencyCode;
 
         var editableLineItems = orders
@@ -2444,15 +2475,16 @@ public class InvoiceEditService(
         }
     }
 
-    private static decimal CalculateDiscountAmount(LineItemDiscountDto discount, decimal unitPrice, int quantity)
+    private decimal CalculateDiscountAmount(LineItemDiscountDto discount, decimal unitPrice, int quantity, string currencyCode)
     {
-        return discount.Type switch
+        var raw = discount.Type switch
         {
             DiscountValueType.FixedAmount => discount.Value * quantity,
             DiscountValueType.Percentage => (unitPrice * quantity) * (discount.Value / 100m),
             DiscountValueType.Free => unitPrice * quantity, // 100% off
             _ => 0
         };
+        return currencyService.Round(raw, currencyCode);
     }
 
     private async Task<string?> RecalculateInvoiceTotalsAsync(
@@ -2461,7 +2493,7 @@ public class InvoiceEditService(
         CancellationToken ct,
         bool isTaxExempt = false)
     {
-        var currencyCode = string.IsNullOrWhiteSpace(invoice.CurrencyCode) ? _settings.StoreCurrencyCode : invoice.CurrencyCode;
+        var currencyCode = string.IsNullOrWhiteSpace(invoice.CurrencyCode) ? GetEffectiveStoreCurrencyCode() : invoice.CurrencyCode;
         var allLineItems = orders.SelectMany(o => o.LineItems ?? []).ToList();
         var shippingTotal = orders.Sum(o => o.ShippingCost);
         var taxableShippingTotal = !isTaxExempt && shippingTotal > 0
@@ -2835,7 +2867,7 @@ public class InvoiceEditService(
     private decimal ConvertPresentmentToStoreCurrency(Invoice invoice, decimal presentmentAmount)
     {
         var storeCurrency = string.IsNullOrWhiteSpace(invoice.StoreCurrencyCode)
-            ? _settings.StoreCurrencyCode
+            ? GetEffectiveStoreCurrencyCode()
             : invoice.StoreCurrencyCode;
 
         if (string.IsNullOrWhiteSpace(invoice.CurrencyCode) ||
@@ -2855,7 +2887,7 @@ public class InvoiceEditService(
     private decimal ConvertStoreToPresentmentCurrency(Invoice invoice, decimal storeAmount, string? currencyCode)
     {
         var presentmentCurrency = string.IsNullOrWhiteSpace(currencyCode)
-            ? _settings.StoreCurrencyCode
+            ? GetEffectiveStoreCurrencyCode()
             : currencyCode;
 
         if (string.IsNullOrWhiteSpace(invoice.CurrencyCode) ||
@@ -3203,7 +3235,7 @@ public class InvoiceEditService(
 
         // Build the virtual basket
         var storeCurrency = string.IsNullOrWhiteSpace(invoice.StoreCurrencyCode)
-            ? _settings.StoreCurrencyCode
+            ? GetEffectiveStoreCurrencyCode()
             : invoice.StoreCurrencyCode;
 
         var currencySymbol = currencyService.GetCurrency(storeCurrency).Symbol;

@@ -24,4 +24,9 @@ public class PreviewCustomItemTaxRequestDto
     /// Total add-on price adjustment per unit.
     /// </summary>
     public decimal AddonsTotal { get; set; }
+
+    /// <summary>
+    /// Optional ISO 4217 currency code for rounding (defaults to store currency).
+    /// </summary>
+    public string? CurrencyCode { get; set; }
 }

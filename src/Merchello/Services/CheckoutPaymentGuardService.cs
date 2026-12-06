@@ -10,6 +10,7 @@ using Merchello.Core.Payments.Providers;
 using Merchello.Core.Payments.Services.Interfaces;
 using Merchello.Core.Payments.Services.Parameters;
 using Merchello.Core.Shared.Extensions;
+using Merchello.Core.Shared.Services.Interfaces;
 using Merchello.Core.Upsells.Services.Interfaces;
 using Merchello.Core.Upsells.Services.Parameters;
 using Microsoft.AspNetCore.DataProtection;
@@ -37,7 +38,8 @@ public class CheckoutPaymentGuardService(
     IMemberManager memberManager,
     IHttpContextAccessor httpContextAccessor,
     ILogger<CheckoutPaymentGuardService> logger,
-    IDataProtectionProvider? dataProtectionProvider = null) : ICheckoutPaymentGuardService
+    IDataProtectionProvider? dataProtectionProvider = null,
+    ICurrencyService? currencyService = null) : ICheckoutPaymentGuardService
 {
     private HttpContext CurrentHttpContext =>
         httpContextAccessor.HttpContext ?? throw new InvalidOperationException("No active HTTP context.");
@@ -316,16 +318,59 @@ public class CheckoutPaymentGuardService(
     }
 
     /// <inheritdoc />
-    public bool ExpressInvoiceMatchesSession(Invoice invoice, CheckoutSession session, decimal expectedShippingTotal)
+    public bool ExpressInvoiceMatchesSession(
+        Invoice invoice,
+        CheckoutSession session,
+        decimal expectedShippingTotal,
+        string? expectedCurrencyCode = null)
     {
+        if (!string.IsNullOrWhiteSpace(expectedCurrencyCode) &&
+            !string.IsNullOrWhiteSpace(invoice.CurrencyCode) &&
+            !string.Equals(invoice.CurrencyCode, expectedCurrencyCode, StringComparison.OrdinalIgnoreCase))
+        {
+            return false;
+        }
+
         if (!AddressesMatch(invoice.BillingAddress, session.BillingAddress) ||
             !AddressesMatch(invoice.ShippingAddress, session.ShippingAddress))
         {
             return false;
         }
 
-        var invoiceShippingStore = invoice.Orders?.Sum(o => o.ShippingCostInStoreCurrency ?? o.ShippingCost) ?? 0m;
-        if (Math.Abs(invoiceShippingStore - expectedShippingTotal) > 0.01m)
+        var storeCurrency = invoice.StoreCurrencyCode;
+        var isMultiCurrency = !string.IsNullOrWhiteSpace(invoice.CurrencyCode) &&
+                              !string.IsNullOrWhiteSpace(storeCurrency) &&
+                              !string.Equals(invoice.CurrencyCode, storeCurrency, StringComparison.OrdinalIgnoreCase);
+
+        decimal invoiceShippingStore = 0m;
+        foreach (var order in invoice.Orders ?? [])
+        {
+            if (order.ShippingCostInStoreCurrency.HasValue)
+            {
+                invoiceShippingStore += order.ShippingCostInStoreCurrency.Value;
+            }
+            else if (!isMultiCurrency)
+            {
+                invoiceShippingStore += order.ShippingCost;
+            }
+            else if (invoice.PricingExchangeRate is > 0m)
+            {
+                var converted = order.ShippingCost * invoice.PricingExchangeRate.Value;
+                invoiceShippingStore += currencyService != null
+                    ? currencyService.Round(converted, storeCurrency!)
+                    : Math.Round(converted, 2, MidpointRounding.AwayFromZero);
+            }
+            else
+            {
+                return false;
+            }
+        }
+
+        var decimals = currencyService != null && !string.IsNullOrWhiteSpace(storeCurrency)
+            ? currencyService.GetDecimalPlaces(storeCurrency)
+            : 2;
+        var tolerance = 1m / (decimal)Math.Pow(10, decimals);
+        if (Math.Abs(invoiceShippingStore - expectedShippingTotal) > tolerance)
         {
             return false;
         }

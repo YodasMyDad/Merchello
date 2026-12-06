@@ -71,7 +71,12 @@ public record CustomerStatementDto
     public int? PaymentTermsDays { get; init; }
 
     /// <summary>
-    /// Credit limit, if the customer has one set.
+    /// Credit limit, if the customer has one set (always denominated in store currency).
     /// </summary>
     public decimal? CreditLimit { get; init; }
+
+    /// <summary>
+    /// ISO 4217 currency code of <see cref="CreditLimit"/> (always the store currency code).
+    /// </summary>
+    public string? CreditLimitCurrencyCode { get; init; }
 }

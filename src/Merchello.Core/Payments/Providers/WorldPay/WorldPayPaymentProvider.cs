@@ -407,9 +407,9 @@ public class WorldPayPaymentProvider(
                 ["googleMerchantId"] = _googleMerchantId ?? "",
                 ["isTestMode"] = IsTestMode,
                 ["amount"] = request.Amount,
-                ["currency"] = request.Currency,
+                ["currency"] = request.Currency.ToUpperInvariant(),
                 ["invoiceId"] = request.InvoiceId.ToString(),
-                ["countryCode"] = "GB", // Default, can be overridden
+                ["countryCode"] = ResolveMerchantCountryCode(),
                 ["returnUrl"] = request.ReturnUrl ?? "",
                 ["cancelUrl"] = request.CancelUrl ?? ""
             },
@@ -505,9 +505,13 @@ public class WorldPayPaymentProvider(
                 }
             }
 
-            var currency = !string.IsNullOrWhiteSpace(request.CurrencyCode)
-                ? request.CurrencyCode
-                : _defaultCurrency;
+            if (string.IsNullOrWhiteSpace(request.CurrencyCode))
+            {
+                return PaymentResult.Failed("Currency code is required for WorldPay payment.");
+            }
+
+            var currency = request.CurrencyCode.Trim().ToUpperInvariant();
+            var amountMinorUnits = ToMinorUnits(request.Amount ?? 0m, currency);
 
             // Build authorization request with 3DS data if available
             var authRequest = new WorldPayAuthorizationRequest
@@ -526,7 +530,7 @@ public class WorldPayPaymentProvider(
                     Value = new WorldPayValue
                     {
                         Currency = currency,
-                        Amount = ToMinorUnits(request.Amount ?? 0m, currency)
+                        Amount = amountMinorUnits
                     },
                     PaymentInstrument = new WorldPayPaymentInstrument
                     {
@@ -573,7 +577,7 @@ public class WorldPayPaymentProvider(
                 {
                     Success = true,
                     TransactionId = transactionId,
-                    Amount = request.Amount ?? 0,
+                    Amount = FromMinorUnits(amountMinorUnits, currency),
                     Status = PaymentResultStatus.Completed
                 };
             }
@@ -604,9 +608,12 @@ public class WorldPayPaymentProvider(
             throw new InvalidOperationException("WorldPay provider has not been configured. Call ConfigureAsync first.");
         }
 
-        var currency = !string.IsNullOrWhiteSpace(request.CurrencyCode)
-            ? request.CurrencyCode
-            : _defaultCurrency;
+        if (string.IsNullOrWhiteSpace(request.CurrencyCode))
+        {
+            throw new InvalidOperationException("Currency code is required for WorldPay 3DS authentication.");
+        }
+
+        var currency = request.CurrencyCode.Trim().ToUpperInvariant();
 
         // Build 3DS authentication request
         var authRequest = new WorldPay3DSAuthRequest
@@ -819,8 +826,8 @@ public class WorldPayPaymentProvider(
                 ["isTestMode"] = IsTestMode,
                 ["environment"] = IsTestMode ? "TEST" : "PRODUCTION",
                 ["amount"] = amount,
-                ["currency"] = currency,
-                ["countryCode"] = "GB",
+                ["currency"] = currency.ToUpperInvariant(),
+                ["countryCode"] = ResolveMerchantCountryCode(),
                 ["displayName"] = _narrativeLine1 ?? "Store"
             },
             IsAvailable = true
@@ -933,14 +940,23 @@ public class WorldPayPaymentProvider(
                 _ => "card/wallet"
             };
 
-            var currency = !string.IsNullOrWhiteSpace(request.Currency)
-                ? request.Currency
-                : _defaultCurrency;
+            if (string.IsNullOrWhiteSpace(request.Currency))
+            {
+                return ExpressCheckoutResult.Failed("Currency code is required for WorldPay express checkout.");
+            }
+
+            var currency = request.Currency.Trim().ToUpperInvariant();
+            var amountMinorUnits = ToMinorUnits(request.Amount, currency);
+            var expressTransactionRef = request.ProviderData?.TryGetValue("invoiceId", out var invoiceIdStr) == true &&
+                                        Guid.TryParse(invoiceIdStr, out var expressInvoiceGuid) &&
+                                        expressInvoiceGuid != Guid.Empty
+                ? expressInvoiceGuid.ToString()
+                : $"exp_{Guid.NewGuid():N}"[..20];
 
             // Build authorization request with wallet token
             var authRequest = new WorldPayAuthorizationRequest
             {
-                TransactionReference = $"exp_{Guid.NewGuid():N}"[..20],
+                TransactionReference = expressTransactionRef,
                 Merchant = new WorldPayMerchant
                 {
                     Entity = _merchantEntity ?? "default"
@@ -954,7 +970,7 @@ public class WorldPayPaymentProvider(
                     Value = new WorldPayValue
                     {
                         Currency = currency,
-                        Amount = ToMinorUnits(request.Amount, currency)
+                        Amount = amountMinorUnits
                     },
                     PaymentInstrument = new WorldPayPaymentInstrument
                     {
@@ -989,7 +1005,7 @@ public class WorldPayPaymentProvider(
 
                 return ExpressCheckoutResult.Completed(
                     transactionId: transactionId,
-                    amount: request.Amount);
+                    amount: FromMinorUnits(amountMinorUnits, currency));
             }
 
             return ExpressCheckoutResult.Failed($"Payment {authResponse?.Outcome ?? "failed"}");
@@ -1011,14 +1027,27 @@ public class WorldPayPaymentProvider(
     // =====================================================
 
     /// <inheritdoc />
-    public override async Task<PaymentCaptureResult> CapturePaymentAsync(
+    public override Task<PaymentCaptureResult> CapturePaymentAsync(
         string transactionId,
         decimal? amount = null,
+        CancellationToken cancellationToken = default)
+        => CapturePaymentAsync(transactionId, amount, currencyCode: null, cancellationToken);
+
+    /// <inheritdoc />
+    public override async Task<PaymentCaptureResult> CapturePaymentAsync(
+        string transactionId,
+        decimal? amount,
+        string? currencyCode,
         CancellationToken cancellationToken = default)
     {
         if (!IsConfigured)
         {
             return PaymentCaptureResult.Failure("WorldPay is not configured.");
+        }
+
+        if (amount.HasValue && string.IsNullOrWhiteSpace(currencyCode))
+        {
+            return PaymentCaptureResult.Failure("Currency code is required for WorldPay partial capture.");
         }
 
         try
@@ -1027,8 +1056,9 @@ public class WorldPayPaymentProvider(
             // For now, construct the URL based on transaction ID pattern
             var settleUrl = $"payments/settlements/{Uri.EscapeDataString(transactionId)}";
 
+            var normalizedCurrency = currencyCode?.Trim().ToUpperInvariant();
             object settleRequest = amount.HasValue
-                ? new { value = new { currency = _defaultCurrency, amount = ToMinorUnits(amount.Value, _defaultCurrency) } }
+                ? new { value = new { currency = normalizedCurrency!, amount = ToMinorUnits(amount.Value, normalizedCurrency!) } }
                 : new { };
 
             var json = JsonSerializer.Serialize(settleRequest, WorldPayJsonOptions.Default);
@@ -1074,8 +1104,13 @@ public class WorldPayPaymentProvider(
         try
         {
             var escapedTransactionId = Uri.EscapeDataString(request.TransactionId);
+            if (request.Amount.HasValue && string.IsNullOrWhiteSpace(request.CurrencyCode))
+            {
+                return RefundResult.Failure("Currency code is required for WorldPay refund.");
+            }
+
             var currency = !string.IsNullOrWhiteSpace(request.CurrencyCode)
-                ? request.CurrencyCode
+                ? request.CurrencyCode.Trim().ToUpperInvariant()
                 : _defaultCurrency;
 
             // Only attempt an authorization cancellation (full void) when this is explicitly a full refund.
@@ -1123,7 +1158,7 @@ public class WorldPayPaymentProvider(
 
             return RefundResult.Successful(
                 refundTransactionId: $"{request.TransactionId}-REFUND-{DateTime.UtcNow:yyyyMMddHHmmss}",
-                amount: request.Amount ?? 0);
+                amount: request.Amount ?? request.OriginalAmount ?? 0m);
         }
         catch (Exception ex)
         {
@@ -1207,22 +1242,30 @@ public class WorldPayPaymentProvider(
                 invoiceId = parsedInvoiceId;
             }
 
-            // Parse minor-unit amount from either eventDetails.amount ({ value, currencyCode })
+            // Parse minor-unit amount from either eventDetails.amount ({ value, currencyCode, exponent })
             // or eventDetails.value ({ amount, currency })
             decimal? amount = null;
+            string? webhookCurrency = null;
             if (webhookEvent.EventDetails?.Amount is { } eventAmount)
             {
-                var currency = !string.IsNullOrWhiteSpace(eventAmount.CurrencyCode)
-                    ? eventAmount.CurrencyCode
-                    : _defaultCurrency;
-                amount = FromMinorUnits(eventAmount.Value, currency);
+                webhookCurrency = !string.IsNullOrWhiteSpace(eventAmount.CurrencyCode)
+                    ? eventAmount.CurrencyCode.Trim().ToUpperInvariant()
+                    : null;
+                if (eventAmount.Exponent.HasValue && eventAmount.Exponent.Value is >= 0 and <= 6)
+                {
+                    amount = eventAmount.Value / (decimal)Math.Pow(10, eventAmount.Exponent.Value);
+                }
+                else
+                {
+                    amount = FromMinorUnits(eventAmount.Value, webhookCurrency ?? _defaultCurrency);
+                }
             }
             else if (webhookEvent.EventDetails?.Value is { } eventValue)
             {
-                var currency = !string.IsNullOrWhiteSpace(eventValue.Currency)
-                    ? eventValue.Currency
-                    : _defaultCurrency;
-                amount = FromMinorUnits(eventValue.Amount, currency);
+                webhookCurrency = !string.IsNullOrWhiteSpace(eventValue.Currency)
+                    ? eventValue.Currency.Trim().ToUpperInvariant()
+                    : null;
+                amount = FromMinorUnits(eventValue.Amount, webhookCurrency ?? _defaultCurrency);
             }
 
             var eventId = !string.IsNullOrWhiteSpace(webhookEvent.EventId)
@@ -1234,7 +1277,8 @@ public class WorldPayPaymentProvider(
                 transactionId: transactionId,
                 invoiceId: invoiceId,
                 amount: amount,
-                eventId: eventId));
+                eventId: eventId,
+                currencyCode: webhookCurrency));
         }
         catch (Exception ex)
         {
@@ -1395,6 +1439,20 @@ public class WorldPayPaymentProvider(
         }
 
         return minorUnits / 100m;
+    }
+
+    private string ResolveMerchantCountryCode()
+    {
+        var configured = Configuration?.GetValue("countryCode");
+        if (!string.IsNullOrWhiteSpace(configured))
+        {
+            return configured.Trim().ToUpperInvariant();
+        }
+
+        var storeCountry = merchelloSettings?.Value.DefaultShippingCountry;
+        return !string.IsNullOrWhiteSpace(storeCountry)
+            ? storeCountry.Trim().ToUpperInvariant()
+            : "GB";
     }
 
     private string? ResolveMerchantDomain(string? explicitDomain)

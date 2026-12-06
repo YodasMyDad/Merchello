@@ -373,6 +373,9 @@ public class PostPurchaseUpsellService(
         if (invoice == null)
             return null;
 
+        if (!HasValidMultiCurrencyExchangeRate(invoice))
+            return null;
+
         var (editRequest, product, unavailableReason) = await BuildEditRequestAsync(
             invoice,
             parameters.ProductId,
@@ -459,6 +462,10 @@ public class PostPurchaseUpsellService(
         var invoice = await invoiceService.GetInvoiceAsync(parameters.InvoiceId, ct);
         if (invoice == null)
             return OperationResult<PostPurchaseResultDto>.Fail("Invoice not found.");
+
+        if (!HasValidMultiCurrencyExchangeRate(invoice))
+            return OperationResult<PostPurchaseResultDto>.Fail(
+                "Cannot process post-purchase upsell for a multi-currency order without a locked pricing exchange rate.");
 
         // Guest checkout — no saved methods
         if (invoice.CustomerId == Guid.Empty)
@@ -557,16 +564,30 @@ public class PostPurchaseUpsellService(
         }
 
         var transactionId = paymentResult.TransactionId ?? Guid.NewGuid().ToString();
+        var recordedChargeAmount = paymentResult.Amount.HasValue && paymentResult.Amount.Value > 0m
+            ? currencyService.Round(paymentResult.Amount.Value, invoice.CurrencyCode)
+            : chargeAmount;
+        var hasSettlementData = !string.IsNullOrWhiteSpace(paymentResult.SettlementCurrency) ||
+                                paymentResult.SettlementExchangeRate.HasValue ||
+                                paymentResult.SettlementAmount.HasValue;
 
         // Record the payment
         var recordResult = await paymentService.RecordPaymentAsync(new RecordPaymentParameters
         {
             InvoiceId = parameters.InvoiceId,
             ProviderAlias = savedMethod.ProviderAlias,
+            MethodDisplayName = savedMethod.DisplayLabel,
             TransactionId = transactionId,
             IdempotencyKey = idempotencyKey,
-            Amount = chargeAmount,
+            Amount = recordedChargeAmount,
+            CurrencyCode = invoice.CurrencyCode,
             Description = "Post-purchase upsell",
+            SettlementCurrencyCode = paymentResult.SettlementCurrency,
+            SettlementExchangeRate = paymentResult.SettlementExchangeRate,
+            SettlementAmount = paymentResult.SettlementAmount,
+            SettlementExchangeRateSource = hasSettlementData ? savedMethod.ProviderAlias : null,
+            RiskScore = paymentResult.RiskScore,
+            RiskScoreSource = paymentResult.RiskScoreSource
         }, ct);
 
         if (!recordResult.Success || recordResult.ResultObject == null)
@@ -855,6 +876,12 @@ public class PostPurchaseUpsellService(
             {
                 exchangeRate = 1m / invoice.PricingExchangeRate.Value;
             }
+            else
+            {
+                currencyCode = storeCurrencyCode;
+                currencyInfo = currencyService.GetCurrency(storeCurrencyCode);
+                currencySymbol = currencyInfo.Symbol;
+            }
         }
 
         var taxCountryCode = invoice.ShippingAddress?.CountryCode
@@ -1056,7 +1083,7 @@ public class PostPurchaseUpsellService(
                     lineItem,
                     lineItem.Quantity,
                     product.Price,
-                    lineItem.Cost);
+                    lineItem.CostInStoreCurrency ?? product.CostOfGoods);
                 virtualLineItem.Id = lineItem.Id;
                 virtualLineItems.Add(virtualLineItem);
 
@@ -1218,6 +1245,18 @@ public class PostPurchaseUpsellService(
         }
 
         return ConvertStoreToPresentmentCurrency(invoice, option.Cost);
+    }
+
+    private static bool HasValidMultiCurrencyExchangeRate(Invoice invoice)
+    {
+        if (string.IsNullOrWhiteSpace(invoice.CurrencyCode) ||
+            string.IsNullOrWhiteSpace(invoice.StoreCurrencyCode) ||
+            string.Equals(invoice.CurrencyCode, invoice.StoreCurrencyCode, StringComparison.OrdinalIgnoreCase))
+        {
+            return true;
+        }
+
+        return invoice.PricingExchangeRate is > 0m;
     }
 
     private decimal ConvertStoreToPresentmentCurrency(Invoice invoice, decimal storeAmount)

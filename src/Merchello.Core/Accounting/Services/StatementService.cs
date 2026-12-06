@@ -64,6 +64,7 @@ public class StatementService(
                 .OrderBy(i => i.DateCreated)
                 .ToListAsync(ct);
 
+            var effectiveStoreCurrency = await GetEffectiveStoreCurrencyCodeAsync(ct);
             var distinctCurrencies = invoices
                 .Select(i => i.CurrencyCode)
                 .Where(c => !string.IsNullOrWhiteSpace(c))
@@ -71,8 +72,8 @@ public class StatementService(
                 .ToList();
             var useStoreCurrency = distinctCurrencies.Count > 1;
             var currencyCode = useStoreCurrency
-                ? _settings.StoreCurrencyCode
-                : distinctCurrencies.FirstOrDefault() ?? _settings.StoreCurrencyCode;
+                ? effectiveStoreCurrency
+                : distinctCurrencies.FirstOrDefault() ?? effectiveStoreCurrency;
 
             // Calculate opening balance (unpaid amount before period start, excluding refunded/settled invoices)
             decimal openingBalance = 0;
@@ -88,7 +89,7 @@ public class StatementService(
                     InvoiceTotal = invoice.Total,
                     CurrencyCode = invoice.CurrencyCode,
                     InvoiceTotalInStoreCurrency = invoice.TotalInStoreCurrency,
-                    StoreCurrencyCode = _settings.StoreCurrencyCode
+                    StoreCurrencyCode = effectiveStoreCurrency
                 });
 
                 if (IsInvoiceSettledOrRefunded(priorStatus, invoice.Total))
@@ -97,7 +98,8 @@ public class StatementService(
                 }
 
                 openingBalance += useStoreCurrency
-                    ? (priorStatus.BalanceDueInStoreCurrency ?? priorStatus.BalanceDue)
+                    ? (priorStatus.BalanceDueInStoreCurrency
+                        ?? ResolveStoreCurrencyAmount(priorStatus.BalanceDue, invoice, effectiveStoreCurrency))
                     : priorStatus.BalanceDue;
             }
 
@@ -111,7 +113,7 @@ public class StatementService(
             foreach (var invoice in invoices)
             {
                 var invoiceAmount = useStoreCurrency
-                    ? (invoice.TotalInStoreCurrency ?? invoice.Total)
+                    ? (invoice.TotalInStoreCurrency ?? ResolveStoreCurrencyAmount(invoice.Total, invoice, effectiveStoreCurrency))
                     : invoice.Total;
 
                 // Add invoice if created within period
@@ -134,7 +136,7 @@ public class StatementService(
                     if (payment.DateCreated >= periodStart && payment.DateCreated <= periodEnd)
                     {
                         var paymentAmount = useStoreCurrency
-                            ? (payment.AmountInStoreCurrency ?? payment.Amount)
+                            ? (payment.AmountInStoreCurrency ?? ResolveStoreCurrencyAmount(payment.Amount, invoice, effectiveStoreCurrency))
                             : payment.Amount;
                         var isRefund = payment.PaymentType is PaymentType.Refund or PaymentType.PartialRefund;
 
@@ -231,7 +233,8 @@ public class StatementService(
                 Aging = aging,
                 CurrencyCode = currencyCode,
                 PaymentTermsDays = customer.PaymentTermsDays,
-                CreditLimit = customer.CreditLimit
+                CreditLimit = customer.CreditLimit,
+                CreditLimitCurrencyCode = effectiveStoreCurrency
             };
         });
 
@@ -308,6 +311,19 @@ public class StatementService(
 
         var runtimeSettings = await _storeSettingsService.GetRuntimeSettingsAsync(ct);
         return runtimeSettings.Merchello.Store ?? _settings.Store;
+    }
+
+    private async Task<string> GetEffectiveStoreCurrencyCodeAsync(CancellationToken ct)
+    {
+        if (_storeSettingsService == null)
+        {
+            return _settings.StoreCurrencyCode;
+        }
+
+        var runtimeSettings = await _storeSettingsService.GetRuntimeSettingsAsync(ct);
+        return !string.IsNullOrWhiteSpace(runtimeSettings.Merchello.StoreCurrencyCode)
+            ? runtimeSettings.Merchello.StoreCurrencyCode
+            : _settings.StoreCurrencyCode;
     }
 
     private double DrawStatementInfo(XGraphics graphics, PdfSharp.Pdf.PdfPage page, CustomerStatementDto statement, double startY)
@@ -407,11 +423,19 @@ public class StatementService(
             currencyService.FormatAmount(statement.ClosingBalance, statement.CurrencyCode),
             statement.ClosingBalance > 0 ? XBrushes.DarkRed : XBrushes.DarkGreen);
 
-        // Credit Limit box (if applicable)
+        // Credit Limit box (if applicable - always denominated in store currency)
         if (statement.CreditLimit.HasValue)
         {
-            DrawSummaryBox(graphics, startX + (boxWidth + boxSpacing) * 2, y, boxWidth, boxHeight, "Credit Limit",
-                currencyService.FormatAmount(statement.CreditLimit.Value, statement.CurrencyCode));
+            var creditCurrency = !string.IsNullOrWhiteSpace(statement.CreditLimitCurrencyCode)
+                ? statement.CreditLimitCurrencyCode
+                : statement.CurrencyCode;
+            var formattedLimit = currencyService.FormatAmount(statement.CreditLimit.Value, creditCurrency);
+            if (!string.Equals(creditCurrency, statement.CurrencyCode, StringComparison.OrdinalIgnoreCase))
+            {
+                formattedLimit = $"{formattedLimit} ({creditCurrency})";
+            }
+
+            DrawSummaryBox(graphics, startX + (boxWidth + boxSpacing) * 2, y, boxWidth, boxHeight, "Credit Limit", formattedLimit);
         }
 
         return y + boxHeight + 5;
@@ -514,19 +538,21 @@ public class StatementService(
                 .Where(p => p.DateCreated <= asOfDate)
                 .ToList();
 
+            var storeCurrencyCode = GetEffectiveStoreCurrencyCodeSync();
             var paymentStatus = paymentService.CalculatePaymentStatus(new CalculatePaymentStatusParameters
             {
                 Payments = paymentsAsOf,
                 InvoiceTotal = invoice.Total,
                 CurrencyCode = invoice.CurrencyCode,
                 InvoiceTotalInStoreCurrency = invoice.TotalInStoreCurrency,
-                StoreCurrencyCode = _settings.StoreCurrencyCode
+                StoreCurrencyCode = storeCurrencyCode
             });
 
             if (IsInvoiceSettledOrRefunded(paymentStatus, invoice.Total)) continue;
 
             var balance = useStoreCurrency
-                ? (paymentStatus.BalanceDueInStoreCurrency ?? paymentStatus.BalanceDue)
+                ? (paymentStatus.BalanceDueInStoreCurrency
+                    ?? ResolveStoreCurrencyAmount(paymentStatus.BalanceDue, invoice, storeCurrencyCode))
                 : paymentStatus.BalanceDue;
 
             if (balance <= 0) continue;
@@ -612,6 +638,7 @@ public class StatementService(
                 .OrderBy(i => i.DueDate ?? i.DateCreated)
                 .ToListAsync(cancellationToken);
 
+            var effectiveStoreCurrency = await GetEffectiveStoreCurrencyCodeAsync(cancellationToken);
             var outstandingInvoices = new List<OrderListItemDto>();
 
             foreach (var invoice in invoices)
@@ -622,7 +649,7 @@ public class StatementService(
                     InvoiceTotal = invoice.Total,
                     CurrencyCode = invoice.CurrencyCode,
                     InvoiceTotalInStoreCurrency = invoice.TotalInStoreCurrency,
-                    StoreCurrencyCode = _settings.StoreCurrencyCode
+                    StoreCurrencyCode = effectiveStoreCurrency
                 });
 
                 if (IsInvoiceSettledOrRefunded(paymentStatus, invoice.Total)) continue;
@@ -643,6 +670,7 @@ public class StatementService(
         CancellationToken cancellationToken = default)
     {
         var balances = await GetOutstandingBalancesAsync([customerId], cancellationToken);
+        var storeCurrencyCode = await GetEffectiveStoreCurrencyCodeAsync(cancellationToken);
         return balances.TryGetValue(customerId, out var summary)
             ? summary
             : new OutstandingBalanceDto
@@ -651,7 +679,7 @@ public class StatementService(
                 TotalOverdue = 0m,
                 InvoiceCount = 0,
                 OverdueCount = 0,
-                CurrencyCode = _settings.StoreCurrencyCode
+                CurrencyCode = storeCurrencyCode
             };
     }
 
@@ -667,7 +695,7 @@ public class StatementService(
         }
 
         var now = DateTime.UtcNow;
-        var storeCurrencyCode = _settings.StoreCurrencyCode;
+        var storeCurrencyCode = await GetEffectiveStoreCurrencyCodeAsync(cancellationToken);
 
         using var scope = efCoreScopeProvider.CreateScope();
         var result = await scope.ExecuteWithContextAsync(async db =>
@@ -817,6 +845,7 @@ public class StatementService(
             // Filter for actually unpaid invoices and compute status
             var outstandingInvoices = new List<(Invoice Invoice, PaymentStatusDetails Status)>();
 
+            var effectiveStoreCurrency = await GetEffectiveStoreCurrencyCodeAsync(cancellationToken);
             foreach (var invoice in invoices)
             {
                 var paymentStatus = paymentService.CalculatePaymentStatus(new CalculatePaymentStatusParameters
@@ -825,7 +854,7 @@ public class StatementService(
                     InvoiceTotal = invoice.Total,
                     CurrencyCode = invoice.CurrencyCode,
                     InvoiceTotalInStoreCurrency = invoice.TotalInStoreCurrency,
-                    StoreCurrencyCode = _settings.StoreCurrencyCode
+                    StoreCurrencyCode = effectiveStoreCurrency
                 });
 
                 if (IsInvoiceSettledOrRefunded(paymentStatus, invoice.Total)) continue;
@@ -839,12 +868,12 @@ public class StatementService(
                 outstandingInvoices.Add((invoice, paymentStatus));
             }
 
-            // Sort
+            // Sort using store currency totals so cross-currency lists sort consistently
             var sorted = parameters.SortBy?.ToLower() switch
             {
                 "total" => parameters.SortDirection?.ToLower() == "desc"
-                    ? outstandingInvoices.OrderByDescending(x => x.Invoice.Total)
-                    : outstandingInvoices.OrderBy(x => x.Invoice.Total),
+                    ? outstandingInvoices.OrderByDescending(x => x.Invoice.TotalInStoreCurrency ?? ResolveStoreCurrencyAmount(x.Invoice.Total, x.Invoice, effectiveStoreCurrency))
+                    : outstandingInvoices.OrderBy(x => x.Invoice.TotalInStoreCurrency ?? ResolveStoreCurrencyAmount(x.Invoice.Total, x.Invoice, effectiveStoreCurrency)),
                 "customer" => parameters.SortDirection?.ToLower() == "desc"
                     ? outstandingInvoices.OrderByDescending(x => x.Invoice.BillingAddress.Name ?? x.Invoice.BillingAddress.Email)
                     : outstandingInvoices.OrderBy(x => x.Invoice.BillingAddress.Name ?? x.Invoice.BillingAddress.Email),
@@ -924,6 +953,33 @@ public class StatementService(
             MaxRiskScoreSource = paymentStatus.MaxRiskScoreSource,
             RiskLevel = paymentStatus.RiskLevel
         };
+    }
+
+    private string GetEffectiveStoreCurrencyCodeSync()
+    {
+        var runtimeCurrency = _storeSettingsService?.GetRuntimeSettings().Merchello.StoreCurrencyCode;
+        return !string.IsNullOrWhiteSpace(runtimeCurrency)
+            ? runtimeCurrency
+            : _settings.StoreCurrencyCode;
+    }
+
+    private decimal ResolveStoreCurrencyAmount(decimal presentmentAmount, Invoice invoice, string storeCurrencyCode)
+    {
+        var invoiceStoreCurrency = string.IsNullOrWhiteSpace(invoice.StoreCurrencyCode)
+            ? storeCurrencyCode
+            : invoice.StoreCurrencyCode;
+        if (string.IsNullOrWhiteSpace(invoice.CurrencyCode) ||
+            string.Equals(invoice.CurrencyCode, invoiceStoreCurrency, StringComparison.OrdinalIgnoreCase))
+        {
+            return currencyService.Round(presentmentAmount, invoiceStoreCurrency);
+        }
+
+        if (invoice.PricingExchangeRate is > 0m)
+        {
+            return currencyService.Round(presentmentAmount * invoice.PricingExchangeRate.Value, invoiceStoreCurrency);
+        }
+
+        return currencyService.Round(presentmentAmount, invoiceStoreCurrency);
     }
 
     #endregion

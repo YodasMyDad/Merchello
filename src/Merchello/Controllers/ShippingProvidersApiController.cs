@@ -1,5 +1,6 @@
 using System.Text.Json;
 using Asp.Versioning;
+using Merchello.Core.Settings.Services.Interfaces;
 using Merchello.Core.Shared.Models;
 using Merchello.Core.Shared.Dtos;
 using Merchello.Core.Shared.Extensions;
@@ -25,9 +26,23 @@ public class ShippingProvidersApiController(
     IShippingProviderManager providerManager,
     IWarehouseService warehouseService,
     IShippingOptionService shippingOptionService,
-    IOptions<MerchelloSettings> merchelloSettings) : MerchelloApiControllerBase
+    IOptions<MerchelloSettings> merchelloSettings,
+    IMerchelloStoreSettingsService? storeSettingsService = null) : MerchelloApiControllerBase
 {
     private readonly MerchelloSettings _settings = merchelloSettings.Value;
+
+    private async Task<string> GetStoreCurrencyCodeAsync(CancellationToken ct)
+    {
+        if (storeSettingsService == null)
+        {
+            return _settings.StoreCurrencyCode;
+        }
+
+        var runtime = await storeSettingsService.GetRuntimeSettingsAsync(ct);
+        return string.IsNullOrWhiteSpace(runtime.Merchello.StoreCurrencyCode)
+            ? _settings.StoreCurrencyCode
+            : runtime.Merchello.StoreCurrencyCode;
+    }
     /// <summary>
     /// Get all available shipping providers discovered from assemblies
     /// </summary>
@@ -354,6 +369,7 @@ public class ShippingProvidersApiController(
         }
 
         // 3. Build the shipping quote request
+        var storeCurrencyCode = await GetStoreCurrencyCodeAsync(cancellationToken);
         var quoteRequest = new ShippingQuoteRequest
         {
             CountryCode = request.CountryCode,
@@ -363,7 +379,7 @@ public class ShippingProvidersApiController(
             OriginWarehouseId = warehouse.Id,
             OriginAddress = warehouse.Address,
             ItemsSubtotal = request.ItemsSubtotal,
-            CurrencyCode = _settings.StoreCurrencyCode,
+            CurrencyCode = storeCurrencyCode,
             IsEstimateMode = string.IsNullOrEmpty(request.PostalCode),
             Packages =
             [
@@ -459,7 +475,7 @@ public class ShippingProvidersApiController(
                         ServiceType = configuredType,
                         ServiceName = configuredType,
                         TotalCost = 0,
-                        CurrencyCode = _settings.StoreCurrencyCode ?? "USD",
+                        CurrencyCode = storeCurrencyCode ?? "USD",
                         IsConfigured = true,
                         IsValid = false
                     });

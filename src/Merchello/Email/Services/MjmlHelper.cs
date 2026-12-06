@@ -1,18 +1,21 @@
+using System.Globalization;
 using System.Text;
 using System.Text.Encodings.Web;
 using Merchello.Core.Accounting.Extensions;
 using Merchello.Core.Accounting.Models;
+using Merchello.Core.Email;
 using Merchello.Core.Email.Models;
 using Merchello.Core.Locality.Models;
 using Merchello.Core.Notifications.Base;
+using Merchello.Core.Settings.Services.Interfaces;
+using Merchello.Core.Shared.Models;
+using Merchello.Core.Shared.Services.Interfaces;
 using Merchello.Core.Upsells.Extensions;
 using Merchello.Core.Upsells.Models;
 using Microsoft.AspNetCore.Html;
 using Microsoft.AspNetCore.Mvc.Rendering;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
-using Merchello.Core.Email;
-using Merchello.Core.Settings.Services.Interfaces;
 
 namespace Merchello.Email.Services;
 
@@ -24,18 +27,37 @@ public class MjmlHelper : IMjmlHelper
 {
     private readonly IHtmlHelper _html;
     private readonly EmailThemeSettings _theme;
+    private readonly ICurrencyService? _currencyService;
+    private readonly string _defaultCurrencyCode;
+    private readonly string _defaultCurrencySymbol;
 
     public MjmlHelper(IHtmlHelper html)
     {
         _html = html;
 
+        var services = html.ViewContext.HttpContext.RequestServices;
+        _currencyService = services.GetService<ICurrencyService>();
+
+        var fallbackMerchello = services.GetService<IOptions<MerchelloSettings>>()?.Value;
+        _defaultCurrencyCode = fallbackMerchello?.StoreCurrencyCode ?? "USD";
+        _defaultCurrencySymbol = fallbackMerchello?.CurrencySymbol ?? "$";
+
         // Try DB-backed settings first, then appsettings fallback.
-        var storeSettingsService = html.ViewContext.HttpContext.RequestServices.GetService<IMerchelloStoreSettingsService>();
+        var storeSettingsService = services.GetService<IMerchelloStoreSettingsService>();
         if (storeSettingsService != null)
         {
             try
             {
-                _theme = storeSettingsService.GetRuntimeSettings().Email.Theme;
+                var runtime = storeSettingsService.GetRuntimeSettings();
+                _theme = runtime.Email.Theme;
+                if (!string.IsNullOrWhiteSpace(runtime.Merchello.StoreCurrencyCode))
+                {
+                    _defaultCurrencyCode = runtime.Merchello.StoreCurrencyCode;
+                }
+                if (!string.IsNullOrWhiteSpace(runtime.Merchello.CurrencySymbol))
+                {
+                    _defaultCurrencySymbol = runtime.Merchello.CurrencySymbol;
+                }
                 return;
             }
             catch
@@ -44,7 +66,7 @@ public class MjmlHelper : IMjmlHelper
             }
         }
 
-        var settings = html.ViewContext.HttpContext.RequestServices.GetService<IOptions<EmailSettings>>();
+        var settings = services.GetService<IOptions<EmailSettings>>();
         _theme = settings?.Value.Theme ?? new EmailThemeSettings();
     }
 
@@ -182,7 +204,10 @@ public class MjmlHelper : IMjmlHelper
 
     public IHtmlContent OrderSummary(Invoice invoice)
     {
-        var currencySymbol = invoice.CurrencySymbol ?? "£";
+        var currencyCode = !string.IsNullOrWhiteSpace(invoice.CurrencyCode)
+            ? invoice.CurrencyCode.Trim().ToUpperInvariant()
+            : _defaultCurrencyCode;
+        var currencySymbol = ResolveCurrencySymbol(currencyCode, invoice.CurrencySymbol);
         var sb = new StringBuilder();
 
         sb.AppendLine("<mj-section padding=\"10px 20px\">");
@@ -243,11 +268,11 @@ public class MjmlHelper : IMjmlHelper
                     var addonAmountPrefix = addon.Amount >= 0 ? "+" : "-";
                     var addonAmount = Math.Abs(addon.Amount);
                     sb.AppendLine(
-                        $"          <div style=\"font-size: 12px; color: #666; margin-top: 3px;\">{HtmlEncode(addonName)} ({addonAmountPrefix}{currencySymbol}{addonAmount:N2})</div>");
+                        $"          <div style=\"font-size: 12px; color: #666; margin-top: 3px;\">{HtmlEncode(addonName)} ({addonAmountPrefix}{HtmlEncode(FormatCurrency(addonAmount, currencyCode, currencySymbol))})</div>");
                 }
                 sb.AppendLine("        </td>");
                 sb.AppendLine($"        <td style=\"padding: 10px 0; text-align: center;\">{item.Quantity}</td>");
-                sb.AppendLine($"        <td style=\"padding: 10px 0; text-align: right;\">{currencySymbol}{displayLineTotal:N2}</td>");
+                sb.AppendLine($"        <td style=\"padding: 10px 0; text-align: right;\">{HtmlEncode(FormatCurrency(displayLineTotal, currencyCode, currencySymbol))}</td>");
                 sb.AppendLine("      </tr>");
             }
 
@@ -266,14 +291,14 @@ public class MjmlHelper : IMjmlHelper
 
         sb.AppendLine("      <tr>");
         sb.AppendLine($"        <td style=\"padding: 5px 0;\">Subtotal</td>");
-        sb.AppendLine($"        <td style=\"padding: 5px 0; text-align: right;\">{currencySymbol}{invoice.SubTotal:N2}</td>");
+        sb.AppendLine($"        <td style=\"padding: 5px 0; text-align: right;\">{HtmlEncode(FormatCurrency(invoice.SubTotal, currencyCode, currencySymbol))}</td>");
         sb.AppendLine("      </tr>");
 
         if (invoice.Tax > 0)
         {
             sb.AppendLine("      <tr>");
             sb.AppendLine($"        <td style=\"padding: 5px 0;\">Tax</td>");
-            sb.AppendLine($"        <td style=\"padding: 5px 0; text-align: right;\">{currencySymbol}{invoice.Tax:N2}</td>");
+            sb.AppendLine($"        <td style=\"padding: 5px 0; text-align: right;\">{HtmlEncode(FormatCurrency(invoice.Tax, currencyCode, currencySymbol))}</td>");
             sb.AppendLine("      </tr>");
         }
 
@@ -281,7 +306,7 @@ public class MjmlHelper : IMjmlHelper
         {
             sb.AppendLine("      <tr>");
             sb.AppendLine($"        <td style=\"padding: 5px 0;\">Shipping</td>");
-            sb.AppendLine($"        <td style=\"padding: 5px 0; text-align: right;\">{currencySymbol}{shippingTotal:N2}</td>");
+            sb.AppendLine($"        <td style=\"padding: 5px 0; text-align: right;\">{HtmlEncode(FormatCurrency(shippingTotal, currencyCode, currencySymbol))}</td>");
             sb.AppendLine("      </tr>");
         }
 
@@ -289,13 +314,17 @@ public class MjmlHelper : IMjmlHelper
         {
             sb.AppendLine("      <tr>");
             sb.AppendLine($"        <td style=\"padding: 5px 0;\">Discount</td>");
-            sb.AppendLine($"        <td style=\"padding: 5px 0; text-align: right;\">-{currencySymbol}{invoice.Discount:N2}</td>");
+            sb.AppendLine($"        <td style=\"padding: 5px 0; text-align: right;\">-{HtmlEncode(FormatCurrency(invoice.Discount, currencyCode, currencySymbol))}</td>");
             sb.AppendLine("      </tr>");
         }
 
+        var currencyCodeSuffix = !string.IsNullOrWhiteSpace(currencyCode)
+            ? $" {HtmlEncode(currencyCode)}"
+            : string.Empty;
+
         sb.AppendLine("      <tr style=\"border-top: 2px solid #333;\">");
         sb.AppendLine($"        <td style=\"padding: 10px 0; font-weight: bold;\">Total</td>");
-        sb.AppendLine($"        <td style=\"padding: 10px 0; text-align: right; font-weight: bold; font-size: 18px;\">{currencySymbol}{invoice.Total:N2}</td>");
+        sb.AppendLine($"        <td style=\"padding: 10px 0; text-align: right; font-weight: bold; font-size: 18px;\">{HtmlEncode(FormatCurrency(invoice.Total, currencyCode, currencySymbol))}{currencyCodeSuffix}</td>");
         sb.AppendLine("      </tr>");
 
         sb.AppendLine("    </mj-table>");
@@ -347,7 +376,7 @@ public class MjmlHelper : IMjmlHelper
 
     public IHtmlContent LineItemsTable(IEnumerable<LineItem> items, string? currencySymbol = null)
     {
-        var symbol = currencySymbol ?? "£";
+        var symbol = ResolveCurrencySymbol(_defaultCurrencyCode, currencySymbol);
         var sb = new StringBuilder();
         var allLineItems = items
             .Where(li => li.LineItemType == LineItemType.Product
@@ -395,11 +424,11 @@ public class MjmlHelper : IMjmlHelper
                 var addonAmountPrefix = addon.Amount >= 0 ? "+" : "-";
                 var addonAmount = Math.Abs(addon.Amount);
                 sb.AppendLine(
-                    $"      <div style=\"font-size: 12px; color: #666; margin-top: 3px;\">{HtmlEncode(addonName)} ({addonAmountPrefix}{symbol}{addonAmount:N2})</div>");
+                    $"      <div style=\"font-size: 12px; color: #666; margin-top: 3px;\">{HtmlEncode(addonName)} ({addonAmountPrefix}{HtmlEncode(FormatCurrency(addonAmount, _defaultCurrencyCode, symbol))})</div>");
             }
             sb.AppendLine("    </td>");
             sb.AppendLine($"    <td style=\"padding: 10px 0; text-align: center;\">{item.Quantity}</td>");
-            sb.AppendLine($"    <td style=\"padding: 10px 0; text-align: right;\">{symbol}{displayLineTotal:N2}</td>");
+            sb.AppendLine($"    <td style=\"padding: 10px 0; text-align: right;\">{HtmlEncode(FormatCurrency(displayLineTotal, _defaultCurrencyCode, symbol))}</td>");
             sb.AppendLine("  </tr>");
         }
 
@@ -536,6 +565,34 @@ public class MjmlHelper : IMjmlHelper
         var borderColor = hasBorderColor ? style.BorderColor! : "#d1d5db";
 
         return $"{width}px {borderStyle} {borderColor}";
+    }
+
+    private string ResolveCurrencySymbol(string? currencyCode, string? explicitSymbol)
+    {
+        if (!string.IsNullOrWhiteSpace(explicitSymbol))
+        {
+            return explicitSymbol;
+        }
+
+        if (_currencyService != null && !string.IsNullOrWhiteSpace(currencyCode))
+        {
+            return _currencyService.GetCurrency(currencyCode).Symbol;
+        }
+
+        return _defaultCurrencySymbol;
+    }
+
+    private string FormatCurrency(decimal amount, string? currencyCode, string currencySymbol)
+    {
+        if (_currencyService != null)
+        {
+            var decimals = !string.IsNullOrWhiteSpace(currencyCode)
+                ? _currencyService.GetDecimalPlaces(currencyCode)
+                : 2;
+            return _currencyService.FormatWithSymbol(amount, currencySymbol, decimals);
+        }
+
+        return $"{currencySymbol}{amount.ToString("N2", CultureInfo.InvariantCulture)}";
     }
 
     private static string HtmlEncode(string? value)

@@ -9,4 +9,7 @@ internal class WorldPayWebhookAmount
 
     [JsonPropertyName("currencyCode")]
     public string? CurrencyCode { get; set; }
+
+    [JsonPropertyName("exponent")]
+    public int? Exponent { get; set; }
 }

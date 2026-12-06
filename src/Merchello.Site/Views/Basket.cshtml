@@ -267,9 +267,12 @@
                                 </div>
                             </template>
                             <hr>
-                            <div class="d-flex justify-content-between mb-3">
+                            <div class="d-flex justify-content-between align-items-baseline mb-3">
                                 <strong x-text="hasShippingEstimate ? 'Est. Total' : 'Total'"></strong>
-                                <strong class="fs-5" x-text="formattedEstimatedTotal"></strong>
+                                <span>
+                                    <span class="text-muted small me-1" x-show="displayCurrencyCode" x-text="displayCurrencyCode"></span>
+                                    <strong class="fs-5" x-text="formattedEstimatedTotal"></strong>
+                                </span>
                             </div>
                             <!-- Tax included message (Shopify style) -->
                             <div class="text-muted small text-end mb-3"

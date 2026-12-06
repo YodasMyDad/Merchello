@@ -3,6 +3,7 @@ import { customElement, property, state } from "@umbraco-cms/backoffice/external
 import { UmbElementMixin } from "@umbraco-cms/backoffice/element-api";
 import type { PickerVariant } from "@shared/product-picker/product-picker.types.js";
 import { formatPrice } from "@shared/product-picker/product-picker.types.js";
+import { getCurrencyCode, getCurrencySymbol } from "@api/store-settings.js";
 
 /**
  * Variant row component for the product picker.
@@ -20,7 +21,10 @@ export class MerchelloProductPickerVariantRowElement extends UmbElementMixin(Lit
   selected = false;
 
   @property({ type: String })
-  currencySymbol = "£";
+  currencySymbol = "";
+
+  @property({ type: String })
+  currencyCode = "";
 
   @property({ type: Boolean })
   showImage = true;
@@ -78,7 +82,7 @@ export class MerchelloProductPickerVariantRowElement extends UmbElementMixin(Lit
   }
 
   private _renderPrice() {
-    return html`<span class="variant-price">${formatPrice(this.variant.price, this.currencySymbol)}</span>`;
+    return html`<span class="variant-price">${formatPrice(this.variant.price, this.currencySymbol || getCurrencySymbol(), this.currencyCode || getCurrencyCode())}</span>`;
   }
 
   /**

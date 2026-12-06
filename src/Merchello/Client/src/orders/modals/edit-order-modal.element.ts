@@ -29,7 +29,12 @@ import { MERCHELLO_PRODUCT_PICKER_MODAL } from "@shared/product-picker/product-p
 
 // Import shared components
 import "@shared/components/line-item-identity.element.js";
-import { formatNumber } from "@shared/utils/formatting.js";
+import {
+  formatCurrency,
+  getCurrencyDecimalPlaces,
+  getCurrencyStep,
+} from "@shared/utils/formatting.js";
+import { getCurrencyCode, getCurrencySymbol } from "@api/store-settings.js";
 import { modalLayoutStyles } from "@shared/styles/modal-layout.styles.js";
 
 interface EditableLineItem extends LineItemForEditDto {
@@ -444,6 +449,10 @@ export class MerchelloEditOrderModalElement extends UmbModalBaseElement<
     const modal = this.#modalManager.open(this, MERCHELLO_ADD_CUSTOM_ITEM_MODAL, {
       data: {
         currencySymbol: this._invoice.currencySymbol,
+        currencyCode: this._invoice.currencyCode,
+        storeCurrencyCode: this._invoice.storeCurrencyCode,
+        storeCurrencySymbol: this._invoice.storeCurrencySymbol,
+        pricingExchangeRate: this._invoice.pricingExchangeRate,
         taxGroups: this._taxGroups,
         shippingDestination: this._invoice.shippingCountryCode
           ? {
@@ -490,7 +499,9 @@ export class MerchelloEditOrderModalElement extends UmbModalBaseElement<
     const modal = this.#modalManager.open(this, MERCHELLO_PRODUCT_PICKER_MODAL, {
       data: {
         config: {
-          currencySymbol: this._invoice.currencySymbol,
+          // Catalog product prices are stored in store currency
+          currencySymbol: this._invoice.storeCurrencySymbol ?? getCurrencySymbol(),
+          currencyCode: this._invoice.storeCurrencyCode ?? getCurrencyCode(),
           shippingAddress: this._invoice.shippingCountryCode
             ? {
                 countryCode: this._invoice.shippingCountryCode,
@@ -861,10 +872,32 @@ export class MerchelloEditOrderModalElement extends UmbModalBaseElement<
     `;
   }
 
+  private _isMultiCurrency(): boolean {
+    if (!this._invoice?.storeCurrencyCode || !this._invoice.currencyCode) {
+      return false;
+    }
+    return this._invoice.currencyCode.toUpperCase() !== this._invoice.storeCurrencyCode.toUpperCase();
+  }
+
+  private _formatInvoiceAmount(amount: number): string {
+    const code = this._invoice?.currencyCode ?? getCurrencyCode();
+    const symbol = this._invoice?.currencySymbol ?? getCurrencySymbol();
+    return formatCurrency(amount, code, symbol);
+  }
+
+  private _convertCatalogPriceToInvoice(storeAmount: number): number | null {
+    const rate = this._invoice?.pricingExchangeRate;
+    if (!this._isMultiCurrency() || !rate || rate <= 0) {
+      return null;
+    }
+    const decimals = getCurrencyDecimalPlaces(this._invoice?.currencyCode);
+    const factor = Math.pow(10, decimals);
+    return Math.round((storeAmount / rate) * factor) / factor;
+  }
+
   private _renderLineItem(lineItem: EditableLineItem) {
     if (lineItem.isRemoved) return nothing;
 
-    const currencySymbol = this._invoice?.currencySymbol ?? "£";
     const hasDiscount = lineItem.discount !== null;
 
     // Get backend-provided validation flags from preview result
@@ -904,15 +937,15 @@ export class MerchelloEditOrderModalElement extends UmbModalBaseElement<
               const discountedPrice = this._getDiscountedUnitPriceFromPreview(lineItem.id);
               return discountedPrice !== null
                 ? html`
-                    <span class="original-price">${currencySymbol}${formatNumber(lineItem.amount, 2)}</span>
-                    <span class="discounted-price">${currencySymbol}${formatNumber(discountedPrice, 2)}</span>
+                    <span class="original-price">${this._formatInvoiceAmount(lineItem.amount)}</span>
+                    <span class="discounted-price">${this._formatInvoiceAmount(discountedPrice)}</span>
                   `
                 : html`
-                    <span class="original-price">${currencySymbol}${formatNumber(lineItem.amount, 2)}</span>
+                    <span class="original-price">${this._formatInvoiceAmount(lineItem.amount)}</span>
                     <span class="discounted-price calculating">...</span>
                   `;
             })() : html`
-              <span class="price">${currencySymbol}${formatNumber(lineItem.amount, 2)}</span>
+              <span class="price">${this._formatInvoiceAmount(lineItem.amount)}</span>
             `}
             ${canModifyDiscount ? html`
               <button
@@ -928,7 +961,7 @@ export class MerchelloEditOrderModalElement extends UmbModalBaseElement<
             <div class="discount-text">
               <span>-${lineItem.discount!.type === DiscountValueType.Percentage
                 ? `${lineItem.discount!.value}%`
-                : `${currencySymbol}${formatNumber(lineItem.discount!.value, 2)}`} off</span>
+                : this._formatInvoiceAmount(lineItem.discount!.value)} off</span>
               <button class="remove-discount-btn" @click=${() => this._removeDiscount(lineItem.id)} title="Remove discount">×</button>
             </div>
           ` : nothing}
@@ -949,7 +982,7 @@ export class MerchelloEditOrderModalElement extends UmbModalBaseElement<
           ${(() => {
             const calculatedTotal = this._getLineItemCalculatedTotal(lineItem.id);
             return calculatedTotal !== null
-              ? html`${currencySymbol}${formatNumber(calculatedTotal, 2)}`
+              ? html`${this._formatInvoiceAmount(calculatedTotal)}`
               : html`<span class="calculating">...</span>`;
           })()}
         </div>
@@ -977,11 +1010,11 @@ export class MerchelloEditOrderModalElement extends UmbModalBaseElement<
           </uui-checkbox>
         </div>
       ` : nothing}
-      ${childAddons.map((addon) => this._renderAddonLineItem(addon, lineItem.newQuantity, currencySymbol))}
+      ${childAddons.map((addon) => this._renderAddonLineItem(addon, lineItem.newQuantity))}
     `;
   }
 
-  private _renderAddonLineItem(addon: LineItemForEditDto, parentQuantity: number, currencySymbol: string) {
+  private _renderAddonLineItem(addon: LineItemForEditDto, parentQuantity: number) {
     // Get calculated total from preview (backend is source of truth)
     const addonTotal = this._getLineItemCalculatedTotal(addon.id);
 
@@ -999,7 +1032,7 @@ export class MerchelloEditOrderModalElement extends UmbModalBaseElement<
         </div>
 
         <div class="line-item-price">
-          <span class="addon-price">+${currencySymbol}${formatNumber(addon.amount, 2)}</span>
+          <span class="addon-price">+${this._formatInvoiceAmount(addon.amount)}</span>
         </div>
 
         <div class="line-item-quantity addon-quantity">
@@ -1008,7 +1041,7 @@ export class MerchelloEditOrderModalElement extends UmbModalBaseElement<
 
         <div class="line-item-total">
           ${addonTotal !== null
-            ? html`+${currencySymbol}${formatNumber(addonTotal, 2)}`
+            ? html`+${this._formatInvoiceAmount(addonTotal)}`
             : html`<span class="calculating">...</span>`}
         </div>
 
@@ -1020,7 +1053,6 @@ export class MerchelloEditOrderModalElement extends UmbModalBaseElement<
   }
 
   private _renderRemovedItem(lineItem: EditableLineItem) {
-    const currencySymbol = this._invoice?.currencySymbol ?? "£";
     // For removed items, use the original calculated total (stored on the item)
     // This was calculated by backend when the invoice was created
     const originalTotal = lineItem.calculatedTotal;
@@ -1030,7 +1062,7 @@ export class MerchelloEditOrderModalElement extends UmbModalBaseElement<
         <div class="removed-item-info">
           <span class="removed-item-name">${lineItem.name}</span>
           <span class="removed-item-qty">× ${lineItem.quantity}</span>
-          <span class="removed-item-price">${currencySymbol}${formatNumber(originalTotal, 2)}</span>
+          <span class="removed-item-price">${this._formatInvoiceAmount(originalTotal)}</span>
         </div>
         <div class="removed-item-options">
           ${lineItem.productId && lineItem.isStockTracked ? html`
@@ -1063,8 +1095,6 @@ export class MerchelloEditOrderModalElement extends UmbModalBaseElement<
 
     if (!hasActiveDiscounts && !hasPendingDiscounts) return nothing;
 
-    const currencySymbol = this._invoice.currencySymbol;
-
     return html`
       <div class="order-discounts-section">
         <h4>Order Discounts</h4>
@@ -1076,11 +1106,11 @@ export class MerchelloEditOrderModalElement extends UmbModalBaseElement<
                 <span class="discount-value">
                   ${discount.type === DiscountValueType.Percentage
                     ? `${discount.value}%`
-                    : `${currencySymbol}${formatNumber(discount.value, 2)}`}
+                    : this._formatInvoiceAmount(discount.value)}
                 </span>
               </div>
               <div class="discount-amount-cell">
-                <span class="discount-amount">-${currencySymbol}${formatNumber(discount.amount, 2)}</span>
+                <span class="discount-amount">-${this._formatInvoiceAmount(discount.amount)}</span>
                 <uui-button
                   compact
                   look="secondary"
@@ -1103,7 +1133,7 @@ export class MerchelloEditOrderModalElement extends UmbModalBaseElement<
                 <span class="discount-value">
                   ${discount.type === DiscountValueType.Percentage
                     ? `${discount.value}%`
-                    : `${currencySymbol}${formatNumber(discount.value, 2)}`}
+                    : this._formatInvoiceAmount(discount.value)}
                 </span>
                 <span class="pending-badge">New</span>
               </div>
@@ -1150,8 +1180,6 @@ export class MerchelloEditOrderModalElement extends UmbModalBaseElement<
   }
 
   private _renderCustomItem(item: PendingCustomItem) {
-    const currencySymbol = this._invoice?.currencySymbol ?? "£";
-
     const taxGroup = item.taxGroupId
       ? this._taxGroups.find(tg => tg.id === item.taxGroupId)
       : null;
@@ -1181,7 +1209,7 @@ export class MerchelloEditOrderModalElement extends UmbModalBaseElement<
         </div>
 
         <div class="line-item-price">
-          ${currencySymbol}${formatNumber(item.price, 2)}
+          ${this._formatInvoiceAmount(item.price)}
         </div>
 
         <div class="line-item-quantity">
@@ -1206,11 +1234,11 @@ export class MerchelloEditOrderModalElement extends UmbModalBaseElement<
         </div>
       </div>
       ${(item.addons ?? []).map((addon) =>
-        this._renderPendingCustomItemAddon(addon, item.quantity, currencySymbol))}
+        this._renderPendingCustomItemAddon(addon, item.quantity))}
     `;
   }
 
-  private _renderPendingCustomItemAddon(addon: CustomItemAddonDto, quantity: number, currencySymbol: string) {
+  private _renderPendingCustomItemAddon(addon: CustomItemAddonDto, quantity: number) {
     return html`
       <div class="line-item child-item addon-item">
         <div class="line-item-product">
@@ -1226,7 +1254,7 @@ export class MerchelloEditOrderModalElement extends UmbModalBaseElement<
         </div>
 
         <div class="line-item-price">
-          +${currencySymbol}${formatNumber(addon.priceAdjustment, 2)}
+          +${this._formatInvoiceAmount(addon.priceAdjustment)}
         </div>
 
         <div class="line-item-quantity">
@@ -1246,7 +1274,9 @@ export class MerchelloEditOrderModalElement extends UmbModalBaseElement<
   }
 
   private _renderPendingProduct(product: PendingProduct) {
-    const currencySymbol = this._invoice?.currencySymbol ?? "£";
+    const storeCode = this._invoice?.storeCurrencyCode ?? getCurrencyCode();
+    const storeSymbol = this._invoice?.storeCurrencySymbol ?? getCurrencySymbol();
+    const convertedPrice = this._convertCatalogPriceToInvoice(product.price);
 
     return html`
       <div class="line-item pending-product">
@@ -1270,7 +1300,12 @@ export class MerchelloEditOrderModalElement extends UmbModalBaseElement<
         </div>
 
         <div class="line-item-price">
-          ${currencySymbol}${formatNumber(product.price, 2)}
+          ${convertedPrice !== null
+            ? html`
+                <span>${this._formatInvoiceAmount(convertedPrice)}</span>
+                <small style="display:block;font-size:0.75rem;color:var(--uui-color-text-alt);">${formatCurrency(product.price, storeCode, storeSymbol)}</small>
+              `
+            : formatCurrency(product.price, storeCode, storeSymbol)}
         </div>
 
         <div class="line-item-quantity">
@@ -1301,12 +1336,16 @@ export class MerchelloEditOrderModalElement extends UmbModalBaseElement<
           </uui-button>
         </div>
       </div>
-      ${product.addons.map((addon) => this._renderPendingAddon(addon, product.quantity, currencySymbol))}
+      ${product.addons.map((addon) => this._renderPendingAddon(addon, product.quantity))}
     `;
   }
 
   /** Render a pending add-on as a child row */
-  private _renderPendingAddon(addon: SelectedAddon, quantity: number, currencySymbol: string) {
+  private _renderPendingAddon(addon: SelectedAddon, quantity: number) {
+    const storeCode = this._invoice?.storeCurrencyCode ?? getCurrencyCode();
+    const storeSymbol = this._invoice?.storeCurrencySymbol ?? getCurrencySymbol();
+    const convertedAdj = this._convertCatalogPriceToInvoice(addon.priceAdjustment);
+
     return html`
       <div class="line-item child-item addon-item">
         <div class="line-item-product">
@@ -1322,7 +1361,9 @@ export class MerchelloEditOrderModalElement extends UmbModalBaseElement<
         </div>
 
         <div class="line-item-price">
-          +${currencySymbol}${formatNumber(addon.priceAdjustment, 2)}
+          +${convertedAdj !== null
+            ? this._formatInvoiceAmount(convertedAdj)
+            : formatCurrency(addon.priceAdjustment, storeCode, storeSymbol)}
         </div>
 
         <div class="line-item-quantity">
@@ -1453,19 +1494,28 @@ export class MerchelloEditOrderModalElement extends UmbModalBaseElement<
           <div class="payment-section">
             <h3>Order Summary</h3>
 
+            ${this._isMultiCurrency() && this._invoice.storeCurrencyCode ? html`
+              <div class="payment-row" style="font-size:0.8125rem;color:var(--uui-color-text-alt);margin-bottom:var(--uui-size-space-2);">
+                <span>Currency (${currencyCode} &rarr; ${this._invoice.storeCurrencyCode})</span>
+                <span>${this._invoice.pricingExchangeRate
+                  ? `Locked FX: 1 ${currencyCode} = ${this._invoice.pricingExchangeRate} ${this._invoice.storeCurrencyCode}`
+                  : "Multi-currency invoice"}</span>
+              </div>
+            ` : nothing}
+
             <div class="payment-row">
               <span>Subtotal</span>
-              <span>${currencySymbol}${formatNumber(subtotalBeforeDiscounts, 2)} ${currencyCode}</span>
+              <span>${this._formatInvoiceAmount(subtotalBeforeDiscounts)} ${currencyCode}</span>
             </div>
 
             ${hasDiscounts ? html`
               <div class="payment-row discount">
                 <span>Discounts</span>
-                <span class="discount-amount">-${currencySymbol}${formatNumber(discountTotal, 2)} ${currencyCode}</span>
+                <span class="discount-amount">-${this._formatInvoiceAmount(discountTotal)} ${currencyCode}</span>
               </div>
               <div class="payment-row adjusted">
                 <span>Adjusted Subtotal</span>
-                <span>${currencySymbol}${formatNumber(adjustedSubtotal, 2)} ${currencyCode}</span>
+                <span>${this._formatInvoiceAmount(adjustedSubtotal)} ${currencyCode}</span>
               </div>
             ` : nothing}
 
@@ -1486,7 +1536,7 @@ export class MerchelloEditOrderModalElement extends UmbModalBaseElement<
                         .value=${order.newShippingCost.toString()}
                         @input=${(e: Event) => this._updateOrderShipping(order.id, parseFloat((e.target as HTMLInputElement).value) || 0)}
                         min="0"
-                        step="0.01"
+                        step=${getCurrencyStep(currencyCode)}
                       ></uui-input>
                     </div>
                     <uui-button compact look="secondary" label="Remove shipping" @click=${() => this._removeShipping(order.id)} title="Remove shipping">
@@ -1505,7 +1555,7 @@ export class MerchelloEditOrderModalElement extends UmbModalBaseElement<
                   <span class="removed-label">Removed (VAT exemption)</span>
                   <uui-button compact look="secondary" label="Undo" @click=${() => this._restoreTax()}>Undo</uui-button>
                 ` : html`
-                  <span>${currencySymbol}${formatNumber(newTax, 2)} ${currencyCode}</span>
+                  <span>${this._formatInvoiceAmount(newTax)} ${currencyCode}</span>
                   <uui-button compact look="secondary" label="Remove tax" @click=${() => this._removeTax()} title="Remove tax (VAT exemption)">
                     <uui-icon name="icon-delete"></uui-icon>
                   </uui-button>
@@ -1515,8 +1565,15 @@ export class MerchelloEditOrderModalElement extends UmbModalBaseElement<
 
             <div class="payment-row total ${this._previewLoading ? 'loading' : ''}">
               <span>Total</span>
-              <span>${currencySymbol}${formatNumber(newTotal, 2)} ${currencyCode}</span>
+              <span>${this._formatInvoiceAmount(newTotal)} ${currencyCode}</span>
             </div>
+
+            ${this._isMultiCurrency() && this._invoice.storeCurrencyCode && (this._invoice.pricingExchangeRate ?? 0) > 0 ? html`
+              <div class="payment-row" style="font-size:0.8125rem;color:var(--uui-color-text-alt);">
+                <span>Est. Total (${this._invoice.storeCurrencyCode})</span>
+                <span>≈ ${formatCurrency(newTotal * (this._invoice.pricingExchangeRate ?? 1), this._invoice.storeCurrencyCode, this._invoice.storeCurrencySymbol)}</span>
+              </div>
+            ` : nothing}
 
             <p class="tax-note">${this._previewLoading ? 'Calculating...' : 'Totals calculated by server'}</p>
           </div>

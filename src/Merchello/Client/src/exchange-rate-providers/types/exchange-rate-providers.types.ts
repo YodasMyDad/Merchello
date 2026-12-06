@@ -19,6 +19,7 @@ export interface ExchangeRateProviderFieldDto {
   isSensitive: boolean;
   defaultValue?: string;
   placeholder?: string;
+  options?: Array<{ value: string; label: string }>;
 }
 
 export interface TestExchangeRateProviderResultDto {

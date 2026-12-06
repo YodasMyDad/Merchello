@@ -18,6 +18,11 @@ public class CalculateBasketParameters
     public string? CountryCode { get; init; }
 
     /// <summary>
+    /// Optional region/state code for shipping/tax. When null, falls back to the basket's shipping address region.
+    /// </summary>
+    public string? RegionCode { get; init; }
+
+    /// <summary>
     /// Whether shipping should be taxable. When null (default), queries the tax provider config.
     /// </summary>
     public bool? IsShippingTaxable { get; init; }

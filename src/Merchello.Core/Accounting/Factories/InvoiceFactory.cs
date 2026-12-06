@@ -55,7 +55,7 @@ public class InvoiceFactory(ICurrencyService currencyService)
             ShippingAddress = shippingAddress,
             PurchaseOrder = string.IsNullOrWhiteSpace(purchaseOrder) ? null : purchaseOrder.Trim(),
             CurrencyCode = presentmentCurrency,
-            CurrencySymbol = basket.CurrencySymbol ?? currencyService.GetCurrency(presentmentCurrency).Symbol,
+            CurrencySymbol = currencyService.GetCurrency(presentmentCurrency).Symbol,
             StoreCurrencyCode = storeCurrency,
             SubTotal = basket.SubTotal,
             Discount = basket.Discount,

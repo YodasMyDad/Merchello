@@ -4,6 +4,7 @@ import { UmbElementMixin } from "@umbraco-cms/backoffice/element-api";
 import { UMB_MODAL_MANAGER_CONTEXT, type UmbModalManagerContext } from "@umbraco-cms/backoffice/modal";
 import { UpsellRecommendationType, type UpsellRecommendationRuleDto } from "@upsells/types/upsell.types.js";
 import { MERCHELLO_PRODUCT_PICKER_MODAL } from "@shared/product-picker/product-picker-modal.token.js";
+import { getCurrencyCode, getCurrencySymbol } from "@api/store-settings.js";
 import { MERCHELLO_COLLECTION_PICKER_MODAL } from "@collections/modals/collection-picker-modal.token.js";
 import { MERCHELLO_PRODUCT_TYPE_PICKER_MODAL } from "@product-types/modals/product-type-picker-modal.token.js";
 import { MERCHELLO_SUPPLIER_PICKER_MODAL } from "@suppliers/modals/supplier-picker-modal.token.js";
@@ -106,7 +107,7 @@ export class MerchelloUpsellRecommendationRuleBuilderElement extends UmbElementM
     switch (rule.recommendationType) {
       case UpsellRecommendationType.SpecificProducts: {
         const modal = this.#modalManager.open(this, MERCHELLO_PRODUCT_PICKER_MODAL, {
-          data: { config: { currencySymbol: "", excludeProductIds: rule.recommendationIds ?? [] } },
+          data: { config: { currencySymbol: getCurrencySymbol(), currencyCode: getCurrencyCode(), excludeProductIds: rule.recommendationIds ?? [] } },
         });
         const result = await modal.onSubmit().catch(() => undefined);
         if (result?.selections?.length) {

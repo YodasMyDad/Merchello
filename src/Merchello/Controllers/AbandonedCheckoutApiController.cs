@@ -7,14 +7,18 @@ using Merchello.Core.Checkout.Dtos;
 using Merchello.Core.Checkout.Models;
 using Merchello.Core.Checkout.Services.Interfaces;
 using Merchello.Core.Checkout.Services.Parameters;
+using Merchello.Core.ExchangeRates.Services.Interfaces;
 using Merchello.Core.Locality.Dtos;
 using Merchello.Core.Locality.Models;
 using Merchello.Core.Notifications.CheckoutNotifications;
 using Merchello.Core.Notifications.Interfaces;
+using Merchello.Core.Settings.Services.Interfaces;
 using Merchello.Core.Shared.Extensions;
+using Merchello.Core.Shared.Models;
 using Merchello.Core.Shared.Services.Interfaces;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.Extensions.Options;
 
 namespace Merchello.Controllers;
 
@@ -26,7 +30,10 @@ namespace Merchello.Controllers;
 public class AbandonedCheckoutApiController(
     IAbandonedCheckoutService abandonedCheckoutService,
     IMerchelloNotificationPublisher notificationPublisher,
-    ICurrencyService currencyService) : MerchelloApiControllerBase
+    ICurrencyService currencyService,
+    IExchangeRateCache? exchangeRateCache = null,
+    IMerchelloStoreSettingsService? storeSettingsService = null,
+    IOptions<MerchelloSettings>? merchelloSettings = null) : MerchelloApiControllerBase
 {
     /// <summary>
     /// Gets a paginated list of abandoned checkouts.
@@ -85,15 +92,51 @@ public class AbandonedCheckoutApiController(
         dto.BillingAddress = ExtractAddressFromExtendedData(checkout.ExtendedData, "BillingAddressJson");
         dto.ShippingAddress = ExtractAddressFromExtendedData(checkout.ExtendedData, "ShippingAddressJson");
 
-        // Map line items from basket (if basket still exists)
+        // Map line items from basket (if basket still exists).
+        // Basket.LineItems[].Amount is always stored in store currency, so convert to checkout.CurrencyCode when multi-currency.
         if (checkout.Basket?.LineItems != null)
         {
-            var code = checkout.CurrencyCode ?? "USD";
+            var storeCurrencyCode = storeSettingsService != null
+                ? (await storeSettingsService.GetRuntimeSettingsAsync(ct)).Merchello.StoreCurrencyCode
+                : merchelloSettings?.Value.StoreCurrencyCode ?? "USD";
+            var targetCurrencyCode = !string.IsNullOrWhiteSpace(checkout.CurrencyCode)
+                ? checkout.CurrencyCode.Trim().ToUpperInvariant()
+                : storeCurrencyCode;
+
+            var lineItemCurrencyCode = targetCurrencyCode;
+            var conversionRate = 1m;
+            if (!string.Equals(targetCurrencyCode, storeCurrencyCode, StringComparison.OrdinalIgnoreCase))
+            {
+                if (checkout.BasketTotalInStoreCurrency is > 0m && checkout.BasketTotal > 0m)
+                {
+                    conversionRate = checkout.BasketTotal / checkout.BasketTotalInStoreCurrency.Value;
+                }
+                else if (exchangeRateCache != null)
+                {
+                    var liveRate = await exchangeRateCache.GetRateAsync(storeCurrencyCode, targetCurrencyCode, ct);
+                    if (liveRate is > 0m)
+                    {
+                        conversionRate = liveRate.Value;
+                    }
+                    else
+                    {
+                        lineItemCurrencyCode = storeCurrencyCode;
+                    }
+                }
+                else
+                {
+                    lineItemCurrencyCode = storeCurrencyCode;
+                }
+            }
+
             dto.LineItems = checkout.Basket.LineItems
                 .Where(li => li.LineItemType == LineItemType.Product)
                 .Select(li =>
                 {
-                    var lineTotal = li.Quantity * li.Amount;
+                    var unitPrice = conversionRate == 1m
+                        ? currencyService.Round(li.Amount, lineItemCurrencyCode)
+                        : currencyService.Round(li.Amount * conversionRate, lineItemCurrencyCode);
+                    var lineTotal = currencyService.Round(li.Quantity * unitPrice, lineItemCurrencyCode);
                     var imageUrl = li.ExtendedData.TryGetValue(Constants.ExtendedDataKeys.ImageUrl, out var imgVal)
                         ? imgVal.UnwrapJsonElement()?.ToString()
                         : null;
@@ -109,10 +152,10 @@ public class AbandonedCheckoutApiController(
                             .Select(o => new SelectedOptionDto { OptionName = o.OptionName, ValueName = o.ValueName })
                             .ToList(),
                         Quantity = li.Quantity,
-                        UnitPrice = li.Amount,
+                        UnitPrice = unitPrice,
                         LineTotal = lineTotal,
-                        FormattedUnitPrice = currencyService.FormatAmount(li.Amount, code),
-                        FormattedLineTotal = currencyService.FormatAmount(lineTotal, code),
+                        FormattedUnitPrice = currencyService.FormatAmount(unitPrice, lineItemCurrencyCode),
+                        FormattedLineTotal = currencyService.FormatAmount(lineTotal, lineItemCurrencyCode),
                         ImageUrl = imageUrl,
                     };
                 }).ToList();

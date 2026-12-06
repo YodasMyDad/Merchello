@@ -719,6 +719,10 @@ namespace Merchello.Core.Sqlite.Migrations
                         .HasPrecision(18, 4)
                         .HasColumnType("TEXT");
 
+                    b.Property<decimal?>("BasketTotalInStoreCurrency")
+                        .HasPrecision(18, 4)
+                        .HasColumnType("TEXT");
+
                     b.Property<string>("CurrencyCode")
                         .HasMaxLength(10)
                         .HasColumnType("TEXT");

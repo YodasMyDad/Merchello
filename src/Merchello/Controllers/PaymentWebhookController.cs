@@ -245,6 +245,10 @@ public class PaymentWebhookController(
                         result.TransactionId,
                         cancellationToken);
 
+                    var hasSettlementData = !string.IsNullOrWhiteSpace(result.SettlementCurrency) ||
+                                            result.SettlementExchangeRate.HasValue ||
+                                            result.SettlementAmount.HasValue;
+
                     if (existingPayment == null)
                     {
                         var paymentResult = await paymentService.RecordPaymentAsync(
@@ -255,11 +259,12 @@ public class PaymentWebhookController(
                                 TransactionId = result.TransactionId,
                                 WebhookEventId = webhookEventId,
                                 Amount = result.Amount.Value,
+                                CurrencyCode = result.CurrencyCode,
                                 Description = "Payment via " + providerAlias + " webhook",
                                 SettlementCurrencyCode = result.SettlementCurrency,
                                 SettlementExchangeRate = result.SettlementExchangeRate,
                                 SettlementAmount = result.SettlementAmount,
-                                SettlementExchangeRateSource = providerAlias,
+                                SettlementExchangeRateSource = hasSettlementData ? providerAlias : null,
                                 RiskScore = result.RiskScore,
                                 RiskScoreSource = result.RiskScoreSource
                             },
@@ -287,6 +292,27 @@ public class PaymentWebhookController(
                                 errorMessage);
                             return errorMessage;
                         }
+                    }
+                    else if ((hasSettlementData && existingPayment.SettlementAmount == null && string.IsNullOrWhiteSpace(existingPayment.SettlementCurrencyCode)) ||
+                             (result.RiskScore.HasValue && !existingPayment.RiskScore.HasValue))
+                    {
+                        // Backfill settlement/risk data reported asynchronously by the webhook onto the existing payment
+                        await paymentService.RecordPaymentAsync(
+                            new RecordPaymentParameters
+                            {
+                                InvoiceId = existingPayment.InvoiceId,
+                                ProviderAlias = providerAlias,
+                                TransactionId = result.TransactionId,
+                                Amount = result.Amount.Value,
+                                CurrencyCode = result.CurrencyCode,
+                                SettlementCurrencyCode = result.SettlementCurrency,
+                                SettlementExchangeRate = result.SettlementExchangeRate,
+                                SettlementAmount = result.SettlementAmount,
+                                SettlementExchangeRateSource = hasSettlementData ? providerAlias : null,
+                                RiskScore = result.RiskScore,
+                                RiskScoreSource = result.RiskScoreSource
+                            },
+                            cancellationToken);
                     }
                     else
                     {

@@ -124,9 +124,10 @@ public class GoogleProductFeedGenerator(
             });
         }
 
-        var effectiveStore = await ResolveEffectiveStoreSettingsAsync(cancellationToken);
+        var effectiveMerchello = await ResolveEffectiveMerchelloSettingsAsync(cancellationToken);
+        var effectiveStore = effectiveMerchello.Store ?? settings.Value.Store ?? new StoreSettings();
         var baseUrl = ResolveBaseUrl(effectiveStore);
-        var storeCurrency = settings.Value.StoreCurrencyCode.ToUpperInvariant();
+        var storeCurrency = effectiveMerchello.StoreCurrencyCode.ToUpperInvariant();
         var feedCurrency = feed.CurrencyCode.ToUpperInvariant();
         var storeName = ResolveStoreName(effectiveStore);
         var mediaUrlCache = new Dictionary<string, string?>(StringComparer.OrdinalIgnoreCase);
@@ -721,7 +722,8 @@ public class GoogleProductFeedGenerator(
         }
 
         var converted = currencyService.Round(price * conversionRate, feedCurrency);
-        return $"{converted.ToString("0.00", CultureInfo.InvariantCulture)} {feedCurrency}";
+        var decimalPlaces = currencyService.GetDecimalPlaces(feedCurrency);
+        return $"{converted.ToString($"F{decimalPlaces}", CultureInfo.InvariantCulture)} {feedCurrency}";
     }
 
     private string ResolveBaseUrl(StoreSettings effectiveStore)
@@ -962,9 +964,9 @@ public class GoogleProductFeedGenerator(
         return firstSupplier ?? storeName;
     }
 
-    private async Task<StoreSettings> ResolveEffectiveStoreSettingsAsync(CancellationToken cancellationToken)
+    private async Task<MerchelloSettings> ResolveEffectiveMerchelloSettingsAsync(CancellationToken cancellationToken)
     {
-        var fallback = settings.Value.Store ?? new StoreSettings();
+        var fallback = settings.Value;
         if (_storeSettingsService == null)
         {
             return fallback;
@@ -973,7 +975,7 @@ public class GoogleProductFeedGenerator(
         try
         {
             var runtime = await _storeSettingsService.GetRuntimeSettingsAsync(cancellationToken);
-            return runtime.Merchello.Store ?? fallback;
+            return runtime.Merchello ?? fallback;
         }
         catch (Exception ex)
         {

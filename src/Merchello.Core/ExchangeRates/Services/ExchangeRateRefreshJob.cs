@@ -5,6 +5,7 @@ using Merchello.Core.ExchangeRates.Providers.Interfaces;
 using Merchello.Core.ExchangeRates.Services.Interfaces;
 using Merchello.Core.Notifications;
 using Merchello.Core.Notifications.Interfaces;
+using Merchello.Core.Settings.Services.Interfaces;
 using Merchello.Core.Shared.Models;
 using Merchello.Core.Shared.Services;
 using Microsoft.Extensions.DependencyInjection;
@@ -85,7 +86,13 @@ public class ExchangeRateRefreshJob(
             return;
         }
 
-        var baseCurrency = _settings.StoreCurrencyCode.ToUpperInvariant();
+        var storeSettingsService = scope.ServiceProvider.GetService<IMerchelloStoreSettingsService>();
+        var runtimeCurrency = storeSettingsService != null
+            ? (await storeSettingsService.GetRuntimeSettingsAsync(cancellationToken)).Merchello.StoreCurrencyCode
+            : null;
+        var baseCurrency = (!string.IsNullOrWhiteSpace(runtimeCurrency)
+            ? runtimeCurrency
+            : _settings.StoreCurrencyCode).Trim().ToUpperInvariant();
 
         try
         {

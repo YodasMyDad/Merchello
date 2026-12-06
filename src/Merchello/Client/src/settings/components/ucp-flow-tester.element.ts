@@ -33,7 +33,8 @@ import type {
 } from "@api/merchello-api.js";
 import { MERCHELLO_PRODUCT_PICKER_MODAL } from "@shared/product-picker/product-picker-modal.token.js";
 import type { ProductPickerSelection, SelectedAddon } from "@shared/product-picker/product-picker.types.js";
-import { formatNumber } from "@shared/utils/formatting.js";
+import { formatNumber, getCurrencyDecimalPlaces } from "@shared/utils/formatting.js";
+import { getCurrencyCode, getCurrencySymbol, getStoreSettings } from "@api/store-settings.js";
 
 type UcpFlowMode = "adapter" | "strict";
 type UcpFlowTemplatePreset = "physical" | "digital" | "incomplete" | "multi-item";
@@ -280,7 +281,8 @@ export class MerchelloUcpFlowTesterElement extends UmbElementMixin(LitElement) {
     const modal = this.#modalManager.open(this, MERCHELLO_PRODUCT_PICKER_MODAL, {
       data: {
         config: {
-          currencySymbol: "$",
+          currencySymbol: getCurrencySymbol(),
+          currencyCode: getCurrencyCode(),
           shippingAddress,
           excludeProductIds: this._selectedProducts.map((x) => x.productId),
         },
@@ -380,9 +382,11 @@ export class MerchelloUcpFlowTesterElement extends UmbElementMixin(LitElement) {
       return;
     }
 
+    const storeSettings = await getStoreSettings().catch(() => null);
+    const currencyCode = storeSettings?.currencyCode || getCurrencyCode();
     const payload: UcpFlowTestCreateSessionPayloadDto = {
       lineItems: this._buildLineItemsPayload(),
-      currency: "USD",
+      currency: currencyCode,
       buyer: this._buildBuyerPayload(),
       discounts: this._buildDiscountPayload(),
       fulfillment: this._buildCreateFulfillmentPayload(),
@@ -763,7 +767,8 @@ export class MerchelloUcpFlowTesterElement extends UmbElementMixin(LitElement) {
       return 0;
     }
 
-    return Math.round(amount * 100);
+    const decimals = getCurrencyDecimalPlaces(getCurrencyCode());
+    return Math.round(amount * Math.pow(10, decimals));
   }
 
   private _normalizeOrNull(value: string): string | null {

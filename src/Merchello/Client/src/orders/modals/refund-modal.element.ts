@@ -3,7 +3,7 @@ import { customElement, state } from "@umbraco-cms/backoffice/external/lit";
 import { UmbModalBaseElement } from "@umbraco-cms/backoffice/modal";
 import { MerchelloApi } from "@api/merchello-api.js";
 import { getStoreSettings } from "@api/store-settings.js";
-import { formatCurrency, formatShortDate } from "@shared/utils/formatting.js";
+import { formatCurrency, formatShortDate, getCurrencyStep } from "@shared/utils/formatting.js";
 import type { RefundModalData, RefundModalValue } from "@orders/modals/refund-modal.token.js";
 import { modalLayoutStyles } from "@shared/styles/modal-layout.styles.js";
 
@@ -122,6 +122,14 @@ export class MerchelloRefundModalElement extends UmbModalBaseElement<
   override render() {
     const payment = this.data?.payment;
     if (!payment) return nothing;
+    const currencyStep = getCurrencyStep(payment.currencyCode);
+    const storeCurrencyCode = this.data?.storeCurrencyCode;
+    const storeCurrencySymbol = this.data?.storeCurrencySymbol;
+    const isMultiCurrency = Boolean(
+      storeCurrencyCode &&
+      payment.currencyCode &&
+      payment.currencyCode.toUpperCase() !== storeCurrencyCode.toUpperCase()
+    );
 
     return html`
       <umb-body-layout headline="Process Refund">
@@ -153,8 +161,27 @@ export class MerchelloRefundModalElement extends UmbModalBaseElement<
             <h3>Original Payment</h3>
             <div class="info-row">
               <span>Amount:</span>
-              <strong>${formatCurrency(payment.amount, payment.currencyCode, payment.currencySymbol)}</strong>
+              <strong>${formatCurrency(payment.amount, payment.currencyCode, payment.currencySymbol)} (${payment.currencyCode})</strong>
             </div>
+            ${isMultiCurrency && payment.amountInStoreCurrency != null && storeCurrencyCode
+              ? html`
+                  <div class="info-row">
+                    <span>Store Equivalent:</span>
+                    <span>≈ ${formatCurrency(payment.amountInStoreCurrency, storeCurrencyCode, storeCurrencySymbol)}</span>
+                  </div>
+                `
+              : nothing}
+            ${payment.settlementAmount != null && payment.settlementCurrencyCode
+              ? html`
+                  <div class="info-row">
+                    <span>Gateway Settlement:</span>
+                    <span>
+                      ${formatCurrency(Math.abs(payment.settlementAmount), payment.settlementCurrencyCode)}
+                      ${payment.settlementExchangeRate != null ? ` (@ ${payment.settlementExchangeRate})` : ""}
+                    </span>
+                  </div>
+                `
+              : nothing}
             <div class="info-row">
               <span>Date:</span>
               <span>${formatShortDate(payment.dateCreated)}</span>
@@ -194,20 +221,24 @@ export class MerchelloRefundModalElement extends UmbModalBaseElement<
 
           <!-- Refund Form -->
           <div class="form-field">
-            <label for="amount">Refund Amount *</label>
+            <label for="amount">Refund Amount (${payment.currencyCode}) *</label>
             <uui-input
               id="amount"
-              label="Refund amount"
+              label="Refund amount (${payment.currencyCode})"
               type="number"
-              min="0.01"
+              min=${currencyStep}
               max="${payment.refundableAmount}"
-              step="0.01"
+              step=${currencyStep}
               .value=${String(this._amount)}
               required
               @input=${(e: Event) => {
                 this._amount = parseFloat((e.target as HTMLInputElement).value) || 0;
               }}
-            ></uui-input>
+            >
+              ${payment.currencySymbol
+                ? html`<span slot="prepend" style="padding: 0 8px; color: var(--uui-color-text-alt);">${payment.currencySymbol}</span>`
+                : nothing}
+            </uui-input>
             <!-- Quick amount buttons use backend preview API for proper currency rounding.
                  Backend validates actual refund amount in processRefund API call. -->
             <div class="amount-buttons">

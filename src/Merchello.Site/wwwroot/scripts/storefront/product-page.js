@@ -115,9 +115,16 @@ export function registerProductPage(Alpine) {
         },
 
         get displayTotalPrice() {
-            const base = this.hasGoogleAutoDiscount
-                ? this.googleAutoDiscount.discountedPrice
-                : this.displayPrice;
+            let base = this.displayPrice;
+            if (this.hasGoogleAutoDiscount) {
+                const activeCurrency = (Alpine.store("currency")?.code || "").toUpperCase();
+                const gadCurrency = (this.googleAutoDiscount.currencyCode || "").toUpperCase();
+                if (!activeCurrency || !gadCurrency || activeCurrency === gadCurrency) {
+                    base = this.googleAutoDiscount.discountedPrice;
+                } else {
+                    base = this.displayPrice * (1 - (this.googleAutoDiscount.discountPercentage || 0) / 100);
+                }
+            }
             const addonsTotal = this.selectedAddons.reduce((sum, addon) => sum + (addon.displayPrice || 0), 0);
             return base + addonsTotal;
         },

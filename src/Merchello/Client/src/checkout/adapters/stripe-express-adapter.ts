@@ -13,8 +13,9 @@ import {
   type StripeSdkElement,
   type StripeSdkElements,
   fetchWithTimeout,
+  getCurrencyDecimalPlaces,
   requestExpressQuote,
-  toMinorUnits,
+  toStripeMinorUnits,
 } from "./_shared.js";
 
 const ALIAS_TO_PM_KEY: Record<string, string> = {
@@ -156,10 +157,19 @@ const stripeExpressAdapter: IMerchelloExpressAdapter = {
         return;
       }
 
-      const decimals = Number.isFinite(config.decimalPlaces) ? Math.max(0, config.decimalPlaces) : 2;
+      const effectiveCurrency = (config.currency || sdkConfig.currency || "").trim().toUpperCase();
+      if (!effectiveCurrency) {
+        container.style.display = "none";
+        return;
+      }
+
+      const decimals = getCurrencyDecimalPlaces(
+        effectiveCurrency,
+        Number.isFinite(config.decimalPlaces) ? Math.max(0, config.decimalPlaces) : 2,
+      );
       const minorAmount =
         typeof config.amount === "number" && Number.isFinite(config.amount)
-          ? toMinorUnits(config.amount, decimals)
+          ? toStripeMinorUnits(config.amount, effectiveCurrency, decimals)
           : sdkConfig.amount ?? 0;
 
       if (!minorAmount || minorAmount <= 0) {
@@ -170,7 +180,7 @@ const stripeExpressAdapter: IMerchelloExpressAdapter = {
       elementsInstance = stripeInstance.elements({
         mode: "payment",
         amount: minorAmount,
-        currency: (config.currency || sdkConfig.currency || "gbp").toLowerCase(),
+        currency: effectiveCurrency.toLowerCase(),
         appearance: {
           theme: "stripe",
           variables: { borderRadius: "8px" },
@@ -202,7 +212,8 @@ const stripeExpressAdapter: IMerchelloExpressAdapter = {
       });
 
       let latestSelectedShippingKey: string | undefined;
-      let latestQuotedTotalMinor = minorAmount;
+      let latestQuotedTotal = typeof config.amount === "number" && Number.isFinite(config.amount) ? config.amount : 0;
+      let latestQuotedCurrency = effectiveCurrency;
       let lastShippingAddress: {
         country?: string;
         state?: string;
@@ -256,8 +267,10 @@ const stripeExpressAdapter: IMerchelloExpressAdapter = {
         }
 
         latestSelectedShippingKey = quote.selectedSelectionKey ?? undefined;
-        latestQuotedTotalMinor = quote.totalMinorUnits;
-        elementsInstance?.update?.({ amount: quote.totalMinorUnits });
+        latestQuotedTotal = quote.total;
+        latestQuotedCurrency = (quote.currencyCode || effectiveCurrency).toUpperCase();
+        const quotedMinor = toStripeMinorUnits(quote.total, latestQuotedCurrency, quote.decimalPlaces);
+        elementsInstance?.update?.({ amount: quotedMinor });
 
         const shippingRates = mapQuoteShippingRates(quote.shippingOptions);
         resolve?.({
@@ -288,8 +301,10 @@ const stripeExpressAdapter: IMerchelloExpressAdapter = {
         }
 
         latestSelectedShippingKey = quote.selectedSelectionKey ?? rate.id;
-        latestQuotedTotalMinor = quote.totalMinorUnits;
-        elementsInstance?.update?.({ amount: quote.totalMinorUnits });
+        latestQuotedTotal = quote.total;
+        latestQuotedCurrency = (quote.currencyCode || effectiveCurrency).toUpperCase();
+        const quotedMinor = toStripeMinorUnits(quote.total, latestQuotedCurrency, quote.decimalPlaces);
+        elementsInstance?.update?.({ amount: quotedMinor });
         resolve?.();
       });
 
@@ -323,8 +338,11 @@ const stripeExpressAdapter: IMerchelloExpressAdapter = {
               checkout.isProcessing = false;
               return;
             }
-            latestQuotedTotalMinor = quote.totalMinorUnits;
-            elementsInstance.update?.({ amount: quote.totalMinorUnits });
+            latestSelectedShippingKey = quote.selectedSelectionKey ?? latestSelectedShippingKey;
+            latestQuotedTotal = quote.total;
+            latestQuotedCurrency = (quote.currencyCode || effectiveCurrency).toUpperCase();
+            const quotedMinor = toStripeMinorUnits(quote.total, latestQuotedCurrency, quote.decimalPlaces);
+            elementsInstance.update?.({ amount: quotedMinor });
           }
 
           const submitResult = elementsInstance.submit ? await elementsInstance.submit() : {};
@@ -334,15 +352,19 @@ const stripeExpressAdapter: IMerchelloExpressAdapter = {
             return;
           }
 
-          const amountInMajor = latestQuotedTotalMinor / Math.pow(10, decimals);
+          const shippingAddr = customerData.shippingAddress;
           const intentResponse = await fetchWithTimeout("/api/merchello/checkout/express-payment-intent", {
             method: "POST",
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify({
               providerAlias: "stripe",
               methodAlias: resolvedAlias,
-              amount: amountInMajor,
-              currency: config.currency,
+              amount: latestQuotedTotal,
+              currency: latestQuotedCurrency,
+              selectedShippingKey: latestSelectedShippingKey ?? null,
+              countryCode: shippingAddr?.countryCode || lastShippingAddress?.country || config.country || null,
+              regionCode: shippingAddr?.region || lastShippingAddress?.state || null,
+              postalCode: shippingAddr?.postalCode || lastShippingAddress?.postal_code || null,
             }),
           });
 

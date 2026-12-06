@@ -692,6 +692,18 @@ public class CheckoutPaymentsOrchestrationService(
             }
         }
 
+        // Sync basket display currency with active storefront currency context before reusing or creating an invoice
+        var initiateCurrencyCtx = await storefrontContextService.GetCurrencyContextAsync(cancellationToken);
+        if (initiateCurrencyCtx != null && !string.IsNullOrWhiteSpace(initiateCurrencyCtx.CurrencyCode))
+        {
+            basket = await checkoutService.EnsureBasketCurrencyAsync(new EnsureBasketCurrencyParameters
+            {
+                Basket = basket,
+                CurrencyCode = initiateCurrencyCtx.CurrencyCode,
+                CurrencySymbol = initiateCurrencyCtx.CurrencySymbol
+            }, cancellationToken);
+        }
+
         // Check for an existing reusable unpaid invoice BEFORE stock availability check
         // so the customer's own unpaid reservation on the last remaining unit does not lock them out on retry.
         Invoice? existingUnpaidInvoice = !isDirectForm
@@ -1291,6 +1303,18 @@ public class CheckoutPaymentsOrchestrationService(
         // invalidate stale session invoices rather than charging/submitting an outdated invoice.
         Invoice? invoice = null;
         var invoiceCreatedInThisRequest = false;
+
+        // Sync basket display currency with active storefront currency context before reusing or creating an invoice
+        var directCurrencyCtx = await storefrontContextService.GetCurrencyContextAsync(cancellationToken);
+        if (directCurrencyCtx != null && !string.IsNullOrWhiteSpace(directCurrencyCtx.CurrencyCode))
+        {
+            currentBasket = await checkoutService.EnsureBasketCurrencyAsync(new EnsureBasketCurrencyParameters
+            {
+                Basket = currentBasket,
+                CurrencyCode = directCurrencyCtx.CurrencyCode,
+                CurrencySymbol = directCurrencyCtx.CurrencySymbol
+            }, cancellationToken);
+        }
 
         if (request.InvoiceId.HasValue && request.InvoiceId.Value != Guid.Empty)
         {

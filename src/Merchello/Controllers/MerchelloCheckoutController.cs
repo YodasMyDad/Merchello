@@ -151,7 +151,6 @@ public class MerchelloCheckoutController(
                     ? currencyInfo.Symbol
                     : confirmation.CurrencySymbol;
                 confirmationDecimalPlaces = currencyInfo.DecimalPlaces;
-                var format = $"N{confirmationDecimalPlaces}";
 
                 confirmation.ExchangeRate = 1m;
                 confirmation.DisplayCurrencyCode = currency;
@@ -165,23 +164,23 @@ public class MerchelloCheckoutController(
                 confirmation.DisplayTax = confirmation.Tax;
                 confirmation.DisplayDiscount = confirmation.Discount;
 
-                confirmation.FormattedDisplayTotal = $"{symbol}{confirmation.DisplayTotal.ToString(format)}";
-                confirmation.FormattedDisplaySubTotal = $"{symbol}{confirmation.DisplaySubTotal.ToString(format)}";
-                confirmation.FormattedDisplayShipping = $"{symbol}{confirmation.DisplayShipping.ToString(format)}";
-                confirmation.FormattedDisplayTax = $"{symbol}{confirmation.DisplayTax.ToString(format)}";
-                confirmation.FormattedDisplayDiscount = $"{symbol}{confirmation.DisplayDiscount.ToString(format)}";
+                confirmation.FormattedDisplayTotal = currencyService.FormatWithSymbol(confirmation.DisplayTotal, symbol, confirmationDecimalPlaces);
+                confirmation.FormattedDisplaySubTotal = currencyService.FormatWithSymbol(confirmation.DisplaySubTotal, symbol, confirmationDecimalPlaces);
+                confirmation.FormattedDisplayShipping = currencyService.FormatWithSymbol(confirmation.DisplayShipping, symbol, confirmationDecimalPlaces);
+                confirmation.FormattedDisplayTax = currencyService.FormatWithSymbol(confirmation.DisplayTax, symbol, confirmationDecimalPlaces);
+                confirmation.FormattedDisplayDiscount = currencyService.FormatWithSymbol(confirmation.DisplayDiscount, symbol, confirmationDecimalPlaces);
 
                 if (displayContext.DisplayPricesIncTax && confirmation.DisplayTax > 0)
                 {
-                    confirmation.TaxIncludedMessage = $"Including {symbol}{confirmation.DisplayTax.ToString(format)} in taxes";
+                    confirmation.TaxIncludedMessage = $"Including {currencyService.FormatWithSymbol(confirmation.DisplayTax, symbol, confirmationDecimalPlaces)} in taxes";
                 }
 
                 foreach (var li in confirmation.LineItems)
                 {
                     li.DisplayUnitPrice = li.UnitPrice;
                     li.DisplayLineTotal = li.LineTotal;
-                    li.FormattedDisplayUnitPrice = $"{symbol}{li.DisplayUnitPrice.ToString(format)}";
-                    li.FormattedDisplayLineTotal = $"{symbol}{li.DisplayLineTotal.ToString(format)}";
+                    li.FormattedDisplayUnitPrice = currencyService.FormatWithSymbol(li.DisplayUnitPrice, symbol, confirmationDecimalPlaces);
+                    li.FormattedDisplayLineTotal = currencyService.FormatWithSymbol(li.DisplayLineTotal, symbol, confirmationDecimalPlaces);
                 }
 
                 foreach (var li in confirmation.LineItems)
@@ -190,8 +189,8 @@ public class MerchelloCheckoutController(
                     var displayLineTotalWithAddons = li.GetDisplayLineItemTotalWithAddons(confirmation.LineItems);
                     li.DisplayUnitPriceWithAddons = displayUnitPriceWithAddons;
                     li.DisplayLineTotalWithAddons = displayLineTotalWithAddons;
-                    li.FormattedDisplayUnitPriceWithAddons = $"{symbol}{displayUnitPriceWithAddons.ToString(format)}";
-                    li.FormattedDisplayLineTotalWithAddons = $"{symbol}{displayLineTotalWithAddons.ToString(format)}";
+                    li.FormattedDisplayUnitPriceWithAddons = currencyService.FormatWithSymbol(displayUnitPriceWithAddons, symbol, confirmationDecimalPlaces);
+                    li.FormattedDisplayLineTotalWithAddons = currencyService.FormatWithSymbol(displayLineTotalWithAddons, symbol, confirmationDecimalPlaces);
                 }
 
                 // Calculate tax-inclusive subtotal from line items
@@ -204,19 +203,18 @@ public class MerchelloCheckoutController(
 
                 if (displayContext.DisplayPricesIncTax)
                 {
-                    if (displayContext.IsShippingTaxable && confirmation.DisplayShipping > 0)
+                    // Prefer the invoice's own locked EffectiveShippingTaxRate over the visitor's live storefront cookie location
+                    var shippingTaxRate = confirmation.EffectiveShippingTaxRate
+                        ?? (displayContext.IsShippingTaxable ? displayContext.ShippingTaxRate : null);
+
+                    if (confirmation.DisplayShipping > 0 && shippingTaxRate.HasValue && shippingTaxRate.Value > 0)
                     {
-                        var shippingTaxRate = displayContext.ShippingTaxRate ?? confirmation.EffectiveShippingTaxRate;
+                        taxInclusiveShipping = currencyService.Round(
+                            confirmation.DisplayShipping * (1 + (shippingTaxRate.Value / 100m)),
+                            currency);
 
-                        if (shippingTaxRate.HasValue && shippingTaxRate.Value > 0)
-                        {
-                            taxInclusiveShipping = currencyService.Round(
-                                confirmation.DisplayShipping * (1 + (shippingTaxRate.Value / 100m)),
-                                currency);
-
-                            confirmation.DisplayShipping = taxInclusiveShipping;
-                            confirmation.FormattedDisplayShipping = $"{symbol}{taxInclusiveShipping.ToString(format)}";
-                        }
+                        confirmation.DisplayShipping = taxInclusiveShipping;
+                        confirmation.FormattedDisplayShipping = currencyService.FormatWithSymbol(taxInclusiveShipping, symbol, confirmationDecimalPlaces);
                     }
 
                     taxInclusiveDiscount = DisplayCurrencyExtensions.CalculateConfirmationTaxInclusiveDiscount(
@@ -232,9 +230,9 @@ public class MerchelloCheckoutController(
                     taxInclusiveDiscount);
 
                 confirmation.TaxInclusiveDisplaySubTotal = taxInclusiveSubTotal;
-                confirmation.FormattedTaxInclusiveDisplaySubTotal = $"{symbol}{taxInclusiveSubTotal.ToString(format)}";
+                confirmation.FormattedTaxInclusiveDisplaySubTotal = currencyService.FormatWithSymbol(taxInclusiveSubTotal, symbol, confirmationDecimalPlaces);
                 confirmation.TaxInclusiveDisplayDiscount = taxInclusiveDiscount;
-                confirmation.FormattedTaxInclusiveDisplayDiscount = $"{symbol}{taxInclusiveDiscount.ToString(format)}";
+                confirmation.FormattedTaxInclusiveDisplayDiscount = currencyService.FormatWithSymbol(taxInclusiveDiscount, symbol, confirmationDecimalPlaces);
             }
 
             // Pre-serialize line items for analytics (avoid JSON in view)
@@ -341,12 +339,6 @@ public class MerchelloCheckoutController(
             return Redirect("/");
         }
 
-        // Get full display context (currency + tax-inclusive settings)
-        var displayContext = await storefrontContext.GetDisplayContextAsync(ct);
-        var displayCurrencyCode = displayContext.CurrencyCode;
-        var displayCurrencySymbol = displayContext.CurrencySymbol;
-        var exchangeRate = displayContext.ExchangeRate;
-
         // Load checkout session if basket exists
         var session = await checkoutSessionService.GetSessionAsync(basket.Id, ct);
 
@@ -365,6 +357,7 @@ public class MerchelloCheckoutController(
         // and preserve saved/recovered basket shipping countries when no explicit storefront country cookie is set.
         var storefrontLocation = await storefrontContext.GetShippingLocationAsync(ct);
         var hasExplicitStorefrontCookie = Request.Cookies.ContainsKey(Core.Constants.Cookies.ShippingCountry);
+        var hasExplicitCurrencyCookie = Request.Cookies.ContainsKey(Core.Constants.Cookies.Currency);
 
         string defaultCountryCode;
         string? defaultStateCode;
@@ -391,8 +384,8 @@ public class MerchelloCheckoutController(
             defaultStateCode = storefrontLocation.RegionCode;
         }
 
-        // Initialize checkout with default country to get shipping groups (depends on basket)
-        List<ShippingGroupDto>? shippingGroups = null;
+        // Initialize checkout with default country FIRST (may sync basket.Currency to country)
+        InitializeCheckoutResult? initPayload = null;
         if (!string.IsNullOrEmpty(defaultCountryCode))
         {
             var initResult = await checkoutService.InitializeCheckoutAsync(
@@ -407,17 +400,32 @@ public class MerchelloCheckoutController(
 
             if (initResult.Success && initResult.ResultObject != null)
             {
-                // Update basket with calculated totals
-                basket = initResult.ResultObject.Basket;
+                initPayload = initResult.ResultObject;
+                basket = initPayload.Basket;
 
-                // Get shipping groups with selections - use display context for tax-inclusive pricing
-                shippingGroups = checkoutDtoMapper.MapOrderGroupsToDto(
-                    initResult.ResultObject.GroupingResult,
-                    initResult.ResultObject.AutoSelectedShippingOptions,
-                    displayContext,
-                    basket.EffectiveShippingTaxRate,
-                    session?.SelectedDeliveryDates);
+                // Sync currency cookie if initialization updated basket.Currency and no explicit cookie overrides it
+                if (!hasExplicitCurrencyCookie && !string.IsNullOrWhiteSpace(basket.Currency))
+                {
+                    storefrontContext.SetCurrency(basket.Currency);
+                }
             }
+        }
+
+        // Get full display context AFTER checkout initialization so currency and tax-inclusive settings are in sync
+        var displayContext = await storefrontContext.GetDisplayContextAsync(ct);
+        var displayCurrencyCode = displayContext.CurrencyCode;
+        var displayCurrencySymbol = displayContext.CurrencySymbol;
+        var exchangeRate = displayContext.ExchangeRate;
+
+        List<ShippingGroupDto>? shippingGroups = null;
+        if (initPayload != null)
+        {
+            shippingGroups = checkoutDtoMapper.MapOrderGroupsToDto(
+                initPayload.GroupingResult,
+                initPayload.AutoSelectedShippingOptions,
+                displayContext,
+                basket.EffectiveShippingTaxRate,
+                session?.SelectedDeliveryDates);
         }
 
         // Reload session after initialization (may have been updated)
@@ -510,7 +518,7 @@ public class MerchelloCheckoutController(
             // Tax-inclusive display properties (use reconciled values from DisplayAmounts)
             DisplayPricesIncTax = displayAmounts.DisplayPricesIncTax,
             TaxInclusiveDisplaySubTotal = displayAmounts.TaxInclusiveSubTotal,
-            FormattedTaxInclusiveDisplaySubTotal = $"{displayCurrencySymbol}{displayAmounts.TaxInclusiveSubTotal.ToString($"N{displayContext.DecimalPlaces}")}",
+            FormattedTaxInclusiveDisplaySubTotal = currencyService.FormatWithSymbol(displayAmounts.TaxInclusiveSubTotal, displayCurrencySymbol, displayContext.DecimalPlaces),
             TaxInclusiveDisplayDiscount = displayAmounts.TaxInclusiveDiscount,
             TaxIncludedMessage = displayAmounts.TaxIncludedMessage,
             AddressLookup = addressLookupConfig,
@@ -593,6 +601,12 @@ public class MerchelloCheckoutController(
             storefrontContext.SetShippingCountry(
                 basket.ShippingAddress.CountryCode,
                 basket.ShippingAddress.CountyState?.RegionCode);
+        }
+
+        // Restore the recovered basket's explicit display currency (takes precedence over country default)
+        if (!string.IsNullOrWhiteSpace(basket.Currency))
+        {
+            storefrontContext.SetCurrency(basket.Currency);
         }
 
         return Redirect("/checkout/information");

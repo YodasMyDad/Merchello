@@ -2,6 +2,9 @@ using Merchello.AI.Constants;
 using Merchello.AI.Security;
 using Merchello.Core.Customers.Services.Interfaces;
 using Merchello.Core.Customers.Services.Parameters;
+using Merchello.Core.Settings.Services.Interfaces;
+using Merchello.Core.Shared.Models;
+using Microsoft.Extensions.Options;
 using Umbraco.AI.Core.Tools;
 
 namespace Merchello.AI.Tools;
@@ -16,7 +19,9 @@ namespace Merchello.AI.Tools;
     Tags = ["merchello", "customers", "search"])]
 public sealed class SearchCustomersTool(
     IMerchelloAIToolAuthorizer authorizer,
-    ICustomerService customerService) : AIToolBase<SearchCustomersArgs>
+    ICustomerService customerService,
+    IOptions<MerchelloSettings>? merchelloSettings = null,
+    IMerchelloStoreSettingsService? storeSettingsService = null) : AIToolBase<SearchCustomersArgs>
 {
     public override string Description =>
         "Searches Merchello customers by name or email address. Returns customer IDs, names, emails, order counts, tags, marketing consent, and B2B account terms.";
@@ -47,11 +52,16 @@ public sealed class SearchCustomersTool(
             },
             cancellationToken);
 
+        var storeCurrencyCode = storeSettingsService != null
+            ? (await storeSettingsService.GetRuntimeSettingsAsync(cancellationToken)).Merchello.StoreCurrencyCode
+            : merchelloSettings?.Value.StoreCurrencyCode;
+
         return new
         {
             page = result.Page,
             totalPages = result.TotalPages,
             totalItems = result.TotalItems,
+            storeCurrencyCode,
             items = result.Items.Select(c => new
             {
                 customerId = c.Id,
@@ -65,6 +75,7 @@ public sealed class SearchCustomersTool(
                 hasAccountTerms = c.HasAccountTerms,
                 paymentTermsDays = c.PaymentTermsDays,
                 creditLimit = c.CreditLimit,
+                creditLimitCurrencyCode = storeCurrencyCode,
                 dateCreatedUtc = c.DateCreated
             }).ToList()
         };

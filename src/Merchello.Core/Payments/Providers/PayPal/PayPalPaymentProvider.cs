@@ -278,8 +278,8 @@ public class PayPalPaymentProvider(
                             CurrencyCode = request.Currency.ToUpperInvariant(),
                             MValue = FormatPayPalAmount(request.Amount, request.Currency)
                         },
-                        ReferenceId = request.InvoiceId.ToString(),
-                        CustomId = request.InvoiceId.ToString(),
+                        ReferenceId = request.InvoiceId == Guid.Empty ? "default" : request.InvoiceId.ToString(),
+                        CustomId = request.InvoiceId == Guid.Empty ? null : request.InvoiceId.ToString(),
                         Description = request.Description ?? $"Order #{request.InvoiceId}"
                     }
                 ],
@@ -511,12 +511,17 @@ public class PayPalPaymentProvider(
                     }
                 }
 
+                var (settlementCurrency, settlementAmount, settlementExchangeRate) = ExtractPayPalSettlement(capture?.SellerReceivableBreakdown);
+
                 return new PaymentResult
                 {
                     Success = true,
                     TransactionId = transactionId,
                     Amount = capturedAmount,
                     Status = PaymentResultStatus.Completed,
+                    SettlementCurrency = settlementCurrency,
+                    SettlementAmount = settlementAmount,
+                    SettlementExchangeRate = settlementExchangeRate,
                     VaultedMethodDetails = vaultDetails
                 };
             }
@@ -696,9 +701,14 @@ public class PayPalPaymentProvider(
                     return ExpressCheckoutResult.Failed(postCaptureError, "AMOUNT_MISMATCH");
                 }
 
-                return ExpressCheckoutResult.Completed(
+                var (settlementCurrency, settlementAmount, settlementExchangeRate) = ExtractPayPalSettlement(capture?.SellerReceivableBreakdown);
+                var expressResult = ExpressCheckoutResult.Completed(
                     transactionId: transactionId,
                     amount: capturedAmount);
+                expressResult.SettlementCurrency = settlementCurrency;
+                expressResult.SettlementAmount = settlementAmount;
+                expressResult.SettlementExchangeRate = settlementExchangeRate;
+                return expressResult;
             }
 
             return order.Status switch
@@ -1179,7 +1189,8 @@ public class PayPalPaymentProvider(
             transactionId: captureId ?? webhookEvent.Id ?? "unknown",
             invoiceId: invoiceId,
             amount: amount,
-            eventId: webhookEvent.Id);
+            eventId: webhookEvent.Id,
+            currencyCode: webhookEvent.Resource?.Amount?.CurrencyCode);
     }
 
     private WebhookProcessingResult HandleCaptureDenied(PayPalWebhookEvent webhookEvent)
@@ -1216,7 +1227,8 @@ public class PayPalPaymentProvider(
             eventType: WebhookEventType.RefundCompleted,
             transactionId: refundId ?? webhookEvent.Id ?? "unknown",
             amount: amount,
-            eventId: webhookEvent.Id);
+            eventId: webhookEvent.Id,
+            currencyCode: webhookEvent.Resource?.Amount?.CurrencyCode);
     }
 
     // =====================================================
@@ -1361,7 +1373,9 @@ public class PayPalPaymentProvider(
     {
         var webhookId = $"WH-{Guid.NewGuid():N}".ToUpperInvariant()[..20];
         var parsedAmount = decimal.TryParse(amount, NumberStyles.Number, CultureInfo.InvariantCulture, out var amt) ? amt : 0m;
-        var netAmount = FormatPayPalAmount(Math.Max(0m, parsedAmount - 0.50m), currency);
+        var feeDecimal = GetPayPalDecimalPlaces(currency) == 0 ? 1m : 0.50m;
+        var feeStr = FormatPayPalAmount(feeDecimal, currency);
+        var netAmount = FormatPayPalAmount(Math.Max(0m, parsedAmount - feeDecimal), currency);
         return $$"""
             {
                 "id": "{{webhookId}}",
@@ -1390,7 +1404,7 @@ public class PayPalPaymentProvider(
                         },
                         "paypal_fee": {
                             "currency_code": "{{currency}}",
-                            "value": "0.50"
+                            "value": "{{feeStr}}"
                         },
                         "net_amount": {
                             "currency_code": "{{currency}}",
@@ -1431,10 +1445,11 @@ public class PayPalPaymentProvider(
             """;
     }
 
-    private static string GenerateCaptureRefundedPayload(string transactionId, string amount, string currency, string timestamp)
+    private string GenerateCaptureRefundedPayload(string transactionId, string amount, string currency, string timestamp)
     {
         var refundId = $"REFUND-{Guid.NewGuid():N}".ToUpperInvariant()[..20];
         var webhookId = $"WH-{Guid.NewGuid():N}".ToUpperInvariant()[..20];
+        var zeroFee = FormatPayPalAmount(0m, currency);
         return $$"""
             {
                 "id": "{{webhookId}}",
@@ -1458,7 +1473,7 @@ public class PayPalPaymentProvider(
                         },
                         "paypal_fee": {
                             "currency_code": "{{currency}}",
-                            "value": "0.00"
+                            "value": "{{zeroFee}}"
                         },
                         "net_amount": {
                             "currency_code": "{{currency}}",
@@ -2109,11 +2124,10 @@ public class PayPalPaymentProvider(
             var orderId = orderDoc.RootElement.GetProperty("id").GetString();
             var orderStatus = orderDoc.RootElement.GetProperty("status").GetString();
 
-            // If order is already completed (auto-captured), extract capture ID
+            // If order is already completed (auto-captured), verify capture status, currency, and amount
             if (orderStatus == "COMPLETED")
             {
-                var captureId = ExtractCaptureId(orderDoc.RootElement);
-                return PaymentResult.Completed(captureId ?? orderId!, request.Amount);
+                return BuildVaultedCapturePaymentResult(orderDoc.RootElement, orderId!, request.Amount, request.CurrencyCode);
             }
 
             // If order is approved, capture it
@@ -2141,8 +2155,7 @@ public class PayPalPaymentProvider(
                 }
 
                 using var captureDoc = JsonDocument.Parse(captureResponseContent);
-                var captureId = ExtractCaptureId(captureDoc.RootElement);
-                return PaymentResult.Completed(captureId ?? orderId!, request.Amount);
+                return BuildVaultedCapturePaymentResult(captureDoc.RootElement, orderId!, request.Amount, request.CurrencyCode);
             }
 
             return PaymentResult.Failed($"Unexpected order status: {orderStatus}");
@@ -2229,7 +2242,7 @@ public class PayPalPaymentProvider(
         }
     }
 
-    private string FormatPayPalAmount(decimal amount, string? currencyCode)
+    internal string FormatPayPalAmount(decimal amount, string? currencyCode)
     {
         var decimals = GetPayPalDecimalPlaces(currencyCode);
         var rounded = Math.Round(amount, decimals, MidpointRounding.AwayFromZero);
@@ -2245,12 +2258,152 @@ public class PayPalPaymentProvider(
             return 2;
         }
 
+        // PayPal-specific zero-decimal currencies (includes HUF & TWD which ISO 4217 treats as 2-decimal)
+        if (PayPalZeroDecimalCurrencies.Contains(currencyCode.Trim()))
+        {
+            return 0;
+        }
+
         if (_currencyService != null)
         {
             return _currencyService.GetDecimalPlaces(currencyCode) == 0 ? 0 : 2;
         }
 
-        return PayPalZeroDecimalCurrencies.Contains(currencyCode) ? 0 : 2;
+        return 2;
+    }
+
+    private PaymentResult BuildVaultedCapturePaymentResult(
+        JsonElement orderElement,
+        string fallbackOrderId,
+        decimal expectedAmount,
+        string expectedCurrency)
+    {
+        JsonElement? captureEl = null;
+        if (orderElement.TryGetProperty("purchase_units", out var purchaseUnits) &&
+            purchaseUnits.ValueKind == JsonValueKind.Array &&
+            purchaseUnits.GetArrayLength() > 0)
+        {
+            var firstUnit = purchaseUnits[0];
+            if (firstUnit.TryGetProperty("payments", out var payments) &&
+                payments.TryGetProperty("captures", out var captures) &&
+                captures.ValueKind == JsonValueKind.Array &&
+                captures.GetArrayLength() > 0)
+            {
+                captureEl = captures[0];
+            }
+        }
+
+        var captureId = captureEl.HasValue && captureEl.Value.TryGetProperty("id", out var idProp)
+            ? idProp.GetString()
+            : null;
+        var transactionId = captureId ?? fallbackOrderId;
+
+        if (captureEl.HasValue && captureEl.Value.TryGetProperty("status", out var statusProp))
+        {
+            var captureStatus = statusProp.GetString();
+            if (string.Equals(captureStatus, "PENDING", StringComparison.OrdinalIgnoreCase))
+            {
+                return PaymentResult.Pending(transactionId, expectedAmount);
+            }
+
+            if (!string.IsNullOrWhiteSpace(captureStatus) &&
+                !string.Equals(captureStatus, "COMPLETED", StringComparison.OrdinalIgnoreCase))
+            {
+                return PaymentResult.Failed($"PayPal vaulted capture status was {captureStatus}.", captureStatus);
+            }
+        }
+
+        var actualAmount = expectedAmount;
+        string? actualCurrency = null;
+        if (captureEl.HasValue && captureEl.Value.TryGetProperty("amount", out var amountObj))
+        {
+            if (amountObj.TryGetProperty("currency_code", out var currProp))
+            {
+                actualCurrency = currProp.GetString();
+            }
+
+            if (amountObj.TryGetProperty("value", out var valProp) &&
+                decimal.TryParse(valProp.GetString(), NumberStyles.Number, CultureInfo.InvariantCulture, out var parsedVal))
+            {
+                actualAmount = parsedVal;
+            }
+        }
+
+        var validationError = ValidatePayPalCapturedAmountAndCurrency(actualAmount, actualCurrency, expectedAmount, expectedCurrency);
+        if (validationError != null)
+        {
+            return PaymentResult.Failed(validationError, "AMOUNT_MISMATCH");
+        }
+
+        string? settlementCurrency = null;
+        decimal? settlementAmount = null;
+        decimal? settlementRate = null;
+        if (captureEl.HasValue && captureEl.Value.TryGetProperty("seller_receivable_breakdown", out var breakdown))
+        {
+            if (breakdown.TryGetProperty("receivable_amount", out var receivable) ||
+                breakdown.TryGetProperty("net_amount", out receivable))
+            {
+                if (receivable.TryGetProperty("currency_code", out var sc))
+                {
+                    settlementCurrency = sc.GetString()?.Trim().ToUpperInvariant();
+                }
+
+                if (receivable.TryGetProperty("value", out var sv) &&
+                    decimal.TryParse(sv.GetString(), NumberStyles.Number, CultureInfo.InvariantCulture, out var parsedSettlement))
+                {
+                    settlementAmount = parsedSettlement;
+                }
+            }
+
+            if (breakdown.TryGetProperty("exchange_rate", out var fxObj) &&
+                fxObj.TryGetProperty("value", out var fxVal) &&
+                decimal.TryParse(fxVal.GetString(), NumberStyles.Number, CultureInfo.InvariantCulture, out var parsedFx) &&
+                parsedFx > 0m)
+            {
+                settlementRate = parsedFx;
+            }
+        }
+
+        return new PaymentResult
+        {
+            Success = true,
+            Status = PaymentResultStatus.Completed,
+            TransactionId = transactionId,
+            Amount = actualAmount,
+            SettlementCurrency = settlementCurrency,
+            SettlementAmount = settlementAmount,
+            SettlementExchangeRate = settlementRate
+        };
+    }
+
+    private static (string? Currency, decimal? Amount, decimal? ExchangeRate) ExtractPayPalSettlement(
+        SellerReceivableBreakdown? breakdown)
+    {
+        if (breakdown == null)
+        {
+            return (null, null, null);
+        }
+
+        var receivable = breakdown.ReceivableAmount ?? breakdown.NetAmount;
+        var settlementCurrency = string.IsNullOrWhiteSpace(receivable?.CurrencyCode)
+            ? null
+            : receivable.CurrencyCode.Trim().ToUpperInvariant();
+        decimal? settlementAmount = decimal.TryParse(
+            receivable?.MValue,
+            NumberStyles.Number,
+            CultureInfo.InvariantCulture,
+            out var parsedAmt)
+            ? parsedAmt
+            : null;
+        decimal? settlementRate = decimal.TryParse(
+            breakdown.ExchangeRate?.MValue,
+            NumberStyles.Number,
+            CultureInfo.InvariantCulture,
+            out var parsedRate) && parsedRate > 0m
+            ? parsedRate
+            : null;
+
+        return (settlementCurrency, settlementAmount, settlementRate);
     }
 
     private string? ValidatePayPalOrderAgainstExpected(
@@ -2268,21 +2421,31 @@ public class PayPalPaymentProvider(
         if (expectedInvoiceId != Guid.Empty)
         {
             var orderInvoiceRef = purchaseUnit.CustomId ?? purchaseUnit.ReferenceId;
-            if (!string.IsNullOrWhiteSpace(orderInvoiceRef) &&
-                Guid.TryParse(orderInvoiceRef, out var parsedInvoiceId) &&
-                parsedInvoiceId != Guid.Empty &&
+            if (string.IsNullOrWhiteSpace(orderInvoiceRef) ||
+                !Guid.TryParse(orderInvoiceRef, out var parsedInvoiceId) ||
                 parsedInvoiceId != expectedInvoiceId)
             {
                 return "PayPal order does not match this invoice.";
             }
         }
 
-        if (decimal.TryParse(
-                purchaseUnit.Amount?.MValue,
-                NumberStyles.Number,
-                CultureInfo.InvariantCulture,
-                out var orderAmount))
+        if (expectedAmount.HasValue || !string.IsNullOrWhiteSpace(expectedCurrency))
         {
+            if (!decimal.TryParse(
+                    purchaseUnit.Amount?.MValue,
+                    NumberStyles.Number,
+                    CultureInfo.InvariantCulture,
+                    out var orderAmount))
+            {
+                return "PayPal order amount is missing or invalid.";
+            }
+
+            if (!string.IsNullOrWhiteSpace(expectedCurrency) &&
+                string.IsNullOrWhiteSpace(purchaseUnit.Amount?.CurrencyCode))
+            {
+                return "PayPal order currency is missing.";
+            }
+
             var amountError = ValidatePayPalCapturedAmountAndCurrency(
                 orderAmount,
                 purchaseUnit.Amount?.CurrencyCode,
@@ -2312,11 +2475,12 @@ public class PayPalPaymentProvider(
 
         if (expectedAmount.HasValue)
         {
-            var decimals = GetPayPalDecimalPlaces(expectedCurrency ?? actualCurrency);
+            var effectiveCurrency = expectedCurrency ?? actualCurrency;
+            var decimals = GetPayPalDecimalPlaces(effectiveCurrency);
             var tolerance = decimals == 0 ? 1m : 0.01m;
             if (Math.Abs(actualAmount - expectedAmount.Value) > tolerance)
             {
-                return $"PayPal amount mismatch: expected {expectedAmount.Value:F2}, got {actualAmount:F2}.";
+                return $"PayPal amount mismatch: expected {FormatPayPalAmount(expectedAmount.Value, effectiveCurrency)}, got {FormatPayPalAmount(actualAmount, effectiveCurrency)}.";
             }
         }
 

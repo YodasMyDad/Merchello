@@ -1,6 +1,7 @@
 using Merchello.Core.Email.Interfaces;
 using Merchello.Core.Email.Models;
 using Merchello.Core.Notifications.Order;
+using Merchello.Core.Shared.Services.Interfaces;
 using Microsoft.Extensions.Logging;
 
 namespace Merchello.Core.Email.Attachments;
@@ -9,7 +10,8 @@ namespace Merchello.Core.Email.Attachments;
 /// Generates a CSV line items attachment for OrderCreatedNotification emails.
 /// </summary>
 public class OrderLineItemsCsvAttachment(
-    ILogger<OrderLineItemsCsvAttachment> logger) : IEmailAttachment<OrderCreatedNotification>
+    ILogger<OrderLineItemsCsvAttachment> logger,
+    ICurrencyService? currencyService = null) : IEmailAttachment<OrderCreatedNotification>
 {
     public string Alias => "order-line-items-csv";
     public string DisplayName => "Line Items CSV";
@@ -32,7 +34,17 @@ public class OrderLineItemsCsvAttachment(
                 return Task.FromResult<EmailAttachmentResult?>(null);
             }
 
-            var currencySymbol = invoice?.CurrencySymbol ?? "$";
+            var currencyCode = !string.IsNullOrWhiteSpace(invoice?.CurrencyCode)
+                ? invoice!.CurrencyCode.Trim().ToUpperInvariant()
+                : model.Store.CurrencyCode ?? string.Empty;
+            var currencySymbol = !string.IsNullOrWhiteSpace(invoice?.CurrencySymbol)
+                ? invoice!.CurrencySymbol
+                : (currencyService != null && !string.IsNullOrWhiteSpace(currencyCode)
+                    ? currencyService.GetCurrency(currencyCode).Symbol
+                    : model.Store.CurrencySymbol ?? "$");
+            var decimalPlaces = currencyService != null && !string.IsNullOrWhiteSpace(currencyCode)
+                ? currencyService.GetDecimalPlaces(currencyCode)
+                : 2;
             var invoiceNumber = invoice?.InvoiceNumber ?? order.Id.ToString()[..8];
 
             // Define headers
@@ -43,6 +55,7 @@ public class OrderLineItemsCsvAttachment(
                 "Quantity",
                 "Unit Price",
                 "Line Total",
+                "Currency",
                 "Tax Rate (%)",
                 "Taxable"
             };
@@ -53,15 +66,16 @@ public class OrderLineItemsCsvAttachment(
                 item.Sku ?? "",
                 item.Name ?? "Unknown Item",
                 item.Quantity.ToString(),
-                CsvAttachmentHelper.FormatCurrency(item.Amount, currencySymbol),
-                CsvAttachmentHelper.FormatCurrency(item.Amount * item.Quantity, currencySymbol),
+                CsvAttachmentHelper.FormatCurrency(item.Amount, currencySymbol, decimalPlaces),
+                CsvAttachmentHelper.FormatCurrency(item.Amount * item.Quantity, currencySymbol, decimalPlaces),
+                currencyCode,
                 CsvAttachmentHelper.FormatNumber(item.TaxRate, 2),
                 item.IsTaxable ? "Yes" : "No"
             }).ToList();
 
             // Add summary row
             rows.Add([]);  // Empty row
-            rows.Add(["", "", "", "Order Total:", CsvAttachmentHelper.FormatCurrency(invoice?.Total ?? 0, currencySymbol), "", ""]);
+            rows.Add(["", "", "", "Order Total:", CsvAttachmentHelper.FormatCurrency(invoice?.Total ?? 0, currencySymbol, decimalPlaces), currencyCode, "", ""]);
 
             // Generate CSV
             var csvBytes = CsvAttachmentHelper.GenerateCsv(headers, rows);

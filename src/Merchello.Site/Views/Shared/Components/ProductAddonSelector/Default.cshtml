@@ -1,8 +1,13 @@
 @model Merchello.Site.Shared.Components.ProductAddonSelector.ProductAddonSelectorViewModel
+@using System.Globalization
 
 @{
     var priceFormat = $"N{Model.DecimalPlaces}";
     var isMultiSelectJs = Model.IsMultiSelect ? "true" : "false";
+    string FormatJsDecimal(decimal amount) => amount.ToString(CultureInfo.InvariantCulture);
+    string FormatSignedPrice(decimal amount) => amount >= 0
+        ? $"+{Model.CurrencySymbol}{amount.ToString(priceFormat)}"
+        : $"-{Model.CurrencySymbol}{Math.Abs(amount).ToString(priceFormat)}";
 }
 
 <div class="addon-group mb-3">
@@ -23,13 +28,13 @@
                        class="form-check-input"
                        id="addon-@value.Id"
                        :checked="isAddonSelected('@Model.OptionId', '@value.Id')"
-                       @@change="toggleAddon('@Model.OptionId', '@value.Id', @value.PriceAdjustment, @value.DisplayPriceAdjustment, $event.target.checked, @Html.Raw(isMultiSelectJs))" />
+                       @@change="toggleAddon('@Model.OptionId', '@value.Id', @FormatJsDecimal(value.PriceAdjustment), @FormatJsDecimal(value.DisplayPriceAdjustment), $event.target.checked, @Html.Raw(isMultiSelectJs))" />
                 <label class="form-check-label" for="addon-@value.Id">
                     @value.Name
                     @if (value.DisplayPriceAdjustment != 0)
                     {
                         <span class="addon-price @(value.DisplayPriceAdjustment > 0 ? "text-success" : "text-danger")">
-                            (@(value.DisplayPriceAdjustment > 0 ? "+" : "")@Model.CurrencySymbol@value.DisplayPriceAdjustment.ToString(priceFormat))
+                            (@FormatSignedPrice(value.DisplayPriceAdjustment))
                         </span>
                     }
                 </label>
@@ -51,7 +56,7 @@
                                     :class="{ 'selected': isAddonSelected('@Model.OptionId', '@value.Id') }"
                                     style="background-color: @(value.HexValue ?? "#ccc");"
                                     title="@value.Name@priceLabel"
-                                    @@click="toggleAddon('@Model.OptionId', '@value.Id', @value.PriceAdjustment, @value.DisplayPriceAdjustment, !isAddonSelected('@Model.OptionId', '@value.Id'), @Html.Raw(isMultiSelectJs))">
+                                    @@click="toggleAddon('@Model.OptionId', '@value.Id', @FormatJsDecimal(value.PriceAdjustment), @FormatJsDecimal(value.DisplayPriceAdjustment), !isAddonSelected('@Model.OptionId', '@value.Id'), @Html.Raw(isMultiSelectJs))">
                             </button>
                         </div>
                     }
@@ -71,7 +76,7 @@
                             :class="{ 'selected': isAddonSelected('@Model.OptionId', '@value.Id') }"
                             style="background-color: @(value.HexValue ?? "#ccc");"
                             title="@value.Name@priceLabel"
-                            @@click="toggleAddon('@Model.OptionId', '@value.Id', @value.PriceAdjustment, @value.DisplayPriceAdjustment, !isAddonSelected('@Model.OptionId', '@value.Id'), @Html.Raw(isMultiSelectJs))">
+                            @@click="toggleAddon('@Model.OptionId', '@value.Id', @FormatJsDecimal(value.PriceAdjustment), @FormatJsDecimal(value.DisplayPriceAdjustment), !isAddonSelected('@Model.OptionId', '@value.Id'), @Html.Raw(isMultiSelectJs))">
                     </button>
                 }
             </div>
@@ -91,7 +96,7 @@
                                     class="image-swatch"
                                     :class="{ 'selected': isAddonSelected('@Model.OptionId', '@value.Id') }"
                                     title="@value.Name@priceLabel"
-                                    @@click="toggleAddon('@Model.OptionId', '@value.Id', @value.PriceAdjustment, @value.DisplayPriceAdjustment, !isAddonSelected('@Model.OptionId', '@value.Id'), @Html.Raw(isMultiSelectJs))">
+                                    @@click="toggleAddon('@Model.OptionId', '@value.Id', @FormatJsDecimal(value.PriceAdjustment), @FormatJsDecimal(value.DisplayPriceAdjustment), !isAddonSelected('@Model.OptionId', '@value.Id'), @Html.Raw(isMultiSelectJs))">
                                 @if (!string.IsNullOrEmpty(value.MediaUrl))
                                 {
                                     <img src="@value.MediaUrl" alt="@value.Name" />
@@ -118,7 +123,7 @@
                             class="image-swatch"
                             :class="{ 'selected': isAddonSelected('@Model.OptionId', '@value.Id') }"
                             title="@value.Name@priceLabel"
-                            @@click="toggleAddon('@Model.OptionId', '@value.Id', @value.PriceAdjustment, @value.DisplayPriceAdjustment, !isAddonSelected('@Model.OptionId', '@value.Id'), @Html.Raw(isMultiSelectJs))">
+                            @@click="toggleAddon('@Model.OptionId', '@value.Id', @FormatJsDecimal(value.PriceAdjustment), @FormatJsDecimal(value.DisplayPriceAdjustment), !isAddonSelected('@Model.OptionId', '@value.Id'), @Html.Raw(isMultiSelectJs))">
                         @if (!string.IsNullOrEmpty(value.MediaUrl))
                         {
                             <img src="@value.MediaUrl" alt="@value.Name" />
@@ -143,13 +148,13 @@
                        id="addon-@Model.OptionId-@value.Id"
                        value="@value.Id"
                        :checked="isAddonSelected('@Model.OptionId', '@value.Id')"
-                       @@change="selectAddonRadio('@Model.OptionId', '@value.Id', @value.PriceAdjustment, @value.DisplayPriceAdjustment)" />
+                       @@change="selectAddonRadio('@Model.OptionId', '@value.Id', @FormatJsDecimal(value.PriceAdjustment), @FormatJsDecimal(value.DisplayPriceAdjustment))" />
                 <label class="btn btn-outline-secondary" for="addon-@Model.OptionId-@value.Id">
                     @value.Name
                     @if (value.DisplayPriceAdjustment != 0)
                     {
                         <span class="addon-price-inline @(value.DisplayPriceAdjustment > 0 ? "text-success" : "text-danger")">
-                            (@(value.DisplayPriceAdjustment > 0 ? "+" : "")@Model.CurrencySymbol@value.DisplayPriceAdjustment.ToString(priceFormat))
+                            (@FormatSignedPrice(value.DisplayPriceAdjustment))
                         </span>
                     }
                 </label>
@@ -164,11 +169,11 @@
             <option value="" data-price="0" data-display-price="0">-- Select --</option>
             @foreach (var value in Model.Values)
             {
-                <option value="@value.Id" data-price="@value.PriceAdjustment" data-display-price="@value.DisplayPriceAdjustment">
+                <option value="@value.Id" data-price="@FormatJsDecimal(value.PriceAdjustment)" data-display-price="@FormatJsDecimal(value.DisplayPriceAdjustment)">
                     @value.Name
                     @if (value.DisplayPriceAdjustment != 0)
                     {
-                        @:(@(value.DisplayPriceAdjustment > 0 ? "+" : "")@Model.CurrencySymbol@value.DisplayPriceAdjustment.ToString(priceFormat))
+                        @:(@FormatSignedPrice(value.DisplayPriceAdjustment))
                     }
                 </option>
             }

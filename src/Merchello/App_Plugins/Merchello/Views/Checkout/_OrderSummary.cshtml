@@ -87,12 +87,14 @@
                                         var addonDisplayUnitAmount = addon.DisplayUnitPrice;
                                         if (displayPricesIncTax && addon.IsTaxable && addon.TaxRate > 0)
                                         {
-                                            addonDisplayUnitAmount = addon.DisplayUnitPrice * (1 + (addon.TaxRate / 100m));
+                                            addonDisplayUnitAmount = CurrencyService.Round(
+                                                addon.DisplayUnitPrice * (1 + (addon.TaxRate / 100m)),
+                                                displayCurrencyCode);
                                         }
                                         var addonName = string.IsNullOrWhiteSpace(addon.Name) ? addon.ProductRootName : addon.Name;
                                         <p class="text-xs text-gray-500 mt-1">
                                             @addonName
-                                            <span class="ml-1">(+@displayCurrencySymbol@addonDisplayUnitAmount.ToString(numberFormat))</span>
+                                            <span class="ml-1">(+@CurrencyService.FormatWithSymbol(addonDisplayUnitAmount, displayCurrencySymbol, decimalPlaces))</span>
                                         </p>
                                     }
                                 }
@@ -109,7 +111,9 @@
                                         confirmLineAmount = item.DisplayLineTotal;
                                         if (item.IsTaxable && item.TaxRate > 0)
                                         {
-                                            confirmLineAmount *= 1 + (item.TaxRate / 100m);
+                                            confirmLineAmount = CurrencyService.Round(
+                                                confirmLineAmount * (1 + (item.TaxRate / 100m)),
+                                                displayCurrencyCode);
                                         }
 
                                         foreach (var addon in itemAddons)
@@ -117,14 +121,16 @@
                                             var addonLineAmount = addon.DisplayLineTotal;
                                             if (addon.IsTaxable && addon.TaxRate > 0)
                                             {
-                                                addonLineAmount *= 1 + (addon.TaxRate / 100m);
+                                                addonLineAmount = CurrencyService.Round(
+                                                    addonLineAmount * (1 + (addon.TaxRate / 100m)),
+                                                    displayCurrencyCode);
                                             }
 
                                             confirmLineAmount += addonLineAmount;
                                         }
                                     }
                                 }
-                                @displayCurrencySymbol@confirmLineAmount.ToString(numberFormat)
+                                @CurrencyService.FormatWithSymbol(confirmLineAmount, displayCurrencySymbol, decimalPlaces)
                             </div>
                         </div>
                     }
@@ -177,6 +183,10 @@
                     <div class="flex justify-between items-baseline pt-4 mt-2 border-t border-gray-200">
                         <span class="text-base text-gray-900">Total</span>
                         <div class="text-right">
+                            @if (!string.IsNullOrWhiteSpace(displayCurrencyCode))
+                            {
+                                <span class="text-xs text-gray-500 mr-1.5">@displayCurrencyCode</span>
+                            }
                             <span class="text-xl font-semibold text-gray-900">@confirmation.FormattedDisplayTotal</span>
                         </div>
                     </div>

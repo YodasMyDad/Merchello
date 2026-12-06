@@ -152,7 +152,20 @@ export class MerchelloMarkAsPaidModalElement extends UmbModalBaseElement<
 
   override render() {
     const invoices = this.data?.invoices ?? [];
-    const currencyCode = this.data?.currencyCode ?? getCurrencyCode();
+    const storeCurrencyCode = this.data?.currencyCode ?? getCurrencyCode();
+    const totalsByCurrency = new Map<string, { amount: number; symbol?: string }>();
+    for (const invoice of invoices) {
+      const code = (invoice.currencyCode || storeCurrencyCode).toUpperCase();
+      const amount = invoice.balanceDue ?? invoice.total;
+      const existing = totalsByCurrency.get(code);
+      if (existing) {
+        existing.amount += amount;
+      } else {
+        totalsByCurrency.set(code, { amount, symbol: invoice.currencySymbol });
+      }
+    }
+    const isMixedCurrencies = totalsByCurrency.size > 1 || invoices.some((i) => i.isMultiCurrency);
+    const singleCurrencyEntry = totalsByCurrency.size === 1 ? Array.from(totalsByCurrency.entries())[0] : null;
 
     return html`
       <umb-body-layout headline="Mark as paid">
@@ -175,25 +188,56 @@ export class MerchelloMarkAsPaidModalElement extends UmbModalBaseElement<
             </div>
 
             <div class="invoices-list">
-              ${invoices.map(
-                (invoice) => html`
+              ${invoices.map((invoice) => {
+                const invCurrency = invoice.currencyCode || storeCurrencyCode;
+                const invAmount = invoice.balanceDue ?? invoice.total;
+                return html`
                   <div class="invoice-row ${invoice.isOverdue ? "overdue" : ""}">
                     <div class="invoice-info">
                       <span class="invoice-number">${invoice.invoiceNumber}</span>
                       <span class="customer-name">${invoice.customerName}</span>
                     </div>
-                    <div class="invoice-amount">
-                      ${formatCurrency(invoice.balanceDue ?? invoice.total, currencyCode)}
-                      ${invoice.isOverdue ? html`<span class="overdue-badge">Overdue</span>` : nothing}
+                    <div class="invoice-amount-group">
+                      <div class="invoice-amount">
+                        ${formatCurrency(invAmount, invCurrency, invoice.currencySymbol)}
+                        ${invoice.isMultiCurrency
+                          ? html`<span class="currency-pill">${invCurrency}</span>`
+                          : nothing}
+                        ${invoice.isOverdue ? html`<span class="overdue-badge">Overdue</span>` : nothing}
+                      </div>
+                      ${invoice.isMultiCurrency && invoice.balanceDueInStoreCurrency != null
+                        ? html`<div class="store-equivalent">
+                            ≈ ${formatCurrency(invoice.balanceDueInStoreCurrency, invoice.storeCurrencyCode || storeCurrencyCode, invoice.storeCurrencySymbol)}
+                          </div>`
+                        : nothing}
                     </div>
                   </div>
-                `
-              )}
+                `;
+              })}
             </div>
 
+            ${totalsByCurrency.size > 1
+              ? html`
+                  <div class="currency-totals">
+                    ${Array.from(totalsByCurrency.entries()).map(
+                      ([code, entry]) => html`
+                        <div class="currency-total-row">
+                          <span>Subtotal (${code})</span>
+                          <span>${formatCurrency(entry.amount, code, entry.symbol)}</span>
+                        </div>
+                      `
+                    )}
+                  </div>
+                `
+              : nothing}
+
             <div class="total-row">
-              <span>Total</span>
-              <strong>${formatCurrency(this._totalAmount, currencyCode)}</strong>
+              <span>${isMixedCurrencies ? `Total (${storeCurrencyCode} equivalent)` : "Total"}</span>
+              <strong>
+                ${singleCurrencyEntry && !isMixedCurrencies
+                  ? formatCurrency(singleCurrencyEntry[1].amount, singleCurrencyEntry[0], singleCurrencyEntry[1].symbol)
+                  : `${isMixedCurrencies ? "≈ " : ""}${formatCurrency(this._totalAmount, storeCurrencyCode)}`}
+              </strong>
             </div>
           </uui-box>
 
@@ -320,6 +364,43 @@ export class MerchelloMarkAsPaidModalElement extends UmbModalBaseElement<
       border-radius: var(--uui-border-radius);
       background: var(--uui-color-surface-alt);
       gap: var(--uui-size-space-3);
+    }
+
+    .invoice-amount-group {
+      display: flex;
+      flex-direction: column;
+      align-items: flex-end;
+      gap: 2px;
+    }
+
+    .currency-pill {
+      margin-left: var(--uui-size-space-1);
+      padding: 1px 6px;
+      border: 1px solid var(--uui-color-border);
+      border-radius: 999px;
+      font-size: 0.7rem;
+      color: var(--uui-color-text-alt);
+    }
+
+    .store-equivalent {
+      font-size: 0.75rem;
+      color: var(--uui-color-text-alt);
+    }
+
+    .currency-totals {
+      display: flex;
+      flex-direction: column;
+      gap: var(--uui-size-space-1);
+      margin-top: var(--uui-size-space-3);
+      padding-top: var(--uui-size-space-2);
+      border-top: 1px dashed var(--uui-color-border);
+      font-size: 0.875rem;
+      color: var(--uui-color-text-alt);
+    }
+
+    .currency-total-row {
+      display: flex;
+      justify-content: space-between;
     }
 
     .invoice-row.overdue {

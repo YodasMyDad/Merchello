@@ -10,6 +10,7 @@ using Merchello.Core.Checkout.Models;
 using Merchello.Core.Checkout.Services.Interfaces;
 using Merchello.Core.Checkout.Services.Parameters;
 using Merchello.Core.Locality.Dtos;
+using Merchello.Core.ExchangeRates.Services.Interfaces;
 using Merchello.Core.Locality.Models;
 using Merchello.Core.Notifications.Interfaces;
 using Merchello.Core.Notifications.BasketNotifications;
@@ -75,6 +76,7 @@ public class UCPProtocolAdapter : ICommerceProtocolAdapter
     private readonly IMerchelloStoreSettingsService? _storeSettingsService;
     private readonly ICurrencyService? _currencyService;
     private readonly IHttpContextAccessor? _httpContextAccessor;
+    private readonly IExchangeRateCache? _exchangeRateCache;
 
     public UCPProtocolAdapter(
         ICheckoutService checkoutService,
@@ -93,7 +95,8 @@ public class UCPProtocolAdapter : ICommerceProtocolAdapter
         IOptions<MerchelloSettings> merchelloSettings,
         IMerchelloStoreSettingsService? storeSettingsService = null,
         ICurrencyService? currencyService = null,
-        IHttpContextAccessor? httpContextAccessor = null)
+        IHttpContextAccessor? httpContextAccessor = null,
+        IExchangeRateCache? exchangeRateCache = null)
     {
         _checkoutService = checkoutService;
         _checkoutSessionService = checkoutSessionService;
@@ -112,6 +115,7 @@ public class UCPProtocolAdapter : ICommerceProtocolAdapter
         _storeSettingsService = storeSettingsService;
         _currencyService = currencyService;
         _httpContextAccessor = httpContextAccessor;
+        _exchangeRateCache = exchangeRateCache;
     }
 
     /// <inheritdoc />
@@ -217,11 +221,12 @@ public class UCPProtocolAdapter : ICommerceProtocolAdapter
             }
             else
             {
-                // Determine currency - use request currency or store default
-                var currency = ucpRequest?.Currency ?? _merchelloSettings.StoreCurrencyCode;
+                var sessionRuntimeSettings = await GetRuntimeSettingsSafeAsync(ct);
+                // Determine currency - use request currency (validated against FX rates) or runtime store default
+                var currency = await ResolveRequestedCurrencyAsync(ucpRequest?.Currency, sessionRuntimeSettings, ct);
 
                 // Create a new basket with the symbol matching the selected currency
-                basket = _checkoutService.CreateBasket(currency, ResolveCurrencySymbol(currency));
+                basket = _checkoutService.CreateBasket(currency, ResolveCurrencySymbol(currency, sessionRuntimeSettings));
 
                 // Add line items if provided
                 if (ucpRequest?.LineItems != null)
@@ -883,7 +888,7 @@ public class UCPProtocolAdapter : ICommerceProtocolAdapter
         {
             Payments = invoice.Payments ?? [],
             InvoiceTotal = invoice.Total,
-            CurrencyCode = invoice.CurrencyCode ?? _merchelloSettings.StoreCurrencyCode
+            CurrencyCode = invoice.CurrencyCode ?? GetEffectiveMerchelloSettingsSync().StoreCurrencyCode
         });
 
         return MapPaymentStatusToUcp(status.Status);
@@ -902,7 +907,7 @@ public class UCPProtocolAdapter : ICommerceProtocolAdapter
     private long ToMinorUnits(decimal amount, string? currencyCode)
     {
         var effectiveCurrency = string.IsNullOrWhiteSpace(currencyCode)
-            ? _merchelloSettings.StoreCurrencyCode
+            ? GetEffectiveMerchelloSettingsSync().StoreCurrencyCode
             : currencyCode;
 
         return _currencyService != null
@@ -910,15 +915,16 @@ public class UCPProtocolAdapter : ICommerceProtocolAdapter
             : (long)Math.Round(amount * 100m, MidpointRounding.AwayFromZero);
     }
 
-    private string ResolveCurrencySymbol(string currencyCode)
+    private string ResolveCurrencySymbol(string currencyCode, MerchelloStoreRuntimeSettings? runtimeSettings = null)
     {
         if (_currencyService != null)
         {
             return _currencyService.GetCurrency(currencyCode).Symbol;
         }
 
-        return string.Equals(currencyCode, _merchelloSettings.StoreCurrencyCode, StringComparison.OrdinalIgnoreCase)
-            ? _merchelloSettings.CurrencySymbol
+        var effectiveMerchello = runtimeSettings?.Merchello ?? GetEffectiveMerchelloSettingsSync();
+        return string.Equals(currencyCode, effectiveMerchello.StoreCurrencyCode, StringComparison.OrdinalIgnoreCase)
+            ? effectiveMerchello.CurrencySymbol
             : currencyCode;
     }
 
@@ -2231,6 +2237,61 @@ public class UCPProtocolAdapter : ICommerceProtocolAdapter
         return runtimeSettings?.Merchello?.Store ?? _merchelloSettings.Store ?? new StoreSettings();
     }
 
+    private MerchelloSettings GetEffectiveMerchelloSettingsSync()
+    {
+        if (_storeSettingsService == null)
+        {
+            return _merchelloSettings;
+        }
+
+        try
+        {
+            return _storeSettingsService.GetRuntimeSettings().Merchello;
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex,
+                "Failed to resolve DB-backed Merchello settings for UCP adapter, falling back to appsettings.");
+            return _merchelloSettings;
+        }
+    }
+
+    private async Task<string> ResolveRequestedCurrencyAsync(
+        string? requestedCurrency,
+        MerchelloStoreRuntimeSettings? runtimeSettings,
+        CancellationToken ct)
+    {
+        var storeCurrency = (runtimeSettings?.Merchello?.StoreCurrencyCode ?? _merchelloSettings.StoreCurrencyCode)
+            .Trim()
+            .ToUpperInvariant();
+
+        if (string.IsNullOrWhiteSpace(requestedCurrency))
+        {
+            return storeCurrency;
+        }
+
+        var normalized = requestedCurrency.Trim().ToUpperInvariant();
+        if (string.Equals(normalized, storeCurrency, StringComparison.OrdinalIgnoreCase))
+        {
+            return storeCurrency;
+        }
+
+        if (_exchangeRateCache != null)
+        {
+            var rate = await _exchangeRateCache.GetRateAsync(storeCurrency, normalized, ct);
+            if (rate is not > 0m)
+            {
+                _logger.LogWarning(
+                    "Requested UCP currency {RequestedCurrency} has no available exchange rate from {StoreCurrency}; falling back to store currency.",
+                    normalized,
+                    storeCurrency);
+                return storeCurrency;
+            }
+        }
+
+        return normalized;
+    }
+
     private static bool TryResolveConfiguredPublicBaseUri(string? configuredValue, out Uri uri)
     {
         uri = default!;
@@ -2335,12 +2396,12 @@ public class UCPProtocolAdapter : ICommerceProtocolAdapter
             }
 
             var ucpRequest = request as UcpCreateCartRequestDto;
+            var runtimeSettings = await GetRuntimeSettingsSafeAsync(ct);
 
-            var currency = ucpRequest?.Currency
-                ?? ucpRequest?.Context?.Currency
-                ?? _merchelloSettings.StoreCurrencyCode;
+            var requestedCurrency = ucpRequest?.Currency ?? ucpRequest?.Context?.Currency;
+            var currency = await ResolveRequestedCurrencyAsync(requestedCurrency, runtimeSettings, ct);
 
-            var basket = _checkoutService.CreateBasket(currency, ResolveCurrencySymbol(currency));
+            var basket = _checkoutService.CreateBasket(currency, ResolveCurrencySymbol(currency, runtimeSettings));
 
             if (ucpRequest?.LineItems != null)
             {
@@ -2376,7 +2437,6 @@ public class UCPProtocolAdapter : ICommerceProtocolAdapter
             await _notificationPublisher.PublishAsync(
                 new ProtocolCartCreatedNotification(sessionState, ProtocolAliases.Ucp, agentIdentity), ct);
 
-            var runtimeSettings = await GetRuntimeSettingsSafeAsync(ct);
             var envelope = WrapCartInEnvelope(sessionState, ucpRequest?.Context, ucpRequest?.Signals, runtimeSettings);
             return ProtocolResponse.Created(envelope);
         }

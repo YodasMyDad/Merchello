@@ -418,7 +418,7 @@ export class MerchelloOrdersListElement extends UmbElementMixin(LitElement) {
                   <uui-icon name="icon-timer"></uui-icon>
                 </div>
                 <div class="stat-details">
-                  <div class="stat-number">${formatCurrency(this._stats?.totalOutstandingValue ?? 0, this._stats?.currencyCode ?? "USD")}</div>
+                  <div class="stat-number">${formatCurrency(this._stats?.totalOutstandingValue ?? 0, this._stats?.currencyCode || undefined)}</div>
                   <div class="stat-label">Outstanding${this._stats?.outstandingInvoiceCount ? ` (${this._stats.outstandingInvoiceCount})` : ""}</div>
                   ${this._stats?.overdueInvoiceCount ? html`<div class="stat-overdue">${this._stats.overdueInvoiceCount} overdue</div>` : ""}
                 </div>

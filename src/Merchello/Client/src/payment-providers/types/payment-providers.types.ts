@@ -343,6 +343,8 @@ export interface ProcessTestPaymentDto {
   formData?: Record<string, string>;
   /** Amount to charge */
   amount?: number;
+  /** Optional ISO 4217 currency code */
+  currencyCode?: string;
   /** Test invoice ID from the test session */
   testInvoiceId?: string;
 }

@@ -499,22 +499,23 @@ public class ReportingService(
         return result;
     }
 
-    private static BreakdownData CalculateBreakdown(List<Invoice> invoices)
+    private BreakdownData CalculateBreakdown(List<Invoice> invoices)
     {
-        var grossSales = invoices.Sum(i => i.SubTotalInStoreCurrency ?? i.SubTotal);
-        var discounts = invoices.Sum(i => i.DiscountInStoreCurrency ?? i.Discount);
-        var taxes = invoices.Sum(i => i.TaxInStoreCurrency ?? i.Tax);
+        var grossSales = invoices.Sum(i => ResolveInvoiceStoreAmount(i, i.SubTotalInStoreCurrency, i.SubTotal));
+        var discounts = invoices.Sum(i => ResolveInvoiceStoreAmount(i, i.DiscountInStoreCurrency, i.Discount));
+        var taxes = invoices.Sum(i => ResolveInvoiceStoreAmount(i, i.TaxInStoreCurrency, i.Tax));
 
         // Calculate shipping from Order.ShippingCost
         var shippingCharges = invoices
-            .SelectMany(i => i.Orders ?? [])
-            .Sum(o => o.ShippingCostInStoreCurrency ?? o.ShippingCost);
+            .SelectMany(i => (i.Orders ?? []).Select(o => ResolveInvoiceStoreAmount(i, o.ShippingCostInStoreCurrency, o.ShippingCost)))
+            .Sum();
 
         // Calculate returns (successful refunds are stored as negative amounts)
         var returns = invoices
-            .SelectMany(i => i.Payments ?? [])
-            .Where(p => p.PaymentSuccess && p.PaymentType is PaymentType.Refund or PaymentType.PartialRefund)
-            .Sum(p => Math.Abs(p.AmountInStoreCurrency ?? p.Amount));
+            .SelectMany(i => (i.Payments ?? [])
+                .Where(p => p.PaymentSuccess && p.PaymentType is PaymentType.Refund or PaymentType.PartialRefund)
+                .Select(p => Math.Abs(ResolveInvoiceStoreAmount(i, p.AmountInStoreCurrency, p.Amount))))
+            .Sum();
 
         // Return fees are typically 0 unless you have a specific return fee model
         var returnFees = 0m;
@@ -525,12 +526,13 @@ public class ReportingService(
         // Calculate cost of goods from order line items (Product, Addon, and Custom types)
         // Cost is captured at order time for historical accuracy
         var totalCost = invoices
-            .SelectMany(i => i.Orders ?? [])
-            .SelectMany(o => o.LineItems ?? [])
-            .Where(li => li.LineItemType == LineItemType.Product
-                      || li.LineItemType == LineItemType.Addon
-                      || li.LineItemType == LineItemType.Custom)
-            .Sum(li => (li.CostInStoreCurrency ?? li.Cost) * li.Quantity);
+            .SelectMany(i => (i.Orders ?? [])
+                .SelectMany(o => (o.LineItems ?? [])
+                    .Where(li => li.LineItemType == LineItemType.Product
+                              || li.LineItemType == LineItemType.Addon
+                              || li.LineItemType == LineItemType.Custom)
+                    .Select(li => ResolveInvoiceStoreAmount(i, li.CostInStoreCurrency, li.Cost) * li.Quantity)))
+            .Sum();
 
         var grossProfit = netSales - totalCost;
         var grossProfitMargin = netSales > 0 ? Math.Round(grossProfit / netSales * 100, 2) : 0;
@@ -815,7 +817,7 @@ public class ReportingService(
                             payment.AmountInStoreCurrency =
                                 !string.Equals(payment.CurrencyCode, invStoreCurrency, StringComparison.OrdinalIgnoreCase) &&
                                 inv.PricingExchangeRate is > 0m
-                                    ? Math.Round(payment.Amount * inv.PricingExchangeRate.Value, 2, _settings.DefaultRounding)
+                                    ? currencyService.Round(payment.Amount * inv.PricingExchangeRate.Value, invStoreCurrency)
                                     : payment.Amount;
                         }
 
@@ -843,7 +845,7 @@ public class ReportingService(
                 var storeInvoiceTotal = invoice.TotalInStoreCurrency
                     ?? (!string.Equals(invoice.CurrencyCode, invoiceStoreCurrency, StringComparison.OrdinalIgnoreCase) &&
                         invoice.PricingExchangeRate is > 0m
-                            ? Math.Round(invoice.Total * invoice.PricingExchangeRate.Value, 2, _settings.DefaultRounding)
+                            ? currencyService.Round(invoice.Total * invoice.PricingExchangeRate.Value, invoiceStoreCurrency)
                             : invoice.Total);
 
                 var paymentStatus = paymentService.CalculatePaymentStatus(new CalculatePaymentStatusParameters
@@ -865,19 +867,17 @@ public class ReportingService(
                     else if (!string.Equals(invoice.CurrencyCode, invoiceStoreCurrency, StringComparison.OrdinalIgnoreCase) &&
                              invoice.PricingExchangeRate is > 0m)
                     {
-                        balanceDueInStoreCurrency = Math.Round(
+                        balanceDueInStoreCurrency = currencyService.Round(
                             paymentStatus.BalanceDue * invoice.PricingExchangeRate.Value,
-                            2,
-                            _settings.DefaultRounding);
+                            invoiceStoreCurrency);
                     }
                     else if (!string.Equals(invoice.CurrencyCode, invoiceStoreCurrency, StringComparison.OrdinalIgnoreCase) &&
                              invoice.TotalInStoreCurrency.HasValue &&
                              invoice.Total > 0m)
                     {
-                        balanceDueInStoreCurrency = Math.Round(
+                        balanceDueInStoreCurrency = currencyService.Round(
                             paymentStatus.BalanceDue * (invoice.TotalInStoreCurrency.Value / invoice.Total),
-                            2,
-                            _settings.DefaultRounding);
+                            invoiceStoreCurrency);
                     }
                     else
                     {
@@ -1037,7 +1037,12 @@ public class ReportingService(
                     CurrencyCode = invoice.CurrencyCode
                 });
                 var shippingTotal = invoice.Orders?.Sum(o => o.ShippingCost) ?? 0;
-                var shippingTotalInStoreCurrency = invoice.Orders?.Sum(o => o.ShippingCostInStoreCurrency ?? o.ShippingCost) ?? 0;
+                var isMultiCurrency = !string.IsNullOrWhiteSpace(invoice.CurrencyCode) &&
+                                      !string.IsNullOrWhiteSpace(invoice.StoreCurrencyCode) &&
+                                      !string.Equals(invoice.CurrencyCode, invoice.StoreCurrencyCode, StringComparison.OrdinalIgnoreCase);
+                decimal? shippingTotalInStoreCurrency = isMultiCurrency
+                    ? invoice.Orders?.Sum(o => ResolveInvoiceStoreAmount(invoice, o.ShippingCostInStoreCurrency, o.ShippingCost)) ?? 0m
+                    : null;
 
                 result.Add(new OrderExportItemDto
                 {
@@ -1063,5 +1068,23 @@ public class ReportingService(
         scope.Complete();
 
         return exportItems;
+    }
+
+    private decimal ResolveInvoiceStoreAmount(Invoice invoice, decimal? storedInStoreCurrency, decimal presentmentAmount)
+    {
+        if (storedInStoreCurrency.HasValue)
+        {
+            return storedInStoreCurrency.Value;
+        }
+
+        if (!string.IsNullOrWhiteSpace(invoice.CurrencyCode) &&
+            !string.IsNullOrWhiteSpace(invoice.StoreCurrencyCode) &&
+            !string.Equals(invoice.CurrencyCode, invoice.StoreCurrencyCode, StringComparison.OrdinalIgnoreCase) &&
+            invoice.PricingExchangeRate is > 0m)
+        {
+            return currencyService.Round(presentmentAmount * invoice.PricingExchangeRate.Value, invoice.StoreCurrencyCode);
+        }
+
+        return presentmentAmount;
     }
 }

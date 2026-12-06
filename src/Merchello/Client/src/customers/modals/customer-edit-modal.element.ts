@@ -3,6 +3,8 @@ import { customElement, state } from "@umbraco-cms/backoffice/external/lit";
 import { UmbModalBaseElement } from "@umbraco-cms/backoffice/modal";
 import type { CustomerEditModalData, CustomerEditModalValue } from "@customers/modals/customer-edit-modal.token.js";
 import { MerchelloApi } from "@api/merchello-api.js";
+import { getCurrencyCode } from "@api/store-settings.js";
+import { getCurrencyStep } from "@shared/utils/formatting.js";
 import "@umbraco-cms/backoffice/member";
 import "@shared/components/tag-input.element.js";
 import "@shared/components/actions-dropdown.element.js";
@@ -362,13 +364,13 @@ export class MerchelloCustomerEditModalElement extends UmbModalBaseElement<
                       </uui-form-layout-item>
 
                       <uui-form-layout-item>
-                        <uui-label slot="label" for="credit-limit">Credit limit</uui-label>
+                        <uui-label slot="label" for="credit-limit">Credit limit (${getCurrencyCode()})</uui-label>
                         <uui-input
                           id="credit-limit"
                           name="credit-limit"
                           type="number"
                           min="0"
-                          step="0.01"
+                          step=${getCurrencyStep()}
                           .value=${this._creditLimit}
                           @input=${(e: Event) => {
                             this._creditLimit = (e.target as HTMLInputElement).value;

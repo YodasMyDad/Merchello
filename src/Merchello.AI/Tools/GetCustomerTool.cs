@@ -6,6 +6,9 @@ using Merchello.Core.Customers.Models;
 using Merchello.Core.Customers.Services.Interfaces;
 using Merchello.Core.Payments.Services.Interfaces;
 using Merchello.Core.Payments.Services.Parameters;
+using Merchello.Core.Settings.Services.Interfaces;
+using Merchello.Core.Shared.Models;
+using Microsoft.Extensions.Options;
 using Umbraco.AI.Core.Tools;
 
 namespace Merchello.AI.Tools;
@@ -22,7 +25,9 @@ public sealed class GetCustomerTool(
     IMerchelloAIToolAuthorizer authorizer,
     ICustomerService customerService,
     IInvoiceService invoiceService,
-    IPaymentService paymentService) : AIToolBase<GetCustomerArgs>
+    IPaymentService paymentService,
+    IOptions<MerchelloSettings>? merchelloSettings = null,
+    IMerchelloStoreSettingsService? storeSettingsService = null) : AIToolBase<GetCustomerArgs>
 {
     public override string Description =>
         "Gets a Merchello customer profile by CustomerId or Email, including tags, B2B payment terms, and recent invoice history.";
@@ -72,6 +77,10 @@ public sealed class GetCustomerTool(
                 cancellationToken)
             : null;
 
+        var storeCurrencyCode = storeSettingsService != null
+            ? (await storeSettingsService.GetRuntimeSettingsAsync(cancellationToken)).Merchello.StoreCurrencyCode
+            : merchelloSettings?.Value.StoreCurrencyCode;
+
         return new
         {
             customerId = customer.Id,
@@ -85,6 +94,8 @@ public sealed class GetCustomerTool(
             hasAccountTerms = customer.HasAccountTerms,
             paymentTermsDays = customer.PaymentTermsDays,
             creditLimit = customer.CreditLimit,
+            creditLimitCurrencyCode = storeCurrencyCode,
+            storeCurrencyCode,
             dateCreatedUtc = customer.DateCreated,
             totalOrders = invoices?.TotalItems ?? 0,
             recentOrders = invoices?.Items.Select(inv =>
@@ -104,7 +115,9 @@ public sealed class GetCustomerTool(
                     invoiceNumber = inv.InvoiceNumber,
                     dateCreatedUtc = inv.DateCreated,
                     currencyCode = inv.CurrencyCode,
+                    storeCurrencyCode = inv.StoreCurrencyCode,
                     total = inv.Total,
+                    totalInStoreCurrency = inv.TotalInStoreCurrency,
                     paymentStatus = payment.StatusDisplay,
                     isCancelled = inv.IsCancelled
                 };

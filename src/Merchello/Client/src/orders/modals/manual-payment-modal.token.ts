@@ -7,6 +7,9 @@ export interface ManualPaymentModalData {
   balanceDue: number;
   currencyCode: string;
   currencySymbol: string;
+  storeCurrencyCode?: string;
+  storeCurrencySymbol?: string;
+  balanceDueInStoreCurrency?: number | null;
 }
 
 export interface ManualPaymentModalValue {

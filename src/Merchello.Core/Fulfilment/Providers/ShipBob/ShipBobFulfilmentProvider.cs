@@ -434,7 +434,7 @@ public sealed class ShipBobFulfilmentProvider : FulfilmentProviderBase, IDisposa
                 Sku = li.Sku,
                 Name = li.Name,
                 Quantity = li.Quantity,
-                UnitPrice = li.UnitPrice,
+                UnitPrice = li.UnitPriceInStoreCurrency ?? li.UnitPrice,
                 Gtin = li.Barcode
             }).ToList(),
             Tags = BuildOrderTags(request)

@@ -1,7 +1,9 @@
 using Merchello.Core;
+using Merchello.Core.Accounting.Extensions;
 using Merchello.Core.Accounting.Factories;
 using Merchello.Core.Accounting.Models;
 using Merchello.Core.Accounting.Services.Interfaces;
+using Merchello.Core.Accounting.Services.Parameters;
 using Merchello.Core.Checkout.Dtos;
 using Merchello.Core.Checkout.Factories;
 using Merchello.Core.Checkout.Models;
@@ -19,9 +21,12 @@ using Merchello.Core.Payments.Providers.Interfaces;
 using Merchello.Core.Payments.Services.Interfaces;
 using Merchello.Core.Payments.Services.Parameters;
 using Merchello.Core.Settings.Services.Interfaces;
+using Merchello.Core.Shared.Extensions;
 using Merchello.Core.Shared.Models;
 using Merchello.Core.Shared.Services.Interfaces;
 using Merchello.Core.Storefront.Services.Interfaces;
+using Merchello.Core.Tax.Providers.Interfaces;
+using Merchello.Core.Tax.Providers.Models;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
@@ -53,7 +58,9 @@ public class CheckoutExpressPaymentService(
     IOptions<MerchelloSettings> settings,
     IHttpContextAccessor httpContextAccessor,
     ILogger<CheckoutExpressPaymentService> logger,
-    IMerchelloStoreSettingsService? storeSettingsService = null) : ICheckoutExpressPaymentService
+    IMerchelloStoreSettingsService? storeSettingsService = null,
+    ILineItemService? lineItemService = null,
+    ITaxProviderManager? taxProviderManager = null) : ICheckoutExpressPaymentService
 {
     private HttpContext CurrentHttpContext =>
         httpContextAccessor.HttpContext ?? throw new InvalidOperationException("No active HTTP context.");
@@ -286,11 +293,17 @@ public class CheckoutExpressPaymentService(
             },
             cancellationToken);
 
-        var presentmentSubTotal = ConvertToPresentment(quoteBasket.SubTotal);
-        var presentmentDiscount = ConvertToPresentment(quoteBasket.Discount);
-        var presentmentTax = ConvertToPresentment(quoteBasket.Tax);
-        var presentmentShipping = ConvertToPresentment(quoteBasket.Shipping);
-        var presentmentTotal = ConvertToPresentment(quoteBasket.Total);
+        var (presentmentSubTotal, presentmentDiscount, presentmentShipping, presentmentTax, presentmentTotal) =
+            await CalculateInvoiceParityPresentmentTotalsAsync(
+                quoteBasket,
+                combinedShippingStore,
+                taxableShippingStore,
+                normalizedCountry,
+                request.RegionCode,
+                presentmentCurrency,
+                storeCurrency,
+                pricingRate,
+                cancellationToken);
 
         return CheckoutApiResult.Ok(new ExpressQuoteResponseDto
         {
@@ -507,8 +520,36 @@ public class CheckoutExpressPaymentService(
                 }
 
                 var existingSession = await checkoutSessionService.GetSessionAsync(basket.Id, cancellationToken);
+                var requestedShippingKey = request.ProviderData != null &&
+                                           request.ProviderData.TryGetValue("selectedShippingKey", out var rawSelectedKey) &&
+                                           !string.IsNullOrWhiteSpace(rawSelectedKey)
+                    ? rawSelectedKey.Trim()
+                    : null;
 
-                if (existingSession.SelectedShippingOptions.Count > 0)
+                if (!string.IsNullOrWhiteSpace(requestedShippingKey))
+                {
+                    var autoSelections = ShippingAutoSelector.SelectOptions(groupingResult.Groups);
+                    shippingSelections = new Dictionary<Guid, string>();
+                    foreach (var group in groupingResult.Groups)
+                    {
+                        var matched = group.AvailableShippingOptions.FirstOrDefault(o =>
+                            string.Equals(o.SelectionKey, requestedShippingKey, StringComparison.OrdinalIgnoreCase));
+                        if (matched != null)
+                        {
+                            shippingSelections[group.GroupId] = matched.SelectionKey;
+                        }
+                        else if (existingSession.SelectedShippingOptions.TryGetValue(group.GroupId, out var existingKey) &&
+                                 group.AvailableShippingOptions.Any(o => string.Equals(o.SelectionKey, existingKey, StringComparison.OrdinalIgnoreCase)))
+                        {
+                            shippingSelections[group.GroupId] = existingKey;
+                        }
+                        else if (autoSelections.TryGetValue(group.GroupId, out var autoKey))
+                        {
+                            shippingSelections[group.GroupId] = autoKey;
+                        }
+                    }
+                }
+                else if (existingSession.SelectedShippingOptions.Count > 0)
                 {
                     shippingSelections = existingSession.SelectedShippingOptions;
 
@@ -584,6 +625,7 @@ public class CheckoutExpressPaymentService(
             var expectedShippingTotal = requiresShipping
                 ? basket.Shipping
                 : 0m;
+            var expectedTaxableShippingTotal = expectedShippingTotal;
             if (requiresShipping)
             {
                 var updatedGrouping = await checkoutService.GetOrderGroupsAsync(
@@ -597,7 +639,23 @@ public class CheckoutExpressPaymentService(
                 if (updatedGrouping.Success && updatedGrouping.Groups.Count > 0)
                 {
                     expectedShippingTotal = ShippingAutoSelector.CalculateCombinedTotal(updatedGrouping.Groups, shippingSelections);
+                    expectedTaxableShippingTotal = await CalculateTaxableShippingStoreTotalAsync(
+                        updatedGrouping.Groups,
+                        shippingSelections,
+                        cancellationToken);
                 }
+            }
+
+            // Sync basket display currency with active storefront currency context before invoice lookup/creation
+            var expressCurrencyCtx = await storefrontContextService.GetCurrencyContextAsync(cancellationToken);
+            if (expressCurrencyCtx != null && !string.IsNullOrWhiteSpace(expressCurrencyCtx.CurrencyCode))
+            {
+                basket = await checkoutService.EnsureBasketCurrencyAsync(new EnsureBasketCurrencyParameters
+                {
+                    Basket = basket,
+                    CurrencyCode = expressCurrencyCtx.CurrencyCode,
+                    CurrencySymbol = expressCurrencyCtx.CurrencySymbol
+                }, cancellationToken);
             }
 
             var basketAddressOrShippingChanged =
@@ -613,7 +671,8 @@ public class CheckoutExpressPaymentService(
                 {
                     Basket = basket,
                     CountryCode = session.ShippingAddress.CountryCode,
-                    ShippingAmountOverride = expectedShippingTotal
+                    ShippingAmountOverride = expectedShippingTotal,
+                    TaxableShippingAmountOverride = expectedTaxableShippingTotal
                 }, cancellationToken);
                 basket.DateUpdated = DateTime.UtcNow;
                 await checkoutService.SaveBasketAsync(new SaveBasketParameters { Basket = basket }, cancellationToken);
@@ -621,7 +680,7 @@ public class CheckoutExpressPaymentService(
 
             var existingInvoice = await invoiceService.GetUnpaidInvoiceForBasketAsync(basket.Id, cancellationToken);
             Invoice invoice;
-            if (existingInvoice != null && guardService.ExpressInvoiceMatchesSession(existingInvoice, session, expectedShippingTotal))
+            if (existingInvoice != null && guardService.ExpressInvoiceMatchesSession(existingInvoice, session, expectedShippingTotal, basket.Currency))
             {
                 logger.LogInformation(
                     "Express checkout: Reusing existing unpaid invoice {InvoiceId} for basket {BasketId}",
@@ -713,6 +772,9 @@ public class CheckoutExpressPaymentService(
                 transactionId = "express_" + Convert.ToHexString(hashBytes)[..16].ToLowerInvariant();
             }
 
+            var hasExpressSettlement = !string.IsNullOrWhiteSpace(result.SettlementCurrency) ||
+                                       result.SettlementExchangeRate.HasValue ||
+                                       result.SettlementAmount.HasValue;
             var paymentResult = await paymentService.RecordPaymentAsync(
                 new RecordPaymentParameters
                 {
@@ -721,8 +783,15 @@ public class CheckoutExpressPaymentService(
                     MethodAlias = authorizedExpressMethod.Alias,
                     MethodDisplayName = authorizedExpressMethod.DisplayName,
                     Amount = result.Amount,
+                    CurrencyCode = invoice.CurrencyCode,
                     TransactionId = transactionId,
-                    IdempotencyKey = $"express_{Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(expressIdempotencySeed)))[..24].ToLowerInvariant()}"
+                    IdempotencyKey = $"express_{Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(expressIdempotencySeed)))[..24].ToLowerInvariant()}",
+                    SettlementCurrencyCode = result.SettlementCurrency,
+                    SettlementExchangeRate = result.SettlementExchangeRate,
+                    SettlementAmount = result.SettlementAmount,
+                    SettlementExchangeRateSource = hasExpressSettlement ? request.ProviderAlias : null,
+                    RiskScore = result.RiskScore,
+                    RiskScoreSource = result.RiskScoreSource
                 },
                 cancellationToken);
 
@@ -842,12 +911,15 @@ public class CheckoutExpressPaymentService(
             cancellationToken);
 
         var currencyCtx = await storefrontContextService.GetCurrencyContextAsync(cancellationToken);
-        basket = await checkoutService.EnsureBasketCurrencyAsync(new EnsureBasketCurrencyParameters
+        if (currencyCtx != null && !string.IsNullOrWhiteSpace(currencyCtx.CurrencyCode))
         {
-            Basket = basket,
-            CurrencyCode = currencyCtx.CurrencyCode,
-            CurrencySymbol = currencyCtx.CurrencySymbol
-        }, cancellationToken);
+            basket = await checkoutService.EnsureBasketCurrencyAsync(new EnsureBasketCurrencyParameters
+            {
+                Basket = basket,
+                CurrencyCode = currencyCtx.CurrencyCode,
+                CurrencySymbol = currencyCtx.CurrencySymbol
+            }, cancellationToken);
+        }
 
         var amounts = await GetPresentmentAmountsAsync(basket, cancellationToken);
 
@@ -956,14 +1028,33 @@ public class CheckoutExpressPaymentService(
         }
 
         var displayContext = await storefrontContextService.GetDisplayContextAsync(cancellationToken);
-        var countryCode = displayContext.TaxCountryCode;
+        var countryCode = !string.IsNullOrWhiteSpace(request.CountryCode)
+            ? request.CountryCode.Trim().ToUpperInvariant()
+            : displayContext.TaxCountryCode;
 
         var existingSession = await checkoutSessionService.GetSessionAsync(basket.Id, cancellationToken);
-        var shippingAddress = string.IsNullOrEmpty(existingSession.ShippingAddress.CountryCode)
-            ? addressFactory.CreateCountryOnly(countryCode)
-            : existingSession.ShippingAddress;
+        Address shippingAddress;
+        if (!string.IsNullOrWhiteSpace(request.CountryCode))
+        {
+            shippingAddress = addressFactory.CreateCountryOnly(countryCode);
+            if (!string.IsNullOrWhiteSpace(request.RegionCode))
+            {
+                shippingAddress.CountyState = new CountyState { RegionCode = request.RegionCode.Trim() };
+            }
+            if (!string.IsNullOrWhiteSpace(request.PostalCode))
+            {
+                shippingAddress.PostalCode = request.PostalCode.Trim();
+            }
+        }
+        else
+        {
+            shippingAddress = string.IsNullOrEmpty(existingSession.ShippingAddress.CountryCode)
+                ? addressFactory.CreateCountryOnly(countryCode)
+                : existingSession.ShippingAddress;
+        }
 
         var estimatedShipping = 0m;
+        var taxableShipping = 0m;
         var tempSession = new CheckoutSession
         {
             BasketId = basket.Id,
@@ -980,13 +1071,44 @@ public class CheckoutExpressPaymentService(
             cancellationToken);
         if (groupingResult.Success && groupingResult.Groups.Count > 0)
         {
-            var shippingSelections = existingSession.SelectedShippingOptions.Count > 0
-                ? existingSession.SelectedShippingOptions
-                : ShippingAutoSelector.SelectOptions(groupingResult.Groups);
+            Dictionary<Guid, string> shippingSelections;
+            if (!string.IsNullOrWhiteSpace(request.SelectedShippingKey))
+            {
+                var autoSelections = ShippingAutoSelector.SelectOptions(groupingResult.Groups);
+                shippingSelections = new Dictionary<Guid, string>();
+                foreach (var group in groupingResult.Groups)
+                {
+                    var matched = group.AvailableShippingOptions.FirstOrDefault(o =>
+                        string.Equals(o.SelectionKey, request.SelectedShippingKey, StringComparison.OrdinalIgnoreCase));
+                    if (matched != null)
+                    {
+                        shippingSelections[group.GroupId] = matched.SelectionKey;
+                    }
+                    else if (existingSession.SelectedShippingOptions.TryGetValue(group.GroupId, out var existingKey) &&
+                             group.AvailableShippingOptions.Any(o => string.Equals(o.SelectionKey, existingKey, StringComparison.OrdinalIgnoreCase)))
+                    {
+                        shippingSelections[group.GroupId] = existingKey;
+                    }
+                    else if (autoSelections.TryGetValue(group.GroupId, out var autoKey))
+                    {
+                        shippingSelections[group.GroupId] = autoKey;
+                    }
+                }
+            }
+            else
+            {
+                shippingSelections = existingSession.SelectedShippingOptions.Count > 0
+                    ? existingSession.SelectedShippingOptions
+                    : ShippingAutoSelector.SelectOptions(groupingResult.Groups);
+            }
 
             estimatedShipping = ShippingAutoSelector.CalculateCombinedTotal(
                 groupingResult.Groups,
                 shippingSelections);
+            taxableShipping = await CalculateTaxableShippingStoreTotalAsync(
+                groupingResult.Groups,
+                shippingSelections,
+                cancellationToken);
         }
 
         await checkoutService.CalculateBasketAsync(
@@ -994,21 +1116,27 @@ public class CheckoutExpressPaymentService(
             {
                 Basket = basket,
                 CountryCode = shippingAddress.CountryCode ?? countryCode,
-                ShippingAmountOverride = estimatedShipping
+                ShippingAmountOverride = estimatedShipping,
+                TaxableShippingAmountOverride = taxableShipping
             },
             cancellationToken);
 
         var currencyCtx2 = await storefrontContextService.GetCurrencyContextAsync(cancellationToken);
-        basket = await checkoutService.EnsureBasketCurrencyAsync(new EnsureBasketCurrencyParameters
+        if (currencyCtx2 != null && !string.IsNullOrWhiteSpace(currencyCtx2.CurrencyCode))
         {
-            Basket = basket,
-            CurrencyCode = currencyCtx2.CurrencyCode,
-            CurrencySymbol = currencyCtx2.CurrencySymbol
-        }, cancellationToken);
+            basket = await checkoutService.EnsureBasketCurrencyAsync(new EnsureBasketCurrencyParameters
+            {
+                Basket = basket,
+                CurrencyCode = currencyCtx2.CurrencyCode,
+                CurrencySymbol = currencyCtx2.CurrencySymbol
+            }, cancellationToken);
+        }
 
-        var presentmentCurrency = currencyCtx2.CurrencyCode;
         var storeCurrency = await GetEffectiveStoreCurrencyCodeAsync(cancellationToken);
-        decimal total;
+        var presentmentCurrency = !string.IsNullOrWhiteSpace(currencyCtx2?.CurrencyCode)
+            ? currencyCtx2.CurrencyCode
+            : (!string.IsNullOrWhiteSpace(basket.Currency) ? basket.Currency : storeCurrency);
+        decimal? pricingRate = null;
 
         if (!string.Equals(presentmentCurrency, storeCurrency, StringComparison.OrdinalIgnoreCase))
         {
@@ -1024,12 +1152,19 @@ public class CheckoutExpressPaymentService(
                 });
             }
 
-            total = currencyService.ConvertToPresentmentCurrency(basket.Total, pricingQuote.Rate, presentmentCurrency);
+            pricingRate = pricingQuote.Rate;
         }
-        else
-        {
-            total = basket.Total;
-        }
+
+        var (_, _, _, _, total) = await CalculateInvoiceParityPresentmentTotalsAsync(
+            basket,
+            estimatedShipping,
+            taxableShipping,
+            shippingAddress.CountryCode ?? countryCode,
+            shippingAddress.CountyState?.RegionCode,
+            presentmentCurrency,
+            storeCurrency,
+            pricingRate,
+            cancellationToken);
 
         var paymentRequest = new PaymentRequest
         {
@@ -1157,6 +1292,17 @@ public class CheckoutExpressPaymentService(
                     Success = false,
                     ErrorMessage = "Please select a shipping method before continuing."
                 });
+            }
+
+            var widgetCurrencyCtx = await storefrontContextService.GetCurrencyContextAsync(cancellationToken);
+            if (widgetCurrencyCtx != null && !string.IsNullOrWhiteSpace(widgetCurrencyCtx.CurrencyCode))
+            {
+                basket = await checkoutService.EnsureBasketCurrencyAsync(new EnsureBasketCurrencyParameters
+                {
+                    Basket = basket,
+                    CurrencyCode = widgetCurrencyCtx.CurrencyCode,
+                    CurrencySymbol = widgetCurrencyCtx.CurrencySymbol
+                }, cancellationToken);
             }
 
             var existingInvoice = await invoiceService.GetUnpaidInvoiceForBasketAsync(basket.Id, cancellationToken);
@@ -1595,8 +1741,7 @@ public class CheckoutExpressPaymentService(
         var presentmentCurrency = currencyCtx.CurrencyCode;
         var storeCurrency = await GetEffectiveStoreCurrencyCodeAsync(cancellationToken);
 
-        decimal total, subTotal, shipping, tax;
-
+        decimal? pricingRate = null;
         if (!string.Equals(presentmentCurrency, storeCurrency, StringComparison.OrdinalIgnoreCase))
         {
             var pricingQuote = await exchangeRateCache.GetRateQuoteAsync(
@@ -1608,20 +1753,164 @@ public class CheckoutExpressPaymentService(
                     $"No exchange rate available for express checkout: {presentmentCurrency} → {storeCurrency}");
             }
 
-            total = currencyService.ConvertToPresentmentCurrency(basket.Total, pricingQuote.Rate, presentmentCurrency);
-            subTotal = currencyService.ConvertToPresentmentCurrency(basket.SubTotal, pricingQuote.Rate, presentmentCurrency);
-            shipping = currencyService.ConvertToPresentmentCurrency(basket.Shipping, pricingQuote.Rate, presentmentCurrency);
-            tax = currencyService.ConvertToPresentmentCurrency(basket.Tax, pricingQuote.Rate, presentmentCurrency);
-        }
-        else
-        {
-            total = basket.Total;
-            subTotal = basket.SubTotal;
-            shipping = basket.Shipping;
-            tax = basket.Tax;
+            pricingRate = pricingQuote.Rate;
         }
 
+        var (subTotal, _, shipping, tax, total) = await CalculateInvoiceParityPresentmentTotalsAsync(
+            basket,
+            basket.Shipping,
+            basket.Shipping,
+            basket.ShippingAddress?.CountryCode,
+            basket.ShippingAddress?.CountyState?.RegionCode,
+            presentmentCurrency,
+            storeCurrency,
+            pricingRate,
+            cancellationToken);
+
         return (total, subTotal, shipping, tax, presentmentCurrency, currencyCtx.DecimalPlaces);
+    }
+
+    private async Task<decimal> CalculateTaxableShippingStoreTotalAsync(
+        IReadOnlyCollection<Core.Checkout.Strategies.Models.OrderGroup> groups,
+        IReadOnlyDictionary<Guid, string> shippingSelections,
+        CancellationToken cancellationToken)
+    {
+        var providerRatesIncludeTaxCache = new Dictionary<string, bool>(StringComparer.OrdinalIgnoreCase);
+        var taxableTotal = 0m;
+
+        foreach (var group in groups)
+        {
+            if (!shippingSelections.TryGetValue(group.GroupId, out var selectionKey))
+            {
+                continue;
+            }
+
+            var selected = group.AvailableShippingOptions.FirstOrDefault(o =>
+                string.Equals(o.SelectionKey, selectionKey, StringComparison.OrdinalIgnoreCase));
+            if (selected == null || selected.Cost <= 0m)
+            {
+                continue;
+            }
+
+            if (!await basketCalculationService.DoesShippingProviderIncludeTaxAsync(
+                    selected.ProviderKey,
+                    providerRatesIncludeTaxCache,
+                    cancellationToken))
+            {
+                taxableTotal += selected.Cost;
+            }
+        }
+
+        return taxableTotal;
+    }
+
+    /// <summary>
+    /// Computes presentment-currency totals using the exact per-line-item conversion and rounding path
+    /// that InvoiceService.CreateOrderFromBasketAsync uses, preventing multi-currency rounding drift
+    /// between express quotes, PaymentIntents, and finalized invoices.
+    /// </summary>
+    private async Task<(decimal SubTotal, decimal Discount, decimal Shipping, decimal Tax, decimal Total)>
+        CalculateInvoiceParityPresentmentTotalsAsync(
+            Basket basket,
+            decimal shippingStore,
+            decimal taxableShippingStore,
+            string? shippingCountryCode,
+            string? shippingRegionCode,
+            string presentmentCurrency,
+            string storeCurrency,
+            decimal? pricingRate,
+            CancellationToken cancellationToken)
+    {
+        if (string.Equals(presentmentCurrency, storeCurrency, StringComparison.OrdinalIgnoreCase) ||
+            pricingRate is null or <= 0m)
+        {
+            return (basket.SubTotal, basket.Discount, basket.Shipping, basket.Tax, basket.Total);
+        }
+
+        if (lineItemService == null)
+        {
+            var fallbackSubTotal = currencyService.ConvertToPresentmentCurrency(basket.SubTotal, pricingRate.Value, presentmentCurrency);
+            var fallbackDiscount = currencyService.ConvertToPresentmentCurrency(basket.Discount, pricingRate.Value, presentmentCurrency);
+            var fallbackShipping = currencyService.ConvertToPresentmentCurrency(basket.Shipping, pricingRate.Value, presentmentCurrency);
+            var fallbackTax = currencyService.ConvertToPresentmentCurrency(basket.Tax, pricingRate.Value, presentmentCurrency);
+            var fallbackTotal = currencyService.Round(
+                Math.Max(0m, fallbackSubTotal - fallbackDiscount) + fallbackShipping + fallbackTax,
+                presentmentCurrency);
+            return (fallbackSubTotal, fallbackDiscount, fallbackShipping, fallbackTax, fallbackTotal);
+        }
+
+        var convertedItems = new List<LineItem>(basket.LineItems.Count);
+        foreach (var li in basket.LineItems)
+        {
+            if (li.LineItemType == LineItemType.Discount)
+            {
+                var discountTypeStr = li.ExtendedData.TryGetValue(Constants.ExtendedDataKeys.DiscountValueType, out var typeObj)
+                    ? typeObj.UnwrapJsonElement()?.ToString()
+                    : null;
+                var isPercentageOrFree = string.Equals(discountTypeStr, nameof(DiscountValueType.Percentage), StringComparison.OrdinalIgnoreCase) ||
+                                         string.Equals(discountTypeStr, nameof(DiscountValueType.Free), StringComparison.OrdinalIgnoreCase);
+
+                var discountCopy = lineItemFactory.CreateDiscountForOrder(
+                    li,
+                    allocatedQuantity: 1,
+                    originalQuantity: 1,
+                    isPercentageOrFree
+                        ? li.Amount
+                        : currencyService.ConvertToPresentmentCurrency(li.Amount, pricingRate.Value, presentmentCurrency),
+                    presentmentCurrency);
+                discountCopy.Id = li.Id;
+                if (!isPercentageOrFree &&
+                    string.Equals(discountTypeStr, nameof(DiscountValueType.FixedAmount), StringComparison.OrdinalIgnoreCase))
+                {
+                    discountCopy.ExtendedData[Constants.ExtendedDataKeys.DiscountValue] =
+                        Math.Abs(discountCopy.Amount).ToString(System.Globalization.CultureInfo.InvariantCulture);
+                }
+                convertedItems.Add(discountCopy);
+            }
+            else
+            {
+                var convertedUnitAmount = currencyService.ConvertToPresentmentCurrency(li.Amount, pricingRate.Value, presentmentCurrency);
+                var itemCopy = lineItemFactory.CreateForOrder(li, li.Quantity, convertedUnitAmount, li.Cost);
+                itemCopy.Id = li.Id;
+                convertedItems.Add(itemCopy);
+            }
+        }
+
+        var presentmentShipping = currencyService.ConvertToPresentmentCurrency(shippingStore, pricingRate.Value, presentmentCurrency);
+        var presentmentTaxableShipping = currencyService.ConvertToPresentmentCurrency(taxableShippingStore, pricingRate.Value, presentmentCurrency);
+
+        var isShippingTaxable = false;
+        decimal? shippingTaxRate = basket.EffectiveShippingTaxRate;
+        if (!string.IsNullOrWhiteSpace(shippingCountryCode) && presentmentTaxableShipping > 0m)
+        {
+            if (taxProviderManager != null)
+            {
+                var shipTaxConfig = await taxProviderManager.GetShippingTaxConfigurationAsync(
+                    shippingCountryCode,
+                    shippingRegionCode,
+                    cancellationToken) ?? ShippingTaxConfigurationResult.NotTaxed();
+                isShippingTaxable = shipTaxConfig.Mode != ShippingTaxMode.NotTaxed;
+                shippingTaxRate = shipTaxConfig.Mode == ShippingTaxMode.FixedRate
+                    ? shipTaxConfig.Rate
+                    : null;
+            }
+            else if (basket.EffectiveShippingTaxRate is > 0m)
+            {
+                isShippingTaxable = true;
+            }
+        }
+
+        var calc = lineItemService.CalculateFromLineItems(new CalculateLineItemsParameters
+        {
+            LineItems = convertedItems,
+            ShippingAmount = presentmentShipping,
+            TaxableShippingAmount = presentmentTaxableShipping,
+            CurrencyCode = presentmentCurrency,
+            IsShippingTaxable = isShippingTaxable,
+            ShippingTaxRate = shippingTaxRate
+        });
+
+        return (calc.SubTotal, calc.Discount, presentmentShipping, calc.Tax, calc.Total);
     }
 
     private async Task PopulateMethodConfigsAsync(

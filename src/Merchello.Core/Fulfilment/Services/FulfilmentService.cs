@@ -706,6 +706,14 @@ public class FulfilmentService(
             Name = li.Name ?? "",
             Quantity = li.Quantity,
             UnitPrice = li.Amount,
+            UnitPriceInStoreCurrency = li.AmountInStoreCurrency ?? (
+                invoice != null &&
+                !string.IsNullOrWhiteSpace(invoice.CurrencyCode) &&
+                !string.IsNullOrWhiteSpace(invoice.StoreCurrencyCode) &&
+                !string.Equals(invoice.CurrencyCode, invoice.StoreCurrencyCode, StringComparison.OrdinalIgnoreCase) &&
+                invoice.PricingExchangeRate is > 0m
+                    ? Math.Round(li.Amount * invoice.PricingExchangeRate.Value, 2, MidpointRounding.AwayFromZero)
+                    : li.Amount),
             ExtendedData = li.ExtendedData
         }).ToList();
 
@@ -832,6 +840,8 @@ public class FulfilmentService(
             BillingAddress = invoice?.BillingAddress != null ? MapToFulfilmentAddress(invoice.BillingAddress) : null,
             CustomerEmail = invoice?.BillingAddress?.Email,
             ShippingServiceCode = shippingServiceCode,
+            CurrencyCode = invoice?.CurrencyCode,
+            StoreCurrencyCode = invoice?.StoreCurrencyCode,
             RequestedDeliveryDate = order.RequestedDeliveryDate,
             InternalNotes = order.InternalNotes,
             ExtendedData = extendedData

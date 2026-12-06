@@ -206,10 +206,19 @@ export class MerchelloOrderTableElement extends UmbElementMixin(LitElement) {
       case "total":
         return html`
           <uui-table-cell>
-            ${formatCurrency(order.totalInStoreCurrency ?? order.total, order.storeCurrencyCode, order.storeCurrencySymbol)}
-            ${order.isMultiCurrency
-              ? html`<span class="currency-indicator">${order.currencyCode}</span>`
-              : nothing}
+            <div class="total-cell">
+              <div class="total-primary">
+                ${formatCurrency(order.total, order.currencyCode, order.currencySymbol)}
+                ${order.isMultiCurrency
+                  ? html`<span class="currency-indicator">${order.currencyCode}</span>`
+                  : nothing}
+              </div>
+              ${order.isMultiCurrency && order.totalInStoreCurrency != null
+                ? html`<div class="total-store-equivalent">
+                    ≈ ${formatCurrency(order.totalInStoreCurrency, order.storeCurrencyCode, order.storeCurrencySymbol)}
+                  </div>`
+                : nothing}
+            </div>
           </uui-table-cell>
         `;
 
@@ -335,6 +344,22 @@ export class MerchelloOrderTableElement extends UmbElementMixin(LitElement) {
         border: 1px solid var(--uui-color-border);
         border-radius: 999px;
         font-size: 0.7rem;
+        color: var(--uui-color-text-alt);
+      }
+
+      .total-cell {
+        display: flex;
+        flex-direction: column;
+        gap: 2px;
+      }
+
+      .total-primary {
+        display: flex;
+        align-items: center;
+      }
+
+      .total-store-equivalent {
+        font-size: 0.75rem;
         color: var(--uui-color-text-alt);
       }
     `,

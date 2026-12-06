@@ -13,6 +13,8 @@ public record FulfilmentOrderRequest
     public string? CustomerEmail { get; init; }
     public string? CustomerPhone { get; init; }
     public string? ShippingServiceCode { get; init; }
+    public string? CurrencyCode { get; init; }
+    public string? StoreCurrencyCode { get; init; }
     public DateTime? RequestedDeliveryDate { get; init; }
     public string? InternalNotes { get; init; }
     public Dictionary<string, object> ExtendedData { get; init; } = [];

@@ -204,8 +204,7 @@ public static class DisplayCurrencyExtensions
 
         if (displayContext.DisplayPricesIncTax && tax > 0)
         {
-            var format = $"N{displayContext.DecimalPlaces}";
-            taxIncludedMessage = $"Including {displayContext.CurrencySymbol}{tax.ToString(format)} in taxes";
+            taxIncludedMessage = $"Including {currencyService.FormatWithSymbol(tax, displayContext.CurrencySymbol, displayContext.DecimalPlaces)} in taxes";
         }
 
         // Calculate tax-inclusive discount using the effective tax rate

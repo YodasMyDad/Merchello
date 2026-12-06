@@ -9,6 +9,7 @@ using Merchello.Core.Payments.Providers;
 using Merchello.Core.Payments.Providers.Interfaces;
 using Merchello.Core.Payments.Services.Interfaces;
 using Merchello.Core.Payments.Services.Parameters;
+using Merchello.Core.Settings.Services.Interfaces;
 using Merchello.Core.Shared.Extensions;
 using Merchello.Core.Shared.Models;
 using Merchello.Core.Shared.Models.Enums;
@@ -34,10 +35,20 @@ public class PaymentService(
     IRateLimiter rateLimiter,
     IPaymentIdempotencyService idempotencyService,
     IOptions<MerchelloSettings> settings,
-    ILogger<PaymentService> logger) : IPaymentService
+    ILogger<PaymentService> logger,
+    IMerchelloStoreSettingsService? storeSettingsService = null) : IPaymentService
 {
     private readonly MerchelloSettings _settings = settings.Value;
     private readonly ICurrencyService _currencyService = currencyService;
+    private readonly IMerchelloStoreSettingsService? _storeSettingsService = storeSettingsService;
+
+    private string GetEffectiveStoreCurrencyCode()
+    {
+        var runtimeCurrency = _storeSettingsService?.GetRuntimeSettings().Merchello.StoreCurrencyCode;
+        return !string.IsNullOrWhiteSpace(runtimeCurrency)
+            ? runtimeCurrency
+            : _settings.StoreCurrencyCode;
+    }
 
     /// <summary>
     /// Rate limit: max 10 payment session requests per minute per invoice.
@@ -410,6 +421,28 @@ public class PaymentService(
                 return false;
             }
 
+            // Fail closed if provider/webhook reported a currency that does not match the invoice currency
+            if (!string.IsNullOrWhiteSpace(parameters.CurrencyCode) &&
+                !string.Equals(parameters.CurrencyCode.Trim(), invoice.CurrencyCode, StringComparison.OrdinalIgnoreCase))
+            {
+                logger.LogCritical(
+                    "Currency mismatch recording payment {TransactionId} for invoice {InvoiceId}: provider reported {ReportedCurrency}, invoice expects {InvoiceCurrency}.",
+                    parameters.TransactionId,
+                    parameters.InvoiceId,
+                    parameters.CurrencyCode.Trim().ToUpperInvariant(),
+                    invoice.CurrencyCode);
+                result.AddErrorMessage(
+                    $"Payment currency ({parameters.CurrencyCode.Trim().ToUpperInvariant()}) does not match invoice currency ({invoice.CurrencyCode}).");
+                return false;
+            }
+
+            var roundedPaymentAmount = _currencyService.Round(parameters.Amount, invoice.CurrencyCode);
+            if (parameters.Amount > 0m && roundedPaymentAmount <= 0m)
+            {
+                result.AddErrorMessage($"Payment amount rounds to zero for currency {invoice.CurrencyCode}.");
+                return false;
+            }
+
             // Check for duplicate webhook event ID
             if (!string.IsNullOrEmpty(parameters.WebhookEventId))
             {
@@ -449,9 +482,21 @@ public class PaymentService(
                 .FirstOrDefaultAsync(p => p.TransactionId == parameters.TransactionId, cancellationToken);
             if (existingPayment != null)
             {
-                logger.LogWarning(
-                    "Duplicate payment transaction {TransactionId} for invoice {InvoiceId}. Ignoring.",
-                    parameters.TransactionId, parameters.InvoiceId);
+                // Backfill missing settlement or risk data (e.g., webhook arriving after sync capture)
+                var updated = BackfillSettlementAndRisk(existingPayment, parameters);
+                if (updated)
+                {
+                    await db.SaveChangesAsync(cancellationToken);
+                    logger.LogInformation(
+                        "Backfilled settlement/risk details on existing payment {PaymentId} ({TransactionId}) for invoice {InvoiceId}.",
+                        existingPayment.Id, parameters.TransactionId, parameters.InvoiceId);
+                }
+                else
+                {
+                    logger.LogWarning(
+                        "Duplicate payment transaction {TransactionId} for invoice {InvoiceId}. Ignoring.",
+                        parameters.TransactionId, parameters.InvoiceId);
+                }
 
                 // Return existing payment as success (idempotent)
                 result.ResultObject = existingPayment;
@@ -461,7 +506,7 @@ public class PaymentService(
 
             var payment = paymentFactory.CreatePayment(
                 invoiceId: parameters.InvoiceId,
-                amount: parameters.Amount,
+                amount: roundedPaymentAmount,
                 currencyCode: invoice.CurrencyCode,
                 storeCurrencyCode: invoice.StoreCurrencyCode,
                 pricingExchangeRate: invoice.PricingExchangeRate,
@@ -681,10 +726,15 @@ public class PaymentService(
                 return result;
             }
 
-            // Calculate refundable amount
-            var existingRefunds = originalPayment.Refunds?.Where(r => r.PaymentSuccess).Sum(r => Math.Abs(r.Amount)) ?? 0;
-            var refundableAmount = originalPayment.Amount - existingRefunds;
-            var refundAmount = amount ?? refundableAmount;
+            // Calculate refundable amount using currency-aware rounding
+            var paymentCurrency = string.IsNullOrWhiteSpace(originalPayment.CurrencyCode)
+                ? GetEffectiveStoreCurrencyCode()
+                : originalPayment.CurrencyCode;
+            var existingRefunds = _currencyService.Round(
+                originalPayment.Refunds?.Where(r => r.PaymentSuccess).Sum(r => Math.Abs(r.Amount)) ?? 0m,
+                paymentCurrency);
+            var refundableAmount = _currencyService.Round(originalPayment.Amount - existingRefunds, paymentCurrency);
+            var refundAmount = _currencyService.Round(amount ?? refundableAmount, paymentCurrency);
 
             if (refundAmount <= 0)
             {
@@ -694,7 +744,8 @@ public class PaymentService(
 
             if (refundAmount > refundableAmount)
             {
-                result.AddErrorMessage($"Refund amount ({refundAmount:C}) exceeds refundable amount ({refundableAmount:C}).");
+                result.AddErrorMessage(
+                    $"Refund amount ({_currencyService.FormatAmount(refundAmount, paymentCurrency)}) exceeds refundable amount ({_currencyService.FormatAmount(refundableAmount, paymentCurrency)}).");
                 return result;
             }
 
@@ -784,12 +835,17 @@ public class PaymentService(
                         .AsNoTracking()
                         .FirstOrDefaultAsync(i => i.Id == originalPayment.InvoiceId, cancellationToken);
 
-                    var invoiceCurrency = invoice?.CurrencyCode ?? originalPayment.CurrencyCode;
-                    var storeCurrency = invoice?.StoreCurrencyCode ?? _settings.StoreCurrencyCode;
+                    var invoiceCurrency = !string.IsNullOrWhiteSpace(originalPayment.CurrencyCode)
+                        ? originalPayment.CurrencyCode
+                        : (invoice?.CurrencyCode ?? GetEffectiveStoreCurrencyCode());
+                    var storeCurrency = invoice?.StoreCurrencyCode ?? GetEffectiveStoreCurrencyCode();
+                    var recordedRefundAmount = refundResult.AmountRefunded.HasValue && refundResult.AmountRefunded.Value > 0m
+                        ? _currencyService.Round(refundResult.AmountRefunded.Value, invoiceCurrency)
+                        : refundAmount;
 
                     var refundPayment = paymentFactory.CreateRefund(
                         originalPayment: originalPayment,
-                        refundAmount: refundAmount,
+                        refundAmount: recordedRefundAmount,
                         reason: reason,
                         transactionId: refundResult.RefundTransactionId!,
                         currencyCode: invoiceCurrency,
@@ -994,7 +1050,7 @@ public class PaymentService(
 
             if (invoice == null)
             {
-                return (Found: false, InvoiceTotal: 0m, CurrencyCode: _settings.StoreCurrencyCode, Payments: (List<Payment>)[]);
+                return (Found: false, InvoiceTotal: 0m, CurrencyCode: GetEffectiveStoreCurrencyCode(), Payments: (List<Payment>)[]);
             }
 
             var payments = await db.Payments
@@ -1057,23 +1113,57 @@ public class PaymentService(
 
         if (!string.IsNullOrEmpty(storeCurrencyCode))
         {
-            storeTotalPaid = paymentList
-                .Where(p => p.PaymentSuccess && p.PaymentType == PaymentType.Payment)
-                .Sum(p => p.AmountInStoreCurrency ?? p.Amount);
+            var isSameCurrency = string.Equals(currencyCode, storeCurrencyCode, StringComparison.OrdinalIgnoreCase);
+            var hasStoreInvoiceTotal = isSameCurrency || invoiceTotalInStoreCurrency.HasValue;
 
-            storeTotalRefunded = paymentList
-                .Where(p => p.PaymentSuccess &&
-                      (p.PaymentType == PaymentType.Refund || p.PaymentType == PaymentType.PartialRefund))
-                .Sum(p => Math.Abs((decimal)(p.AmountInStoreCurrency ?? p.Amount)));
+            if (hasStoreInvoiceTotal)
+            {
+                var storeInvoiceTotal = _currencyService.Round(
+                    isSameCurrency ? (invoiceTotalInStoreCurrency ?? invoiceTotal) : invoiceTotalInStoreCurrency!.Value,
+                    storeCurrencyCode);
 
-            storeTotalPaid = _currencyService.Round(storeTotalPaid.Value, storeCurrencyCode);
-            storeTotalRefunded = _currencyService.Round(storeTotalRefunded.Value, storeCurrencyCode);
+                decimal? ResolvePaymentStoreAmount(Payment p)
+                {
+                    if (p.AmountInStoreCurrency.HasValue)
+                    {
+                        return p.AmountInStoreCurrency.Value;
+                    }
 
-            storeNetPayment = storeTotalPaid - storeTotalRefunded;
-            var storeInvoiceTotal = invoiceTotalInStoreCurrency ?? invoiceTotal;
-            storeInvoiceTotal = _currencyService.Round(storeInvoiceTotal, storeCurrencyCode);
-            storeBalanceDue = Math.Max(0, storeInvoiceTotal - storeNetPayment.Value);
-            storeCreditDue = _currencyService.Round(Math.Max(0m, storeNetPayment.Value - storeInvoiceTotal), storeCurrencyCode);
+                    if (isSameCurrency || string.Equals(p.CurrencyCode, storeCurrencyCode, StringComparison.OrdinalIgnoreCase))
+                    {
+                        return p.Amount;
+                    }
+
+                    if (invoiceTotal > 0m && invoiceTotalInStoreCurrency.HasValue)
+                    {
+                        return _currencyService.Round(
+                            p.Amount * (invoiceTotalInStoreCurrency.Value / invoiceTotal),
+                            storeCurrencyCode);
+                    }
+
+                    return null;
+                }
+
+                var paidStoreAmounts = paymentList
+                    .Where(p => p.PaymentSuccess && p.PaymentType == PaymentType.Payment)
+                    .Select(ResolvePaymentStoreAmount)
+                    .ToList();
+
+                var refundedStoreAmounts = paymentList
+                    .Where(p => p.PaymentSuccess &&
+                          (p.PaymentType == PaymentType.Refund || p.PaymentType == PaymentType.PartialRefund))
+                    .Select(ResolvePaymentStoreAmount)
+                    .ToList();
+
+                if (paidStoreAmounts.All(a => a.HasValue) && refundedStoreAmounts.All(a => a.HasValue))
+                {
+                    storeTotalPaid = _currencyService.Round(paidStoreAmounts.Sum(a => a!.Value), storeCurrencyCode);
+                    storeTotalRefunded = _currencyService.Round(refundedStoreAmounts.Sum(a => Math.Abs(a!.Value)), storeCurrencyCode);
+                    storeNetPayment = storeTotalPaid - storeTotalRefunded;
+                    storeBalanceDue = Math.Max(0m, storeInvoiceTotal - storeNetPayment.Value);
+                    storeCreditDue = _currencyService.Round(Math.Max(0m, storeNetPayment.Value - storeInvoiceTotal), storeCurrencyCode);
+                }
+            }
         }
 
         // Determine status (based on invoice currency, not store currency)
@@ -1161,9 +1251,16 @@ public class PaymentService(
                 return false;
             }
 
+            var roundedManualAmount = _currencyService.Round(parameters.Amount, invoice.CurrencyCode);
+            if (roundedManualAmount <= 0m)
+            {
+                result.AddErrorMessage("Payment amount must be greater than zero.");
+                return false;
+            }
+
             var payment = paymentFactory.CreateManualPayment(
                 invoiceId: parameters.InvoiceId,
-                amount: parameters.Amount,
+                amount: roundedManualAmount,
                 currencyCode: invoice.CurrencyCode,
                 storeCurrencyCode: invoice.StoreCurrencyCode,
                 pricingExchangeRate: invoice.PricingExchangeRate,
@@ -1257,18 +1354,31 @@ public class PaymentService(
                 return result;
             }
 
-            // Calculate refundable amount
-            var existingRefunds = originalPayment.Refunds?.Where(r => r.PaymentSuccess).Sum(r => Math.Abs(r.Amount)) ?? 0;
-            var refundableAmount = originalPayment.Amount - existingRefunds;
-
-            if (amount > refundableAmount)
+            // Calculate refundable amount using currency-aware rounding
+            var paymentCurrency = string.IsNullOrWhiteSpace(originalPayment.CurrencyCode)
+                ? GetEffectiveStoreCurrencyCode()
+                : originalPayment.CurrencyCode;
+            var roundedAmount = _currencyService.Round(amount, paymentCurrency);
+            if (roundedAmount <= 0m)
             {
-                result.AddErrorMessage($"Refund amount ({amount:C}) exceeds refundable amount ({refundableAmount:C}).");
+                result.AddErrorMessage("Refund amount must be greater than zero.");
+                return result;
+            }
+
+            var existingRefunds = _currencyService.Round(
+                originalPayment.Refunds?.Where(r => r.PaymentSuccess).Sum(r => Math.Abs(r.Amount)) ?? 0m,
+                paymentCurrency);
+            var refundableAmount = _currencyService.Round(originalPayment.Amount - existingRefunds, paymentCurrency);
+
+            if (roundedAmount > refundableAmount)
+            {
+                result.AddErrorMessage(
+                    $"Refund amount ({_currencyService.FormatAmount(roundedAmount, paymentCurrency)}) exceeds refundable amount ({_currencyService.FormatAmount(refundableAmount, paymentCurrency)}).");
                 return result;
             }
 
             // Publish "Before" notification - handlers can cancel (outside DB scope)
-            var refundingNotification = new PaymentRefundingNotification(originalPayment, amount, reason);
+            var refundingNotification = new PaymentRefundingNotification(originalPayment, roundedAmount, reason);
             if (await notificationPublisher.PublishCancelableAsync(refundingNotification, cancellationToken))
             {
                 result.AddErrorMessage(refundingNotification.CancelReason ?? "Refund cancelled");
@@ -1279,17 +1389,19 @@ public class PaymentService(
             {
                 await writeScope.ExecuteWithContextAsync<bool>(async db =>
                 {
-                    var isPartialRefund = amount < originalPayment.Amount || existingRefunds > 0;
+                    var isPartialRefund = roundedAmount < originalPayment.Amount || existingRefunds > 0;
                     var invoice = await db.Invoices
                         .AsNoTracking()
                         .FirstOrDefaultAsync(i => i.Id == originalPayment.InvoiceId, cancellationToken);
 
-                    var invoiceCurrency = invoice?.CurrencyCode ?? originalPayment.CurrencyCode;
-                    var storeCurrency = invoice?.StoreCurrencyCode ?? _settings.StoreCurrencyCode;
+                    var invoiceCurrency = !string.IsNullOrWhiteSpace(originalPayment.CurrencyCode)
+                        ? originalPayment.CurrencyCode
+                        : (invoice?.CurrencyCode ?? GetEffectiveStoreCurrencyCode());
+                    var storeCurrency = invoice?.StoreCurrencyCode ?? GetEffectiveStoreCurrencyCode();
 
                     var refundPayment = paymentFactory.CreateManualRefund(
                         originalPayment: originalPayment,
-                        refundAmount: amount,
+                        refundAmount: roundedAmount,
                         reason: reason,
                         currencyCode: invoiceCurrency,
                         storeCurrencyCode: storeCurrency,
@@ -1507,5 +1619,53 @@ public class PaymentService(
         }
 
         return result;
+    }
+
+    private static bool BackfillSettlementAndRisk(Payment existingPayment, RecordPaymentParameters parameters)
+    {
+        var changed = false;
+        var hasSettlementData = !string.IsNullOrWhiteSpace(parameters.SettlementCurrencyCode) ||
+                                parameters.SettlementExchangeRate.HasValue ||
+                                parameters.SettlementAmount.HasValue;
+
+        if (hasSettlementData)
+        {
+            if (string.IsNullOrWhiteSpace(existingPayment.SettlementCurrencyCode) &&
+                !string.IsNullOrWhiteSpace(parameters.SettlementCurrencyCode))
+            {
+                existingPayment.SettlementCurrencyCode = parameters.SettlementCurrencyCode.Trim().ToUpperInvariant();
+                changed = true;
+            }
+
+            if (!existingPayment.SettlementExchangeRate.HasValue && parameters.SettlementExchangeRate.HasValue)
+            {
+                existingPayment.SettlementExchangeRate = parameters.SettlementExchangeRate;
+                changed = true;
+            }
+
+            if (!existingPayment.SettlementAmount.HasValue && parameters.SettlementAmount.HasValue)
+            {
+                existingPayment.SettlementAmount = parameters.SettlementAmount;
+                changed = true;
+            }
+
+            if (changed && string.IsNullOrWhiteSpace(existingPayment.SettlementExchangeRateSource))
+            {
+                existingPayment.SettlementExchangeRateSource = parameters.SettlementExchangeRateSource ?? parameters.ProviderAlias;
+            }
+        }
+
+        if (!existingPayment.RiskScore.HasValue && parameters.RiskScore.HasValue)
+        {
+            existingPayment.RiskScore = parameters.RiskScore;
+            if (string.IsNullOrWhiteSpace(existingPayment.RiskScoreSource) && !string.IsNullOrWhiteSpace(parameters.RiskScoreSource))
+            {
+                existingPayment.RiskScoreSource = parameters.RiskScoreSource;
+            }
+
+            changed = true;
+        }
+
+        return changed;
     }
 }

@@ -7,7 +7,7 @@ import type { TestShippingProviderDto, TestShippingProviderResultDto } from "@sh
 import { MerchelloApi } from "@api/merchello-api.js";
 import { getCurrencySymbol, getStoreSettings } from "@api/store-settings.js";
 import type { SelectOption } from "@shared/types/index.js";
-import { formatNumber } from "@shared/utils/formatting.js";
+import { formatCurrency, getCurrencyStep } from "@shared/utils/formatting.js";
 import { modalLayoutStyles } from "@shared/styles/modal-layout.styles.js";
 
 const STORAGE_KEY = "merchello-test-provider-form";
@@ -379,7 +379,7 @@ export class MerchelloTestProviderModalElement extends UmbModalBaseElement<
             label="Item Value"
             type="number"
             min="0"
-            step="0.01"
+            step=${getCurrencyStep()}
             .value=${String(this._itemsSubtotal)}
             @input=${(e: Event) =>
               (this._itemsSubtotal = parseFloat((e.target as HTMLInputElement).value) || 0)}
@@ -393,7 +393,6 @@ export class MerchelloTestProviderModalElement extends UmbModalBaseElement<
     if (!this._testResult) return nothing;
 
     const { isSuccessful: success, serviceLevels, errors } = this._testResult;
-    const currencySymbol = getCurrencySymbol();
 
     // Separate configured vs other available service types
     const configuredLevels = serviceLevels.filter((sl) => sl.isConfigured);
@@ -418,7 +417,7 @@ export class MerchelloTestProviderModalElement extends UmbModalBaseElement<
               <div class="results-group">
                 <h4>Configured Service Types</h4>
                 <div class="service-levels">
-                  ${configuredLevels.map((level) => this._renderServiceLevelCard(level, currencySymbol, true))}
+                  ${configuredLevels.map((level) => this._renderServiceLevelCard(level, true))}
                 </div>
               </div>
             `
@@ -429,7 +428,7 @@ export class MerchelloTestProviderModalElement extends UmbModalBaseElement<
               <div class="results-group">
                 <h4>${hasConfigured ? "Other Available Services" : "Available Service Types"}</h4>
                 <div class="service-levels">
-                  ${otherLevels.map((level) => this._renderServiceLevelCard(level, currencySymbol, false))}
+                  ${otherLevels.map((level) => this._renderServiceLevelCard(level, false))}
                 </div>
               </div>
             `
@@ -444,7 +443,6 @@ export class MerchelloTestProviderModalElement extends UmbModalBaseElement<
 
   private _renderServiceLevelCard(
     level: import("@shipping/types/shipping.types.js").TestShippingServiceLevelDto,
-    currencySymbol: string,
     showValidation: boolean
   ): unknown {
     const isValid = level.isValid !== false;
@@ -461,7 +459,7 @@ export class MerchelloTestProviderModalElement extends UmbModalBaseElement<
             ${level.serviceType || level.serviceName}
           </span>
           ${isValid
-            ? html`<span class="service-cost">${currencySymbol}${formatNumber(level.totalCost, 2)}</span>`
+            ? html`<span class="service-cost">${formatCurrency(level.totalCost, level.currencyCode || undefined)}</span>`
             : html`<span class="service-invalid">Invalid / Not Available</span>`}
         </div>
         ${isValid

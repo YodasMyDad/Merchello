@@ -17,7 +17,8 @@ export function registerBasketPage(Alpine) {
         formattedDisplayDiscount: config.formattedDisplayDiscount || "",
         formattedDisplayTax: config.formattedDisplayTax || "",
         formattedDisplayTotal: config.formattedDisplayTotal || "",
-        currencySymbol: config.currencySymbol || "$",
+        currencySymbol: config.displayCurrencySymbol || config.currencySymbol || "$",
+        displayCurrencyCode: config.displayCurrencyCode || config.currency || "",
         itemCount: config.itemCount || 0,
         isEmpty: config.isEmpty ?? true,
         updatingItemId: null,
@@ -83,7 +84,11 @@ export function registerBasketPage(Alpine) {
         },
 
         init() {
-            Alpine.store("basket").update(this.itemCount, this.total, this.formattedTotal);
+            Alpine.store("basket").update(
+                this.itemCount,
+                this.displayTotal ?? this.total,
+                this.formattedDisplayTotal || this.formattedTotal
+            );
 
             window.addEventListener("pageshow", (event) => {
                 if (event.persisted) {
@@ -164,7 +169,7 @@ export function registerBasketPage(Alpine) {
                     this.shippingGroupCount = data.groupCount || 0;
                     this.hasShippingEstimate = true;
 
-                    if (data.displayTotal) {
+                    if (data.displayTotal !== undefined && data.displayTotal !== null) {
                         this.displayTotal = data.displayTotal;
                         this.formattedDisplayTotal = data.formattedDisplayTotal || "";
                     }
@@ -229,7 +234,10 @@ export function registerBasketPage(Alpine) {
             this.formattedDisplayDiscount = data.formattedDisplayDiscount || "";
             this.formattedDisplayTax = data.formattedDisplayTax || "";
             this.formattedDisplayTotal = data.formattedDisplayTotal || "";
-            this.currencySymbol = data.currencySymbol || this.currencySymbol;
+            this.currencySymbol = data.displayCurrencySymbol || data.currencySymbol || this.currencySymbol;
+            if (data.displayCurrencyCode || data.currency) {
+                this.displayCurrencyCode = data.displayCurrencyCode || data.currency;
+            }
             this.itemCount = data.itemCount;
             this.isEmpty = data.isEmpty;
 
@@ -242,7 +250,11 @@ export function registerBasketPage(Alpine) {
             this.formattedTaxInclusiveDisplayDiscount = data.formattedTaxInclusiveDisplayDiscount || "";
             this.taxIncludedMessage = data.taxIncludedMessage || null;
 
-            Alpine.store("basket").update(data.itemCount, data.total, data.formattedTotal);
+            Alpine.store("basket").update(
+                data.itemCount,
+                data.displayTotal ?? data.total,
+                data.formattedDisplayTotal || data.formattedTotal
+            );
         },
 
         async updateQuantity(itemId, newQuantity) {

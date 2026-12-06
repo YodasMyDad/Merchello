@@ -125,12 +125,15 @@ public sealed class SupplierDirectCsvGenerator
             "RequestedDeliveryDate" => request.RequestedDeliveryDate?.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture) ?? "",
             "InternalNotes" => request.InternalNotes ?? "",
             "ShippingServiceCode" => request.ShippingServiceCode ?? "",
+            "CurrencyCode" => request.CurrencyCode ?? request.StoreCurrencyCode ?? "",
+            "StoreCurrencyCode" => request.StoreCurrencyCode ?? "",
 
             // Line item fields
             "Sku" => lineItem.Sku,
             "ProductName" => lineItem.Name,
             "Quantity" => lineItem.Quantity.ToString(CultureInfo.InvariantCulture),
-            "UnitPrice" => lineItem.UnitPrice.ToString("F2", CultureInfo.InvariantCulture),
+            "UnitPrice" => lineItem.UnitPrice.ToString("0.##", CultureInfo.InvariantCulture),
+            "UnitPriceInStoreCurrency" => (lineItem.UnitPriceInStoreCurrency ?? lineItem.UnitPrice).ToString("0.##", CultureInfo.InvariantCulture),
             "Weight" => lineItem.Weight?.ToString("F2", CultureInfo.InvariantCulture) ?? "",
             "Barcode" => lineItem.Barcode ?? "",
 

@@ -15,6 +15,7 @@ import type {
 import {
   fetchWithTimeout,
   formatFixedSdkAmount,
+  getPayPalDecimalPlaces,
   getVaultSettings,
   renderAdapterError,
   requestExpressQuote,
@@ -325,6 +326,66 @@ async function renderExpressButton(
 
     const expressStyle = window.MerchelloExpressConfig || { buttonHeight: 44, borderRadius: 6 };
     let selectedShippingKey: string | undefined;
+    let lastShippingAddress: {
+      countryCode?: string;
+      state?: string;
+      postalCode?: string;
+      city?: string;
+    } | null = null;
+
+    const buildPayPalAmountPatch = (quote: {
+      currencyCode: string;
+      decimalPlaces: number;
+      total: number;
+      subTotal: number;
+      discount: number;
+      shipping: number;
+      tax: number;
+    }): Record<string, unknown> => {
+      const ppDecimals = getPayPalDecimalPlaces(quote.currencyCode, quote.decimalPlaces);
+      const factor = Math.pow(10, ppDecimals);
+      const roundPp = (v: number): number => Math.round(v * factor) / factor;
+
+      const totalVal = roundPp(quote.total);
+      const shippingVal = roundPp(quote.shipping);
+      const taxVal = roundPp(quote.tax);
+      let itemTotalVal = roundPp(Math.max(0, quote.subTotal - quote.discount));
+
+      const sumParts = roundPp(itemTotalVal + shippingVal + taxVal);
+      const delta = roundPp(totalVal - sumParts);
+      if (delta !== 0 && itemTotalVal + delta >= 0) {
+        itemTotalVal = roundPp(itemTotalVal + delta);
+      }
+
+      const reconciledSum = roundPp(itemTotalVal + shippingVal + taxVal);
+      const amountValue: Record<string, unknown> = {
+        currency_code: quote.currencyCode,
+        value: formatFixedSdkAmount(totalVal, ppDecimals),
+      };
+
+      if (reconciledSum === totalVal) {
+        amountValue.breakdown = {
+          item_total: {
+            currency_code: quote.currencyCode,
+            value: formatFixedSdkAmount(itemTotalVal, ppDecimals),
+          },
+          shipping: {
+            currency_code: quote.currencyCode,
+            value: formatFixedSdkAmount(shippingVal, ppDecimals),
+          },
+          tax_total: {
+            currency_code: quote.currencyCode,
+            value: formatFixedSdkAmount(taxVal, ppDecimals),
+          },
+        };
+      }
+
+      return {
+        op: "replace",
+        path: "/purchase_units/@reference_id=='default'/amount",
+        value: amountValue,
+      };
+    };
 
     const buttonConfig: Record<string, unknown> = {
       style: {
@@ -343,6 +404,7 @@ async function renderExpressButton(
         if (!addr?.countryCode) {
           return;
         }
+        lastShippingAddress = addr;
         const quote = await requestExpressQuote(
           {
             countryCode: addr.countryCode,
@@ -360,36 +422,12 @@ async function renderExpressButton(
         }
         selectedShippingKey = quote.selectedSelectionKey ?? undefined;
         if (actions.order?.patch) {
-          const formattedTotal = formatFixedSdkAmount(quote.total, quote.decimalPlaces);
-          await actions.order.patch([
-            {
-              op: "replace",
-              path: "/purchase_units/@reference_id=='default'/amount",
-              value: {
-                currency_code: quote.currencyCode,
-                value: formattedTotal,
-                breakdown: {
-                  item_total: {
-                    currency_code: quote.currencyCode,
-                    value: formatFixedSdkAmount(Math.max(0, quote.subTotal - quote.discount), quote.decimalPlaces),
-                  },
-                  shipping: {
-                    currency_code: quote.currencyCode,
-                    value: formatFixedSdkAmount(quote.shipping, quote.decimalPlaces),
-                  },
-                  tax_total: {
-                    currency_code: quote.currencyCode,
-                    value: formatFixedSdkAmount(quote.tax, quote.decimalPlaces),
-                  },
-                },
-              },
-            },
-          ]);
+          await actions.order.patch([buildPayPalAmountPatch(quote)]);
         }
       },
       onShippingOptionsChange: async (
         data: { selectedShippingOption?: { id?: string } },
-        actions: { reject(): Promise<void> },
+        actions: { reject(): Promise<void>; order?: { patch(ops: unknown[]): Promise<void> } },
       ) => {
         if (!data.selectedShippingOption?.id) {
           return;
@@ -397,7 +435,10 @@ async function renderExpressButton(
         selectedShippingKey = data.selectedShippingOption.id;
         const quote = await requestExpressQuote(
           {
-            countryCode: config.country || "US",
+            countryCode: lastShippingAddress?.countryCode || config.country || "US",
+            regionCode: lastShippingAddress?.state ?? null,
+            postalCode: lastShippingAddress?.postalCode ?? null,
+            townCity: lastShippingAddress?.city ?? null,
             selectedSelectionKey: selectedShippingKey,
             providerAlias: "paypal",
           },
@@ -405,6 +446,10 @@ async function renderExpressButton(
         );
         if (!quote.success || !quote.isShippable) {
           await actions.reject();
+          return;
+        }
+        if (actions.order?.patch) {
+          await actions.order.patch([buildPayPalAmountPatch(quote)]);
         }
       },
       onApprove: async (

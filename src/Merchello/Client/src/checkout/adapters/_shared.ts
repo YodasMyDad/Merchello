@@ -9,11 +9,25 @@ import type {
   PaymentCustomerContext,
   VaultSettings,
 } from "../types/payment-adapter.types.js";
-import { formatFixedSdkAmount, toMinorUnits } from "../utils/formatting.js";
+import {
+  formatFixedSdkAmount,
+  getCurrencyDecimalPlaces,
+  getPayPalDecimalPlaces,
+  toMinorUnits,
+  toStripeMinorUnits,
+} from "../utils/formatting.js";
 import { loadScript, waitForGlobal } from "../utils/script-loader.js";
 import { safeRedirect } from "../utils/security.js";
 
-export { formatFixedSdkAmount, toMinorUnits, loadScript, waitForGlobal };
+export {
+  formatFixedSdkAmount,
+  getCurrencyDecimalPlaces,
+  getPayPalDecimalPlaces,
+  toMinorUnits,
+  toStripeMinorUnits,
+  loadScript,
+  waitForGlobal,
+};
 
 export interface StripeSdkElement {
   on(event: string, handler: (evt: Record<string, unknown>) => void): void;

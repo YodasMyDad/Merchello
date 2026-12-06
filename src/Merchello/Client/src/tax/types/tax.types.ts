@@ -27,6 +27,8 @@ export interface PreviewCustomItemTaxRequestDto {
   taxGroupId: string | null;
   /** Total add-on price adjustment per unit */
   addonsTotal: number;
+  /** Optional ISO 4217 currency code for rounding (defaults to store currency) */
+  currencyCode?: string;
 }
 
 /** Result DTO for custom item tax preview calculation */

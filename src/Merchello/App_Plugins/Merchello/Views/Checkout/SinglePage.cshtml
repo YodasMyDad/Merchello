@@ -18,10 +18,10 @@
         Basket = new CheckoutBasketDto
         {
             Id = Model.Basket?.Id ?? Guid.Empty,
-            Currency = Model.Basket?.Currency ?? "USD",
-            CurrencySymbol = Model.Basket?.CurrencySymbol ?? "$",
-            DisplayCurrencyCode = Model.DisplayCurrencyCode ?? Model.Basket?.Currency ?? "USD",
-            DisplayCurrencySymbol = Model.DisplayCurrencySymbol ?? Model.Basket?.CurrencySymbol ?? "$",
+            Currency = Model.Basket?.Currency ?? Model.DisplayCurrencyCode ?? "",
+            CurrencySymbol = Model.Basket?.CurrencySymbol ?? Model.DisplayCurrencySymbol ?? "",
+            DisplayCurrencyCode = Model.DisplayCurrencyCode ?? Model.Basket?.Currency ?? "",
+            DisplayCurrencySymbol = Model.DisplayCurrencySymbol ?? Model.Basket?.CurrencySymbol ?? "",
             ExchangeRate = Model.ExchangeRate,
             DisplaySubTotal = Model.DisplaySubTotal,
             DisplayDiscount = Model.DisplayDiscount,

@@ -14,6 +14,15 @@
     var priceFormat = (string)(ViewData["PriceFormat"] ?? "N2");
     var googleAutoDiscount = ViewData["GoogleAutoDiscount"] as Merchello.Core.ProductFeeds.Dtos.GoogleAutoDiscountActiveDto;
     var hasGoogleAutoDiscount = googleAutoDiscount != null;
+    var ssrEffectivePrice = ssrDisplayPrice;
+    if (hasGoogleAutoDiscount)
+    {
+        var gadMatchesCurrency = !string.IsNullOrWhiteSpace(googleAutoDiscount!.CurrencyCode) &&
+            string.Equals(googleAutoDiscount.CurrencyCode, displayContext.CurrencyCode, StringComparison.OrdinalIgnoreCase);
+        ssrEffectivePrice = gadMatchesCurrency
+            ? googleAutoDiscount.DiscountedPrice
+            : Math.Round(ssrDisplayPrice * (1m - (googleAutoDiscount.DiscountPercentage / 100m)), displayContext.DecimalPlaces, MidpointRounding.AwayFromZero);
+    }
 }
 
 <div class="col-lg-6">
@@ -24,7 +33,7 @@
     </p>
 
     <div class="pricing mb-3">
-        <span class="h3 text-dark" x-text="formattedDisplayTotalPrice">@displayContext.CurrencySymbol@(hasGoogleAutoDiscount ? googleAutoDiscount!.DiscountedPrice.ToString(priceFormat) : ssrDisplayPrice.ToString(priceFormat))</span>
+        <span class="h3 text-dark" x-text="formattedDisplayTotalPrice">@displayContext.CurrencySymbol@ssrEffectivePrice.ToString(priceFormat)</span>
         <span class="text-decoration-line-through text-muted ms-2"
               x-show="(onSale && displayPreviousPrice) || hasGoogleAutoDiscount"
               x-text="hasGoogleAutoDiscount ? formattedOriginalPrice : formattedDisplayPreviousPrice"

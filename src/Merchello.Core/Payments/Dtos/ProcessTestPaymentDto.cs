@@ -31,6 +31,11 @@ public class ProcessTestPaymentDto
     public decimal Amount { get; set; } = 100m;
 
     /// <summary>
+    /// Optional ISO 4217 currency code for the test payment (defaults to store currency).
+    /// </summary>
+    public string? CurrencyCode { get; set; }
+
+    /// <summary>
     /// Test invoice ID from the test session.
     /// Ensures the same invoice ID is used across session creation and payment processing.
     /// </summary>

@@ -1,5 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { extractApplePayCustomerData } from "./adapters/_shared.js";
+import {
+  extractApplePayCustomerData,
+  getPayPalDecimalPlaces,
+  toStripeMinorUnits,
+} from "./adapters/_shared.js";
+import { loadScript } from "./utils/script-loader.js";
 import paypalUnifiedAdapter from "./adapters/paypal-unified-adapter.js";
 import stripeExpressAdapter from "./adapters/stripe-express-adapter.js";
 import braintreePaymentAdapter from "./adapters/braintree-payment-adapter.js";
@@ -318,5 +323,46 @@ describe("Payment & Express Adapters", () => {
     );
 
     await braintreeLocalPaymentAdapter.teardown?.();
+  });
+
+  it("computes Stripe minor units for UGX/ISK, zero-decimal JPY, standard USD, and 3-decimal KWD", () => {
+    expect(toStripeMinorUnits(5000, "UGX", 0)).toBe(500000);
+    expect(toStripeMinorUnits(1200, "ISK", 0)).toBe(120000);
+    expect(toStripeMinorUnits(1500, "JPY", 0)).toBe(1500);
+    expect(toStripeMinorUnits(19.99, "USD", 2)).toBe(1999);
+    // Stripe requires 3-decimal currencies to end in 0
+    expect(toStripeMinorUnits(12.346, "KWD", 3)).toBe(12350);
+    expect(toStripeMinorUnits(12.344, "BHD", 3)).toBe(12340);
+  });
+
+  it("returns PayPal-specific zero-decimal places for HUF, TWD, JPY, KRW", () => {
+    expect(getPayPalDecimalPlaces("HUF", 2)).toBe(0);
+    expect(getPayPalDecimalPlaces("TWD", 2)).toBe(0);
+    expect(getPayPalDecimalPlaces("JPY", 0)).toBe(0);
+    expect(getPayPalDecimalPlaces("KRW", 0)).toBe(0);
+    expect(getPayPalDecimalPlaces("EUR", 2)).toBe(2);
+  });
+
+  it("reloads PayPal SDK script cleanly when currency query parameter changes", async () => {
+    const oldSrc = "https://www.paypal.com/sdk/js?client-id=abc&currency=GBP";
+    const newSrc = "https://www.paypal.com/sdk/js?client-id=abc&currency=EUR";
+
+    window.__merchelloScriptPromises?.clear();
+    const existingScript = document.createElement("script");
+    existingScript.setAttribute("src", oldSrc);
+    document.head.appendChild(existingScript);
+    (window as unknown as Record<string, unknown>).paypal = { Buttons: vi.fn() };
+
+    const loadPromise = loadScript(newSrc);
+
+    const remainingScripts = Array.from(document.head.querySelectorAll<HTMLScriptElement>("script"));
+    // Old script must be removed and window.paypal reset before new script completes
+    expect(remainingScripts.some((s) => s.getAttribute("src") === oldSrc)).toBe(false);
+    expect((window as unknown as Record<string, unknown>).paypal).toBeUndefined();
+
+    const appended = remainingScripts.find((s) => s.getAttribute("src") === newSrc || s.src === newSrc);
+    expect(appended).toBeDefined();
+    appended?.onload?.(new Event("load"));
+    await loadPromise;
   });
 });

@@ -1,3 +1,12 @@
+function isPayPalSdkUrl(src: string): boolean {
+  try {
+    const parsed = new URL(src, window.location.origin);
+    return parsed.hostname.endsWith("paypal.com") && parsed.pathname.includes("/sdk/js");
+  } catch {
+    return src.includes("paypal.com/sdk/js");
+  }
+}
+
 export function loadScript(src: string | null | undefined): Promise<void> {
   if (!src) {
     return Promise.resolve();
@@ -13,13 +22,30 @@ export function loadScript(src: string | null | undefined): Promise<void> {
     return existingPromise;
   }
 
-  const existingScript = Array.from(document.querySelectorAll<HTMLScriptElement>("script[src]")).find(
+  const allScripts = Array.from(document.querySelectorAll<HTMLScriptElement>("script[src]"));
+  const existingScript = allScripts.find(
     (script) => script.getAttribute("src") === src || script.src === src,
   );
   if (existingScript) {
     const resolved = Promise.resolve();
     scriptPromises.set(src, resolved);
     return resolved;
+  }
+
+  // PayPal JS SDK binds currency at script-load time via query params (?currency=EUR).
+  // If a PayPal SDK script for a different currency/config is already loaded, tear it down first.
+  if (isPayPalSdkUrl(src)) {
+    for (const script of allScripts) {
+      const existingSrc = script.getAttribute("src") ?? script.src;
+      if (existingSrc && isPayPalSdkUrl(existingSrc) && existingSrc !== src) {
+        script.remove();
+        scriptPromises.delete(existingSrc);
+      }
+    }
+    const win = window as unknown as Record<string, unknown>;
+    if ("paypal" in win) {
+      delete win.paypal;
+    }
   }
 
   const promise = new Promise<void>((resolve, reject) => {

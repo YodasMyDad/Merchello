@@ -13,7 +13,8 @@ namespace Merchello.Core.Email.Attachments;
 /// </summary>
 public class InvoiceSavedPdfAttachment(
     IPdfService pdfService,
-    ILogger<InvoiceSavedPdfAttachment> logger) : IEmailAttachment<InvoiceSavedNotification>
+    ILogger<InvoiceSavedPdfAttachment> logger,
+    ICurrencyService? currencyService = null) : IEmailAttachment<InvoiceSavedNotification>
 {
     public string Alias => "invoice-saved-pdf";
     public string DisplayName => "PDF Invoice";
@@ -99,6 +100,15 @@ public class InvoiceSavedPdfAttachment(
 
                 var rows = new List<string[]>();
 
+                var currencyCode = !string.IsNullOrWhiteSpace(invoice.CurrencyCode)
+                    ? invoice.CurrencyCode.Trim().ToUpperInvariant()
+                    : store.CurrencyCode ?? string.Empty;
+                var currencySymbol = !string.IsNullOrWhiteSpace(invoice.CurrencySymbol)
+                    ? invoice.CurrencySymbol
+                    : (currencyService != null && !string.IsNullOrWhiteSpace(currencyCode)
+                        ? currencyService.GetCurrency(currencyCode).Symbol
+                        : store.CurrencySymbol ?? "$");
+
                 if (invoice.Orders != null)
                 {
                     foreach (var order in invoice.Orders)
@@ -112,8 +122,8 @@ public class InvoiceSavedPdfAttachment(
                                 item.Name ?? "Unknown Item",
                                 item.Sku ?? "",
                                 item.Quantity.ToString(CultureInfo.InvariantCulture),
-                                FormatCurrency(item.Amount, invoice.CurrencySymbol),
-                                FormatCurrency(item.Amount * item.Quantity, invoice.CurrencySymbol)
+                                FormatCurrency(item.Amount, currencySymbol, currencyCode),
+                                FormatCurrency(item.Amount * item.Quantity, currencySymbol, currencyCode)
                             ]);
                         }
                     }
@@ -126,28 +136,31 @@ public class InvoiceSavedPdfAttachment(
                 var totalsX = page.Width.Point - pdfService.Margins.Right - 150;
 
                 pdfService.DrawText(graphics, "Subtotal:", totalsX, yPosition);
-                pdfService.DrawText(graphics, FormatCurrency(invoice.SubTotal, invoice.CurrencySymbol), totalsX + 80, yPosition);
+                pdfService.DrawText(graphics, FormatCurrency(invoice.SubTotal, currencySymbol, currencyCode), totalsX + 80, yPosition);
                 yPosition += 18;
 
                 if (invoice.Discount > 0)
                 {
                     pdfService.DrawText(graphics, "Discount:", totalsX, yPosition);
-                    pdfService.DrawText(graphics, $"-{FormatCurrency(invoice.Discount, invoice.CurrencySymbol)}", totalsX + 80, yPosition);
+                    pdfService.DrawText(graphics, $"-{FormatCurrency(invoice.Discount, currencySymbol, currencyCode)}", totalsX + 80, yPosition);
                     yPosition += 18;
                 }
 
                 if (invoice.Tax > 0)
                 {
                     pdfService.DrawText(graphics, "Tax:", totalsX, yPosition);
-                    pdfService.DrawText(graphics, FormatCurrency(invoice.Tax, invoice.CurrencySymbol), totalsX + 80, yPosition);
+                    pdfService.DrawText(graphics, FormatCurrency(invoice.Tax, currencySymbol, currencyCode), totalsX + 80, yPosition);
                     yPosition += 18;
                 }
 
                 pdfService.DrawLine(graphics, yPosition, totalsX, pdfService.Margins.Right, page);
                 yPosition += 10;
 
+                var totalDisplay = !string.IsNullOrWhiteSpace(currencyCode)
+                    ? $"{FormatCurrency(invoice.Total, currencySymbol, currencyCode)} {currencyCode}"
+                    : FormatCurrency(invoice.Total, currencySymbol, currencyCode);
                 pdfService.DrawText(graphics, "Total:", totalsX, yPosition, pdfService.Fonts.BodyBold);
-                pdfService.DrawText(graphics, FormatCurrency(invoice.Total, invoice.CurrencySymbol), totalsX + 80, yPosition, pdfService.Fonts.BodyBold);
+                pdfService.DrawText(graphics, totalDisplay, totalsX + 80, yPosition, pdfService.Fonts.BodyBold);
 
                 // Footer
                 pdfService.DrawFooter(graphics, page, 1, 1, DateTime.UtcNow);
@@ -181,6 +194,13 @@ public class InvoiceSavedPdfAttachment(
         }
     }
 
-    private static string FormatCurrency(decimal value, string symbol) =>
-        $"{symbol}{value.ToString("N2", CultureInfo.InvariantCulture)}";
+    private string FormatCurrency(decimal value, string symbol, string? currencyCode)
+    {
+        if (currencyService != null && !string.IsNullOrWhiteSpace(currencyCode))
+        {
+            return currencyService.FormatWithSymbol(value, symbol, currencyService.GetDecimalPlaces(currencyCode));
+        }
+
+        return $"{symbol}{value.ToString("N2", CultureInfo.InvariantCulture)}";
+    }
 }

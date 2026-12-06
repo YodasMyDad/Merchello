@@ -15,6 +15,7 @@ import type {
 } from "@shared/product-picker/product-picker.types.js";
 import type { ProductListItemDto, ProductListParams, ProductRootDetailDto } from "@products/types/product.types.js";
 import { MerchelloApi } from "@api/merchello-api.js";
+import { getCurrencyCode, getCurrencySymbol } from "@api/store-settings.js";
 import { getVariantImageUrl, buildOptionValuesDisplay, formatPrice } from "@shared/product-picker/product-picker.types.js";
 import "@shared/product-picker/product-picker-list.element.js";
 import { modalLayoutStyles } from "@shared/styles/modal-layout.styles.js";
@@ -84,7 +85,11 @@ export class MerchelloProductPickerModalElement extends UmbModalBaseElement<
   }
 
   private get _currencySymbol(): string {
-    return this._config?.currencySymbol ?? "£";
+    return this._config?.currencySymbol || getCurrencySymbol();
+  }
+
+  private get _currencyCode(): string {
+    return this._config?.currencyCode || getCurrencyCode();
   }
 
   private get _excludeProductIds(): string[] {
@@ -995,6 +1000,7 @@ export class MerchelloProductPickerModalElement extends UmbModalBaseElement<
         .selectedIds=${Array.from(this._selections.keys())}
         .selectedRootIds=${Array.from(this._selectedRoots.keys())}
         .currencySymbol=${this._currencySymbol}
+        .currencyCode=${this._currencyCode}
         .showImages=${this._showImages}
         .selectRoots=${this._selectRoots}
         @toggle-expand=${(e: CustomEvent<{ rootId: string }>) => this._handleToggleExpand(e.detail.rootId)}
@@ -1100,13 +1106,13 @@ export class MerchelloProductPickerModalElement extends UmbModalBaseElement<
               ${variant.sku ? html`<span class="sku">${variant.sku}</span>` : nothing}
             </div>
             <div class="product-pricing ${this._isLoadingAddonPreview ? "loading" : ""} ${hasPreviewError ? "error" : ""}">
-              <span class="base-price">${formatPrice(basePrice, this._currencySymbol)}</span>
+              <span class="base-price">${formatPrice(basePrice, this._currencySymbol, this._currencyCode)}</span>
               ${!hasPreviewError && addonsTotal !== 0
                 ? html`
                     <span class="addon-total">
-                      ${addonsTotal > 0 ? "+" : ""}${formatPrice(addonsTotal, this._currencySymbol)}
+                      ${addonsTotal > 0 ? "+" : ""}${formatPrice(addonsTotal, this._currencySymbol, this._currencyCode)}
                     </span>
-                    <span class="total-price">= ${formatPrice(totalPrice, this._currencySymbol)}</span>
+                    <span class="total-price">= ${formatPrice(totalPrice, this._currencySymbol, this._currencyCode)}</span>
                   `
                 : nothing}
               ${this._isLoadingAddonPreview ? html`<uui-loader-circle></uui-loader-circle>` : nothing}
@@ -1183,7 +1189,7 @@ export class MerchelloProductPickerModalElement extends UmbModalBaseElement<
         ${value.priceAdjustment !== 0
           ? html`
               <span class="value-price ${value.priceAdjustment > 0 ? "positive" : "negative"}">
-                ${value.priceAdjustment > 0 ? "+" : ""}${formatPrice(value.priceAdjustment, this._currencySymbol)}
+                ${value.priceAdjustment > 0 ? "+" : ""}${formatPrice(value.priceAdjustment, this._currencySymbol, this._currencyCode)}
               </span>
             `
           : nothing}
@@ -1220,7 +1226,7 @@ export class MerchelloProductPickerModalElement extends UmbModalBaseElement<
               </div>
             </div>
             <div class="product-pricing">
-              <span class="total-price">${formatPrice(totalPrice, this._currencySymbol)}</span>
+              <span class="total-price">${formatPrice(totalPrice, this._currencySymbol, this._currencyCode)}</span>
             </div>
           </div>
 
@@ -1270,7 +1276,7 @@ export class MerchelloProductPickerModalElement extends UmbModalBaseElement<
         <div class="shipping-option-cost">
           ${option.estimatedCost !== null
             ? html`
-                <span class="cost">${formatPrice(option.estimatedCost, this._currencySymbol)}</span>
+                <span class="cost">${formatPrice(option.estimatedCost, this._currencySymbol, this._currencyCode)}</span>
                 ${option.isEstimate ? html`<span class="estimate-label">est.</span>` : nothing}
               `
             : html`<span class="cost-at-checkout">Calculated at checkout</span>`}

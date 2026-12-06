@@ -42,9 +42,69 @@ export function formatFixedSdkAmount(
   }).format(safeValue);
 }
 
+const STRIPE_WHOLE_UNIT_HUNDRED_CURRENCIES = new Set(["UGX", "ISK"]);
+const STRIPE_THREE_DECIMAL_CURRENCIES = new Set(["BHD", "JOD", "KWD", "OMR", "TND"]);
+const PAYPAL_ZERO_DECIMAL_CURRENCIES = new Set(["HUF", "JPY", "TWD", "KRW"]);
+
+export function getCurrencyDecimalPlaces(
+  currencyCode: string | null | undefined,
+  fallback = 2,
+): number {
+  const safeFallback = Number.isFinite(fallback) ? Math.max(0, Math.trunc(fallback)) : 2;
+  if (!currencyCode || currencyCode.trim().length !== 3) {
+    return safeFallback;
+  }
+
+  try {
+    const resolved = new Intl.NumberFormat("en-US", {
+      style: "currency",
+      currency: currencyCode.trim().toUpperCase(),
+    }).resolvedOptions();
+    if (typeof resolved.maximumFractionDigits === "number") {
+      return resolved.maximumFractionDigits;
+    }
+  } catch {
+    // Unknown or unsupported ISO currency code - use fallback
+  }
+
+  return safeFallback;
+}
+
+export function getPayPalDecimalPlaces(
+  currencyCode: string | null | undefined,
+  fallback = 2,
+): number {
+  const normalized = currencyCode?.trim().toUpperCase() ?? "";
+  if (PAYPAL_ZERO_DECIMAL_CURRENCIES.has(normalized)) {
+    return 0;
+  }
+
+  return getCurrencyDecimalPlaces(normalized, fallback);
+}
+
 export function toMinorUnits(amount: number, decimalPlaces = 2): number {
   const fractionDigits = Number.isFinite(decimalPlaces) ? Math.max(0, Math.trunc(decimalPlaces)) : 2;
   return Math.round((Number.isFinite(amount) ? amount : 0) * Math.pow(10, fractionDigits));
+}
+
+export function toStripeMinorUnits(
+  amount: number,
+  currencyCode: string | null | undefined,
+  decimalPlaces = 2,
+): number {
+  const safeAmount = Number.isFinite(amount) ? amount : 0;
+  const normalized = currencyCode?.trim().toUpperCase() ?? "";
+
+  if (STRIPE_WHOLE_UNIT_HUNDRED_CURRENCIES.has(normalized)) {
+    return Math.round(safeAmount) * 100;
+  }
+
+  const resolvedDecimals = getCurrencyDecimalPlaces(normalized, decimalPlaces);
+  if (resolvedDecimals === 3 || STRIPE_THREE_DECIMAL_CURRENCIES.has(normalized)) {
+    return Math.round((safeAmount * 1000) / 10) * 10;
+  }
+
+  return toMinorUnits(safeAmount, resolvedDecimals);
 }
 
 export function getEffectiveDiscount(

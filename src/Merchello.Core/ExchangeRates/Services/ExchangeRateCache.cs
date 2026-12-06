@@ -5,6 +5,7 @@ using Merchello.Core.ExchangeRates.Models;
 using Merchello.Core.ExchangeRates.Providers;
 using Merchello.Core.ExchangeRates.Providers.Interfaces;
 using Merchello.Core.ExchangeRates.Services.Interfaces;
+using Merchello.Core.Settings.Services.Interfaces;
 using Merchello.Core.Shared.Models;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
@@ -19,12 +20,28 @@ public class ExchangeRateCache(
     IEFCoreScopeProvider<MerchelloDbContext> efCoreScopeProvider,
     IOptions<MerchelloSettings> merchelloSettings,
     IOptions<ExchangeRateOptions> exchangeRateOptions,
-    ILogger<ExchangeRateCache> logger) : IExchangeRateCache
+    ILogger<ExchangeRateCache> logger,
+    IMerchelloStoreSettingsService? storeSettingsService = null) : IExchangeRateCache
 {
     private readonly MerchelloSettings _settings = merchelloSettings.Value;
     private readonly ExchangeRateOptions _options = exchangeRateOptions.Value;
 
-    private string CacheKey => $"{Constants.CacheKeys.ExchangeRatesPrefix}{_settings.StoreCurrencyCode.ToUpperInvariant()}";
+    private async Task<string> GetStoreCurrencyCodeAsync(CancellationToken cancellationToken)
+    {
+        if (storeSettingsService != null)
+        {
+            var runtime = await storeSettingsService.GetRuntimeSettingsAsync(cancellationToken);
+            if (!string.IsNullOrWhiteSpace(runtime.Merchello.StoreCurrencyCode))
+            {
+                return runtime.Merchello.StoreCurrencyCode.Trim().ToUpperInvariant();
+            }
+        }
+
+        return _settings.StoreCurrencyCode.Trim().ToUpperInvariant();
+    }
+
+    private static string BuildCacheKey(string storeCurrencyCode) =>
+        $"{Constants.CacheKeys.ExchangeRatesPrefix}{storeCurrencyCode.ToUpperInvariant()}";
 
     public async Task<decimal?> GetRateAsync(
         string fromCurrency,
@@ -67,14 +84,29 @@ public class ExchangeRateCache(
 
     public async Task<ExchangeRateSnapshot?> GetSnapshotAsync(CancellationToken cancellationToken = default)
     {
+        var storeCurrency = await GetStoreCurrencyCodeAsync(cancellationToken);
+        var cacheKey = BuildCacheKey(storeCurrency);
         var ttl = TimeSpan.FromMinutes(Math.Max(1, _options.CacheTtlMinutes));
         var snapshot = await cache.GetOrCreateAsync(
-            CacheKey,
+            cacheKey,
             async ct =>
             {
                 var fromDb = await TryLoadSnapshotFromDatabaseAsync(ct);
                 if (fromDb != null)
                 {
+                    if (!string.Equals(fromDb.BaseCurrency, storeCurrency, StringComparison.OrdinalIgnoreCase))
+                    {
+                        var refreshed = await RefreshAsync(ct);
+                        if (refreshed)
+                        {
+                            var updated = await TryLoadSnapshotFromDatabaseAsync(ct);
+                            if (updated != null)
+                            {
+                                return updated;
+                            }
+                        }
+                    }
+
                     return fromDb;
                 }
 
@@ -82,7 +114,7 @@ public class ExchangeRateCache(
                 return await TryLoadSnapshotFromDatabaseAsync(ct)
                        ?? new ExchangeRateSnapshot(
                            "none",
-                           _settings.StoreCurrencyCode.ToUpperInvariant(),
+                           storeCurrency,
                            new Dictionary<string, decimal>(StringComparer.OrdinalIgnoreCase),
                            DateTime.UtcNow);
             },
@@ -95,7 +127,7 @@ public class ExchangeRateCache(
             string.Equals(snapshot.ProviderAlias, "none", StringComparison.OrdinalIgnoreCase))
         {
             // Do not keep an empty fallback snapshot cached for the full TTL
-            await cache.RemoveAsync(CacheKey, cancellationToken);
+            await cache.RemoveAsync(cacheKey, cancellationToken);
             return null;
         }
 
@@ -123,7 +155,7 @@ public class ExchangeRateCache(
             return false;
         }
 
-        var baseCurrency = _settings.StoreCurrencyCode.ToUpperInvariant();
+        var baseCurrency = await GetStoreCurrencyCodeAsync(cancellationToken);
         var result = await active.Provider.GetRatesAsync(baseCurrency, cancellationToken);
         if (!result.Success || result.Rates.Count == 0)
         {

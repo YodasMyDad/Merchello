@@ -1265,6 +1265,7 @@ public class CheckoutApiController(
                 return BadRequest(new { success = false, message = "No items in basket." });
             }
 
+            var previousCurrency = basket.Currency;
             var result = await checkoutService.SaveAddressesAsync(new SaveAddressesParameters
             {
                 Basket = basket,
@@ -1280,6 +1281,13 @@ public class CheckoutApiController(
             {
                 var message = result.Messages.FirstOrDefault()?.Message ?? "Failed to capture address.";
                 return BadRequest(new { success = false, message });
+            }
+
+            if (result.ResultObject != null &&
+                !string.IsNullOrWhiteSpace(result.ResultObject.Currency) &&
+                !string.Equals(previousCurrency, result.ResultObject.Currency, StringComparison.OrdinalIgnoreCase))
+            {
+                storefrontContext.SetCurrency(result.ResultObject.Currency);
             }
 
             logger.LogDebug("Address captured for basket: {BasketId}", basket.Id);
@@ -1340,6 +1348,12 @@ public class CheckoutApiController(
             storefrontContext.SetShippingCountry(
                 basket.ShippingAddress.CountryCode,
                 basket.ShippingAddress.CountyState?.RegionCode);
+        }
+
+        // Restore the recovered basket's explicit display currency (takes precedence over country default)
+        if (!string.IsNullOrWhiteSpace(basket.Currency))
+        {
+            storefrontContext.SetCurrency(basket.Currency);
         }
 
         // Check availability of recovered items (stock may have changed since abandonment)

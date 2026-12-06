@@ -114,6 +114,12 @@ async function renderApplePay(
   const storeLabel = String(sdkConfig.storeName || getCustomerContext()?.storeName || sdkConfig.displayName || "Store");
   const decimals = Number.isFinite(config.decimalPlaces) ? config.decimalPlaces : 2;
 
+  const effectiveCurrency = String(config.currency || sdkConfig.currency || "").trim().toUpperCase();
+  if (!effectiveCurrency) {
+    container.style.display = "none";
+    return;
+  }
+
   button.addEventListener("click", () => {
     if (!checkout || checkout.isProcessing) return;
 
@@ -122,7 +128,7 @@ async function renderApplePay(
 
     const paymentRequest: Record<string, unknown> = {
       countryCode: String(sdkConfig.countryCode || config.country || "GB"),
-      currencyCode: String(config.currency || sdkConfig.currency || "GBP"),
+      currencyCode: effectiveCurrency,
       merchantCapabilities: ["supports3DS"],
       supportedNetworks: ["visa", "masterCard", "amex", "discover"],
       total: {
@@ -207,7 +213,7 @@ async function renderApplePay(
         status: quote.success && quote.isShippable ? ApplePayCtor.STATUS_SUCCESS : ApplePayCtor.STATUS_FAILURE,
         newTotal: {
           label: storeLabel,
-          amount: formatFixedSdkAmount(quote.total || config.amount, quote.decimalPlaces ?? decimals),
+          amount: formatFixedSdkAmount(quote.total ?? config.amount, quote.decimalPlaces ?? decimals),
         },
       });
     };
@@ -345,6 +351,11 @@ async function renderGooglePay(
 
   const storeLabel = String(sdkConfig.storeName || getCustomerContext()?.storeName || sdkConfig.displayName || "Store");
   const decimals = Number.isFinite(config.decimalPlaces) ? config.decimalPlaces : 2;
+  const effectiveCurrency = String(config.currency || sdkConfig.currency || "").trim().toUpperCase();
+  if (!effectiveCurrency) {
+    container.style.display = "none";
+    return;
+  }
 
   const button = client.createButton({
     onClick: async () => {
@@ -368,7 +379,7 @@ async function renderGooglePay(
           transactionInfo: {
             totalPriceStatus: "FINAL",
             totalPrice: formatFixedSdkAmount(config.amount, decimals),
-            currencyCode: String(config.currency || sdkConfig.currency || "GBP"),
+            currencyCode: effectiveCurrency,
             countryCode: String(sdkConfig.countryCode || config.country || "GB"),
           },
           merchantInfo: {

@@ -31,20 +31,27 @@ public class PaymentFactory(ICurrencyService currencyService)
         string? riskScoreSource = null,
         string? methodDisplayName = null)
     {
+        var roundedAmount = currencyService.Round(amount, currencyCode);
         var amountInStoreCurrency = CalculateAmountInStoreCurrency(
-            amount, currencyCode, storeCurrencyCode, pricingExchangeRate);
+            roundedAmount, currencyCode, storeCurrencyCode, pricingExchangeRate);
+        var normalizedSettlementCurrency = string.IsNullOrWhiteSpace(settlementCurrencyCode)
+            ? null
+            : settlementCurrencyCode.Trim().ToUpperInvariant();
+        var hasSettlementData = !string.IsNullOrWhiteSpace(normalizedSettlementCurrency) ||
+                                settlementExchangeRate.HasValue ||
+                                settlementAmount.HasValue;
 
         return new Payment
         {
             Id = GuidExtensions.NewSequentialGuid,
             InvoiceId = invoiceId,
-            Amount = amount,
+            Amount = roundedAmount,
             CurrencyCode = currencyCode,
             AmountInStoreCurrency = amountInStoreCurrency,
-            SettlementCurrencyCode = settlementCurrencyCode,
+            SettlementCurrencyCode = normalizedSettlementCurrency,
             SettlementExchangeRate = settlementExchangeRate,
             SettlementAmount = settlementAmount,
-            SettlementExchangeRateSource = settlementExchangeRateSource ?? providerAlias,
+            SettlementExchangeRateSource = hasSettlementData ? (settlementExchangeRateSource ?? providerAlias) : null,
             PaymentProviderAlias = providerAlias,
             PaymentMethod = methodDisplayName,
             PaymentType = PaymentType.Payment,
@@ -70,14 +77,15 @@ public class PaymentFactory(ICurrencyService currencyService)
         string paymentMethod,
         string? description = null)
     {
+        var roundedAmount = currencyService.Round(amount, currencyCode);
         var amountInStoreCurrency = CalculateAmountInStoreCurrency(
-            amount, currencyCode, storeCurrencyCode, pricingExchangeRate);
+            roundedAmount, currencyCode, storeCurrencyCode, pricingExchangeRate);
 
         return new Payment
         {
             Id = GuidExtensions.NewSequentialGuid,
             InvoiceId = invoiceId,
-            Amount = amount,
+            Amount = roundedAmount,
             CurrencyCode = currencyCode,
             AmountInStoreCurrency = amountInStoreCurrency,
             PaymentMethod = paymentMethod,
@@ -103,14 +111,15 @@ public class PaymentFactory(ICurrencyService currencyService)
         decimal? pricingExchangeRate,
         bool isPartialRefund)
     {
+        var roundedRefund = currencyService.Round(refundAmount, currencyCode);
         var refundAmountInStoreCurrency = CalculateAmountInStoreCurrency(
-            refundAmount, currencyCode, storeCurrencyCode, pricingExchangeRate);
+            roundedRefund, currencyCode, storeCurrencyCode, pricingExchangeRate);
 
         return new Payment
         {
             Id = GuidExtensions.NewSequentialGuid,
             InvoiceId = originalPayment.InvoiceId,
-            Amount = -refundAmount, // Negative for refund
+            Amount = -roundedRefund, // Negative for refund
             CurrencyCode = currencyCode,
             AmountInStoreCurrency = refundAmountInStoreCurrency.HasValue ? -refundAmountInStoreCurrency : null,
             PaymentProviderAlias = originalPayment.PaymentProviderAlias,
@@ -136,14 +145,15 @@ public class PaymentFactory(ICurrencyService currencyService)
         decimal? pricingExchangeRate,
         bool isPartialRefund)
     {
+        var roundedRefund = currencyService.Round(refundAmount, currencyCode);
         var refundAmountInStoreCurrency = CalculateAmountInStoreCurrency(
-            refundAmount, currencyCode, storeCurrencyCode, pricingExchangeRate);
+            roundedRefund, currencyCode, storeCurrencyCode, pricingExchangeRate);
 
         return new Payment
         {
             Id = GuidExtensions.NewSequentialGuid,
             InvoiceId = originalPayment.InvoiceId,
-            Amount = -refundAmount, // Negative for refund
+            Amount = -roundedRefund, // Negative for refund
             CurrencyCode = currencyCode,
             AmountInStoreCurrency = refundAmountInStoreCurrency.HasValue ? -refundAmountInStoreCurrency : null,
             PaymentMethod = originalPayment.PaymentMethod,

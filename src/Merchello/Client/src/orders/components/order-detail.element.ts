@@ -938,6 +938,14 @@ export class MerchelloOrderDetailElement extends UmbElementMixin(LitElement) {
           </div>
           <span class="badge ${order.paymentStatusCssClass}">${order.paymentStatusDisplay}</span>
           <span class="badge ${order.fulfillmentStatusCssClass}">${order.fulfillmentStatus}</span>
+          ${order.storeCurrencyCode && order.currencyCode !== order.storeCurrencyCode
+            ? html`<span
+                class="badge currency-badge"
+                title=${order.pricingExchangeRate
+                  ? `Multi-currency order: 1 ${order.currencyCode} = ${order.pricingExchangeRate} ${order.storeCurrencyCode}`
+                  : `Customer currency: ${order.currencyCode} (Store: ${order.storeCurrencyCode})`}
+              >${order.currencyCode}</span>`
+            : nothing}
           ${order.isCancelled ? html`<span class="badge cancelled">Cancelled</span>` : nothing}
           ${this._renderSourceBadge(order)}
           <merchello-editing-presence
@@ -992,6 +1000,9 @@ export class MerchelloOrderDetailElement extends UmbElementMixin(LitElement) {
               <div class="payments-content">
                 <merchello-payment-link-panel
                   invoiceId=${order.id}
+                  currencyCode=${order.currencyCode}
+                  currencySymbol=${order.currencySymbol}
+                  .balanceDue=${order.balanceDue}
                 ></merchello-payment-link-panel>
                 <merchello-payment-panel
                   invoiceId=${order.id}
@@ -1015,16 +1026,41 @@ export class MerchelloOrderDetailElement extends UmbElementMixin(LitElement) {
                 <span>${order.paymentStatusDisplay}</span>
               </div>
               <div class="payment-summary">
+                ${order.storeCurrencyCode && order.currencyCode !== order.storeCurrencyCode ? html`
+                  <div class="fx-rate-banner">
+                    <uui-icon name="icon-globe"></uui-icon>
+                    <div class="fx-rate-details">
+                      <strong>Multi-currency order (${order.currencyCode} &rarr; ${order.storeCurrencyCode})</strong>
+                      ${order.pricingExchangeRate != null
+                        ? html`<span class="fx-rate-meta">
+                            Locked rate: 1 ${order.currencyCode} = ${order.pricingExchangeRate} ${order.storeCurrencyCode}
+                            ${order.pricingExchangeRateSource ? ` (${order.pricingExchangeRateSource})` : ""}
+                            ${order.pricingExchangeRateTimestampUtc ? ` · ${formatDateTime(order.pricingExchangeRateTimestampUtc)}` : ""}
+                          </span>`
+                        : nothing}
+                    </div>
+                  </div>
+                ` : nothing}
                 <div class="summary-row">
                   <span>Subtotal</span>
                   <span>${order.itemCount} items</span>
-                  <span>${formatCurrency(order.subTotal, order.currencyCode, order.currencySymbol)}</span>
+                  <span>
+                    ${formatCurrency(order.subTotal, order.currencyCode, order.currencySymbol)}
+                    ${order.subTotalInStoreCurrency != null && order.storeCurrencyCode !== order.currencyCode
+                      ? html`<small class="store-equiv-inline">(${formatCurrency(order.subTotalInStoreCurrency, order.storeCurrencyCode, order.storeCurrencySymbol)})</small>`
+                      : nothing}
+                  </span>
                 </div>
                 ${order.discountTotal > 0 ? html`
                   <div class="summary-row discount">
                     <span>Discounts</span>
                     <span></span>
-                    <span>-${formatCurrency(order.discountTotal, order.currencyCode, order.currencySymbol)}</span>
+                    <span>
+                      -${formatCurrency(order.discountTotal, order.currencyCode, order.currencySymbol)}
+                      ${order.discountTotalInStoreCurrency != null && order.storeCurrencyCode !== order.currencyCode
+                        ? html`<small class="store-equiv-inline">(-${formatCurrency(order.discountTotalInStoreCurrency, order.storeCurrencyCode, order.storeCurrencySymbol)})</small>`
+                        : nothing}
+                    </span>
                   </div>
                   ${order.discounts?.map(d => html`
                     <div class="summary-row discount-detail">
@@ -1037,13 +1073,23 @@ export class MerchelloOrderDetailElement extends UmbElementMixin(LitElement) {
                 <div class="summary-row">
                   <span>Shipping</span>
                   <span>${order.orders[0]?.deliveryMethod || "Standard"}</span>
-                  <span class="${order.shippingCost === 0 ? 'free-shipping' : ''}">${order.shippingCost === 0 ? 'FREE' : formatCurrency(order.shippingCost, order.currencyCode, order.currencySymbol)}</span>
+                  <span class="${order.shippingCost === 0 ? 'free-shipping' : ''}">
+                    ${order.shippingCost === 0 ? 'FREE' : formatCurrency(order.shippingCost, order.currencyCode, order.currencySymbol)}
+                    ${order.shippingCost > 0 && order.shippingCostInStoreCurrency != null && order.storeCurrencyCode !== order.currencyCode
+                      ? html`<small class="store-equiv-inline">(${formatCurrency(order.shippingCostInStoreCurrency, order.storeCurrencyCode, order.storeCurrencySymbol)})</small>`
+                      : nothing}
+                  </span>
                 </div>
                 ${order.tax > 0 ? html`
                   <div class="summary-row">
                     <span>Tax</span>
                     <span></span>
-                    <span>${formatCurrency(order.tax, order.currencyCode, order.currencySymbol)}</span>
+                    <span>
+                      ${formatCurrency(order.tax, order.currencyCode, order.currencySymbol)}
+                      ${order.taxInStoreCurrency != null && order.storeCurrencyCode !== order.currencyCode
+                        ? html`<small class="store-equiv-inline">(${formatCurrency(order.taxInStoreCurrency, order.storeCurrencyCode, order.storeCurrencySymbol)})</small>`
+                        : nothing}
+                    </span>
                   </div>
                 ` : nothing}
                 <div class="summary-row total">
@@ -1942,6 +1988,43 @@ export class MerchelloOrderDetailElement extends UmbElementMixin(LitElement) {
       font-weight: 600;
       padding-top: var(--uui-size-space-2);
       border-top: 1px dashed var(--uui-color-border);
+    }
+
+    .badge.currency-badge {
+      background: var(--uui-color-surface-alt);
+      color: var(--uui-color-text);
+      border: 1px solid var(--uui-color-border);
+      font-weight: 600;
+    }
+
+    .fx-rate-banner {
+      display: flex;
+      align-items: flex-start;
+      gap: var(--uui-size-space-2);
+      padding: var(--uui-size-space-2) var(--uui-size-space-3);
+      margin-bottom: var(--uui-size-space-2);
+      background: var(--uui-color-surface-alt);
+      border: 1px solid var(--uui-color-border);
+      border-radius: var(--uui-border-radius);
+      font-size: 0.8125rem;
+    }
+
+    .fx-rate-details {
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+    }
+
+    .fx-rate-meta {
+      color: var(--uui-color-text-alt);
+      font-size: 0.75rem;
+    }
+
+    .store-equiv-inline {
+      display: block;
+      font-size: 0.75rem;
+      font-weight: 400;
+      color: var(--uui-color-text-alt);
     }
 
     /* Timeline - Shopify-like styling */

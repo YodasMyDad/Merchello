@@ -5,6 +5,7 @@ using Merchello.Core.Discounts.Extensions;
 using Merchello.Core.Discounts.Models;
 using Merchello.Core.Discounts.Services.Interfaces;
 using Merchello.Core.Discounts.Services.Parameters;
+using Merchello.Core.Settings.Services.Interfaces;
 using Merchello.Core.Shared.Models;
 using Merchello.Core.Shared.Services.Interfaces;
 using Microsoft.AspNetCore.Http;
@@ -19,9 +20,12 @@ public class DiscountsApiController(
     IDiscountService discountService,
     IDiscountRuleNameResolver ruleNameResolver,
     ICurrencyService currencyService,
-    IOptions<MerchelloSettings> merchelloSettings) : MerchelloApiControllerBase
+    IOptions<MerchelloSettings> merchelloSettings,
+    IMerchelloStoreSettingsService? storeSettingsService = null) : MerchelloApiControllerBase
 {
-    private readonly string _storeCurrencyCode = merchelloSettings.Value.StoreCurrencyCode;
+    private string GetStoreCurrencyCode() =>
+        storeSettingsService?.GetRuntimeSettings().Merchello.StoreCurrencyCode
+        ?? merchelloSettings.Value.StoreCurrencyCode;
     #region Discount CRUD
 
     /// <summary>
@@ -288,7 +292,7 @@ public class DiscountsApiController(
             Method = discount.Method,
             ValueType = discount.ValueType,
             Value = discount.Value,
-            FormattedValue = discount.ValueType.GetFormattedValue(discount.Value, currencyService, _storeCurrencyCode),
+            FormattedValue = discount.ValueType.GetFormattedValue(discount.Value, currencyService, GetStoreCurrencyCode()),
             StartsAt = discount.StartsAt,
             EndsAt = discount.EndsAt,
             CurrentUsageCount = usageCount,
@@ -319,7 +323,7 @@ public class DiscountsApiController(
             Code = discount.Code,
             ValueType = discount.ValueType,
             Value = discount.Value,
-            FormattedValue = discount.ValueType.GetFormattedValue(discount.Value, currencyService, _storeCurrencyCode),
+            FormattedValue = discount.ValueType.GetFormattedValue(discount.Value, currencyService, GetStoreCurrencyCode()),
             StartsAt = discount.StartsAt,
             EndsAt = discount.EndsAt,
             Timezone = discount.Timezone,

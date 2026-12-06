@@ -4,6 +4,7 @@ using Merchello.Core.ExchangeRates.Models;
 using Merchello.Core.ExchangeRates.Providers;
 using Merchello.Core.ExchangeRates.Providers.Interfaces;
 using Merchello.Core.ExchangeRates.Services.Interfaces;
+using Merchello.Core.Settings.Services.Interfaces;
 using Merchello.Core.Shared.Dtos;
 using Merchello.Core.Shared.Models;
 using Merchello.Core.Shared.Providers;
@@ -21,7 +22,8 @@ namespace Merchello.Controllers;
 public class ExchangeRateProvidersApiController(
     IExchangeRateProviderManager providerManager,
     IExchangeRateCache exchangeRateCache,
-    IOptions<MerchelloSettings> merchelloSettings) : MerchelloApiControllerBase
+    IOptions<MerchelloSettings> merchelloSettings,
+    IMerchelloStoreSettingsService? storeSettingsService = null) : MerchelloApiControllerBase
 {
     private readonly MerchelloSettings _settings = merchelloSettings.Value;
 
@@ -160,7 +162,12 @@ public class ExchangeRateProvidersApiController(
             return NotFound($"Provider '{alias}' not found.");
         }
 
-        var baseCurrency = _settings.StoreCurrencyCode;
+        var runtimeCurrency = storeSettingsService != null
+            ? (await storeSettingsService.GetRuntimeSettingsAsync(cancellationToken)).Merchello.StoreCurrencyCode
+            : null;
+        var baseCurrency = !string.IsNullOrWhiteSpace(runtimeCurrency)
+            ? runtimeCurrency
+            : _settings.StoreCurrencyCode;
         var response = new TestExchangeRateProviderResultDto
         {
             BaseCurrency = baseCurrency
@@ -178,7 +185,7 @@ public class ExchangeRateProvidersApiController(
             if (result.Success && result.Rates.Count > 0)
             {
                 // Return a sample of common currencies
-                var commonCurrencies = new[] { "EUR", "GBP", "JPY", "CAD", "AUD", "CHF", "CNY", "INR", "MXN", "BRL" };
+                var commonCurrencies = new[] { "USD", "EUR", "GBP", "JPY", "CAD", "AUD", "CHF", "CNY", "INR", "MXN", "BRL" };
                 response.SampleRates = result.Rates
                     .Where(r => commonCurrencies.Contains(r.Key, StringComparer.OrdinalIgnoreCase))
                     .OrderBy(r => Array.IndexOf(commonCurrencies, r.Key.ToUpperInvariant()))

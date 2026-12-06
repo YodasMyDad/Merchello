@@ -160,12 +160,18 @@
     <!-- Checkout data for external analytics scripts -->
     @if (Model.Basket != null)
     {
+        var currencyService = Context?.RequestServices?.GetService(typeof(Merchello.Core.Shared.Services.Interfaces.ICurrencyService)) as Merchello.Core.Shared.Services.Interfaces.ICurrencyService;
         var hasDisplayCurrency = !string.IsNullOrEmpty(Model.DisplayCurrencyCode);
+        var analyticsCurrency = hasDisplayCurrency ? Model.DisplayCurrencyCode : Model.Basket.Currency;
         var analyticsRate = hasDisplayCurrency && Model.ExchangeRate > 0 ? Model.ExchangeRate : 1m;
-        var analyticsDecimals = hasDisplayCurrency ? Model.CurrencyDecimalPlaces : 2;
+        var analyticsDecimals = hasDisplayCurrency
+            ? Model.CurrencyDecimalPlaces
+            : (currencyService != null && !string.IsNullOrWhiteSpace(analyticsCurrency)
+                ? currencyService.GetDecimalPlaces(analyticsCurrency)
+                : 2);
         var analyticsData = new
         {
-            currency = hasDisplayCurrency ? Model.DisplayCurrencyCode : Model.Basket.Currency,
+            currency = analyticsCurrency,
             value = hasDisplayCurrency ? Model.DisplayTotal : Model.Basket.Total,
             subtotal = hasDisplayCurrency ? Model.DisplaySubTotal : Model.Basket.SubTotal,
             tax = hasDisplayCurrency ? Model.DisplayTax : Model.Basket.Tax,

@@ -12,7 +12,8 @@ import type {
 } from '@payment-providers/types/payment-providers.types.js';
 import { PaymentIntegrationType } from '@payment-providers/types/payment-providers.types.js';
 import { MerchelloApi } from "@api/merchello-api.js";
-import { getCurrencySymbol, getStoreSettings } from "@api/store-settings.js";
+import { getCurrencyCode, getStoreSettings } from "@api/store-settings.js";
+import { getCurrencyStep } from "@shared/utils/formatting.js";
 import { modalLayoutStyles } from "@shared/styles/modal-layout.styles.js";
 
 const STORAGE_KEY = "merchello-test-payment-provider-form";
@@ -41,6 +42,7 @@ export class MerchelloTestPaymentProviderModalElement extends UmbModalBaseElemen
 
   // Form state
   @state() private _amount: number = 100.0;
+  @state() private _currencyCode: string = getCurrencyCode();
 
   // Session tab state
   @state() private _isTesting = false;
@@ -117,7 +119,7 @@ export class MerchelloTestPaymentProviderModalElement extends UmbModalBaseElemen
     this._checkVaultingSupport();
     this._restoreSavedValues();
     this._validateActiveTab();
-    void getStoreSettings();
+    void this._loadStoreCurrency();
     this._createLightDomContainer();
 
     // Trigger data loader for restored active tab
@@ -125,6 +127,14 @@ export class MerchelloTestPaymentProviderModalElement extends UmbModalBaseElemen
       void this._loadWebhookTemplates();
     } else if (this._activeTab === 'express') {
       void this._loadExpressMethods();
+    }
+  }
+
+  private async _loadStoreCurrency(): Promise<void> {
+    const settings = await getStoreSettings();
+    if (!this.#isConnected) return;
+    if (settings.currencyCode) {
+      this._currencyCode = settings.currencyCode;
     }
   }
 
@@ -325,7 +335,10 @@ export class MerchelloTestPaymentProviderModalElement extends UmbModalBaseElemen
       return;
     }
 
-    const request: TestPaymentProviderDto = { amount: this._amount };
+    const request: TestPaymentProviderDto = {
+      amount: this._amount,
+      currencyCode: this._currencyCode || undefined,
+    };
     const { data, error } = await MerchelloApi.testPaymentProvider(settingId, request);
 
     if (!this.#isConnected) return;
@@ -367,7 +380,10 @@ export class MerchelloTestPaymentProviderModalElement extends UmbModalBaseElemen
     }
 
     // First create a test session
-    const request: TestPaymentProviderDto = { amount: this._amount };
+    const request: TestPaymentProviderDto = {
+      amount: this._amount,
+      currencyCode: this._currencyCode || undefined,
+    };
     const { data, error } = await MerchelloApi.testPaymentProvider(settingId, request);
 
     if (!this.#isConnected) return;
@@ -621,6 +637,7 @@ export class MerchelloTestPaymentProviderModalElement extends UmbModalBaseElemen
         paymentMethodToken: tokenResult.nonce,
         methodAlias: this._testResult.methodAlias,
         amount: this._amount,
+        currencyCode: this._currencyCode || undefined,
         testInvoiceId: this._testResult.testInvoiceId,
       });
 
@@ -809,7 +826,7 @@ export class MerchelloTestPaymentProviderModalElement extends UmbModalBaseElemen
       // Prepare checkout config
       const checkoutConfig = {
         amount: this._amount,
-        currency: data.sdkConfig?.currency || 'USD',
+        currency: data.sdkConfig?.currency || this._currencyCode || getCurrencyCode(),
       };
 
       // Unified adapters (e.g., PayPal) take 3 args: (container, config, context);
@@ -1021,18 +1038,33 @@ export class MerchelloTestPaymentProviderModalElement extends UmbModalBaseElemen
   }
 
   private _renderAmountInput(): unknown {
-    const currencySymbol = getCurrencySymbol();
+    const currencyCode = this._currencyCode || getCurrencyCode();
+    const currencyStep = getCurrencyStep(currencyCode);
     return html`
       <div class="form-row">
-        <label>Test Amount (${currencySymbol})</label>
-        <uui-input
-          label="Test amount"
-          type="number"
-          min="0.01"
-          step="0.01"
-          .value=${String(this._amount)}
-          @input=${(e: Event) => (this._amount = parseFloat((e.target as HTMLInputElement).value) || 100)}
-        ></uui-input>
+        <label>Test Amount (${currencyCode})</label>
+        <div style="display:flex;gap:var(--uui-size-space-2);align-items:center;">
+          <uui-input
+            label="Test amount"
+            type="number"
+            min=${currencyStep}
+            step=${currencyStep}
+            style="flex:1;"
+            .value=${String(this._amount)}
+            @input=${(e: Event) => (this._amount = parseFloat((e.target as HTMLInputElement).value) || 100)}
+          ></uui-input>
+          <uui-input
+            label="Currency code"
+            type="text"
+            maxlength="3"
+            style="width:84px;text-transform:uppercase;"
+            .value=${this._currencyCode}
+            placeholder=${getCurrencyCode()}
+            @input=${(e: Event) => {
+              this._currencyCode = (e.target as HTMLInputElement).value.trim().toUpperCase();
+            }}
+          ></uui-input>
+        </div>
       </div>
     `;
   }
@@ -1655,12 +1687,12 @@ export class MerchelloTestPaymentProviderModalElement extends UmbModalBaseElemen
             <p class="hint">Charge the saved payment method.</p>
 
             <div class="form-row">
-              <label>Charge Amount</label>
+              <label>Charge Amount (${this._currencyCode || getCurrencyCode()})</label>
               <uui-input
                 label="Charge amount"
                 type="number"
-                min="0.01"
-                step="0.01"
+                min=${getCurrencyStep(this._currencyCode)}
+                step=${getCurrencyStep(this._currencyCode)}
                 .value=${String(this._vaultChargeAmount)}
                 @input=${(e: Event) => (this._vaultChargeAmount = parseFloat((e.target as HTMLInputElement).value) || 10)}
               ></uui-input>
@@ -1834,7 +1866,7 @@ export class MerchelloTestPaymentProviderModalElement extends UmbModalBaseElemen
         providerMethodId: this._vaultConfirmResult.providerMethodId,
         providerCustomerId: this._vaultConfirmResult.providerCustomerId ?? this._vaultSetupResult?.providerCustomerId,
         amount: this._vaultChargeAmount,
-        currencyCode: "USD"
+        currencyCode: this._currencyCode || getCurrencyCode()
       });
       if (!this.#isConnected) return;
 

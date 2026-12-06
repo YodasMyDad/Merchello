@@ -25,7 +25,11 @@ import type {
 } from "../types/payment-adapter.types.js";
 import { emitCheckoutEvent, ensureCheckoutPublicApi } from "./analytics-bridge.js";
 import { IntegrationType, PaymentHost, installGlobalPaymentHost } from "./payment-host.js";
-import { validateDeliveryDateSelection } from "../utils/formatting.js";
+import {
+  getCurrencyDecimalPlaces,
+  toStripeMinorUnits,
+  validateDeliveryDateSelection,
+} from "../utils/formatting.js";
 import { createIdempotencyKey, safeRedirect, sanitizeRichHtml } from "../utils/security.js";
 import {
   hasCompleteAddress,
@@ -1078,6 +1082,7 @@ export class CheckoutEngine extends EventTarget {
       const selections = extractShippingSelections(groups, this._state.shippingSelections);
       const deliveryDates = extractDeliveryDates(groups, this._state.deliveryDates);
       const previousTotal = this._state.basket.displayTotal;
+      const previousCurrency = this._state.basket.displayCurrencyCode || this._state.basket.currency;
 
       this._patch({
         phase: "idle",
@@ -1096,7 +1101,13 @@ export class CheckoutEngine extends EventTarget {
 
       this._syncExpressConfigAmounts();
       await this._refreshUpsellsIfNeeded();
-      if (response.basket && response.basket.displayTotal !== previousTotal) {
+      const nextCurrency = response.basket
+        ? response.basket.displayCurrencyCode || response.basket.currency
+        : previousCurrency;
+      if (
+        response.basket &&
+        (response.basket.displayTotal !== previousTotal || nextCurrency !== previousCurrency)
+      ) {
         this._invalidatePaymentSessionAndScheduleReinit();
       }
     } catch (error) {
@@ -2023,7 +2034,7 @@ export class CheckoutEngine extends EventTarget {
       billingAddress: toPaymentAddressContext(effectiveBilling),
       shippingAddress: s.isDigitalOnly ? null : toPaymentAddressContext(s.shippingAddress),
       currency: s.basket.displayCurrencyCode || s.basket.currency || "USD",
-      amount: s.basket.displayTotal || s.basket.total || 0,
+      amount: s.basket.displayTotal ?? s.basket.total ?? 0,
       invoiceId: s.invoiceId,
       isDigitalOnly: s.isDigitalOnly,
       storeName: s.storeName,
@@ -2104,6 +2115,7 @@ export class CheckoutEngine extends EventTarget {
     deliveryDates: Record<string, string>,
   ): Promise<void> {
     const previousTotal = this._state.basket.displayTotal;
+    const previousCurrency = this._state.basket.displayCurrencyCode || this._state.basket.currency;
     try {
       const response = await this._api.saveShipping({
         selections,
@@ -2124,7 +2136,13 @@ export class CheckoutEngine extends EventTarget {
       });
 
       this._syncExpressConfigAmounts();
-      if (response.basket && response.basket.displayTotal !== previousTotal) {
+      const nextCurrency = response.basket
+        ? response.basket.displayCurrencyCode || response.basket.currency
+        : previousCurrency;
+      if (
+        response.basket &&
+        (response.basket.displayTotal !== previousTotal || nextCurrency !== previousCurrency)
+      ) {
         this._invalidatePaymentSessionAndScheduleReinit();
       }
     } catch {
@@ -2313,26 +2331,38 @@ export class CheckoutEngine extends EventTarget {
       return;
     }
 
-    const decimals = Math.max(0, this._state.currencyDecimalPlaces ?? express.decimalPlaces ?? 2);
-    const minorFactor = Math.pow(10, decimals);
+    const nextCurrency = (basket.displayCurrencyCode || basket.currency || express.currency || "").toUpperCase();
+    const decimals = getCurrencyDecimalPlaces(
+      nextCurrency,
+      this._state.currencyDecimalPlaces ?? express.decimalPlaces ?? 2,
+    );
     const amount = basket.displayTotal;
 
     const updatedMethods = (express.methods ?? []).map((method) => {
-      if (!method.sdkConfig || method.sdkConfig.amount === undefined) {
+      if (!method.sdkConfig) {
         return method;
+      }
+      const nextSdkConfig: Record<string, unknown> = { ...method.sdkConfig };
+      if (nextSdkConfig.amount !== undefined) {
+        nextSdkConfig.amount =
+          method.providerAlias === "stripe"
+            ? toStripeMinorUnits(amount, nextCurrency, decimals)
+            : amount;
+      }
+      if (nextSdkConfig.currency !== undefined && nextCurrency) {
+        nextSdkConfig.currency =
+          method.providerAlias === "stripe" ? nextCurrency.toLowerCase() : nextCurrency;
       }
       return {
         ...method,
-        sdkConfig: {
-          ...method.sdkConfig,
-          amount: method.providerAlias === "stripe" ? Math.round(amount * minorFactor) : amount,
-        },
+        sdkConfig: nextSdkConfig,
       };
     });
 
     this._patch({
       expressConfig: {
         ...express,
+        currency: nextCurrency || express.currency,
         amount,
         subTotal: basket.displaySubTotal,
         shipping: basket.displayShipping,

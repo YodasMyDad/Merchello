@@ -612,6 +612,8 @@ public class ServiceTestFixture : IDisposable
             .Returns((decimal amount, decimal rate, string _) => amount * rate);
         currencyConversionServiceMock.Setup(x => x.Format(It.IsAny<decimal>(), It.IsAny<string>()))
             .Returns((decimal amount, string symbol) => $"{symbol}{amount:N2}");
+        currencyConversionServiceMock.Setup(x => x.Format(It.IsAny<decimal>(), It.IsAny<string>(), It.IsAny<int>()))
+            .Returns((decimal amount, string symbol, int decimals) => $"{symbol}{amount.ToString($"N{decimals}", System.Globalization.CultureInfo.InvariantCulture)}");
         services.AddSingleton(currencyConversionServiceMock.Object);
 
         // Register CheckoutService and decomposed collaborators
@@ -1313,6 +1315,10 @@ public class ServiceTestFixture : IDisposable
                     .Setup(s => s.ExecuteWithContextAsync(It.IsAny<Func<MerchelloDbContext, Task<Dictionary<string, HashSet<Guid>>>>>()))
                     .Returns((Func<MerchelloDbContext, Task<Dictionary<string, HashSet<Guid>>>> func) => func(dbContext));
 
+                scopeMock
+                    .Setup(s => s.ExecuteWithContextAsync(It.IsAny<Func<MerchelloDbContext, Task<CustomerStatementDto>>>()))
+                    .Returns((Func<MerchelloDbContext, Task<CustomerStatementDto>> func) => func(dbContext));
+
                 scopeMock.Setup(s => s.Complete()).Returns(true);
                 scopeMock.Setup(s => s.Dispose()).Callback(dbContext.Dispose);
 
@@ -1390,6 +1396,20 @@ public class ServiceTestFixture : IDisposable
         _exchangeRateCacheMock
             .Setup(x => x.GetRateAsync(fromCurrency, toCurrency, It.IsAny<CancellationToken>()))
             .ReturnsAsync(rate);
+    }
+
+    /// <summary>
+    /// Configures an exchange rate pair to return null (unavailable) for missing-rate fallback tests.
+    /// </summary>
+    public void SetExchangeRateUnavailable(string fromCurrency, string toCurrency)
+    {
+        _exchangeRateCacheMock
+            .Setup(x => x.GetRateQuoteAsync(fromCurrency, toCurrency, It.IsAny<CancellationToken>()))
+            .ReturnsAsync((ExchangeRateQuote?)null);
+
+        _exchangeRateCacheMock
+            .Setup(x => x.GetRateAsync(fromCurrency, toCurrency, It.IsAny<CancellationToken>()))
+            .ReturnsAsync((decimal?)null);
     }
 
     /// <summary>

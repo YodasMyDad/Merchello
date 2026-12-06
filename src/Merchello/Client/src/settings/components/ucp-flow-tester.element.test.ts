@@ -58,6 +58,13 @@ vi.mock("@shared/product-picker/product-picker-modal.token.js", () => ({
 
 vi.mock("@shared/utils/formatting.js", () => ({
   formatNumber: vi.fn((value: number) => value.toString()),
+  getCurrencyDecimalPlaces: vi.fn(() => 2),
+}));
+
+vi.mock("@api/store-settings.js", () => ({
+  getCurrencyCode: vi.fn(() => "USD"),
+  getCurrencySymbol: vi.fn(() => "$"),
+  getStoreSettings: vi.fn(async () => ({ currencyCode: "USD", currencySymbol: "$" })),
 }));
 
 import { MerchelloUcpFlowTesterElement } from "@settings/components/ucp-flow-tester.element.js";

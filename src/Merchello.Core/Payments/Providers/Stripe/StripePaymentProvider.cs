@@ -846,12 +846,18 @@ public class StripePaymentProvider(
                 var receivedMinorUnits = paymentIntent.AmountReceived > 0
                     ? paymentIntent.AmountReceived
                     : paymentIntent.Amount;
+                var chargeInfo = await TryGetChargeInfoAsync(paymentIntent.Id, cancellationToken);
                 return new PaymentResult
                 {
                     Success = true,
                     TransactionId = paymentIntent.Id,
                     Amount = ConvertFromStripeAmount(receivedMinorUnits, paymentIntent.Currency),
                     Status = PaymentResultStatus.Completed,
+                    SettlementCurrency = chargeInfo.SettlementCurrency,
+                    SettlementExchangeRate = chargeInfo.SettlementExchangeRate,
+                    SettlementAmount = chargeInfo.SettlementAmount,
+                    RiskScore = chargeInfo.RiskScore,
+                    RiskScoreSource = chargeInfo.RiskScoreSource,
                     VaultedMethodDetails = vaultDetails
                 };
             }
@@ -1037,9 +1043,16 @@ public class StripePaymentProvider(
                     var receivedMinorUnits = paymentIntent.AmountReceived > 0
                         ? paymentIntent.AmountReceived
                         : paymentIntent.Amount;
-                    return ExpressCheckoutResult.Completed(
+                    var chargeInfo = await TryGetChargeInfoAsync(paymentIntent.Id, cancellationToken);
+                    var expressResult = ExpressCheckoutResult.Completed(
                         transactionId: paymentIntent.Id,
                         amount: ConvertFromStripeAmount(receivedMinorUnits, paymentIntent.Currency));
+                    expressResult.SettlementCurrency = chargeInfo.SettlementCurrency;
+                    expressResult.SettlementExchangeRate = chargeInfo.SettlementExchangeRate;
+                    expressResult.SettlementAmount = chargeInfo.SettlementAmount;
+                    expressResult.RiskScore = chargeInfo.RiskScore;
+                    expressResult.RiskScoreSource = chargeInfo.RiskScoreSource;
+                    return expressResult;
                 }
 
                 return paymentIntent.Status switch
@@ -1436,7 +1449,8 @@ public class StripePaymentProvider(
             settlementAmount: chargeInfo.SettlementAmount,
             riskScore: chargeInfo.RiskScore,
             riskScoreSource: chargeInfo.RiskScoreSource,
-            eventId: stripeEvent.Id);
+            eventId: stripeEvent.Id,
+            currencyCode: session.Currency);
     }
 
     private WebhookProcessingResult HandleCheckoutSessionAsyncPaymentFailed(Event stripeEvent)
@@ -1492,7 +1506,8 @@ public class StripePaymentProvider(
             settlementAmount: chargeInfo.SettlementAmount,
             riskScore: chargeInfo.RiskScore,
             riskScoreSource: chargeInfo.RiskScoreSource,
-            eventId: stripeEvent.Id);
+            eventId: stripeEvent.Id,
+            currencyCode: paymentIntent.Currency);
     }
 
     private WebhookProcessingResult HandlePaymentIntentFailed(Event stripeEvent)
@@ -1534,7 +1549,8 @@ public class StripePaymentProvider(
             eventType: WebhookEventType.RefundCompleted,
             transactionId: refund?.Id ?? charge.Id,
             amount: ConvertFromStripeAmount(refundAmount, charge.Currency),
-            eventId: stripeEvent.Id);
+            eventId: stripeEvent.Id,
+            currencyCode: charge.Currency);
     }
 
     private WebhookProcessingResult HandleDisputeCreated(Event stripeEvent)
@@ -1549,7 +1565,8 @@ public class StripePaymentProvider(
             eventType: WebhookEventType.DisputeOpened,
             transactionId: dispute.Id,
             amount: ConvertFromStripeAmount(dispute.Amount, dispute.Currency),
-            eventId: stripeEvent.Id);
+            eventId: stripeEvent.Id,
+            currencyCode: dispute.Currency);
     }
 
     private WebhookProcessingResult HandleDisputeClosed(Event stripeEvent)
@@ -1564,7 +1581,8 @@ public class StripePaymentProvider(
             eventType: WebhookEventType.DisputeResolved,
             transactionId: dispute.Id,
             amount: ConvertFromStripeAmount(dispute.Amount, dispute.Currency),
-            eventId: stripeEvent.Id);
+            eventId: stripeEvent.Id,
+            currencyCode: dispute.Currency);
     }
 
     // =====================================================
@@ -1924,17 +1942,50 @@ public class StripePaymentProvider(
     // =====================================================
 
     /// <summary>
-    /// Converts a decimal amount to Stripe's smallest currency unit (e.g., cents).
+    /// Stripe backwards-compatible zero-decimal currencies that must be passed as whole units * 100 (ending in 00).
     /// </summary>
-    private long ConvertToStripeAmount(decimal amount, string currency)
-        => _currencyService.ToMinorUnits(amount, currency);
+    private static readonly HashSet<string> StripeTwoDecimalWholeUnitCurrencies = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "UGX", "ISK"
+    };
+
+    /// <summary>
+    /// Converts a decimal amount to Stripe's smallest currency unit, honoring Stripe-specific
+    /// currency rules (UGX/ISK whole units * 100, and 3-decimal currencies rounded to nearest 10 minor units).
+    /// </summary>
+    internal long ConvertToStripeAmount(decimal amount, string currency)
+    {
+        var normalized = string.IsNullOrWhiteSpace(currency) ? "USD" : currency.Trim().ToUpperInvariant();
+        if (StripeTwoDecimalWholeUnitCurrencies.Contains(normalized))
+        {
+            var wholeUnits = Math.Round(amount, 0, MidpointRounding.AwayFromZero);
+            return decimal.ToInt64(wholeUnits * 100m);
+        }
+
+        var minorUnits = _currencyService.ToMinorUnits(amount, normalized);
+        if (_currencyService.GetDecimalPlaces(normalized) == 3)
+        {
+            // Stripe requires three-decimal currencies (BHD, JOD, KWD, OMR, TND) to end in 0
+            return decimal.ToInt64(Math.Round(minorUnits / 10m, 0, MidpointRounding.AwayFromZero) * 10m);
+        }
+
+        return minorUnits;
+    }
 
     /// <summary>
     /// Converts Stripe's smallest currency unit back to decimal.
-    /// Uses USD as safe default if currency is null (handles 0/2/3 decimal currencies correctly).
+    /// Uses USD as safe default if currency is null (handles Stripe special cases and 0/2/3 decimal currencies).
     /// </summary>
-    private decimal ConvertFromStripeAmount(long amount, string? currency)
-        => _currencyService.FromMinorUnits(amount, currency ?? "USD");
+    internal decimal ConvertFromStripeAmount(long amount, string? currency)
+    {
+        var normalized = string.IsNullOrWhiteSpace(currency) ? "USD" : currency.Trim().ToUpperInvariant();
+        if (StripeTwoDecimalWholeUnitCurrencies.Contains(normalized))
+        {
+            return amount / 100m;
+        }
+
+        return _currencyService.FromMinorUnits(amount, normalized);
+    }
 
     private async Task<ChargeInfo> TryGetChargeInfoAsync(
         string paymentIntentId,
@@ -1965,10 +2016,12 @@ public class StripePaymentProvider(
 
             // Extract settlement info from balance transaction
             var balance = charge.BalanceTransaction;
-            var settlementCurrency = balance?.Currency;
+            var settlementCurrency = string.IsNullOrWhiteSpace(balance?.Currency)
+                ? null
+                : balance.Currency.Trim().ToUpperInvariant();
             var settlementExchangeRate = balance?.ExchangeRate;
-            var settlementAmount = balance != null && !string.IsNullOrWhiteSpace(balance.Currency)
-                ? _currencyService.FromMinorUnits(balance.Net, balance.Currency)
+            var settlementAmount = balance != null && !string.IsNullOrWhiteSpace(settlementCurrency)
+                ? ConvertFromStripeAmount(balance.Net, settlementCurrency)
                 : (decimal?)null;
 
             // Extract risk info from charge outcome (Stripe Radar)
@@ -2261,10 +2314,39 @@ public class StripePaymentProvider(
             var paymentIntent = await paymentIntentService.CreateAsync(
                 options, requestOptions, cancellationToken);
 
+            if (!string.IsNullOrWhiteSpace(paymentIntent.Currency) &&
+                !string.Equals(paymentIntent.Currency, request.CurrencyCode, StringComparison.OrdinalIgnoreCase))
+            {
+                return PaymentResult.Failed(
+                    $"Stripe PaymentIntent currency ({paymentIntent.Currency.ToUpperInvariant()}) did not match requested currency ({request.CurrencyCode.ToUpperInvariant()}).",
+                    "currency_mismatch");
+            }
+
+            if (paymentIntent.Status == "succeeded")
+            {
+                var receivedMinorUnits = paymentIntent.AmountReceived > 0
+                    ? paymentIntent.AmountReceived
+                    : paymentIntent.Amount;
+                var chargeInfo = await TryGetChargeInfoAsync(paymentIntent.Id, cancellationToken);
+                return new PaymentResult
+                {
+                    Success = true,
+                    TransactionId = paymentIntent.Id,
+                    Amount = ConvertFromStripeAmount(receivedMinorUnits, paymentIntent.Currency),
+                    Status = PaymentResultStatus.Completed,
+                    SettlementCurrency = chargeInfo.SettlementCurrency,
+                    SettlementExchangeRate = chargeInfo.SettlementExchangeRate,
+                    SettlementAmount = chargeInfo.SettlementAmount,
+                    RiskScore = chargeInfo.RiskScore,
+                    RiskScoreSource = chargeInfo.RiskScoreSource
+                };
+            }
+
             return paymentIntent.Status switch
             {
-                "succeeded" => PaymentResult.Completed(paymentIntent.Id, request.Amount),
-                "processing" => PaymentResult.Pending(paymentIntent.Id, request.Amount),
+                "processing" => PaymentResult.Pending(
+                    paymentIntent.Id,
+                    ConvertFromStripeAmount(paymentIntent.Amount, paymentIntent.Currency)),
                 "requires_action" => new PaymentResult
                 {
                     Success = false,

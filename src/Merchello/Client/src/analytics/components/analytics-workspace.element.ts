@@ -7,7 +7,8 @@ import {
 } from "@umbraco-cms/backoffice/external/lit";
 import { UmbElementMixin } from "@umbraco-cms/backoffice/element-api";
 import { MerchelloApi } from "@api/merchello-api.js";
-import { formatNumber } from "@shared/utils/formatting.js";
+import { formatCurrency, formatNumber } from "@shared/utils/formatting.js";
+import { getCurrencyCode, getCurrencySymbol } from "@api/store-settings.js";
 import type {
   AnalyticsSummaryDto,
   TimeSeriesResultDto,
@@ -51,7 +52,10 @@ export class MerchelloAnalyticsWorkspaceElement extends UmbElementMixin(LitEleme
   private _errorMessage = "";
 
   @state()
-  private _currencySymbol = "$";
+  private _currencySymbol = getCurrencySymbol();
+
+  @state()
+  private _currencyCode = getCurrencyCode();
 
   #isConnected = false;
   #loadRequestId = 0;
@@ -78,7 +82,8 @@ export class MerchelloAnalyticsWorkspaceElement extends UmbElementMixin(LitEleme
   private async _loadSettings(): Promise<void> {
     const { data } = await MerchelloApi.getSettings();
     if (data && this.#isConnected) {
-      this._currencySymbol = data.currencySymbol || "$";
+      this._currencySymbol = data.currencySymbol || getCurrencySymbol();
+      this._currencyCode = data.currencyCode || getCurrencyCode();
     }
   }
 
@@ -159,10 +164,7 @@ export class MerchelloAnalyticsWorkspaceElement extends UmbElementMixin(LitEleme
   }
 
   private _formatCurrency(value: number): string {
-    return `${this._currencySymbol}${value.toLocaleString(undefined, {
-      minimumFractionDigits: 2,
-      maximumFractionDigits: 2,
-    })}`;
+    return formatCurrency(value, this._currencyCode, this._currencySymbol);
   }
 
   private _formatPercent(value: number): string {
@@ -225,6 +227,7 @@ export class MerchelloAnalyticsWorkspaceElement extends UmbElementMixin(LitEleme
       <merchello-analytics-line-chart
         headline="Total sales over time"
         valuePrefix=${this._currencySymbol}
+        currencyCode=${this._currencyCode}
         .data=${this._salesResult?.dataPoints ?? []}
         .periodTotal=${this._salesResult?.periodTotal}
         .percentChange=${this._salesResult?.percentChange}
@@ -236,6 +239,7 @@ export class MerchelloAnalyticsWorkspaceElement extends UmbElementMixin(LitEleme
         <merchello-analytics-line-chart
           headline="Average order value over time"
           valuePrefix=${this._currencySymbol}
+          currencyCode=${this._currencyCode}
           .data=${this._aovResult?.dataPoints ?? []}
           .periodTotal=${this._aovResult?.periodTotal}
           .percentChange=${this._aovResult?.percentChange}
@@ -246,6 +250,7 @@ export class MerchelloAnalyticsWorkspaceElement extends UmbElementMixin(LitEleme
         <merchello-analytics-breakdown
           .data=${this._breakdown}
           currencySymbol=${this._currencySymbol}
+          currencyCode=${this._currencyCode}
           ?isLoading=${this._isLoading}
           ?showChange=${showComparison}>
         </merchello-analytics-breakdown>

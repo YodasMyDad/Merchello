@@ -639,7 +639,8 @@ public class EmailService(
 
     public EmailStoreContext GetStoreContext()
     {
-        var store = GetEffectiveStoreSettings();
+        var merchello = GetEffectiveMerchelloSettings();
+        var store = merchello.Store ?? _store;
 
         return new EmailStoreContext
         {
@@ -647,7 +648,9 @@ public class EmailService(
             Email = store.Email ?? string.Empty,
             LogoUrl = store.LogoUrl,
             WebsiteUrl = store.WebsiteUrl,
-            Phone = store.Phone
+            Phone = store.Phone,
+            CurrencyCode = merchello.StoreCurrencyCode,
+            CurrencySymbol = merchello.CurrencySymbol
         };
     }
 
@@ -857,23 +860,27 @@ public class EmailService(
         }
     }
 
-    private StoreSettings GetEffectiveStoreSettings()
+    private MerchelloSettings GetEffectiveMerchelloSettings()
     {
         if (_storeSettingsService == null)
         {
-            return _store;
+            return merchelloSettings.Value;
         }
 
         try
         {
-            var runtime = _storeSettingsService.GetRuntimeSettings();
-            return runtime.Merchello.Store ?? _store;
+            return _storeSettingsService.GetRuntimeSettings().Merchello;
         }
         catch (Exception ex)
         {
             logger.LogWarning(ex,
-                "Failed to resolve DB-backed store settings for email context, falling back to appsettings.");
-            return _store;
+                "Failed to resolve DB-backed Merchello settings for email context, falling back to appsettings.");
+            return merchelloSettings.Value;
         }
+    }
+
+    private StoreSettings GetEffectiveStoreSettings()
+    {
+        return GetEffectiveMerchelloSettings().Store ?? _store;
     }
 }

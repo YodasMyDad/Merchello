@@ -9,6 +9,7 @@ import {
   DISCOUNT_CATEGORIES,
 } from "@discounts/types/discount.types.js";
 import { badgeStyles } from "@shared/styles/badge.styles.js";
+import { formatCurrency } from "@shared/utils/formatting.js";
 
 @customElement("merchello-discount-summary-card")
 export class MerchelloDiscountSummaryCardElement extends UmbElementMixin(LitElement) {
@@ -97,7 +98,7 @@ export class MerchelloDiscountSummaryCardElement extends UmbElementMixin(LitElem
             ? this._renderSummaryItem(
                 "Minimum",
                 this.discount.requirementType === DiscountRequirementType.MinimumPurchaseAmount
-                  ? `${this.discount.requirementValue} purchase`
+                  ? `${formatCurrency(this.discount.requirementValue ?? 0)} purchase`
                   : `${this.discount.requirementValue} items`,
                 "icon-shopping-basket"
               )

@@ -2,7 +2,7 @@ import { html, css, nothing } from "@umbraco-cms/backoffice/external/lit";
 import { customElement, state } from "@umbraco-cms/backoffice/external/lit";
 import { UmbModalBaseElement } from "@umbraco-cms/backoffice/modal";
 import { MerchelloApi } from "@api/merchello-api.js";
-import { formatCurrency } from "@shared/utils/formatting.js";
+import { formatCurrency, getCurrencyStep } from "@shared/utils/formatting.js";
 import { modalLayoutStyles } from "@shared/styles/modal-layout.styles.js";
 import type {
   ManualPaymentModalData,
@@ -125,6 +125,15 @@ export class MerchelloManualPaymentModalElement extends UmbModalBaseElement<
     const balanceDue = this.data?.balanceDue ?? 0;
     const currencyCode = this.data?.currencyCode;
     const currencySymbol = this.data?.currencySymbol;
+    const storeCurrencyCode = this.data?.storeCurrencyCode;
+    const storeCurrencySymbol = this.data?.storeCurrencySymbol;
+    const balanceDueInStoreCurrency = this.data?.balanceDueInStoreCurrency;
+    const isMultiCurrency = Boolean(
+      storeCurrencyCode &&
+      currencyCode &&
+      currencyCode.toUpperCase() !== storeCurrencyCode.toUpperCase()
+    );
+    const currencyStep = getCurrencyStep(currencyCode);
 
     return html`
       <umb-body-layout headline="Record Manual Payment">
@@ -139,25 +148,34 @@ export class MerchelloManualPaymentModalElement extends UmbModalBaseElement<
             : nothing}
 
           <div class="balance-info">
-            <span>Balance Due:</span>
-            <strong>${formatCurrency(balanceDue, currencyCode, currencySymbol)}</strong>
+            <span>Balance Due${currencyCode ? ` (${currencyCode})` : ""}:</span>
+            <div class="balance-values">
+              <strong>${formatCurrency(balanceDue, currencyCode, currencySymbol)}</strong>
+              ${isMultiCurrency && balanceDueInStoreCurrency != null && storeCurrencyCode
+                ? html`<small class="balance-store-equiv">≈ ${formatCurrency(balanceDueInStoreCurrency, storeCurrencyCode, storeCurrencySymbol)}</small>`
+                : nothing}
+            </div>
           </div>
 
           <div class="form-field">
-            <label for="amount">Amount *</label>
+            <label for="amount">Amount${currencyCode ? ` (${currencyCode})` : ""} *</label>
             <uui-input
               id="amount"
-              label="Amount"
+              label="Amount${currencyCode ? ` (${currencyCode})` : ""}"
               type="number"
-              min="0.01"
+              min=${currencyStep}
               max="${balanceDue}"
-              step="0.01"
+              step=${currencyStep}
               .value=${String(this._amount)}
               required
               @input=${(e: Event) => {
                 this._amount = parseFloat((e.target as HTMLInputElement).value) || 0;
               }}
-            ></uui-input>
+            >
+              ${currencySymbol
+                ? html`<span slot="prepend" style="padding: 0 8px; color: var(--uui-color-text-alt);">${currencySymbol}</span>`
+                : nothing}
+            </uui-input>
             ${this._amount > balanceDue
               ? html`
                   <div class="amount-warning" role="status" aria-live="polite">
@@ -253,6 +271,18 @@ export class MerchelloManualPaymentModalElement extends UmbModalBaseElement<
 
     .balance-info strong {
       font-size: 1.25rem;
+    }
+
+    .balance-values {
+      display: flex;
+      flex-direction: column;
+      align-items: flex-end;
+      gap: 2px;
+    }
+
+    .balance-store-equiv {
+      font-size: 0.75rem;
+      color: var(--uui-color-text-alt);
     }
 
     .form-field {

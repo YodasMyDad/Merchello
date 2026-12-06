@@ -36,6 +36,12 @@ public class RecordPaymentParameters
     public required decimal Amount { get; init; }
 
     /// <summary>
+    /// Optional ISO 4217 currency code reported by the payment provider or webhook.
+    /// When supplied, validated against the invoice's presentment currency (fail-closed on mismatch).
+    /// </summary>
+    public string? CurrencyCode { get; init; }
+
+    /// <summary>
     /// Optional description
     /// </summary>
     public string? Description { get; init; }

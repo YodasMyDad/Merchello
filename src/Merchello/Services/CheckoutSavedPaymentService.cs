@@ -231,15 +231,29 @@ public class CheckoutSavedPaymentService(
             transactionId = "saved_" + Convert.ToHexString(hashBytes)[..16].ToLowerInvariant();
         }
 
+        var recordedAmount = paymentResult.Amount.HasValue && paymentResult.Amount.Value > 0m
+            ? paymentResult.Amount.Value
+            : invoice.Total;
+        var hasSettlementData = !string.IsNullOrWhiteSpace(paymentResult.SettlementCurrency) ||
+                                paymentResult.SettlementExchangeRate.HasValue ||
+                                paymentResult.SettlementAmount.HasValue;
+
         var recordResult = await paymentService.RecordPaymentAsync(
             new RecordPaymentParameters
             {
                 InvoiceId = request.InvoiceId,
                 ProviderAlias = savedMethod.ProviderAlias,
+                MethodDisplayName = savedMethod.DisplayLabel,
                 TransactionId = transactionId,
                 IdempotencyKey = request.IdempotencyKey,
-                Amount = invoice.Total,
-                Description = $"Saved payment for Invoice #{invoice.InvoiceNumber}"
+                Amount = recordedAmount,
+                Description = $"Saved payment for Invoice #{invoice.InvoiceNumber}",
+                SettlementCurrencyCode = paymentResult.SettlementCurrency,
+                SettlementExchangeRate = paymentResult.SettlementExchangeRate,
+                SettlementAmount = paymentResult.SettlementAmount,
+                SettlementExchangeRateSource = hasSettlementData ? savedMethod.ProviderAlias : null,
+                RiskScore = paymentResult.RiskScore,
+                RiskScoreSource = paymentResult.RiskScoreSource
             },
             cancellationToken);
 

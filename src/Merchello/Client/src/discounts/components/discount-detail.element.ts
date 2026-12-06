@@ -24,6 +24,7 @@ import {
   DISCOUNT_CATEGORIES,
 } from "@discounts/types/discount.types.js";
 import { MerchelloApi } from "@api/merchello-api.js";
+import { getCurrencyStep } from "@shared/utils/formatting.js";
 import { getStoreSettings } from "@api/store-settings.js";
 import { navigateToDiscountsList, getDiscountsListHref, replaceToDiscountDetail } from "@shared/utils/navigation.js";
 import { badgeStyles } from "@shared/styles/badge.styles.js";
@@ -638,7 +639,7 @@ export class MerchelloDiscountDetailElement extends UmbElementMixin(LitElement) 
                     type="number"
                     min="0"
                     max=${this._discount?.valueType === DiscountValueType.Percentage ? "100" : ""}
-                    step="0.01"
+                    step=${this._discount?.valueType === DiscountValueType.Percentage ? "0.01" : getCurrencyStep()}
                     .value=${String(this._discount?.value ?? "")}
                     @input=${(e: Event) =>
                       this._handleInputChange("value", parseFloat((e.target as HTMLInputElement).value) || 0)}

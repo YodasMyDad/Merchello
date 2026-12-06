@@ -37,6 +37,12 @@ public class WebhookProcessingResult
     public decimal? Amount { get; init; }
 
     /// <summary>
+    /// ISO 4217 currency code of the transaction amount reported by the provider (e.g., "USD", "GBP", "JPY").
+    /// Used to validate against the invoice's presentment currency before recording payment.
+    /// </summary>
+    public string? CurrencyCode { get; init; }
+
+    /// <summary>
     /// Optional settlement/payout currency reported by provider.
     /// </summary>
     public string? SettlementCurrency { get; init; }
@@ -84,7 +90,8 @@ public class WebhookProcessingResult
         decimal? settlementAmount = null,
         decimal? riskScore = null,
         string? riskScoreSource = null,
-        string? eventId = null) => new()
+        string? eventId = null,
+        string? currencyCode = null) => new()
     {
         Success = true,
         EventType = eventType,
@@ -92,7 +99,8 @@ public class WebhookProcessingResult
         TransactionId = transactionId,
         InvoiceId = invoiceId,
         Amount = amount,
-        SettlementCurrency = settlementCurrency,
+        CurrencyCode = string.IsNullOrWhiteSpace(currencyCode) ? null : currencyCode.Trim().ToUpperInvariant(),
+        SettlementCurrency = string.IsNullOrWhiteSpace(settlementCurrency) ? null : settlementCurrency.Trim().ToUpperInvariant(),
         SettlementExchangeRate = settlementExchangeRate,
         SettlementAmount = settlementAmount,
         RiskScore = riskScore,

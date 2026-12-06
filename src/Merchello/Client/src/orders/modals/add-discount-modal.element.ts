@@ -4,7 +4,7 @@ import { UmbModalBaseElement } from "@umbraco-cms/backoffice/modal";
 import { DiscountValueType } from "@orders/types/order.types.js";
 import type { AddDiscountModalData, AddDiscountModalValue } from "@orders/modals/add-discount-modal.token.js";
 import { DiscountMethod, DiscountStatus, type DiscountListItemDto } from "@discounts/types/discount.types.js";
-import { formatNumber } from "@shared/utils/formatting.js";
+import { formatNumber, getCurrencyStep } from "@shared/utils/formatting.js";
 import { modalLayoutStyles } from "@shared/styles/modal-layout.styles.js";
 import { MerchelloApi } from "@api/merchello-api.js";
 
@@ -325,7 +325,9 @@ export class MerchelloAddDiscountModalElement extends UmbModalBaseElement<
                   .value=${this._discountValue.toString()}
                   @input=${this._handleDiscountValueChange}
                   min="0"
-                  step="0.01"
+                  step=${this._discountType === DiscountValueType.FixedAmount
+                    ? getCurrencyStep(this.data?.currencyCode)
+                    : "0.01"}
                 ></uui-input>
                 ${this._discountType === DiscountValueType.Percentage
                   ? html`<span class="suffix">%</span>`

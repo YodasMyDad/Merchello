@@ -673,6 +673,13 @@ public class UpsellEngine(
             {
                 exchangeRate = 1m / invoice.PricingExchangeRate.Value;
             }
+            else
+            {
+                // Fall back to store currency when no locked exchange rate exists so store prices aren't labeled with a foreign symbol
+                currencyCode = storeCurrencyCode;
+                currencyInfo = currencyService.GetCurrency(storeCurrencyCode);
+                currencySymbol = currencyInfo.Symbol;
+            }
         }
 
         var taxCountryCode = invoice.ShippingAddress?.CountryCode

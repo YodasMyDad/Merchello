@@ -53,6 +53,23 @@ public class ShippingQuoteService(
         return runtime.Merchello.StoreCurrencyCode;
     }
 
+    private string GetStoreCurrencyCodeSync()
+    {
+        if (_storeSettingsService == null)
+        {
+            return _settings.StoreCurrencyCode;
+        }
+
+        try
+        {
+            return _storeSettingsService.GetRuntimeSettings().Merchello.StoreCurrencyCode;
+        }
+        catch
+        {
+            return _settings.StoreCurrencyCode;
+        }
+    }
+
     public async Task<IReadOnlyCollection<ShippingRateQuote>> GetQuotesAsync(
         Basket basket,
         string countryCode,
@@ -72,7 +89,10 @@ public class ShippingQuoteService(
         }
 
         // Build cache key from basket contents and destination
-        var cacheKey = BuildCacheKey(basket, countryCode, regionCode, request.CurrencyCode);
+        var effectiveCurrency = !string.IsNullOrWhiteSpace(request.CurrencyCode)
+            ? request.CurrencyCode
+            : await GetStoreCurrencyCodeAsync(cancellationToken);
+        var cacheKey = BuildCacheKey(basket, countryCode, regionCode, effectiveCurrency);
 
         var quotes = await cacheService.GetOrCreateAsync(
             cacheKey,
@@ -413,7 +433,9 @@ public class ShippingQuoteService(
                 var markedUpCost = Math.Max(0m, sl.TotalCost * (1m + (markup / 100m)));
                 var roundingCurrency = !string.IsNullOrWhiteSpace(sl.CurrencyCode)
                     ? sl.CurrencyCode
-                    : request.CurrencyCode ?? _settings.StoreCurrencyCode;
+                    : !string.IsNullOrWhiteSpace(request.CurrencyCode)
+                        ? request.CurrencyCode
+                        : GetStoreCurrencyCodeSync();
                 filteredLevels.Add(new ShippingServiceLevel
                 {
                     ServiceCode = sl.ServiceCode,

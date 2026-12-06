@@ -7,6 +7,7 @@ import {
 } from "@umbraco-cms/backoffice/external/lit";
 import { UmbElementMixin } from "@umbraco-cms/backoffice/element-api";
 import { MerchelloApi } from "@api/merchello-api.js";
+import { getCurrencyCode, getStoreSettings } from "@api/store-settings.js";
 import { formatCurrency, formatPercent } from "@shared/utils/formatting.js";
 import type { DashboardStatsDto, OrderListItemDto, OrderColumnKey } from "@orders/types/order.types.js";
 import "@orders/components/order-table.element.js";
@@ -21,6 +22,9 @@ export class MerchelloStatsDashboardElement extends UmbElementMixin(LitElement) 
 
   @state()
   private _isLoading = true;
+
+  @state()
+  private _currencyCode = getCurrencyCode();
 
   #isConnected = false;
 
@@ -38,14 +42,19 @@ export class MerchelloStatsDashboardElement extends UmbElementMixin(LitElement) 
   private async _loadData(): Promise<void> {
     this._isLoading = true;
 
-    // Load both in parallel
-    const [statsResult, ordersResult] = await Promise.all([
+    // Load store settings and dashboard data in parallel
+    const [settings, statsResult, ordersResult] = await Promise.all([
+      getStoreSettings(),
       MerchelloApi.getDashboardStats(),
       MerchelloApi.getOrders({ pageSize: 15, sortBy: "date", sortDir: "desc" }),
     ]);
 
     // Prevent state updates if component was disconnected during async operation
     if (!this.#isConnected) return;
+
+    if (settings?.currencyCode) {
+      this._currencyCode = settings.currencyCode;
+    }
 
     if (statsResult.data) {
       this._stats = statsResult.data;
@@ -100,7 +109,7 @@ export class MerchelloStatsDashboardElement extends UmbElementMixin(LitElement) 
         </uui-box>
 
         <uui-box headline="Revenue">
-          <div class="stat-value">${formatCurrency(this._stats?.revenueThisMonth ?? 0)}</div>
+          <div class="stat-value">${formatCurrency(this._stats?.revenueThisMonth ?? 0, this._currencyCode)}</div>
           <div class="stat-label">This Month</div>
           <div class="stat-change ${this._getChangeClass(this._stats?.revenueChangePercent ?? 0)}">
             ${formatPercent(this._stats?.revenueChangePercent ?? 0)} from last month

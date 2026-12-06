@@ -251,9 +251,22 @@ export class MerchelloOutstandingListElement extends UmbElementMixin(LitElement)
   }
 
   private _getSelectedTotal(): number {
-    return this._getSelectedInvoices().reduce(
-      (sum, invoice) => sum + (invoice.balanceDue ?? invoice.total),
-      0
+    return this._getSelectedInvoices().reduce((sum, invoice) => {
+      const storeAmount =
+        invoice.balanceDueInStoreCurrency ??
+        (invoice.isMultiCurrency
+          ? (invoice.totalInStoreCurrency ?? 0)
+          : (invoice.balanceDue ?? invoice.total));
+      return sum + storeAmount;
+    }, 0);
+  }
+
+  private _hasMultiCurrencySelection(): boolean {
+    return this._getSelectedInvoices().some(
+      (invoice) =>
+        invoice.isMultiCurrency ||
+        (invoice.currencyCode &&
+          invoice.currencyCode.toUpperCase() !== this._currencyCode.toUpperCase())
     );
   }
 
@@ -361,13 +374,15 @@ export class MerchelloOutstandingListElement extends UmbElementMixin(LitElement)
 
   private _renderSelectionBar(): unknown {
     if (this._selectedInvoiceIds.size === 0) return nothing;
+    const isMultiCurrencySelection = this._hasMultiCurrencySelection();
 
     return html`
       <div class="selection-bar">
         <div class="selection-meta">
           <span class="selection-count">${this._selectedInvoiceIds.size} selected</span>
           <span class="selection-total"
-            >${formatCurrency(this._getSelectedTotal(), this._currencyCode)} total</span
+            >${isMultiCurrencySelection ? "≈ " : ""}${formatCurrency(this._getSelectedTotal(), this._currencyCode)}
+            ${isMultiCurrencySelection ? `(${this._currencyCode} total)` : "total"}</span
           >
         </div>
         <uui-button
@@ -451,7 +466,17 @@ export class MerchelloOutstandingListElement extends UmbElementMixin(LitElement)
         </uui-table-cell>
         <uui-table-cell>${invoice.customerName || "Unknown customer"}</uui-table-cell>
         <uui-table-cell class="amount-cell">
-          ${formatCurrency(amount, this._currencyCode)}
+          <div class="amount-primary">
+            ${formatCurrency(amount, invoice.currencyCode || this._currencyCode, invoice.currencySymbol)}
+            ${invoice.isMultiCurrency
+              ? html`<span class="currency-badge">${invoice.currencyCode}</span>`
+              : nothing}
+          </div>
+          ${invoice.isMultiCurrency && invoice.balanceDueInStoreCurrency != null
+            ? html`<div class="amount-store-equivalent">
+                ≈ ${formatCurrency(invoice.balanceDueInStoreCurrency, invoice.storeCurrencyCode || this._currencyCode, invoice.storeCurrencySymbol)}
+              </div>`
+            : nothing}
         </uui-table-cell>
         <uui-table-cell>
           ${invoice.dueDate
@@ -579,6 +604,27 @@ export class MerchelloOutstandingListElement extends UmbElementMixin(LitElement)
       background: var(--uui-color-surface);
       border: 1px solid var(--uui-color-border);
       border-radius: var(--uui-border-radius);
+    }
+
+    .amount-primary {
+      display: flex;
+      align-items: center;
+      gap: var(--uui-size-space-2);
+    }
+
+    .currency-badge {
+      padding: 1px 6px;
+      border: 1px solid var(--uui-color-border);
+      border-radius: 999px;
+      font-size: 0.7rem;
+      font-weight: 500;
+      color: var(--uui-color-text-alt);
+    }
+
+    .amount-store-equivalent {
+      font-size: 0.75rem;
+      font-weight: 400;
+      color: var(--uui-color-text-alt);
     }
 
     .selection-meta {

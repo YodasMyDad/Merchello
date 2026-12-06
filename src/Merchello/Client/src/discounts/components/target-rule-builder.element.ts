@@ -5,6 +5,7 @@ import { UMB_MODAL_MANAGER_CONTEXT, type UmbModalManagerContext } from "@umbraco
 import type { DiscountTargetRuleEdit } from "@discounts/types/discount.types.js";
 import { DiscountTargetType } from "@discounts/types/discount.types.js";
 import { MERCHELLO_PRODUCT_PICKER_MODAL } from "@shared/product-picker/product-picker-modal.token.js";
+import { getCurrencyCode, getCurrencySymbol } from "@api/store-settings.js";
 import { MERCHELLO_COLLECTION_PICKER_MODAL } from "@collections/modals/collection-picker-modal.token.js";
 import { MERCHELLO_PRODUCT_TYPE_PICKER_MODAL } from "@product-types/modals/product-type-picker-modal.token.js";
 import { MERCHELLO_SUPPLIER_PICKER_MODAL } from "@suppliers/modals/supplier-picker-modal.token.js";
@@ -119,7 +120,8 @@ export class MerchelloTargetRuleBuilderElement extends UmbElementMixin(LitElemen
     const modal = this.#modalManager.open(this, MERCHELLO_PRODUCT_PICKER_MODAL, {
       data: {
         config: {
-          currencySymbol: "",
+          currencySymbol: getCurrencySymbol(),
+          currencyCode: getCurrencyCode(),
           excludeProductIds: rule.targetIds ?? [],
         },
       },

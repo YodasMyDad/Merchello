@@ -3,6 +3,9 @@ using Merchello.AI.Security;
 using Merchello.Core.Discounts.Models;
 using Merchello.Core.Discounts.Services.Interfaces;
 using Merchello.Core.Discounts.Services.Parameters;
+using Merchello.Core.Settings.Services.Interfaces;
+using Merchello.Core.Shared.Models;
+using Microsoft.Extensions.Options;
 using Umbraco.AI.Core.Tools;
 
 namespace Merchello.AI.Tools;
@@ -17,7 +20,9 @@ namespace Merchello.AI.Tools;
     Tags = ["merchello", "discounts", "promotions", "vouchers"])]
 public sealed class GetDiscountsTool(
     IMerchelloAIToolAuthorizer authorizer,
-    IDiscountService discountService) : AIToolBase<GetDiscountsArgs>
+    IDiscountService discountService,
+    IOptions<MerchelloSettings>? merchelloSettings = null,
+    IMerchelloStoreSettingsService? storeSettingsService = null) : AIToolBase<GetDiscountsArgs>
 {
     public override string Description =>
         "Lists Merchello discounts and voucher codes with optional search and status filtering (Draft, Active, Scheduled, Expired, Disabled).";
@@ -61,11 +66,16 @@ public sealed class GetDiscountsTool(
             },
             cancellationToken);
 
+        var storeCurrencyCode = storeSettingsService != null
+            ? (await storeSettingsService.GetRuntimeSettingsAsync(cancellationToken)).Merchello.StoreCurrencyCode
+            : merchelloSettings?.Value.StoreCurrencyCode;
+
         return new
         {
             page = result.PageIndex,
             totalPages = result.TotalPages,
             totalItems = result.TotalItems,
+            storeCurrencyCode,
             items = result.Items.Select(d => new
             {
                 discountId = d.Id,
@@ -77,6 +87,7 @@ public sealed class GetDiscountsTool(
                 code = d.Code,
                 valueType = d.ValueType.ToString(),
                 value = d.Value,
+                currencyCode = storeCurrencyCode,
                 startsAtUtc = d.StartsAt,
                 endsAtUtc = d.EndsAt,
                 totalUsageLimit = d.TotalUsageLimit,

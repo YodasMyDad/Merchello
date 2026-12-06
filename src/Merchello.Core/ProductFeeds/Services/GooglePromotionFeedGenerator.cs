@@ -31,16 +31,22 @@ public class GooglePromotionFeedGenerator(
     {
         cancellationToken.ThrowIfCancellationRequested();
         var warnings = new List<string>();
-        var effectiveStore = await ResolveEffectiveStoreSettingsAsync(cancellationToken);
+        var effectiveMerchello = await ResolveEffectiveMerchelloSettingsAsync(cancellationToken);
+        var effectiveStore = effectiveMerchello.Store ?? settings.Value.Store ?? new StoreSettings();
         var baseUrl = ResolveBaseUrl(effectiveStore);
-        var storeCurrency = settings.Value.StoreCurrencyCode.Trim().ToUpperInvariant();
+        var storeCurrency = effectiveMerchello.StoreCurrencyCode.Trim().ToUpperInvariant();
         var feedCurrency = feed.CurrencyCode.Trim().ToUpperInvariant();
         var storeName = ResolveStoreName(effectiveStore);
 
         var conversionRate = 1m;
-        if (!string.Equals(storeCurrency, feedCurrency, StringComparison.OrdinalIgnoreCase) &&
-            exchangeRateCache != null)
+        if (!string.Equals(storeCurrency, feedCurrency, StringComparison.OrdinalIgnoreCase))
         {
+            if (exchangeRateCache == null)
+            {
+                throw new InvalidOperationException(
+                    $"Exchange rate cache is unavailable to convert {storeCurrency} to {feedCurrency} for promotions feed '{feed.Name}'.");
+            }
+
             conversionRate = await exchangeRateCache.GetRateAsync(storeCurrency, feedCurrency, cancellationToken) ?? 0m;
             if (conversionRate <= 0m)
             {
@@ -127,7 +133,8 @@ public class GooglePromotionFeedGenerator(
             else
             {
                 var convertedAmount = currencyService.Round(promotion.AmountOff!.Value * conversionRate, feedCurrency);
-                item.Add(new XElement(g + "money_off_amount", $"{convertedAmount.ToString("0.00", CultureInfo.InvariantCulture)} {feedCurrency}"));
+                var decimalPlaces = currencyService.GetDecimalPlaces(feedCurrency);
+                item.Add(new XElement(g + "money_off_amount", $"{convertedAmount.ToString($"F{decimalPlaces}", CultureInfo.InvariantCulture)} {feedCurrency}"));
             }
 
             channel.Add(item);
@@ -176,9 +183,9 @@ public class GooglePromotionFeedGenerator(
         return "https://localhost";
     }
 
-    private async Task<StoreSettings> ResolveEffectiveStoreSettingsAsync(CancellationToken cancellationToken)
+    private async Task<MerchelloSettings> ResolveEffectiveMerchelloSettingsAsync(CancellationToken cancellationToken)
     {
-        var fallback = settings.Value.Store ?? new StoreSettings();
+        var fallback = settings.Value;
         if (_storeSettingsService == null)
         {
             return fallback;
@@ -187,7 +194,7 @@ public class GooglePromotionFeedGenerator(
         try
         {
             var runtime = await _storeSettingsService.GetRuntimeSettingsAsync(cancellationToken);
-            return runtime.Merchello.Store ?? fallback;
+            return runtime.Merchello ?? fallback;
         }
         catch (Exception ex)
         {

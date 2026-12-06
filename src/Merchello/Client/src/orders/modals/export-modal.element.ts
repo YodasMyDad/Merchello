@@ -3,7 +3,7 @@ import { customElement, state } from "@umbraco-cms/backoffice/external/lit";
 import { UmbModalBaseElement } from "@umbraco-cms/backoffice/modal";
 import { MerchelloApi } from "@api/merchello-api.js";
 import { generateCsv, downloadCsv, formatDateForCsv, type CsvColumn } from "@shared/utils/index.js";
-import { formatNumber } from "@shared/utils/formatting.js";
+import { getCurrencyDecimalPlaces } from "@shared/utils/formatting.js";
 import type { OrderExportItemDto } from "@orders/types/order.types.js";
 import type { ExportModalData, ExportModalValue } from "@orders/modals/export-modal.token.js";
 import { modalLayoutStyles } from "@shared/styles/modal-layout.styles.js";
@@ -31,6 +31,18 @@ export class MerchelloExportModalElement extends UmbModalBaseElement<
 
   private _formatDateForInput(date: Date): string {
     return date.toISOString().split("T")[0];
+  }
+
+  private _formatCsvAmount(value: number | null | undefined, currencyCode?: string): string {
+    if (value == null || !Number.isFinite(value)) {
+      return "";
+    }
+    const decimals = getCurrencyDecimalPlaces(currencyCode);
+    return new Intl.NumberFormat("en-US", {
+      minimumFractionDigits: decimals,
+      maximumFractionDigits: decimals,
+      useGrouping: false,
+    }).format(value);
   }
 
   private async _handleExport(): Promise<void> {
@@ -68,16 +80,50 @@ export class MerchelloExportModalElement extends UmbModalBaseElement<
       return;
     }
 
-    // Define CSV columns
+    // Define CSV columns (both invoice/presentment currency and store currency for multi-currency accounting)
     const columns: CsvColumn<OrderExportItemDto>[] = [
       { header: "Inv #", accessor: (item) => item.invoiceNumber },
       { header: "Inv Date", accessor: (item) => formatDateForCsv(item.invoiceDate) },
       { header: "Payment Status", accessor: (item) => item.paymentStatus },
       { header: "Billing Name", accessor: (item) => item.billingName },
-      { header: "Product Sub Total", accessor: (item) => formatNumber(item.subTotal, 2) },
-      { header: "Tax", accessor: (item) => formatNumber(item.tax, 2) },
-      { header: "Shipping", accessor: (item) => formatNumber(item.shipping, 2) },
-      { header: "Total", accessor: (item) => formatNumber(item.total, 2) },
+      { header: "Currency", accessor: (item) => item.currencyCode },
+      { header: "Product Sub Total", accessor: (item) => this._formatCsvAmount(item.subTotal, item.currencyCode) },
+      { header: "Tax", accessor: (item) => this._formatCsvAmount(item.tax, item.currencyCode) },
+      { header: "Shipping", accessor: (item) => this._formatCsvAmount(item.shipping, item.currencyCode) },
+      { header: "Total", accessor: (item) => this._formatCsvAmount(item.total, item.currencyCode) },
+      { header: "Store Currency", accessor: (item) => item.storeCurrencyCode },
+      {
+        header: "Product Sub Total (Store)",
+        accessor: (item) =>
+          this._formatCsvAmount(
+            item.subTotalInStoreCurrency ?? (item.currencyCode === item.storeCurrencyCode ? item.subTotal : null),
+            item.storeCurrencyCode
+          ),
+      },
+      {
+        header: "Tax (Store)",
+        accessor: (item) =>
+          this._formatCsvAmount(
+            item.taxInStoreCurrency ?? (item.currencyCode === item.storeCurrencyCode ? item.tax : null),
+            item.storeCurrencyCode
+          ),
+      },
+      {
+        header: "Shipping (Store)",
+        accessor: (item) =>
+          this._formatCsvAmount(
+            item.shippingInStoreCurrency ?? (item.currencyCode === item.storeCurrencyCode ? item.shipping : null),
+            item.storeCurrencyCode
+          ),
+      },
+      {
+        header: "Total (Store)",
+        accessor: (item) =>
+          this._formatCsvAmount(
+            item.totalInStoreCurrency ?? (item.currencyCode === item.storeCurrencyCode ? item.total : null),
+            item.storeCurrencyCode
+          ),
+      },
     ];
 
     // Generate and download CSV
@@ -109,7 +155,8 @@ export class MerchelloExportModalElement extends UmbModalBaseElement<
 
           <p class="description">
             Export orders within a date range to CSV format. The export includes invoice number,
-            date, payment status, billing name, subtotal, tax, shipping, and total.
+            date, payment status, billing name, currency, subtotal, tax, shipping, and total in
+            both invoice and store currencies.
           </p>
 
           <div class="form-field">

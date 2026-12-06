@@ -9,7 +9,7 @@ import {
 import { UmbElementMixin } from "@umbraco-cms/backoffice/element-api";
 import { Chart, registerables } from "chart.js";
 import type { TimeSeriesDataPointDto } from "@analytics/types/analytics.types.js";
-import { formatNumber } from "@shared/utils/formatting.js";
+import { formatNumber, getCurrencyDecimalPlaces } from "@shared/utils/formatting.js";
 
 // Register all Chart.js components
 Chart.register(...registerables);
@@ -21,6 +21,9 @@ export class MerchelloAnalyticsLineChart extends UmbElementMixin(LitElement) {
 
   @property({ type: String })
   valuePrefix = "";
+
+  @property({ type: String })
+  currencyCode = "";
 
   @property({ type: Array })
   data: TimeSeriesDataPointDto[] = [];
@@ -213,7 +216,8 @@ export class MerchelloAnalyticsLineChart extends UmbElementMixin(LitElement) {
     if (value >= 1000) {
       return formatNumber(value / 1000, 1) + "K";
     }
-    return formatNumber(value, 2);
+    const decimals = this.currencyCode ? getCurrencyDecimalPlaces(this.currencyCode) : 2;
+    return formatNumber(value, decimals);
   }
 
   /**

@@ -10,6 +10,8 @@ import type {
 } from "../types/payment-adapter.types.js";
 import {
   fetchWithTimeout,
+  formatFixedSdkAmount,
+  getCurrencyDecimalPlaces,
   getCustomerContext,
   getVaultSettings,
   loadScript,
@@ -88,6 +90,8 @@ async function run3dsVerification(
   const config = (currentSession?.sdkConfiguration ?? {}) as {
     threeDSecureEnabled?: boolean;
     amount?: string | number;
+    currency?: string;
+    currencyCode?: string;
   };
   if (!config.threeDSecureEnabled) {
     return tokenizeResult.nonce ?? "";
@@ -102,10 +106,13 @@ async function run3dsVerification(
   const shipping = options.shippingAddress ?? ctx?.shippingAddress;
   const email = options.email ?? ctx?.email ?? "";
 
+  const currencyCode = config.currencyCode || config.currency || ctx?.currency;
+  const decimals = getCurrencyDecimalPlaces(currencyCode, 2);
+
   const request: Record<string, unknown> = {
     nonce: tokenizeResult.nonce,
     bin: tokenizeResult.bin,
-    amount: String(config.amount ?? ctx?.amount ?? "0"),
+    amount: formatFixedSdkAmount(config.amount ?? ctx?.amount ?? 0, decimals),
     email,
     billingAddress: map3dsAddress(billing),
     shippingAddress: map3dsAddress(shipping),
