@@ -1,4 +1,5 @@
 using System.Text.Json;
+using Merchello.Models;
 using Microsoft.Extensions.Logging;
 using Umbraco.Cms.Core.Models.Editors;
 using Umbraco.Cms.Core.Models.PublishedContent;
@@ -31,6 +32,7 @@ public class MerchelloPublishedElementFactory(
         Guid elementKey,
         Dictionary<string, object?> propertyValues)
     {
+        _ = variationContextAccessor;
         // Workaround for Umbraco bug: PublishedContentTypeCache.Get(itemType, alias) does not
         // handle PublishedItemType.Element, but Get(itemType, key) does.
         // Look up the element type by alias to get its Key, then use key-based lookup.
@@ -55,24 +57,20 @@ public class MerchelloPublishedElementFactory(
             return null;
         }
 
-        var variationContext = variationContextAccessor.VariationContext
-            ?? new VariationContext();
-
         try
         {
             // Stored values are captured in editor format. Convert to source format first
-            // so PublishedElement value converters see the same data shape as Umbraco content.
+            // so value converters see the same data shape as Umbraco content.
             var sourceValues = NormalizeSourceValues(
                 publishedContentType,
                 propertyValues,
                 elementKey);
 
-            return new PublishedElement(
+            return new MerchelloPublishedElement(
                 publishedContentType,
                 elementKey,
                 sourceValues,
-                previewing: false,
-                variationContext);
+                previewing: false);
         }
         catch (Exception ex)
         {

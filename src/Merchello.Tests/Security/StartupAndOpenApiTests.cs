@@ -1,18 +1,14 @@
 using System.Reflection;
-using Asp.Versioning;
 using Merchello.AI.DependencyInjection;
 using Merchello.AI.EntityAdapters;
 using Merchello.AI.Security;
 using Merchello.Authorization;
-using Merchello.Composers;
 using Merchello.Controllers;
 using Merchello.Presence;
+using Merchello.Tests.TestInfrastructure;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
-using Microsoft.AspNetCore.Mvc.ApiExplorer;
-using Microsoft.AspNetCore.Mvc.Controllers;
 using Microsoft.Extensions.DependencyInjection;
-using Microsoft.Extensions.Options;
 using Moq;
 using Shouldly;
 using Umbraco.AI.Core.EntityAdapter;
@@ -49,31 +45,13 @@ public class StartupAndOpenApiTests
     }
 
     [Fact]
-    public void CustomOperationHandler_GeneratesDistinctOperationIdsForSameActionNameAcrossControllers()
+    public void AddMerchelloHostIntegration_RegistersBackOfficeAndStorefrontOpenApiDocuments()
     {
-        var handler = new CustomOperationHandler(Options.Create(new ApiVersioningOptions()));
+        var startupText = StartupSourceReader.ReadAllRegistrationSources();
 
-        var addressProvidersApi = CreateApiDescription(
-            typeof(AddressLookupProvidersApiController),
-            nameof(AddressLookupProvidersApiController.GetProviders),
-            httpMethod: "GET",
-            relativePath: "umbraco/api/v1/address-lookup-providers");
-
-        var taxProvidersApi = CreateApiDescription(
-            typeof(TaxProvidersApiController),
-            nameof(TaxProvidersApiController.GetProviders),
-            httpMethod: "GET",
-            relativePath: "umbraco/api/v1/tax-providers");
-
-        handler.CanHandle(addressProvidersApi).ShouldBeTrue();
-        handler.CanHandle(taxProvidersApi).ShouldBeTrue();
-
-        var addressOpId = handler.Handle(addressProvidersApi);
-        var taxOpId = handler.Handle(taxProvidersApi);
-
-        addressOpId.ShouldNotBeNullOrWhiteSpace();
-        taxOpId.ShouldNotBeNullOrWhiteSpace();
-        addressOpId.ShouldNotBe(taxOpId);
+        startupText.ShouldContain("AddBackOfficeOpenApiDocument(Core.Constants.ApiName");
+        startupText.ShouldContain(".WithBackOfficeAuthentication()");
+        startupText.ShouldContain("AddBackOfficeOpenApiDocument(Core.Constants.StorefrontApiName");
     }
 
     [Fact]
@@ -100,28 +78,5 @@ public class StartupAndOpenApiTests
         adapterBuilder.Has<MerchelloDiscountEntityAdapter>().ShouldBeTrue();
         adapterBuilder.Has<MerchelloEmailEntityAdapter>().ShouldBeTrue();
         adapterBuilder.Has<MerchelloUpsellEntityAdapter>().ShouldBeTrue();
-    }
-
-    private static ApiDescription CreateApiDescription(
-        Type controllerType,
-        string actionName,
-        string httpMethod,
-        string relativePath)
-    {
-        var methodInfo = controllerType.GetMethod(actionName);
-        methodInfo.ShouldNotBeNull($"Expected method '{actionName}' on '{controllerType.Name}'.");
-
-        return new ApiDescription
-        {
-            HttpMethod = httpMethod,
-            RelativePath = relativePath,
-            ActionDescriptor = new ControllerActionDescriptor
-            {
-                ControllerTypeInfo = controllerType.GetTypeInfo(),
-                ControllerName = controllerType.Name.Replace("Controller", string.Empty, StringComparison.Ordinal),
-                ActionName = actionName,
-                MethodInfo = methodInfo
-            }
-        };
     }
 }

@@ -600,7 +600,7 @@ public class StatementServiceTests : IDisposable
         mock.Setup(p => p.CreateScope(It.IsAny<RepositoryCacheMode>(), It.IsAny<bool?>()))
             .Returns(() =>
             {
-                var scopeMock = new Mock<IEfCoreScope<MerchelloDbContext>>();
+                var scopeMock = new Mock<IEFCoreScope<MerchelloDbContext>>();
 
                 // Register all return types used by StatementService
                 scopeMock.Setup(s => s.ExecuteWithContextAsync(It.IsAny<Func<MerchelloDbContext, Task<CustomerStatementDto>>>()))

@@ -216,7 +216,7 @@ export class MerchelloTreeDataSource extends UmbControllerBase implements UmbTre
       },
     ];
 
-    return { data: { items: rootItems, total: rootItems.length } };
+    return { data: { items: rootItems, total: rootItems.length, totalBefore: 0, totalAfter: 0 } };
   }
 
   async getChildrenOf(args: UmbTreeChildrenOfRequestArgs) {
@@ -243,7 +243,7 @@ export class MerchelloTreeDataSource extends UmbControllerBase implements UmbTre
           ancestors: ORDERS_ANCESTORS,
         },
       ];
-      return { data: { items: children, total: children.length } };
+      return { data: { items: children, total: children.length, totalBefore: 0, totalAfter: 0 } };
     }
     if (args.parent.unique === "products") {
       const children: MerchelloTreeItemModel[] = [
@@ -268,9 +268,9 @@ export class MerchelloTreeDataSource extends UmbControllerBase implements UmbTre
           ancestors: PRODUCTS_ANCESTORS,
         },
       ];
-      return { data: { items: children, total: children.length } };
+      return { data: { items: children, total: children.length, totalBefore: 0, totalAfter: 0 } };
     }
-    return { data: { items: [], total: 0 } };
+    return { data: { items: [], total: 0, totalBefore: 0, totalAfter: 0 } };
   }
 
   async getAncestorsOf(args: UmbTreeAncestorsOfRequestArgs) {

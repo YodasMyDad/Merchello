@@ -810,7 +810,7 @@ public class ServiceTestFixture : IDisposable
             .Returns(() =>
             {
                 var dbContext = dbContextFactory();
-                var scopeMock = new Mock<IEfCoreScope<MerchelloDbContext>>();
+                var scopeMock = new Mock<IEFCoreScope<MerchelloDbContext>>();
 
                 // Setup value-returning overloads for common return types
                 // NOTE: Intentionally NOT setting up ExecuteWithContextAsync<Task> - that pattern

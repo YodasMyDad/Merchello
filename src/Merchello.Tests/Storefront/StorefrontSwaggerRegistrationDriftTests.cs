@@ -17,7 +17,7 @@ public class StorefrontSwaggerRegistrationDriftTests
     {
         var startupText = StartupSourceReader.ReadAllRegistrationSources();
 
-        startupText.ShouldContain("SwaggerDoc(Core.Constants.StorefrontApiName");
+        startupText.ShouldContain("AddBackOfficeOpenApiDocument(Core.Constants.StorefrontApiName");
     }
 
     [Fact]

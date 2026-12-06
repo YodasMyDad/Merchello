@@ -196,7 +196,7 @@ internal static partial class MerchelloBuilderExtensions
 
         if (merchelloSettings.EnableProductRendering)
         {
-            builder.ContentFinders().InsertAfter<ContentFinderByUrlNew, ProductContentFinder>();
+            builder.ContentFinders().InsertAfter<ContentFinderByUrl, ProductContentFinder>();
 
             if (merchelloSettings.EnableCheckout)
             {
@@ -205,7 +205,7 @@ internal static partial class MerchelloBuilderExtensions
         }
         else if (merchelloSettings.EnableCheckout)
         {
-            builder.ContentFinders().InsertAfter<ContentFinderByUrlNew, CheckoutContentFinder>();
+            builder.ContentFinders().InsertAfter<ContentFinderByUrl, CheckoutContentFinder>();
         }
 
         return builder;

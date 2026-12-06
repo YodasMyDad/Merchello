@@ -741,7 +741,7 @@ public class FulfilmentService(
     }
 
     private async Task<FulfilmentProviderConfiguration?> ResolveProviderForWarehouseInternalAsync(
-        IEfCoreScope<MerchelloDbContext> scope,
+        IEFCoreScope<MerchelloDbContext> scope,
         Guid warehouseId,
         CancellationToken cancellationToken)
     {
@@ -792,7 +792,7 @@ public class FulfilmentService(
     }
 
     private async Task<FulfilmentOrderRequest> BuildFulfilmentRequestInternalAsync(
-        IEfCoreScope<MerchelloDbContext> scope,
+        IEFCoreScope<MerchelloDbContext> scope,
         Order order,
         FulfilmentProviderConfiguration providerConfig,
         CancellationToken cancellationToken)
@@ -1031,7 +1031,7 @@ public class FulfilmentService(
     }
 
     private async Task UpdateOrderShipmentStatusInternalAsync(
-        IEfCoreScope<MerchelloDbContext> scope,
+        IEFCoreScope<MerchelloDbContext> scope,
         Order order,
         CancellationToken cancellationToken)
     {

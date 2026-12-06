@@ -459,7 +459,7 @@ public class ProductSyncServiceIntegrationTests
             .Returns(() =>
             {
                 var dbContext = dbContextFactory();
-                var scopeMock = new Mock<IEfCoreScope<MerchelloDbContext>>();
+                var scopeMock = new Mock<IEFCoreScope<MerchelloDbContext>>();
 
                 scopeMock
                     .Setup(s => s.ExecuteWithContextAsync(It.IsAny<Func<MerchelloDbContext, Task<bool>>>()))

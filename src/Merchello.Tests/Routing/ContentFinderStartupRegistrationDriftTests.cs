@@ -40,7 +40,7 @@ public class ContentFinderStartupRegistrationDriftTests
         var startupText = StartupSourceReader.ReadAllRegistrationSources();
 
         var productAfterUmbracoPattern = new Regex(
-            @"InsertAfter<\s*ContentFinderByUrlNew\s*,\s*ProductContentFinder\s*>",
+            @"InsertAfter<\s*ContentFinderByUrl\s*,\s*ProductContentFinder\s*>",
             RegexOptions.Compiled);
 
         var checkoutAfterProductPattern = new Regex(
@@ -48,16 +48,16 @@ public class ContentFinderStartupRegistrationDriftTests
             RegexOptions.Compiled);
 
         var checkoutAfterUmbracoPattern = new Regex(
-            @"InsertAfter<\s*ContentFinderByUrlNew\s*,\s*CheckoutContentFinder\s*>",
+            @"InsertAfter<\s*ContentFinderByUrl\s*,\s*CheckoutContentFinder\s*>",
             RegexOptions.Compiled);
 
         productAfterUmbracoPattern.IsMatch(startupText).ShouldBeTrue(
-            "Startup must register ProductContentFinder after ContentFinderByUrlNew.");
+            "Startup must register ProductContentFinder after ContentFinderByUrl.");
 
         checkoutAfterProductPattern.IsMatch(startupText).ShouldBeTrue(
             "Startup must register CheckoutContentFinder after ProductContentFinder when both integrated renderers are enabled.");
 
         checkoutAfterUmbracoPattern.IsMatch(startupText).ShouldBeTrue(
-            "Startup must register CheckoutContentFinder after ContentFinderByUrlNew when product rendering is disabled.");
+            "Startup must register CheckoutContentFinder after ContentFinderByUrl when product rendering is disabled.");
     }
 }

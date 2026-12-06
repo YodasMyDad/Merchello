@@ -10,7 +10,7 @@ on:
       ref:
         description: "Git ref to release from (example: v17/main or v18/main)"
         required: false
-        default: "v17/main"
+        default: "v18/main"
         type: string
 
 jobs:

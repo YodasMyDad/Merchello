@@ -4,11 +4,11 @@
     <!-- Merchello.Site is copied verbatim into Merchello.StarterSite.Template as a standalone project,
          so it must keep explicit inline PackageReference versions. -->
     <ManagePackageVersionsCentrally Condition="'$(MSBuildProjectName)' != 'Merchello.Site' AND '$(MSBuildProjectName)' != 'Merchello.StarterSite.Template'">true</ManagePackageVersionsCentrally>
-    <UmbracoCmsPackageVersion Condition="'$(UmbracoCmsPackageVersion)' == ''">[17.4.0, 18.0.0)</UmbracoCmsPackageVersion>
-    <UmbracoAiPackageVersion Condition="'$(UmbracoAiPackageVersion)' == ''">[17.9.0, 18.0.0)</UmbracoAiPackageVersion>
+    <UmbracoCmsPackageVersion Condition="'$(UmbracoCmsPackageVersion)' == ''">[18.0.0, 19.0.0)</UmbracoCmsPackageVersion>
+    <UmbracoAiPackageVersion Condition="'$(UmbracoAiPackageVersion)' == ''">[18.9.0, 19.0.0)</UmbracoAiPackageVersion>
   </PropertyGroup>
 
-  <!-- Umbraco CMS v17 (bounded major range matching Umbraco enterprise package standards; 17.4.0+ for shareUmbracoConnection) -->
+  <!-- Umbraco CMS v18 (bounded major range matching Umbraco enterprise package standards) -->
   <ItemGroup>
     <PackageVersion Include="Umbraco.Cms.Core" Version="$(UmbracoCmsPackageVersion)" />
     <PackageVersion Include="Umbraco.Cms.Persistence.EFCore" Version="$(UmbracoCmsPackageVersion)" />
@@ -18,7 +18,7 @@
     <PackageVersion Include="Umbraco.Cms.Api.Management" Version="$(UmbracoCmsPackageVersion)" />
   </ItemGroup>
 
-  <!-- Umbraco.AI v17 (companion package Umbraco.Community.Merchello.AI) -->
+  <!-- Umbraco.AI v18 (companion package Umbraco.Community.Merchello.AI) -->
   <ItemGroup>
     <PackageVersion Include="Umbraco.AI.Core" Version="$(UmbracoAiPackageVersion)" />
   </ItemGroup>

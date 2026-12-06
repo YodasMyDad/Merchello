@@ -9,9 +9,8 @@ using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc.Razor;
 using Microsoft.AspNetCore.RateLimiting;
 using Microsoft.Extensions.DependencyInjection;
-using Microsoft.OpenApi;
-using Swashbuckle.AspNetCore.SwaggerGen;
 using Umbraco.Cms.Api.Common.OpenApi;
+using Umbraco.Cms.Api.Management.OpenApi;
 using Umbraco.Cms.Core.DependencyInjection;
 using Umbraco.Cms.Web.Common.ApplicationBuilder;
 
@@ -84,30 +83,22 @@ internal static partial class MerchelloBuilderExtensions
             options.ViewLocationFormats.Add("/App_Plugins/Merchello/Views/Emails/Shared/{0}.cshtml");
         });
 
-        builder.Services.AddSingleton<IOperationIdHandler, CustomOperationHandler>();
-        builder.Services.Configure<SwaggerGenOptions>(opt =>
-        {
-            if (!opt.SwaggerGeneratorOptions.SwaggerDocs.ContainsKey(Core.Constants.ApiName))
-            {
-                opt.SwaggerDoc(Core.Constants.ApiName, new OpenApiInfo
-                {
-                    Title = "Merchello Backoffice API",
-                    Version = "1.0",
-                });
-            }
+        builder.AddBackOfficeOpenApiDocument(Core.Constants.ApiName, doc => doc
+            .WithTitle("Merchello Backoffice API")
+            .WithUiTitle("Merchello Backoffice API")
+            .WithBackOfficeAuthentication());
 
-            if (!opt.SwaggerGeneratorOptions.SwaggerDocs.ContainsKey(Core.Constants.StorefrontApiName))
+        builder.AddBackOfficeOpenApiDocument(Core.Constants.StorefrontApiName, doc => doc
+            .WithTitle("Merchello Storefront API")
+            .WithUiTitle("Merchello Storefront API")
+            .ConfigureOpenApiOptions(options =>
             {
-                opt.SwaggerDoc(Core.Constants.StorefrontApiName, new OpenApiInfo
+                options.AddDocumentTransformer((document, _, _) =>
                 {
-                    Title = "Merchello Storefront API",
-                    Version = "1.0",
-                    Description = "Public checkout and storefront endpoints for headless clients."
+                    document.Info.Description = "Public checkout and storefront endpoints for headless clients.";
+                    return Task.CompletedTask;
                 });
-            }
-
-            opt.OperationFilter<MerchelloOperationSecurityFilter>();
-        });
+            }));
 
         return builder;
     }

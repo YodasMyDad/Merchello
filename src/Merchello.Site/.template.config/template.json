@@ -5,7 +5,7 @@
   "identity": "Umbraco.Community.Merchello.StarterSite",
   "name": "Merchello Starter Site",
   "shortName": "merchello-starter",
-  "description": "An Umbraco v17 site pre-configured with Merchello ecommerce, demo content types, views, and sample storefront components.",
+  "description": "An Umbraco v18 site pre-configured with Merchello ecommerce, demo content types, views, and sample storefront components.",
   "tags": {
     "language": "C#",
     "type": "solution"

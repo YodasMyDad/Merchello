@@ -184,7 +184,7 @@ public partial class RichTextRenderer(
 
         try
         {
-            // Convert block data to IPublishedElement (4-arg overload kept for Umbraco 17.4+ compatibility)
+            // Convert block data to IPublishedElement (4-arg overload kept for Umbraco 18.0+ compatibility)
             var blockItemData = CreateBlockItemData(contentData);
 #pragma warning disable CS0618
             var contentElement = blockEditorConverter.ConvertToElement(

@@ -437,7 +437,7 @@ public class MerchelloStoreSettingsServiceTests : IDisposable
             .Setup(p => p.CreateScope(It.IsAny<RepositoryCacheMode>(), It.IsAny<bool?>()))
             .Returns(() =>
             {
-                var scopeMock = new Mock<IEfCoreScope<MerchelloDbContext>>();
+                var scopeMock = new Mock<IEFCoreScope<MerchelloDbContext>>();
                 scopeMock
                     .Setup(s => s.ExecuteWithContextAsync(It.IsAny<Func<MerchelloDbContext, Task<MerchelloStore>>>()))
                     .Returns((Func<MerchelloDbContext, Task<MerchelloStore>> func) => func(db));
