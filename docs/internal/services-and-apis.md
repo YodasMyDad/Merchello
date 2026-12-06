@@ -8,9 +8,9 @@ Verified ground-truth catalog extracted from `Startup.cs`, `Merchello.Core`, and
 
 | Plugin Interface | Built-in Implementations | Base Class |
 | --- | --- | --- |
-| `IPaymentProvider` | `ManualPaymentProvider`, `StripePaymentProvider`, `PayPalPaymentProvider`, `BraintreePaymentProvider`, `WorldPayPaymentProvider`, `AmazonPayPaymentProvider` | `PaymentProviderBase` |
-| `IShippingProvider` | `FlatRateShippingProvider`, `UpsShippingProvider`, `FedExShippingProvider` | `ShippingProviderBase` |
-| `ITaxProvider` | `ManualTaxProvider`, `AvalaraTaxProvider` | `TaxProviderBase` |
+| `IPaymentProvider` | `ManualPaymentProvider`, `StripePaymentProvider`, `PayPalPaymentProvider`, `BraintreePaymentProvider`, `WorldPayPaymentProvider`, `AmazonPayPaymentProvider`, `MolliePaymentProvider`, `QuickpayPaymentProvider`, `RevolutPaymentProvider`, `ShopPayPaymentProvider` | `PaymentProviderBase` |
+| `IShippingProvider` | `FlatRateShippingProvider`, `UpsShippingProvider`, `FedExShippingProvider`, `DhlShippingProvider`, `EasyPostShippingProvider`, `ShipmondoShippingProvider` | `ShippingProviderBase` |
+| `ITaxProvider` | `ManualTaxProvider`, `AvalaraTaxProvider`, `StripeTaxProvider`, `TaxJarTaxProvider` | `TaxProviderBase` |
 | `IFulfilmentProvider` | `ShipBobFulfilmentProvider`, `SupplierDirectFulfilmentProvider` | `FulfilmentProviderBase` |
 | `IExchangeRateProvider` | `FrankfurterExchangeRateProvider` (ECB via `api.frankfurter.dev/v1`) | `ExchangeRateProviderBase` |
 | `IAddressLookupProvider` | `GetAddressLookupProvider` | `AddressLookupProviderBase` |

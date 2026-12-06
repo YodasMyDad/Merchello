@@ -42,7 +42,7 @@ When [`ProductContentFinder`](https://github.com/YodasMyDad/Merchello/blob/main/
    - Unwraps `JsonElement` values to CLR types.
    - Runs `propertyEditor.GetValueEditor().FromEditor()` so value converters see source-format data.
    - Skips redundant `FromEditor()` conversion for persisted string values on `Umbraco.MultipleTextstring`, and JSON-array strings on `Umbraco.CheckBoxList` and `Umbraco.DropDown.Flexible`.
-4. Returns a `PublishedElement` attached to `MerchelloPublishedProduct`, which delegates `Properties` and `GetProperty(alias)` to the element while wrapping its `ContentType` in a hybrid `MerchelloProductContentType` (preserving `"MerchelloProduct"` for route hijacking).
+4. Returns an `IPublishedElement` (`PublishedElement` on Umbraco 17 / `MerchelloPublishedElement` on Umbraco 18) attached to `MerchelloPublishedProduct`, which delegates `Properties` and `GetProperty(alias)` to the element while wrapping its `ContentType` in a hybrid `MerchelloProductContentType` (preserving `"MerchelloProduct"` for route hijacking). On Umbraco 18 (`v3.x`), `MerchelloPublishedElement` wraps variant properties in `MerchelloVariantPublishedProperty` so culture- and segment-variant Element Type properties resolve via `Model.Content.Value<T>("alias", culture, segment)`.
 
 ## Practical Examples
 

@@ -6,18 +6,19 @@ Ethos: make enterprise ecommerce simple; avoid over-engineered code.
 ## Documentation Map (Read Only What You Need)
 
 - **Internal contributor & architecture reference (`docs/internal/`):**
-  - `docs/internal/architecture.md` — layering, domain model, entity relationships, multi-currency math & field matrix, invoice sources, checkout flow.
-  - `docs/internal/services-and-apis.md` — verified catalog of services, factories, `ExtensionManager` plugins, and API endpoints.
-  - `docs/internal/events-jobs-caching.md` — notification catalog, handler priorities, hosted background jobs, cache keys/tags, webhooks, email, rate limiting.
-  - `docs/internal/backoffice-ui.md` — Umbraco v17 backoffice UI/UX rules (UUI/Umbraco primitives, `umb-property`, modals, tables, trees, routing, tokens).
-  - `docs/internal/ef-core-and-migrations.md` — multi-provider EF Core (SQLite + SQL Server), `EFCoreScope`, `HostedServiceRuntimeGate`.
-  - `docs/internal/subsystems/` — deep dives: `checkout-and-payments.md`, `shipping-tax-fulfilment.md`, `discounts-upsells-abandoned.md`, `digital-email-actions-feeds.md`.
+  - `docs/internal/architecture.md` â€” layering, domain model, entity relationships, multi-currency math & field matrix, invoice sources, checkout flow.
+  - `docs/internal/services-and-apis.md` â€” verified catalog of services, factories, `ExtensionManager` plugins, and API endpoints.
+  - `docs/internal/events-jobs-caching.md` â€” notification catalog, handler priorities, hosted background jobs, cache keys/tags, webhooks, email, rate limiting.
+  - `docs/internal/backoffice-ui.md` â€” Umbraco v17 backoffice UI/UX rules (UUI/Umbraco primitives, `umb-property`, modals, tables, trees, routing, tokens).
+  - `docs/internal/ef-core-and-migrations.md` â€” multi-provider EF Core (SQLite + SQL Server), `EFCoreScope`, `HostedServiceRuntimeGate`.
+  - `docs/internal/subsystems/` â€” deep dives: `checkout-and-payments.md`, `shipping-tax-fulfilment.md`, `discounts-upsells-abandoned.md`, `digital-email-actions-feeds.md`.
 - **Public developer site (`docs/documentation/`, `mkdocs.yml`):** site-builder & integrator docs published via `mkdocs build --strict`.
 - **Planned/unbuilt specs (`docs/future/`):** see `docs/future/README.md` before building roadmap features.
 
 ## Build, Test, and Migrations
 
 - **Central Package Management (`src/Directory.Packages.props`):** Umbraco CMS packages are pinned to `[18.0.0, 19.0.0)` and `Umbraco.AI.Core` to `[18.9.0, 19.0.0)`. `Merchello.Site` and `Merchello.StarterSite.Template` opt out so the starter template remains standalone. Shared NuGet metadata/symbol config lives in `src/Directory.Build.props`.
+- **Release Branches & NuGet Trusted Publishing:** `v17/main` (tracked by `main`) ships Merchello **2.x** for Umbraco 17 LTS (`[17.4.0, 18.0.0)`), `v18/main` ships **3.x** for Umbraco 18 (`[18.0.0, 19.0.0)`), and future Umbraco 19 will ship **4.x** from `v19/main`. `.github/workflows/ci.yml` runs `Client Tests` + `.NET Tests` on all three branches (no auto-publish); `.github/workflows/release.yml` is the manual release workflow using **NuGet Trusted Publishing (OIDC)** (`NuGet/login` with `id-token: write`, owner `leen3o`, no static `NUGET_API_KEY` secret) and publishes all 6 packages in dependency order plus a GitHub Release. `.github/workflows/docs.yml` builds (`mkdocs build --strict`) and deploys GitHub Pages from `main`.
 
 ```powershell
 # Frontend (must build before packing Merchello NuGet so wwwroot/App_Plugins/Merchello is populated)
@@ -29,13 +30,13 @@ dotnet restore src/Merchello.sln
 dotnet build src/Merchello.sln --no-restore
 dotnet test src/Merchello.Tests/Merchello.Tests.csproj --no-build
 
-# EF Core migrations (SQLite + SQL Server — never add migrations manually)
+# EF Core migrations (SQLite + SQL Server â€” never add migrations manually)
 .\scripts\add-migration.ps1
 ```
 
 ## Critical Invariants (Read First)
 
-1. **Trace real code before editing.** Never assume docs are right. Trace Controller → Service → Factory/Provider first. For architecture questions, read `docs/internal/architecture.md` then verify in code.
+1. **Trace real code before editing.** Never assume docs are right. Trace Controller â†’ Service â†’ Factory/Provider first. For architecture questions, read `docs/internal/architecture.md` then verify in code.
 2. **Architecture boundaries.**
    - **Controllers:** HTTP orchestration only; no business logic; no `DbContext`.
    - **Services:** business logic and data access; RORO parameter models; return `CrudResult<T>` for mutations that can fail, entities directly for queries; `async/await` + `CancellationToken`.
@@ -62,7 +63,7 @@ dotnet test src/Merchello.Tests/Merchello.Tests.csproj --no-build
    - Never charge from display amounts; always use the invoice conversion path.
 5. **Shipping & product tax invariants (strict):**
    - Never hardcode shipping tax rates or call tax providers directly from controllers (use `ITaxOrchestrationService` / checkout services).
-   - Query `ITaxProviderManager.GetShippingTaxConfigurationAsync(countryCode, stateCode)` → `ShippingTaxConfigurationResult` (`Mode`: `NotTaxed`, `FixedRate` + `Rate`, `Proportional`, `ProviderCalculated`).
+   - Query `ITaxProviderManager.GetShippingTaxConfigurationAsync(countryCode, stateCode)` â†’ `ShippingTaxConfigurationResult` (`Mode`: `NotTaxed`, `FixedRate` + `Rate`, `Proportional`, `ProviderCalculated`).
    - Required entry points: `CheckoutService.CalculateBasketAsync()`, `StorefrontContextService.GetDisplayContextAsync()`, and invoice shipping tax recalculation.
    - Preserve `TaxGroupId` from `ProductRoot` through `LineItem` into orders/invoice tax payloads.
 6. **Persistence & serialization pitfalls:**
@@ -71,16 +72,16 @@ dotnet test src/Merchello.Tests/Merchello.Tests.csproj --no-build
    - **`EFCoreScope` transactions:** never call `db.Database.BeginTransactionAsync()` inside `scope.ExecuteWithContextAsync()` (throws already-in-transaction). Rely on scope transaction, `SaveChangesAsync(ct)`, `scope.Complete()`, and unique constraints + `DbUpdateException` for concurrency.
    - **Background jobs:** must inherit `BackgroundService` and use `HostedServiceRuntimeGate` (`RunIsolatedAsync`, `WaitForRunLevelAsync`, `ExecuteWithSqliteLockRetryAsync`) with `IServiceScopeFactory`.
 7. **Idempotency & deduplication:** preserve `Payment.IdempotencyKey`, `Payment.WebhookEventId`, saved-payment ownership checks, and fulfilment `TryLogWebhookAsync()` duplicate checks.
-8. **Notifications:** `[NotificationHandlerPriority(N)]` — lower runs first, default `1000` (100–500 validation, 1000 business logic, 1500–1900 post-processing, 2000 audit/timeline, 2050 email enrichment, 2100 email, 2200 webhook/conversion, 2300 auto-add upsells, 3000 protocol). Side-effect handlers must catch/log and never rethrow.
+8. **Notifications:** `[NotificationHandlerPriority(N)]` â€” lower runs first, default `1000` (100â€“500 validation, 1000 business logic, 1500â€“1900 post-processing, 2000 audit/timeline, 2050 email enrichment, 2100 email, 2200 webhook/conversion, 2300 auto-add upsells, 3000 protocol). Side-effect handlers must catch/log and never rethrow.
 
 ## Domain Quick Rules
 
 - **Products & Variants:** `ProductOption.IsVariant` defaults to `true`. `IsVariant = false` creates add-ons (`PriceAdjustment`, `CostAdjustment`, `SkuSuffix`). `ProductRoot` owns `TaxGroupId`, options, default packages, `AllowExternalCarrierShipping`; `Product` owns SKU, price, stock, package overrides, `HsCode`.
-- **Inventory & Warehouses:** Tracked stock lifecycle: Reserve (`Reserved += qty`), Allocate/ship (`Stock -= qty`, `Reserved -= qty`), Cancel/release (`Reserved -= qty`). Warehouse selection priority: `ProductRootWarehouse` priority → service region eligibility → stock (`Stock - Reserved >= qty`).
-- **Shipping & Grouping:** `IShippingService.GetShippingOptionsForBasket()` is the entry point and calls `IOrderGroupingStrategy` internally. Flat-rate priority: `State -> Country -> Universal(*) -> FixedCost`. Dynamic providers (`UsesLiveRates = true`) fetch live rates and must not rely on fixed costs; visibility requires enablement + `WarehouseProviderConfig`; `ProductRoot.AllowExternalCarrierShipping = false` blocks dynamic options. Stable selection keys: `so:{guid}` (flat-rate), `dyn:{provider}:{serviceCode}` (dynamic) — parse into `ShippingProviderKey`, `ShippingServiceCode`, `ShippingServiceName` and honor quoted rates from checkout session.
+- **Inventory & Warehouses:** Tracked stock lifecycle: Reserve (`Reserved += qty`), Allocate/ship (`Stock -= qty`, `Reserved -= qty`), Cancel/release (`Reserved -= qty`). Warehouse selection priority: `ProductRootWarehouse` priority â†’ service region eligibility â†’ stock (`Stock - Reserved >= qty`).
+- **Shipping & Grouping:** `IShippingService.GetShippingOptionsForBasket()` is the entry point and calls `IOrderGroupingStrategy` internally. Flat-rate priority: `State -> Country -> Universal(*) -> FixedCost`. Dynamic providers (`UsesLiveRates = true`) fetch live rates and must not rely on fixed costs; visibility requires enablement + `WarehouseProviderConfig`; `ProductRoot.AllowExternalCarrierShipping = false` blocks dynamic options. Stable selection keys: `so:{guid}` (flat-rate), `dyn:{provider}:{serviceCode}` (dynamic) â€” parse into `ShippingProviderKey`, `ShippingServiceCode`, `ShippingServiceName` and honor quoted rates from checkout session.
   - Pluggable grouping (`"Merchello:OrderGroupingStrategy"`, e.g. `"vendor-grouping"`): publishes `OrderGroupingModifyingNotification` / `OrderGroupingNotification`. Vendor grouping must fail when `ShippingAddress.CountryCode` is empty (`OrderGroupingResult.Fail("Country required")`), group by `ProductRoot.ExtendedData["VendorId"]` (default `"default"`), identify vendor grouping in `Metadata`, build `ShippingLineItem` (`LineItemId`, `Name`, `Sku`, `Quantity`, `Amount`), and return basket `SubTotal`/`Tax`/`Total`.
 - **Digital Products:** Store settings in `ProductRoot.ExtendedData` constant keys only (`DigitalDeliveryMethod`, `DigitalFileIds`, `DownloadLinkExpiryDays`, `MaxDownloadsPerLink`). Require customer account (no guest checkout), no variant options (`IsVariant = false` add-ons only), digital-only invoices auto-complete on payment, HMAC-SHA256 tokens with constant-time validation and `"downloads"` rate limiter (30/min).
-- **Fulfilment vs Shipping:** Shipping quotes customer rates; fulfilment handles 3PL submission/status/inventory sync — never mix. Service mapping priority: category mapping → default provider method → raw `ShippingServiceCode`. Supplier Direct trigger modes: `OnPaid` (payment-created flow) vs `ExplicitRelease` (paid-gated, Supplier Direct-only via `POST /umbraco/api/v1/orders/{orderId}/fulfillment/release`).
+- **Fulfilment vs Shipping:** Shipping quotes customer rates; fulfilment handles 3PL submission/status/inventory sync â€” never mix. Service mapping priority: category mapping â†’ default provider method â†’ raw `ShippingServiceCode`. Supplier Direct trigger modes: `OnPaid` (payment-created flow) vs `ExplicitRelease` (paid-gated, Supplier Direct-only via `POST /umbraco/api/v1/orders/{orderId}/fulfillment/release`).
 - **Invoice Source Tracking:** Preserve `Invoice.Source` using `Constants.InvoiceSources` (`web`, `ucp`, `api`, `pos`, `draft`, `mobile`, `import`, `other`).
 - **Backoffice Auth, OpenAPI & Modular DI:** All Merchello backoffice controllers (`MerchelloApiControllerBase`) and `MerchelloPresenceHub` MUST enforce `MerchelloAuthorizationPolicies.SectionAccessMerchello` (checking `Constants.Sections.Merchello`), never `SectionAccessContent`. OpenAPI documents (`merchello` and `merchello-storefront`) are registered via Umbraco 18's native `AddBackOfficeOpenApiDocument` (`Microsoft.AspNetCore.OpenApi`). Host DI registrations are split across `src/Merchello/DependencyInjection/MerchelloBuilderExtensions.*.cs` and called from `Startup.AddMerchello()` with an idempotency marker.
 - **Umbraco.AI Integration (`Umbraco.Community.Merchello.AI`):** Frontend `uaiEntityAdapter` manifests live in `src/Merchello/Client/src/ai/` with zero runtime dependency on `@umbraco-ai/*`; backend `IAIEntityAdapter`s, `AIToolScopeBase` scopes, permission-gated read-only `AIToolBase` tools (`IMerchelloAIToolAuthorizer` checks `Constants.Sections.Merchello`), and `MerchelloKnowledgeSet` live in the optional companion package `src/Merchello.AI/` (auto-registered via `MerchelloAIComposer`).
@@ -92,16 +93,16 @@ dotnet test src/Merchello.Tests/Merchello.Tests.csproj --no-build
 - **Style & Naming:** C# 13+ (`record`, pattern matching, primary constructors, `[]`), idiomatic LINQ, concise, no placeholders/TODOs. `PascalCase` public/types, `camelCase` locals, `_camelCase` private fields, `UPPERCASE` constants, `I*` interfaces. Never rename existing functions without permission.
 - **Feature layout** (create folders only when needed): `Feature/{Dtos,Extensions,Factories,Mapping,Models,Services/{Interfaces,Parameters}}`.
 - **One public type per file:** filename matches type name (`DiscountOrderBy.cs` for `enum DiscountOrderBy`). Applies to every `class`, `record`, `enum`, `interface`.
-- **DI:** constructor injection only — never setter injection, post-construction factory wiring, or startup wiring. If `Merchello.Core` needs a web dependency, define the interface in Core, implement in `Merchello`, register in `Startup.cs`, and inject the interface.
+- **DI:** constructor injection only â€” never setter injection, post-construction factory wiring, or startup wiring. If `Merchello.Core` needs a web dependency, define the interface in Core, implement in `Merchello`, register in `Startup.cs`, and inject the interface.
 - **Data & Mapping:** custom mapping (no AutoMapper), `IHostedService`/`BackgroundService` for jobs, parameterized query methods (`QueryAsync(InvoiceQueryParameters p)` over narrow names), add DB tables only when necessary, Data Annotations / FluentValidation, exceptions only for exceptional cases, accurate HTTP status codes, Blazor components avoid EF (or use `IServiceProvider.CreateScope()`).
-- **Cross-Boundary Type Consistency (CRITICAL):** C# DTO names are canonical; JSON/TS/JS must match identically except casing (`PascalCase` ↔ `camelCase`). One concept = one name (no synonyms); map external naming differences at integration boundaries immediately; search before adding shared types. Canonical examples: `AddressDto` (`AddressOne`, `TownCity`, `CountyState`, `RegionCode` — not `address1`/`city`/`state`/`stateCode`), `RegionDto` (`RegionCode`).
+- **Cross-Boundary Type Consistency (CRITICAL):** C# DTO names are canonical; JSON/TS/JS must match identically except casing (`PascalCase` â†” `camelCase`). One concept = one name (no synonyms); map external naming differences at integration boundaries immediately; search before adding shared types. Canonical examples: `AddressDto` (`AddressOne`, `TownCity`, `CountyState`, `RegionCode` â€” not `address1`/`city`/`state`/`stateCode`), `RegionDto` (`RegionCode`).
 - **DTO Naming:** `Dtos/` = API types (`*Dto`), `Models/` = internal types (no `Dto`). Patterns: `{Entity}Dto`, `{Entity}ListItemDto`, `{Entity}DetailDto`, `Create{Entity}Dto`, `Update{Entity}Dto`, `Edit{Entity}Dto`, `{Action}ResultDto`, `{Entity}PageDto`, `{Entity}QueryDto`, `Toggle{Entity}Dto`, `Add{Item}Dto`, `Remove{Item}Dto`, `Delete{Entity}Dto`, `Export{Entity}Dto`; internal contracts: `{Entity}Request`, `{Entity}Result`. Use `Add`/`Remove` for collection operations and `Create`/`Delete` for entity lifecycle.
 - **Testing:** `xUnit`, `Moq`, `Shouldly` (`result.ShouldBe(expected)`). Include integration tests and run tests after changes.
 
 ## TypeScript and Frontend (Umbraco v17 / Lit / Vite)
 
 - **Principles:** strict TS, no `any`, RORO, `interface` over `type`, explicit return types, small components + pure functions (no classes except Lit components), booleans `isLoading`/`hasError`/`shouldFetch`, guard clauses first, typed errors (`code`, `message`), explicit error/empty/loading states, no client secrets, sanitize input, accessible (keyboard/ARIA/contrast).
-- **Backend-Frontend Contract:** backend is source of truth — use DTO-provided `statusLabel` / `statusCssClass`, never hardcode enum maps, use preview APIs for calculations, mirror C# field names, never use `.toFixed()` (use `formatCurrency` / `formatNumber` from `@shared/utils/formatting.js`). Frontend validation is UX-only.
+- **Backend-Frontend Contract:** backend is source of truth â€” use DTO-provided `statusLabel` / `statusCssClass`, never hardcode enum maps, use preview APIs for calculations, mirror C# field names, never use `.toFixed()` (use `formatCurrency` / `formatNumber` from `@shared/utils/formatting.js`). Frontend validation is UX-only.
 - **Lit & Umbraco Backoffice:** one element per file, `PascalCase` classes, prefixed `kebab-case` tags, typed `@property`/`@state`, handle error/loading first in `render()`, typed custom event `detail`, never use `innerHTML`. Naming: `{Feature}ModalData`, `{Feature}ModalValue`, `{Event}Detail`. Layout: `src/{api,shared/utils,{feature}/{components,modals,contexts,types,manifest.ts}}`. Follow `docs/internal/backoffice-ui.md` for Umbraco/UUI primitives, `umb-property`, manifest `pathname` vs `pathName`, and warning badge contrast.
 - **Checkout Asset Pipeline (CRITICAL):** runtime script URLs must stay stable at `/App_Plugins/Merchello/js/checkout/*` (never hashed). The single-page checkout app (`checkout-app.js`, self-hosted Light-DOM Lit + TypeScript + DOMPurify, zero CDN) and all 10 IIFE payment adapters (`adapters/*.js`) are compiled from `src/Merchello/Client/src/checkout/*` by `npm run build:checkout` (`vite.checkout.config.ts` + `scripts/build-checkout-adapters.mjs` + Tailwind CSS). Static helper scripts (`analytics.js`, `confirmation.js`, `post-purchase.js`) and `img/*` live in `src/Merchello/Client/public/` and are copied by `npm run build:backoffice`. On 404s, verify `Client/src/checkout` or `Client/public`, then run `npm run build`.
 - **Testing:** unit-test pure functions; add component tests for critical UI (`npm run test:run`).

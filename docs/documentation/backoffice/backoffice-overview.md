@@ -23,9 +23,9 @@ Clicking the **Merchello** root node opens **Store Configuration** (currency, st
 
 ### Built-In Providers Available in **Providers**
 
-- **Payments (6):** Manual, Stripe, PayPal, Braintree, WorldPay, Amazon Pay (including payment links, saved methods, connection tests, and webhook simulation)
-- **Shipping (3):** Flat Rate, UPS, FedEx (live carrier rates + warehouse markups/exclusions)
-- **Tax (2):** Manual (tax groups, regional rates, shipping tax overrides), Avalara
+- **Payments (10):** Manual, Stripe, PayPal, Braintree, WorldPay, Amazon Pay, Mollie, Quickpay, Revolut, Shop Pay (including payment links, saved methods, connection tests, and webhook simulation)
+- **Shipping (6):** Flat Rate, UPS, FedEx, DHL Express, EasyPost, Shipmondo (live carrier rates + warehouse markups/exclusions)
+- **Tax (4):** Manual (tax groups, regional rates, shipping tax overrides), Avalara AvaTax, Stripe Tax, TaxJar
 - **Fulfilment (2):** ShipBob, Supplier Direct (with sync/webhook log monitoring and connection tests)
 - **Exchange Rates (1):** Frankfurter (ECB rates)
 - **Address Lookup (1):** getAddress.io

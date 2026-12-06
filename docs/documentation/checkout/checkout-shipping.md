@@ -28,7 +28,7 @@ Empty `ShippingAddress.CountryCode` fails with `"Shipping address must have a va
 
 ## Flat-Rate vs Dynamic Shipping
 
-| Aspect | Flat-Rate (`flat-rate`) | Dynamic Live-Rate (built-in: UPS, FedEx) |
+| Aspect | Flat-Rate (`flat-rate`) | Dynamic Live-Rate (built-in: UPS, FedEx, DHL Express, EasyPost, Shipmondo) |
 |--------|-------------------------|------------------------------------------|
 | **Pricing** | `IShippingCostResolver.ResolveBaseCost()`: `State → Country → Universal(*) → FixedCost` (+ weight tiers) | Live carrier API via `IShippingQuoteService` (`UsesLiveRates = true`), cached under `shipping-quote:` |
 | **Selection key** | `so:{shippingOptionGuid}` | `dyn:{providerKey}:{serviceCode}` (e.g. `dyn:fedex:FEDEX_GROUND`) |

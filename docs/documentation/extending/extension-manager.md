@@ -23,9 +23,9 @@ Authoritative list: [`DiscoverProviderAssemblies()` in `Startup.cs`](https://git
 
 | Interface | Purpose | Guide |
 |---|---|---|
-| [`IPaymentProvider`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Payments/Providers/Interfaces/IPaymentProvider.cs) | Payment gateways (Manual, Stripe, PayPal, Braintree, WorldPay, Amazon Pay) | [Payment Providers](creating-payment-providers.md) |
-| [`IShippingProvider`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Shipping/Providers/Interfaces/IShippingProvider.cs) | Shipping rate providers (FlatRate, UPS, FedEx) | [Shipping Providers](creating-shipping-providers.md) |
-| [`ITaxProvider`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Tax/Providers/Interfaces/ITaxProvider.cs) | Tax calculation providers (Manual, Avalara) | [Tax Providers](creating-tax-providers.md) |
+| [`IPaymentProvider`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Payments/Providers/Interfaces/IPaymentProvider.cs) | Payment gateways (Manual, Stripe, PayPal, Braintree, WorldPay, Amazon Pay, Mollie, Quickpay, Revolut, Shop Pay) | [Payment Providers](creating-payment-providers.md) |
+| [`IShippingProvider`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Shipping/Providers/Interfaces/IShippingProvider.cs) | Shipping rate providers (FlatRate, UPS, FedEx, DHL Express, EasyPost, Shipmondo) | [Shipping Providers](creating-shipping-providers.md) |
+| [`ITaxProvider`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Tax/Providers/Interfaces/ITaxProvider.cs) | Tax calculation providers (Manual, Avalara AvaTax, Stripe Tax, TaxJar) | [Tax Providers](creating-tax-providers.md) |
 | [`IFulfilmentProvider`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Fulfilment/Providers/Interfaces/IFulfilmentProvider.cs) | 3PL fulfilment providers (ShipBob, Supplier Direct) | [Fulfilment Providers](creating-fulfilment-providers.md) |
 | [`IExchangeRateProvider`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/ExchangeRates/Providers/Interfaces/IExchangeRateProvider.cs) | Currency exchange rate sources (Frankfurter) | [Exchange Rate Providers](creating-exchange-rate-providers.md) |
 | [`IAddressLookupProvider`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/AddressLookup/Providers/Interfaces/IAddressLookupProvider.cs) | Address autocomplete and validation | [Address Lookup Providers](creating-address-lookup-providers.md) |

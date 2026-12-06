@@ -1,6 +1,6 @@
 # Tax System Overview
 
-Merchello models tax using **Tax Groups**, geographic **Tax Group Rates**, and a deterministic rate lookup chain, supporting both built-in manual rates and external real-time providers such as Avalara.
+Merchello models tax using **Tax Groups**, geographic **Tax Group Rates**, and a deterministic rate lookup chain, supporting both built-in manual rates and external real-time providers (Avalara AvaTax, Stripe Tax, and TaxJar).
 
 ## Tax Groups and Geographic Rates
 
@@ -100,4 +100,4 @@ Key `ITaxService` methods: `GetApplicableRateAsync()`, `GetTaxGroups()`, `GetTax
 ## Next Steps
 
 - [Shipping Tax](shipping-tax.md) — shipping tax modes, regional overrides, and proportional VAT math
-- [Tax Providers](tax-providers.md) — built-in Manual and Avalara providers, plus custom provider authoring
+- [Tax Providers](tax-providers.md) — built-in Manual, Avalara AvaTax, Stripe Tax, and TaxJar providers, plus custom provider authoring
