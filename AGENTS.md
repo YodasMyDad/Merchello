@@ -17,7 +17,7 @@ Ethos: make enterprise ecommerce simple; avoid over-engineered code.
 
 ## Build, Test, and Migrations
 
-- **Central Package Management (`src/Directory.Packages.props`):** Umbraco CMS packages are pinned to `[17.8.2, 18.0.0)` and `Umbraco.AI.Core` to `[17.9.0, 18.0.0)`. `Merchello.Site` and `Merchello.StarterSite.Template` opt out so the starter template remains standalone. Shared NuGet metadata/symbol config lives in `src/Directory.Build.props`.
+- **Central Package Management (`src/Directory.Packages.props`):** Umbraco CMS packages are pinned to `[17.4.0, 18.0.0)` and `Umbraco.AI.Core` to `[17.9.0, 18.0.0)`. `Merchello.Site` and `Merchello.StarterSite.Template` opt out so the starter template remains standalone. Shared NuGet metadata/symbol config lives in `src/Directory.Build.props`.
 
 ```powershell
 # Frontend (must build before packing Merchello NuGet so wwwroot/App_Plugins/Merchello is populated)

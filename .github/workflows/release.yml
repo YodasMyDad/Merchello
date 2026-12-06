@@ -4,24 +4,25 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: "Version to release (example: 1.0.0)"
+        description: "Version to release (example: 17.0.0, 18.0.0, or 18.0.0-rc.1)"
         required: true
         type: string
       ref:
-        description: "Git ref to release from (default: main)"
+        description: "Git ref to release from (example: v17/main or v18/main)"
         required: false
-        default: "main"
+        default: "v17/main"
         type: string
 
 jobs:
-  publish-nuget:
-    name: Publish NuGet (Manual)
+  validate-and-test:
+    name: Validate & Run Tests
     runs-on: ubuntu-latest
-    permissions:
-      contents: write
-    concurrency:
-      group: nuget-release-manual
-      cancel-in-progress: false
+
+    outputs:
+      tag: ${{ steps.release.outputs.tag }}
+      version: ${{ steps.release.outputs.version }}
+      is_prerelease: ${{ steps.release.outputs.is_prerelease }}
+      commit_sha: ${{ steps.release.outputs.commit_sha }}
 
     steps:
       - name: Checkout repository
@@ -30,11 +31,6 @@ jobs:
           ref: ${{ inputs.ref }}
           fetch-depth: 0
 
-      - name: Setup .NET
-        uses: actions/setup-dotnet@v4
-        with:
-          dotnet-version: 10.0.x
-
       - name: Validate version and tag
         id: release
         shell: bash
@@ -42,7 +38,7 @@ jobs:
           set -euo pipefail
           version="${{ inputs.version }}"
           if ! [[ "${version}" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]; then
-            echo "Version must be semver-like, for example 1.0.0 or 1.0.0-rc.1"
+            echo "Version must be semver-like, for example 2.0.0 or 2.0.0-rc.1"
             exit 1
           fi
 
@@ -57,23 +53,62 @@ jobs:
             exit 1
           fi
 
-          echo "tag=${tag}" >> "$GITHUB_OUTPUT"
-          echo "version=${version}" >> "$GITHUB_OUTPUT"
-          if [[ -n "${existing_tag_commit}" ]]; then
-            echo "tag_exists=true" >> "$GITHUB_OUTPUT"
+          if [[ "${version}" == *-* ]]; then
+            is_prerelease="true"
           else
-            echo "tag_exists=false" >> "$GITHUB_OUTPUT"
+            is_prerelease="false"
           fi
 
-      - name: Create and push release tag
-        if: steps.release.outputs.tag_exists != 'true'
-        shell: bash
+          echo "tag=${tag}" >> "$GITHUB_OUTPUT"
+          echo "version=${version}" >> "$GITHUB_OUTPUT"
+          echo "is_prerelease=${is_prerelease}" >> "$GITHUB_OUTPUT"
+          echo "commit_sha=${head_commit}" >> "$GITHUB_OUTPUT"
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: src/Merchello/Client/package-lock.json
+
+      - name: Run client tests
+        working-directory: src/Merchello/Client
         run: |
-          set -euo pipefail
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git tag "${{ steps.release.outputs.tag }}"
-          git push origin "${{ steps.release.outputs.tag }}"
+          npm ci
+          npm run test:run
+
+      - name: Setup .NET
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+
+      - name: Restore, build, and test .NET solution
+        run: |
+          dotnet restore src/Merchello.sln
+          dotnet build src/Merchello.sln -c Release --no-restore
+          dotnet test src/Merchello.Tests/Merchello.Tests.csproj -c Release --no-build
+
+  publish-nuget:
+    name: Pack & Publish Release
+    needs: [validate-and-test]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    concurrency:
+      group: nuget-release-manual
+      cancel-in-progress: false
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.validate-and-test.outputs.commit_sha }}
+          fetch-depth: 0
+
+      - name: Setup .NET
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
 
       - name: Setup Node.js
         uses: actions/setup-node@v4
@@ -93,13 +128,15 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          dotnet build src/Merchello/Merchello.csproj -c Release /p:Version=${{ steps.release.outputs.version }}
+          VERSION="${{ needs.validate-and-test.outputs.version }}"
+          dotnet build src/Merchello/Merchello.csproj -c Release /p:Version="${VERSION}"
+          dotnet build src/Merchello.AI/Merchello.AI.csproj -c Release /p:Version="${VERSION}"
 
       - name: Prepare and pack starter site template
         shell: bash
         run: |
           set -euo pipefail
-          VERSION="${{ steps.release.outputs.version }}"
+          VERSION="${{ needs.validate-and-test.outputs.version }}"
           CONTENT_DIR="src/Merchello.StarterSite.Template/content"
           PROJECT_DIR="${CONTENT_DIR}/Merchello.Site.Web"
 
@@ -190,19 +227,91 @@ jobs:
             /p:Version="${VERSION}" \
             --output src/Merchello.StarterSite.Template/bin/Release
 
+      - name: Verify expected NuGet packages were created
+        shell: bash
+        run: |
+          set -euo pipefail
+          VERSION="${{ needs.validate-and-test.outputs.version }}"
+          expected_ids=(
+            "Umbraco.Community.Merchello"
+            "Umbraco.Community.Merchello.Core"
+            "Umbraco.Community.Merchello.Core.Sqlite"
+            "Umbraco.Community.Merchello.Core.SqlServer"
+            "Umbraco.Community.Merchello.AI"
+            "Umbraco.Community.Merchello.StarterSite"
+          )
+
+          for pkg_id in "${expected_ids[@]}"; do
+            if ! find src -type f -path "*/bin/Release/${pkg_id}.${VERSION}.nupkg" | grep -q .; then
+              echo "ERROR: Expected package ${pkg_id}.${VERSION}.nupkg was not found."
+              exit 1
+            fi
+            echo "✓ Found ${pkg_id}.${VERSION}.nupkg"
+          done
+
+      - name: Create and push release tag
+        shell: bash
+        run: |
+          set -euo pipefail
+          tag="${{ needs.validate-and-test.outputs.tag }}"
+          git fetch --tags --force
+
+          existing_tag_commit="$(git rev-list -n 1 "${tag}" 2>/dev/null || true)"
+          head_commit="$(git rev-parse HEAD)"
+
+          if [[ -n "${existing_tag_commit}" ]]; then
+            if [[ "${existing_tag_commit}" != "${head_commit}" ]]; then
+              echo "Tag ${tag} already exists on a different commit (${existing_tag_commit})."
+              exit 1
+            fi
+            echo "Tag ${tag} already points to HEAD; reusing."
+          else
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git tag "${tag}"
+            git push origin "${tag}"
+          fi
+
       - name: Push packages to NuGet.org
         shell: bash
         run: |
           set -euo pipefail
-          mapfile -t packages < <(find src -type f -path "*/bin/Release/*.nupkg")
+          VERSION="${{ needs.validate-and-test.outputs.version }}"
+          mapfile -t packages < <(find src -type f -path "*/bin/Release/*.${VERSION}.nupkg" | sort)
           if [[ "${#packages[@]}" -eq 0 ]]; then
             echo "No NuGet packages were created."
             exit 1
           fi
 
           for package in "${packages[@]}"; do
+            echo "Pushing ${package}..."
             dotnet nuget push "${package}" \
               --api-key "${{ secrets.NUGET_API_KEY }}" \
               --source "https://api.nuget.org/v3/index.json" \
               --skip-duplicate
           done
+
+      - name: Create GitHub Release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          tag="${{ needs.validate-and-test.outputs.tag }}"
+          is_prerelease="${{ needs.validate-and-test.outputs.is_prerelease }}"
+
+          if gh release view "${tag}" >/dev/null 2>&1; then
+            echo "GitHub release ${tag} already exists; skipping."
+            exit 0
+          fi
+
+          args=(
+            release create "${tag}"
+            --title "${tag}"
+            --generate-notes
+          )
+          if [[ "${is_prerelease}" == "true" ]]; then
+            args+=(--prerelease)
+          fi
+
+          gh "${args[@]}"

@@ -182,7 +182,7 @@ public class MerchelloStoreSettingsService(
         // so client payloads cannot create unreachable orphan rows.
         const string normalizedStoreKey = DefaultStoreKey;
 
-        var persisted = await PersistStoreConfigurationAsync(configuration, normalizedStoreKey, ct);
+        var persisted = await PersistStoreConfigurationAsync(configuration, normalizedStoreKey, existingStore, ct);
         EnsureStoreSections(persisted);
 
         await cacheService.RemoveByTagAsync(Constants.CacheTags.StoreSettings, ct);
@@ -229,7 +229,10 @@ public class MerchelloStoreSettingsService(
                 db.MerchelloStores.Add(store);
             }
 
+            var now = DateTime.UtcNow;
             store.StoreMode = targetMode;
+            store.SetupCompleted = true;
+            store.SetupCompletedUtc ??= now;
             if (targetMode == StoreMode.Simple && warehouseIds.Count == 1)
             {
                 var singleWarehouseId = warehouseIds[0];
@@ -475,6 +478,7 @@ public class MerchelloStoreSettingsService(
     private async Task<MerchelloStore> PersistStoreConfigurationAsync(
         StoreConfigurationDto configuration,
         string normalizedStoreKey,
+        MerchelloStore resolvedStore,
         CancellationToken ct)
     {
         var isNew = false;
@@ -495,6 +499,15 @@ public class MerchelloStoreSettingsService(
                         DateCreatedUtc = DateTime.UtcNow
                     };
                     db.MerchelloStores.Add(store);
+                }
+
+                // Preserve upgraded store mode/setup detection when persisting settings for a pre-v2 store.
+                if (!store.SetupCompleted && resolvedStore.SetupCompleted)
+                {
+                    store.StoreMode = resolvedStore.StoreMode;
+                    store.SetupCompleted = true;
+                    store.SetupCompletedUtc ??= DateTime.UtcNow;
+                    store.DefaultWarehouseId ??= resolvedStore.DefaultWarehouseId;
                 }
 
                 ApplyConfiguration(configuration, store);
@@ -522,6 +535,14 @@ public class MerchelloStoreSettingsService(
                     ?? throw new InvalidOperationException(
                         $"Store configuration for key '{normalizedStoreKey}' could not be loaded after concurrent insert.",
                         ex);
+
+                if (!store.SetupCompleted && resolvedStore.SetupCompleted)
+                {
+                    store.StoreMode = resolvedStore.StoreMode;
+                    store.SetupCompleted = true;
+                    store.SetupCompletedUtc ??= DateTime.UtcNow;
+                    store.DefaultWarehouseId ??= resolvedStore.DefaultWarehouseId;
+                }
 
                 ApplyConfiguration(configuration, store);
                 store.StoreKey = normalizedStoreKey;
@@ -572,11 +593,19 @@ public class MerchelloStoreSettingsService(
                             existing.SetupCompleted = true;
                             existing.DefaultWarehouseId ??= warehouseIds[0];
                         }
-                        else if (warehouseIds.Count == 1 && hasProducts)
+                        else if (hasProducts ||
+                                 (warehouseIds.Count == 1 && await db.Suppliers.AsNoTracking().AnyAsync(token)))
                         {
+                            // Existing v1.x stores (single-warehouse, digital-only, or with suppliers)
+                            // pre-date Simple Mode — keep them in Advanced Mode so Warehouses,
+                            // Suppliers, and Fulfilment Providers remain visible after upgrading.
                             existing ??= CreateDefaultStore(normalized);
+                            existing.StoreMode = StoreMode.Advanced;
                             existing.SetupCompleted = true;
-                            existing.DefaultWarehouseId ??= warehouseIds[0];
+                            if (warehouseIds.Count == 1)
+                            {
+                                existing.DefaultWarehouseId ??= warehouseIds[0];
+                            }
                         }
                         else if (warehouseIds.Count == 1 &&
                                  existing != null &&

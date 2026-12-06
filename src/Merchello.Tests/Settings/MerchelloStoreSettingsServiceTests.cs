@@ -334,6 +334,61 @@ public class MerchelloStoreSettingsServiceTests : IDisposable
     }
 
     [Fact]
+    public async Task GetRuntimeSettings_AutoDetectsUpgradedSingleWarehouseStoreWithProducts_AsAdvancedAndSetupCompleted()
+    {
+        var warehouse = new Warehouse { Name = "Main Warehouse", Code = "MAIN" };
+        var taxGroup = new TaxGroup { Name = "Standard", TaxPercentage = 20m };
+        var productType = new ProductType { Name = "Physical", Alias = "physical" };
+        var productRoot = new ProductRoot
+        {
+            RootName = "Legacy Chair",
+            RootUrl = "legacy-chair",
+            TaxGroup = taxGroup,
+            ProductType = productType
+        };
+
+        // Simulate a v1.0.1 MerchelloStore row migrated with default StoreMode=0 (Simple) and SetupCompleted=false
+        _db.MerchelloStores.Add(new MerchelloStore
+        {
+            StoreKey = "default",
+            StoreName = "Existing Store",
+            StoreMode = StoreMode.Simple,
+            SetupCompleted = false
+        });
+        _db.Warehouses.Add(warehouse);
+        _db.TaxGroups.Add(taxGroup);
+        _db.ProductTypes.Add(productType);
+        _db.RootProducts.Add(productRoot);
+        await _db.SaveChangesAsync();
+        _db.ChangeTracker.Clear();
+
+        var runtime = await _service.GetRuntimeSettingsAsync(CancellationToken.None);
+
+        runtime.StoreMode.ShouldBe(StoreMode.Advanced);
+        runtime.IsSimpleMode.ShouldBeFalse();
+        runtime.SetupCompleted.ShouldBeTrue();
+        runtime.DefaultWarehouseId.ShouldBe(warehouse.Id);
+
+        // Saving store settings should preserve Advanced mode and persist SetupCompleted=true
+        var saveResult = await _service.SaveStoreConfigurationAsync(new StoreConfigurationDto
+        {
+            Store = new StoreConfigurationStorePanelDto { Name = "Existing Store Updated" }
+        }, CancellationToken.None);
+        saveResult.Success.ShouldBeTrue();
+        saveResult.ResultObject!.Store.StoreMode.ShouldBe("advanced");
+        saveResult.ResultObject.Store.SetupCompleted.ShouldBeTrue();
+
+        // Explicit switch to Simple Mode should remain sticky on subsequent reads
+        var switchResult = await _service.SwitchStoreModeAsync(StoreMode.Simple, CancellationToken.None);
+        switchResult.Success.ShouldBeTrue();
+
+        var afterSwitch = await _service.GetRuntimeSettingsAsync(CancellationToken.None);
+        afterSwitch.StoreMode.ShouldBe(StoreMode.Simple);
+        afterSwitch.IsSimpleMode.ShouldBeTrue();
+        afterSwitch.SetupCompleted.ShouldBeTrue();
+    }
+
+    [Fact]
     public async Task ApplySetupState_PersistsStoreModeCurrencyWarehouseAndCompletionTimestamp()
     {
         var warehouseId = Guid.NewGuid();

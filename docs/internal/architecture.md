@@ -18,7 +18,7 @@ Internal architectural reference verified against `src/`. For rules and coding s
 | `src/Merchello.Tests` | xUnit + Moq + Shouldly unit & SQLite integration test suite |
 
 **Build & Packaging Hygiene:**
-- Central Package Management (`src/Directory.Packages.props`) pins Umbraco CMS to `[17.8.2, 18.0.0)` and `Umbraco.AI.Core` to `[17.9.0, 18.0.0)` (disabled for `Merchello.Site` and `Merchello.StarterSite.Template`).
+- Central Package Management (`src/Directory.Packages.props`) pins Umbraco CMS to `[17.4.0, 18.0.0)` and `Umbraco.AI.Core` to `[17.9.0, 18.0.0)` (disabled for `Merchello.Site` and `Merchello.StarterSite.Template`).
 - Shared metadata, deterministic SourceLink/snupkg symbols, and local `NugetSource/` packaging live in `src/Directory.Build.props`.
 
 **Explicit host opt-in (`Startup.AddMerchello`):**
