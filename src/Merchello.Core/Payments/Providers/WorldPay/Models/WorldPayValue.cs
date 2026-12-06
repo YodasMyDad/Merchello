@@ -8,5 +8,5 @@ internal class WorldPayValue
     public string? Currency { get; set; }
 
     [JsonPropertyName("amount")]
-    public int Amount { get; set; }
+    public long Amount { get; set; }
 }

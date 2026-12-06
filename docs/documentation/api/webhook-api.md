@@ -1,220 +1,122 @@
 # Webhook API
 
-Merchello supports two kinds of webhooks:
+Merchello supports two webhook directions:
 
-1. **Inbound webhooks** -- Callbacks that payment providers and fulfillment (3PL) providers send to Merchello
-2. **Outbound webhooks** -- Events that Merchello sends to your external systems when things happen in your store
-
-Most developers only need to work with outbound webhooks. Inbound webhooks are handled automatically by Merchello once you configure your payment or fulfillment provider.
+1. **Inbound webhooks** — Callbacks from payment and 3PL fulfilment providers into Merchello (handled automatically once providers are configured).
+2. **Outbound webhooks** — Store events pushed by Merchello to external HTTP endpoints (ERPs, CRMs, Slack, analytics). See also [Outbound Webhooks](../webhooks/webhooks-overview.md).
 
 ---
 
 ## Inbound Webhooks
 
-Inbound webhooks are endpoints that external services (Stripe, PayPal, ShipBob, etc.) call to notify Merchello about events like completed payments, refunds, or shipment updates.
-
-**You don't need to write any code for these.** Merchello validates signatures, deduplicates events, and processes them automatically.
-
 ### Payment Webhooks
 
-**URL pattern:** `https://yourdomain.com/umbraco/merchello/webhooks/payments/{providerAlias}`
+**Route:** `POST /umbraco/merchello/webhooks/payments/{providerAlias}` (anonymous, e.g., `/umbraco/merchello/webhooks/payments/stripe`)
 
-When you configure a payment provider (e.g., Stripe), set the webhook URL in your provider's dashboard to this pattern. For example:
+Configure this URL in your [payment provider's](../payments/payment-providers.md) dashboard. Merchello automatically handles:
 
-```
-https://yourdomain.com/umbraco/merchello/webhooks/payments/stripe
-```
+- **Rate limiting:** 60 requests/minute per provider per IP (`429 Too Many Requests`).
+- **Payload formats:** Raw/JSON bodies for most providers and `application/x-www-form-urlencoded` (`bt_signature` + `bt_payload`) for Braintree.
+- **Signature validation:** Verified via the provider's `ValidateWebhookAsync` using your configured webhook secret.
+- **Idempotency:** Deduplicated in-flight and permanently via `Payment.WebhookEventId` (duplicates return `200`).
+- **Event handling (`WebhookEventType`):** `PaymentCompleted` records the payment (if not already present) and publishes deferred invoice/order notifications; `PaymentFailed`, `PaymentCancelled`, `RefundCompleted`, `DisputeOpened`, and `DisputeResolved` are validated, deduplicated, and logged.
 
-Merchello handles:
+### Fulfilment Webhooks
 
-- **Signature validation** using the webhook secret from your provider settings
-- **Idempotency** -- duplicate events are detected and skipped
-- **Rate limiting** per provider and IP address
-- **Event routing** -- payment completions, failures, refunds, and disputes are processed automatically
+**Route:** `POST /umbraco/merchello/webhooks/fulfilment/{providerKey}` (anonymous)
 
-Supported event types: `PaymentCompleted`, `PaymentFailed`, `PaymentCancelled`, `RefundCompleted`, `DisputeOpened`, `DisputeResolved`.
+Receives 3PL order status, shipment tracking, and inventory callbacks (see [Fulfilment Overview](../fulfilment/fulfilment-overview.md)). Merchello validates the provider signature, enforces atomic idempotency via `TryLogWebhookAsync` (keyed by `webhook-id`, `X-Webhook-Id`, `X-Shiphero-Message-ID`, `X-Request-Id`, or a SHA-256 payload hash fallback), and applies status and shipment updates.
 
-For provider-specific setup instructions, see the documentation for your payment provider.
-
-### Fulfillment Webhooks
-
-**URL pattern:** `https://yourdomain.com/umbraco/merchello/webhooks/fulfilment/{providerKey}`
-
-3PL providers send callbacks for order status changes, shipment tracking updates, and inventory level changes. Like payment webhooks, these are validated, deduplicated, and processed automatically.
-
-> **Tip:** Use the backoffice test tools to simulate webhook events before going live. Navigate to the fulfillment or payment provider settings and use the "Simulate Webhook" feature.
+> **Tip:** Both payment and fulfilment provider screens in the backoffice include a **Simulate Webhook** tool for pre-production testing.
 
 ---
 
 ## Outbound Webhooks
 
-Outbound webhooks let you push store events to your own systems -- ERPs, Slack channels, analytics platforms, CRMs, or any HTTP endpoint. This is the section most developers need.
-
-**Management Base URL:** `/umbraco/api/v1`  
-**Authentication:** Requires Umbraco backoffice authentication.
-
-You can configure outbound webhooks through the backoffice UI or the management API described below.
+**Base URL:** `/umbraco/api/v1`  
+**Authentication:** Requires Umbraco backoffice authentication (same as [Admin API](admin-api.md)).  
+**Security:** Target URLs are validated against SSRF rules (public HTTP/HTTPS hosts only).
 
 ### Topics
 
-Every outbound webhook subscribes to a topic -- the type of event that triggers it.
+Merchello ships with 36 subscription topics across 11 categories (`test.ping` is internal-only).
 
-#### GET `/webhooks/topics`
-
-Get all available webhook topics.
-
-**Response (200):**
-
-```json
-[
-  {
-    "key": "order.created",
-    "displayName": "Order Created",
-    "description": "Fires when a new order is placed",
-    "category": "Orders",
-    "samplePayload": "{ ... }"
-  }
-]
-```
-
-#### GET `/webhooks/topics/by-category`
-
-Get topics grouped by category (Orders, Payments, Shipping, etc.). Useful for building a topic picker UI.
+| Method | Route | Description |
+| --- | --- | --- |
+| `GET` | `/webhooks/topics` | Flat list of `WebhookTopicDto` (`key`, `displayName`, `description`, `category`, `samplePayload`) |
+| `GET` | `/webhooks/topics/by-category` | Topics grouped by category (`WebhookTopicCategoryDto[]`) |
 
 ### Subscriptions
 
-#### POST `/webhooks`
+| Method | Route | Description / Status |
+| --- | --- | --- |
+| `GET` | `/webhooks` | Paginated list (`topic`, `isActive`, `searchTerm`, `page`, `pageSize`, `sortBy`, `sortDirection`) |
+| `GET` | `/webhooks/{id}` | Subscription details plus its 10 most recent deliveries (`WebhookSubscriptionDetailDto`, `404` if missing) |
+| `POST` | `/webhooks` | Create subscription (`201 Created` returning `WebhookSubscriptionDto`, `400` on validation error) |
+| `PUT` | `/webhooks/{id}` | Update subscription (`UpdateWebhookSubscriptionDto`; `200`, `400`, or `404`) |
+| `DELETE` | `/webhooks/{id}` | Delete subscription (`204 No Content` or `404`) |
 
-Create a new webhook subscription.
-
-**Request body:**
+**Create request (`CreateWebhookSubscriptionDto`):**
 
 ```json
 {
   "name": "Order Notifications",
   "topic": "order.created",
   "targetUrl": "https://example.com/webhooks/orders",
-  "authType": "HmacSha256",
+  "authType": 1,
+  "authHeaderName": null,
+  "authHeaderValue": null,
   "timeoutSeconds": 30,
+  "filterExpression": null,
   "headers": {}
 }
 ```
 
-**Authentication types:**
+**`authType` (`WebhookAuthType`) integer values:**
 
-| Type | Description |
-|------|-------------|
-| `None` | No authentication |
-| `HmacSha256` | Signs the payload with HMAC SHA-256 (recommended) |
-| `HmacSha512` | Signs the payload with HMAC SHA-512 |
-| `BearerToken` | Sends a Bearer token in the Authorization header |
-| `ApiKey` | Sends an API key in a custom header |
-| `BasicAuth` | HTTP Basic authentication |
+| Value | Name | Header / Behavior |
+| --- | --- | --- |
+| `0` | `None` | No authentication |
+| `1` | `HmacSha256` | Default (recommended). Base64 HMAC-SHA256 in `X-Merchello-Hmac-SHA256` |
+| `2` | `HmacSha512` | Base64 HMAC-SHA512 in `X-Merchello-Hmac-SHA512` |
+| `3` | `BearerToken` | `Authorization: Bearer <authHeaderValue>` |
+| `4` | `ApiKey` | Custom header (`authHeaderName`, defaults to `X-Api-Key`) with `authHeaderValue` |
+| `5` | `BasicAuth` | `Authorization: Basic <base64(authHeaderValue)>` |
 
-**Response (201):** The created subscription, including the HMAC signing secret if applicable.
+> **Note:** `POST /webhooks` generates a 32-byte Base64 signing secret automatically, but `WebhookSubscriptionDto` does **not** return the secret. Call `POST /webhooks/{id}/regenerate-secret` to retrieve a secret via API.
 
-#### GET `/webhooks`
+### Testing & Secret Rotation
 
-List webhook subscriptions with optional filtering by topic, active status, or search term. Supports pagination.
+| Method | Route | Request / Response |
+| --- | --- | --- |
+| `POST` | `/webhooks/ping` | Req: `{ "url": "https://example.com/webhooks/test" }` → Res (`200`): `OutboundDeliveryResultDto` (`success`, `statusCode`, `responseBody`, `errorMessage`, `durationMs`) |
+| `POST` | `/webhooks/{id}/test` | Sends a sample payload for the subscription's topic → Res (`200`): `OutboundDeliveryResultDto` (includes `deliveryId`), or `404` |
+| `POST` | `/webhooks/{id}/regenerate-secret` | Generates a new 32-byte random Base64 secret and invalidates the old one → Res (`200`): `{ "secret": "<base64>" }`, or `404` |
 
-#### GET `/webhooks/{id}`
+### Outbound Headers & Signature Verification
 
-Get a webhook subscription with its 10 most recent delivery attempts.
+Every outbound delivery sends:
 
-#### PUT `/webhooks/{id}`
+- `X-Merchello-Topic` — topic key (e.g., `order.created`)
+- `X-Merchello-Delivery-Id` — delivery GUID
+- `X-Merchello-Timestamp` — Unix timestamp in seconds
+- `User-Agent` — `Merchello-Webhooks/1.0`
+- `X-Merchello-Hmac-SHA256` or `X-Merchello-Hmac-SHA512` — Base64-encoded HMAC computed over the raw UTF-8 request body using the subscription secret (when HMAC auth is selected)
 
-Update a webhook subscription.
+### Delivery Tracking & Statistics
 
-#### DELETE `/webhooks/{id}`
+| Method | Route | Description |
+| --- | --- | --- |
+| `GET` | `/webhooks/{id}/deliveries` | Paginated delivery log. Filter with `status` or repeated `statuses` (e.g., `?statuses=Pending&statuses=Retrying`), `page`, `pageSize` |
+| `GET` | `/webhooks/deliveries/{id}` | Full attempt details including request/response headers and bodies (`OutboundDeliveryDetailDto`, `404` if missing) |
+| `POST` | `/webhooks/deliveries/{id}/retry` | Manually re-queue a failed delivery (`200` or `404`) |
+| `GET` | `/webhooks/stats` | Delivery metrics (`WebhookStatsDto`); optional `from` and `to` ISO datetime query parameters |
 
-Delete a webhook subscription.
+**`OutboundDeliveryStatus` values:** `0` `Pending`, `1` `Sending`, `2` `Succeeded`, `3` `Failed`, `4` `Retrying`, `5` `Abandoned`.
 
-### Testing
+### Retry Configuration
 
-#### POST `/webhooks/ping`
-
-Ping a URL to test connectivity before creating a subscription.
-
-**Request body:**
-
-```json
-{
-  "url": "https://example.com/webhooks/test"
-}
-```
-
-#### POST `/webhooks/{id}/test`
-
-Send a test webhook with a sample payload to verify your endpoint works correctly.
-
-**Response (200):**
-
-```json
-{
-  "success": true,
-  "statusCode": 200,
-  "responseBody": "OK",
-  "durationMs": 245,
-  "deliveryId": "..."
-}
-```
-
-### HMAC Signature Verification
-
-When using `HmacSha256` or `HmacSha512` authentication, Merchello signs the payload body and sends the signature in the request headers. Your receiving endpoint should verify this signature to confirm the webhook is genuine.
-
-#### POST `/webhooks/{id}/regenerate-secret`
-
-Regenerate the HMAC signing secret. The old secret is immediately invalidated.
-
-**Response (200):**
-
-```json
-{
-  "secret": "whsec_new-secret-here"
-}
-```
-
-> **Warning:** After regenerating the secret, update it in your receiving application immediately. Webhooks signed with the old secret will fail validation.
-
-### Delivery Tracking
-
-Merchello tracks every delivery attempt so you can monitor reliability and debug failures.
-
-#### GET `/webhooks/{id}/deliveries`
-
-Get delivery history for a subscription. Filter by status and paginate results.
-
-**Delivery statuses:**
-
-| Status | Description |
-|--------|-------------|
-| `Pending` | Queued for delivery |
-| `Sending` | Currently being sent |
-| `Succeeded` | Delivered successfully |
-| `Failed` | Delivery failed |
-| `Retrying` | Failed and queued for retry |
-| `Abandoned` | Exhausted all retry attempts |
-
-#### GET `/webhooks/deliveries/{id}`
-
-Get full details of a delivery attempt, including request/response headers and bodies. Useful for debugging failed deliveries.
-
-#### POST `/webhooks/deliveries/{id}/retry`
-
-Manually retry a failed delivery.
-
-### Retry Behavior
-
-Failed deliveries are automatically retried with increasing delays. The default retry schedule is:
-
-1. After 1 minute
-2. After 5 minutes
-3. After 15 minutes
-4. After 1 hour
-5. After 4 hours
-
-After exhausting all retries (default: 5 attempts), the delivery is marked as `Abandoned`. You can configure retry behavior in `appsettings.json`:
+Failed deliveries retry via `OutboundDeliveryJob` using `Merchello:Webhooks` in `appsettings.json` (defaults shown):
 
 ```json
 {
@@ -222,15 +124,13 @@ After exhausting all retries (default: 5 attempts), the delivery is marked as `A
     "Webhooks": {
       "MaxRetries": 5,
       "RetryDelaysSeconds": [60, 300, 900, 3600, 14400],
+      "DeliveryIntervalSeconds": 10,
       "DefaultTimeoutSeconds": 30,
+      "MaxPayloadSizeBytes": 1000000,
       "DeliveryLogRetentionDays": 30
     }
   }
 }
 ```
 
-### Statistics
-
-#### GET `/webhooks/stats`
-
-Get webhook delivery statistics for a time period. Pass `from` and `to` query parameters to define the range.
+Deliveries that exhaust `MaxRetries` (default delays: 1m, 5m, 15m, 1h, 4h) or exceed `MaxPayloadSizeBytes` are marked `Abandoned`.

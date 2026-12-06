@@ -10,7 +10,13 @@ public class ProductQueryDto
 
     public Guid? ProductTypeId { get; set; }
 
+    public List<Guid>? ProductTypeIds { get; set; }
+
     public Guid? CollectionId { get; set; }
+
+    public List<Guid>? CollectionIds { get; set; }
+
+    public List<Guid>? FilterValueIds { get; set; }
 
     public string? Availability { get; set; } // "all", "available", "unavailable"
 

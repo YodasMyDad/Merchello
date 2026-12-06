@@ -12,4 +12,6 @@ public class ProductFeedPromotionDefinition
     public int Priority { get; set; } = 1000;
     public decimal? PercentOff { get; set; }
     public decimal? AmountOff { get; set; }
+    public decimal? MinimumPurchaseAmount { get; set; }
+    public int? MinimumPurchaseQuantity { get; set; }
 }

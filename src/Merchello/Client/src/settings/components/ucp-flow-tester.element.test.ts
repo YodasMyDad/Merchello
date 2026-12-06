@@ -57,7 +57,14 @@ vi.mock("@shared/product-picker/product-picker-modal.token.js", () => ({
 }));
 
 vi.mock("@shared/utils/formatting.js", () => ({
-  formatNumber: vi.fn((value: number) => value.toString()),
+  formatCurrency: vi.fn((value: number, code?: string) => `${code ?? "USD"} ${value.toFixed(2)}`),
+  getCurrencyDecimalPlaces: vi.fn((code?: string) => (code === "JPY" ? 0 : 2)),
+}));
+
+vi.mock("@api/store-settings.js", () => ({
+  getCurrencyCode: vi.fn(() => "USD"),
+  getCurrencySymbol: vi.fn(() => "$"),
+  getStoreSettings: vi.fn(async () => ({ currencyCode: "USD", currencySymbol: "$" })),
 }));
 
 import { MerchelloUcpFlowTesterElement } from "@settings/components/ucp-flow-tester.element.js";
@@ -67,7 +74,7 @@ describe("ucp flow tester element", () => {
     vi.clearAllMocks();
     apiMocks.getUcpFlowDiagnostics.mockResolvedValue({
       data: {
-        protocolVersion: "2026-01-23",
+        protocolVersion: "2026-08-25",
         capabilities: [],
         extensions: [],
         requireHttps: true,
@@ -208,5 +215,119 @@ describe("ucp flow tester element", () => {
     });
 
     expect(element._activeStep).toBeNull();
+  });
+
+  it("extracts payment handler IDs from v2026-08-25 map-of-arrays ucp.payment_handlers", () => {
+    const element = new MerchelloUcpFlowTesterElement() as unknown as {
+      _applyStepResult: (result: unknown) => void;
+      _availablePaymentHandlerIds: string[];
+      _paymentHandlerId: string;
+    };
+
+    element._applyStepResult({
+      step: "manifest",
+      success: true,
+      modeRequested: "adapter",
+      modeExecuted: "adapter",
+      fallbackApplied: false,
+      dryRun: false,
+      dryRunSkippedExecution: false,
+      timestampUtc: "2026-08-25T00:00:00Z",
+      durationMs: 2,
+      responseData: {
+        ucp: {
+          version: "2026-08-25",
+          payment_handlers: {
+            "com.stripe.payments": [{ id: "stripe:card", version: "2026-08-25" }],
+            "dev.ucp.payment.manual": [{ id: "manual:manual", version: "2026-08-25" }],
+          },
+        },
+      },
+    });
+
+    expect(element._availablePaymentHandlerIds).toEqual(["stripe:card", "manual:manual"]);
+  });
+
+  it("does not overwrite sessionId or sessionStatus when get_order completes", () => {
+    const element = new MerchelloUcpFlowTesterElement() as unknown as {
+      _applyStepResult: (result: unknown) => void;
+      _sessionId: string | null;
+      _sessionStatus: string | null;
+      _orderId: string | null;
+    };
+
+    element._sessionId = "session-original";
+    element._sessionStatus = "completed";
+
+    element._applyStepResult({
+      step: "get_order",
+      success: true,
+      modeRequested: "adapter",
+      modeExecuted: "adapter",
+      fallbackApplied: false,
+      dryRun: false,
+      dryRunSkippedExecution: false,
+      timestampUtc: "2026-08-25T00:00:00Z",
+      durationMs: 1,
+      sessionId: "order-id-should-not-replace",
+      status: "processing",
+      orderId: "order-123",
+    });
+
+    expect(element._sessionId).toBe("session-original");
+    expect(element._sessionStatus).toBe("completed");
+    expect(element._orderId).toBe("order-123");
+  });
+
+  it("formats fulfillment option minor unit amounts using currency decimal places", () => {
+    const element = new MerchelloUcpFlowTesterElement() as unknown as {
+      _getFulfillmentGroupOptions: (group: {
+        id: string;
+        name: string;
+        selectedOptionId: string | null;
+        options: Array<{ id: string; title: string; amount: number | null; currency: string | null }>;
+      }) => Array<{ name: string; value: string; selected: boolean }>;
+    };
+
+    const options = element._getFulfillmentGroupOptions({
+      id: "grp-1",
+      name: "Standard",
+      selectedOptionId: null,
+      options: [{ id: "opt-1", title: "Express", amount: 1250, currency: "USD" }],
+    });
+
+    expect(options[1].name).toBe("Express (USD 12.50)");
+  });
+
+  it("includes payment credential token when completing session with token configured", async () => {
+    const element = new MerchelloUcpFlowTesterElement() as unknown as {
+      _sessionId: string | null;
+      _dryRun: boolean;
+      _realOrderConfirmed: boolean;
+      _paymentHandlerId: string;
+      _paymentToken: string;
+      _executeCompleteSessionStep: () => Promise<void>;
+    };
+
+    element._sessionId = "session-1";
+    element._dryRun = false;
+    element._realOrderConfirmed = true;
+    element._paymentHandlerId = "stripe:card";
+    element._paymentToken = "tok_test_123";
+
+    await element._executeCompleteSessionStep();
+
+    expect(apiMocks.ucpTestCompleteSession).toHaveBeenCalledWith(
+      expect.objectContaining({
+        sessionId: "session-1",
+        request: {
+          paymentHandlerId: "stripe:card",
+          paymentInstrument: {
+            type: "token",
+            token: "tok_test_123",
+          },
+        },
+      }),
+    );
   });
 });

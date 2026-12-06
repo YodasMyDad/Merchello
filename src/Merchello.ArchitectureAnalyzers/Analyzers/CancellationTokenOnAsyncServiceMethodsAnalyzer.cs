@@ -1,4 +1,5 @@
 using System.Collections.Immutable;
+using System.Linq;
 using Merchello.ArchitectureAnalyzers.Diagnostics;
 using Merchello.ArchitectureAnalyzers.Utilities;
 using Microsoft.CodeAnalysis;
@@ -36,6 +37,11 @@ public sealed class CancellationTokenOnAsyncServiceMethodsAnalyzer : DiagnosticA
             return;
         }
 
+        if (method.Name == "DisposeAsync" && method.Parameters.Length == 0)
+        {
+            return;
+        }
+
         if (AnalyzerUtilities.HasCancellationTokenParameter(method))
         {
             return;
@@ -43,7 +49,7 @@ public sealed class CancellationTokenOnAsyncServiceMethodsAnalyzer : DiagnosticA
 
         context.ReportDiagnostic(Diagnostic.Create(
             DiagnosticDescriptors.CancellationTokenOnAsyncServiceMethods,
-            method.Locations[0],
+            method.Locations.FirstOrDefault() ?? Location.None,
             method.ToDisplayString()));
     }
 }

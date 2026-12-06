@@ -1,3 +1,4 @@
+using System.Security.Cryptography;
 using Microsoft.Extensions.Logging;
 using Renci.SshNet;
 
@@ -11,6 +12,7 @@ public sealed class SftpClientWrapper : IFtpClient
     private readonly SftpClient _client;
     private readonly FtpConnectionSettings _settings;
     private readonly ILogger<SftpClientWrapper> _logger;
+    private string? _hostKeyRejectionMessage;
     private bool _disposed;
 
     public SftpClientWrapper(FtpConnectionSettings settings, ILogger<SftpClientWrapper> logger)
@@ -24,32 +26,144 @@ public sealed class SftpClientWrapper : IFtpClient
             _settings.Username,
             new PasswordAuthenticationMethod(_settings.Username, _settings.Password))
         {
-            Timeout = TimeSpan.FromSeconds(_settings.TimeoutSeconds)
+            Timeout = TimeSpan.FromSeconds(Math.Max(1, _settings.TimeoutSeconds))
         };
 
         _client = new SftpClient(connectionInfo);
 
         // Host key validation
-        if (!string.IsNullOrEmpty(_settings.HostFingerprint))
+        if (!string.IsNullOrWhiteSpace(_settings.HostFingerprint))
         {
             _client.HostKeyReceived += (sender, e) =>
             {
-                var fingerprint = BitConverter.ToString(e.FingerPrint).Replace("-", ":");
-                e.CanTrust = fingerprint.Equals(_settings.HostFingerprint, StringComparison.OrdinalIgnoreCase);
+                e.CanTrust = VerifyHostFingerprint(_settings.HostFingerprint, e.HostKey, e.FingerPrint);
 
                 if (!e.CanTrust)
                 {
+                    var observedSha256 = FormatSha256Fingerprint(e.HostKey);
+                    _hostKeyRejectionMessage =
+                        $"SFTP host key mismatch for '{_settings.Host}'. Observed server fingerprint: {observedSha256}.";
                     _logger.LogWarning(
-                        "SFTP host key mismatch for {Host}.",
-                        _settings.Host);
+                        "SFTP host key mismatch for {Host}. Observed SHA-256 fingerprint: {Fingerprint}.",
+                        _settings.Host,
+                        observedSha256);
                 }
+            };
+        }
+        else if (_settings.AllowUntrustedHostKey)
+        {
+            _client.HostKeyReceived += (sender, e) =>
+            {
+                var observedSha256 = FormatSha256Fingerprint(e.HostKey);
+                _logger.LogWarning(
+                    "SFTP host key verification bypassed for {Host} because AllowUntrustedHostKey is enabled. Configure HostFingerprint ({Fingerprint}) for MITM protection.",
+                    _settings.Host,
+                    observedSha256);
+                e.CanTrust = true;
             };
         }
         else
         {
-            // Accept all host keys when fingerprint not configured
-            _client.HostKeyReceived += (sender, e) => e.CanTrust = true;
+            _client.HostKeyReceived += (sender, e) =>
+            {
+                var observedSha256 = FormatSha256Fingerprint(e.HostKey);
+                _hostKeyRejectionMessage =
+                    $"SFTP host key fingerprint is required for '{_settings.Host}'. Verify and configure HostFingerprint: {observedSha256}.";
+                _logger.LogWarning(
+                    "SFTP connection to {Host} rejected because HostFingerprint is not configured. Observed server SHA-256 fingerprint: {Fingerprint}.",
+                    _settings.Host,
+                    observedSha256);
+                e.CanTrust = false;
+            };
         }
+    }
+
+    internal static bool VerifyHostFingerprint(string expectedFingerprint, byte[]? hostKey, byte[]? md5Fingerprint)
+    {
+        if (string.IsNullOrWhiteSpace(expectedFingerprint))
+        {
+            return false;
+        }
+
+        var trimmed = expectedFingerprint.Trim();
+
+        // Standard OpenSSH SHA-256 format: "SHA256:<base64>" (with or without '=' padding)
+        if (trimmed.StartsWith("SHA256:", StringComparison.OrdinalIgnoreCase))
+        {
+            if (hostKey == null || hostKey.Length == 0)
+            {
+                return false;
+            }
+
+            var expectedBase64 = trimmed["SHA256:".Length..].Trim();
+            if (string.IsNullOrEmpty(expectedBase64))
+            {
+                return false;
+            }
+
+            var padded = (expectedBase64.Length % 4) switch
+            {
+                2 => expectedBase64 + "==",
+                3 => expectedBase64 + "=",
+                _ => expectedBase64
+            };
+
+            byte[] expectedBytes;
+            try
+            {
+                expectedBytes = Convert.FromBase64String(padded);
+            }
+            catch (FormatException)
+            {
+                return false;
+            }
+
+            var actualHash = SHA256.HashData(hostKey);
+            return expectedBytes.Length == actualHash.Length &&
+                   CryptographicOperations.FixedTimeEquals(expectedBytes, actualHash);
+        }
+
+        // MD5 format: "MD5:aa:bb:..." or legacy colon/hyphen/plain hex "AA:BB:..."
+        if (md5Fingerprint == null || md5Fingerprint.Length == 0)
+        {
+            return false;
+        }
+
+        var hexPart = trimmed.StartsWith("MD5:", StringComparison.OrdinalIgnoreCase)
+            ? trimmed["MD5:".Length..]
+            : trimmed;
+        var normalizedHex = hexPart.Replace(":", string.Empty, StringComparison.Ordinal)
+            .Replace("-", string.Empty, StringComparison.Ordinal)
+            .Trim();
+
+        if (normalizedHex.Length != md5Fingerprint.Length * 2)
+        {
+            return false;
+        }
+
+        byte[] expectedMd5Bytes;
+        try
+        {
+            expectedMd5Bytes = Convert.FromHexString(normalizedHex);
+        }
+        catch (FormatException)
+        {
+            return false;
+        }
+
+        return expectedMd5Bytes.Length == md5Fingerprint.Length &&
+               CryptographicOperations.FixedTimeEquals(expectedMd5Bytes, md5Fingerprint);
+    }
+
+    private static string FormatSha256Fingerprint(byte[]? hostKey)
+    {
+        if (hostKey == null || hostKey.Length == 0)
+        {
+            return "SHA256:unknown";
+        }
+
+        var hash = SHA256.HashData(hostKey);
+        return $"SHA256:{Convert.ToBase64String(hash).TrimEnd('=')}";
     }
 
     /// <inheritdoc />
@@ -77,6 +191,11 @@ public sealed class SftpClientWrapper : IFtpClient
         }
         catch (Exception ex)
         {
+            if (!string.IsNullOrWhiteSpace(_hostKeyRejectionMessage))
+            {
+                return FtpTestResult.Failed(_hostKeyRejectionMessage);
+            }
+
             var safeError = SupplierDirectSecretRedactor.RedactSecrets(ex.Message);
             _logger.LogWarning(
                 "SFTP connection test failed for {Host}. Error: {Error}",

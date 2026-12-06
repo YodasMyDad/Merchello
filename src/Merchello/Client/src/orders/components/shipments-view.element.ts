@@ -1,5 +1,5 @@
 import { LitElement, html, css, nothing } from "@umbraco-cms/backoffice/external/lit";
-import { customElement, state } from "@umbraco-cms/backoffice/external/lit";
+import { customElement, property, state } from "@umbraco-cms/backoffice/external/lit";
 import { UmbElementMixin } from "@umbraco-cms/backoffice/element-api";
 import { UMB_WORKSPACE_CONTEXT } from "@umbraco-cms/backoffice/workspace";
 import { UMB_MODAL_MANAGER_CONTEXT, UMB_CONFIRM_MODAL } from "@umbraco-cms/backoffice/modal";
@@ -7,11 +7,13 @@ import type { UmbModalManagerContext } from "@umbraco-cms/backoffice/modal";
 import { UMB_NOTIFICATION_CONTEXT } from "@umbraco-cms/backoffice/notification";
 import type { UmbNotificationContext } from "@umbraco-cms/backoffice/notification";
 import { MerchelloApi } from "@api/merchello-api.js";
-import { formatCurrency, formatShortDate } from "@shared/utils/formatting.js";
+import { isSimpleMode } from "@api/store-settings.js";
+import { formatCurrency, formatShortDate, getSafeHttpUrl } from "@shared/utils/formatting.js";
 import type { FulfillmentSummaryDto, OrderDetailDto, ShipmentDetailDto } from "@orders/types/order.types.js";
 import { ShipmentStatus } from "@orders/types/order.types.js";
 import type { MerchelloOrdersWorkspaceContext } from "@orders/contexts/orders-workspace.context.js";
 import { MERCHELLO_SHIPMENT_EDIT_MODAL } from "@orders/modals/shipment-edit-modal.token.js";
+import { MERCHELLO_FULFILLMENT_MODAL } from "@orders/modals/fulfillment-modal.token.js";
 
 // Import shared components
 import "@shared/components/line-item-identity.element.js";
@@ -25,6 +27,8 @@ interface TrackingFormData {
 
 @customElement("merchello-shipments-view")
 export class MerchelloShipmentsViewElement extends UmbElementMixin(LitElement) {
+  @property({ type: Number }) refreshTrigger: number = 0;
+
   @state() private _invoiceId: string | null = null;
   @state() private _fulfillmentData: FulfillmentSummaryDto | null = null;
   @state() private _isLoading: boolean = true;
@@ -35,16 +39,21 @@ export class MerchelloShipmentsViewElement extends UmbElementMixin(LitElement) {
   @state() private _trackingForm: TrackingFormData = { carrier: "", trackingNumber: "", trackingUrl: "" };
   /** Whether a status update is in progress */
   @state() private _isUpdatingStatus: boolean = false;
+  @state() private _deletingShipmentId: string | null = null;
   @state() private _hasOutstandingBalance: boolean = false;
   @state() private _paymentStatusDisplay: string = "";
   @state() private _balanceDue: number = 0;
   @state() private _currencyCode: string = "";
   @state() private _currencySymbol: string = "";
+  @state() private _isCancelled: boolean = false;
+  @state() private _canFulfill: boolean = false;
 
   #workspaceContext?: MerchelloOrdersWorkspaceContext;
   #modalManager?: UmbModalManagerContext;
   #notificationContext?: UmbNotificationContext;
   #isConnected = false;
+  #loadRequestId = 0;
+  #lastOrderSnapshotKey: string | null = null;
 
   constructor() {
     super();
@@ -53,11 +62,17 @@ export class MerchelloShipmentsViewElement extends UmbElementMixin(LitElement) {
       if (!this.#workspaceContext) return;
       this.observe(this.#workspaceContext.order, (order) => {
         this._syncPaymentState(order);
-        if (order?.id && order.id !== this._invoiceId) {
-          this._invoiceId = order.id;
-          this._loadShipments();
+        if (order?.id) {
+          const snapshotKey = `${order.id}|${order.isCancelled}|${order.fulfillmentStatus}|${order.orders
+            .map((o) => `${o.id}:${o.status}:${o.shipments.length}:${o.lineItems.length}`)
+            .join(",")}`;
+          if (order.id !== this._invoiceId || snapshotKey !== this.#lastOrderSnapshotKey) {
+            this._invoiceId = order.id;
+            this.#lastOrderSnapshotKey = snapshotKey;
+            this._loadShipments();
+          }
         }
-      }, '_observeOrder');
+      }, "_observeOrder");
     });
     this.consumeContext(UMB_MODAL_MANAGER_CONTEXT, (context) => {
       this.#modalManager = context;
@@ -65,6 +80,13 @@ export class MerchelloShipmentsViewElement extends UmbElementMixin(LitElement) {
     this.consumeContext(UMB_NOTIFICATION_CONTEXT, (context) => {
       this.#notificationContext = context;
     });
+  }
+
+  override updated(changedProperties: Map<string, unknown>): void {
+    super.updated(changedProperties);
+    if (changedProperties.has("refreshTrigger") && changedProperties.get("refreshTrigger") !== undefined && this._invoiceId) {
+      this._loadShipments();
+    }
   }
 
   override connectedCallback(): void {
@@ -80,13 +102,14 @@ export class MerchelloShipmentsViewElement extends UmbElementMixin(LitElement) {
   private async _loadShipments(): Promise<void> {
     if (!this._invoiceId) return;
 
+    const requestId = ++this.#loadRequestId;
     this._isLoading = true;
     this._errorMessage = null;
 
     const { data, error } = await MerchelloApi.getFulfillmentSummary(this._invoiceId);
 
-    // Prevent state updates if component was disconnected during async operation
-    if (!this.#isConnected) return;
+    // Prevent state updates if component was disconnected or superseded during async operation
+    if (!this.#isConnected || requestId !== this.#loadRequestId) return;
 
     if (error) {
       this._errorMessage = error.message;
@@ -99,11 +122,35 @@ export class MerchelloShipmentsViewElement extends UmbElementMixin(LitElement) {
 
   private _syncPaymentState(order: OrderDetailDto | undefined): void {
     const balanceDue = order?.balanceDue ?? 0;
-    this._hasOutstandingBalance = balanceDue > 0;
+    this._hasOutstandingBalance = !order?.isCancelled && balanceDue > 0;
     this._paymentStatusDisplay = order?.paymentStatusDisplay ?? "";
     this._balanceDue = balanceDue;
     this._currencyCode = order?.currencyCode ?? "";
     this._currencySymbol = order?.currencySymbol ?? "";
+    this._isCancelled = order?.isCancelled ?? false;
+    this._canFulfill = order?.canFulfill ?? false;
+  }
+
+  private async _openFulfillmentModal(): Promise<void> {
+    if (!this.#modalManager || !this._invoiceId) return;
+
+    const modal = this.#modalManager.open(this, MERCHELLO_FULFILLMENT_MODAL, {
+      data: {
+        invoiceId: this._invoiceId,
+        hasOutstandingBalance: this._hasOutstandingBalance,
+        paymentStatusDisplay: this._paymentStatusDisplay,
+        balanceDue: this._balanceDue,
+        currencyCode: this._currencyCode,
+        currencySymbol: this._currencySymbol,
+      },
+    });
+
+    const result = await modal.onSubmit().catch(() => undefined);
+    if (!this.#isConnected) return;
+    if (result && result.shipmentsCreated > 0) {
+      await this._loadShipments();
+      await this.#workspaceContext?.load(this._invoiceId);
+    }
   }
 
   private async _handleEditShipment(shipment: ShipmentDetailDto): Promise<void> {
@@ -114,16 +161,30 @@ export class MerchelloShipmentsViewElement extends UmbElementMixin(LitElement) {
     });
 
     const result = await modal.onSubmit().catch(() => undefined);
+    if (!this.#isConnected) return;
     if (result?.isUpdated) {
-      this._loadShipments();
+      this.#notificationContext?.peek("positive", {
+        data: { headline: "Shipment updated", message: "Tracking and delivery details saved." },
+      });
+      await this._loadShipments();
+      if (this._invoiceId) {
+        await this.#workspaceContext?.load(this._invoiceId);
+      }
     }
   }
 
   private async _handleDeleteShipment(shipment: ShipmentDetailDto): Promise<void> {
+    if (this._deletingShipmentId) return;
+
+    const statusWarning =
+      shipment.status === ShipmentStatus.Shipped || shipment.status === ShipmentStatus.Delivered
+        ? `This shipment is already marked as ${shipment.statusLabel.toLowerCase()}. Deleting it will remove the record and release its items back to unfulfilled.`
+        : "Delete this shipment? Its items will be released back to unfulfilled.";
+
     const modalContext = this.#modalManager?.open(this, UMB_CONFIRM_MODAL, {
       data: {
         headline: "Delete Shipment",
-        content: "Are you sure you want to delete this shipment? This will release the items back to unfulfilled.",
+        content: statusWarning,
         confirmLabel: "Delete",
         color: "danger",
       },
@@ -136,10 +197,12 @@ export class MerchelloShipmentsViewElement extends UmbElementMixin(LitElement) {
     }
     if (!this.#isConnected) return; // Component disconnected while modal was open
 
+    this._deletingShipmentId = shipment.id;
     const { error } = await MerchelloApi.deleteShipment(shipment.id);
 
     // Prevent state updates if component was disconnected during async operation
     if (!this.#isConnected) return;
+    this._deletingShipmentId = null;
 
     if (error) {
       this.#notificationContext?.peek("danger", {
@@ -147,6 +210,10 @@ export class MerchelloShipmentsViewElement extends UmbElementMixin(LitElement) {
       });
       return;
     }
+
+    this.#notificationContext?.peek("positive", {
+      data: { headline: "Shipment deleted", message: "Items have been released back to unfulfilled." },
+    });
 
     this._loadShipments();
     // Reload the main order data too
@@ -175,13 +242,21 @@ export class MerchelloShipmentsViewElement extends UmbElementMixin(LitElement) {
   }
 
   private async _handleMarkAsShipped(shipment: ShipmentDetailDto): Promise<void> {
+    const trimmedTrackingUrl = this._trackingForm.trackingUrl.trim();
+    if (trimmedTrackingUrl && !getSafeHttpUrl(trimmedTrackingUrl)) {
+      this.#notificationContext?.peek("danger", {
+        data: { headline: "Invalid tracking URL", message: "Tracking URL must start with http:// or https://" },
+      });
+      return;
+    }
+
     this._isUpdatingStatus = true;
 
     const { error } = await MerchelloApi.updateShipmentStatus(shipment.id, {
       newStatus: ShipmentStatus.Shipped,
-      carrier: this._trackingForm.carrier || undefined,
-      trackingNumber: this._trackingForm.trackingNumber || undefined,
-      trackingUrl: this._trackingForm.trackingUrl || undefined,
+      carrier: this._trackingForm.carrier.trim(),
+      trackingNumber: this._trackingForm.trackingNumber.trim(),
+      trackingUrl: trimmedTrackingUrl,
     });
 
     if (!this.#isConnected) return;
@@ -209,6 +284,22 @@ export class MerchelloShipmentsViewElement extends UmbElementMixin(LitElement) {
   }
 
   private async _handleMarkAsDelivered(shipment: ShipmentDetailDto): Promise<void> {
+    const modalContext = this.#modalManager?.open(this, UMB_CONFIRM_MODAL, {
+      data: {
+        headline: "Mark Shipment as Delivered",
+        content: "Confirm that this shipment has been delivered? When all shipments are delivered, the order will be marked as completed.",
+        confirmLabel: "Mark as Delivered",
+        color: "positive",
+      },
+    });
+
+    try {
+      await modalContext?.onSubmit();
+    } catch {
+      return; // User cancelled
+    }
+    if (!this.#isConnected) return;
+
     this._isUpdatingStatus = true;
 
     const { error } = await MerchelloApi.updateShipmentStatus(shipment.id, {
@@ -241,7 +332,7 @@ export class MerchelloShipmentsViewElement extends UmbElementMixin(LitElement) {
     const modalContext = this.#modalManager?.open(this, UMB_CONFIRM_MODAL, {
       data: {
         headline: "Cancel Shipment",
-        content: "Are you sure you want to cancel this shipment? This will release the items back to unfulfilled.",
+        content: "Cancel this shipment? Its items will be released back to unfulfilled.",
         confirmLabel: "Cancel Shipment",
         color: "danger",
       },
@@ -285,6 +376,8 @@ export class MerchelloShipmentsViewElement extends UmbElementMixin(LitElement) {
   private _renderShipmentCard(shipment: ShipmentDetailDto, orderWarehouse: string): unknown {
     const carrierBadgeClass = this._getCarrierClass(shipment.carrier);
     const isExpanded = this._expandedShipmentId === shipment.id;
+    const isDeleting = this._deletingShipmentId === shipment.id;
+    const safeTrackingUrl = getSafeHttpUrl(shipment.trackingUrl);
 
     return html`
       <div class="shipment-card">
@@ -297,18 +390,29 @@ export class MerchelloShipmentsViewElement extends UmbElementMixin(LitElement) {
             <span class="shipment-date">Created ${formatShortDate(shipment.dateCreated)}</span>
           </div>
           <div class="header-right">
-            <uui-button look="secondary" compact label="Edit" @click=${() => this._handleEditShipment(shipment)}>
-              <uui-icon name="icon-edit"></uui-icon>
-              Edit
-            </uui-button>
+            ${shipment.status !== ShipmentStatus.Cancelled
+              ? html`
+                  <uui-button
+                    look="secondary"
+                    compact
+                    label="Edit shipment"
+                    ?disabled=${this._isUpdatingStatus || isDeleting}
+                    @click=${() => this._handleEditShipment(shipment)}
+                  >
+                    <uui-icon name="icon-edit"></uui-icon>
+                    Edit
+                  </uui-button>
+                `
+              : nothing}
             <uui-button
               look="secondary"
               compact
-              label="Delete"
+              label="Delete shipment"
               color="danger"
+              ?disabled=${this._isUpdatingStatus || isDeleting}
               @click=${() => this._handleDeleteShipment(shipment)}
             >
-              <uui-icon name="icon-delete"></uui-icon>
+              ${isDeleting ? "Deleting..." : "Delete"}
             </uui-button>
           </div>
         </div>
@@ -316,10 +420,14 @@ export class MerchelloShipmentsViewElement extends UmbElementMixin(LitElement) {
         ${this._renderStatusActions(shipment, isExpanded)}
 
         <div class="shipment-details">
-          <div class="detail-row">
-            <span class="label">Warehouse:</span>
-            <span class="value">${orderWarehouse}</span>
-          </div>
+          ${!isSimpleMode()
+            ? html`
+                <div class="detail-row">
+                  <span class="label">Warehouse:</span>
+                  <span class="value">${orderWarehouse}</span>
+                </div>
+              `
+            : nothing}
           ${shipment.shippedDate
             ? html`
                 <div class="detail-row">
@@ -333,8 +441,8 @@ export class MerchelloShipmentsViewElement extends UmbElementMixin(LitElement) {
                 <div class="detail-row">
                   <span class="label">Tracking:</span>
                   <span class="value tracking-value">
-                    ${shipment.trackingUrl
-                      ? html`<a href="${shipment.trackingUrl}" target="_blank" rel="noopener"
+                    ${safeTrackingUrl
+                      ? html`<a href=${safeTrackingUrl} target="_blank" rel="noopener noreferrer"
                           >${shipment.trackingNumber}</a
                         >`
                       : shipment.trackingNumber}
@@ -390,13 +498,14 @@ export class MerchelloShipmentsViewElement extends UmbElementMixin(LitElement) {
 
     return html`
       <div class="status-actions">
-        ${shipment.canMarkAsShipped
+        ${shipment.canMarkAsShipped && !this._isCancelled
           ? html`
               <uui-button
                 look="primary"
                 color="positive"
                 compact
                 label="Mark as Shipped"
+                aria-expanded=${isExpanded ? "true" : "false"}
                 ?disabled=${this._isUpdatingStatus}
                 @click=${() => this._toggleMarkAsShippedForm(shipment)}
               >
@@ -405,7 +514,7 @@ export class MerchelloShipmentsViewElement extends UmbElementMixin(LitElement) {
               </uui-button>
             `
           : nothing}
-        ${shipment.canMarkAsDelivered
+        ${shipment.canMarkAsDelivered && !this._isCancelled
           ? html`
               <uui-button
                 look="primary"
@@ -441,13 +550,18 @@ export class MerchelloShipmentsViewElement extends UmbElementMixin(LitElement) {
   }
 
   private _renderTrackingForm(shipment: ShipmentDetailDto): unknown {
+    const carrierId = `carrier-${shipment.id}`;
+    const trackingId = `tracking-${shipment.id}`;
+    const trackingUrlId = `tracking-url-${shipment.id}`;
+
     return html`
       <div class="tracking-form">
         <h4>Add tracking information (optional)</h4>
         <div class="form-row">
           <uui-form-layout-item>
-            <uui-label slot="label">Carrier</uui-label>
+            <uui-label slot="label" for=${carrierId}>Carrier</uui-label>
             <uui-input
+              id=${carrierId}
               label="Carrier"
               placeholder="e.g., UPS, FedEx, DHL"
               .value=${this._trackingForm.carrier}
@@ -456,8 +570,9 @@ export class MerchelloShipmentsViewElement extends UmbElementMixin(LitElement) {
             ></uui-input>
           </uui-form-layout-item>
           <uui-form-layout-item>
-            <uui-label slot="label">Tracking Number</uui-label>
+            <uui-label slot="label" for=${trackingId}>Tracking Number</uui-label>
             <uui-input
+              id=${trackingId}
               label="Tracking Number"
               placeholder="Tracking number"
               .value=${this._trackingForm.trackingNumber}
@@ -466,8 +581,10 @@ export class MerchelloShipmentsViewElement extends UmbElementMixin(LitElement) {
             ></uui-input>
           </uui-form-layout-item>
           <uui-form-layout-item>
-            <uui-label slot="label">Tracking URL</uui-label>
+            <uui-label slot="label" for=${trackingUrlId}>Tracking URL</uui-label>
             <uui-input
+              id=${trackingUrlId}
+              type="url"
               label="Tracking URL"
               placeholder="https://..."
               .value=${this._trackingForm.trackingUrl}
@@ -478,6 +595,14 @@ export class MerchelloShipmentsViewElement extends UmbElementMixin(LitElement) {
         </div>
         <div class="form-actions">
           <uui-button
+            look="secondary"
+            label="Cancel"
+            ?disabled=${this._isUpdatingStatus}
+            @click=${() => this._toggleMarkAsShippedForm(shipment)}
+          >
+            Cancel
+          </uui-button>
+          <uui-button
             look="primary"
             color="positive"
             label="Confirm Shipped"
@@ -485,14 +610,6 @@ export class MerchelloShipmentsViewElement extends UmbElementMixin(LitElement) {
             @click=${() => this._handleMarkAsShipped(shipment)}
           >
             ${this._isUpdatingStatus ? html`<uui-loader-circle></uui-loader-circle>` : "Confirm Shipped"}
-          </uui-button>
-          <uui-button
-            look="secondary"
-            label="Cancel"
-            ?disabled=${this._isUpdatingStatus}
-            @click=${() => this._toggleMarkAsShippedForm(shipment)}
-          >
-            Cancel
           </uui-button>
         </div>
       </div>
@@ -553,9 +670,12 @@ export class MerchelloShipmentsViewElement extends UmbElementMixin(LitElement) {
 
     if (this._errorMessage) {
       return html`
-        <div class="error">
+        <div class="error" role="alert">
           <uui-icon name="icon-alert"></uui-icon>
-          ${this._errorMessage}
+          <span>${this._errorMessage}</span>
+          <uui-button look="secondary" compact label="Retry" @click=${this._loadShipments}>
+            Retry
+          </uui-button>
         </div>
       `;
     }
@@ -565,11 +685,17 @@ export class MerchelloShipmentsViewElement extends UmbElementMixin(LitElement) {
     }
 
     const allShipments: { shipment: ShipmentDetailDto; warehouseName: string }[] = [];
+    let hasRemainingItems = false;
     for (const order of this._fulfillmentData.orders) {
+      if (!order.isCancelled && order.lineItems.some((li) => li.remainingQuantity > 0)) {
+        hasRemainingItems = true;
+      }
       for (const shipment of order.shipments) {
         allShipments.push({ shipment, warehouseName: order.warehouseName });
       }
     }
+
+    const canCreateShipment = !this._isCancelled && (this._canFulfill || hasRemainingItems);
 
     if (allShipments.length === 0) {
       return html`
@@ -578,7 +704,25 @@ export class MerchelloShipmentsViewElement extends UmbElementMixin(LitElement) {
           <div class="empty-state">
             <uui-icon name="icon-box"></uui-icon>
             <h3>No shipments yet</h3>
-            <p>Use the "Fulfill" button on the Details tab to create shipments for this order.</p>
+            <p>
+              ${canCreateShipment
+                ? "Create a shipment to pack and dispatch items for this order."
+                : this._isCancelled
+                  ? "This order has been cancelled."
+                  : "There are no shippable physical items remaining on this order."}
+            </p>
+            ${canCreateShipment
+              ? html`
+                  <uui-button
+                    look="primary"
+                    color="positive"
+                    label="Create Shipment"
+                    @click=${this._openFulfillmentModal}
+                  >
+                    Create Shipment
+                  </uui-button>
+                `
+              : nothing}
           </div>
         </div>
       `;
@@ -594,6 +738,19 @@ export class MerchelloShipmentsViewElement extends UmbElementMixin(LitElement) {
               ${this._fulfillmentData.overallStatus}
             </span>
             <span class="count">${allShipments.length} shipment${allShipments.length !== 1 ? "s" : ""}</span>
+            ${canCreateShipment
+              ? html`
+                  <uui-button
+                    look="primary"
+                    color="positive"
+                    compact
+                    label="Create Shipment"
+                    @click=${this._openFulfillmentModal}
+                  >
+                    Create Shipment
+                  </uui-button>
+                `
+              : nothing}
           </div>
         </div>
 
@@ -631,8 +788,8 @@ export class MerchelloShipmentsViewElement extends UmbElementMixin(LitElement) {
       gap: var(--uui-size-space-3);
       align-items: flex-start;
       background: var(--uui-color-warning-standalone);
-      color: #fff;
-      --uui-icon-color: #fff;
+      color: var(--uui-color-warning-contrast);
+      --uui-icon-color: var(--uui-color-warning-contrast);
       border-radius: var(--uui-border-radius);
       padding: var(--uui-size-space-3);
       margin-bottom: var(--uui-size-space-4);
@@ -679,7 +836,7 @@ export class MerchelloShipmentsViewElement extends UmbElementMixin(LitElement) {
     }
 
     .empty-state p {
-      margin: 0;
+      margin: 0 0 var(--uui-size-space-4);
       max-width: 400px;
     }
 
@@ -715,15 +872,11 @@ export class MerchelloShipmentsViewElement extends UmbElementMixin(LitElement) {
       color: var(--uui-color-positive-contrast);
     }
 
+    .status-badge.unfulfilled,
     .status-badge.partial,
     .status-badge.processing {
       background: var(--merchello-color-warning-status-background, #8a6500);
       color: #fff;
-    }
-
-    .status-badge.unfulfilled {
-      background: var(--uui-color-danger-standalone);
-      color: var(--uui-color-danger-contrast);
     }
 
     .count {
@@ -810,12 +963,12 @@ export class MerchelloShipmentsViewElement extends UmbElementMixin(LitElement) {
 
     .carrier-badge.fedex {
       background: #4d148c;
-      color: #ff6600;
+      color: #fff;
     }
 
     .carrier-badge.dhl {
-      background: #ffcc00;
-      color: #d40511;
+      background: #b5040e;
+      color: #fff;
     }
 
     .carrier-badge.usps {
@@ -900,19 +1053,6 @@ export class MerchelloShipmentsViewElement extends UmbElementMixin(LitElement) {
 
     .tracking-value a {
       color: var(--uui-color-interactive);
-    }
-
-    .copy-btn {
-      background: none;
-      border: none;
-      padding: 2px;
-      cursor: pointer;
-      color: var(--uui-color-text-alt);
-      opacity: 0.6;
-    }
-
-    .copy-btn:hover {
-      opacity: 1;
     }
 
     .delivered {

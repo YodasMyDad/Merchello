@@ -1,10 +1,8 @@
-# This .editorconfig has been taken from Umbraco CMS, licensed under MIT.
-# https://raw.githubusercontent.com/umbraco/Umbraco-CMS/release-10.2.0/.editorconfig
+# Aligned with Umbraco CMS v17.8.2 conventions and Merchello architecture analyzers.
+# https://raw.githubusercontent.com/umbraco/Umbraco-CMS/release-17.8.2/.editorconfig
 
 # Version: 1.6.2 (Using https://semver.org/)
-# Updated: 2020-11-02
 # See https://github.com/RehanSaeed/EditorConfig/releases for release notes.
-# See https://github.com/RehanSaeed/EditorConfig for updates to this file.
 # See http://EditorConfig.org for more information about .editorconfig files.
 
 ##########################################
@@ -35,6 +33,7 @@ dotnet_diagnostic.MERCH009.severity = suggestion
 dotnet_diagnostic.MERCH010.severity = error
 dotnet_diagnostic.MERCH011.severity = warning
 dotnet_diagnostic.MERCH012.severity = warning
+dotnet_diagnostic.IDE0005.severity = suggestion
 
 ##########################################
 # File Extension Settings

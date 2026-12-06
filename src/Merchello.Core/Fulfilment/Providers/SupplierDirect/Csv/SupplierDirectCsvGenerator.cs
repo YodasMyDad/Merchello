@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Text;
 using Merchello.Core.Fulfilment.Models;
 using Merchello.Core.Shared.Extensions;
@@ -15,22 +16,24 @@ public sealed class SupplierDirectCsvGenerator
     /// </summary>
     private static readonly byte[] Utf8Bom = [0xEF, 0xBB, 0xBF];
 
+    private static readonly UTF8Encoding Utf8WithoutBom = new(encoderShouldEmitUTF8Identifier: false);
+
     /// <summary>
     /// Generates CSV content from a fulfilment order request.
     /// </summary>
     /// <param name="request">The order request to convert to CSV.</param>
     /// <param name="mapping">Optional column mapping. Uses default if not provided.</param>
-    /// <returns>UTF-8 encoded CSV content with BOM.</returns>
+    /// <returns>UTF-8 encoded CSV content with a single BOM.</returns>
     public byte[] Generate(FulfilmentOrderRequest request, CsvColumnMapping? mapping = null)
     {
         mapping ??= CsvColumnMapping.Default;
 
         using var memoryStream = new MemoryStream();
 
-        // Write UTF-8 BOM for Excel compatibility
+        // Write a single UTF-8 BOM for Excel compatibility (StreamWriter uses Utf8WithoutBom)
         memoryStream.Write(Utf8Bom, 0, Utf8Bom.Length);
 
-        using var writer = new StreamWriter(memoryStream, Encoding.UTF8, leaveOpen: true);
+        using var writer = new StreamWriter(memoryStream, Utf8WithoutBom, leaveOpen: true);
 
         // Write header row
         WriteHeaderRow(writer, mapping);
@@ -119,16 +122,19 @@ public sealed class SupplierDirectCsvGenerator
             "OrderNumber" => request.OrderNumber,
             "CustomerEmail" => request.CustomerEmail ?? "",
             "CustomerPhone" => request.CustomerPhone ?? "",
-            "RequestedDeliveryDate" => request.RequestedDeliveryDate?.ToString("yyyy-MM-dd") ?? "",
+            "RequestedDeliveryDate" => request.RequestedDeliveryDate?.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture) ?? "",
             "InternalNotes" => request.InternalNotes ?? "",
             "ShippingServiceCode" => request.ShippingServiceCode ?? "",
+            "CurrencyCode" => request.CurrencyCode ?? request.StoreCurrencyCode ?? "",
+            "StoreCurrencyCode" => request.StoreCurrencyCode ?? "",
 
             // Line item fields
             "Sku" => lineItem.Sku,
             "ProductName" => lineItem.Name,
-            "Quantity" => lineItem.Quantity.ToString(),
-            "UnitPrice" => lineItem.UnitPrice.ToString("F2"),
-            "Weight" => lineItem.Weight?.ToString("F2") ?? "",
+            "Quantity" => lineItem.Quantity.ToString(CultureInfo.InvariantCulture),
+            "UnitPrice" => lineItem.UnitPrice.ToString("0.##", CultureInfo.InvariantCulture),
+            "UnitPriceInStoreCurrency" => (lineItem.UnitPriceInStoreCurrency ?? lineItem.UnitPrice).ToString("0.##", CultureInfo.InvariantCulture),
+            "Weight" => lineItem.Weight?.ToString("F2", CultureInfo.InvariantCulture) ?? "",
             "Barcode" => lineItem.Barcode ?? "",
 
             // Shipping address fields

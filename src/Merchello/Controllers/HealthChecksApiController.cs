@@ -11,6 +11,9 @@ namespace Merchello.Controllers;
 [ApiExplorerSettings(GroupName = "Merchello")]
 public class HealthChecksApiController(IHealthCheckService healthCheckService) : MerchelloApiControllerBase
 {
+    private const int DefaultPageSize = 25;
+    private const int MaxPageSize = 200;
+
     [HttpGet("health-checks")]
     [ProducesResponseType<IReadOnlyList<HealthCheckMetadataDto>>(StatusCodes.Status200OK)]
     public async Task<IReadOnlyList<HealthCheckMetadataDto>> GetAvailableChecks(CancellationToken ct)
@@ -64,8 +67,8 @@ public class HealthChecksApiController(IHealthCheckService healthCheckService) :
         [FromQuery] int pageSize = 25,
         CancellationToken ct = default)
     {
-        if (page < 1) page = 1;
-        if (pageSize < 1) pageSize = 25;
+        page = Math.Max(1, page);
+        pageSize = pageSize < 1 ? DefaultPageSize : Math.Min(pageSize, MaxPageSize);
 
         var checks = await healthCheckService.GetAvailableChecksAsync(ct);
         var metadata = checks.FirstOrDefault(c =>

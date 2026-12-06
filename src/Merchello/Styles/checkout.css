@@ -10,16 +10,68 @@
 @tailwind components;
 @tailwind utilities;
 
-/* Alpine.js cloak - hide elements until Alpine initializes */
-[x-cloak] {
-  display: none !important;
-}
-
-/* Desktop: always show order summary regardless of x-show state */
+/* Desktop: always show order summary regardless of mobile toggle state */
 @screen lg {
   #order-summary-content {
     display: block !important;
   }
+}
+
+/* Keep payment SDK iframe hosts measurable in layout while initializing (prevents Stripe 5s mount deadlock) */
+.checkout-sdk-host--initializing {
+  opacity: 0;
+  pointer-events: none;
+  min-height: 1px;
+}
+
+/* Rich text styling for Terms & Privacy modals (replaces missing @tailwindcss/typography) */
+.checkout-prose {
+  @apply text-sm text-gray-700 leading-relaxed space-y-3;
+}
+
+.checkout-prose h1 {
+  @apply font-heading text-xl font-semibold text-gray-900 mt-5 mb-2;
+}
+
+.checkout-prose h2 {
+  @apply font-heading text-lg font-semibold text-gray-900 mt-5 mb-2;
+}
+
+.checkout-prose h3 {
+  @apply font-heading text-base font-semibold text-gray-900 mt-4 mb-1.5;
+}
+
+.checkout-prose p {
+  @apply my-2;
+}
+
+.checkout-prose ul {
+  @apply list-disc pl-5 space-y-1 my-2;
+}
+
+.checkout-prose ol {
+  @apply list-decimal pl-5 space-y-1 my-2;
+}
+
+.checkout-prose a {
+  @apply text-accent underline hover:no-underline;
+}
+
+.checkout-prose strong {
+  @apply font-semibold text-gray-900;
+}
+
+.checkout-prose table {
+  @apply w-full border-collapse text-xs my-3;
+}
+
+.checkout-prose th,
+.checkout-prose td {
+  @apply border border-gray-200 px-2.5 py-1.5 text-left;
+}
+
+.checkout-prose th {
+  @apply bg-gray-50 font-semibold text-gray-900;
 }
 
 /* Custom checkout component classes */
@@ -166,11 +218,12 @@
  * Single-Page Checkout Styles
  * ============================================ */
 
-/* Compact mode - smaller inputs and tighter spacing for single-page checkout */
+/* Compact mode - smaller inputs and tighter spacing for single-page checkout.
+   Uses text-base (16px) on mobile to prevent iOS Safari auto-zoom on focus. */
 @layer components {
   .checkout-input-compact {
-    @apply w-full px-3 py-2 text-sm bg-white border border-gray-300 rounded-lg
-           focus:ring-2 focus:ring-accent focus:border-accent
+    @apply w-full px-3 py-2.5 sm:py-2 text-base sm:text-sm bg-white border border-gray-300 rounded-lg
+           focus:ring-2 focus:ring-accent/25 focus:border-accent
            focus-visible:outline-none
            transition-colors;
   }

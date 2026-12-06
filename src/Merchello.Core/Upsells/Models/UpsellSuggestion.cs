@@ -11,6 +11,7 @@ public class UpsellSuggestion
     public int Priority { get; set; }
     public CheckoutUpsellMode CheckoutMode { get; set; }
     public bool DefaultChecked { get; set; }
+    public bool AutoAddToBasket { get; set; }
     public UpsellDisplayStyles? DisplayStyles { get; set; }
     public List<UpsellProduct> Products { get; set; } = [];
 }

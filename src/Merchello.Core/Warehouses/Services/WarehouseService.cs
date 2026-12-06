@@ -1,3 +1,4 @@
+using Merchello.Core.Caching.Services.Interfaces;
 using Merchello.Core.Data;
 using Merchello.Core.Locality.Dtos;
 using Merchello.Core.Locality.Models;
@@ -26,7 +27,8 @@ public class WarehouseService(
     ShippingOptionFactory shippingOptionFactory,
     IProductService productService,
     IMerchelloNotificationPublisher notificationPublisher,
-    ILogger<WarehouseService> logger) : IWarehouseService
+    ILogger<WarehouseService> logger,
+    ICacheService? cacheService = null) : IWarehouseService
 {
     /// <summary>
     /// Selects the best warehouse for a product based on priority, region serviceability, and stock availability.
@@ -96,27 +98,80 @@ public class WarehouseService(
             };
         }
 
-        // Collect eligible warehouses with stock info for potential multi-warehouse allocation
-        List<(Warehouse warehouse, int availableStock, bool trackStock)> warehousesWithStock = [];
-        var anyWarehouseCanServeRegion = false;
-
-        // PHASE 1: Try to find a single warehouse that can fulfill the full quantity
-        foreach (var warehouse in eligibleWarehouses)
-        {
-            // Check if warehouse can serve this region
-            if (!warehouse!.CanServeRegion(shippingAddress.CountryCode, shippingAddress.CountyState?.RegionCode))
+        // Filter to warehouses that can serve the destination region (in priority order)
+        var regionEligibleWarehouses = eligibleWarehouses
+            .Where(w => w != null)
+            .Select(w => w!)
+            .Where(warehouse =>
             {
+                if (warehouse.CanServeRegion(shippingAddress.CountryCode, shippingAddress.CountyState?.RegionCode))
+                {
+                    return true;
+                }
+
                 logger.LogDebug(
                     "Warehouse {WarehouseId} ({WarehouseName}) cannot serve region {Country}/{State}",
                     warehouse.Id,
                     warehouse.Name,
                     shippingAddress.CountryCode,
                     shippingAddress.CountyState?.RegionCode);
-                continue;
-            }
+                return false;
+            })
+            .ToList();
 
-            anyWarehouseCanServeRegion = true;
+        if (regionEligibleWarehouses.Count == 0)
+        {
+            var countryDisplayNone = !string.IsNullOrEmpty(shippingAddress.Country)
+                ? shippingAddress.Country
+                : shippingAddress.CountryCode;
+            return new WarehouseSelectionResult
+            {
+                IsStockFailure = false,
+                FailureReason = $"Not available for shipping to {countryDisplayNone}"
+            };
+        }
 
+        // When a shipping-method eligibility predicate is provided (e.g., postcode blocks, excluded regions,
+        // disabled flat-rate/carrier configs), prefer warehouses that can actually ship to the destination.
+        // Only fall back to blocked/unshippable region warehouses when ZERO warehouses can ship (preserves
+        // single-warehouse checkout UX where the group is returned with empty AvailableShippingOptions).
+        List<Warehouse> candidateWarehouses;
+        if (parameters.CanWarehouseShipToDestination != null)
+        {
+            var shippableWarehouses = regionEligibleWarehouses
+                .Where(w =>
+                {
+                    if (parameters.CanWarehouseShipToDestination(w))
+                    {
+                        return true;
+                    }
+
+                    logger.LogDebug(
+                        "Warehouse {WarehouseId} ({WarehouseName}) has no eligible shipping methods for {Country}/{State} ({PostalCode})",
+                        w.Id,
+                        w.Name,
+                        shippingAddress.CountryCode,
+                        shippingAddress.CountyState?.RegionCode,
+                        shippingAddress.PostalCode);
+                    return false;
+                })
+                .ToList();
+
+            candidateWarehouses = shippableWarehouses.Count > 0
+                ? shippableWarehouses
+                : regionEligibleWarehouses;
+        }
+        else
+        {
+            candidateWarehouses = regionEligibleWarehouses;
+        }
+
+        // Collect eligible warehouses with stock info for potential multi-warehouse allocation
+        List<(Warehouse warehouse, int availableStock, bool trackStock)> warehousesWithStock = [];
+
+        // PHASE 1: Try to find a single warehouse that can fulfill the full quantity
+        foreach (var warehouse in candidateWarehouses)
+        {
             // Check stock availability
             var productWarehouse = product.ProductWarehouses?
                 .FirstOrDefault(pw => pw.WarehouseId == warehouse.Id);
@@ -147,8 +202,18 @@ public class WarehouseService(
                 };
             }
 
-            // For tracked items, check available stock (Stock - ReservedStock)
-            var availableStock = productWarehouse.Stock - productWarehouse.ReservedStock;
+            // For tracked items, check available stock (Stock - effective ReservedStock - already allocated in this basket).
+            // ReleasableReservations offsets reservations held by this basket's own prior unpaid checkout invoice.
+            var releasableOffset = parameters.ReleasableReservations != null &&
+                parameters.ReleasableReservations.TryGetValue((product.Id, warehouse.Id), out var offset)
+                ? Math.Max(0, offset)
+                : 0;
+            var effectiveReservedStock = Math.Max(0, productWarehouse.ReservedStock - releasableOffset);
+            var alreadyAllocated = parameters.AlreadyAllocatedStock != null &&
+                parameters.AlreadyAllocatedStock.TryGetValue((product.Id, warehouse.Id), out var allocated)
+                ? Math.Max(0, allocated)
+                : 0;
+            var availableStock = Math.Max(0, productWarehouse.Stock - effectiveReservedStock - alreadyAllocated);
 
             // Track this warehouse for potential multi-warehouse allocation
             if (availableStock > 0)
@@ -160,13 +225,14 @@ public class WarehouseService(
             if (availableStock >= quantity)
             {
                 logger.LogDebug(
-                    "Selected warehouse {WarehouseId} ({WarehouseName}) for product {ProductId} - Available stock: {Available} (Stock: {Stock}, Reserved: {Reserved})",
+                    "Selected warehouse {WarehouseId} ({WarehouseName}) for product {ProductId} - Available stock: {Available} (Stock: {Stock}, Reserved: {Reserved}, AlreadyAllocated: {AlreadyAllocated})",
                     warehouse.Id,
                     warehouse.Name,
                     product.Id,
                     availableStock,
                     productWarehouse.Stock,
-                    productWarehouse.ReservedStock);
+                    productWarehouse.ReservedStock,
+                    alreadyAllocated);
 
                 return new WarehouseSelectionResult
                 {
@@ -176,13 +242,14 @@ public class WarehouseService(
             }
 
             logger.LogDebug(
-                "Warehouse {WarehouseId} ({WarehouseName}) has insufficient available stock: {Available} < {Required} (Stock: {Stock}, Reserved: {Reserved})",
+                "Warehouse {WarehouseId} ({WarehouseName}) has insufficient available stock: {Available} < {Required} (Stock: {Stock}, Reserved: {Reserved}, AlreadyAllocated: {AlreadyAllocated})",
                 warehouse.Id,
                 warehouse.Name,
                 availableStock,
                 quantity,
                 productWarehouse.Stock,
-                productWarehouse.ReservedStock);
+                productWarehouse.ReservedStock,
+                alreadyAllocated);
         }
 
         // PHASE 2: No single warehouse can fulfill - try multi-warehouse allocation
@@ -237,14 +304,11 @@ public class WarehouseService(
         var countryDisplay = !string.IsNullOrEmpty(shippingAddress.Country)
             ? shippingAddress.Country
             : shippingAddress.CountryCode;
-        var isStockFailure = anyWarehouseCanServeRegion;
-        var failureReason = isStockFailure
-            ? $"Insufficient stock ({quantity} required, {warehousesWithStock.Sum(w => w.availableStock)} available) for shipping to {countryDisplay}"
-            : $"Not available for shipping to {countryDisplay}";
+        var failureReason = $"Insufficient stock ({quantity} required, {warehousesWithStock.Sum(w => w.availableStock)} available) for shipping to {countryDisplay}";
 
         return new WarehouseSelectionResult
         {
-            IsStockFailure = isStockFailure,
+            IsStockFailure = true,
             FailureReason = failureReason
         };
     }
@@ -267,15 +331,7 @@ public class WarehouseService(
         warehouse.ExtendedData = parameters.ExtendedData ?? [];
         warehouse.FulfilmentProviderConfigurationId = parameters.FulfilmentProviderConfigurationId;
 
-        // Publish creating notification (cancelable)
-        var creatingNotification = new WarehouseCreatingNotification(warehouse);
-        if (await notificationPublisher.PublishCancelableAsync(creatingNotification, cancellationToken))
-        {
-            result.AddErrorMessage("Warehouse creation was cancelled by a notification handler");
-            return result;
-        }
-
-        // Build service regions list
+        // Build service regions list before publishing creating notification so handlers can inspect/modify them
         List<WarehouseServiceRegion> serviceRegions = [];
         if (parameters.ServiceRegions != null)
         {
@@ -283,13 +339,21 @@ public class WarehouseService(
             {
                 serviceRegions.Add(new WarehouseServiceRegion
                 {
-                    CountryCode = countryCode,
-                    RegionCode = regionCode,
+                    CountryCode = countryCode.Trim().ToUpperInvariant(),
+                    RegionCode = string.IsNullOrWhiteSpace(regionCode) ? null : regionCode.Trim().ToUpperInvariant(),
                     IsExcluded = isExcluded
                 });
             }
         }
         warehouse.SetServiceRegions(serviceRegions);
+
+        // Publish creating notification (cancelable)
+        var creatingNotification = new WarehouseCreatingNotification(warehouse);
+        if (await notificationPublisher.PublishCancelableAsync(creatingNotification, cancellationToken))
+        {
+            result.AddErrorMessage("Warehouse creation was cancelled by a notification handler");
+            return result;
+        }
 
         // Build shipping options and costs lists
         List<ShippingOption> shippingOptions = [];
@@ -329,7 +393,7 @@ public class WarehouseService(
         }
 
         using var scope = efCoreScopeProvider.CreateScope();
-        await scope.ExecuteWithContextAsync<bool>(async db =>
+        var saved = await scope.ExecuteWithContextAsync<bool>(async db =>
         {
             // Explicitly add all entities - don't rely on cascade
             db.Warehouses.Add(warehouse);
@@ -337,15 +401,20 @@ public class WarehouseService(
                 db.ShippingOptions.AddRange(shippingOptions);
 
             await db.SaveChangesAsyncLogged(logger, result, cancellationToken);
-            return true;
+            return result.Success;
         });
+
+        if (!saved || !result.Success)
+        {
+            return result;
+        }
+
         scope.Complete();
 
+        await InvalidateLocationCachesAsync(cancellationToken);
+
         // Publish created notification
-        if (result.Success)
-        {
-            await notificationPublisher.PublishAsync(new WarehouseCreatedNotification(warehouse), cancellationToken);
-        }
+        await notificationPublisher.PublishAsync(new WarehouseCreatedNotification(warehouse), cancellationToken);
 
         result.ResultObject = warehouse;
         return result;
@@ -362,7 +431,7 @@ public class WarehouseService(
         Warehouse? warehouse = null;
 
         using var scope = efCoreScopeProvider.CreateScope();
-        await scope.ExecuteWithContextAsync<bool>(async db =>
+        var saved = await scope.ExecuteWithContextAsync<bool>(async db =>
         {
             warehouse = await db.Warehouses
                 .FirstOrDefaultAsync(w => w.Id == parameters.WarehouseId, cancellationToken);
@@ -377,14 +446,7 @@ public class WarehouseService(
                 return false;
             }
 
-            // Publish saving notification (cancelable)
-            var savingNotification = new WarehouseSavingNotification(warehouse);
-            if (await notificationPublisher.PublishCancelableAsync(savingNotification, cancellationToken))
-            {
-                result.AddErrorMessage("Warehouse update was cancelled by a notification handler");
-                return false;
-            }
-
+            // Apply mutations BEFORE publishing Saving notification so handlers see the proposed state
             if (parameters.Name != null)
                 warehouse.Name = parameters.Name;
 
@@ -412,18 +474,30 @@ public class WarehouseService(
 
             warehouse.DateUpdated = DateTime.UtcNow;
 
-            await db.SaveChangesAsyncLogged(logger, result, cancellationToken);
+            // Publish saving notification (cancelable)
+            var savingNotification = new WarehouseSavingNotification(warehouse);
+            if (await notificationPublisher.PublishCancelableAsync(savingNotification, cancellationToken))
+            {
+                result.AddErrorMessage(savingNotification.CancelReason ?? "Warehouse update was cancelled by a notification handler");
+                return false;
+            }
 
-            result.ResultObject = warehouse;
-            return true;
+            await db.SaveChangesAsyncLogged(logger, result, cancellationToken);
+            return result.Success;
         });
+
+        if (!saved || !result.Success || warehouse == null)
+        {
+            return result;
+        }
+
         scope.Complete();
+        result.ResultObject = warehouse;
+
+        await InvalidateLocationCachesAsync(cancellationToken);
 
         // Publish saved notification
-        if (result.Success && warehouse != null)
-        {
-            await notificationPublisher.PublishAsync(new WarehouseSavedNotification(warehouse), cancellationToken);
-        }
+        await notificationPublisher.PublishAsync(new WarehouseSavedNotification(warehouse), cancellationToken);
 
         return result;
     }
@@ -440,7 +514,7 @@ public class WarehouseService(
         string? warehouseName = null;
 
         using var scope = efCoreScopeProvider.CreateScope();
-        await scope.ExecuteWithContextAsync<bool>(async db =>
+        var deleted = await scope.ExecuteWithContextAsync<bool>(async db =>
         {
             var warehouse = await db.Warehouses
                 .Include(w => w.ProductRootWarehouses)
@@ -489,7 +563,7 @@ public class WarehouseService(
             var deletingNotification = new WarehouseDeletingNotification(warehouse);
             if (await notificationPublisher.PublishCancelableAsync(deletingNotification, cancellationToken))
             {
-                result.AddErrorMessage("Warehouse deletion was cancelled by a notification handler");
+                result.AddErrorMessage(deletingNotification.CancelReason ?? "Warehouse deletion was cancelled by a notification handler");
                 return false;
             }
 
@@ -521,16 +595,21 @@ public class WarehouseService(
             db.Warehouses.Remove(warehouse);
             await db.SaveChangesAsyncLogged(logger, result, cancellationToken);
 
-            result.ResultObject = true;
-            return true;
+            return result.Success;
         });
+
+        if (!deleted || !result.Success)
+        {
+            return result;
+        }
+
         scope.Complete();
+        result.ResultObject = true;
+
+        await InvalidateLocationCachesAsync(cancellationToken);
 
         // Publish deleted notification
-        if (result.Success)
-        {
-            await notificationPublisher.PublishAsync(new WarehouseDeletedNotification(warehouseId, warehouseName), cancellationToken);
-        }
+        await notificationPublisher.PublishAsync(new WarehouseDeletedNotification(warehouseId, warehouseName), cancellationToken);
 
         return result;
     }
@@ -729,14 +808,15 @@ public class WarehouseService(
         var result = new CrudResult<int>();
         var addedCount = 0;
 
-        if (productRootIds.Count == 0)
+        var uniqueProductRootIds = productRootIds.Distinct().ToList();
+        if (uniqueProductRootIds.Count == 0)
         {
             result.ResultObject = 0;
             return result;
         }
 
         using var scope = efCoreScopeProvider.CreateScope();
-        await scope.ExecuteWithContextAsync<bool>(async db =>
+        var saved = await scope.ExecuteWithContextAsync<bool>(async db =>
         {
             // Validate warehouse exists
             var warehouseExists = await db.Warehouses
@@ -749,26 +829,33 @@ public class WarehouseService(
             }
 
             // Get existing associations to avoid duplicates
-            var existingProductRootIds = await db.ProductRootWarehouses
-                .Where(prw => prw.WarehouseId == warehouseId && productRootIds.Contains(prw.ProductRootId))
+            var existingProductRootIds = (await db.ProductRootWarehouses
+                .Where(prw => prw.WarehouseId == warehouseId && uniqueProductRootIds.Contains(prw.ProductRootId))
                 .Select(prw => prw.ProductRootId)
-                .ToListAsync(cancellationToken);
+                .ToListAsync(cancellationToken))
+                .ToHashSet();
 
-            // Get max priority order
-            var maxPriority = await db.ProductRootWarehouses
-                .Where(prw => prw.WarehouseId == warehouseId)
-                .MaxAsync(prw => (int?)prw.PriorityOrder, cancellationToken) ?? 0;
+            // Get max priority order per ProductRoot (SQLite-safe: project minimal columns, aggregate in memory)
+            var existingPrioritiesByProductRoot = (await db.ProductRootWarehouses
+                .Where(prw => uniqueProductRootIds.Contains(prw.ProductRootId))
+                .Select(prw => new { prw.ProductRootId, prw.PriorityOrder })
+                .ToListAsync(cancellationToken))
+                .GroupBy(x => x.ProductRootId)
+                .ToDictionary(g => g.Key, g => g.Max(x => x.PriorityOrder));
 
-            foreach (var productRootId in productRootIds)
+            foreach (var productRootId in uniqueProductRootIds)
             {
                 if (existingProductRootIds.Contains(productRootId))
                     continue;
+
+                var nextPriority = existingPrioritiesByProductRoot.GetValueOrDefault(productRootId, 0) + 1;
+                existingPrioritiesByProductRoot[productRootId] = nextPriority;
 
                 db.ProductRootWarehouses.Add(new ProductRootWarehouse
                 {
                     ProductRootId = productRootId,
                     WarehouseId = warehouseId,
-                    PriorityOrder = ++maxPriority
+                    PriorityOrder = nextPriority
                 });
                 addedCount++;
             }
@@ -778,10 +865,15 @@ public class WarehouseService(
                 await db.SaveChangesAsyncLogged(logger, result, cancellationToken);
             }
 
-            return true;
+            return result.Success;
         });
-        scope.Complete();
 
+        if (!saved || !result.Success)
+        {
+            return result;
+        }
+
+        scope.Complete();
         result.ResultObject = addedCount;
         return result;
     }
@@ -933,6 +1025,12 @@ public class WarehouseService(
                     ReorderQuantity = reorderQuantity
                 };
                 db.ProductWarehouses.Add(productWarehouse);
+
+                await EnsureProductRootWarehouseAssociationAsync(
+                    db,
+                    product.ProductRootId,
+                    warehouseId,
+                    cancellationToken);
 
                 // New record with tracking
                 if (productWarehouse.TrackStock)
@@ -1126,8 +1224,9 @@ public class WarehouseService(
         using var scope = efCoreScopeProvider.CreateScope();
         await scope.ExecuteWithContextAsync<bool>(async db =>
         {
-            // Get source warehouse stock
+            // Get source warehouse stock (include Product so we can ensure destination ProductRootWarehouse exists)
             var fromStock = await db.ProductWarehouses
+                .Include(pw => pw.Product)
                 .FirstOrDefaultAsync(
                     pw => pw.ProductId == productId && pw.WarehouseId == fromWarehouseId,
                     cancellationToken);
@@ -1185,9 +1284,19 @@ public class WarehouseService(
                 {
                     ProductId = productId,
                     WarehouseId = toWarehouseId,
-                    Stock = 0
+                    Stock = 0,
+                    TrackStock = fromStock.TrackStock
                 };
                 db.ProductWarehouses.Add(toStock);
+
+                if (fromStock.Product != null)
+                {
+                    await EnsureProductRootWarehouseAssociationAsync(
+                        db,
+                        fromStock.Product.ProductRootId,
+                        toWarehouseId,
+                        cancellationToken);
+                }
             }
 
             // Perform transfer
@@ -1209,6 +1318,34 @@ public class WarehouseService(
         scope.Complete();
 
         return result;
+    }
+
+    private static async Task EnsureProductRootWarehouseAssociationAsync(
+        MerchelloDbContext db,
+        Guid productRootId,
+        Guid warehouseId,
+        CancellationToken cancellationToken)
+    {
+        var exists = await db.ProductRootWarehouses
+            .AnyAsync(prw => prw.ProductRootId == productRootId && prw.WarehouseId == warehouseId, cancellationToken);
+        if (exists)
+        {
+            return;
+        }
+
+        var existingPriorities = await db.ProductRootWarehouses
+            .Where(prw => prw.ProductRootId == productRootId)
+            .Select(prw => prw.PriorityOrder)
+            .ToListAsync(cancellationToken);
+
+        var nextPriority = existingPriorities.Count > 0 ? existingPriorities.Max() + 1 : 1;
+
+        db.ProductRootWarehouses.Add(new ProductRootWarehouse
+        {
+            ProductRootId = productRootId,
+            WarehouseId = warehouseId,
+            PriorityOrder = nextPriority
+        });
     }
 
     /// <summary>
@@ -1509,7 +1646,7 @@ public class WarehouseService(
         var result = new CrudResult<WarehouseServiceRegion>();
 
         using var scope = efCoreScopeProvider.CreateScope();
-        await scope.ExecuteWithContextAsync<bool>(async db =>
+        var saved = await scope.ExecuteWithContextAsync<bool>(async db =>
         {
             // Validate warehouse exists
             var warehouse = await db.Warehouses
@@ -1526,13 +1663,13 @@ public class WarehouseService(
             }
 
             // Check for duplicate
-            var normalizedCountry = dto.CountryCode.ToUpperInvariant();
-            var normalizedState = dto.RegionCode?.ToUpperInvariant();
+            var normalizedCountry = dto.CountryCode.Trim().ToUpperInvariant();
+            var normalizedState = string.IsNullOrWhiteSpace(dto.RegionCode) ? null : dto.RegionCode.Trim().ToUpperInvariant();
 
             var regions = warehouse.ServiceRegions;
             var exists = regions.Any(r =>
-                string.Equals(r.CountryCode, normalizedCountry, StringComparison.OrdinalIgnoreCase) &&
-                string.Equals(r.RegionCode, normalizedState, StringComparison.OrdinalIgnoreCase));
+                string.Equals(r.CountryCode?.Trim(), normalizedCountry, StringComparison.OrdinalIgnoreCase) &&
+                string.Equals(string.IsNullOrWhiteSpace(r.RegionCode) ? null : r.RegionCode.Trim(), normalizedState, StringComparison.OrdinalIgnoreCase));
 
             if (exists)
             {
@@ -1556,11 +1693,22 @@ public class WarehouseService(
             warehouse.DateUpdated = DateTime.UtcNow;
 
             await db.SaveChangesAsyncLogged(logger, result, cancellationToken);
+            if (!result.Success)
+            {
+                return false;
+            }
 
             result.ResultObject = region;
             return true;
         });
+
+        if (!saved || !result.Success)
+        {
+            return result;
+        }
+
         scope.Complete();
+        await InvalidateLocationCachesAsync(cancellationToken);
 
         return result;
     }
@@ -1577,7 +1725,7 @@ public class WarehouseService(
         var result = new CrudResult<WarehouseServiceRegion>();
 
         using var scope = efCoreScopeProvider.CreateScope();
-        await scope.ExecuteWithContextAsync<bool>(async db =>
+        var saved = await scope.ExecuteWithContextAsync<bool>(async db =>
         {
             var warehouse = await db.Warehouses
                 .FirstOrDefaultAsync(w => w.Id == warehouseId, cancellationToken);
@@ -1604,14 +1752,14 @@ public class WarehouseService(
                 return false;
             }
 
-            var normalizedCountry = dto.CountryCode.ToUpperInvariant();
-            var normalizedState = dto.RegionCode?.ToUpperInvariant();
+            var normalizedCountry = dto.CountryCode.Trim().ToUpperInvariant();
+            var normalizedState = string.IsNullOrWhiteSpace(dto.RegionCode) ? null : dto.RegionCode.Trim().ToUpperInvariant();
 
             // Check for duplicate (excluding current region)
             var duplicate = regions.Any(r =>
                 r.Id != regionId &&
-                string.Equals(r.CountryCode, normalizedCountry, StringComparison.OrdinalIgnoreCase) &&
-                string.Equals(r.RegionCode, normalizedState, StringComparison.OrdinalIgnoreCase));
+                string.Equals(r.CountryCode?.Trim(), normalizedCountry, StringComparison.OrdinalIgnoreCase) &&
+                string.Equals(string.IsNullOrWhiteSpace(r.RegionCode) ? null : r.RegionCode.Trim(), normalizedState, StringComparison.OrdinalIgnoreCase));
 
             if (duplicate)
             {
@@ -1631,11 +1779,22 @@ public class WarehouseService(
             warehouse.DateUpdated = DateTime.UtcNow;
 
             await db.SaveChangesAsyncLogged(logger, result, cancellationToken);
+            if (!result.Success)
+            {
+                return false;
+            }
 
             result.ResultObject = region;
             return true;
         });
+
+        if (!saved || !result.Success)
+        {
+            return result;
+        }
+
         scope.Complete();
+        await InvalidateLocationCachesAsync(cancellationToken);
 
         return result;
     }
@@ -1651,7 +1810,7 @@ public class WarehouseService(
         var result = new CrudResult<bool>();
 
         using var scope = efCoreScopeProvider.CreateScope();
-        await scope.ExecuteWithContextAsync<bool>(async db =>
+        var saved = await scope.ExecuteWithContextAsync<bool>(async db =>
         {
             var warehouse = await db.Warehouses
                 .FirstOrDefaultAsync(w => w.Id == warehouseId, cancellationToken);
@@ -1682,13 +1841,33 @@ public class WarehouseService(
             warehouse.DateUpdated = DateTime.UtcNow;
 
             await db.SaveChangesAsyncLogged(logger, result, cancellationToken);
+            if (!result.Success)
+            {
+                return false;
+            }
 
             result.ResultObject = true;
             return true;
         });
+
+        if (!saved || !result.Success)
+        {
+            return result;
+        }
+
         scope.Complete();
+        await InvalidateLocationCachesAsync(cancellationToken);
 
         return result;
+    }
+
+    private async Task InvalidateLocationCachesAsync(CancellationToken cancellationToken)
+    {
+        if (cacheService != null)
+        {
+            await cacheService.RemoveByTagAsync("locations", cancellationToken);
+            await cacheService.RemoveByTagAsync(Constants.CacheTags.ShippingQuotes, cancellationToken);
+        }
     }
 
     #endregion

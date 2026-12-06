@@ -5,11 +5,13 @@ import { UMB_MODAL_MANAGER_CONTEXT, type UmbModalManagerContext } from "@umbraco
 import type { DiscountTargetRuleEdit } from "@discounts/types/discount.types.js";
 import { DiscountTargetType } from "@discounts/types/discount.types.js";
 import { MERCHELLO_PRODUCT_PICKER_MODAL } from "@shared/product-picker/product-picker-modal.token.js";
+import { getCurrencyCode, getCurrencySymbol } from "@api/store-settings.js";
 import { MERCHELLO_COLLECTION_PICKER_MODAL } from "@collections/modals/collection-picker-modal.token.js";
 import { MERCHELLO_PRODUCT_TYPE_PICKER_MODAL } from "@product-types/modals/product-type-picker-modal.token.js";
 import { MERCHELLO_SUPPLIER_PICKER_MODAL } from "@suppliers/modals/supplier-picker-modal.token.js";
 import { MERCHELLO_WAREHOUSE_PICKER_MODAL } from "@warehouses/modals/warehouse-picker-modal.token.js";
 import { MERCHELLO_FILTER_PICKER_MODAL } from "@filters/modals/filter-picker-modal.token.js";
+import { isSimpleMode } from "@api/store-settings.js";
 
 /** Target type options for the dropdown */
 const TARGET_TYPE_OPTIONS = [
@@ -24,11 +26,18 @@ const TARGET_TYPE_OPTIONS = [
 
 /** Get select options for target type dropdown with selected state */
 function getTargetTypeSelectOptions(currentValue: DiscountTargetType): Array<{ name: string; value: string; selected: boolean }> {
-  return TARGET_TYPE_OPTIONS.map((opt) => ({
-    name: opt.label,
-    value: String(opt.value),
-    selected: opt.value === currentValue,
-  }));
+  const simpleMode = isSimpleMode();
+  return TARGET_TYPE_OPTIONS
+    .filter((opt) =>
+      !simpleMode ||
+      opt.value === currentValue ||
+      (opt.value !== DiscountTargetType.Suppliers && opt.value !== DiscountTargetType.Warehouses),
+    )
+    .map((opt) => ({
+      name: opt.label,
+      value: String(opt.value),
+      selected: opt.value === currentValue,
+    }));
 }
 
 /** Get select options for include/exclude action with selected state */
@@ -81,23 +90,60 @@ export class MerchelloTargetRuleBuilderElement extends UmbElementMixin(LitElemen
 
   private _handleRemoveRule(index: number): void {
     this.rules = this.rules.filter((_, i) => i !== index);
-    if (this._editingRule?.index === index) {
-      this._editingRule = undefined;
+    if (this._editingRule) {
+      if (this._editingRule.index === index) {
+        this._editingRule = undefined;
+      } else if (this._editingRule.index > index) {
+        this._editingRule = {
+          index: this._editingRule.index - 1,
+          rule: this._editingRule.rule,
+        };
+      }
     }
     this._dispatchChange();
   }
 
   private _handleUpdateRule(index: number, updates: Partial<DiscountTargetRuleEdit>): void {
     this.rules = this.rules.map((rule, i) => (i === index ? { ...rule, ...updates } : rule));
+    if (this._editingRule?.index === index) {
+      this._editingRule = { index, rule: this.rules[index] };
+    }
     this._dispatchChange();
   }
 
   private _handleTargetTypeChange(index: number, targetType: DiscountTargetType): void {
-    // Clear IDs when changing target type
+    // Clear IDs when changing target type; AllProducts cannot be an exclusion
     this._handleUpdateRule(index, {
       targetType,
       targetIds: targetType === DiscountTargetType.AllProducts ? null : [],
-      targetNames: null,
+      targetNames: targetType === DiscountTargetType.AllProducts ? null : [],
+      ...(targetType === DiscountTargetType.AllProducts ? { isExclusion: false } : {}),
+    });
+  }
+
+  private _appendTargets(
+    index: number,
+    rule: DiscountTargetRuleEdit,
+    pickedIds: string[],
+    pickedNames: string[],
+  ): void {
+    const existingIds = rule.targetIds ?? [];
+    const existingNames = existingIds.map((id, i) => rule.targetNames?.[i] ?? id);
+    const seen = new Set(existingIds);
+    const nextIds = [...existingIds];
+    const nextNames = [...existingNames];
+
+    pickedIds.forEach((id, i) => {
+      if (!seen.has(id)) {
+        seen.add(id);
+        nextIds.push(id);
+        nextNames.push(pickedNames[i] ?? id);
+      }
+    });
+
+    this._handleUpdateRule(index, {
+      targetIds: nextIds,
+      targetNames: nextNames,
     });
   }
 
@@ -111,21 +157,24 @@ export class MerchelloTargetRuleBuilderElement extends UmbElementMixin(LitElemen
     const modal = this.#modalManager.open(this, MERCHELLO_PRODUCT_PICKER_MODAL, {
       data: {
         config: {
-          currencySymbol: "",
+          currencySymbol: getCurrencySymbol(),
+          currencyCode: getCurrencyCode(),
           excludeProductIds: rule.targetIds ?? [],
+          propertyEditorMode: true,
+          showAddons: false,
         },
       },
     });
 
     const result = await modal.onSubmit().catch(() => undefined);
+    if (!this.isConnected) return;
     if (result?.selections?.length) {
-      const newIds = result.selections.map((s) => s.productId);
-      const newNames = result.selections.map((s) => s.name);
-
-      this._handleUpdateRule(index, {
-        targetIds: [...(rule.targetIds ?? []), ...newIds],
-        targetNames: [...(rule.targetNames ?? []), ...newNames],
-      });
+      this._appendTargets(
+        index,
+        rule,
+        result.selections.map((s) => s.productId),
+        result.selections.map((s) => s.name),
+      );
     }
   }
 
@@ -140,11 +189,9 @@ export class MerchelloTargetRuleBuilderElement extends UmbElementMixin(LitElemen
     });
 
     const result = await modal.onSubmit().catch(() => undefined);
+    if (!this.isConnected) return;
     if (result?.selectedIds?.length) {
-      this._handleUpdateRule(index, {
-        targetIds: [...(rule.targetIds ?? []), ...result.selectedIds],
-        targetNames: [...(rule.targetNames ?? []), ...result.selectedNames],
-      });
+      this._appendTargets(index, rule, result.selectedIds, result.selectedNames ?? []);
     }
   }
 
@@ -159,11 +206,9 @@ export class MerchelloTargetRuleBuilderElement extends UmbElementMixin(LitElemen
     });
 
     const result = await modal.onSubmit().catch(() => undefined);
+    if (!this.isConnected) return;
     if (result?.selectedIds?.length) {
-      this._handleUpdateRule(index, {
-        targetIds: [...(rule.targetIds ?? []), ...result.selectedIds],
-        targetNames: [...(rule.targetNames ?? []), ...result.selectedNames],
-      });
+      this._appendTargets(index, rule, result.selectedIds, result.selectedNames ?? []);
     }
   }
 
@@ -178,11 +223,9 @@ export class MerchelloTargetRuleBuilderElement extends UmbElementMixin(LitElemen
     });
 
     const result = await modal.onSubmit().catch(() => undefined);
+    if (!this.isConnected) return;
     if (result?.selectedIds?.length) {
-      this._handleUpdateRule(index, {
-        targetIds: [...(rule.targetIds ?? []), ...result.selectedIds],
-        targetNames: [...(rule.targetNames ?? []), ...result.selectedNames],
-      });
+      this._appendTargets(index, rule, result.selectedIds, result.selectedNames ?? []);
     }
   }
 
@@ -197,11 +240,9 @@ export class MerchelloTargetRuleBuilderElement extends UmbElementMixin(LitElemen
     });
 
     const result = await modal.onSubmit().catch(() => undefined);
+    if (!this.isConnected) return;
     if (result?.selectedIds?.length) {
-      this._handleUpdateRule(index, {
-        targetIds: [...(rule.targetIds ?? []), ...result.selectedIds],
-        targetNames: [...(rule.targetNames ?? []), ...result.selectedNames],
-      });
+      this._appendTargets(index, rule, result.selectedIds, result.selectedNames ?? []);
     }
   }
 
@@ -216,21 +257,24 @@ export class MerchelloTargetRuleBuilderElement extends UmbElementMixin(LitElemen
     });
 
     const result = await modal.onSubmit().catch(() => undefined);
+    if (!this.isConnected) return;
     if (result?.selectedFilterIds?.length) {
-      this._handleUpdateRule(index, {
-        targetIds: [...(rule.targetIds ?? []), ...result.selectedFilterIds],
-        targetNames: [...(rule.targetNames ?? []), ...result.selectedFilterNames],
-      });
+      this._appendTargets(index, rule, result.selectedFilterIds, result.selectedFilterNames ?? []);
     }
   }
 
-  private _removeTargetItem(index: number, rule: DiscountTargetRuleEdit, itemIndex: number): void {
-    const newIds = rule.targetIds?.filter((_, i) => i !== itemIndex) ?? [];
-    const newNames = rule.targetNames?.filter((_, i) => i !== itemIndex) ?? [];
+  private _removeTargetItemById(index: number, rule: DiscountTargetRuleEdit, idToRemove: string): void {
+    const existingIds = rule.targetIds ?? [];
+    const existingNames = existingIds.map((id, i) => rule.targetNames?.[i] ?? id);
+    const removeIdx = existingIds.indexOf(idToRemove);
+    if (removeIdx === -1) return;
+
+    const newIds = existingIds.filter((_, i) => i !== removeIdx);
+    const newNames = existingNames.filter((_, i) => i !== removeIdx);
 
     this._handleUpdateRule(index, {
-      targetIds: newIds.length > 0 ? newIds : [],
-      targetNames: newNames.length > 0 ? newNames : [],
+      targetIds: newIds,
+      targetNames: newNames,
     });
   }
 
@@ -344,6 +388,7 @@ export class MerchelloTargetRuleBuilderElement extends UmbElementMixin(LitElemen
                   <uui-label slot="label">Action</uui-label>
                   <uui-select
                     label="Action"
+                    ?disabled=${rule.targetType === DiscountTargetType.AllProducts}
                     .options=${getActionSelectOptions(rule.isExclusion)}
                     @change=${(e: Event) =>
                       this._handleUpdateRule(index, { isExclusion: (e.target as HTMLSelectElement).value === "exclude" })}
@@ -353,28 +398,29 @@ export class MerchelloTargetRuleBuilderElement extends UmbElementMixin(LitElemen
                 ${rule.targetType !== DiscountTargetType.AllProducts
                   ? html`
                       <div class="selection-area">
-                        <uui-button look="secondary" label="Select items" @click=${() => this._openPicker(index, rule)}>
+                        <uui-button look="secondary" label=${this._getPickerButtonLabel(rule.targetType)} @click=${() => this._openPicker(index, rule)}>
                           <uui-icon name="icon-search"></uui-icon>
                           ${this._getPickerButtonLabel(rule.targetType)}
                         </uui-button>
                         ${hasSelection
                           ? html`
                               <uui-ref-list>
-                                ${rule.targetNames?.map(
-                                  (name, itemIndex) => html`
+                                ${(rule.targetIds ?? []).map((id, itemIndex) => {
+                                  const name = rule.targetNames?.[itemIndex] ?? id;
+                                  return html`
                                     <uui-ref-node name=${name}>
                                       <uui-icon slot="icon" name=${this._getIconForTargetType(rule.targetType)}></uui-icon>
                                       <uui-action-bar slot="actions">
                                         <uui-button
-                                          label="Remove"
+                                          label="Remove ${name}"
                                           @click=${(e: Event) => {
                                             e.stopPropagation();
-                                            this._removeTargetItem(index, rule, itemIndex);
-                                          }}></uui-button>
+                                            this._removeTargetItemById(index, rule, id);
+                                          }}>Remove</uui-button>
                                       </uui-action-bar>
                                     </uui-ref-node>
-                                  `
-                                )}
+                                  `;
+                                })}
                               </uui-ref-list>
                             `
                           : html`<small class="no-selection">No items selected</small>`}

@@ -4,6 +4,7 @@ using Merchello.Core.Checkout.Models;
 using Merchello.Core.Payments.Dtos;
 using Merchello.Core.Shared.Dtos;
 using Merchello.Core.Shared.Models;
+using Merchello.Core.Upsells.Dtos;
 
 namespace Merchello.Models;
 
@@ -224,4 +225,24 @@ public class CheckoutViewModel
     /// Pre-built express checkout configuration to avoid redundant API call.
     /// </summary>
     public ExpressCheckoutConfigDto? ExpressCheckoutConfig { get; init; }
+
+    /// <summary>
+    /// Whether the store is running in Simple Mode.
+    /// </summary>
+    public bool IsSimpleMode { get; init; }
+
+    /// <summary>
+    /// Whether all sellable items in the basket are digital (no shipping required).
+    /// </summary>
+    public bool IsDigitalOnly { get; init; }
+
+    /// <summary>
+    /// Canonical checkout state snapshot for hydrating the compiled checkout frontend without extra round-trips.
+    /// </summary>
+    public CheckoutStateDto? InitialState { get; init; }
+
+    /// <summary>
+    /// Non-post-purchase upsell suggestions for the order confirmation page.
+    /// </summary>
+    public List<UpsellSuggestionDto> ConfirmationUpsells { get; init; } = [];
 }

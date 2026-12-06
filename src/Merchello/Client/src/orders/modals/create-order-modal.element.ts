@@ -1,6 +1,7 @@
 import { html, css, nothing } from "@umbraco-cms/backoffice/external/lit";
 import { customElement, state } from "@umbraco-cms/backoffice/external/lit";
-import { UmbModalBaseElement } from "@umbraco-cms/backoffice/modal";
+import { UmbModalBaseElement, UMB_MODAL_MANAGER_CONTEXT, UMB_CONFIRM_MODAL } from "@umbraco-cms/backoffice/modal";
+import type { UmbModalManagerContext } from "@umbraco-cms/backoffice/modal";
 import { UMB_NOTIFICATION_CONTEXT } from "@umbraco-cms/backoffice/notification";
 import type { UmbNotificationContext } from "@umbraco-cms/backoffice/notification";
 import { MerchelloApi } from "@api/merchello-api.js";
@@ -75,23 +76,37 @@ export class MerchelloCreateOrderModalElement extends UmbModalBaseElement<
 
   // Address lookup state
   @state() private _addressLookupConfig: AddressLookupClientConfigDto | null = null;
+  @state() private _billingLookupQuery: string = "";
+  @state() private _shippingLookupQuery: string = "";
   @state() private _billingAddressSuggestions: AddressLookupSuggestionDto[] = [];
   @state() private _shippingAddressSuggestions: AddressLookupSuggestionDto[] = [];
   @state() private _isSearchingBillingAddress: boolean = false;
   @state() private _isSearchingShippingAddress: boolean = false;
   @state() private _showBillingAddressDropdown: boolean = false;
   @state() private _showShippingAddressDropdown: boolean = false;
+  @state() private _selectedPastShippingIndex: string = "";
 
   // Validation
   @state() private _validationErrors: Record<string, string> = {};
 
+  #modalManager?: UmbModalManagerContext;
   #notificationContext?: UmbNotificationContext;
   #customerSearchDebounceTimer?: ReturnType<typeof setTimeout>;
   #billingAddressSearchDebounceTimer?: ReturnType<typeof setTimeout>;
   #shippingAddressSearchDebounceTimer?: ReturnType<typeof setTimeout>;
+  #dropdownBlurTimer?: ReturnType<typeof setTimeout>;
+  #customerSearchRequestId = 0;
+  #customerCreditRequestId = 0;
+  #billingRegionsRequestId = 0;
+  #shippingRegionsRequestId = 0;
+  #billingAddressSearchRequestId = 0;
+  #shippingAddressSearchRequestId = 0;
 
   constructor() {
     super();
+    this.consumeContext(UMB_MODAL_MANAGER_CONTEXT, (context) => {
+      this.#modalManager = context;
+    });
     this.consumeContext(UMB_NOTIFICATION_CONTEXT, (context) => {
       this.#notificationContext = context;
     });
@@ -113,6 +128,9 @@ export class MerchelloCreateOrderModalElement extends UmbModalBaseElement<
     if (this.#shippingAddressSearchDebounceTimer) {
       clearTimeout(this.#shippingAddressSearchDebounceTimer);
     }
+    if (this.#dropdownBlurTimer) {
+      clearTimeout(this.#dropdownBlurTimer);
+    }
   }
 
   private async _loadReferenceData(): Promise<void> {
@@ -124,6 +142,8 @@ export class MerchelloCreateOrderModalElement extends UmbModalBaseElement<
       MerchelloApi.getOrderAddressLookupConfig(),
     ]);
 
+    if (!this.isConnected) return;
+
     this._countries = countriesResult.data ?? [];
     this._addressLookupConfig = lookupConfigResult.data ?? null;
 
@@ -131,6 +151,10 @@ export class MerchelloCreateOrderModalElement extends UmbModalBaseElement<
   }
 
   private async _loadRegions(prefix: "billing" | "shipping", countryCode: string): Promise<void> {
+    const requestId = prefix === "billing"
+      ? ++this.#billingRegionsRequestId
+      : ++this.#shippingRegionsRequestId;
+
     if (prefix === "billing") {
       this._isLoadingBillingRegions = true;
       this._billingRegions = [];
@@ -140,6 +164,11 @@ export class MerchelloCreateOrderModalElement extends UmbModalBaseElement<
     }
 
     const { data } = await MerchelloApi.getLocalityRegions(countryCode);
+
+    const latestRequestId = prefix === "billing"
+      ? this.#billingRegionsRequestId
+      : this.#shippingRegionsRequestId;
+    if (!this.isConnected || requestId !== latestRequestId) return;
 
     if (prefix === "billing") {
       this._billingRegions = data ?? [];
@@ -153,13 +182,16 @@ export class MerchelloCreateOrderModalElement extends UmbModalBaseElement<
   private _handleCustomerSearchInput(e: Event): void {
     const input = e.target as HTMLInputElement;
     const searchValue = input.value.trim();
+    const requestId = ++this.#customerSearchRequestId;
 
     // Clear previous debounce timer
     if (this.#customerSearchDebounceTimer) {
       clearTimeout(this.#customerSearchDebounceTimer);
+      this.#customerSearchDebounceTimer = undefined;
     }
 
     if (searchValue.length < 2) {
+      this._isSearchingCustomer = false;
       this._customerSearchResults = [];
       this._showCustomerDropdown = false;
       return;
@@ -167,14 +199,13 @@ export class MerchelloCreateOrderModalElement extends UmbModalBaseElement<
 
     // Debounce the search (300ms)
     this.#customerSearchDebounceTimer = setTimeout(async () => {
+      if (!this.isConnected || requestId !== this.#customerSearchRequestId) return;
       this._isSearchingCustomer = true;
 
-      // Determine if search is email or name
-      const isEmail = searchValue.includes("@");
-      const { data, error } = await MerchelloApi.searchCustomers(
-        isEmail ? searchValue : undefined,
-        isEmail ? undefined : searchValue
-      );
+      // Unified search across both email and full name
+      const { data, error } = await MerchelloApi.searchCustomers(searchValue, searchValue);
+
+      if (!this.isConnected || requestId !== this.#customerSearchRequestId) return;
 
       this._isSearchingCustomer = false;
 
@@ -188,21 +219,33 @@ export class MerchelloCreateOrderModalElement extends UmbModalBaseElement<
   }
 
   private async _selectCustomer(customer: CustomerLookupResultDto): Promise<void> {
+    const creditRequestId = ++this.#customerCreditRequestId;
     this._selectedCustomer = customer;
     this._showCustomerDropdown = false;
     this._creditWarning = null;
+    this._selectedPastShippingIndex = "";
 
-    // Populate billing address from customer
-    this._billingAddress = { ...customer.billingAddress };
+    // Populate billing address from customer (fallback to customer name/email when 0 prior orders)
+    this._billingAddress = {
+      ...createEmptyAddress(),
+      ...customer.billingAddress,
+      name: customer.billingAddress?.name || customer.name || null,
+      email: customer.billingAddress?.email || customer.email || null,
+    };
+
+    // Clear stale billing validation errors for populated fields
+    this._clearValidationErrorsForPrefix("billing");
 
     // Load regions if customer has a country code
     if (customer.billingAddress.countryCode) {
-      this._loadRegions("billing", customer.billingAddress.countryCode);
+      void this._loadRegions("billing", customer.billingAddress.countryCode);
     }
 
     // Check credit status if customer has account terms
     if (customer.hasAccountTerms && customer.customerId && customer.creditLimit != null) {
       const { data, error } = await MerchelloApi.getCustomerOutstandingBalance(customer.customerId);
+
+      if (!this.isConnected || creditRequestId !== this.#customerCreditRequestId) return;
 
       if (!error && data) {
         if (data.creditWarningLevel === "exceeded") {
@@ -227,13 +270,26 @@ export class MerchelloCreateOrderModalElement extends UmbModalBaseElement<
   }
 
   private _clearSelectedCustomer(): void {
+    this.#customerCreditRequestId++;
     this._selectedCustomer = null;
     this._customerSearchResults = [];
     this._creditWarning = null;
   }
 
-  private _selectPastShippingAddress(address: AddressDto): void {
-    this._shippingAddress = { ...address };
+  private _clearValidationErrorsForPrefix(prefix: "billing" | "shipping"): void {
+    const nextErrors: Record<string, string> = {};
+    for (const [key, value] of Object.entries(this._validationErrors)) {
+      if (!key.startsWith(`${prefix}.`)) {
+        nextErrors[key] = value;
+      }
+    }
+    this._validationErrors = nextErrors;
+  }
+
+  private _selectPastShippingAddress(address: AddressDto, indexValue: string): void {
+    this._selectedPastShippingIndex = indexValue;
+    this._shippingAddress = { ...createEmptyAddress(), ...address };
+    this._clearValidationErrorsForPrefix("shipping");
 
     // Load regions if address has a country code
     if (address.countryCode) {
@@ -249,9 +305,11 @@ export class MerchelloCreateOrderModalElement extends UmbModalBaseElement<
       delete errors[`billing.${field}`];
       this._validationErrors = errors;
     }
-    // If customer was selected and billing info changed, clear customer selection
+    // If customer was selected and billing info changed, clear customer selection and any stale credit warning
     if (this._selectedCustomer) {
+      this.#customerCreditRequestId++;
       this._selectedCustomer = null;
+      this._creditWarning = null;
     }
   }
 
@@ -346,15 +404,17 @@ export class MerchelloCreateOrderModalElement extends UmbModalBaseElement<
   /** Options for past shipping address dropdown */
   private get _pastShippingAddressOptions(): Array<{ name: string; value: string; selected?: boolean }> {
     const options: Array<{ name: string; value: string; selected?: boolean }> = [
-      { name: "Select an address...", value: "", selected: true }
+      { name: "Select an address...", value: "", selected: this._selectedPastShippingIndex === "" }
     ];
 
     if (this._selectedCustomer) {
       this._selectedCustomer.pastShippingAddresses.forEach((addr, i) => {
+        const indexValue = i.toString();
+        const label = [addr.addressOne, addr.townCity, addr.postalCode].filter(Boolean).join(", ");
         options.push({
-          name: `${addr.addressOne}, ${addr.townCity}, ${addr.postalCode}`,
-          value: i.toString(),
-          selected: false
+          name: label || "Saved address",
+          value: indexValue,
+          selected: this._selectedPastShippingIndex === indexValue
         });
       });
     }
@@ -363,6 +423,8 @@ export class MerchelloCreateOrderModalElement extends UmbModalBaseElement<
   }
 
   private async _handleSave(): Promise<void> {
+    if (this._isSaving) return;
+
     if (!this._validateForm()) {
       this.#notificationContext?.peek("warning", {
         data: {
@@ -384,6 +446,8 @@ export class MerchelloCreateOrderModalElement extends UmbModalBaseElement<
 
     const { data, error } = await MerchelloApi.createManualOrder(request);
 
+    if (!this.isConnected) return;
+
     this._isSaving = false;
 
     if (error) {
@@ -404,7 +468,37 @@ export class MerchelloCreateOrderModalElement extends UmbModalBaseElement<
     }
   }
 
-  private _handleCancel(): void {
+  private _isFormDirty(): boolean {
+    const hasAddressInput = (addr: AddressDto) =>
+      Boolean(
+        addr.name?.trim() ||
+        addr.email?.trim() ||
+        addr.phone?.trim() ||
+        addr.company?.trim() ||
+        addr.addressOne?.trim() ||
+        addr.townCity?.trim() ||
+        addr.postalCode?.trim()
+      );
+    return hasAddressInput(this._billingAddress) || (this._useShippingAddress && hasAddressInput(this._shippingAddress));
+  }
+
+  private async _handleCancel(): Promise<void> {
+    if (this._isFormDirty() && this.#modalManager) {
+      const confirmModal = this.#modalManager.open(this, UMB_CONFIRM_MODAL, {
+        data: {
+          headline: "Discard New Order",
+          content: "Discard the customer and address details you entered?",
+          confirmLabel: "Discard",
+          color: "danger",
+        },
+      });
+      try {
+        await confirmModal.onSubmit();
+      } catch {
+        return;
+      }
+      if (!this.isConnected) return;
+    }
     this.modalContext?.reject();
   }
 
@@ -434,12 +528,15 @@ export class MerchelloCreateOrderModalElement extends UmbModalBaseElement<
         label=${label}
         ?mandatory=${required}
         ?invalid=${!!error}>
-        <uui-input
-          slot="editor"
-          type=${type}
-          .value=${value}
-          @input=${(e: Event) => updateFn.call(this, field, (e.target as HTMLInputElement).value || null)}>
-        </uui-input>
+        <div slot="editor" class="field-editor">
+          <uui-input
+            label=${label}
+            type=${type}
+            .value=${value}
+            @input=${(e: Event) => updateFn.call(this, field, (e.target as HTMLInputElement).value || null)}>
+          </uui-input>
+          ${error ? html`<span class="field-error">${error}</span>` : nothing}
+        </div>
       </umb-property-layout>
     `;
   }
@@ -453,27 +550,30 @@ export class MerchelloCreateOrderModalElement extends UmbModalBaseElement<
         label="Country"
         ?mandatory=${true}
         ?invalid=${!!error}>
-        <uui-select
-          slot="editor"
-          .options=${this._getCountryOptions(prefix)}
-          @change=${(e: Event) => {
-            const select = e.target as HTMLSelectElement;
-            const country = this._countries.find((c) => c.code === select.value);
-            updateFn.call(this, "countryCode", select.value || null);
-            updateFn.call(this, "country", country?.name ?? null);
-            // Clear region selection and load regions for new country
-            updateFn.call(this, "countyState", null);
-            updateFn.call(this, "regionCode", null);
-            if (prefix === "billing") {
+        <div slot="editor" class="field-editor">
+          <uui-select
+            label="${prefix === "billing" ? "Billing" : "Shipping"} country"
+            .options=${this._getCountryOptions(prefix)}
+            @change=${(e: Event) => {
+              const select = e.target as HTMLSelectElement;
+              const country = this._countries.find((c) => c.code === select.value);
+              updateFn.call(this, "countryCode", select.value || null);
+              updateFn.call(this, "country", country?.name ?? null);
+              // Clear region selection and load regions for new country
+              updateFn.call(this, "countyState", null);
+              updateFn.call(this, "regionCode", null);
+              if (prefix === "billing") {
                 this._billingRegions = [];
-            } else {
+              } else {
                 this._shippingRegions = [];
-            }
-            if (select.value) {
-              this._loadRegions(prefix, select.value);
-            }
-          }}>
-        </uui-select>
+              }
+              if (select.value) {
+                this._loadRegions(prefix, select.value);
+              }
+            }}>
+          </uui-select>
+          ${error ? html`<span class="field-error">${error}</span>` : nothing}
+        </div>
       </umb-property-layout>
     `;
   }
@@ -514,6 +614,7 @@ export class MerchelloCreateOrderModalElement extends UmbModalBaseElement<
         <umb-property-layout label="County/State">
           <uui-select
             slot="editor"
+            label="${prefix === "billing" ? "Billing" : "Shipping"} county or state"
             .options=${options}
             @change=${(e: Event) => {
               const select = e.target as HTMLSelectElement;
@@ -551,7 +652,15 @@ export class MerchelloCreateOrderModalElement extends UmbModalBaseElement<
 
   private _handleAddressLookupInput(prefix: "billing" | "shipping", e: Event): void {
     const input = e.target as HTMLInputElement;
+    if (prefix === "billing") {
+      this._billingLookupQuery = input.value;
+    } else {
+      this._shippingLookupQuery = input.value;
+    }
     const searchValue = input.value.trim();
+    const requestId = prefix === "billing"
+      ? ++this.#billingAddressSearchRequestId
+      : ++this.#shippingAddressSearchRequestId;
     const debounceTimer = prefix === "billing"
       ? this.#billingAddressSearchDebounceTimer
       : this.#shippingAddressSearchDebounceTimer;
@@ -564,9 +673,11 @@ export class MerchelloCreateOrderModalElement extends UmbModalBaseElement<
     const minQueryLength = this._addressLookupConfig?.minQueryLength ?? 3;
     if (searchValue.length < minQueryLength) {
       if (prefix === "billing") {
+        this._isSearchingBillingAddress = false;
         this._billingAddressSuggestions = [];
         this._showBillingAddressDropdown = false;
       } else {
+        this._isSearchingShippingAddress = false;
         this._shippingAddressSuggestions = [];
         this._showShippingAddressDropdown = false;
       }
@@ -577,6 +688,11 @@ export class MerchelloCreateOrderModalElement extends UmbModalBaseElement<
 
     // Debounce the search (300ms)
     const timer = setTimeout(async () => {
+      const latestBefore = prefix === "billing"
+        ? this.#billingAddressSearchRequestId
+        : this.#shippingAddressSearchRequestId;
+      if (!this.isConnected || requestId !== latestBefore) return;
+
       if (prefix === "billing") {
         this._isSearchingBillingAddress = true;
       } else {
@@ -588,6 +704,11 @@ export class MerchelloCreateOrderModalElement extends UmbModalBaseElement<
         countryCode: address.countryCode ?? undefined,
         limit: this._addressLookupConfig?.maxSuggestions ?? 10,
       });
+
+      const latestAfter = prefix === "billing"
+        ? this.#billingAddressSearchRequestId
+        : this.#shippingAddressSearchRequestId;
+      if (!this.isConnected || requestId !== latestAfter) return;
 
       if (prefix === "billing") {
         this._isSearchingBillingAddress = false;
@@ -619,13 +740,15 @@ export class MerchelloCreateOrderModalElement extends UmbModalBaseElement<
     const address = prefix === "billing" ? this._billingAddress : this._shippingAddress;
     const updateFn = prefix === "billing" ? this._updateBillingField : this._updateShippingField;
 
-    // Hide dropdown
+    // Hide dropdown & clear query input
     if (prefix === "billing") {
       this._showBillingAddressDropdown = false;
       this._billingAddressSuggestions = [];
+      this._billingLookupQuery = "";
     } else {
       this._showShippingAddressDropdown = false;
       this._shippingAddressSuggestions = [];
+      this._shippingLookupQuery = "";
     }
 
     // Resolve the full address
@@ -633,6 +756,8 @@ export class MerchelloCreateOrderModalElement extends UmbModalBaseElement<
       id: suggestion.id,
       countryCode: address.countryCode ?? undefined,
     });
+
+    if (!this.isConnected) return;
 
     if (error || !data?.success || !data.address) {
       this.#notificationContext?.peek("warning", {
@@ -653,10 +778,44 @@ export class MerchelloCreateOrderModalElement extends UmbModalBaseElement<
     if (resolved.countyState) updateFn.call(this, "countyState", resolved.countyState);
     if (resolved.regionCode) updateFn.call(this, "regionCode", resolved.regionCode);
     if (resolved.postalCode) updateFn.call(this, "postalCode", resolved.postalCode);
+    if (resolved.countryCode) {
+      const matchedCountry = this._countries.find(
+        (c) => c.code.toUpperCase() === resolved.countryCode!.toUpperCase()
+      );
+      updateFn.call(this, "countryCode", matchedCountry?.code ?? resolved.countryCode);
+      updateFn.call(this, "country", matchedCountry?.name ?? resolved.country ?? null);
+    }
 
     // Load regions for the country if we have a region code
     if (resolved.countryCode && resolved.regionCode) {
       await this._loadRegions(prefix, resolved.countryCode);
+    }
+  }
+
+  private _handleDropdownBlur(target: "customer" | "billing" | "shipping"): void {
+    if (this.#dropdownBlurTimer) {
+      clearTimeout(this.#dropdownBlurTimer);
+    }
+    this.#dropdownBlurTimer = setTimeout(() => {
+      if (target === "customer") {
+        this._showCustomerDropdown = false;
+      } else if (target === "billing") {
+        this._showBillingAddressDropdown = false;
+      } else {
+        this._showShippingAddressDropdown = false;
+      }
+    }, 150);
+  }
+
+  private _handleDropdownKeydown(target: "customer" | "billing" | "shipping", e: KeyboardEvent): void {
+    if (e.key === "Escape") {
+      if (target === "customer") {
+        this._showCustomerDropdown = false;
+      } else if (target === "billing") {
+        this._showBillingAddressDropdown = false;
+      } else {
+        this._showShippingAddressDropdown = false;
+      }
     }
   }
 
@@ -668,6 +827,7 @@ export class MerchelloCreateOrderModalElement extends UmbModalBaseElement<
     const suggestions = prefix === "billing" ? this._billingAddressSuggestions : this._shippingAddressSuggestions;
     const isSearching = prefix === "billing" ? this._isSearchingBillingAddress : this._isSearchingShippingAddress;
     const showDropdown = prefix === "billing" ? this._showBillingAddressDropdown : this._showShippingAddressDropdown;
+    const lookupQuery = prefix === "billing" ? this._billingLookupQuery : this._shippingLookupQuery;
 
     return html`
       <div class="address-lookup-wrapper">
@@ -677,8 +837,12 @@ export class MerchelloCreateOrderModalElement extends UmbModalBaseElement<
           <div slot="editor" class="search-input-wrapper">
             <uui-input
               type="text"
+              label="Find address"
               placeholder="Start typing address..."
+              .value=${lookupQuery}
               @input=${(e: Event) => this._handleAddressLookupInput(prefix, e)}
+              @blur=${() => this._handleDropdownBlur(prefix)}
+              @keydown=${(e: KeyboardEvent) => this._handleDropdownKeydown(prefix, e)}
               @focus=${() => {
                 if (suggestions.length > 0) {
                   if (prefix === "billing") {
@@ -696,11 +860,15 @@ export class MerchelloCreateOrderModalElement extends UmbModalBaseElement<
         </umb-property-layout>
 
         ${showDropdown ? html`
-          <div class="address-lookup-dropdown">
+          <div class="address-lookup-dropdown" role="listbox">
             ${suggestions.map((suggestion) => html`
               <button
+                type="button"
                 class="address-suggestion"
-                @click=${() => this._selectAddressSuggestion(prefix, suggestion)}>
+                @mousedown=${(e: MouseEvent) => {
+                  e.preventDefault();
+                  this._selectAddressSuggestion(prefix, suggestion);
+                }}>
                 <div class="suggestion-info">
                   <span class="suggestion-label">${suggestion.label}</span>
                   ${suggestion.description ? html`
@@ -726,8 +894,11 @@ export class MerchelloCreateOrderModalElement extends UmbModalBaseElement<
             <div slot="editor" class="search-input-wrapper">
               <uui-input
                 type="text"
+                label="Search existing customer"
                 placeholder="Search by email or name..."
                 @input=${this._handleCustomerSearchInput}
+                @blur=${() => this._handleDropdownBlur("customer")}
+                @keydown=${(e: KeyboardEvent) => this._handleDropdownKeydown("customer", e)}
                 @focus=${() => {
                   if (this._customerSearchResults.length > 0) {
                     this._showCustomerDropdown = true;
@@ -741,11 +912,15 @@ export class MerchelloCreateOrderModalElement extends UmbModalBaseElement<
           </umb-property-layout>
 
           ${this._showCustomerDropdown ? html`
-            <div class="customer-dropdown">
+            <div class="customer-dropdown" role="listbox">
               ${this._customerSearchResults.map((customer) => html`
                 <button
+                  type="button"
                   class="customer-option"
-                  @click=${() => this._selectCustomer(customer)}>
+                  @mousedown=${(e: MouseEvent) => {
+                    e.preventDefault();
+                    this._selectCustomer(customer);
+                  }}>
                   <div class="customer-info">
                     <span class="customer-name">${customer.name}</span>
                     <span class="customer-email">${customer.email}</span>
@@ -765,7 +940,7 @@ export class MerchelloCreateOrderModalElement extends UmbModalBaseElement<
           ` : nothing}
 
           ${this._creditWarning ? html`
-            <div class="credit-warning credit-warning--${this._creditWarning.type}">
+            <div class="credit-warning credit-warning--${this._creditWarning.type}" role="alert">
               <uui-icon name="icon-alert"></uui-icon>
               <span>${this._creditWarning.message}</span>
             </div>
@@ -777,13 +952,13 @@ export class MerchelloCreateOrderModalElement extends UmbModalBaseElement<
           ${this._renderAddressField("billing", "email", "Email", "email", true)}
           ${this._renderAddressField("billing", "phone", "Phone", "tel")}
           ${this._renderAddressField("billing", "company", "Company")}
+          ${this._renderCountrySelect("billing")}
           ${this._renderAddressLookup("billing")}
           ${this._renderAddressField("billing", "addressOne", "Address Line 1", "text", true)}
           ${this._renderAddressField("billing", "addressTwo", "Address Line 2")}
           ${this._renderAddressField("billing", "townCity", "Town/City", "text", true)}
           ${this._renderRegionSelect("billing")}
           ${this._renderAddressField("billing", "postalCode", "Postal Code", "text", true)}
-          ${this._renderCountrySelect("billing")}
         </div>
       </uui-box>
     `;
@@ -811,11 +986,15 @@ export class MerchelloCreateOrderModalElement extends UmbModalBaseElement<
               description="Select from customer's previous shipping addresses">
               <uui-select
                 slot="editor"
+                label="Past shipping address"
                 .options=${this._pastShippingAddressOptions}
                 @change=${(e: Event) => {
-                  const index = parseInt((e.target as HTMLSelectElement).value);
+                  const raw = (e.target as HTMLSelectElement).value;
+                  const index = parseInt(raw, 10);
                   if (!isNaN(index) && this._selectedCustomer) {
-                    this._selectPastShippingAddress(this._selectedCustomer.pastShippingAddresses[index]);
+                    this._selectPastShippingAddress(this._selectedCustomer.pastShippingAddresses[index], raw);
+                  } else {
+                    this._selectedPastShippingIndex = "";
                   }
                 }}>
               </uui-select>
@@ -826,13 +1005,13 @@ export class MerchelloCreateOrderModalElement extends UmbModalBaseElement<
             ${this._renderAddressField("shipping", "name", "Name", "text", true)}
             ${this._renderAddressField("shipping", "phone", "Phone", "tel")}
             ${this._renderAddressField("shipping", "company", "Company")}
+            ${this._renderCountrySelect("shipping")}
             ${this._renderAddressLookup("shipping")}
             ${this._renderAddressField("shipping", "addressOne", "Address Line 1", "text", true)}
             ${this._renderAddressField("shipping", "addressTwo", "Address Line 2")}
             ${this._renderAddressField("shipping", "townCity", "Town/City", "text", true)}
             ${this._renderRegionSelect("shipping")}
             ${this._renderAddressField("shipping", "postalCode", "Postal Code", "text", true)}
-            ${this._renderCountrySelect("shipping")}
           </div>
         ` : nothing}
       </uui-box>
@@ -879,6 +1058,7 @@ export class MerchelloCreateOrderModalElement extends UmbModalBaseElement<
           <uui-button
             label="Create & Edit"
             look="primary"
+            color="positive"
             @click=${this._handleSave}
             ?disabled=${this._isSaving}
           >
@@ -1141,24 +1321,28 @@ export class MerchelloCreateOrderModalElement extends UmbModalBaseElement<
       flex-shrink: 0;
     }
 
-    .credit-warning--warning {
-      background: #fef3c7;
-      border: 1px solid #f59e0b;
-      color: #92400e;
+    .field-editor {
+      display: flex;
+      flex-direction: column;
+      gap: var(--uui-size-space-1);
+      width: 100%;
     }
 
-    .credit-warning--warning uui-icon {
-      color: #f59e0b;
+    .field-error {
+      font-size: 0.75rem;
+      color: var(--uui-color-danger);
+    }
+
+    .credit-warning--warning {
+      background: var(--merchello-color-warning-status-background, #8a6500);
+      color: #fff;
+      --uui-icon-color: #fff;
     }
 
     .credit-warning--danger {
-      background: #fee2e2;
-      border: 1px solid #ef4444;
-      color: #991b1b;
-    }
-
-    .credit-warning--danger uui-icon {
-      color: #ef4444;
+      background: var(--uui-color-danger-standalone);
+      color: var(--uui-color-danger-contrast);
+      --uui-icon-color: var(--uui-color-danger-contrast);
     }
   `,
   ];

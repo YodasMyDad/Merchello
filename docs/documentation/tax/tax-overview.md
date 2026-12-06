@@ -1,164 +1,103 @@
 # Tax System Overview
 
-Merchello's tax system is designed to handle everything from simple single-rate VAT to complex multi-jurisdiction sales tax with external providers like Avalara. At its core, the system revolves around **Tax Groups**, **Tax Group Rates**, and a clear **rate lookup chain**.
+Merchello models tax using **Tax Groups**, geographic **Tax Group Rates**, and a deterministic rate lookup chain, supporting both built-in manual rates and external real-time providers such as Avalara.
 
-## Core Concepts
+## Tax Groups and Geographic Rates
 
-### Tax Groups
-
-A Tax Group represents a category of taxation. You might have:
-
-- **Standard Rate** (20% in the UK, varies by US state)
-- **Reduced Rate** (5% for children's clothing in some jurisdictions)
-- **Zero Rate** (0% for books in many EU countries)
-- **Exempt** (0% for certain medical supplies)
-
-Each tax group has:
+A **Tax Group** defines a tax category (e.g., Standard Rate, Reduced Rate, Zero Rate, Exempt) with a fallback rate:
 
 | Property | Description |
-|----------|-------------|
+| --- | --- |
 | `Id` | Unique identifier |
-| `Name` | Display name (e.g., "Standard Rate") |
-| `TaxPercentage` | Default rate (0-100) used when no location-specific rate exists |
+| `Name` | Display name (e.g., `"Standard Rate"`) |
+| `TaxPercentage` | Fallback rate (`0`–`100`) used when no geographic rate matches |
 
-Products are linked to tax groups through `ProductRoot.TaxGroupId`. This is important because the tax group ID flows through the entire order pipeline -- from basket line items to invoice tax calculations.
+Products reference a tax group via `ProductRoot.TaxGroupId`.
 
-> **Invariant (CLAUDE.md):** `TaxGroupId` must be preserved from `ProductRoot` -> basket line item -> order line item -> `TaxableLineItem` payload sent to the provider. External providers (Avalara, TaxJar, etc.) rely on this mapping to select the correct tax code.
+!!! warning "Invariant"
+    `TaxGroupId` must flow unchanged from `ProductRoot` → basket `LineItem` → order `LineItem` → `TaxableLineItem` sent to tax providers. External providers rely on this ID to map provider tax codes.
 
-### Tax Group Rates (Geographic Overrides)
+**Tax Group Rates** override the default percentage by country or state/province (`TaxGroupId`, ISO `CountryCode`, optional ISO `RegionCode`, `TaxPercentage` `0`–`100`):
 
-The default rate on a tax group is just the fallback. You can define location-specific rates using **Tax Group Rates**:
-
-```
+```text
 Tax Group: "Standard Rate" (default: 20%)
-  ├── GB (country): 20%
-  ├── US (country): no override (different states have different rates)
-  │   ├── US-CA (state): 7.25%
-  │   ├── US-NY (state): 8.0%
-  │   └── US-TX (state): 6.25%
-  └── DE (country): 19%
+├── GB (country): 20%
+├── DE (country): 19%
+└── US (country: 6%)
+    ├── US-CA (state): 7.25%
+    ├── US-NY (state): 8.0%
+    └── US-TX (state): 6.25%
 ```
-
-Each rate has:
-- `TaxGroupId` -- which tax group it belongs to
-- `CountryCode` -- ISO country code (e.g., "US", "GB")
-- `RegionCode` -- state/province code (optional, e.g., "CA", "NY")
-- `TaxPercentage` -- the rate for this location (0-100)
 
 ## Rate Lookup Chain
 
-When Merchello needs to calculate tax for a product, it uses [`ITaxService.GetApplicableRateAsync()`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Accounting/Services/Interfaces/ITaxService.cs) which follows a strict priority:
+[`ITaxService.GetApplicableRateAsync()`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Accounting/Services/Interfaces/ITaxService.cs) resolves product tax rates in strict priority order (returning `0m` if `countryCode` is empty):
 
-```
-1. State-specific rate   -->  Found? Use it.
-2. Country-level rate    -->  Found? Use it.
-3. TaxGroup default rate -->  Always available as fallback.
-```
+1. **State/province rate** (`CountryCode` + `RegionCode`) — e.g., `US-CA` → `7.25%`
+2. **Country rate** (`CountryCode`, `RegionCode = null`) — e.g., `US-FL` (no state override) → `6%`
+3. **`TaxGroup.TaxPercentage` fallback** — e.g., `FR` (no overrides) → `20%` (`0%` if the group does not exist)
 
-For example, if a customer in California buys a product in the "Standard Rate" tax group:
-
-1. Look for a rate with `CountryCode = "US"` and `RegionCode = "CA"` -- found 7.25%, use that.
-
-If a customer in Florida buys the same product but there is no Florida rate:
-
-1. Look for `US` + `FL` -- not found.
-2. Look for `US` with no region -- found 6%, use that.
-
-If a customer in a country with no overrides at all:
-
-1. State lookup -- nothing.
-2. Country lookup -- nothing.
-3. Fall back to the tax group's default `TaxPercentage`.
-
-> **Tip:** Rates are cached for 5 minutes using the `ICacheService` with the tag `"tax"`. When you update rates through the API, the cache is automatically invalidated.
+!!! tip "Caching"
+    Resolved rates are cached for 5 minutes via `ICacheService` under prefix `merchello:tax-rate:` (`Constants.CacheKeys.TaxRatePrefix`) and tag `merchello:tax` (`Constants.CacheTags.Tax`). Mutations to tax groups, rates, or shipping tax overrides automatically invalidate the `merchello:tax` tag.
 
 ## Tax-Inclusive vs Tax-Exclusive Pricing
 
-Merchello supports both pricing models, controlled by your store settings:
+Controlled by store settings:
 
-- **Tax-exclusive** (default): Prices are shown without tax. Tax is added at checkout.
-- **Tax-inclusive**: Prices include tax. The tax amount is calculated backwards from the displayed price.
+- **Tax-exclusive (default):** Prices display net; tax is added at checkout.
+- **Tax-inclusive:** Displayed prices include tax; tax is backed out from the displayed amount.
 
-The checkout basket DTO includes reactive fields for tax-inclusive display:
-- `DisplayPricesIncTax`
-- `TaxInclusiveDisplaySubTotal`
-- `FormattedTaxInclusiveDisplaySubTotal`
-- `TaxIncludedMessage`
+`CheckoutBasketDto` exposes tax-inclusive and estimate display fields: `DisplayPricesIncTax`, `TaxInclusiveDisplaySubTotal`, `FormattedTaxInclusiveDisplaySubTotal`, `TaxInclusiveDisplayDiscount`, `FormattedTaxInclusiveDisplayDiscount`, `TaxIncludedMessage`, `IsTaxEstimated`, and `TaxEstimationReason`.
 
-## How Tax Flows Through the System
+## Tax Pipeline Flow
 
-1. **Product setup**: You assign a `TaxGroupId` to each `ProductRoot`.
-2. **Basket creation**: When a product is added to the basket, the `TaxGroupId` is captured on the line item by the line-item factory.
-3. **Checkout calculation**: [`CheckoutService.CalculateBasketAsync()`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Checkout/Services/CheckoutService.cs) triggers tax calculation.
-4. **Tax orchestration**: [`ITaxOrchestrationService`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Tax/Services/Interfaces/ITaxOrchestrationService.cs) coordinates with the active tax provider ([`TaxOrchestrationService`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Tax/Services/TaxOrchestrationService.cs)).
-5. **Rate application**: The provider (manual or external) returns rates per line item.
-6. **Invoice creation**: Tax amounts are locked into the invoice.
+1. `ProductRoot.TaxGroupId` is assigned on the product root.
+2. `LineItemFactory` captures `TaxGroupId` and default `TaxRate` when creating basket line items.
+3. [`CheckoutService.CalculateBasketAsync()`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Checkout/Services/CheckoutService.cs) resolves rates and invokes [`ITaxOrchestrationService`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Tax/Services/Interfaces/ITaxOrchestrationService.cs) ([`TaxOrchestrationService`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Tax/Services/TaxOrchestrationService.cs)).
+4. The active provider (centralized manual math or external API) returns line and shipping tax amounts.
+5. Invoice creation locks tax amounts on the invoice and order line items.
 
-> **Invariant (CLAUDE.md):** Controllers must never call a tax provider directly. Always go through `ITaxOrchestrationService` or `CheckoutService`. The orchestration layer handles provider selection, fallback behavior, and caching. Only `Product`, `Custom`, and `Addon` line types are sent to providers -- `Discount` lines are not sent directly.
+!!! warning "Orchestration boundary"
+    Controllers must never call `ITaxProvider` directly—always go through `ITaxOrchestrationService` or checkout services. Only `Product`, `Custom`, and `Addon` line item types are sent to external tax providers; `Discount` lines are excluded.
 
-## Managing Tax Groups via API
+## Admin API (`/umbraco/api/v1`)
 
-### Create a tax group
+| Method & Route | Purpose |
+| --- | --- |
+| `GET /umbraco/api/v1/tax-groups` / `/{id}` | List or get tax groups |
+| `POST /umbraco/api/v1/tax-groups` | Create tax group (`name`, `taxPercentage`) |
+| `PUT /umbraco/api/v1/tax-groups/{id}` | Update tax group (`name`, `taxPercentage`) |
+| `DELETE /umbraco/api/v1/tax-groups/{id}` | Delete tax group (fails if referenced by any `ProductRoot`) |
+| `GET / POST /umbraco/api/v1/tax-groups/{taxGroupId}/rates` | List or add geographic rate (`countryCode`, `regionCode`, `taxPercentage`) |
+| `PUT / DELETE /umbraco/api/v1/tax-groups/rates/{rateId}` | Update (`taxPercentage`) or delete geographic rate |
 
 ```http
 POST /umbraco/api/v1/tax-groups
 Content-Type: application/json
 
-{
-  "name": "Standard Rate",
-  "rate": 20
-}
+{ "name": "Standard Rate", "taxPercentage": 20 }
 ```
-
-### Add a geographic rate
 
 ```http
 POST /umbraco/api/v1/tax-groups/{taxGroupId}/rates
 Content-Type: application/json
 
-{
-  "countryCode": "US",
-  "regionCode": "CA",
-  "taxPercentage": 7.25
-}
+{ "countryCode": "US", "regionCode": "CA", "taxPercentage": 7.25 }
 ```
 
-### Update a rate
+## Notifications and Key Service Methods
 
-```http
-PUT /umbraco/api/v1/tax-groups/rates/{rateId}
-Content-Type: application/json
+`TaxGroup` mutations publish CRUD notifications (`TaxGroupRate` mutations invalidate cache without separate notifications):
 
-{
-  "taxPercentage": 8.0
-}
-```
-
-### Delete a tax group
-
-You can only delete a tax group if no products are using it. If products reference the tax group, you will get an error.
-
-## Notifications
-
-Tax group operations fire notifications that you can hook into:
-
-| Operation | Before (Cancelable) | After (Informational) |
-|-----------|---------------------|----------------------|
+| Operation | Before (Cancelable) | After |
+| --- | --- | --- |
 | Create | `TaxGroupCreatingNotification` | `TaxGroupCreatedNotification` |
 | Update | `TaxGroupSavingNotification` | `TaxGroupSavedNotification` |
 | Delete | `TaxGroupDeletingNotification` | `TaxGroupDeletedNotification` |
 
-## Key Service Methods
-
-| Method | Description |
-|--------|-------------|
-| `TaxService.GetApplicableRateAsync()` | The primary rate lookup (follows the 3-tier chain) |
-| `TaxService.GetTaxGroups()` | List all tax groups |
-| `TaxService.GetRatesForTaxGroup()` | Get all geographic rates for a tax group |
-| `TaxService.CreateTaxGroup()` | Create a new tax group |
-| `TaxService.CreateTaxGroupRate()` | Add a location-specific rate |
+Key `ITaxService` methods: `GetApplicableRateAsync()`, `GetTaxGroups()`, `GetTaxGroup()`, `CreateTaxGroup()`, `UpdateTaxGroup()`, `DeleteTaxGroup()`, `GetRatesForTaxGroup()`, `CreateTaxGroupRate()`, `UpdateTaxGroupRate()`, `DeleteTaxGroupRate()`.
 
 ## Next Steps
 
-- [Shipping Tax](shipping-tax.md) -- how tax is applied to shipping costs
-- [Tax Providers](tax-providers.md) -- manual rates vs Avalara AvaTax
+- [Shipping Tax](shipping-tax.md) — shipping tax modes, regional overrides, and proportional VAT math
+- [Tax Providers](tax-providers.md) — built-in Manual and Avalara providers, plus custom provider authoring

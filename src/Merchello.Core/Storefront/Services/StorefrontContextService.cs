@@ -9,6 +9,7 @@ using Merchello.Core.Products.Services.Interfaces;
 using Merchello.Core.Settings.Services.Interfaces;
 using Merchello.Core.Shared.Models;
 using Merchello.Core.Shared.Services.Interfaces;
+using Merchello.Core.Shipping.Providers.Interfaces;
 using Merchello.Core.Shipping.Services.Interfaces;
 using Merchello.Core.Storefront.Models;
 using Merchello.Core.Storefront.Services.Parameters;
@@ -33,7 +34,8 @@ public class StorefrontContextService(
     IProductService productService,
     ITaxProviderManager taxProviderManager,
     IShippingOptionEligibilityService shippingOptionEligibilityService,
-    IMerchelloStoreSettingsService? storeSettingsService = null) : IStorefrontContextService
+    IMerchelloStoreSettingsService? storeSettingsService = null,
+    IShippingProviderManager? shippingProviderManager = null) : IStorefrontContextService
 {
     private const int CookieExpiryDays = 30;
     private const string ShippingLocationCacheKey = "merchello:ShippingLocation";
@@ -45,6 +47,7 @@ public class StorefrontContextService(
 
     private readonly MerchelloSettings _settings = settings.Value;
     private readonly IMerchelloStoreSettingsService? _storeSettingsService = storeSettingsService;
+    private readonly IShippingProviderManager? _shippingProviderManager = shippingProviderManager;
 
     public async Task<ShippingLocation> GetShippingLocationAsync(CancellationToken ct = default)
     {
@@ -78,7 +81,8 @@ public class StorefrontContextService(
         // If cookie country is invalid, try settings default
         if (string.IsNullOrWhiteSpace(countryCode) || !availableCountryCodes.Contains(countryCode))
         {
-            countryCode = _settings.DefaultShippingCountry;
+            var effectiveSettings = await GetEffectiveSettingsAsync(ct);
+            countryCode = effectiveSettings.DefaultShippingCountry;
         }
 
         // If settings default is invalid, use fallback
@@ -165,7 +169,7 @@ public class StorefrontContextService(
         SetCurrency(currencyCode);
     }
 
-    public Task<StorefrontCurrency> GetCurrencyAsync(CancellationToken ct = default)
+    public async Task<StorefrontCurrency> GetCurrencyAsync(CancellationToken ct = default)
     {
         var httpContext = httpContextAccessor.HttpContext;
         string? currencyCode = null;
@@ -185,24 +189,25 @@ public class StorefrontContextService(
             currencyCode = cookieCurrency;
         }
 
-        // Fallback to store default if no cookie
-        if (string.IsNullOrWhiteSpace(currencyCode))
+        // Validate currency code (must be a 3-letter ISO-4217 alphabetic code)
+        if (!IsValidCurrencyCode(currencyCode))
         {
-            currencyCode = _settings.StoreCurrencyCode;
+            var effectiveSettings = await GetEffectiveSettingsAsync(ct);
+            currencyCode = effectiveSettings.StoreCurrencyCode;
         }
 
-        var currencyInfo = currencyService.GetCurrency(currencyCode);
-        return Task.FromResult(new StorefrontCurrency(
+        var currencyInfo = currencyService.GetCurrency(currencyCode!);
+        return new StorefrontCurrency(
             currencyInfo.Code,
             currencyInfo.Symbol,
-            currencyInfo.DecimalPlaces));
+            currencyInfo.DecimalPlaces);
     }
 
     public void SetCurrency(string currencyCode)
     {
         var httpContext = httpContextAccessor.HttpContext;
-        if (httpContext == null) return;
-        var normalizedCurrencyCode = currencyCode.ToUpperInvariant();
+        if (httpContext == null || !IsValidCurrencyCode(currencyCode)) return;
+        var normalizedCurrencyCode = currencyCode.Trim().ToUpperInvariant();
 
         // Keep same-request reads consistent and invalidate derived context cache.
         httpContext.Items[CurrencyOverrideKey] = normalizedCurrencyCode;
@@ -230,48 +235,21 @@ public class StorefrontContextService(
         }, ct);
     }
 
-    public Task<int> GetAvailableStockForLocationAsync(GetStockForLocationParameters parameters, CancellationToken ct = default)
+    public async Task<int> GetAvailableStockForLocationAsync(GetStockForLocationParameters parameters, CancellationToken ct = default)
     {
-        var product = parameters.Product;
-        var countryCode = parameters.CountryCode;
-        var regionCode = parameters.RegionCode;
-
-        if (product.ProductWarehouses == null || product.ProductWarehouses.Count == 0)
-        {
-            // No warehouse assignments - use the product's root warehouse assignments
-            return Task.FromResult(CalculateStockFromRootWarehouses(product, countryCode, regionCode));
-        }
-
-        var totalStock = 0;
-        var hasUnlimitedStock = false;
-
-        foreach (var pw in product.ProductWarehouses)
-        {
-            if (pw.Warehouse == null) continue;
-
-            // Check if this warehouse can serve the customer's location
-            if (!pw.Warehouse.CanServeRegion(countryCode, regionCode)) continue;
-
-            if (!pw.TrackStock)
-            {
-                hasUnlimitedStock = true;
-                break;
-            }
-
-            var availableStock = pw.Stock - pw.ReservedStock;
-            if (availableStock > 0)
-            {
-                totalStock += availableStock;
-            }
-        }
-
-        return Task.FromResult(hasUnlimitedStock ? int.MaxValue : totalStock);
+        var providerCapabilities = await GetEnabledProviderCapabilitiesAsync(ct);
+        return GetAvailableStockForLocation(
+            parameters.Product,
+            parameters.CountryCode,
+            parameters.RegionCode,
+            providerCapabilities);
     }
 
     public async Task<bool> CanShipToCustomerAsync(Product product, CancellationToken ct = default)
     {
         var location = await GetShippingLocationAsync(ct);
-        return CanShipToLocation(product, location.CountryCode, location.RegionCode);
+        var providerCapabilities = await GetEnabledProviderCapabilitiesAsync(ct);
+        return CanShipToLocation(product, location.CountryCode, location.RegionCode, providerCapabilities);
     }
 
     public async Task<ProductLocationAvailability> GetProductAvailabilityAsync(
@@ -298,7 +276,8 @@ public class StorefrontContextService(
         var regionCode = parameters.RegionCode;
         var quantity = parameters.Quantity;
 
-        var canShipToLocation = CanShipToLocation(product, countryCode, regionCode);
+        var providerCapabilities = await GetEnabledProviderCapabilitiesAsync(ct);
+        var canShipToLocation = CanShipToLocation(product, countryCode, regionCode, providerCapabilities);
 
         if (!canShipToLocation)
         {
@@ -315,12 +294,7 @@ public class StorefrontContextService(
                 ShowStockLevels: GetShowStockLevels());
         }
 
-        var availableStock = await GetAvailableStockForLocationAsync(new GetStockForLocationParameters
-        {
-            Product = product,
-            CountryCode = countryCode,
-            RegionCode = regionCode
-        }, ct);
+        var availableStock = GetAvailableStockForLocation(product, countryCode, regionCode, providerCapabilities);
         var hasUnlimitedStock = availableStock == int.MaxValue;
         var hasStock = hasUnlimitedStock || availableStock >= quantity;
 
@@ -350,57 +324,245 @@ public class StorefrontContextService(
             ShowStockLevels: GetShowStockLevels());
     }
 
-    private bool CanShipToLocation(Product product, string countryCode, string? regionCode)
+    private async Task<(IReadOnlySet<string>? EnabledProviderKeys, IReadOnlyDictionary<string, bool>? UsesLiveRatesLookup, bool HasAnyLiveRateProvider)>
+        GetEnabledProviderCapabilitiesAsync(CancellationToken ct)
     {
-        // First check: Can any warehouse serve the location?
-        bool warehouseCanServe;
-
-        if (product.ProductWarehouses != null && product.ProductWarehouses.Count > 0)
+        if (_shippingProviderManager == null)
         {
-            warehouseCanServe = product.ProductWarehouses.Any(pw =>
-                pw.Warehouse?.CanServeRegion(countryCode, regionCode) == true);
-        }
-        else if (product.ProductRoot?.ProductRootWarehouses != null &&
-                 product.ProductRoot.ProductRootWarehouses.Count > 0)
-        {
-            warehouseCanServe = product.ProductRoot.ProductRootWarehouses.Any(prw =>
-                prw.Warehouse?.CanServeRegion(countryCode, regionCode) == true);
-        }
-        else
-        {
-            // No warehouse restrictions - can ship anywhere (warehouse-wise)
-            warehouseCanServe = true;
+            return (null, null, false);
         }
 
-        if (!warehouseCanServe)
+        var providers = await _shippingProviderManager.GetEnabledProvidersAsync(ct) ?? [];
+        var enabledProviderKeys = providers
+            .Select(p => p.Provider.Metadata.Key)
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var usesLiveRatesLookup = providers.ToDictionary(
+            p => p.Provider.Metadata.Key,
+            p => p.Provider.Metadata.ConfigCapabilities?.UsesLiveRates == true,
+            StringComparer.OrdinalIgnoreCase);
+        var hasAnyLiveRateProvider = usesLiveRatesLookup.Values.Any(v => v);
+
+        return (enabledProviderKeys, usesLiveRatesLookup, hasAnyLiveRateProvider);
+    }
+
+    private int GetAvailableStockForLocation(
+        Product product,
+        string countryCode,
+        string? regionCode,
+        (IReadOnlySet<string>? EnabledProviderKeys, IReadOnlyDictionary<string, bool>? UsesLiveRatesLookup, bool HasAnyLiveRateProvider) providerCapabilities)
+    {
+        if (product.ProductWarehouses == null || product.ProductWarehouses.Count == 0)
         {
-            return false;
+            // No warehouse assignments - use the product's root warehouse assignments
+            return CalculateStockFromRootWarehouses(product, countryCode, regionCode, providerCapabilities);
         }
 
-        // Second check: Are shipping options eligible for this destination?
-        var allowedOptions = product.GetAllowedShippingOptions().ToList();
+        // Scope to ProductRootWarehouses when loaded, matching WarehouseService.SelectWarehouseForProduct
+        var rootWarehouseIds = product.ProductRoot?.ProductRootWarehouses is { Count: > 0 }
+            ? product.ProductRoot.ProductRootWarehouses.Select(prw => prw.WarehouseId).ToHashSet()
+            : null;
+
+        var totalStock = 0;
+        var hasUnlimitedStock = false;
+
+        foreach (var pw in product.ProductWarehouses)
+        {
+            if (pw.Warehouse == null) continue;
+
+            if (rootWarehouseIds != null && !rootWarehouseIds.Contains(pw.WarehouseId))
+            {
+                continue;
+            }
+
+            // Check if this warehouse can serve the customer's location
+            if (!pw.Warehouse.CanServeRegion(countryCode, regionCode)) continue;
+
+            // Check if this warehouse has at least one eligible shipping option (or live-rate carrier) when shipping options are loaded
+            if (!CanWarehouseShipProductToLocation(product, pw.Warehouse, countryCode, regionCode, providerCapabilities))
+            {
+                continue;
+            }
+
+            if (!pw.TrackStock)
+            {
+                hasUnlimitedStock = true;
+                break;
+            }
+
+            var availableStock = pw.Stock - pw.ReservedStock;
+            if (availableStock > 0)
+            {
+                totalStock += availableStock;
+            }
+        }
+
+        return hasUnlimitedStock ? int.MaxValue : totalStock;
+    }
+
+    private bool CanWarehouseShipProductToLocation(
+        Product product,
+        Warehouses.Models.Warehouse warehouse,
+        string countryCode,
+        string? regionCode,
+        (IReadOnlySet<string>? EnabledProviderKeys, IReadOnlyDictionary<string, bool>? UsesLiveRatesLookup, bool HasAnyLiveRateProvider) providerCapabilities)
+    {
+        // Determine base options scoped to this warehouse
+        var productWarehouseOptions = product.ShippingOptions
+            .Where(so => so.WarehouseId == Guid.Empty || so.WarehouseId == warehouse.Id)
+            .ToList();
+        var warehouseOptions = warehouse.ShippingOptions?.ToList() ?? [];
+        var baseOptions = productWarehouseOptions.Count > 0 ? productWarehouseOptions : warehouseOptions;
+
+        // If no shipping options are loaded on this warehouse or product, fall back to warehouse region check
+        if (baseOptions.Count == 0)
+        {
+            return true;
+        }
+
+        var allowedOptions = product.GetAllowedShippingOptions(baseOptions)
+            .Where(so => so.IsEnabled)
+            .ToList();
+
         var eligibleOptions = shippingOptionEligibilityService.GetEligibleOptions(
             allowedOptions,
             countryCode,
-            regionCode);
+            regionCode,
+            providerCapabilities.EnabledProviderKeys,
+            providerCapabilities.UsesLiveRatesLookup);
 
         if (eligibleOptions.Count > 0)
         {
             return true;
         }
 
-        if (allowedOptions.Any())
+        // Dynamic live-rate carriers (FedEx, UPS, etc.) can fulfill when allowed by product and enabled for this warehouse
+        if ((product.ProductRoot?.AllowExternalCarrierShipping ?? true) &&
+            providerCapabilities.HasAnyLiveRateProvider)
         {
-            // Shipping options exist but none can ship to this destination
+            var providerConfigs = warehouse.ProviderConfigs;
+            if (providerCapabilities.UsesLiveRatesLookup != null)
+            {
+                foreach (var (providerKey, usesLiveRates) in providerCapabilities.UsesLiveRatesLookup)
+                {
+                    if (!usesLiveRates) continue;
+
+                    var config = providerConfigs.FirstOrDefault(c =>
+                        string.Equals(c.ProviderKey, providerKey, StringComparison.OrdinalIgnoreCase));
+                    if (config == null || config.IsEnabled)
+                    {
+                        return true;
+                    }
+                }
+            }
+        }
+
+        return false;
+    }
+
+    private bool CanShipToLocation(
+        Product product,
+        string countryCode,
+        string? regionCode,
+        (IReadOnlySet<string>? EnabledProviderKeys, IReadOnlyDictionary<string, bool>? UsesLiveRatesLookup, bool HasAnyLiveRateProvider) providerCapabilities)
+    {
+        // Digital products do not require physical shipping
+        if (product.ProductRoot?.IsDigitalProduct == true)
+        {
+            return true;
+        }
+
+        // First check: Gather warehouses associated with this product (scoped to ProductRootWarehouses when loaded)
+        var rootWarehouses = product.ProductRoot?.ProductRootWarehouses?
+            .Where(prw => prw.Warehouse != null)
+            .Select(prw => prw.Warehouse!)
+            .ToList() ?? [];
+
+        var rootWarehouseIds = rootWarehouses.Count > 0
+            ? rootWarehouses.Select(w => w.Id).ToHashSet()
+            : null;
+
+        List<Warehouses.Models.Warehouse> associatedWarehouses;
+        if (product.ProductWarehouses != null && product.ProductWarehouses.Count > 0)
+        {
+            associatedWarehouses = product.ProductWarehouses
+                .Where(pw => pw.Warehouse != null && (rootWarehouseIds == null || rootWarehouseIds.Contains(pw.WarehouseId)))
+                .Select(pw => pw.Warehouse!)
+                .DistinctBy(w => w.Id)
+                .ToList();
+
+            // If ProductRootWarehouses was loaded with ShippingOptions while ProductWarehouses' Warehouse copies didn't, enrich
+            if (rootWarehouses.Count > 0)
+            {
+                var rootById = rootWarehouses.ToDictionary(w => w.Id);
+                associatedWarehouses = associatedWarehouses
+                    .Select(w => w.ShippingOptions.Count == 0 && rootById.TryGetValue(w.Id, out var rootWh) && rootWh.ShippingOptions.Count > 0
+                        ? rootWh
+                        : w)
+                    .ToList();
+            }
+        }
+        else if (rootWarehouses.Count > 0)
+        {
+            associatedWarehouses = rootWarehouses;
+        }
+        else
+        {
+            associatedWarehouses = [];
+        }
+
+        if (associatedWarehouses.Count > 0)
+        {
+            var servingWarehouses = associatedWarehouses
+                .Where(w => w.CanServeRegion(countryCode, regionCode))
+                .ToList();
+
+            if (servingWarehouses.Count == 0)
+            {
+                return false;
+            }
+
+            // At least one region-serving warehouse must be able to ship this product to the location
+            return servingWarehouses.Any(w =>
+                CanWarehouseShipProductToLocation(product, w, countryCode, regionCode, providerCapabilities));
+        }
+
+        // No warehouse restrictions - check product-level shipping options if loaded
+        var allowedOptions = product.GetAllowedShippingOptions()
+            .Where(so => so.IsEnabled)
+            .ToList();
+        var eligibleOptions = shippingOptionEligibilityService.GetEligibleOptions(
+            allowedOptions,
+            countryCode,
+            regionCode,
+            providerCapabilities.EnabledProviderKeys,
+            providerCapabilities.UsesLiveRatesLookup);
+
+        if (eligibleOptions.Count > 0)
+        {
+            return true;
+        }
+
+        if ((product.ProductRoot?.AllowExternalCarrierShipping ?? true) &&
+            providerCapabilities.HasAnyLiveRateProvider)
+        {
+            return true;
+        }
+
+        if (product.GetAllowedShippingOptions().Any())
+        {
+            // Shipping options exist but none are enabled/eligible for this destination
             return false;
         }
 
-        // No shipping options configured/loaded on product - fall back to warehouse check only
-        // This allows the system to work even when shipping options aren't loaded
-        return warehouseCanServe;
+        // No shipping options configured/loaded on product - unrestricted
+        return true;
     }
 
-    private static int CalculateStockFromRootWarehouses(Product product, string countryCode, string? regionCode)
+    private int CalculateStockFromRootWarehouses(
+        Product product,
+        string countryCode,
+        string? regionCode,
+        (IReadOnlySet<string>? EnabledProviderKeys, IReadOnlyDictionary<string, bool>? UsesLiveRatesLookup, bool HasAnyLiveRateProvider) providerCapabilities)
     {
         // If product has no ProductWarehouses, we need to check root warehouses
         // But root warehouses don't have per-variant stock, so we return unlimited or 0
@@ -410,7 +572,9 @@ public class StorefrontContextService(
         }
 
         var canServe = product.ProductRoot.ProductRootWarehouses.Any(prw =>
-            prw.Warehouse?.CanServeRegion(countryCode, regionCode) == true);
+            prw.Warehouse != null &&
+            prw.Warehouse.CanServeRegion(countryCode, regionCode) &&
+            CanWarehouseShipProductToLocation(product, prw.Warehouse, countryCode, regionCode, providerCapabilities));
 
         return canServe ? int.MaxValue : 0;
     }
@@ -440,14 +604,38 @@ public class StorefrontContextService(
     public async Task<StorefrontCurrencyContext> GetCurrencyContextAsync(CancellationToken ct = default)
     {
         var customerCurrency = await GetCurrencyAsync(ct);
-        var exchangeRate = await GetExchangeRateForCurrencyAsync(customerCurrency.CurrencyCode, ct);
+        var effectiveSettings = await GetEffectiveSettingsAsync(ct);
+        var storeCurrencyCode = effectiveSettings.StoreCurrencyCode;
+
+        if (customerCurrency.CurrencyCode.Equals(storeCurrencyCode, StringComparison.OrdinalIgnoreCase))
+        {
+            return new StorefrontCurrencyContext(
+                customerCurrency.CurrencyCode,
+                customerCurrency.CurrencySymbol,
+                customerCurrency.DecimalPlaces,
+                1.0m,
+                storeCurrencyCode);
+        }
+
+        var rate = await exchangeRateCache.GetRateAsync(storeCurrencyCode, customerCurrency.CurrencyCode, ct);
+        if (!rate.HasValue || rate.Value <= 0m)
+        {
+            // No valid exchange rate available — fall back to store currency so store amounts are not shown with a foreign symbol
+            var storeCurrency = currencyService.GetCurrency(storeCurrencyCode);
+            return new StorefrontCurrencyContext(
+                storeCurrency.Code,
+                storeCurrency.Symbol,
+                storeCurrency.DecimalPlaces,
+                1.0m,
+                storeCurrencyCode);
+        }
 
         return new StorefrontCurrencyContext(
             customerCurrency.CurrencyCode,
             customerCurrency.CurrencySymbol,
             customerCurrency.DecimalPlaces,
-            exchangeRate,
-            _settings.StoreCurrencyCode);
+            rate.Value,
+            storeCurrencyCode);
     }
 
     public async Task<StorefrontDisplayContext> GetDisplayContextAsync(CancellationToken ct = default)
@@ -496,7 +684,8 @@ public class StorefrontContextService(
     /// </summary>
     private async Task<decimal> GetExchangeRateForCurrencyAsync(string targetCurrencyCode, CancellationToken ct)
     {
-        var storeCurrencyCode = _settings.StoreCurrencyCode;
+        var effectiveSettings = await GetEffectiveSettingsAsync(ct);
+        var storeCurrencyCode = effectiveSettings.StoreCurrencyCode;
 
         // Same currency - no conversion needed
         if (targetCurrencyCode.Equals(storeCurrencyCode, StringComparison.OrdinalIgnoreCase))
@@ -507,8 +696,30 @@ public class StorefrontContextService(
         // Fetch exchange rate from cache
         var rate = await exchangeRateCache.GetRateAsync(storeCurrencyCode, targetCurrencyCode, ct);
 
-        // Return rate if available, otherwise 1.0 (no conversion)
-        return rate ?? 1.0m;
+        // Return rate if valid, otherwise 1.0 (no conversion)
+        return rate is > 0m ? rate.Value : 1.0m;
+    }
+
+    private async Task<MerchelloSettings> GetEffectiveSettingsAsync(CancellationToken ct)
+    {
+        if (_storeSettingsService == null)
+        {
+            return _settings;
+        }
+
+        var runtime = await _storeSettingsService.GetRuntimeSettingsAsync(ct);
+        return runtime.Merchello;
+    }
+
+    private static bool IsValidCurrencyCode(string? currencyCode)
+    {
+        if (string.IsNullOrWhiteSpace(currencyCode))
+        {
+            return false;
+        }
+
+        var trimmed = currencyCode.Trim();
+        return trimmed.Length == 3 && trimmed.All(char.IsAsciiLetter);
     }
 
     public async Task<BasketLocationAvailability> GetBasketAvailabilityAsync(
@@ -553,16 +764,24 @@ public class StorefrontContextService(
             : [];
         var productLookup = products.ToDictionary(p => p.Id);
 
+        var providerCapabilities = await GetEnabledProviderCapabilitiesAsync(ct);
+        string? resolvedCountryName = null;
+
+        // Track remaining available stock per ProductId across multiple basket lines sharing the same variant
+        var remainingStockByProductId = new Dictionary<Guid, int>();
+        var canShipByProductId = new Dictionary<Guid, bool>();
+
         List<BasketItemLocationAvailability> items = [];
         var allAvailable = true;
 
         foreach (var lineItem in lineItems.Where(li => li.ProductId.HasValue))
         {
-            if (!productLookup.TryGetValue(lineItem.ProductId!.Value, out var product))
+            var productId = lineItem.ProductId!.Value;
+            if (!productLookup.TryGetValue(productId, out var product))
             {
                 items.Add(new BasketItemLocationAvailability(
                     LineItemId: lineItem.Id,
-                    ProductId: lineItem.ProductId!.Value,
+                    ProductId: productId,
                     CanShipToLocation: false,
                     HasStock: false,
                     StatusMessage: "Product not found"));
@@ -570,23 +789,71 @@ public class StorefrontContextService(
                 continue;
             }
 
-            var availability = await GetProductAvailabilityForLocationAsync(new ProductAvailabilityParameters
+            if (!canShipByProductId.TryGetValue(productId, out var canShip))
             {
-                Product = product,
-                CountryCode = location.CountryCode,
-                RegionCode = location.RegionCode,
-                Quantity = lineItem.Quantity
-            }, ct);
+                canShip = CanShipToLocation(product, location.CountryCode, location.RegionCode, providerCapabilities);
+                canShipByProductId[productId] = canShip;
+            }
 
-            var isAvailable = availability.CanShipToLocation && availability.HasStock;
-            if (!isAvailable) allAvailable = false;
+            if (!canShip)
+            {
+                if (resolvedCountryName == null)
+                {
+                    var countries = await localityCatalog.GetCountriesAsync(ct);
+                    var country = countries.FirstOrDefault(c => c.Code.Equals(location.CountryCode, StringComparison.OrdinalIgnoreCase));
+                    resolvedCountryName = country?.Name ?? location.CountryCode;
+                }
+
+                items.Add(new BasketItemLocationAvailability(
+                    LineItemId: lineItem.Id,
+                    ProductId: productId,
+                    CanShipToLocation: false,
+                    HasStock: false,
+                    StatusMessage: $"Not available in {resolvedCountryName}"));
+                allAvailable = false;
+                continue;
+            }
+
+            if (!remainingStockByProductId.TryGetValue(productId, out var remainingStock))
+            {
+                remainingStock = GetAvailableStockForLocation(product, location.CountryCode, location.RegionCode, providerCapabilities);
+                remainingStockByProductId[productId] = remainingStock;
+            }
+
+            var hasUnlimitedStock = remainingStock == int.MaxValue;
+            var hasStock = hasUnlimitedStock || remainingStock >= lineItem.Quantity;
+
+            string statusMessage;
+            if (hasUnlimitedStock)
+            {
+                statusMessage = "In Stock";
+            }
+            else if (remainingStock <= 0)
+            {
+                statusMessage = "Out of Stock";
+            }
+            else if (remainingStock < lineItem.Quantity)
+            {
+                statusMessage = $"Only {remainingStock} available";
+            }
+            else
+            {
+                statusMessage = "In Stock";
+            }
+
+            if (!hasUnlimitedStock)
+            {
+                remainingStockByProductId[productId] = Math.Max(0, remainingStock - lineItem.Quantity);
+            }
+
+            if (!hasStock) allAvailable = false;
 
             items.Add(new BasketItemLocationAvailability(
                 LineItemId: lineItem.Id,
-                ProductId: lineItem.ProductId!.Value,
-                CanShipToLocation: availability.CanShipToLocation,
-                HasStock: availability.HasStock,
-                StatusMessage: availability.StatusMessage));
+                ProductId: productId,
+                CanShipToLocation: true,
+                HasStock: hasStock,
+                StatusMessage: statusMessage));
         }
 
         return new BasketLocationAvailability(AllItemsAvailable: allAvailable, Items: items);

@@ -3,6 +3,7 @@ import { UmbModalToken } from "@umbraco-cms/backoffice/modal";
 export interface ActionSidebarModalData {
   elementTag: string;
   actionKey: string;
+  displayName?: string;
   sidebarJsModule?: string;
   invoiceId?: string;
   orderId?: string;

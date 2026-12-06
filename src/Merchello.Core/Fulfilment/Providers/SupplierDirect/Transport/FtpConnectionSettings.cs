@@ -36,10 +36,15 @@ public record FtpConnectionSettings
     public bool UseSftp { get; init; } = true;
 
     /// <summary>
-    /// SFTP host key fingerprint for server validation.
-    /// If not set, all host keys are accepted (less secure).
+    /// SFTP host key fingerprint for server validation (supports SHA256:&lt;base64&gt;, MD5:&lt;hex&gt;, or legacy colon-hex MD5).
+    /// Required unless <see cref="AllowUntrustedHostKey"/> is explicitly enabled.
     /// </summary>
     public string? HostFingerprint { get; init; }
+
+    /// <summary>
+    /// Explicitly allows connecting without a configured SFTP host key fingerprint (insecure; disabled by default).
+    /// </summary>
+    public bool AllowUntrustedHostKey { get; init; }
 
     /// <summary>
     /// Whether to use passive mode for FTP connections.

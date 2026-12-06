@@ -32,16 +32,7 @@ public class DiscountRuleNameResolver(
                 continue;
             }
 
-            rule.TargetNames = rule.TargetType switch
-            {
-                DiscountTargetType.SpecificProducts => await GetProductNamesAsync(rule.TargetIds, ct),
-                DiscountTargetType.Collections => await GetCollectionNamesAsync(rule.TargetIds, ct),
-                DiscountTargetType.ProductTypes => await GetProductTypeNamesAsync(rule.TargetIds, ct),
-                DiscountTargetType.ProductFilters => await GetFilterNamesAsync(rule.TargetIds, ct),
-                DiscountTargetType.Suppliers => await GetSupplierNamesAsync(rule.TargetIds, ct),
-                DiscountTargetType.Warehouses => await GetWarehouseNamesAsync(rule.TargetIds, ct),
-                _ => []
-            };
+            rule.TargetNames = await ResolveTargetIdsByTypeAsync(rule.TargetType, rule.TargetIds, ct);
         }
     }
 
@@ -65,89 +56,98 @@ public class DiscountRuleNameResolver(
         }
     }
 
+    /// <inheritdoc />
+    public async Task ResolveBuyXGetYTargetNamesAsync(DiscountBuyXGetYConfigDto? config, CancellationToken ct = default)
+    {
+        if (config == null)
+        {
+            return;
+        }
+
+        config.BuyTargetNames = config.BuyTargetIds is { Count: > 0 }
+            ? await ResolveTargetIdsByTypeAsync(config.BuyTargetType, config.BuyTargetIds, ct)
+            : [];
+
+        config.GetTargetNames = config.GetTargetIds is { Count: > 0 }
+            ? await ResolveTargetIdsByTypeAsync(config.GetTargetType, config.GetTargetIds, ct)
+            : [];
+    }
+
+    private Task<List<string>> ResolveTargetIdsByTypeAsync(
+        DiscountTargetType targetType,
+        List<Guid> ids,
+        CancellationToken ct)
+    {
+        return targetType switch
+        {
+            DiscountTargetType.SpecificProducts => GetProductNamesAsync(ids, ct),
+            DiscountTargetType.Collections => GetCollectionNamesAsync(ids, ct),
+            DiscountTargetType.ProductTypes => GetProductTypeNamesAsync(ids, ct),
+            DiscountTargetType.ProductFilters => GetFilterNamesAsync(ids, ct),
+            DiscountTargetType.Suppliers => GetSupplierNamesAsync(ids, ct),
+            DiscountTargetType.Warehouses => GetWarehouseNamesAsync(ids, ct),
+            _ => Task.FromResult<List<string>>([])
+        };
+    }
+
     private async Task<List<string>> GetProductNamesAsync(List<Guid> ids, CancellationToken ct)
     {
         var namesByIds = await productService.GetProductNamesByIdsAsync(ids, ct);
-        return ids.Where(namesByIds.ContainsKey).Select(id => namesByIds[id]).ToList();
+        return ids.Select(id => namesByIds.TryGetValue(id, out var name) && !string.IsNullOrWhiteSpace(name)
+            ? name
+            : $"Unknown Product ({id:N})").ToList();
     }
 
     private async Task<List<string>> GetCollectionNamesAsync(List<Guid> ids, CancellationToken ct)
     {
         var allCollections = await productCollectionService.GetProductCollections(ct);
-        if (allCollections.Count == 0) return [];
-
-        var idSet = ids.ToHashSet();
-        return allCollections
-            .Where(c => idSet.Contains(c.Id))
-            .Select(c => c.Name ?? "Unknown Collection")
-            .ToList();
+        var lookup = allCollections.ToDictionary(c => c.Id, c => c.Name ?? "Unknown Collection");
+        return ids.Select(id => lookup.GetValueOrDefault(id, $"Unknown Collection ({id:N})")).ToList();
     }
 
     private async Task<List<string>> GetProductTypeNamesAsync(List<Guid> ids, CancellationToken ct)
     {
         var allTypes = await productTypeService.GetProductTypes(ct);
-        if (allTypes.Count == 0) return [];
-
-        var idSet = ids.ToHashSet();
-        return allTypes
-            .Where(t => idSet.Contains(t.Id))
-            .Select(t => t.Name ?? "Unknown Type")
-            .ToList();
+        var lookup = allTypes.ToDictionary(t => t.Id, t => t.Name ?? "Unknown Type");
+        return ids.Select(id => lookup.GetValueOrDefault(id, $"Unknown Type ({id:N})")).ToList();
     }
 
     private async Task<List<string>> GetFilterNamesAsync(List<Guid> ids, CancellationToken ct)
     {
         var filters = await productFilterService.GetFiltersByIds(ids, ct);
-        return filters.Select(f => f.Name ?? "Unknown Filter").ToList();
+        var lookup = filters.ToDictionary(f => f.Id, f => f.Name ?? "Unknown Filter");
+        return ids.Select(id => lookup.GetValueOrDefault(id, $"Unknown Filter ({id:N})")).ToList();
     }
 
     private async Task<List<string>> GetSupplierNamesAsync(List<Guid> ids, CancellationToken ct)
     {
         var allSuppliers = await supplierService.GetSuppliersAsync(ct);
-        if (allSuppliers.Count == 0) return [];
-
-        var idSet = ids.ToHashSet();
-        return allSuppliers
-            .Where(s => idSet.Contains(s.Id))
-            .Select(s => s.Name)
-            .ToList();
+        var lookup = allSuppliers.ToDictionary(s => s.Id, s => s.Name);
+        return ids.Select(id => lookup.GetValueOrDefault(id, $"Unknown Supplier ({id:N})")).ToList();
     }
 
     private async Task<List<string>> GetWarehouseNamesAsync(List<Guid> ids, CancellationToken ct)
     {
         var allWarehouses = await warehouseService.GetWarehouses(ct);
-        if (allWarehouses.Count == 0) return [];
-
-        var idSet = ids.ToHashSet();
-        return allWarehouses
-            .Where(w => idSet.Contains(w.Id))
-            .Select(w => w.Name ?? "Unknown Warehouse")
-            .ToList();
+        var lookup = allWarehouses.ToDictionary(w => w.Id, w => w.Name ?? "Unknown Warehouse");
+        return ids.Select(id => lookup.GetValueOrDefault(id, $"Unknown Warehouse ({id:N})")).ToList();
     }
 
     private async Task<List<string>> GetCustomerNamesAsync(List<Guid> ids, CancellationToken ct)
     {
         var customers = await customerService.GetByIdsAsync(ids, ct);
-        if (customers.Count == 0) return [];
-
-        var idSet = ids.ToHashSet();
-        return customers
-            .Where(c => idSet.Contains(c.Id))
-            .Select(c => !string.IsNullOrEmpty(c.FirstName) || !string.IsNullOrEmpty(c.LastName)
+        var lookup = customers.ToDictionary(
+            c => c.Id,
+            c => !string.IsNullOrEmpty(c.FirstName) || !string.IsNullOrEmpty(c.LastName)
                 ? $"{c.FirstName} {c.LastName}".Trim()
-                : c.Email)
-            .ToList();
+                : c.Email);
+        return ids.Select(id => lookup.GetValueOrDefault(id, $"Unknown Customer ({id:N})")).ToList();
     }
 
     private async Task<List<string>> GetCustomerSegmentNamesAsync(List<Guid> ids, CancellationToken ct)
     {
         var allSegments = await customerSegmentService.GetAllAsync(ct);
-        if (allSegments.Count == 0) return [];
-
-        var idSet = ids.ToHashSet();
-        return allSegments
-            .Where(s => idSet.Contains(s.Id))
-            .Select(s => s.Name)
-            .ToList();
+        var lookup = allSegments.ToDictionary(s => s.Id, s => s.Name);
+        return ids.Select(id => lookup.GetValueOrDefault(id, $"Unknown Segment ({id:N})")).ToList();
     }
 }

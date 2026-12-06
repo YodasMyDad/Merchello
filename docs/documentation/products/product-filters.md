@@ -1,56 +1,49 @@
 # Product Filters
 
-Product filters let your customers narrow down product listings using faceted browsing -- think "Size", "Colour", or "Material" checkboxes on a category page. Merchello organises filters into **filter groups** (the facet headings) containing individual **filters** (the selectable values).
+Product filters enable faceted browsing on category pages (such as Colour, Size, or Material). Filters use a two-level hierarchy managed in the backoffice or via `IProductFilterService`:
 
-## How It Works
+- **`ProductFilterGroup`** — facet heading (`Id`, `Name`, `SortOrder`, `Filters`).
+- **`ProductFilter`** — selectable value (`Id`, `Name`, `SortOrder`, `HexColour`, `Image`, `ProductFilterGroupId`).
 
-Filters are a two-level hierarchy:
-
-- **Filter Group** -- a named category like "Colour" or "Size", with a sort order.
-- **Filter** -- a value within a group like "Red", "Blue", or "Large". Filters can optionally carry a hex colour swatch and/or an image.
-
-You assign filters to individual product variants in the backoffice. When a customer selects filters on a category page, the product query returns only variants that match.
+Filters are **many-to-many** with `Product` (variants).
 
 ## Querying Products with Filters
 
-When building a category page, pass selected filter IDs to `ProductQueryParameters.FilterKeys`:
+Pass selected filter GUIDs via `ProductQueryParameters.FilterKeys`:
 
 ```csharp
-var parameters = new ProductQueryParameters
+var products = await productService.QueryProducts(new ProductQueryParameters
 {
     CollectionIds = [collectionId],
-    FilterKeys = selectedFilterIds,   // List<Guid> of selected filter IDs
+    FilterKeys = selectedFilterIds,   // List<Guid>
     MinPrice = minPrice,
     MaxPrice = maxPrice,
     OrderBy = ProductOrderBy.PriceAsc,
     CurrentPage = page,
     AmountPerPage = 12,
     AvailabilityFilter = ProductAvailabilityFilter.Available
-};
-
-var products = await productService.QueryProducts(parameters);
+});
 ```
+
+When `FilterKeys` is non-empty, `QueryProducts()` matches variants assigned **any** of the specified filter IDs and collapses results to one matching variant per `ProductRoot` (preferring the default variant).
 
 ## Collection-Scoped Filter Groups
 
-On a category page you typically only want to show filter groups that are relevant to the products in that collection. The `GetFilterGroupsForCollection` method handles this -- it returns only groups that have at least one filter assigned to a purchasable product in the collection:
+Avoid rendering empty or irrelevant facets on category pages by calling `GetFilterGroupsForCollection()`, which returns only groups and filters assigned to purchasable (`AvailableForPurchase && CanPurchase`) variants in that collection, ordered by `SortOrder`:
 
 ```csharp
-// Only returns groups with relevant filters -- empty groups are excluded
 var filterGroups = await productFilterService.GetFilterGroupsForCollection(
     collectionId,
     cancellationToken);
 ```
 
-This is the method used by the `.Site` example project's `CategoryController`.
+## Category Page Integration
 
-## Real-World Example: Category Page
-
-The starter site's [CategoryController.cs](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Site/Category/Controllers/CategoryController.cs) accepts filter selections from query parameters, queries products, and loads the relevant filter groups:
+The starter site's [CategoryController.cs](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Site/Category/Controllers/CategoryController.cs) binds filter IDs from the query string (keeping URLs shareable/bookmarkable), fetches price bounds, queries products, and loads relevant filter groups:
 
 ```csharp
 public async Task<IActionResult> Category(
-    Category model,
+    Umbraco.Cms.Web.Common.PublishedModels.Category model,
     [FromQuery] List<Guid>? filterKeys = null,
     [FromQuery] decimal? minPrice = null,
     [FromQuery] decimal? maxPrice = null,
@@ -60,10 +53,7 @@ public async Task<IActionResult> Category(
     var collection = model.Value<IEnumerable<ProductCollection>>("collection")?.FirstOrDefault();
     if (collection == null) return CurrentTemplate(model);
 
-    // Get price range for slider bounds
     var priceRange = await productService.GetPriceRangeForCollection(collection.Id);
-
-    // Query products with active filters
     var products = await productService.QueryProducts(new ProductQueryParameters
     {
         CollectionIds = [collection.Id],
@@ -75,8 +65,6 @@ public async Task<IActionResult> Category(
         AmountPerPage = 12,
         AvailabilityFilter = ProductAvailabilityFilter.Available
     });
-
-    // Get only relevant filter groups for this collection
     var filterGroups = await productFilterService.GetFilterGroupsForCollection(collection.Id);
 
     model.ViewModel = new CategoryPageViewModel
@@ -92,47 +80,42 @@ public async Task<IActionResult> Category(
 }
 ```
 
-## Rendering Filters in a View
+## Rendering Filters in Views
 
-The starter site uses a [ProductFiltersViewComponent](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Site/Shared/Components/ProductFilters/ProductFiltersViewComponent.cs) with the view at [Views/Shared/Components/ProductFilters/Default.cshtml](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Site/Views/Shared/Components/ProductFilters/Default.cshtml). The component receives the filter groups and selected keys, then renders checkboxes (or colour swatches for colour groups):
+The starter site renders facets via [ProductFiltersViewComponent.cs](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Site/Shared/Components/ProductFilters/ProductFiltersViewComponent.cs) and [Views/Shared/Components/ProductFilters/Default.cshtml](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Site/Views/Shared/Components/ProductFilters/Default.cshtml). When every filter in a group defines `HexColour`, the view renders a colour swatch grid instead of checkboxes:
 
 ```html
 @model ProductFiltersViewModel
+@{
+    bool IsColorGroup(ProductFilterGroup g) =>
+        g.Filters.Any() && g.Filters.All(f => !string.IsNullOrEmpty(f.HexColour));
+}
 
-@if (Model.FilterGroups.Any())
+@foreach (var group in Model.FilterGroups.OrderBy(g => g.SortOrder))
 {
-    <div class="product-filters">
-        <h5 class="mb-3">Filters</h5>
-
-        @foreach (var group in Model.FilterGroups.OrderBy(g => g.SortOrder))
+    <div class="filter-group">
+        <h6>@group.Name</h6>
+        @foreach (var filter in group.Filters.OrderBy(f => f.SortOrder))
         {
-            <div class="filter-group mb-4">
-                <h6 class="fw-bold mb-2">@group.Name</h6>
-
-                <div class="filter-options">
-                    @foreach (var filter in group.Filters.OrderBy(f => f.SortOrder))
-                    {
-                        <div class="form-check mb-2">
-                            <input class="form-check-input"
-                                   type="checkbox"
-                                   id="filter-@filter.Id"
-                                   value="@filter.Id"
-                                   @(Model.SelectedFilterKeys.Contains(filter.Id) ? "checked" : "")>
-                            <label class="form-check-label" for="filter-@filter.Id">
-                                @filter.Name
-                            </label>
-                        </div>
-                    }
-                </div>
-            </div>
+            <label>
+                <input type="checkbox"
+                       value="@filter.Id"
+                       @(Model.SelectedFilterKeys.Contains(filter.Id) ? "checked" : "") />
+                @if (IsColorGroup(group))
+                {
+                    <span class="color-swatch" style="background-color: @filter.HexColour;"></span>
+                }
+                else
+                {
+                    @filter.Name
+                }
+            </label>
         }
     </div>
 }
 ```
 
-Filters with a `HexColour` value can be rendered as colour swatches instead of checkboxes. The `.Site` project checks if all filters in a group have a hex colour and switches to a swatch grid layout.
-
-Invoke the view component from your category page:
+Invoke the component from your category view:
 
 ```html
 @await Component.InvokeAsync("ProductFilters", new
@@ -144,15 +127,16 @@ Invoke the view component from your category page:
 
 ## Key Services
 
-| Service | Method | Purpose |
-| ------- | ------ | ------- |
-| `IProductService` | `QueryProducts(ProductQueryParameters)` | Query products with filter, price, and availability criteria |
-| `IProductService` | `GetPriceRangeForCollection(Guid)` | Get min/max price for a collection (useful for price slider bounds) |
-| `IProductFilterService` | `GetFilterGroupsForCollection(Guid)` | Get filter groups relevant to a specific collection |
+| Service | Methods | Purpose |
+|---------|---------|---------|
+| `IProductFilterService` | `GetFilterGroups()`, `GetFilterGroupsForCollection(collectionId)` | Load all groups or only groups active in a collection |
+| `IProductFilterService` | `CreateFilterGroup`, `UpdateFilterGroup`, `DeleteFilterGroup`, `ReorderFilterGroups` | Manage filter groups |
+| `IProductFilterService` | `CreateFilter`, `UpdateFilter`, `DeleteFilter`, `ReorderFilters` | Manage filters (`Name`, `HexColour`, `Image`, `SortOrder`) |
+| `IProductFilterService` | `AssignFiltersToProduct(productId, filterIds)`, `GetFiltersForProduct(productId)` | Replace or read filters assigned to a variant |
+| `IProductFilterService` | `GetFilterGroupsByIds`, `GetFiltersByIds` | Batch load for property value converters |
+| `IProductService` | `QueryProducts(ProductQueryParameters)`, `GetPriceRangeForCollection(collectionId)` | Query filtered products and collection min/max price |
 
-## Key Points
+## Next Steps
 
-- Filters are **many-to-many** with products -- one product can have multiple filters, and one filter can belong to multiple products.
-- Filter groups and filters are created and managed in the backoffice.
-- Use `GetFilterGroupsForCollection` on category pages to avoid showing irrelevant empty filter groups.
-- Filter selections are passed as `List<Guid>` via query string parameters, making URLs shareable and bookmarkable.
+- [Product Collections](./collections-and-categories.md) -- category pages and sorting
+- [Products Overview](./products-overview.md) -- product root and variant hierarchy

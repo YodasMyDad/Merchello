@@ -4,8 +4,14 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
     <IsPackable>false</IsPackable>
+    <StaticWebAssetBasePath>/</StaticWebAssetBasePath>
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="..\Merchello.Core\Merchello.Core.csproj" />
+  </ItemGroup>
+  <ItemGroup>
+    <!-- Exclude TypeScript/Vite client source and lockfiles from build output and static web assets -->
+    <Content Remove="Client\**" />
+    <None Remove="Client\**" />
   </ItemGroup>
 </Project>

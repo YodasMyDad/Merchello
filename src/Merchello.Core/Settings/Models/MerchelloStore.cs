@@ -11,6 +11,20 @@ public class MerchelloStore
 
     public string StoreKey { get; set; } = "default";
 
+    public StoreMode StoreMode { get; set; } = StoreMode.Simple;
+
+    public Guid? DefaultWarehouseId { get; set; }
+
+    public bool SetupCompleted { get; set; }
+
+    public DateTime? SetupCompletedUtc { get; set; }
+
+    public bool GettingStartedDismissed { get; set; }
+
+    public string? StoreCurrencyCode { get; set; }
+
+    public string? DefaultShippingCountry { get; set; }
+
     public string InvoiceNumberPrefix { get; set; } = "INV-";
 
     public bool DisplayPricesIncTax { get; set; } = true;

@@ -278,11 +278,11 @@ public class StorefrontSavedPaymentMethodsController(
 
     private static string? FormatExpiry(int? month, int? year)
     {
-        if (!month.HasValue || !year.HasValue)
+        if (!month.HasValue || !year.HasValue || month.Value is < 1 or > 12 || year.Value < 0)
         {
             return null;
         }
-        return $"{month:D2}/{year % 100:D2}";
+        return $"{month.Value:D2}/{year.Value % 100:D2}";
     }
 
     private static bool IsExpired(int? month, int? year)
@@ -291,8 +291,18 @@ public class StorefrontSavedPaymentMethodsController(
         {
             return false;
         }
+
+        var normalizedYear = year.Value is >= 0 and < 100
+            ? 2000 + year.Value
+            : year.Value;
+
+        if (month.Value is < 1 or > 12 || normalizedYear is < 1900 or > 9998)
+        {
+            return false;
+        }
+
         var now = DateTime.UtcNow;
-        var expiryDate = new DateTime(year.Value, month.Value, 1).AddMonths(1);
+        var expiryDate = new DateTime(normalizedYear, month.Value, 1, 0, 0, 0, DateTimeKind.Utc).AddMonths(1);
         return now >= expiryDate;
     }
 }

@@ -5,6 +5,7 @@ using Merchello.Core.ExchangeRates.Models;
 using Merchello.Core.ExchangeRates.Providers;
 using Merchello.Core.ExchangeRates.Providers.Interfaces;
 using Merchello.Core.ExchangeRates.Services.Interfaces;
+using Merchello.Core.Settings.Services.Interfaces;
 using Merchello.Core.Shared.Models;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
@@ -19,12 +20,28 @@ public class ExchangeRateCache(
     IEFCoreScopeProvider<MerchelloDbContext> efCoreScopeProvider,
     IOptions<MerchelloSettings> merchelloSettings,
     IOptions<ExchangeRateOptions> exchangeRateOptions,
-    ILogger<ExchangeRateCache> logger) : IExchangeRateCache
+    ILogger<ExchangeRateCache> logger,
+    IMerchelloStoreSettingsService? storeSettingsService = null) : IExchangeRateCache
 {
     private readonly MerchelloSettings _settings = merchelloSettings.Value;
     private readonly ExchangeRateOptions _options = exchangeRateOptions.Value;
 
-    private string CacheKey => $"{Constants.CacheKeys.ExchangeRatesPrefix}{_settings.StoreCurrencyCode.ToUpperInvariant()}";
+    private async Task<string> GetStoreCurrencyCodeAsync(CancellationToken cancellationToken)
+    {
+        if (storeSettingsService != null)
+        {
+            var runtime = await storeSettingsService.GetRuntimeSettingsAsync(cancellationToken);
+            if (!string.IsNullOrWhiteSpace(runtime.Merchello.StoreCurrencyCode))
+            {
+                return runtime.Merchello.StoreCurrencyCode.Trim().ToUpperInvariant();
+            }
+        }
+
+        return _settings.StoreCurrencyCode.Trim().ToUpperInvariant();
+    }
+
+    private static string BuildCacheKey(string storeCurrencyCode) =>
+        $"{Constants.CacheKeys.ExchangeRatesPrefix}{storeCurrencyCode.ToUpperInvariant()}";
 
     public async Task<decimal?> GetRateAsync(
         string fromCurrency,
@@ -67,34 +84,65 @@ public class ExchangeRateCache(
 
     public async Task<ExchangeRateSnapshot?> GetSnapshotAsync(CancellationToken cancellationToken = default)
     {
+        var storeCurrency = await GetStoreCurrencyCodeAsync(cancellationToken);
+        var cacheKey = BuildCacheKey(storeCurrency);
         var ttl = TimeSpan.FromMinutes(Math.Max(1, _options.CacheTtlMinutes));
-        return await cache.GetOrCreateAsync(
-            CacheKey,
+        var snapshot = await cache.GetOrCreateAsync(
+            cacheKey,
             async ct =>
             {
                 var fromDb = await TryLoadSnapshotFromDatabaseAsync(ct);
                 if (fromDb != null)
                 {
+                    if (!string.Equals(fromDb.BaseCurrency, storeCurrency, StringComparison.OrdinalIgnoreCase))
+                    {
+                        var refreshed = await RefreshAsync(ct);
+                        if (refreshed)
+                        {
+                            var updated = await TryLoadSnapshotFromDatabaseAsync(ct);
+                            if (updated != null)
+                            {
+                                return updated;
+                            }
+                        }
+                    }
+
                     return fromDb;
                 }
 
                 await RefreshAsync(ct);
                 return await TryLoadSnapshotFromDatabaseAsync(ct)
-                       ?? new ExchangeRateSnapshot("none", _settings.StoreCurrencyCode.ToUpperInvariant(), new(), DateTime.UtcNow);
+                       ?? new ExchangeRateSnapshot(
+                           "none",
+                           storeCurrency,
+                           new Dictionary<string, decimal>(StringComparer.OrdinalIgnoreCase),
+                           DateTime.UtcNow);
             },
             ttl,
             tags: [Constants.CacheTags.ExchangeRates],
             cancellationToken: cancellationToken);
+
+        if (snapshot == null ||
+            snapshot.Rates.Count == 0 ||
+            string.Equals(snapshot.ProviderAlias, "none", StringComparison.OrdinalIgnoreCase))
+        {
+            // Do not keep an empty fallback snapshot cached for the full TTL
+            await cache.RemoveAsync(cacheKey, cancellationToken);
+            return null;
+        }
+
+        return NormalizeSnapshot(snapshot);
     }
 
     public async Task SetSnapshotAsync(ExchangeRateSnapshot snapshot, CancellationToken cancellationToken = default)
     {
-        if (snapshot.Rates.Count == 0)
+        var normalized = NormalizeSnapshot(snapshot);
+        if (normalized.Rates.Count == 0)
         {
             return;
         }
 
-        await PersistSnapshotToDatabaseAsync(snapshot, cancellationToken);
+        await PersistSnapshotToDatabaseAsync(normalized, cancellationToken);
         await InvalidateAsync(cancellationToken);
     }
 
@@ -107,7 +155,7 @@ public class ExchangeRateCache(
             return false;
         }
 
-        var baseCurrency = _settings.StoreCurrencyCode.ToUpperInvariant();
+        var baseCurrency = await GetStoreCurrencyCodeAsync(cancellationToken);
         var result = await active.Provider.GetRatesAsync(baseCurrency, cancellationToken);
         if (!result.Success || result.Rates.Count == 0)
         {
@@ -144,12 +192,12 @@ public class ExchangeRateCache(
 
         if (string.Equals(from, baseCurrency, StringComparison.OrdinalIgnoreCase))
         {
-            return snapshot.Rates.TryGetValue(to, out var direct) ? direct : null;
+            return snapshot.Rates.TryGetValue(to, out var direct) && direct > 0m ? direct : null;
         }
 
         if (string.Equals(to, baseCurrency, StringComparison.OrdinalIgnoreCase))
         {
-            if (!snapshot.Rates.TryGetValue(from, out var inverseFrom) || inverseFrom == 0m)
+            if (!snapshot.Rates.TryGetValue(from, out var inverseFrom) || inverseFrom <= 0m)
             {
                 return null;
             }
@@ -159,12 +207,31 @@ public class ExchangeRateCache(
 
         if (!snapshot.Rates.TryGetValue(to, out var baseTo) ||
             !snapshot.Rates.TryGetValue(from, out var baseFrom) ||
-            baseFrom == 0m)
+            baseTo <= 0m ||
+            baseFrom <= 0m)
         {
             return null;
         }
 
         return baseTo / baseFrom;
+    }
+
+    private static ExchangeRateSnapshot NormalizeSnapshot(ExchangeRateSnapshot snapshot)
+    {
+        var normalizedRates = new Dictionary<string, decimal>(StringComparer.OrdinalIgnoreCase);
+        foreach (var kvp in snapshot.Rates)
+        {
+            if (!string.IsNullOrWhiteSpace(kvp.Key) && kvp.Value > 0m)
+            {
+                normalizedRates[kvp.Key.Trim().ToUpperInvariant()] = kvp.Value;
+            }
+        }
+
+        return new ExchangeRateSnapshot(
+            snapshot.ProviderAlias,
+            snapshot.BaseCurrency.ToUpperInvariant(),
+            normalizedRates,
+            snapshot.TimestampUtc);
     }
 
     private async Task<ExchangeRateSnapshot?> TryLoadSnapshotFromDatabaseAsync(CancellationToken cancellationToken)
@@ -190,7 +257,8 @@ public class ExchangeRateCache(
                 return null;
             }
 
-            return parsed;
+            var normalized = NormalizeSnapshot(parsed);
+            return normalized.Rates.Count > 0 ? normalized : null;
         }
         catch (JsonException ex)
         {
@@ -201,31 +269,55 @@ public class ExchangeRateCache(
 
     private async Task PersistSnapshotToDatabaseAsync(ExchangeRateSnapshot snapshot, CancellationToken cancellationToken)
     {
-        using var scope = efCoreScopeProvider.CreateScope();
-        await scope.ExecuteWithContextAsync<bool>(async db =>
+        var normalizedProviderKey = snapshot.ProviderAlias.Trim().ToLowerInvariant();
+        var serializedSnapshot = JsonSerializer.Serialize(snapshot);
+
+        async Task PersistAsync()
         {
-            var activeSetting = await db.ProviderConfigurations
-                .OfType<ExchangeRateProviderSetting>()
-                .FirstOrDefaultAsync(s => s.IsEnabled, cancellationToken);
-
-            if (activeSetting == null)
+            using var scope = efCoreScopeProvider.CreateScope();
+            await scope.ExecuteWithContextAsync<bool>(async db =>
             {
-                activeSetting = new ExchangeRateProviderSetting
-                {
-                    ProviderKey = snapshot.ProviderAlias,
-                    IsEnabled = true,
-                    CreateDate = DateTime.UtcNow,
-                    UpdateDate = DateTime.UtcNow
-                };
-                db.ProviderConfigurations.Add(activeSetting);
-            }
+                var allSettings = await db.ProviderConfigurations
+                    .OfType<ExchangeRateProviderSetting>()
+                    .ToListAsync(cancellationToken);
 
-            activeSetting.LastRatesJson = JsonSerializer.Serialize(snapshot);
-            activeSetting.LastFetchedAt = DateTime.UtcNow;
-            activeSetting.UpdateDate = DateTime.UtcNow;
-            await db.SaveChangesAsync(cancellationToken);
-            return true;
-        });
-        scope.Complete();
+                var targetSetting = allSettings.FirstOrDefault(s =>
+                        string.Equals(s.ProviderKey, normalizedProviderKey, StringComparison.OrdinalIgnoreCase))
+                    ?? allSettings.FirstOrDefault(s => s.IsEnabled);
+
+                if (targetSetting == null)
+                {
+                    targetSetting = new ExchangeRateProviderSetting
+                    {
+                        ProviderKey = normalizedProviderKey,
+                        IsEnabled = true,
+                        CreateDate = DateTime.UtcNow,
+                        UpdateDate = DateTime.UtcNow
+                    };
+                    db.ProviderConfigurations.Add(targetSetting);
+                }
+                else if (!allSettings.Any(s => s.IsEnabled))
+                {
+                    targetSetting.IsEnabled = true;
+                }
+
+                targetSetting.LastRatesJson = serializedSnapshot;
+                targetSetting.LastFetchedAt = DateTime.UtcNow;
+                targetSetting.UpdateDate = DateTime.UtcNow;
+                await db.SaveChangesAsync(cancellationToken);
+                return true;
+            });
+            scope.Complete();
+        }
+
+        try
+        {
+            await PersistAsync();
+        }
+        catch (DbUpdateException ex)
+        {
+            logger.LogWarning(ex, "Concurrent write detected when persisting exchange rate snapshot for '{ProviderKey}'. Retrying.", normalizedProviderKey);
+            await PersistAsync();
+        }
     }
 }

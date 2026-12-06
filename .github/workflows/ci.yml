@@ -2,9 +2,9 @@ name: CI
 
 on:
   push:
-    branches: [main]
+    branches: [main, v17/main, v18/main]
   pull_request:
-    branches: [main]
+    branches: [main, v17/main, v18/main]
 
 jobs:
   client-tests:
@@ -29,6 +29,12 @@ jobs:
       - name: Run client tests
         working-directory: src/Merchello/Client
         run: npm run test:run
+
+      - name: Build frontend assets
+        working-directory: src/Merchello/Client
+        run: |
+          npm run build:backoffice
+          npm run build:checkout
 
   dotnet-tests:
     name: .NET Tests
@@ -58,199 +64,3 @@ jobs:
         with:
           name: test-results
           path: TestResults/*.trx
-
-  publish-nuget:
-    name: Publish NuGet
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-    needs: [client-tests, dotnet-tests]
-    runs-on: ubuntu-latest
-    concurrency:
-      group: nuget-release-main
-      cancel-in-progress: false
-    permissions:
-      contents: write
-
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
-
-      - name: Setup .NET
-        uses: actions/setup-dotnet@v4
-        with:
-          dotnet-version: 10.0.x
-
-      - name: Determine release version
-        id: version
-        shell: bash
-        run: |
-          set -euo pipefail
-          git fetch --tags --force
-
-          # If HEAD already has a stable vX.Y.Z tag, reuse it (idempotent re-runs).
-          existing_tag="$(git tag --points-at HEAD | grep -E '^v[1-9][0-9]*\.[0-9]+\.[0-9]+$' | sort -V | tail -n 1 || true)"
-          if [[ -n "${existing_tag}" ]]; then
-            echo "tag_already_exists=true" >> "$GITHUB_OUTPUT"
-            echo "tag=${existing_tag}" >> "$GITHUB_OUTPUT"
-            echo "version=${existing_tag#v}" >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
-
-          # Find the latest stable (non-prerelease) tag anywhere in history.
-          latest="$(git tag -l 'v[1-9]*' | grep -E '^v[1-9][0-9]*\.[0-9]+\.[0-9]+$' | sort -V | tail -n 1 || true)"
-          if [[ -z "${latest}" ]]; then
-            # No stable tag yet — this push becomes v1.0.0.
-            version="1.0.0"
-          else
-            # Auto-increment patch.
-            IFS='.' read -r major minor patch <<< "${latest#v}"
-            version="${major}.${minor}.$((patch + 1))"
-          fi
-
-          tag="v${version}"
-          echo "tag_already_exists=false" >> "$GITHUB_OUTPUT"
-          echo "tag=${tag}" >> "$GITHUB_OUTPUT"
-          echo "version=${version}" >> "$GITHUB_OUTPUT"
-
-      - name: Create and push release tag
-        if: steps.version.outputs.tag_already_exists != 'true'
-        shell: bash
-        run: |
-          set -euo pipefail
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git tag "${{ steps.version.outputs.tag }}"
-          git push origin "${{ steps.version.outputs.tag }}"
-
-      - name: Setup Node.js
-        uses: actions/setup-node@v4
-        with:
-          node-version: 22
-          cache: npm
-          cache-dependency-path: src/Merchello/Client/package-lock.json
-
-      - name: Build frontend assets
-        working-directory: src/Merchello/Client
-        run: |
-          npm ci
-          npm run build:backoffice
-          npm run build:checkout
-
-      - name: Build and create NuGet packages
-        shell: bash
-        run: |
-          set -euo pipefail
-          dotnet build src/Merchello/Merchello.csproj -c Release /p:Version=${{ steps.version.outputs.version }}
-
-      - name: Prepare and pack starter site template
-        shell: bash
-        run: |
-          set -euo pipefail
-          VERSION="${{ steps.version.outputs.version }}"
-          CONTENT_DIR="src/Merchello.StarterSite.Template/content"
-          PROJECT_DIR="${CONTENT_DIR}/Merchello.Site.Web"
-
-          rm -rf "${CONTENT_DIR}"
-          mkdir -p "${PROJECT_DIR}"
-
-          # Copy project files into .Web subfolder
-          rsync -a \
-            --exclude='bin/' --exclude='obj/' --exclude='.vs/' \
-            --exclude='.template.config/' \
-            --exclude='appsettings.Development.json' \
-            --exclude='appsettings-schema.json' \
-            --exclude='appsettings-schema.*.json' \
-            --exclude='umbraco-package-schema.json' \
-            --exclude='umbraco/Data/TEMP/' \
-            --exclude='umbraco/Data/*.sqlite.db' \
-            --exclude='umbraco/Data/*.sqlite.db-shm' \
-            --exclude='umbraco/Data/*.sqlite.db-wal' \
-            --exclude='umbraco/Logs/' \
-            --exclude='wwwroot/media/' \
-            --exclude='App_Data/' \
-            --exclude='.gitignore' \
-            src/Merchello.Site/ "${PROJECT_DIR}/"
-
-          # Copy .template.config to content root (solution level)
-          cp -r src/Merchello.Site/.template.config "${CONTENT_DIR}/.template.config"
-
-          # Create .slnx solution file at content root
-          printf '<Solution>\n  <Project Path="Merchello.Site.Web/Merchello.Site.Web.csproj" />\n</Solution>\n' \
-            > "${CONTENT_DIR}/Merchello.Site.slnx"
-
-          # Rename .csproj to include .Web suffix
-          mv "${PROJECT_DIR}/Merchello.Site.csproj" "${PROJECT_DIR}/Merchello.Site.Web.csproj"
-
-          # Rename launch profile to match template project name
-          sed -i 's/"Umbraco.Web.UI"/"Merchello.Site.Web"/' \
-            "${PROJECT_DIR}/Properties/launchSettings.json"
-
-          # Rewrite namespaces: Merchello.Site. -> Merchello.Site.Web. in .cs and .cshtml files
-          find "${PROJECT_DIR}" \( -name '*.cs' -o -name '*.cshtml' \) -exec \
-            sed -i 's/Merchello\.Site\./Merchello.Site.Web./g' {} +
-
-          # Strip Windows carriage returns so sed patterns match reliably
-          sed -i 's/\r$//' "${PROJECT_DIR}/Merchello.Site.Web.csproj"
-
-          # Replace ProjectReference with PackageReference
-          sed -i 's|<ProjectReference Include="\.\.\\Merchello\\Merchello\.csproj"\s*/>|<PackageReference Include="Umbraco.Community.Merchello" Version="'"${VERSION}"'" />|' \
-            "${PROJECT_DIR}/Merchello.Site.Web.csproj"
-
-          # Verify replacement succeeded
-          if grep -q "Umbraco.Community.Merchello" "${PROJECT_DIR}/Merchello.Site.Web.csproj"; then
-            echo "✓ PackageReference to Umbraco.Community.Merchello added"
-          else
-            echo "ERROR: Failed to add PackageReference to Umbraco.Community.Merchello"
-            exit 1
-          fi
-
-          # Remove _ContentIncludedByDefault items
-          sed -i '/<_ContentIncludedByDefault Remove=/d' \
-            "${PROJECT_DIR}/Merchello.Site.Web.csproj"
-
-          # Remove empty Folder includes
-          sed -i '/<Folder Include="Home\\" \/>/d' \
-            "${PROJECT_DIR}/Merchello.Site.Web.csproj"
-
-          # Clean up empty ItemGroup blocks
-          perl -0777 -i -pe 's|\s*<ItemGroup>\s*</ItemGroup>||g' \
-            "${PROJECT_DIR}/Merchello.Site.Web.csproj"
-
-          # Remove Umbraco instance ID and Unattended install section from appsettings
-          python3 -c "
-          import json
-          with open('${PROJECT_DIR}/appsettings.json', 'r') as f:
-              config = json.load(f)
-          if 'Umbraco' in config and 'CMS' in config['Umbraco']:
-              cms = config['Umbraco']['CMS']
-              if 'Global' in cms and 'Id' in cms['Global']:
-                  del cms['Global']['Id']
-              if 'Unattended' in cms:
-                  del cms['Unattended']
-          with open('${PROJECT_DIR}/appsettings.json', 'w') as f:
-              json.dump(config, f, indent=2)
-              f.write('\n')
-          "
-
-          dotnet pack src/Merchello.StarterSite.Template/Merchello.StarterSite.Template.csproj \
-            -c Release \
-            /p:Version="${VERSION}" \
-            --output src/Merchello.StarterSite.Template/bin/Release
-
-      - name: Push packages to NuGet.org
-        shell: bash
-        run: |
-          set -euo pipefail
-          mapfile -t packages < <(find src -type f -path "*/bin/Release/*.nupkg")
-          if [[ "${#packages[@]}" -eq 0 ]]; then
-            echo "No NuGet packages were created."
-            exit 1
-          fi
-
-          for package in "${packages[@]}"; do
-            dotnet nuget push "${package}" \
-              --api-key "${{ secrets.NUGET_API_KEY }}" \
-              --source "https://api.nuget.org/v3/index.json" \
-              --skip-duplicate
-          done

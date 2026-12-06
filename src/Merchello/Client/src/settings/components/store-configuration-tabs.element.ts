@@ -9,6 +9,8 @@ import {
 import { UmbElementMixin } from "@umbraco-cms/backoffice/element-api";
 import { UMB_NOTIFICATION_CONTEXT } from "@umbraco-cms/backoffice/notification";
 import type { UmbNotificationContext } from "@umbraco-cms/backoffice/notification";
+import { UMB_CONFIRM_MODAL, UMB_MODAL_MANAGER_CONTEXT } from "@umbraco-cms/backoffice/modal";
+import type { UmbModalManagerContext } from "@umbraco-cms/backoffice/modal";
 import { UmbDataTypeDetailRepository } from "@umbraco-cms/backoffice/data-type";
 import type { UmbPropertyDatasetElement, UmbPropertyValueData } from "@umbraco-cms/backoffice/property";
 import { UmbPropertyEditorConfigCollection } from "@umbraco-cms/backoffice/property-editor";
@@ -16,7 +18,9 @@ import type {
   UmbPropertyEditorConfig,
   UmbPropertyEditorConfigCollection as UmbPropertyEditorConfigCollectionType,
 } from "@umbraco-cms/backoffice/property-editor";
-import { MerchelloApi } from "@api/merchello-api.js";
+import { MerchelloApi, type CountryDto } from "@api/merchello-api.js";
+import { refreshStoreSettings, requestMerchelloTreeReload } from "@api/store-settings.js";
+import type { CurrencyDto, StoreModeValue } from "@setup/types/setup.types.js";
 import type {
   RichTextEditorValue,
   SettingsTabKey,
@@ -27,6 +31,30 @@ import "@settings/components/ucp-flow-tester.element.js";
 
 type CheckoutColorField = "headerBackgroundColor" | "primaryColor" | "accentColor" | "backgroundColor" | "textColor" | "errorColor";
 type EmailThemeColorField = "primaryColor" | "textColor" | "backgroundColor" | "secondaryTextColor" | "contentBackgroundColor";
+type UcpToggleField =
+  | "capabilityCheckout"
+  | "capabilityOrder"
+  | "capabilityCart"
+  | "capabilityIdentityLinking"
+  | "capabilityCatalogSearch"
+  | "capabilityCatalogLookup"
+  | "extensionDiscount"
+  | "extensionFulfillment"
+  | "extensionBuyerConsent"
+  | "extensionAp2Mandates";
+
+const UCP_TOGGLE_DEFAULTS: Record<UcpToggleField, boolean> = {
+  capabilityCheckout: true,
+  capabilityOrder: true,
+  capabilityCart: true,
+  capabilityIdentityLinking: false,
+  capabilityCatalogSearch: false,
+  capabilityCatalogLookup: false,
+  extensionDiscount: true,
+  extensionFulfillment: true,
+  extensionBuyerConsent: false,
+  extensionAp2Mandates: false,
+};
 
 @customElement("merchello-store-configuration-tabs")
 export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitElement) {
@@ -48,13 +76,26 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
   @state()
   private _descriptionEditorConfig: UmbPropertyEditorConfigCollectionType | undefined = undefined;
 
+  @state()
+  private _countries: CountryDto[] = [];
+
+  @state()
+  private _currencies: CurrencyDto[] = [];
+
+  @state()
+  private _isSwitchingMode = false;
+
   readonly #dataTypeRepository = new UmbDataTypeDetailRepository(this);
   #notificationContext?: UmbNotificationContext;
+  #modalManager?: UmbModalManagerContext;
 
   constructor() {
     super();
     this.consumeContext(UMB_NOTIFICATION_CONTEXT, (context) => {
       this.#notificationContext = context;
+    });
+    this.consumeContext(UMB_MODAL_MANAGER_CONTEXT, (context) => {
+      this.#modalManager = context;
     });
   }
 
@@ -67,6 +108,12 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
   override disconnectedCallback(): void {
     super.disconnectedCallback();
     window.removeEventListener("merchello:trigger-settings-save", this.#onExternalSave);
+    // Reset save button state so switching away from Store Configuration doesn't leave Save enabled
+    window.dispatchEvent(
+      new CustomEvent("merchello:settings-save-state", {
+        detail: { isSaving: false, canSave: false },
+      }),
+    );
   }
 
   #onExternalSave = (): void => {
@@ -77,14 +124,27 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
     this._isLoading = true;
     this._errorMessage = null;
 
-    const [configurationResult, editorSettingsResult] = await Promise.all([
+    const [configurationResult, editorSettingsResult, countriesResult, currenciesResult] = await Promise.all([
       MerchelloApi.getStoreConfiguration(),
       MerchelloApi.getDescriptionEditorSettings(),
+      MerchelloApi.getCountries(),
+      MerchelloApi.getCurrencies(),
     ]);
+    if (!this.isConnected) return;
+
+    if (countriesResult.data) {
+      this._countries = countriesResult.data;
+    }
+
+    if (currenciesResult.data) {
+      this._currencies = currenciesResult.data;
+    }
 
     if (configurationResult.error || !configurationResult.data) {
+      this._configuration = null;
       this._errorMessage = configurationResult.error?.message ?? "Failed to load store settings.";
       this._isLoading = false;
+      this.#dispatchSaveState();
       this._setFallbackEditorConfig();
       return;
     }
@@ -94,6 +154,7 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
 
     if (editorSettingsResult.data?.dataTypeKey) {
       await this._loadDataTypeConfig(editorSettingsResult.data.dataTypeKey);
+      if (!this.isConnected) return;
     } else {
       this._setFallbackEditorConfig();
     }
@@ -104,14 +165,18 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
   private async _loadDataTypeConfig(dataTypeKey: string): Promise<void> {
     try {
       const { error } = await this.#dataTypeRepository.requestByUnique(dataTypeKey);
+      if (!this.isConnected) return;
 
       if (error) {
         this._setFallbackEditorConfig();
         return;
       }
 
+      const observable = await this.#dataTypeRepository.byUnique(dataTypeKey);
+      if (!this.isConnected) return;
+
       this.observe(
-        await this.#dataTypeRepository.byUnique(dataTypeKey),
+        observable,
         (dataType) => {
           if (!dataType) {
             this._setFallbackEditorConfig();
@@ -123,7 +188,9 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
         "_observeSettingsDescriptionDataType",
       );
     } catch {
-      this._setFallbackEditorConfig();
+      if (this.isConnected) {
+        this._setFallbackEditorConfig();
+      }
     }
   }
 
@@ -162,6 +229,8 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
     this._isSaving = true;
     this.#dispatchSaveState();
     const { data, error } = await MerchelloApi.saveStoreConfiguration(this._configuration);
+    if (!this.isConnected) return;
+
     if (error || !data) {
       this.#notificationContext?.peek("danger", {
         data: {
@@ -176,6 +245,8 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
 
     this._configuration = data;
     this._errorMessage = null;
+    void refreshStoreSettings();
+    window.dispatchEvent(new CustomEvent("merchello:ucp-settings-saved"));
     this.#notificationContext?.peek("positive", {
       data: {
         headline: "Settings saved",
@@ -692,8 +763,9 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
             this._configuration.checkout.orderTerms.showCheckbox,
           ),
           checkboxText:
-            this._getStringFromPropertyValue(values.orderTermsCheckboxText) ||
-            this._configuration.checkout.orderTerms.checkboxText,
+            (typeof values.orderTermsCheckboxText === "string"
+              ? values.orderTermsCheckboxText
+              : undefined) ?? this._configuration.checkout.orderTerms.checkboxText,
           checkboxRequired: this._getBooleanFromPropertyValue(
             values.orderTermsCheckboxRequired,
             this._configuration.checkout.orderTerms.checkboxRequired,
@@ -793,21 +865,37 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
       { alias: "privacyUrl", value: ucp.privacyUrl ?? "" },
       { alias: "publicBaseUrl", value: ucp.publicBaseUrl ?? "" },
       { alias: "allowedAgents", value: ucp.allowedAgents?.join("\n") ?? "" },
-      { alias: "capabilityCheckout", value: ucp.capabilityCheckout ?? true },
-      { alias: "capabilityOrder", value: ucp.capabilityOrder ?? true },
-      { alias: "capabilityIdentityLinking", value: ucp.capabilityIdentityLinking ?? false },
-      { alias: "extensionDiscount", value: ucp.extensionDiscount ?? true },
-      { alias: "extensionFulfillment", value: ucp.extensionFulfillment ?? true },
-      { alias: "extensionBuyerConsent", value: ucp.extensionBuyerConsent ?? false },
-      { alias: "extensionAp2Mandates", value: ucp.extensionAp2Mandates ?? false },
+      { alias: "capabilityCheckout", value: ucp.capabilityCheckout ?? UCP_TOGGLE_DEFAULTS.capabilityCheckout },
+      { alias: "capabilityOrder", value: ucp.capabilityOrder ?? UCP_TOGGLE_DEFAULTS.capabilityOrder },
+      { alias: "capabilityCart", value: ucp.capabilityCart ?? UCP_TOGGLE_DEFAULTS.capabilityCart },
+      { alias: "capabilityIdentityLinking", value: ucp.capabilityIdentityLinking ?? UCP_TOGGLE_DEFAULTS.capabilityIdentityLinking },
+      { alias: "capabilityCatalogSearch", value: ucp.capabilityCatalogSearch ?? UCP_TOGGLE_DEFAULTS.capabilityCatalogSearch },
+      { alias: "capabilityCatalogLookup", value: ucp.capabilityCatalogLookup ?? UCP_TOGGLE_DEFAULTS.capabilityCatalogLookup },
+      { alias: "extensionDiscount", value: ucp.extensionDiscount ?? UCP_TOGGLE_DEFAULTS.extensionDiscount },
+      { alias: "extensionFulfillment", value: ucp.extensionFulfillment ?? UCP_TOGGLE_DEFAULTS.extensionFulfillment },
+      { alias: "extensionBuyerConsent", value: ucp.extensionBuyerConsent ?? UCP_TOGGLE_DEFAULTS.extensionBuyerConsent },
+      { alias: "extensionAp2Mandates", value: ucp.extensionAp2Mandates ?? UCP_TOGGLE_DEFAULTS.extensionAp2Mandates },
       { alias: "webhookTimeoutSeconds", value: ucp.webhookTimeoutSeconds ?? "" },
     ];
+  }
+
+  private _resolveUcpToggleOverride(
+    field: UcpToggleField,
+    existing: boolean | null | undefined,
+    incomingRaw: unknown,
+  ): boolean | null {
+    const incoming = this._getNullableBoolFromPropertyValue(incomingRaw);
+    if (existing == null && incoming === UCP_TOGGLE_DEFAULTS[field]) {
+      return null;
+    }
+    return incoming;
   }
 
   private _handleUcpDatasetChange(e: Event): void {
     if (!this._configuration) return;
     const dataset = e.target as UmbPropertyDatasetElement;
     const values = this._toPropertyValueMap(dataset.value ?? []);
+    const existing = this._configuration.ucp;
 
     const rawAgents = this._getStringOrNullFromPropertyValue(values.allowedAgents);
     const allowedAgents = rawAgents
@@ -817,26 +905,170 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
     this._configuration = {
       ...this._configuration,
       ucp: {
-        ...this._configuration.ucp,
+        ...existing,
         termsUrl: this._getStringOrNullFromPropertyValue(values.termsUrl),
         privacyUrl: this._getStringOrNullFromPropertyValue(values.privacyUrl),
         publicBaseUrl: this._getStringOrNullFromPropertyValue(values.publicBaseUrl),
         allowedAgents,
-        capabilityCheckout: this._getNullableBoolFromPropertyValue(values.capabilityCheckout),
-        capabilityOrder: this._getNullableBoolFromPropertyValue(values.capabilityOrder),
-        capabilityIdentityLinking: this._getNullableBoolFromPropertyValue(values.capabilityIdentityLinking),
-        extensionDiscount: this._getNullableBoolFromPropertyValue(values.extensionDiscount),
-        extensionFulfillment: this._getNullableBoolFromPropertyValue(values.extensionFulfillment),
-        extensionBuyerConsent: this._getNullableBoolFromPropertyValue(values.extensionBuyerConsent),
-        extensionAp2Mandates: this._getNullableBoolFromPropertyValue(values.extensionAp2Mandates),
+        capabilityCheckout: this._resolveUcpToggleOverride("capabilityCheckout", existing.capabilityCheckout, values.capabilityCheckout),
+        capabilityOrder: this._resolveUcpToggleOverride("capabilityOrder", existing.capabilityOrder, values.capabilityOrder),
+        capabilityCart: this._resolveUcpToggleOverride("capabilityCart", existing.capabilityCart, values.capabilityCart),
+        capabilityIdentityLinking: this._resolveUcpToggleOverride("capabilityIdentityLinking", existing.capabilityIdentityLinking, values.capabilityIdentityLinking),
+        capabilityCatalogSearch: this._resolveUcpToggleOverride("capabilityCatalogSearch", existing.capabilityCatalogSearch, values.capabilityCatalogSearch),
+        capabilityCatalogLookup: this._resolveUcpToggleOverride("capabilityCatalogLookup", existing.capabilityCatalogLookup, values.capabilityCatalogLookup),
+        extensionDiscount: this._resolveUcpToggleOverride("extensionDiscount", existing.extensionDiscount, values.extensionDiscount),
+        extensionFulfillment: this._resolveUcpToggleOverride("extensionFulfillment", existing.extensionFulfillment, values.extensionFulfillment),
+        extensionBuyerConsent: this._resolveUcpToggleOverride("extensionBuyerConsent", existing.extensionBuyerConsent, values.extensionBuyerConsent),
+        extensionAp2Mandates: this._resolveUcpToggleOverride("extensionAp2Mandates", existing.extensionAp2Mandates, values.extensionAp2Mandates),
         webhookTimeoutSeconds: this._getNullableIntFromPropertyValue(values.webhookTimeoutSeconds),
       },
     };
   }
 
+  private async _handleSwitchStoreMode(targetMode: StoreModeValue): Promise<void> {
+    if (!this._configuration || this._isSwitchingMode) return;
+
+    const isUpgrading = targetMode === "advanced";
+    const confirmModal = this.#modalManager?.open(this, UMB_CONFIRM_MODAL, {
+      data: {
+        headline: isUpgrading ? "Upgrade to Multi-Warehouse / Enterprise Mode" : "Switch to Simple Mode",
+        content: isUpgrading
+          ? "This enables Warehouses, Suppliers, per-warehouse inventory, and 3PL Fulfilment Providers. Your existing store location, products, and shipping rates stay completely intact."
+          : "This simplifies the backoffice to a single managed Shipping section and unified product inventory. Requires one or fewer active warehouses.",
+        confirmLabel: isUpgrading ? "Upgrade to Enterprise" : "Switch to Simple Mode",
+        color: isUpgrading ? "positive" : undefined,
+      },
+    });
+
+    try {
+      await confirmModal?.onSubmit();
+    } catch {
+      return;
+    }
+
+    if (!this.isConnected) return;
+    this._isSwitchingMode = true;
+
+    const { data, error } = await MerchelloApi.switchStoreMode(targetMode);
+    if (!this.isConnected) return;
+    this._isSwitchingMode = false;
+
+    if (error || !data) {
+      this.#notificationContext?.peek("danger", {
+        data: {
+          headline: "Could not switch store mode",
+          message: error?.message ?? "Store mode could not be updated.",
+        },
+      });
+      return;
+    }
+
+    this._configuration = data;
+    await refreshStoreSettings();
+    requestMerchelloTreeReload(this);
+
+    this.#notificationContext?.peek("positive", {
+      data: {
+        headline: isUpgrading ? "Enterprise mode enabled" : "Simple mode enabled",
+        message: isUpgrading
+          ? "Warehouses, Suppliers, and Fulfilment Providers are now available in the sidebar."
+          : "Backoffice simplified to single-location Shipping and Inventory.",
+      },
+    });
+  }
+
   private _renderStoreTab(): unknown {
+    const store = this._configuration!.store;
+    const isSimple = store.storeMode !== "advanced";
+    const currencyOptions = this._currencies.map((c) => ({
+      name: `${c.code} (${c.symbol}) — ${c.name}`,
+      value: c.code,
+      selected: c.code.toUpperCase() === (store.storeCurrencyCode ?? "USD").toUpperCase(),
+    }));
+    const countryOptions = [
+      { name: "Use default fallback", value: "", selected: !store.defaultShippingCountry },
+      ...this._countries.map((c) => ({
+        name: c.name,
+        value: c.code,
+        selected: c.code.toUpperCase() === (store.defaultShippingCountry ?? "").toUpperCase(),
+      })),
+    ];
+
     return html`
+      <uui-box headline="Store Mode">
+        <div class="store-mode-row">
+          <div class="store-mode-info">
+            <div class="store-mode-title">
+              <strong>${isSimple ? "Simple Store" : "Multi-Warehouse / Enterprise"}</strong>
+              <uui-tag color=${isSimple ? "positive" : "default"} look="secondary">
+                ${isSimple ? "Single Location + Split Shipments" : "Full Enterprise"}
+              </uui-tag>
+            </div>
+            <p class="store-mode-description">
+              ${isSimple
+                ? "Using a single managed shipping location with simplified Shipping and Inventory screens. Multiple split shipments per order remain fully supported."
+                : "Full access to Warehouses, Suppliers, multi-warehouse stock routing, and 3PL Fulfilment Providers."}
+            </p>
+          </div>
+          <uui-button
+            look=${isSimple ? "outline" : "secondary"}
+            label=${isSimple ? "Upgrade to Multi-Warehouse / Enterprise" : "Switch to Simple Mode"}
+            .state=${this._isSwitchingMode ? "waiting" : undefined}
+            ?disabled=${this._isSwitchingMode}
+            @click=${() => this._handleSwitchStoreMode(isSimple ? "advanced" : "simple")}>
+            ${isSimple ? "Upgrade to Enterprise" : "Switch to Simple Mode"}
+          </uui-button>
+        </div>
+      </uui-box>
+
       <uui-box headline="Store">
+        <umb-property-layout
+          label="Base Currency"
+          description=${store.isCurrencyLocked
+            ? "Currency is locked because orders already exist in this store."
+            : "Store currency used for product prices, basket storage, and accounting reports."}>
+          <div slot="editor">
+            <uui-select
+              label="Base Currency"
+              ?disabled=${store.isCurrencyLocked}
+              .options=${currencyOptions}
+              @change=${(e: Event) => {
+                if (!this._configuration) return;
+                const code = (e.target as HTMLSelectElement).value;
+                this._configuration = {
+                  ...this._configuration,
+                  store: {
+                    ...this._configuration.store,
+                    storeCurrencyCode: code,
+                  },
+                };
+              }}>
+            </uui-select>
+          </div>
+        </umb-property-layout>
+
+        <umb-property-layout
+          label="Default Shipping Country"
+          description="Default destination country used for initial storefront pricing and shipping estimates.">
+          <div slot="editor">
+            <uui-select
+              label="Default Shipping Country"
+              .options=${countryOptions}
+              @change=${(e: Event) => {
+                if (!this._configuration) return;
+                const code = (e.target as HTMLSelectElement).value || null;
+                this._configuration = {
+                  ...this._configuration,
+                  store: {
+                    ...this._configuration.store,
+                    defaultShippingCountry: code,
+                  },
+                };
+              }}>
+            </uui-select>
+          </div>
+        </umb-property-layout>
+
         <umb-property-dataset
           .value=${this._getStoreSettingsDatasetValue()}
           @change=${this._handleStoreSettingsDatasetChange}>
@@ -1252,14 +1484,17 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
         <uui-box headline="Capabilities">
           <umb-property alias="capabilityCheckout" label="Checkout" description="Allow agents to create and manage checkout sessions." property-editor-ui-alias="Umb.PropertyEditorUi.Toggle"></umb-property>
           <umb-property alias="capabilityOrder" label="Order" description="Allow agents to retrieve order details and status after checkout." property-editor-ui-alias="Umb.PropertyEditorUi.Toggle"></umb-property>
-          <umb-property alias="capabilityIdentityLinking" label="Identity Linking" description="Allow agents to link external buyer identities to customer accounts." property-editor-ui-alias="Umb.PropertyEditorUi.Toggle"></umb-property>
+          <umb-property alias="capabilityCart" label="Cart" description="Allow agents to create and manage shopping carts prior to checkout." property-editor-ui-alias="Umb.PropertyEditorUi.Toggle"></umb-property>
+          <umb-property alias="capabilityIdentityLinking" label="Identity Linking" description="Allow agents to link external buyer identities via OAuth 2.0." property-editor-ui-alias="Umb.PropertyEditorUi.Toggle"></umb-property>
+          <umb-property alias="capabilityCatalogSearch" label="Catalog Search" description="Allow agents to search products with query filters and pagination." property-editor-ui-alias="Umb.PropertyEditorUi.Toggle"></umb-property>
+          <umb-property alias="capabilityCatalogLookup" label="Catalog Lookup" description="Allow agents to look up products by ID/SKU and inspect interactive variants." property-editor-ui-alias="Umb.PropertyEditorUi.Toggle"></umb-property>
         </uui-box>
 
         <uui-box headline="Extensions">
           <umb-property alias="extensionDiscount" label="Discount" description="Expose discount and promotional code support to agents during checkout." property-editor-ui-alias="Umb.PropertyEditorUi.Toggle"></umb-property>
           <umb-property alias="extensionFulfillment" label="Fulfillment" description="Expose shipping and fulfillment options to agents during checkout." property-editor-ui-alias="Umb.PropertyEditorUi.Toggle"></umb-property>
-          <umb-property alias="extensionBuyerConsent" label="Buyer Consent" description="Require agents to present terms and privacy consent during checkout." property-editor-ui-alias="Umb.PropertyEditorUi.Toggle"></umb-property>
-          <umb-property alias="extensionAp2Mandates" label="AP2 Mandates" description="Enable AP2 regulatory mandate compliance for applicable transactions." property-editor-ui-alias="Umb.PropertyEditorUi.Toggle"></umb-property>
+          <umb-property alias="extensionBuyerConsent" label="Buyer Consent" description="Expose buyer consent purposes such as marketing opt-in during checkout." property-editor-ui-alias="Umb.PropertyEditorUi.Toggle"></umb-property>
+          <umb-property alias="extensionAp2Mandates" label="AP2 Mandates" description="Enable AP2 cryptographic mandate verification (merchant_authorization and checkout_mandate)." property-editor-ui-alias="Umb.PropertyEditorUi.Toggle"></umb-property>
         </uui-box>
 
       </umb-property-dataset>
@@ -1398,6 +1633,40 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
       align-items: center;
       gap: var(--uui-size-space-2);
       min-height: 2rem;
+    }
+
+    .store-mode-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: var(--uui-size-space-4);
+      flex-wrap: wrap;
+    }
+
+    .store-mode-info {
+      display: flex;
+      flex-direction: column;
+      gap: var(--uui-size-space-1);
+      flex: 1;
+      min-width: 240px;
+    }
+
+    .store-mode-title {
+      display: flex;
+      align-items: center;
+      gap: var(--uui-size-space-2);
+      flex-wrap: wrap;
+    }
+
+    .store-mode-description {
+      margin: 0;
+      color: var(--uui-color-text-alt);
+      font-size: var(--uui-type-small-size);
+      line-height: 1.5;
+    }
+
+    umb-property-layout uui-select {
+      width: 100%;
     }
   `;
 }

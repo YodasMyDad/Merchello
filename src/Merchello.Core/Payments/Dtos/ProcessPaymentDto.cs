@@ -30,6 +30,16 @@ public class ProcessPaymentDto
     /// </summary>
     public Dictionary<string, string>? FormData { get; set; }
 
+    /// <summary>
+    /// Provider-specific metadata from the client adapter (e.g., WorldPay 3DS device data or challengeReference).
+    /// </summary>
+    public Dictionary<string, string>? Metadata { get; set; }
+
+    /// <summary>
+    /// Optional client idempotency key for safely retrying payment submission.
+    /// </summary>
+    public string? IdempotencyKey { get; set; }
+
     // =====================================================
     // Vaulted Payments
     // =====================================================

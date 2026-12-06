@@ -111,8 +111,15 @@ public abstract class TaxProviderBase : ITaxProvider
 
         try
         {
-            var mappings = JsonSerializer.Deserialize<Dictionary<string, string>>(mappingsJson);
-            return mappings?.GetValueOrDefault(taxGroupId.Value.ToString());
+            var rawMappings = JsonSerializer.Deserialize<Dictionary<string, string>>(mappingsJson);
+            if (rawMappings == null || rawMappings.Count == 0)
+            {
+                return null;
+            }
+
+            var mappings = new Dictionary<string, string>(rawMappings, StringComparer.OrdinalIgnoreCase);
+            var mappedCode = mappings.GetValueOrDefault(taxGroupId.Value.ToString());
+            return string.IsNullOrWhiteSpace(mappedCode) ? null : mappedCode.Trim();
         }
         catch
         {
@@ -126,6 +133,7 @@ public abstract class TaxProviderBase : ITaxProvider
     /// <returns>The configured shipping tax code, or null to use default</returns>
     protected string? GetShippingTaxCode()
     {
-        return GetConfigValue("shippingTaxCode");
+        var code = GetConfigValue("shippingTaxCode");
+        return string.IsNullOrWhiteSpace(code) ? null : code.Trim();
     }
 }

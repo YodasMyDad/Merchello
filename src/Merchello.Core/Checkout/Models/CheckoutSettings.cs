@@ -120,6 +120,20 @@ public class CheckoutSettings
     /// </summary>
     public bool LogSessionExpirations { get; set; } = true;
 
+    // === Unpaid Checkout Invoice Expiration ===
+
+    /// <summary>
+    /// Hours after which an unpaid, unconfirmed checkout ghost invoice (with zero payments
+    /// and unpublished deferred notifications) is automatically cancelled and its reserved
+    /// inventory released. Default: 24 hours. Set to 0 to disable automatic expiration.
+    /// </summary>
+    public int UnpaidInvoiceExpirationHours { get; set; } = 24;
+
+    /// <summary>
+    /// Interval in minutes between unpaid checkout invoice cleanup sweeps. Default: 15 minutes.
+    /// </summary>
+    public int UnpaidInvoiceExpirationIntervalMinutes { get; set; } = 15;
+
     // === Custom Scripts ===
 
     /// <summary>

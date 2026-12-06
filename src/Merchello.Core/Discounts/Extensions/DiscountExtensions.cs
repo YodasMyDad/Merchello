@@ -64,4 +64,33 @@ public static class DiscountExtensions
             _ => value.ToString()
         };
     }
+
+    /// <summary>
+    /// Gets the category-aware formatted display value for a discount.
+    /// </summary>
+    public static string GetFormattedValue(this Discount discount, ICurrencyService currencyService, string storeCurrencyCode)
+    {
+        if (discount.Category == DiscountCategory.FreeShipping)
+        {
+            return "Free shipping";
+        }
+
+        if (discount.Category == DiscountCategory.BuyXGetY && discount.BuyXGetYConfig != null)
+        {
+            var cfg = discount.BuyXGetYConfig;
+            var buyPart = cfg.BuyTriggerType == BuyXTriggerType.MinimumPurchaseAmount
+                ? $"Spend {currencyService.FormatAmount(cfg.BuyTriggerValue, storeCurrencyCode)}"
+                : $"Buy {cfg.BuyTriggerValue:0.##}";
+            var getPart = cfg.GetValueType switch
+            {
+                DiscountValueType.Free => $"get {cfg.GetQuantity} free",
+                DiscountValueType.Percentage => $"get {cfg.GetQuantity} at {cfg.GetValue:0.##}% off",
+                DiscountValueType.FixedAmount => $"get {cfg.GetQuantity} with {currencyService.FormatAmount(cfg.GetValue, storeCurrencyCode)} off",
+                _ => $"get {cfg.GetQuantity}"
+            };
+            return $"{buyPart}, {getPart}";
+        }
+
+        return discount.ValueType.GetFormattedValue(discount.Value, currencyService, storeCurrencyCode);
+    }
 }

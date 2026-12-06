@@ -16,6 +16,12 @@ public class WebhookProcessingResult
     public WebhookEventType? EventType { get; init; }
 
     /// <summary>
+    /// Unique webhook event identifier reported by the provider (e.g., Stripe event ID, PayPal webhook event ID).
+    /// Used for event-level deduplication without blocking later lifecycle events for the same transaction.
+    /// </summary>
+    public string? EventId { get; init; }
+
+    /// <summary>
     /// Transaction ID associated with this webhook event.
     /// </summary>
     public string? TransactionId { get; init; }
@@ -29,6 +35,12 @@ public class WebhookProcessingResult
     /// Amount involved in the event (e.g., payment amount, refund amount).
     /// </summary>
     public decimal? Amount { get; init; }
+
+    /// <summary>
+    /// ISO 4217 currency code of the transaction amount reported by the provider (e.g., "USD", "GBP", "JPY").
+    /// Used to validate against the invoice's presentment currency before recording payment.
+    /// </summary>
+    public string? CurrencyCode { get; init; }
 
     /// <summary>
     /// Optional settlement/payout currency reported by provider.
@@ -77,14 +89,18 @@ public class WebhookProcessingResult
         decimal? settlementExchangeRate = null,
         decimal? settlementAmount = null,
         decimal? riskScore = null,
-        string? riskScoreSource = null) => new()
+        string? riskScoreSource = null,
+        string? eventId = null,
+        string? currencyCode = null) => new()
     {
         Success = true,
         EventType = eventType,
+        EventId = eventId,
         TransactionId = transactionId,
         InvoiceId = invoiceId,
         Amount = amount,
-        SettlementCurrency = settlementCurrency,
+        CurrencyCode = string.IsNullOrWhiteSpace(currencyCode) ? null : currencyCode.Trim().ToUpperInvariant(),
+        SettlementCurrency = string.IsNullOrWhiteSpace(settlementCurrency) ? null : settlementCurrency.Trim().ToUpperInvariant(),
         SettlementExchangeRate = settlementExchangeRate,
         SettlementAmount = settlementAmount,
         RiskScore = riskScore,

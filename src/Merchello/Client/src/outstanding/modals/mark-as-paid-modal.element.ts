@@ -30,7 +30,11 @@ export class MerchelloMarkAsPaidModalElement extends UmbModalBaseElement<
 
   override connectedCallback(): void {
     super.connectedCallback();
-    this._dateReceived = new Date().toISOString().split("T")[0];
+    const now = new Date();
+    const year = now.getFullYear();
+    const month = String(now.getMonth() + 1).padStart(2, "0");
+    const day = String(now.getDate()).padStart(2, "0");
+    this._dateReceived = `${year}-${month}-${day}`;
     this._loadPaymentMethodOptions();
   }
 
@@ -38,6 +42,7 @@ export class MerchelloMarkAsPaidModalElement extends UmbModalBaseElement<
     this._isLoadingOptions = true;
 
     const { data, error } = await MerchelloApi.getManualPaymentFormFields();
+    if (!this.isConnected) return;
 
     if (error || !data) {
       this._paymentMethodOptions = [
@@ -65,12 +70,15 @@ export class MerchelloMarkAsPaidModalElement extends UmbModalBaseElement<
       return;
     }
 
-    this._paymentMethodOptions = paymentMethodField.options.map((option, index) => ({
+    const preferredValue = paymentMethodField.options.some((o) => o.value === "bank_transfer")
+      ? "bank_transfer"
+      : paymentMethodField.options[0].value;
+    this._paymentMethodOptions = paymentMethodField.options.map((option) => ({
       name: option.label,
       value: option.value,
-      selected: index === 0,
+      selected: option.value === preferredValue,
     }));
-    this._paymentMethod = paymentMethodField.options[0].value;
+    this._paymentMethod = preferredValue;
     this._isLoadingOptions = false;
   }
 
@@ -78,20 +86,16 @@ export class MerchelloMarkAsPaidModalElement extends UmbModalBaseElement<
     return this.data?.totalBalanceDue ?? 0;
   }
 
-  private _parseApiErrorMessage(raw: string): string {
-    try {
-      const parsed = JSON.parse(raw) as { messages?: string[] };
-      if (Array.isArray(parsed.messages) && parsed.messages.length > 0) {
-        return parsed.messages[0];
-      }
-    } catch {
-      // Fall back to raw error message.
-    }
-
-    return raw;
+  private _getTodayLocalDate(): string {
+    const now = new Date();
+    const year = now.getFullYear();
+    const month = String(now.getMonth() + 1).padStart(2, "0");
+    const day = String(now.getDate()).padStart(2, "0");
+    return `${year}-${month}-${day}`;
   }
 
   private async _handleConfirm(): Promise<void> {
+    if (this._isSaving) return;
     if (!this.data?.invoices.length) return;
 
     if (!this._paymentMethod.trim()) {
@@ -105,14 +109,15 @@ export class MerchelloMarkAsPaidModalElement extends UmbModalBaseElement<
     const { data, error } = await MerchelloApi.batchMarkAsPaid({
       invoiceIds: this.data.invoices.map((invoice) => invoice.id),
       paymentMethod: this._paymentMethod,
-      reference: this._reference || null,
+      reference: this._reference.trim() || null,
       dateReceived: this._dateReceived || null,
     });
 
+    if (!this.isConnected) return;
     this._isSaving = false;
 
     if (error) {
-      this._error = this._parseApiErrorMessage(error.message);
+      this._error = error.message;
       return;
     }
 
@@ -122,9 +127,18 @@ export class MerchelloMarkAsPaidModalElement extends UmbModalBaseElement<
       return;
     }
 
+    const totalRequested = this.data.invoices.length;
+    const warnings = (data?.messages ?? []).filter(
+      (msg) => !msg.startsWith("Successfully marked")
+    );
+    if (warnings.length === 0 && successCount < totalRequested) {
+      warnings.push(`${totalRequested - successCount} invoice(s) were skipped.`);
+    }
+
     this.value = {
       successCount,
       changed: true,
+      warnings: warnings.length > 0 ? warnings : undefined,
     };
     this.modalContext?.submit();
   }
@@ -145,7 +159,20 @@ export class MerchelloMarkAsPaidModalElement extends UmbModalBaseElement<
 
   override render() {
     const invoices = this.data?.invoices ?? [];
-    const currencyCode = this.data?.currencyCode ?? getCurrencyCode();
+    const storeCurrencyCode = this.data?.currencyCode ?? getCurrencyCode();
+    const totalsByCurrency = new Map<string, { amount: number; symbol?: string }>();
+    for (const invoice of invoices) {
+      const code = (invoice.currencyCode || storeCurrencyCode).toUpperCase();
+      const amount = invoice.balanceDue ?? invoice.total;
+      const existing = totalsByCurrency.get(code);
+      if (existing) {
+        existing.amount += amount;
+      } else {
+        totalsByCurrency.set(code, { amount, symbol: invoice.currencySymbol });
+      }
+    }
+    const isMixedCurrencies = totalsByCurrency.size > 1 || invoices.some((i) => i.isMultiCurrency);
+    const singleCurrencyEntry = totalsByCurrency.size === 1 ? Array.from(totalsByCurrency.entries())[0] : null;
 
     return html`
       <umb-body-layout headline="Mark as paid">
@@ -168,25 +195,56 @@ export class MerchelloMarkAsPaidModalElement extends UmbModalBaseElement<
             </div>
 
             <div class="invoices-list">
-              ${invoices.map(
-                (invoice) => html`
+              ${invoices.map((invoice) => {
+                const invCurrency = invoice.currencyCode || storeCurrencyCode;
+                const invAmount = invoice.balanceDue ?? invoice.total;
+                return html`
                   <div class="invoice-row ${invoice.isOverdue ? "overdue" : ""}">
                     <div class="invoice-info">
                       <span class="invoice-number">${invoice.invoiceNumber}</span>
                       <span class="customer-name">${invoice.customerName}</span>
                     </div>
-                    <div class="invoice-amount">
-                      ${formatCurrency(invoice.balanceDue ?? invoice.total, currencyCode)}
-                      ${invoice.isOverdue ? html`<span class="overdue-badge">Overdue</span>` : nothing}
+                    <div class="invoice-amount-group">
+                      <div class="invoice-amount">
+                        ${formatCurrency(invAmount, invCurrency, invoice.currencySymbol)}
+                        ${invoice.isMultiCurrency
+                          ? html`<span class="currency-pill">${invCurrency}</span>`
+                          : nothing}
+                        ${invoice.isOverdue ? html`<span class="overdue-badge">Overdue</span>` : nothing}
+                      </div>
+                      ${invoice.isMultiCurrency && invoice.balanceDueInStoreCurrency != null
+                        ? html`<div class="store-equivalent">
+                            ≈ ${formatCurrency(invoice.balanceDueInStoreCurrency, invoice.storeCurrencyCode || storeCurrencyCode, invoice.storeCurrencySymbol)}
+                          </div>`
+                        : nothing}
                     </div>
                   </div>
-                `
-              )}
+                `;
+              })}
             </div>
 
+            ${totalsByCurrency.size > 1 || (singleCurrencyEntry && singleCurrencyEntry[0] !== storeCurrencyCode.toUpperCase())
+              ? html`
+                  <div class="currency-totals">
+                    ${Array.from(totalsByCurrency.entries()).map(
+                      ([code, entry]) => html`
+                        <div class="currency-total-row">
+                          <span>${totalsByCurrency.size > 1 ? `Subtotal (${code})` : `Total (${code})`}</span>
+                          <span>${formatCurrency(entry.amount, code, entry.symbol)}</span>
+                        </div>
+                      `
+                    )}
+                  </div>
+                `
+              : nothing}
+
             <div class="total-row">
-              <span>Total</span>
-              <strong>${formatCurrency(this._totalAmount, currencyCode)}</strong>
+              <span>${isMixedCurrencies ? `Total (${storeCurrencyCode} equivalent)` : "Total"}</span>
+              <strong>
+                ${singleCurrencyEntry && !isMixedCurrencies
+                  ? formatCurrency(singleCurrencyEntry[1].amount, singleCurrencyEntry[0], singleCurrencyEntry[1].symbol)
+                  : `${isMixedCurrencies ? "≈ " : ""}${formatCurrency(this._totalAmount, storeCurrencyCode)}`}
+              </strong>
             </div>
           </uui-box>
 
@@ -200,7 +258,7 @@ export class MerchelloMarkAsPaidModalElement extends UmbModalBaseElement<
                     name="payment-method"
                     label="Payment method"
                     .options=${this._paymentMethodOptions}
-                    ?disabled=${this._isLoadingOptions}
+                    ?disabled=${this._isLoadingOptions || this._isSaving}
                     required
                     @change=${(e: Event) => {
                       this._paymentMethod = (e.target as HTMLSelectElement).value;
@@ -217,6 +275,7 @@ export class MerchelloMarkAsPaidModalElement extends UmbModalBaseElement<
                     label="Payment reference"
                     .value=${this._reference}
                     placeholder="e.g., BAC-2026-01-07"
+                    ?disabled=${this._isSaving}
                     @input=${(e: Event) => {
                       this._reference = (e.target as HTMLInputElement).value;
                     }}
@@ -230,8 +289,10 @@ export class MerchelloMarkAsPaidModalElement extends UmbModalBaseElement<
                     id="date-received"
                     name="date-received"
                     type="date"
+                    max=${this._getTodayLocalDate()}
                     label="Date payment received"
                     .value=${this._dateReceived}
+                    ?disabled=${this._isSaving}
                     required
                     @input=${(e: Event) => {
                       this._dateReceived = (e.target as HTMLInputElement).value;
@@ -313,6 +374,43 @@ export class MerchelloMarkAsPaidModalElement extends UmbModalBaseElement<
       border-radius: var(--uui-border-radius);
       background: var(--uui-color-surface-alt);
       gap: var(--uui-size-space-3);
+    }
+
+    .invoice-amount-group {
+      display: flex;
+      flex-direction: column;
+      align-items: flex-end;
+      gap: 2px;
+    }
+
+    .currency-pill {
+      margin-left: var(--uui-size-space-1);
+      padding: 1px 6px;
+      border: 1px solid var(--uui-color-border);
+      border-radius: 999px;
+      font-size: 0.7rem;
+      color: var(--uui-color-text-alt);
+    }
+
+    .store-equivalent {
+      font-size: 0.75rem;
+      color: var(--uui-color-text-alt);
+    }
+
+    .currency-totals {
+      display: flex;
+      flex-direction: column;
+      gap: var(--uui-size-space-1);
+      margin-top: var(--uui-size-space-3);
+      padding-top: var(--uui-size-space-2);
+      border-top: 1px dashed var(--uui-color-border);
+      font-size: 0.875rem;
+      color: var(--uui-color-text-alt);
+    }
+
+    .currency-total-row {
+      display: flex;
+      justify-content: space-between;
     }
 
     .invoice-row.overdue {

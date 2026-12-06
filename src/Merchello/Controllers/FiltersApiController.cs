@@ -21,11 +21,17 @@ public class FiltersApiController(IProductFilterService productFilterService) : 
     [ProducesResponseType<List<ProductFilterGroupDto>>(StatusCodes.Status200OK)]
     public async Task<List<ProductFilterGroupDto>> GetFilterGroups([FromQuery] int maxResults = 1000, CancellationToken ct = default)
     {
-        var groups = await productFilterService.GetFilterGroups(ct);
-        return groups
+        var clampedMax = Math.Clamp(maxResults, 1, 1000);
+        var groups = (await productFilterService.GetFilterGroups(ct))
             .OrderBy(g => g.SortOrder)
-            .Take(maxResults)
-            .Select(MapGroupToDto)
+            .Take(clampedMax)
+            .ToList();
+
+        var filterIds = groups.SelectMany(g => g.Filters).Select(f => f.Id).ToList();
+        var productCounts = await productFilterService.GetProductCountsForFiltersAsync(filterIds, ct);
+
+        return groups
+            .Select(g => MapGroupToDto(g, productCounts))
             .ToList();
     }
 
@@ -43,7 +49,10 @@ public class FiltersApiController(IProductFilterService productFilterService) : 
             return NotFound();
         }
 
-        return Ok(MapGroupToDto(filterGroup));
+        var productCounts = await productFilterService.GetProductCountsForFiltersAsync(
+            filterGroup.Filters.Select(f => f.Id), ct);
+
+        return Ok(MapGroupToDto(filterGroup, productCounts));
     }
 
     /// <summary>
@@ -85,7 +94,10 @@ public class FiltersApiController(IProductFilterService productFilterService) : 
                 : BadRequest(message);
         }
 
-        return Ok(MapGroupToDto(result.ResultObject!));
+        var updatedGroup = result.ResultObject!;
+        var productCounts = await productFilterService.GetProductCountsForFiltersAsync(
+            updatedGroup.Filters.Select(f => f.Id), ct);
+        return Ok(MapGroupToDto(updatedGroup, productCounts));
     }
 
     /// <summary>
@@ -172,7 +184,8 @@ public class FiltersApiController(IProductFilterService productFilterService) : 
             return NotFound();
         }
 
-        return Ok(MapFilterToDto(filter));
+        var productCounts = await productFilterService.GetProductCountsForFiltersAsync([filter.Id], ct);
+        return Ok(MapFilterToDto(filter, productCounts));
     }
 
     /// <summary>
@@ -201,7 +214,9 @@ public class FiltersApiController(IProductFilterService productFilterService) : 
                 : BadRequest(message);
         }
 
-        return Ok(MapFilterToDto(result.ResultObject!));
+        var updatedFilter = result.ResultObject!;
+        var productCounts = await productFilterService.GetProductCountsForFiltersAsync([updatedFilter.Id], ct);
+        return Ok(MapFilterToDto(updatedFilter, productCounts));
     }
 
     /// <summary>
@@ -274,10 +289,14 @@ public class FiltersApiController(IProductFilterService productFilterService) : 
     public async Task<List<ProductFilterDto>> GetFiltersForProduct(Guid productId, CancellationToken ct)
     {
         var filters = await productFilterService.GetFiltersForProduct(productId, ct);
-        return filters.Select(MapFilterToDto).ToList();
+        var productCounts = await productFilterService.GetProductCountsForFiltersAsync(
+            filters.Select(f => f.Id), ct);
+        return filters.Select(f => MapFilterToDto(f, productCounts)).ToList();
     }
 
-    private static ProductFilterGroupDto MapGroupToDto(Core.Products.Models.ProductFilterGroup group)
+    private static ProductFilterGroupDto MapGroupToDto(
+        Core.Products.Models.ProductFilterGroup group,
+        IReadOnlyDictionary<Guid, int>? productCounts = null)
     {
         return new ProductFilterGroupDto
         {
@@ -286,13 +305,19 @@ public class FiltersApiController(IProductFilterService productFilterService) : 
             SortOrder = group.SortOrder,
             Filters = group.Filters
                 .OrderBy(f => f.SortOrder)
-                .Select(MapFilterToDto)
+                .Select(f => MapFilterToDto(f, productCounts))
                 .ToList()
         };
     }
 
-    private static ProductFilterDto MapFilterToDto(Core.Products.Models.ProductFilter filter)
+    private static ProductFilterDto MapFilterToDto(
+        Core.Products.Models.ProductFilter filter,
+        IReadOnlyDictionary<Guid, int>? productCounts = null)
     {
+        var productCount = productCounts != null && productCounts.TryGetValue(filter.Id, out var count)
+            ? count
+            : filter.Products?.Count ?? 0;
+
         return new ProductFilterDto
         {
             Id = filter.Id,
@@ -301,7 +326,7 @@ public class FiltersApiController(IProductFilterService productFilterService) : 
             HexColour = filter.HexColour,
             Image = filter.Image,
             FilterGroupId = filter.ProductFilterGroupId,
-            ProductCount = filter.Products?.Count ?? 0
+            ProductCount = productCount
         };
     }
 }

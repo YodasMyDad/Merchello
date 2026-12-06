@@ -1,4 +1,5 @@
 @model Merchello.Site.Shared.Components.PriceRangeSlider.PriceRangeSliderViewModel
+@using System.Globalization
 
 @{
     var min = Model.RangeMin;
@@ -14,13 +15,18 @@
     var priceFormat = $"N{Model.DecimalPlaces}";
     var displaySelectedMin = Model.DisplaySelectedMin ?? Model.DisplayRangeMin;
     var displaySelectedMax = Model.DisplaySelectedMax ?? Model.DisplayRangeMax;
+    var displayMultiplierJs = Model.DisplayMultiplier.ToString(CultureInfo.InvariantCulture);
+    var minJs = min.ToString(CultureInfo.InvariantCulture);
+    var maxJs = max.ToString(CultureInfo.InvariantCulture);
+    var stepJs = step.ToString(CultureInfo.InvariantCulture);
+    var rangeForCalcJs = rangeForCalc.ToString(CultureInfo.InvariantCulture);
 }
 
 @if (range > 0)
 {
     <div class="price-range-slider mb-4"
          x-data="{
-            displayMultiplier: @Model.DisplayMultiplier,
+            displayMultiplier: @displayMultiplierJs,
             decimals: @Model.DecimalPlaces,
             toDisplayPrice(storePrice) {
                 const displayPrice = storePrice * this.displayMultiplier;
@@ -37,19 +43,19 @@
         <div class="range-slider-container">
             <div class="range-track"></div>
             <div class="range-selected"
-                 :style="`left: ${((priceMin - @min) / @rangeForCalc) * 100}%; right: ${100 - ((priceMax - @min) / @rangeForCalc) * 100}%`"></div>
+                 :style="`left: ${((priceMin - @minJs) / @rangeForCalcJs) * 100}%; right: ${100 - ((priceMax - @minJs) / @rangeForCalcJs) * 100}%`"></div>
             <input type="range"
                    class="range-input range-min"
-                   min="@min"
-                   max="@max"
-                   step="@step"
+                   min="@minJs"
+                   max="@maxJs"
+                   step="@stepJs"
                    x-model.number="priceMin"
                    @@input="onPriceChange()">
             <input type="range"
                    class="range-input range-max"
-                   min="@min"
-                   max="@max"
-                   step="@step"
+                   min="@minJs"
+                   max="@maxJs"
+                   step="@stepJs"
                    x-model.number="priceMax"
                    @@input="onPriceChange()">
         </div>

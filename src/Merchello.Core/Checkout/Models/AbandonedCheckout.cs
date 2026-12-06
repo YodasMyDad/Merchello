@@ -94,9 +94,14 @@ public class AbandonedCheckout
     // Basket snapshot (preserved after basket deletion)
 
     /// <summary>
-    /// Total value of the abandoned basket.
+    /// Total value of the abandoned basket (in customer display currency <see cref="CurrencyCode"/>).
     /// </summary>
     public decimal BasketTotal { get; set; }
+
+    /// <summary>
+    /// Total value of the abandoned basket in store currency (for cross-currency stats, sorting, and filtering).
+    /// </summary>
+    public decimal? BasketTotalInStoreCurrency { get; set; }
 
     /// <summary>
     /// Currency code of the basket (e.g., "USD", "GBP").

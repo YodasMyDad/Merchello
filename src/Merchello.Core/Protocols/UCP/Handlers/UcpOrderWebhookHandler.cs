@@ -1,19 +1,28 @@
+using System.Collections.Concurrent;
+using System.Globalization;
+using System.Text;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 using Merchello.Core.Accounting.Models;
 using Merchello.Core.Accounting.Services.Interfaces;
-using Merchello.Core.Payments.Models;
-using Merchello.Core.Payments.Services.Interfaces;
-using Merchello.Core.Payments.Services.Parameters;
 using Merchello.Core.Notifications;
-using Merchello.Core.Notifications.Order;
-using Merchello.Core.Notifications.Shipment;
 using Merchello.Core.Notifications.Interfaces;
+using Merchello.Core.Notifications.Order;
+using Merchello.Core.Notifications.Payment;
+using Merchello.Core.Notifications.Shipment;
+using Merchello.Core.Payments.Models;
 using Merchello.Core.Protocols.Models;
 using Merchello.Core.Protocols.Notifications;
-using Merchello.Core.Protocols.Webhooks;
+using Merchello.Core.Protocols.UCP.Services;
+using Merchello.Core.Protocols.UCP.Services.Interfaces;
 using Merchello.Core.Protocols.Webhooks.Interfaces;
+using Merchello.Core.Settings.Models;
+using Merchello.Core.Settings.Services.Interfaces;
+using Merchello.Core.Shared.Extensions;
+using Merchello.Core.Shared.Models;
 using Merchello.Core.Shared.Security;
-using Merchello.Core.Shared.Models.Enums;
+using Merchello.Core.Shared.Services;
+using Merchello.Core.Shared.Services.Interfaces;
 using Merchello.Core.Shipping.Models;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
@@ -22,422 +31,529 @@ using Umbraco.Cms.Core.Events;
 namespace Merchello.Core.Protocols.UCP.Handlers;
 
 /// <summary>
-/// Handles order status changes and shipment events for UCP orders,
-/// sending signed webhooks to the agent's webhook URL.
-/// Runs at priority 3000 (after standard webhooks at 2000).
+/// Sends RFC 9421 + Standard Webhooks signed UCP v2026-08-25 Order lifecycle webhooks
+/// when order status, shipment status, or refund adjustments occur on UCP-sourced invoices.
 /// </summary>
 [NotificationHandlerPriority(3000)]
 public class UcpOrderWebhookHandler(
     IInvoiceService invoiceService,
-    IPaymentService paymentService,
-    IWebhookSigner webhookSigner,
+    IUcpOrderMapper orderMapper,
+    IUcpHttpMessageSigner httpMessageSigner,
     ISigningKeyStore signingKeyStore,
     IHttpClientFactory httpClientFactory,
     IMerchelloNotificationPublisher notificationPublisher,
     IOptions<ProtocolSettings> protocolSettings,
-    ILogger<UcpOrderWebhookHandler> logger)
-    : INotificationAsyncHandler<OrderStatusChangedNotification>,
-      INotificationAsyncHandler<ShipmentCreatedNotification>,
-      INotificationAsyncHandler<ShipmentSavedNotification>
+    ILogger<UcpOrderWebhookHandler> logger,
+    IOptions<MerchelloSettings>? merchelloSettings = null,
+    IMerchelloStoreSettingsService? storeSettingsService = null) :
+    INotificationAsyncHandler<OrderStatusChangedNotification>,
+    INotificationAsyncHandler<ShipmentCreatedNotification>,
+    INotificationAsyncHandler<ShipmentSavedNotification>,
+    INotificationAsyncHandler<ShipmentStatusChangedNotification>,
+    INotificationAsyncHandler<PaymentRefundedNotification>
 {
+    private const int MaxDeliveryAttempts = 3;
+    private static readonly TimeSpan DeliveredNotificationDedupTtl = TimeSpan.FromDays(7);
+    private const int MaxDeliveredNotificationDedupEntries = 50_000;
+    private static readonly ConcurrentDictionary<Guid, DateTimeOffset> DeliveredShipmentNotifications = new();
+
     private readonly ProtocolSettings _protocolSettings = protocolSettings.Value;
+    private readonly MerchelloSettings _merchelloSettings = merchelloSettings?.Value ?? new MerchelloSettings();
 
     private static readonly JsonSerializerOptions JsonOptions = new()
     {
-        PropertyNamingPolicy = JsonNamingPolicy.SnakeCaseLower,
-        WriteIndented = false
+        DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull
     };
 
     public async Task HandleAsync(OrderStatusChangedNotification notification, CancellationToken ct)
     {
-        if (!_protocolSettings.Ucp.Capabilities.Order)
+        try
         {
-            return;
-        }
+            var order = notification.Order;
+            var invoice = await invoiceService.GetInvoiceAsync(order.InvoiceId, ct);
+            if (invoice == null || !IsUcpOrder(invoice))
+            {
+                return;
+            }
 
-        await SendOrderWebhookAsync(
-            notification.Order,
-            DetermineEventType(notification.OldStatus, notification.NewStatus),
-            ct);
+            var eventType = MapOrderStatusToEventType(notification.NewStatus);
+            await SendOrderWebhookAsync(invoice, eventType, ct);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            logger.LogError(ex, "Error handling OrderStatusChangedNotification for UCP webhook on order {OrderId}", notification.Order.Id);
+        }
     }
 
     public async Task HandleAsync(ShipmentCreatedNotification notification, CancellationToken ct)
     {
-        if (!_protocolSettings.Ucp.Capabilities.Order)
+        try
         {
-            return;
-        }
+            var shipment = notification.Shipment;
+            if (shipment.Status == ShipmentStatus.Cancelled)
+            {
+                return;
+            }
 
-        // Get the order from the shipment using the order ID
-        var order = await invoiceService.GetOrderWithDetailsAsync(notification.Shipment.OrderId, ct);
-        if (order != null)
+            var order = await invoiceService.GetOrderWithDetailsAsync(shipment.OrderId, ct);
+            if (order == null)
+            {
+                return;
+            }
+
+            var invoice = await invoiceService.GetInvoiceAsync(order.InvoiceId, ct);
+            if (invoice == null || !IsUcpOrder(invoice))
+            {
+                return;
+            }
+
+            var eventType = shipment.Status switch
+            {
+                ShipmentStatus.Preparing => "order.processing",
+                ShipmentStatus.Delivered => "order.delivered",
+                _ => "order.shipped"
+            };
+
+            if (shipment.Status == ShipmentStatus.Delivered)
+            {
+                if (IsShipmentDeliveredAlreadyNotified(shipment.Id))
+                {
+                    return;
+                }
+
+                var sent = await SendOrderWebhookAsync(invoice, eventType, ct);
+                if (sent)
+                {
+                    MarkShipmentDeliveredNotified(shipment.Id);
+                }
+                return;
+            }
+
+            await SendOrderWebhookAsync(invoice, eventType, ct);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
         {
-            await SendOrderWebhookAsync(order, "order.shipped", ct);
+            logger.LogError(ex, "Error handling ShipmentCreatedNotification for UCP webhook on shipment {ShipmentId}", notification.Shipment.Id);
+        }
+    }
+
+    public async Task HandleAsync(ShipmentStatusChangedNotification notification, CancellationToken ct)
+    {
+        try
+        {
+            var shipment = notification.Shipment;
+            if (notification.NewStatus == notification.OldStatus)
+            {
+                return;
+            }
+
+            var eventType = notification.NewStatus switch
+            {
+                ShipmentStatus.Shipped => "order.shipped",
+                ShipmentStatus.Delivered => "order.delivered",
+                ShipmentStatus.Cancelled => "order.canceled",
+                _ => null
+            };
+
+            if (eventType == null)
+            {
+                return;
+            }
+
+            if (notification.NewStatus == ShipmentStatus.Delivered &&
+                IsShipmentDeliveredAlreadyNotified(shipment.Id))
+            {
+                return;
+            }
+
+            var order = await invoiceService.GetOrderWithDetailsAsync(shipment.OrderId, ct);
+            if (order == null)
+            {
+                return;
+            }
+
+            var invoice = await invoiceService.GetInvoiceAsync(order.InvoiceId, ct);
+            if (invoice == null || !IsUcpOrder(invoice))
+            {
+                return;
+            }
+
+            var sent = await SendOrderWebhookAsync(invoice, eventType, ct);
+            if (sent && notification.NewStatus == ShipmentStatus.Delivered)
+            {
+                MarkShipmentDeliveredNotified(shipment.Id);
+            }
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            logger.LogError(ex, "Error handling ShipmentStatusChangedNotification for UCP webhook on shipment {ShipmentId}", notification.Shipment.Id);
         }
     }
 
     public async Task HandleAsync(ShipmentSavedNotification notification, CancellationToken ct)
     {
-        if (!_protocolSettings.Ucp.Capabilities.Order)
+        try
         {
-            return;
-        }
-
-        // Only send webhook if shipment status indicates delivery
-        if (notification.Shipment.Status == ShipmentStatus.Delivered)
-        {
-            var order = await invoiceService.GetOrderWithDetailsAsync(notification.Shipment.OrderId, ct);
-            if (order != null)
+            var shipment = notification.Shipment;
+            if (shipment.Status != ShipmentStatus.Delivered)
             {
-                await SendOrderWebhookAsync(order, "order.delivered", ct);
+                return;
             }
+
+            if (IsShipmentDeliveredAlreadyNotified(shipment.Id))
+            {
+                return;
+            }
+
+            var order = await invoiceService.GetOrderWithDetailsAsync(shipment.OrderId, ct);
+            if (order == null)
+            {
+                return;
+            }
+
+            var invoice = await invoiceService.GetInvoiceAsync(order.InvoiceId, ct);
+            if (invoice == null || !IsUcpOrder(invoice))
+            {
+                return;
+            }
+
+            var sent = await SendOrderWebhookAsync(invoice, "order.delivered", ct);
+            if (sent)
+            {
+                MarkShipmentDeliveredNotified(shipment.Id);
+            }
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            logger.LogError(ex, "Error handling ShipmentSavedNotification for UCP webhook on shipment {ShipmentId}", notification.Shipment.Id);
         }
     }
 
-    private async Task SendOrderWebhookAsync(Order order, string eventType, CancellationToken ct)
+    public async Task HandleAsync(PaymentRefundedNotification notification, CancellationToken ct)
     {
         try
         {
-            // Load the invoice with source metadata
-            var invoice = await invoiceService.GetInvoiceAsync(order.InvoiceId, ct);
-            if (invoice == null)
-            {
-                logger.LogDebug("Invoice {InvoiceId} not found for order {OrderId}", order.InvoiceId, order.Id);
-                return;
-            }
-
-            // Check if this is a UCP order
-            if (invoice.Source?.Type != Constants.InvoiceSources.Ucp)
+            var invoiceId = notification.RefundPayment.InvoiceId;
+            var invoice = await invoiceService.GetInvoiceAsync(invoiceId, ct);
+            if (invoice == null || !IsUcpOrder(invoice))
             {
                 return;
             }
 
-            // Get webhook URL from source metadata
-            var webhookUrl = GetWebhookUrl(invoice.Source);
-            if (string.IsNullOrEmpty(webhookUrl))
-            {
-                logger.LogDebug(
-                    "No webhook URL configured for UCP invoice {InvoiceId}",
-                    invoice.Id);
-                return;
-            }
+            await SendOrderWebhookAsync(invoice, "order.adjusted", ct);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            logger.LogError(ex, "Error handling PaymentRefundedNotification for UCP webhook on invoice {InvoiceId}", notification.RefundPayment.InvoiceId);
+        }
+    }
 
-            if (!UrlSecurityValidator.TryValidatePublicHttpUrl(
-                    webhookUrl,
-                    requireHttps: true,
-                    out _,
-                    out var urlError))
-            {
-                logger.LogWarning(
-                    "Blocked UCP webhook for invoice {InvoiceId}. Disallowed URL {WebhookUrl}. Reason: {Reason}",
-                    invoice.Id,
-                    webhookUrl,
-                    urlError);
-                return;
-            }
+    private async Task<bool> SendOrderWebhookAsync(Invoice invoice, string eventType, CancellationToken ct)
+    {
+        var runtimeSettings = await GetRuntimeSettingsSafeAsync(ct);
+        var effectiveUcp = BuildEffectiveUcpSettings(runtimeSettings);
 
-            logger.LogInformation(
-                "Sending UCP order webhook for invoice {InvoiceId}, event: {EventType}",
+        if (!effectiveUcp.Capabilities.Order)
+        {
+            return false;
+        }
+
+        var webhookUrl = GetWebhookUrl(invoice);
+        if (string.IsNullOrWhiteSpace(webhookUrl))
+        {
+            logger.LogDebug("No webhook URL configured for UCP order {InvoiceId}, skipping webhook", invoice.Id);
+            return false;
+        }
+
+        if (!UrlSecurityValidator.TryValidatePublicHttpUrl(
+                webhookUrl,
+                requireHttps: true,
+                out var validatedUri,
+                out var validationError) ||
+            validatedUri == null)
+        {
+            logger.LogWarning(
+                "Blocked UCP webhook for order {InvoiceId} to disallowed URL {WebhookUrl}: {Reason}",
                 invoice.Id,
-                eventType);
-
-            // Build the UCP order payload
-            var payload = BuildOrderPayload(invoice, eventType);
-            var payloadJson = JsonSerializer.Serialize(payload, JsonOptions);
-
-            // Send the webhook
-            await SendWebhookAsync(webhookUrl, payloadJson, eventType, invoice.Id, ct);
-        }
-        catch (Exception ex)
-        {
-            // Never let webhook failures break the main operation
-            logger.LogError(ex, "Failed to send UCP order webhook for order {OrderId}", order.Id);
-        }
-    }
-
-    private static string? GetWebhookUrl(InvoiceSource? source)
-    {
-        if (source?.Metadata == null)
-        {
-            return null;
+                webhookUrl,
+                validationError);
+            return false;
         }
 
-        return source.Metadata.TryGetValue(Constants.UcpMetadataKeys.WebhookUrl, out var url)
-            ? url?.ToString()
-            : null;
-    }
+        var webhookId = Guid.NewGuid().ToString();
+        var publicBaseUrl = ResolvePublicBaseUrl(runtimeSettings);
+        var orderPayloadNode = orderMapper.MapInvoiceToUcpOrder(
+            invoice,
+            effectiveUcp.Version,
+            publicBaseUrl,
+            runtimeSettings);
+        orderPayloadNode["event"] = eventType;
+        orderPayloadNode["event_id"] = webhookId;
+        orderPayloadNode["created_time"] = DateTimeOffset.UtcNow.ToString("O");
+        var payloadJson = orderPayloadNode.ToJsonString(JsonOptions);
 
-    private object BuildOrderPayload(Invoice invoice, string eventType)
-    {
-        // Determine overall fulfillment status from orders
-        var fulfillmentStatus = DetermineFulfillmentStatus(invoice.Orders);
-        var paymentStatus = DeterminePaymentStatus(invoice);
+        var agentId = invoice.Source?.SourceId ?? "unknown";
+        var keyId = await signingKeyStore.GetCurrentKeyIdAsync(ct);
 
-        // Map line items from all orders
-        var lineItems = invoice.Orders?
-            .SelectMany(o => o.LineItems ?? [])
-            .Where(li => li.LineItemType == LineItemType.Product)
-            .Select(li => new
-            {
-                id = li.Id.ToString(),
-                product_id = li.ProductId?.ToString(),
-                sku = li.Sku ?? string.Empty,
-                name = li.Name ?? string.Empty,
-                quantity = new
-                {
-                    total = li.Quantity,
-                    fulfilled = GetFulfilledQuantity(li, invoice.Orders)
-                },
-                totals = new
-                {
-                    subtotal = ToMinorUnits(li.Amount * li.Quantity),
-                    total = ToMinorUnits(li.Amount * li.Quantity)
-                },
-                status = GetLineItemStatus(li, invoice.Orders)
-            })
-            .ToList() ?? [];
-
-        // Map fulfillment events from shipments
-        var fulfillmentEvents = invoice.Orders?
-            .SelectMany(o => o.Shipments ?? [])
-            .Select(s => new
-            {
-                occurred_at = s.ShippedDate?.ToString("O") ?? s.DateCreated.ToString("O"),
-                type = MapShipmentStatusToEventType(s.Status),
-                line_items = s.LineItems?.Select(li => new
-                {
-                    id = li.Id.ToString(),
-                    quantity = li.Quantity
-                }).ToList(),
-                tracking = !string.IsNullOrEmpty(s.TrackingNumber) ? new
-                {
-                    number = s.TrackingNumber,
-                    url = s.TrackingUrl
-                } : null
-            })
-            .ToList() ?? [];
-
-        return new
-        {
-            ucp = new
-            {
-                version = _protocolSettings.Ucp.Version,
-                capabilities = new[] { UcpCapabilityNames.Order }
-            },
-            event_id = Guid.NewGuid().ToString(),
-            created_time = DateTimeOffset.UtcNow.ToString("O"),
-            @event = eventType,
-            id = invoice.Id.ToString(),
-            checkout_id = invoice.Source?.SessionId,
-            permalink_url = $"/order/{invoice.Id}",
-            line_items = lineItems,
-            totals = new
-            {
-                subtotal = ToMinorUnits(invoice.SubTotal),
-                tax = ToMinorUnits(invoice.Tax),
-                total = ToMinorUnits(invoice.Total)
-            },
-            fulfillment = new
-            {
-                status = fulfillmentStatus,
-                events = fulfillmentEvents
-            },
-            payment_status = paymentStatus
-        };
-    }
-
-    private async Task SendWebhookAsync(
-        string webhookUrl,
-        string payload,
-        string eventType,
-        Guid invoiceId,
-        CancellationToken ct)
-    {
+        // Publish cancelable "Before" notification
         var sendingNotification = new ProtocolWebhookSendingNotification(
-            payload,
+            payloadJson,
             webhookUrl,
             eventType,
-            protocol: "ucp");
+            ProtocolAliases.Ucp);
 
         if (await notificationPublisher.PublishCancelableAsync(sendingNotification, ct))
         {
             logger.LogInformation(
-                "UCP webhook sending cancelled for invoice {InvoiceId} to {WebhookUrl}",
-                invoiceId,
-                webhookUrl);
-            return;
+                "UCP webhook {EventType} for order {InvoiceId} cancelled by handler: {Reason}",
+                eventType,
+                invoice.Id,
+                sendingNotification.CancelReason);
+            return false;
         }
 
-        var payloadToSend = sendingNotification.ModifiedPayload ?? sendingNotification.Entity;
+        var finalPayload = sendingNotification.ModifiedPayload ?? payloadJson;
+        var payloadBytes = Encoding.UTF8.GetBytes(finalPayload);
+
+        var businessProfileUrl = $"{publicBaseUrl.TrimEnd('/')}{ProtocolWellKnownPaths.Ucp}";
+
+        var client = httpClientFactory.CreateClient("UcpWebhooks");
+        var timeoutSeconds = Math.Max(1, effectiveUcp.WebhookTimeoutSeconds);
+
         var success = false;
         int? statusCode = null;
         string? errorMessage = null;
+        var sendAttempted = false;
 
         try
         {
-            var keyId = await signingKeyStore.GetCurrentKeyIdAsync(ct);
-            if (string.IsNullOrWhiteSpace(keyId))
+            for (var attempt = 1; attempt <= MaxDeliveryAttempts; attempt++)
             {
-                logger.LogWarning(
-                    "Unable to send UCP webhook for invoice {InvoiceId}. No signing key is configured.",
-                    invoiceId);
-                return;
+                var webhookTimestamp = DateTimeOffset.UtcNow.ToUnixTimeSeconds().ToString(CultureInfo.InvariantCulture);
+
+                using var request = new HttpRequestMessage(HttpMethod.Post, validatedUri);
+                request.Content = new ByteArrayContent(payloadBytes);
+                request.Content.Headers.ContentType = new System.Net.Http.Headers.MediaTypeHeaderValue("application/json")
+                {
+                    CharSet = "utf-8"
+                };
+
+                // Standard Webhooks + UCP v2026-08-25 headers
+                request.Headers.TryAddWithoutValidation(ProtocolHeaders.UcpAgent, $"profile=\"{businessProfileUrl}\"");
+                request.Headers.TryAddWithoutValidation(ProtocolHeaders.WebhookId, webhookId);
+                request.Headers.TryAddWithoutValidation(ProtocolHeaders.WebhookTimestamp, webhookTimestamp);
+                request.Headers.TryAddWithoutValidation("User-Agent", $"Merchello-UCP/{effectiveUcp.Version}");
+
+                // Sign with RFC 9421 + RFC 9530 Content-Digest over exact transmitted payload bytes
+                await httpMessageSigner.SignRequestAsync(request, payloadBytes, keyId, ct);
+
+                using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+                timeoutCts.CancelAfter(TimeSpan.FromSeconds(timeoutSeconds));
+
+                sendAttempted = true;
+                try
+                {
+                    using var response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, timeoutCts.Token);
+                    statusCode = (int)response.StatusCode;
+                    success = response.IsSuccessStatusCode;
+
+                    if (success)
+                    {
+                        logger.LogInformation(
+                            "Sent UCP webhook {EventType} for order {InvoiceId} to {WebhookUrl} (Status: {StatusCode}, Attempt: {Attempt})",
+                            eventType, invoice.Id, webhookUrl, statusCode, attempt);
+                        break;
+                    }
+
+                    errorMessage = $"HTTP {statusCode}";
+                    var isTransient = statusCode is >= 500 or 408 or 429;
+                    logger.LogWarning(
+                        "UCP webhook {EventType} for order {InvoiceId} to {WebhookUrl} failed with status {StatusCode} (Attempt {Attempt}/{MaxAttempts})",
+                        eventType, invoice.Id, webhookUrl, statusCode, attempt, MaxDeliveryAttempts);
+
+                    if (!isTransient || attempt == MaxDeliveryAttempts)
+                    {
+                        break;
+                    }
+                }
+                catch (OperationCanceledException) when (ct.IsCancellationRequested)
+                {
+                    throw;
+                }
+                catch (Exception ex)
+                {
+                    errorMessage = ex.Message;
+                    logger.LogWarning(
+                        ex,
+                        "UCP webhook {EventType} for order {InvoiceId} to {WebhookUrl} failed on attempt {Attempt}/{MaxAttempts}",
+                        eventType, invoice.Id, webhookUrl, attempt, MaxDeliveryAttempts);
+
+                    if (attempt == MaxDeliveryAttempts)
+                    {
+                        break;
+                    }
+                }
+
+                // Short bounded exponential backoff (200ms, 600ms) for transient delivery failures
+                try
+                {
+                    await Task.Delay(TimeSpan.FromMilliseconds(200 * attempt * attempt), ct);
+                }
+                catch (OperationCanceledException)
+                {
+                    break;
+                }
             }
-
-            var signature = await webhookSigner.SignAsync(payloadToSend, keyId, ct);
-
-            var client = httpClientFactory.CreateClient("UcpWebhooks");
-            client.Timeout = TimeSpan.FromSeconds(_protocolSettings.Ucp.WebhookTimeoutSeconds);
-
-            using var request = new HttpRequestMessage(HttpMethod.Post, webhookUrl);
-            request.Content = new StringContent(payloadToSend, System.Text.Encoding.UTF8, "application/json");
-
-            // Add UCP webhook headers
-            request.Headers.Add("Request-Signature", signature);
-            request.Headers.Add("X-UCP-Event", eventType);
-            request.Headers.Add("X-UCP-Delivery-Id", Guid.NewGuid().ToString());
-            request.Headers.Add("User-Agent", "Merchello-UCP/1.0");
-
-            using var response = await client.SendAsync(request, ct);
-            statusCode = (int)response.StatusCode;
-            success = response.IsSuccessStatusCode;
-
-            if (success)
-            {
-                logger.LogInformation(
-                    "UCP webhook delivered successfully for invoice {InvoiceId} to {WebhookUrl}",
-                    invoiceId,
-                    webhookUrl);
-            }
-            else
-            {
-                errorMessage = $"Non-success status code: {(int)response.StatusCode}";
-                logger.LogWarning(
-                    "UCP webhook delivery failed for invoice {InvoiceId}. Status: {StatusCode}",
-                    invoiceId,
-                    response.StatusCode);
-            }
-        }
-        catch (TaskCanceledException)
-        {
-            errorMessage = "Webhook request timed out";
-            logger.LogWarning("UCP webhook delivery timed out for invoice {InvoiceId}", invoiceId);
-        }
-        catch (HttpRequestException ex)
-        {
-            errorMessage = ex.Message;
-            logger.LogWarning(ex, "HTTP error sending UCP webhook for invoice {InvoiceId}", invoiceId);
         }
         finally
         {
-            await notificationPublisher.PublishAsync(
-                new ProtocolWebhookSentNotification(
-                    payloadToSend,
-                    webhookUrl,
-                    eventType,
-                    protocol: "ucp",
-                    success,
-                    statusCode,
-                    errorMessage),
-                ct);
+            if (sendAttempted)
+            {
+                await notificationPublisher.PublishAsync(
+                    new ProtocolWebhookSentNotification(
+                        finalPayload,
+                        webhookUrl,
+                        eventType,
+                        ProtocolAliases.Ucp,
+                        success,
+                        statusCode,
+                        errorMessage),
+                    ct);
+            }
+        }
+
+        return success;
+    }
+
+    private static bool IsUcpOrder(Invoice invoice)
+        => string.Equals(invoice.Source?.Type, Constants.InvoiceSources.Ucp, StringComparison.OrdinalIgnoreCase);
+
+    private static string? GetWebhookUrl(Invoice invoice)
+    {
+        if (invoice.Source?.Metadata == null)
+        {
+            return null;
+        }
+
+        if (invoice.Source.Metadata.TryGetValue(Constants.UcpMetadataKeys.WebhookUrl, out var urlObj))
+        {
+            return urlObj.UnwrapJsonElement()?.ToString();
+        }
+
+        return null;
+    }
+
+    private static string MapOrderStatusToEventType(OrderStatus status) => status switch
+    {
+        OrderStatus.Processing => "order.processing",
+        OrderStatus.Shipped => "order.shipped",
+        OrderStatus.Completed => "order.delivered",
+        OrderStatus.Cancelled => "order.canceled",
+        _ => "order.updated"
+    };
+
+    private async Task<MerchelloStoreRuntimeSettings?> GetRuntimeSettingsSafeAsync(CancellationToken ct)
+    {
+        if (storeSettingsService == null)
+        {
+            return null;
+        }
+
+        try
+        {
+            return await storeSettingsService.GetRuntimeSettingsAsync(ct);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            logger.LogWarning(ex, "Failed to load runtime store settings for UCP webhook; falling back to appsettings.");
+            return null;
         }
     }
 
-    private static string DetermineEventType(OrderStatus oldStatus, OrderStatus newStatus)
+    private UcpSettings BuildEffectiveUcpSettings(MerchelloStoreRuntimeSettings? runtimeSettings)
     {
-        return newStatus switch
+        var db = runtimeSettings?.Ucp;
+        var cfg = _protocolSettings.Ucp;
+
+        return new UcpSettings
         {
-            OrderStatus.Processing => "order.processing",
-            OrderStatus.Shipped => "order.shipped",
-            OrderStatus.Completed => "order.delivered",
-            OrderStatus.Cancelled => "order.cancelled",
-            _ => "order.updated"
+            Version = cfg.Version,
+            AllowedAgents = db?.AllowedAgents ?? cfg.AllowedAgents,
+            SigningKeyRotationDays = cfg.SigningKeyRotationDays,
+            WebhookTimeoutSeconds = db?.WebhookTimeoutSeconds ?? cfg.WebhookTimeoutSeconds,
+            Capabilities = new UcpCapabilitySettings
+            {
+                Checkout = db?.CapabilityCheckout ?? cfg.Capabilities.Checkout,
+                Order = db?.CapabilityOrder ?? cfg.Capabilities.Order,
+                IdentityLinking = db?.CapabilityIdentityLinking ?? cfg.Capabilities.IdentityLinking,
+                Cart = db?.CapabilityCart ?? cfg.Capabilities.Cart,
+                CatalogSearch = db?.CapabilityCatalogSearch ?? cfg.Capabilities.CatalogSearch,
+                CatalogLookup = db?.CapabilityCatalogLookup ?? cfg.Capabilities.CatalogLookup
+            },
+            Extensions = new UcpExtensionSettings
+            {
+                Discount = db?.ExtensionDiscount ?? cfg.Extensions.Discount,
+                Fulfillment = db?.ExtensionFulfillment ?? cfg.Extensions.Fulfillment,
+                BuyerConsent = db?.ExtensionBuyerConsent ?? cfg.Extensions.BuyerConsent,
+                Ap2Mandates = db?.ExtensionAp2Mandates ?? cfg.Extensions.Ap2Mandates
+            }
         };
     }
 
-    private static string DetermineFulfillmentStatus(ICollection<Order>? orders)
+    private string ResolvePublicBaseUrl(MerchelloStoreRuntimeSettings? runtimeSettings)
     {
-        if (orders == null || orders.Count == 0)
+        var candidates = new[]
         {
-            return "unfulfilled";
-        }
-
-        var statuses = orders.Select(o => o.Status).ToList();
-
-        if (statuses.All(s => s == OrderStatus.Completed))
-        {
-            return "fulfilled";
-        }
-
-        if (statuses.Any(s => s == OrderStatus.Shipped || s == OrderStatus.Completed))
-        {
-            return "partial";
-        }
-
-        if (statuses.Any(s => s == OrderStatus.Processing))
-        {
-            return "in_progress";
-        }
-
-        return "unfulfilled";
-    }
-
-    private string DeterminePaymentStatus(Invoice invoice)
-    {
-        var status = paymentService.CalculatePaymentStatus(new CalculatePaymentStatusParameters
-        {
-            Payments = invoice.Payments ?? [],
-            InvoiceTotal = invoice.Total,
-            CurrencyCode = invoice.CurrencyCode
-        });
-
-        return status.Status switch
-        {
-            InvoicePaymentStatus.Paid => "paid",
-            InvoicePaymentStatus.PartiallyPaid => "partially_paid",
-            InvoicePaymentStatus.PartiallyRefunded => "partially_refunded",
-            InvoicePaymentStatus.Refunded => "refunded",
-            InvoicePaymentStatus.AwaitingPayment => "awaiting_payment",
-            _ => "unpaid"
+            runtimeSettings?.Ucp.PublicBaseUrl,
+            _protocolSettings.PublicBaseUrl,
+            runtimeSettings?.Merchello.Store.WebsiteUrl,
+            _merchelloSettings.Store.WebsiteUrl
         };
-    }
 
-    private static int GetFulfilledQuantity(LineItem lineItem, ICollection<Order>? orders)
-    {
-        if (orders == null)
+        foreach (var candidate in candidates)
         {
-            return 0;
+            if (!string.IsNullOrWhiteSpace(candidate) &&
+                Uri.TryCreate(candidate.Trim(), UriKind.Absolute, out var uri) &&
+                (uri.Scheme.Equals(Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase) ||
+                 uri.Scheme.Equals(Uri.UriSchemeHttp, StringComparison.OrdinalIgnoreCase)))
+            {
+                return uri.GetLeftPart(UriPartial.Authority).TrimEnd('/');
+            }
         }
 
-        return orders
-            .SelectMany(o => o.Shipments ?? [])
-            .SelectMany(s => s.LineItems ?? [])
-            .Where(li => li.Id == lineItem.Id)
-            .Sum(li => li.Quantity);
+        return "https://localhost";
     }
 
-    private static string GetLineItemStatus(LineItem lineItem, ICollection<Order>? orders)
+    private static bool IsShipmentDeliveredAlreadyNotified(Guid shipmentId)
     {
-        var fulfilled = GetFulfilledQuantity(lineItem, orders);
-        if (fulfilled >= lineItem.Quantity)
+        var now = DateTimeOffset.UtcNow;
+        if (DeliveredShipmentNotifications.TryGetValue(shipmentId, out var expiry))
         {
-            return "fulfilled";
+            if (expiry > now)
+            {
+                return true;
+            }
+
+            DeliveredShipmentNotifications.TryRemove(new KeyValuePair<Guid, DateTimeOffset>(shipmentId, expiry));
         }
 
-        return fulfilled > 0 ? "partial" : "unfulfilled";
+        return false;
     }
 
-    private static string MapShipmentStatusToEventType(ShipmentStatus status)
+    private static void MarkShipmentDeliveredNotified(Guid shipmentId)
     {
-        return status switch
+        var now = DateTimeOffset.UtcNow;
+        if (DeliveredShipmentNotifications.Count >= MaxDeliveredNotificationDedupEntries)
         {
-            ShipmentStatus.Preparing => ProtocolFulfillmentEventTypes.Processing,
-            ShipmentStatus.Shipped => ProtocolFulfillmentEventTypes.Shipped,
-            ShipmentStatus.Delivered => ProtocolFulfillmentEventTypes.Delivered,
-            ShipmentStatus.Cancelled => ProtocolFulfillmentEventTypes.Canceled,
-            _ => ProtocolFulfillmentEventTypes.Processing
-        };
-    }
+            foreach (var entry in DeliveredShipmentNotifications)
+            {
+                if (entry.Value <= now)
+                {
+                    DeliveredShipmentNotifications.TryRemove(entry.Key, out _);
+                }
+            }
+        }
 
-    private static long ToMinorUnits(decimal amount) => (long)Math.Round(amount * 100);
+        DeliveredShipmentNotifications[shipmentId] = now.Add(DeliveredNotificationDedupTtl);
+    }
 }

@@ -46,4 +46,14 @@ public class ProcessPaymentResultDto
     /// Only true when SavePaymentMethod was requested and vaulting succeeded.
     /// </summary>
     public bool PaymentMethodSaved { get; set; }
+
+    /// <summary>
+    /// Provider payment status when additional action or async confirmation is needed (e.g., "requiresAction", "pending").
+    /// </summary>
+    public string? Status { get; set; }
+
+    /// <summary>
+    /// Additional client action required to complete payment (e.g., 3D Secure challenge).
+    /// </summary>
+    public PaymentActionRequiredDto? ActionRequired { get; set; }
 }

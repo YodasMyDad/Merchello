@@ -89,19 +89,30 @@ public class ManualPaymentProvider(IInvoiceService invoiceService) : PaymentProv
         PaymentRequest request,
         CancellationToken cancellationToken = default)
     {
-        var methodAlias = request.MethodAlias ?? Constants.PaymentProviders.Aliases.Manual;
-
-        var result = new PaymentSessionResult
+        var methodAlias = request.MethodAlias;
+        if (string.Equals(methodAlias, Constants.PaymentProviders.Aliases.PurchaseOrder, StringComparison.OrdinalIgnoreCase))
         {
-            Success = true,
-            SessionId = Guid.NewGuid().ToString("N"),
-            IntegrationType = PaymentIntegrationType.DirectForm,
-            FormFields = methodAlias == Constants.PaymentProviders.Aliases.PurchaseOrder
-                ? GetPurchaseOrderFormFields()
-                : GetManualPaymentFormFields()
-        };
+            return Task.FromResult(new PaymentSessionResult
+            {
+                Success = true,
+                SessionId = Guid.NewGuid().ToString("N"),
+                IntegrationType = PaymentIntegrationType.DirectForm,
+                FormFields = GetPurchaseOrderFormFields()
+            });
+        }
 
-        return Task.FromResult(result);
+        if (string.Equals(methodAlias, Constants.PaymentProviders.Aliases.Manual, StringComparison.OrdinalIgnoreCase))
+        {
+            return Task.FromResult(new PaymentSessionResult
+            {
+                Success = true,
+                SessionId = Guid.NewGuid().ToString("N"),
+                IntegrationType = PaymentIntegrationType.DirectForm,
+                FormFields = GetManualPaymentFormFields()
+            });
+        }
+
+        return Task.FromResult(PaymentSessionResult.Failed("Unsupported manual payment method."));
     }
 
     private static List<CheckoutFormField> GetPurchaseOrderFormFields() =>
@@ -159,11 +170,19 @@ public class ManualPaymentProvider(IInvoiceService invoiceService) : PaymentProv
         ProcessPaymentRequest request,
         CancellationToken cancellationToken = default)
     {
-        var methodAlias = request.MethodAlias ?? Constants.PaymentProviders.Aliases.Manual;
+        var methodAlias = request.MethodAlias;
 
-        return methodAlias == Constants.PaymentProviders.Aliases.PurchaseOrder
-            ? await ProcessPurchaseOrderAsync(request, cancellationToken)
-            : ProcessManualPayment(request);
+        if (string.Equals(methodAlias, Constants.PaymentProviders.Aliases.PurchaseOrder, StringComparison.OrdinalIgnoreCase))
+        {
+            return await ProcessPurchaseOrderAsync(request, cancellationToken);
+        }
+
+        if (string.Equals(methodAlias, Constants.PaymentProviders.Aliases.Manual, StringComparison.OrdinalIgnoreCase))
+        {
+            return ProcessManualPayment(request);
+        }
+
+        return PaymentResult.Failed("Unsupported manual payment method.");
     }
 
     private async Task<PaymentResult> ProcessPurchaseOrderAsync(

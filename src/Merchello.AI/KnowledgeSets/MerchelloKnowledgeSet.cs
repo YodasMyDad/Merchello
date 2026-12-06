@@ -1,0 +1,69 @@
+using Merchello.AI.Constants;
+using Umbraco.AI.Core.Contexts.KnowledgeSets;
+
+namespace Merchello.AI.KnowledgeSets;
+
+/// <summary>
+/// Built-in Umbraco.AI Knowledge Set describing Merchello's ecommerce domain model,
+/// pricing and multi-currency conventions, orders, and content authoring guidelines.
+/// Auto-discovered by Umbraco.AI and surfaced on demand to Prompts and Copilot.
+/// </summary>
+[AIKnowledgeSet(
+    MerchelloAIConstants.KnowledgeSetId,
+    "Merchello Commerce",
+    Description = "Merchello ecommerce domain model: products, variants, add-on options, orders, multi-currency pricing, inventory, and promotional campaigns.",
+    Icon = "icon-shopping-basket")]
+public sealed class MerchelloKnowledgeSet : AIKnowledgeSetBase
+{
+    public override Task<IReadOnlyList<AIKnowledgeSetItem>> GetItemsAsync(
+        CancellationToken cancellationToken = default)
+    {
+        IReadOnlyList<AIKnowledgeSetItem> items =
+        [
+            AIKnowledgeSetItem.FromContent(
+                key: "catalog-and-variants",
+                name: "Merchello Catalog, Products, Variants & Options",
+                description: "How ProductRoot, Product variants, variant options vs add-on options, digital products, and Umbraco Element Type custom properties work in Merchello.",
+                content: """
+                    # Merchello Catalog Model
+
+                    - **ProductRoot** is the parent product entity. It owns the shared product name (`rootName`), rich text `description` (TipTap/Umbraco RTE), SEO fields (`pageTitle`, `metaDescription`, `rootUrl`, `canonicalUrl`, `noIndex`), `taxGroupId`, `productTypeId`, `productOptions`, `rootImages`, shopping feed defaults (`shoppingFeedBrand`, `shoppingFeedCondition`, `googleShoppingFeedCategory`), and optional Umbraco **Element Type** custom properties.
+                    - **Product (Variant)** represents each purchasable SKU under a `ProductRoot`. Single-variant products have one default `Product`; multi-variant products generate one `Product` per combination of variant options. Each variant owns `sku`, `price`, `costOfGoods`, `onSale`, `previousPrice`, `gtin`, `hsCode`, `availableForPurchase`, `canPurchase`, and per-warehouse inventory.
+                    - **Product Options**:
+                      - `IsVariant = true` (default): generates distinct SKU variants (e.g., Size, Color).
+                      - `IsVariant = false`: creates add-on options (`priceAdjustment`, `costAdjustment`, `skuSuffix`) selected alongside a variant without exploding the SKU matrix (e.g., Gift Wrapping, Extended Warranty).
+                    - **Digital Products**: Do not require shipping or warehouse stock and use add-on options (`IsVariant = false`) rather than physical variants.
+                    - **Copywriting & SEO conventions**:
+                      - Keep `pageTitle` concise (~50-60 characters) with the primary product name and key differentiator.
+                      - Keep `metaDescription` compelling (~140-160 characters) highlighting value, material/use-case, and call to action without stuffing keywords.
+                      - Format `description` in clean semantic HTML paragraphs and bullet lists suitable for TipTap rich text editors (no raw inline styles or scripts).
+                    """),
+            AIKnowledgeSetItem.FromContent(
+                key: "orders-payments-fulfilment",
+                name: "Merchello Orders, Invoices, Payments & Fulfilment",
+                description: "Relationship between Invoices, multi-warehouse Orders, LineItems, PaymentStatus, Shipments, and Fulfilment.",
+                content: """
+                    # Orders, Invoices & Fulfilment
+
+                    - **Invoice** is the financial record created from a customer checkout (or manual draft order). It holds customer billing/shipping addresses, `invoiceNumber`, currency totals (`subTotal`, `discount`, `tax`, `total`), `payments`, and `source` (`web`, `ucp`, `api`, `pos`, `draft`, `mobile`, `import`, `other`).
+                    - **Order** is a fulfillment unit under an `Invoice` — one `Invoice` can contain multiple `Order` records when items ship from different warehouses or vendor groups. Each `Order` tracks `status` (`Pending`, `ReadyToFulfill`, `Processing`, `PartiallyShipped`, `Shipped`, `Completed`, `Cancelled`, `OnHold`), shipping method, `lineItems`, and `shipments`.
+                    - **Payment Status** (`Unpaid`, `AwaitingPayment`, `PartiallyPaid`, `Paid`, `PartiallyRefunded`, `Refunded`) is always computed from `Invoice.Payments` against `Invoice.Total` via `IPaymentService.CalculatePaymentStatus()`.
+                    - **Inventory Lifecycle**: Reserve (`Reserved += qty`) at order creation → Allocate/Ship (`Stock -= qty`, `Reserved -= qty`) on shipment → Release (`Reserved -= qty`) on cancellation.
+                    """),
+            AIKnowledgeSetItem.FromContent(
+                key: "pricing-currency-promotions",
+                name: "Merchello Multi-Currency, Tax, Discounts & Upsells",
+                description: "How store currency vs presentment currency, tax calculation, promotional discounts, and upsell rules work.",
+                content: """
+                    # Pricing, Multi-Currency & Promotions
+
+                    - **Store Currency vs Presentment Currency**: Catalog prices and reporting are stored in the store's base currency (`StoreCurrencyCode`). Customers browsing in another currency see converted display prices; at invoice creation the exchange rate (`PricingExchangeRate`) is locked and store-currency reporting fields (`*InStoreCurrency`) are recorded.
+                    - **Discounts**: Support `Code` (voucher code) and `Automatic` methods across categories (`AmountOffProducts`, `AmountOffOrder`, `BuyXGetY`, `FreeShipping`), with lifecycle statuses (`Draft`, `Active`, `Scheduled`, `Expired`, `Disabled`), usage limits, minimum purchase/quantity requirements, and combination rules.
+                    - **Upsells**: Rule-based product recommendations surfaced on product pages, basket, checkout, or post-purchase surfaces with customizable headings, messages, and display locations.
+                    - **Email Configurations**: Event-driven transactional emails (order confirmation, shipping updates, abandoned checkout recovery) with customizable subject lines, descriptions, and Razor/MJML templates.
+                    """)
+        ];
+
+        return Task.FromResult(items);
+    }
+}

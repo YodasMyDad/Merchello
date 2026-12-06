@@ -1,346 +1,199 @@
 # Creating Custom Shipping Providers
 
-Shipping providers fetch delivery rates and options for customers during checkout. Merchello ships with a built-in flat-rate provider and live-rate providers for FedEx and UPS, but you can create your own for any carrier or custom rate logic.
+Shipping providers return customer-facing delivery rates during checkout. Extend [`ShippingProviderBase`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Shipping/Providers/ShippingProviderBase.cs) (forwarding `ICurrencyService` to the base constructor) and implement `Metadata`, `IsAvailableFor()`, and `GetRatesAsync()`.
 
-## Quick Overview
+## Pipeline and Provider Flavors
 
-To create a shipping provider, you need to:
-
-1. Create a class that extends `ShippingProviderBase`
-2. Implement the required members: `Metadata`, `IsAvailableFor()`, and `GetRatesAsync()`
-3. Optionally support service types, delivery dates, and dynamic service discovery
-
-## How Shipping Providers Fit In
-
-Understanding where your provider sits in the shipping pipeline is important:
-
-```
-Customer enters address
-    -> IShippingService.GetShippingOptionsForBasket()
-    -> Order grouping determines which warehouses serve the items
-    -> For each warehouse:
-        -> Flat-rate options are resolved from configured shipping options
-        -> Dynamic providers (yours) are called via GetRatesAsync()
-    -> All options are presented to the customer
+```text
+IShippingService.GetShippingOptionsForBasket()
+  -> IOrderGroupingStrategy groups items by warehouse
+  -> Per warehouse:
+       Flat-rate (UsesLiveRates = false) -> ShippingCostResolver (State -> Country -> * -> FixedCost)
+       Dynamic   (UsesLiveRates = true)  -> IShippingQuoteService (cached under "shipping-quote:") -> provider
+  -> Options returned with stable SelectionKey
 ```
 
-> **Note:** Shipping providers determine **customer-facing rates and options**. They are separate from fulfilment providers, which handle the physical shipment after an order is placed. Don't mix carrier quoting logic into fulfilment services.
+!!! note "Shipping vs Fulfilment"
+    Shipping providers quote checkout rates; [fulfilment providers](creating-fulfilment-providers.md) submit and track post-order 3PL shipments. Keep carrier quoting out of fulfilment services.
 
-### Flat-Rate vs Dynamic Providers
+Merchello routes providers by `Metadata.ConfigCapabilities.UsesLiveRates` (`SupportsRealTimeRates` is UI metadata only):
 
-Merchello distinguishes two provider flavors by the `ConfigCapabilities.UsesLiveRates` flag on your `ShippingProviderMetadata`:
+| Flavor | `UsesLiveRates` | Selection Key | Rules |
+|---|---|---|---|
+| **Flat-rate** | `false` | `so:{guid}` | Uses configured `ShippingOption` / `ShippingCost` / weight-tier / postcode tables |
+| **Dynamic / live-rate** | `true` | `dyn:{providerKey}:{serviceCode}` | Fetches live carrier rates; must not rely on fixed costs. Requires provider enablement + `WarehouseProviderConfig`; blocked when `ProductRoot.AllowExternalCarrierShipping == false` |
 
-- **Flat-rate** (`UsesLiveRates = false`): rates come from the configured `ShippingOption` / `ShippingCost` tables. Selection keys use the `so:{guid}` format. Built-in example: [FlatRateShippingProvider.cs](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Shipping/Providers/BuiltIn/FlatRateShippingProvider.cs).
-- **Dynamic / live-rate** (`UsesLiveRates = true`): rates are fetched from a carrier API at checkout time. Selection keys use the `dyn:{providerKey}:{serviceCode}` format. The provider **must not** rely on fixed-cost entries. Visibility is gated by provider enablement *and* the owning warehouse's provider config. `ProductRoot.AllowExternalCarrierShipping = false` blocks dynamic options for that product. Built-in examples: [FedExShippingProvider.cs](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Shipping/Providers/FedEx/FedExShippingProvider.cs), [UpsShippingProvider.cs](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Shipping/Providers/UPS/UpsShippingProvider.cs).
-
-Both live on the same `ShippingProviderBase`; it's the metadata flag and the source of cost data that differ.
-
-## Minimal Example
+## Minimal Live-Rate Example
 
 ```csharp
-using Merchello.Core.Shipping.Providers;
-using Merchello.Core.Shipping.Providers.Interfaces;
+using System.Text.Json;
+using Merchello.Core.Shared.Providers;
 using Merchello.Core.Shared.Services.Interfaces;
+using Merchello.Core.Shipping.Models;
+using Merchello.Core.Shipping.Providers;
 
-public class AcmeShippingProvider(
-    ICurrencyService currencyService)
+public class AcmeShippingProvider(ICurrencyService currencyService)
     : ShippingProviderBase(currencyService)
 {
+    private string? _apiKey;
+
     public override ShippingProviderMetadata Metadata => new()
     {
-        Key = "acme-carrier",                // Unique identifier, never change
+        Key = "acme-carrier", // Unique, immutable
         DisplayName = "Acme Carrier",
         Description = "Real-time shipping rates from Acme",
-        SupportsRealTimeRates = true,        // This is a live-rate provider
+        Icon = "icon-truck",
+        SupportsRealTimeRates = true,
         SupportsInternational = true,
-        Icon = "icon-truck"
+        ConfigCapabilities = new ProviderConfigCapabilities
+        {
+            UsesLiveRates = true,
+            RequiresGlobalConfig = true
+        }
     };
 
-    public override bool IsAvailableFor(ShippingQuoteRequest request)
+    public override async ValueTask ConfigureAsync(
+        ShippingProviderConfiguration? configuration,
+        CancellationToken cancellationToken = default)
     {
-        // Quick check: can this provider service this request?
-        return !string.IsNullOrEmpty(request.DestinationCountry);
+        await base.ConfigureAsync(configuration, cancellationToken);
+        var settings = string.IsNullOrWhiteSpace(configuration?.SettingsJson)
+            ? null
+            : JsonSerializer.Deserialize<Dictionary<string, string>>(configuration.SettingsJson);
+        _apiKey = settings?.GetValueOrDefault("apiKey");
     }
+
+    public override bool IsAvailableFor(ShippingQuoteRequest request) =>
+        !string.IsNullOrEmpty(_apiKey) &&
+        !string.IsNullOrEmpty(request.CountryCode) &&
+        (Metadata.SupportedCountries == null || Metadata.SupportedCountries.Contains(request.CountryCode));
 
     public override async Task<ShippingRateQuote?> GetRatesAsync(
         ShippingQuoteRequest request,
         CancellationToken cancellationToken = default)
     {
-        // Call your carrier API for rates
-        var rates = await FetchRatesFromApi(request, cancellationToken);
-
-        return new ShippingRateQuote
+        try
         {
-            ProviderKey = Metadata.Key,
-            ProviderName = Metadata.DisplayName,
-            ServiceLevels = rates.Select(r => new ShippingServiceLevel
+            var rates = await FetchRatesFromApiAsync(request, cancellationToken);
+
+            return new ShippingRateQuote
             {
-                ServiceCode = r.Code,
-                ServiceName = r.Name,
-                TotalCost = r.Price,
-                CurrencyCode = request.CurrencyCode,
-                TransitTime = TimeSpan.FromDays(r.EstimatedDays),
-                EstimatedDeliveryDate = DateTime.UtcNow.AddDays(r.EstimatedDays)
-            }).ToList()
-        };
+                ProviderKey = Metadata.Key,
+                ProviderName = Metadata.DisplayName,
+                Metadata = Metadata,
+                ServiceLevels = rates.Select(r => new ShippingServiceLevel
+                {
+                    ServiceCode = r.Code,
+                    ServiceName = r.Name,
+                    TotalCost = r.Price,
+                    CurrencyCode = r.Currency ?? request.CurrencyCode ?? "USD",
+                    TransitTime = TimeSpan.FromDays(r.EstimatedDays),
+                    EstimatedDeliveryDate = DateTime.UtcNow.AddDays(r.EstimatedDays),
+                    ServiceType = new ShippingServiceType
+                    {
+                        Code = r.Code,
+                        DisplayName = r.Name,
+                        ProviderKey = Metadata.Key
+                    }
+                }).ToList()
+            };
+        }
+        catch (Exception ex)
+        {
+            // Return errors on the quote rather than throwing
+            return new ShippingRateQuote
+            {
+                ProviderKey = Metadata.Key,
+                ProviderName = Metadata.DisplayName,
+                Errors = [$"Failed to fetch rates: {ex.Message}"]
+            };
+        }
     }
 }
 ```
 
-## Step-by-Step Breakdown
+## Metadata and Configuration
 
-### Step 1: Define Metadata
+### `ShippingProviderMetadata`
 
-The `ShippingProviderMetadata` describes your provider's capabilities:
+| Property | Purpose |
+|---|---|
+| `Key` *(required)* / `DisplayName` *(required)* | Immutable provider key and backoffice label |
+| `Icon` / `IconSvg` / `Description` / `SetupInstructions` | UI branding (`IconSvg` overrides `Icon`) and Markdown instructions |
+| `SupportsRealTimeRates`, `SupportsTracking`, `SupportsLabelGeneration`, `SupportsDeliveryDateSelection`, `SupportsInternational` | UI capability flags |
+| `RequiresFullAddress` | `false` allows estimate quotes with country/postal only (`request.IsEstimateMode`) |
+| `SupportedCountries` | `null` = all countries, or ISO alpha-2 list (e.g., `["US", "CA", "GB"]`) |
+| `RatesIncludeTax` | Default `false` (tax-exclusive). Set `true` only if carrier returns tax-inclusive gross rates |
+| `ConfigCapabilities` | `UsesLiveRates`, `RequiresGlobalConfig`, `HasLocationBasedCosts`, `HasWeightTiers` |
 
-```csharp
-public override ShippingProviderMetadata Metadata => new()
-{
-    Key = "my-carrier",                     // Required. Unique, immutable.
-    DisplayName = "My Carrier",             // Required. Shown in backoffice.
-    Description = "...",                    // Optional.
-    Icon = "icon-truck",                    // Optional. Umbraco icon class.
-    IconSvg = "<svg>...</svg>",             // Optional. Takes precedence over Icon.
-    SetupInstructions = "## Setup\n...",    // Optional. Markdown.
-    SupportsRealTimeRates = true,           // Does this fetch live rates from an API?
-    SupportsTracking = false,               // Can it track shipments?
-    SupportsLabelGeneration = false,        // Can it generate shipping labels?
-    SupportsDeliveryDateSelection = false,  // Can customers pick delivery dates?
-    SupportsInternational = true,           // Does it ship internationally?
-    RequiresFullAddress = false,            // Does it need full address or just country/postal?
-    SupportedCountries = null,              // null = all countries, or ["US", "CA", "GB"]
-    RatesIncludeTax = false,                // Are returned rates tax-inclusive? (Unusual)
-    ConfigCapabilities = new ProviderConfigCapabilities
-    {
-        UsesLiveRates = true,               // true = dynamic provider (carrier API)
-        RequiresGlobalConfig = true,        // true = API credentials configured once globally
-        HasLocationBasedCosts = false,      // true only for flat-rate cost-table providers
-        HasWeightTiers = false              // true only for flat-rate weight-tier providers
-    }
-};
-```
+### Configuration Fields & Reading Settings
 
-> **Tip:** Most carrier APIs return **tax-exclusive** rates. Only set `RatesIncludeTax = true` if your carrier is explicitly configured to return gross rates (this is uncommon for B2B APIs).
+- Override `GetConfigurationFieldsAsync()` for global credentials (**Merchello > Providers > Shipping**).
+- Override `GetMethodConfigFieldsAsync()` for per-warehouse shipping method fields.
+- `ShippingProviderConfiguration` inherits `ProviderConfiguration` and stores values in `SettingsJson` — deserialize `configuration.SettingsJson` in `ConfigureAsync()` (as shown above).
 
-> **Note:** `ConfigCapabilities.UsesLiveRates` is what actually routes your provider into the dynamic-rate pipeline (`GetRatesForServicesAsync` + `GetRatesForAllServicesAsync`). `SupportsRealTimeRates` is a UI-facing capability flag only.
+### Service Types
 
-### Step 2: Configuration Fields
-
-If your provider needs API keys:
-
-```csharp
-public override ValueTask<IEnumerable<ProviderConfigurationField>> GetConfigurationFieldsAsync(
-    CancellationToken cancellationToken = default)
-{
-    return ValueTask.FromResult<IEnumerable<ProviderConfigurationField>>(
-    [
-        new ProviderConfigurationField
-        {
-            Key = "apiKey",
-            Label = "API Key",
-            FieldType = ConfigurationFieldType.Password,
-            IsRequired = true,
-            IsSensitive = true
-        },
-        new ProviderConfigurationField
-        {
-            Key = "accountNumber",
-            Label = "Account Number",
-            FieldType = ConfigurationFieldType.Text,
-            IsRequired = true
-        }
-    ]);
-}
-```
-
-Configuration is stored in `Configuration` after `ConfigureAsync()` is called:
-
-```csharp
-var apiKey = Configuration?.GetValue("apiKey");
-```
-
-### Step 3: Method Config Fields
-
-Per-warehouse shipping method configuration fields appear when staff set up a method in the backoffice:
-
-```csharp
-public override ValueTask<IEnumerable<ProviderConfigurationField>> GetMethodConfigFieldsAsync(
-    CancellationToken cancellationToken = default)
-{
-    return ValueTask.FromResult<IEnumerable<ProviderConfigurationField>>(
-    [
-        new ProviderConfigurationField
-        {
-            Key = "markupPercent",
-            Label = "Markup %",
-            Description = "Percentage markup to apply to carrier rates",
-            FieldType = ConfigurationFieldType.Percentage,
-            DefaultValue = "0"
-        }
-    ]);
-}
-```
-
-### Step 4: Service Types
-
-If your carrier supports multiple service levels, declare them:
+Declare supported services via `GetSupportedServiceTypesAsync()` (required fields on `ShippingServiceType`: `Code`, `DisplayName`, `ProviderKey`):
 
 ```csharp
 public override ValueTask<IReadOnlyList<ShippingServiceType>> GetSupportedServiceTypesAsync(
-    CancellationToken cancellationToken = default)
-{
-    return ValueTask.FromResult<IReadOnlyList<ShippingServiceType>>(
-    [
-        new ShippingServiceType { Code = "GROUND", Name = "Ground Shipping" },
-        new ShippingServiceType { Code = "EXPRESS", Name = "Express (2-Day)" },
-        new ShippingServiceType { Code = "OVERNIGHT", Name = "Overnight" }
-    ]);
-}
+    CancellationToken cancellationToken = default) => ValueTask.FromResult<IReadOnlyList<ShippingServiceType>>(
+[
+    new() { Code = "GROUND", DisplayName = "Ground Shipping", ProviderKey = Metadata.Key },
+    new() { Code = "EXPRESS", DisplayName = "Express (2-Day)", ProviderKey = Metadata.Key },
+    new() { Code = "OVERNIGHT", DisplayName = "Overnight", ProviderKey = Metadata.Key }
+]);
 ```
 
-Service types let warehouse administrators enable only specific services per warehouse in the backoffice.
+For carriers that discover services dynamically per route, override `GetAvailableServicesAsync(originCountryCode, originPostalCode, destinationCountryCode, destinationPostalCode, ct)`.
 
-### Step 5: Availability Check
+## `ShippingQuoteRequest` Key Properties
 
-The `IsAvailableFor()` method is a quick, synchronous filter called before the heavier `GetRatesAsync()`:
+| Property | Description |
+|---|---|
+| `CountryCode`, `RegionCode`, `PostalCode`, `City` | Destination location fields |
+| `DestinationAddress`, `OriginAddress`, `OriginWarehouseId` | Full destination and warehouse origin context |
+| `IsEstimateMode` | `true` for early estimates with partial address info |
+| `Packages` | Pre-built `ShipmentPackage` list (weight/dimensions) |
+| `Items`, `ItemsSubtotal`, `CurrencyCode` | Line items, subtotal, and target currency |
+| `ExtendedProperties` | Optional provider-specific dictionary |
 
-```csharp
-public override bool IsAvailableFor(ShippingQuoteRequest request)
-{
-    // Don't bother calling the API if we can't service this destination
-    if (string.IsNullOrEmpty(request.DestinationCountry))
-        return false;
+## Optional Overrides
 
-    // Only service specific countries
-    if (Metadata.SupportedCountries != null &&
-        !Metadata.SupportedCountries.Contains(request.DestinationCountry))
-        return false;
-
-    return true;
-}
-```
-
-### Step 6: Fetch Rates
-
-This is the core method. It receives a `ShippingQuoteRequest` with origin/destination details and package information:
+- **API-level service filtering:** `ShippingProviderBase` implements `GetRatesForServicesAsync()` (filters `GetRatesAsync()` by `serviceTypes`) and `GetRatesForAllServicesAsync()` (applies `WarehouseProviderConfig` service exclusions and calls `ApplyMarkup()` using `CurrencyService.Round()`). Override either if your carrier API supports filtering at request time.
+- **Delivery date selection:** Set `SupportsDeliveryDateSelection = true` and override:
 
 ```csharp
-public override async Task<ShippingRateQuote?> GetRatesAsync(
-    ShippingQuoteRequest request,
-    CancellationToken cancellationToken = default)
-{
-    try
-    {
-        // Build API request from the ShippingQuoteRequest
-        // request.OriginAddress - warehouse address
-        // request.DestinationCountry, request.DestinationState, request.DestinationPostal
-        // request.Packages - list of ShipmentPackage (weight, dimensions)
-        // request.CurrencyCode
-
-        var apiResponse = await CallCarrierApi(request, cancellationToken);
-
-        return new ShippingRateQuote
-        {
-            ProviderKey = Metadata.Key,
-            ProviderName = Metadata.DisplayName,
-            ServiceLevels = apiResponse.Rates.Select(rate => new ShippingServiceLevel
-            {
-                ServiceCode = rate.ServiceCode,
-                ServiceName = rate.ServiceName,
-                TotalCost = rate.Amount,
-                CurrencyCode = rate.Currency,
-                TransitTime = TimeSpan.FromDays(rate.TransitDays),
-                EstimatedDeliveryDate = rate.EstimatedDelivery,
-                ServiceType = new ShippingServiceType
-                {
-                    Code = rate.ServiceCode,
-                    Name = rate.ServiceName
-                }
-            }).ToList()
-        };
-    }
-    catch (Exception ex)
-    {
-        // Return quote with errors rather than throwing
-        return new ShippingRateQuote
-        {
-            ProviderKey = Metadata.Key,
-            ProviderName = Metadata.DisplayName,
-            ServiceLevels = [],
-            Errors = [$"Failed to fetch rates: {ex.Message}"]
-        };
-    }
-}
-```
-
-### Step 7: Filtered Rates (Optional)
-
-When a warehouse enables only specific service types, `GetRatesForServicesAsync()` is called. The default implementation fetches all rates and filters, but you can override to filter at the API level:
-
-```csharp
-public override async Task<ShippingRateQuote?> GetRatesForServicesAsync(
-    ShippingQuoteRequest request,
-    IReadOnlyList<string> serviceTypes,       // e.g., ["GROUND", "EXPRESS"]
-    IReadOnlyList<ShippingOptionSnapshot> shippingOptions,
-    CancellationToken cancellationToken = default)
-{
-    // More efficient: tell the API to only return specific services
-    var apiResponse = await CallCarrierApi(request, serviceTypes, cancellationToken);
-    // ... build ShippingRateQuote
-}
-```
-
-### Step 8: Delivery Date Selection (Optional)
-
-If your provider supports customer-selected delivery dates:
-
-```csharp
-public override async Task<List<DateTime>> GetAvailableDeliveryDatesAsync(
-    ShippingQuoteRequest request,
-    ShippingServiceLevel serviceLevel,
-    CancellationToken cancellationToken = default)
-{
-    // Return available delivery dates for the next 14 days
-    return Enumerable.Range(1, 14)
+public override Task<List<DateTime>> GetAvailableDeliveryDatesAsync(
+    ShippingQuoteRequest request, ShippingServiceLevel serviceLevel, CancellationToken ct = default) =>
+    Task.FromResult(Enumerable.Range(1, 14)
         .Select(d => DateTime.UtcNow.Date.AddDays(d))
-        .Where(d => d.DayOfWeek != DayOfWeek.Sunday) // No Sunday delivery
-        .ToList();
-}
+        .Where(d => d.DayOfWeek != DayOfWeek.Sunday)
+        .ToList());
 
-public override async Task<decimal> CalculateDeliveryDateSurchargeAsync(
-    ShippingQuoteRequest request,
-    ShippingServiceLevel serviceLevel,
-    DateTime requestedDate,
-    CancellationToken cancellationToken = default)
-{
-    // Saturday delivery costs extra
-    return requestedDate.DayOfWeek == DayOfWeek.Saturday ? 5.99m : 0m;
-}
+public override Task<decimal> CalculateDeliveryDateSurchargeAsync(
+    ShippingQuoteRequest request, ShippingServiceLevel serviceLevel, DateTime requestedDate, CancellationToken ct = default) =>
+    Task.FromResult(requestedDate.DayOfWeek == DayOfWeek.Saturday ? 5.99m : 0m);
+
+public override Task<bool> ValidateDeliveryDateAsync(
+    ShippingQuoteRequest request, ShippingServiceLevel serviceLevel, DateTime requestedDate, CancellationToken ct = default) =>
+    Task.FromResult(requestedDate.DayOfWeek != DayOfWeek.Sunday);
 ```
 
 ## Shipping Selection Key Contract
 
-When customers select a shipping option, the selection is stored as a key:
+!!! warning "Keep Selection Keys and `ServiceCode` Stable"
+    Checkout parses `so:{guid}` and `dyn:{providerKey}:{serviceCode}` into `Order.ShippingProviderKey`, `Order.ShippingServiceCode`, and `Order.ShippingServiceName`, and honors session-quoted rates. Keep `ServiceCode` stable across requests so selections survive refreshes.
 
-- **Flat-rate:** `so:{guid}` (references a ShippingOption record)
-- **Dynamic provider:** `dyn:{providerKey}:{serviceCode}` (e.g., `dyn:fedex:FEDEX_GROUND`)
-
-> **Warning:** This contract is load-bearing and must remain stable. The checkout parses selection keys into `Order.ShippingProviderKey`, `Order.ShippingServiceCode`, and `Order.ShippingServiceName`, and honors rates quoted during the session. Emitting a different format (e.g., swapping the separator, lowercasing the service code) will break order creation and shipping rate reconciliation. Make sure `ServiceCode` values returned from `GetRatesAsync()` are stable across requests so selections survive session refreshes.
-
-## The Markup System
-
-The base class includes `ApplyMarkup()` which applies percentage markups from warehouse configuration to carrier rates. You generally don't need to worry about this -- it's handled automatically by `GetRatesForAllServicesAsync()`.
-
-## Dependency Injection
-
-> **Warning:** Use **constructor injection only**. `ExtensionManager` activates providers via `ActivatorUtilities.CreateInstance`, so setter injection and post-construction configuration hooks are not supported. `ShippingProviderBase` requires `ICurrencyService` through its base constructor -- forward it from your own primary constructor. See [Extension Manager](extension-manager.md).
+Use **constructor injection only** and forward `ICurrencyService` to `ShippingProviderBase(currencyService)` (see [Extension Manager](extension-manager.md)).
 
 ## Built-in Providers for Reference
 
-| Provider | Location | Notes |
+| Provider | Source | Notes |
 |---|---|---|
-| Flat Rate | [FlatRateShippingProvider.cs](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Shipping/Providers/BuiltIn/FlatRateShippingProvider.cs) | Configured rates, no API calls. `UsesLiveRates = false`. |
-| FedEx | [FedExShippingProvider.cs](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Shipping/Providers/FedEx/FedExShippingProvider.cs) | Live rates from FedEx API. `UsesLiveRates = true`. |
-| UPS | [UpsShippingProvider.cs](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Shipping/Providers/UPS/UpsShippingProvider.cs) | Live rates from UPS API. `UsesLiveRates = true`. |
+| Flat Rate | [FlatRateShippingProvider.cs](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Shipping/Providers/BuiltIn/FlatRateShippingProvider.cs) | `UsesLiveRates = false`; configured cost tables, weight tiers, postcode rules |
+| FedEx | [FedExShippingProvider.cs](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Shipping/Providers/FedEx/FedExShippingProvider.cs) | `UsesLiveRates = true`; FedEx REST API |
+| UPS | [UpsShippingProvider.cs](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Shipping/Providers/UPS/UpsShippingProvider.cs) | `UsesLiveRates = true`; UPS REST API |
 
-Base class: [ShippingProviderBase.cs](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Shipping/Providers/ShippingProviderBase.cs). Metadata: [ShippingProviderMetadata.cs](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Shipping/Providers/ShippingProviderMetadata.cs). Capability flags: [ProviderConfigCapabilities.cs](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Shipping/Providers/ProviderConfigCapabilities.cs).
+Contracts: [IShippingProvider.cs](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Shipping/Providers/Interfaces/IShippingProvider.cs) · [ShippingProviderBase.cs](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Shipping/Providers/ShippingProviderBase.cs) · [ShippingProviderMetadata.cs](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Shipping/Providers/ShippingProviderMetadata.cs) · [ProviderConfigCapabilities.cs](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Shipping/Providers/ProviderConfigCapabilities.cs)

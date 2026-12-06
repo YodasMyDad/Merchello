@@ -1,12 +1,14 @@
 using Merchello.Core.Data;
 using Merchello.Core.HealthChecks.Interfaces;
+using Merchello.Core.Settings.Services.Interfaces;
 using Microsoft.EntityFrameworkCore;
 using Umbraco.Cms.Persistence.EFCore.Scoping;
 
 namespace Merchello.Core.HealthChecks.BuiltIn;
 
 public class ProductsMissingWarehousesHealthCheck(
-    IEFCoreScopeProvider<MerchelloDbContext> efCoreScopeProvider) : IHealthCheck
+    IEFCoreScopeProvider<MerchelloDbContext> efCoreScopeProvider,
+    IMerchelloStoreSettingsService? storeSettingsService = null) : IHealthCheck
 {
     public HealthCheckMetadata Metadata => new()
     {
@@ -28,25 +30,36 @@ public class ProductsMissingWarehousesHealthCheck(
                 .CountAsync(ct));
         scope.Complete();
 
+        var isSimpleMode = storeSettingsService != null &&
+            (await storeSettingsService.GetRuntimeSettingsAsync(ct)).IsSimpleMode;
+
         if (count == 0)
         {
             return new HealthCheckResult
             {
                 Status = HealthCheckStatus.Success,
-                Summary = "All physical products have a warehouse assigned.",
+                Summary = isSimpleMode
+                    ? "All physical products are linked to your store's shipping location."
+                    : "All physical products have a warehouse assigned.",
             };
         }
 
         return new HealthCheckResult
         {
             Status = HealthCheckStatus.Error,
-            Summary = $"{count} physical product{(count == 1 ? "" : "s")} without a warehouse.",
+            Summary = isSimpleMode
+                ? $"{count} physical product{(count == 1 ? "" : "s")} missing a shipping location."
+                : $"{count} physical product{(count == 1 ? "" : "s")} without a warehouse.",
             AffectedCount = count,
         };
     }
 
     public async Task<HealthCheckDetailPage> GetDetailPageAsync(int page, int pageSize, CancellationToken ct = default)
     {
+        page = Math.Max(1, page);
+        pageSize = Math.Clamp(pageSize, 1, 200);
+        var skipLong = (long)(page - 1) * pageSize;
+
         using var scope = efCoreScopeProvider.CreateScope();
         var (items, totalCount) = await scope.ExecuteWithContextAsync(async db =>
         {
@@ -54,12 +67,17 @@ public class ProductsMissingWarehousesHealthCheck(
                 .AsNoTracking()
                 .Where(pr => !pr.IsDigitalProduct)
                 .Where(pr => !pr.ProductRootWarehouses.Any())
-                .OrderBy(pr => pr.RootName);
+                .OrderBy(pr => pr.RootName)
+                .ThenBy(pr => pr.Id);
 
             var total = await query.CountAsync(ct);
+            if (skipLong >= total)
+            {
+                return (new List<HealthCheckDetailItem>(), total);
+            }
 
             var results = await query
-                .Skip((page - 1) * pageSize)
+                .Skip((int)skipLong)
                 .Take(pageSize)
                 .Select(pr => new HealthCheckDetailItem
                 {

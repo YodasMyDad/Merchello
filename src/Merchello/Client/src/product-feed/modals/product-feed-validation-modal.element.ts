@@ -11,7 +11,7 @@ import type {
   ValidateProductFeedDto,
 } from "@product-feed/types/product-feed.types.js";
 import { MerchelloApi } from "@api/merchello-api.js";
-import { formatNumber } from "@shared/utils/formatting.js";
+import { formatCurrency } from "@shared/utils/formatting.js";
 import { modalLayoutStyles } from "@shared/styles/modal-layout.styles.js";
 
 type ValidationTab = "issues" | "preview";
@@ -416,7 +416,7 @@ export class MerchelloProductFeedValidationModalElement extends UmbModalBaseElem
                   }}>
                   <span class="autocomplete-option-name">${this._formatAutocompleteLabel(product)}</span>
                   <span class="autocomplete-option-meta">
-                    SKU: ${product.sku || "Not set"} | ${formatNumber(product.price, 2)}
+                    SKU: ${product.sku || "Not set"} | ${formatCurrency(product.price)}
                   </span>
                 </button>
               `)}

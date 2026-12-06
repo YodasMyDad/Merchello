@@ -123,76 +123,70 @@ public class Warehouse
             return false;
         }
 
-        if (ServiceRegions == null || ServiceRegions.Count == 0)
+        var regions = ServiceRegions;
+        if (regions == null || regions.Count == 0)
         {
             return true;
         }
 
-        var normalizedCountry = countryCode.ToUpperInvariant();
-        var normalizedState = regionCode?.ToUpperInvariant();
+        var normalizedCountry = countryCode.Trim().ToUpperInvariant();
+        var normalizedState = string.IsNullOrWhiteSpace(regionCode) ? null : regionCode.Trim().ToUpperInvariant();
 
-        bool RegionMatches(WarehouseServiceRegion region)
+        // Evaluate strictly by specificity:
+        // State Exclude > State Include > Country Exclude > Country Include > Wildcard Exclude > Wildcard Include
+
+        // 1. Country + state/province rules
+        if (normalizedState != null)
         {
-            if (region.CountryCode == "*")
-            {
-                if (string.IsNullOrWhiteSpace(region.RegionCode))
-                {
-                    return true;
-                }
-
-                return normalizedState != null &&
-                       string.Equals(region.RegionCode, normalizedState, StringComparison.OrdinalIgnoreCase);
-            }
-
-            if (!string.Equals(region.CountryCode, normalizedCountry, StringComparison.OrdinalIgnoreCase))
-            {
-                return false;
-            }
-
-            if (string.IsNullOrWhiteSpace(region.RegionCode))
-            {
-                return true;
-            }
-
-            return normalizedState != null &&
-                   string.Equals(region.RegionCode, normalizedState, StringComparison.OrdinalIgnoreCase);
-        }
-
-        var relevantRegions = ServiceRegions
-            .Where(RegionMatches)
-            .ToList();
-
-        if (relevantRegions.Count == 0)
-        {
-            return false;
-        }
-
-        // Check for specific state/province exclusions first (most specific wins)
-        if (!string.IsNullOrWhiteSpace(normalizedState))
-        {
-            var stateSpecificRegions = relevantRegions
-                .Where(r => !string.IsNullOrWhiteSpace(r.RegionCode) &&
-                           string.Equals(r.RegionCode, normalizedState, StringComparison.OrdinalIgnoreCase))
+            var stateRules = regions
+                .Where(r => string.Equals(r.CountryCode?.Trim(), normalizedCountry, StringComparison.OrdinalIgnoreCase) &&
+                            !string.IsNullOrWhiteSpace(r.RegionCode) &&
+                            string.Equals(r.RegionCode.Trim(), normalizedState, StringComparison.OrdinalIgnoreCase))
                 .ToList();
 
-            if (stateSpecificRegions.Any())
+            if (stateRules.Count > 0)
             {
-                // If there's a specific state rule, it takes precedence
-                return stateSpecificRegions.Any(x => !x.IsExcluded);
+                return !stateRules.Any(r => r.IsExcluded);
             }
         }
 
-        // Check country-level rules (only those without specific state/province)
-        var countryLevelRegions = relevantRegions
-            .Where(r => string.IsNullOrWhiteSpace(r.RegionCode))
+        // 2. Country-level rules (wildcard "*" must NOT override country exclusions)
+        var countryRules = regions
+            .Where(r => string.Equals(r.CountryCode?.Trim(), normalizedCountry, StringComparison.OrdinalIgnoreCase) &&
+                        string.IsNullOrWhiteSpace(r.RegionCode))
             .ToList();
 
-        if (countryLevelRegions.Any())
+        if (countryRules.Count > 0)
         {
-            return countryLevelRegions.Any(x => !x.IsExcluded);
+            return !countryRules.Any(r => r.IsExcluded);
         }
 
-        // If we only found state-specific rules but not for this state, deny
+        // 3. Wildcard country with specific state/province rules (if any)
+        if (normalizedState != null)
+        {
+            var wildcardStateRules = regions
+                .Where(r => string.Equals(r.CountryCode?.Trim(), "*", StringComparison.Ordinal) &&
+                            !string.IsNullOrWhiteSpace(r.RegionCode) &&
+                            string.Equals(r.RegionCode.Trim(), normalizedState, StringComparison.OrdinalIgnoreCase))
+                .ToList();
+
+            if (wildcardStateRules.Count > 0)
+            {
+                return !wildcardStateRules.Any(r => r.IsExcluded);
+            }
+        }
+
+        // 4. Wildcard country-level rules (Wildcard Exclude > Wildcard Include)
+        var wildcardRules = regions
+            .Where(r => string.Equals(r.CountryCode?.Trim(), "*", StringComparison.Ordinal) &&
+                        string.IsNullOrWhiteSpace(r.RegionCode))
+            .ToList();
+
+        if (wildcardRules.Count > 0)
+        {
+            return !wildcardRules.Any(r => r.IsExcluded);
+        }
+
         return false;
     }
 }

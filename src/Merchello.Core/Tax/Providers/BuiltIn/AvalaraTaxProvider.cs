@@ -1,17 +1,24 @@
+using System.Globalization;
 using Avalara.AvaTax.RestClient;
 using Merchello.Core.Shipping.Providers;
 using Merchello.Core.Tax.Providers.Models;
 using Merchello.Core.Shared.Providers;
+using Microsoft.Extensions.Logging;
 
 namespace Merchello.Core.Tax.Providers.BuiltIn;
 
 /// <summary>
 /// Tax provider that uses Avalara AvaTax API for real-time tax calculation.
 /// </summary>
-public class AvalaraTaxProvider : TaxProviderBase
+public class AvalaraTaxProvider(ILogger<AvalaraTaxProvider>? logger = null) : TaxProviderBase, IDisposable
 {
+    private readonly ILogger<AvalaraTaxProvider>? _logger = logger;
     private AvaTaxClient? _client;
     private string? _companyCode;
+    private bool _isConfigured;
+    private string? _configurationError;
+    private bool _enableLogging;
+    private bool _disposed;
 
     /// <summary>
     /// Default tax code for general tangible goods.
@@ -129,47 +136,57 @@ public class AvalaraTaxProvider : TaxProviderBase
     {
         await base.ConfigureAsync(configuration, cancellationToken);
 
-        if (configuration != null)
+        DisposeClient();
+        _companyCode = null;
+        _isConfigured = false;
+        _configurationError = null;
+        _enableLogging = false;
+
+        if (configuration == null)
         {
-            var accountIdRaw = GetRequiredConfigValue("accountId");
-            var licenseKey = GetRequiredConfigValue("licenseKey");
-            _companyCode = GetRequiredConfigValue("companyCode");
-            var environment = GetConfigValue("environment") ?? "sandbox";
-            var enableLogging = GetConfigBool("enableLogging");
-
-            if (!int.TryParse(accountIdRaw, out var accountId))
-            {
-                throw new InvalidOperationException(
-                    "Avalara accountId must be numeric when using AccountId/LicenseKey authentication.");
-            }
-
-            var avaTaxEnvironment = environment.Equals("production", StringComparison.OrdinalIgnoreCase)
-                ? AvaTaxEnvironment.Production
-                : AvaTaxEnvironment.Sandbox;
-
-            _client = new AvaTaxClient("Merchello", "1.0", Environment.MachineName, avaTaxEnvironment)
-                .WithSecurity(accountId, licenseKey);
-
-            if (enableLogging)
-            {
-                // Log to a file in the temp directory for debugging
-                var logPath = Path.Combine(Path.GetTempPath(), "avalara-merchello.log");
-                _client.LogToFile(logPath);
-            }
+            return;
         }
-        else
+
+        var accountIdRaw = GetConfigValue("accountId")?.Trim();
+        var licenseKey = GetConfigValue("licenseKey")?.Trim();
+        var companyCode = GetConfigValue("companyCode")?.Trim();
+        var environment = GetConfigValue("environment") ?? "sandbox";
+        _enableLogging = GetConfigBool("enableLogging");
+
+        if (string.IsNullOrWhiteSpace(accountIdRaw) ||
+            string.IsNullOrWhiteSpace(licenseKey) ||
+            string.IsNullOrWhiteSpace(companyCode))
         {
-            _client = null;
-            _companyCode = null;
+            _configurationError = "Avalara credentials are incomplete. Account ID, License Key, and Company Code are required.";
+            _logger?.LogWarning("Avalara tax provider configuration is incomplete and will remain inactive until valid credentials are saved.");
+            return;
         }
+
+        if (!int.TryParse(accountIdRaw, NumberStyles.Integer, CultureInfo.InvariantCulture, out var accountId) ||
+            accountId <= 0)
+        {
+            _configurationError = "Avalara accountId must be a positive numeric value when using AccountId/LicenseKey authentication.";
+            _logger?.LogWarning("Avalara tax provider configuration has an invalid accountId.");
+            return;
+        }
+
+        var avaTaxEnvironment = environment.Equals("production", StringComparison.OrdinalIgnoreCase)
+            ? AvaTaxEnvironment.Production
+            : AvaTaxEnvironment.Sandbox;
+
+        _companyCode = companyCode;
+        _client = new AvaTaxClient("Merchello", "1.0", Environment.MachineName, avaTaxEnvironment)
+            .WithSecurity(accountId, licenseKey);
+        _isConfigured = true;
     }
 
     public override async Task<TaxProviderValidationResult> ValidateConfigurationAsync(
         CancellationToken cancellationToken = default)
     {
-        if (_client == null)
+        if (!_isConfigured || _client == null)
         {
-            return TaxProviderValidationResult.Invalid("Provider not configured. Please enter your Avalara credentials.");
+            return TaxProviderValidationResult.Invalid(
+                _configurationError ?? "Provider not configured. Please enter your Avalara credentials.");
         }
 
         try
@@ -211,9 +228,10 @@ public class AvalaraTaxProvider : TaxProviderBase
         }
 
         // Check if provider is configured
-        if (_client == null || string.IsNullOrWhiteSpace(_companyCode))
+        if (!_isConfigured || _client == null || string.IsNullOrWhiteSpace(_companyCode))
         {
-            return TaxCalculationResult.Failed("Avalara provider not configured. Please configure your Avalara credentials.");
+            return TaxCalculationResult.Failed(
+                _configurationError ?? "Avalara provider not configured. Please configure your Avalara credentials.");
         }
 
         // Validate shipping address
@@ -260,13 +278,14 @@ public class AvalaraTaxProvider : TaxProviderBase
             var lineNumber = 1;
             foreach (var item in request.LineItems)
             {
-                // Use mapped tax code from TaxGroupId, fall back to explicit TaxCode, then default
-                var mappedTaxCode = GetTaxCodeForTaxGroup(item.TaxGroupId) ?? item.TaxCode ?? DefaultTaxCode;
+                // Use mapped tax code from TaxGroupId, fall back to explicit non-blank TaxCode, then default
+                var explicitTaxCode = string.IsNullOrWhiteSpace(item.TaxCode) ? null : item.TaxCode.Trim();
+                var mappedTaxCode = GetTaxCodeForTaxGroup(item.TaxGroupId) ?? explicitTaxCode ?? DefaultTaxCode;
                 var taxCode = item.IsTaxable ? mappedTaxCode : NonTaxableTaxCode;
 
                 transaction.lines.Add(new LineItemModel
                 {
-                    number = lineNumber.ToString(),
+                    number = lineNumber.ToString(CultureInfo.InvariantCulture),
                     itemCode = item.Sku,
                     description = item.Name,
                     quantity = item.Quantity,
@@ -306,6 +325,16 @@ public class AvalaraTaxProvider : TaxProviderBase
                     })
                 : await _client.CreateTransactionAsync(TransactionResponseIncludes, transaction);
 
+            if (_enableLogging)
+            {
+                _logger?.LogDebug(
+                    "Sending Avalara {DocumentType} transaction for {LineCount} line(s) to {CountryCode} (CreateOrAdjust={UseCreateOrAdjust}).",
+                    transaction.type,
+                    transaction.lines.Count,
+                    request.ShippingAddress.CountryCode,
+                    useCreateOrAdjust);
+            }
+
             // Check for successful response
             if (result.status == DocumentStatus.Saved ||
                 result.status == DocumentStatus.Posted ||
@@ -313,6 +342,15 @@ public class AvalaraTaxProvider : TaxProviderBase
                 result.status == DocumentStatus.PendingApproval ||
                 result.status == DocumentStatus.Temporary)
             {
+                if (_enableLogging)
+                {
+                    _logger?.LogDebug(
+                        "Avalara transaction {TransactionCode} completed with status {Status} and totalTax {TotalTax}.",
+                        result.code,
+                        result.status,
+                        result.totalTax);
+                }
+
                 return MapTransactionResult(request, result);
             }
 
@@ -349,7 +387,7 @@ public class AvalaraTaxProvider : TaxProviderBase
     /// <summary>
     /// Maps Avalara transaction result to Merchello TaxCalculationResult.
     /// </summary>
-    private static TaxCalculationResult MapTransactionResult(
+    private TaxCalculationResult MapTransactionResult(
         TaxCalculationRequest request,
         TransactionModel transaction)
     {
@@ -360,8 +398,9 @@ public class AvalaraTaxProvider : TaxProviderBase
         var lineNumber = 1;
         foreach (var item in request.LineItems)
         {
+            var lineNumberStr = lineNumber.ToString(CultureInfo.InvariantCulture);
             var avalaraLine = transaction.lines?.FirstOrDefault(l =>
-                l.lineNumber == lineNumber.ToString());
+                l.lineNumber == lineNumberStr);
 
             decimal taxRate = 0;
             decimal taxAmount = 0;
@@ -407,11 +446,45 @@ public class AvalaraTaxProvider : TaxProviderBase
             shippingTax = shippingLine?.tax ?? 0;
         }
 
+        var lineAndShippingSum = lineResults.Sum(r => r.TaxAmount) + shippingTax;
+        var authoritativeTotalTax = transaction.totalTax ?? lineAndShippingSum;
+
+        if (transaction.totalTax.HasValue && transaction.totalTax.Value != lineAndShippingSum)
+        {
+            _logger?.LogDebug(
+                "Avalara transaction {TransactionCode} totalTax ({AuthoritativeTotalTax}) differed from line+shipping sum ({LineSum}); reconciling to transaction.totalTax.",
+                transaction.code,
+                transaction.totalTax.Value,
+                lineAndShippingSum);
+        }
+
         return TaxCalculationResult.Successful(
-            totalTax: lineResults.Sum(r => r.TaxAmount) + shippingTax,
+            totalTax: authoritativeTotalTax,
             lineResults: lineResults,
             shippingTax: shippingTax,
             transactionId: transaction.code
         );
+    }
+
+    private void DisposeClient()
+    {
+        if (_client is IDisposable disposableClient)
+        {
+            disposableClient.Dispose();
+        }
+
+        _client = null;
+    }
+
+    public void Dispose()
+    {
+        if (_disposed)
+        {
+            return;
+        }
+
+        _disposed = true;
+        DisposeClient();
+        GC.SuppressFinalize(this);
     }
 }

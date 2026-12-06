@@ -19,6 +19,28 @@ public class MerchelloStoreDbMapping : IEntityTypeConfiguration<MerchelloStore>
 
         builder.HasIndex(x => x.StoreKey).IsUnique();
 
+        builder.Property(x => x.StoreMode)
+            .HasDefaultValue(StoreMode.Simple);
+
+        builder.Property(x => x.DefaultWarehouseId);
+
+        builder.Property(x => x.SetupCompleted)
+            .HasDefaultValue(false);
+
+        builder.Property(x => x.SetupCompletedUtc)
+            .HasConversion(
+                v => v,
+                v => v.HasValue ? DateTime.SpecifyKind(v.Value, DateTimeKind.Utc) : null);
+
+        builder.Property(x => x.GettingStartedDismissed)
+            .HasDefaultValue(false);
+
+        builder.Property(x => x.StoreCurrencyCode)
+            .HasMaxLength(3);
+
+        builder.Property(x => x.DefaultShippingCountry)
+            .HasMaxLength(2);
+
         builder.Property(x => x.InvoiceNumberPrefix)
             .IsRequired()
             .HasMaxLength(20)

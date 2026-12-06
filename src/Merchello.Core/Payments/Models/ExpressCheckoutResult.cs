@@ -41,6 +41,31 @@ public class ExpressCheckoutResult
     public Dictionary<string, string>? ProviderData { get; set; }
 
     /// <summary>
+    /// Optional settlement/payout currency reported by the provider (ISO 4217).
+    /// </summary>
+    public string? SettlementCurrency { get; set; }
+
+    /// <summary>
+    /// Optional settlement exchange rate reported by the provider.
+    /// </summary>
+    public decimal? SettlementExchangeRate { get; set; }
+
+    /// <summary>
+    /// Optional settlement amount reported by the provider (may be net of fees).
+    /// </summary>
+    public decimal? SettlementAmount { get; set; }
+
+    /// <summary>
+    /// Optional fraud/risk score (0-100 scale).
+    /// </summary>
+    public decimal? RiskScore { get; set; }
+
+    /// <summary>
+    /// Optional source of the risk score (e.g., "stripe-radar").
+    /// </summary>
+    public string? RiskScoreSource { get; set; }
+
+    /// <summary>
     /// Creates a successful express checkout result.
     /// </summary>
     public static ExpressCheckoutResult Completed(string transactionId, decimal amount) => new()

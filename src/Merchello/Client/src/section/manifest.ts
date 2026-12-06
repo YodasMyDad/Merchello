@@ -43,11 +43,31 @@ export const manifests: Array<UmbExtensionManifest> = [
     ],
   },
 
+  // Overview & First-Run Setup Dashboard (default landing view)
+  {
+    type: "dashboard",
+    alias: "Merchello.Dashboard.Overview",
+    name: "Merchello Overview Dashboard",
+    weight: 200,
+    element: () => import("@section/components/overview-dashboard.element.js"),
+    meta: {
+      label: "Overview",
+      pathname: "overview",
+    },
+    conditions: [
+      {
+        alias: "Umb.Condition.SectionAlias",
+        match: "Merchello.Section",
+      },
+    ],
+  },
+
   // Health Checks Dashboard
   {
     type: "dashboard",
     alias: "Merchello.Dashboard.HealthChecks",
     name: "Merchello Health Checks Dashboard",
+    weight: 100,
     element: () => import("@health-checks/components/health-checks-dashboard.element.js"),
     meta: {
       label: "Health Checks",

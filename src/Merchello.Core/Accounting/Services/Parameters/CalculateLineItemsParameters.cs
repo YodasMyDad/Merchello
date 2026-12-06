@@ -13,9 +13,15 @@ public class CalculateLineItemsParameters
     public required List<LineItem> LineItems { get; init; }
 
     /// <summary>
-    /// Shipping cost
+    /// Gross shipping cost before any FreeShipping discounts.
     /// </summary>
     public required decimal ShippingAmount { get; init; }
+
+    /// <summary>
+    /// Optional portion of ShippingAmount that is taxable (excluding carriers whose rates already include tax).
+    /// When null, defaults to ShippingAmount.
+    /// </summary>
+    public decimal? TaxableShippingAmount { get; init; }
 
     /// <summary>
     /// Currency code for rounding

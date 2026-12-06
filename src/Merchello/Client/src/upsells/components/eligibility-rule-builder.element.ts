@@ -21,6 +21,11 @@ function getEligibilityTypeSelectOptions(currentValue: UpsellEligibilityType): A
   }));
 }
 
+interface SelectedChip {
+  id: string;
+  name: string;
+}
+
 @customElement("merchello-upsell-eligibility-rule-builder")
 export class MerchelloUpsellEligibilityRuleBuilderElement extends UmbElementMixin(LitElement) {
   @property({ type: Array }) rules: UpsellEligibilityRuleDto[] = [];
@@ -75,6 +80,19 @@ export class MerchelloUpsellEligibilityRuleBuilderElement extends UmbElementMixi
     return type === UpsellEligibilityType.CustomerSegments || type === UpsellEligibilityType.SpecificCustomers;
   }
 
+  private _hasEveryoneWithRestrictive(): boolean {
+    const hasEveryone = this.rules.some((r) => r.eligibilityType === UpsellEligibilityType.AllCustomers);
+    const hasRestrictive = this.rules.some((r) => r.eligibilityType !== UpsellEligibilityType.AllCustomers);
+    return hasEveryone && hasRestrictive;
+  }
+
+  private _buildChips(ids?: string[], names?: string[]): SelectedChip[] {
+    return (ids ?? []).map((id, idx) => ({
+      id,
+      name: names?.[idx]?.trim() || id,
+    }));
+  }
+
   private _mergeSelections(
     existingIds?: string[],
     existingNames?: string[],
@@ -83,18 +101,34 @@ export class MerchelloUpsellEligibilityRuleBuilderElement extends UmbElementMixi
   ): { ids: string[]; names: string[] } {
     const merged = new Map<string, string>();
 
-    (existingIds ?? []).forEach((id, index) => {
-      merged.set(id, existingNames?.[index] ?? id);
+    (existingIds ?? []).forEach((id, idx) => {
+      if (id) merged.set(id, existingNames?.[idx]?.trim() || id);
     });
 
-    (incomingIds ?? []).forEach((id, index) => {
-      merged.set(id, incomingNames?.[index] ?? id);
+    (incomingIds ?? []).forEach((id, idx) => {
+      if (id) merged.set(id, incomingNames?.[idx]?.trim() || id);
     });
 
     return {
       ids: [...merged.keys()],
       names: [...merged.values()],
     };
+  }
+
+  private _removeById(
+    ids: string[] | undefined,
+    names: string[] | undefined,
+    idToRemove: string
+  ): { ids: string[]; names: string[] } {
+    const remainingIds: string[] = [];
+    const remainingNames: string[] = [];
+    (ids ?? []).forEach((id, idx) => {
+      if (id !== idToRemove) {
+        remainingIds.push(id);
+        remainingNames.push(names?.[idx]?.trim() || id);
+      }
+    });
+    return { ids: remainingIds, names: remainingNames };
   }
 
   private async _openPicker(index: number, rule: UpsellEligibilityRuleDto): Promise<void> {
@@ -105,49 +139,59 @@ export class MerchelloUpsellEligibilityRuleBuilderElement extends UmbElementMixi
         data: { excludeIds: rule.eligibilityIds ?? [], multiSelect: true },
       });
       const result = await modal.onSubmit().catch(() => undefined);
-      if (result?.selectedIds?.length) {
-        const merged = this._mergeSelections(
-          rule.eligibilityIds,
-          rule.eligibilityNames,
-          result.selectedIds,
-          result.selectedNames
-        );
-        this._handleUpdateRule(index, {
-          eligibilityIds: merged.ids,
-          eligibilityNames: merged.names,
-        });
-      }
+      if (!this.isConnected || !result?.selectedIds?.length) return;
+      const currentRule = this.rules[index];
+      if (!currentRule || currentRule.eligibilityType !== rule.eligibilityType) return;
+      const merged = this._mergeSelections(
+        currentRule.eligibilityIds,
+        currentRule.eligibilityNames,
+        result.selectedIds,
+        result.selectedNames
+      );
+      this._handleUpdateRule(index, {
+        eligibilityIds: merged.ids,
+        eligibilityNames: merged.names,
+      });
     } else if (rule.eligibilityType === UpsellEligibilityType.SpecificCustomers) {
       const modal = this.#modalManager.open(this, MERCHELLO_CUSTOMER_PICKER_MODAL, {
         data: { excludeCustomerIds: rule.eligibilityIds ?? [], multiSelect: true },
       });
       const result = await modal.onSubmit().catch(() => undefined);
-      if (result?.selectedCustomerIds?.length) {
-        const customerNames = await Promise.all(result.selectedCustomerIds.map(async (customerId) => {
-          const { data } = await MerchelloApi.getCustomer(customerId);
-          if (!data) return customerId;
-          return [data.firstName, data.lastName].filter(Boolean).join(" ") || data.email || customerId;
-        }));
+      if (!this.isConnected || !result?.selectedCustomerIds?.length) return;
+      const customerNames = await Promise.all(
+        result.selectedCustomerIds.map(async (customerId) => {
+          try {
+            const { data } = await MerchelloApi.getCustomer(customerId);
+            if (!data) return customerId;
+            return [data.firstName, data.lastName].filter(Boolean).join(" ") || data.email || customerId;
+          } catch {
+            return customerId;
+          }
+        })
+      );
+      if (!this.isConnected) return;
+      const currentRule = this.rules[index];
+      if (!currentRule || currentRule.eligibilityType !== rule.eligibilityType) return;
 
-        const merged = this._mergeSelections(
-          rule.eligibilityIds,
-          rule.eligibilityNames,
-          result.selectedCustomerIds,
-          customerNames
-        );
+      const merged = this._mergeSelections(
+        currentRule.eligibilityIds,
+        currentRule.eligibilityNames,
+        result.selectedCustomerIds,
+        customerNames
+      );
 
-        this._handleUpdateRule(index, {
-          eligibilityIds: merged.ids,
-          eligibilityNames: merged.names,
-        });
-      }
+      this._handleUpdateRule(index, {
+        eligibilityIds: merged.ids,
+        eligibilityNames: merged.names,
+      });
     }
   }
 
-  private _removeItem(index: number, rule: UpsellEligibilityRuleDto, itemIndex: number): void {
+  private _removeItem(index: number, rule: UpsellEligibilityRuleDto, idToRemove: string): void {
+    const next = this._removeById(rule.eligibilityIds, rule.eligibilityNames, idToRemove);
     this._handleUpdateRule(index, {
-      eligibilityIds: rule.eligibilityIds?.filter((_, i) => i !== itemIndex) ?? [],
-      eligibilityNames: rule.eligibilityNames?.filter((_, i) => i !== itemIndex) ?? [],
+      eligibilityIds: next.ids,
+      eligibilityNames: next.names,
     });
   }
 
@@ -164,6 +208,13 @@ export class MerchelloUpsellEligibilityRuleBuilderElement extends UmbElementMixi
       ${this.rules.length === 0
         ? html`<div class="empty-state">No eligibility rules added. This upsell is available to everyone.</div>`
         : nothing}
+      ${this._hasEveryoneWithRestrictive()
+        ? html`
+            <div class="warning-banner" role="alert">
+              Eligibility rules use OR logic. Because an "Everyone" rule is included, this upsell will be shown to all customers regardless of other segment or customer rules.
+            </div>
+          `
+        : nothing}
       ${this.rules.map((rule, index) => this._renderRule(rule, index))}
       <uui-button look="placeholder" @click=${this._handleAddRule} label="Add eligibility rule">
         <uui-icon name="icon-add"></uui-icon> Add eligibility rule
@@ -172,15 +223,23 @@ export class MerchelloUpsellEligibilityRuleBuilderElement extends UmbElementMixi
   }
 
   private _renderRule(rule: UpsellEligibilityRuleDto, index: number): unknown {
+    const chips = this._buildChips(rule.eligibilityIds, rule.eligibilityNames);
+
     return html`
       <div class="rule-card">
         <div class="rule-header">
           <uui-select
-            label="Eligibility type"
+            label=${`Eligibility type for rule ${index + 1}`}
             .options=${getEligibilityTypeSelectOptions(rule.eligibilityType)}
             @change=${(e: Event) => this._handleTypeChange(index, (e.target as HTMLSelectElement).value as UpsellEligibilityType)}
           ></uui-select>
-          <uui-button look="secondary" color="danger" compact label="Remove" @click=${() => this._handleRemoveRule(index)}>
+          <uui-button
+            look="secondary"
+            color="danger"
+            compact
+            label=${`Remove eligibility rule ${index + 1}`}
+            @click=${() => this._handleRemoveRule(index)}
+          >
             <uui-icon name="icon-trash"></uui-icon>
           </uui-button>
         </div>
@@ -189,14 +248,14 @@ export class MerchelloUpsellEligibilityRuleBuilderElement extends UmbElementMixi
           ? html`
             <div class="rule-body">
               <div class="tags">
-                ${(rule.eligibilityNames ?? []).length > 0
-                  ? (rule.eligibilityNames ?? []).map((name, i) => html`
-                      <uui-tag look="secondary">
-                        ${name}
-                        <uui-button compact label="Remove" @click=${() => this._removeItem(index, rule, i)}>
+                ${chips.length > 0
+                  ? chips.map((chip) => html`
+                      <span class="chip">
+                        <span>${chip.name}</span>
+                        <uui-button compact label=${`Remove ${chip.name}`} @click=${() => this._removeItem(index, rule, chip.id)}>
                           <uui-icon name="icon-wrong"></uui-icon>
                         </uui-button>
-                      </uui-tag>
+                      </span>
                     `)
                   : html`<span class="empty-selection">No items selected yet.</span>`}
               </div>
@@ -246,11 +305,33 @@ export class MerchelloUpsellEligibilityRuleBuilderElement extends UmbElementMixi
       font-size: var(--uui-type-small-size);
     }
 
+    .warning-banner {
+      margin-bottom: var(--uui-size-space-3);
+      padding: var(--uui-size-space-3);
+      border-radius: var(--uui-border-radius);
+      border: 1px solid var(--merchello-color-warning-status-background, #8a6500);
+      background: color-mix(in srgb, var(--merchello-color-warning-status-background, #8a6500) 10%, var(--uui-color-surface));
+      color: var(--uui-color-text);
+      font-size: var(--uui-type-small-size);
+    }
+
     .tags {
       display: flex;
       flex-wrap: wrap;
       gap: var(--uui-size-space-2);
       margin-bottom: var(--uui-size-space-2);
+    }
+
+    .chip {
+      display: inline-flex;
+      align-items: center;
+      gap: var(--uui-size-space-1);
+      padding: 2px 4px 2px 10px;
+      border-radius: var(--uui-border-radius);
+      background: var(--uui-color-surface-alt);
+      border: 1px solid var(--uui-color-border);
+      font-size: var(--uui-type-small-size);
+      color: var(--uui-color-text);
     }
 
     .empty-selection {

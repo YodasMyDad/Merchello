@@ -7,6 +7,7 @@ using Merchello.Core.Fulfilment.Providers.SupplierDirect;
 using Merchello.Core.Fulfilment.Providers.SupplierDirect.Models;
 using Merchello.Core.Fulfilment.Services.Interfaces;
 using Merchello.Core.Fulfilment.Services.Parameters;
+using Merchello.Core.Notifications.Aggregate;
 using Merchello.Core.Notifications.Interfaces;
 using Merchello.Core.Payments.Models;
 using Merchello.Core.Payments.Services.Interfaces;
@@ -56,9 +57,13 @@ public class FulfilmentSubmissionService(
             return result;
         }
 
-        if (order.Status is OrderStatus.Cancelled or OrderStatus.OnHold)
+        if (order.Invoice?.IsCancelled == true ||
+            order.Status is OrderStatus.Cancelled or OrderStatus.OnHold or OrderStatus.Shipped or OrderStatus.Completed)
         {
-            AddPolicyMessage(result, parameters.Source, $"Order is {order.Status} and cannot be submitted to fulfilment.");
+            var reason = order.Invoice?.IsCancelled == true
+                ? "Invoice is cancelled and cannot be submitted to fulfilment."
+                : $"Order is {order.Status} and cannot be submitted to fulfilment.";
+            AddPolicyMessage(result, parameters.Source, reason);
             return result;
         }
 
@@ -128,11 +133,76 @@ public class FulfilmentSubmissionService(
         return result;
     }
 
+    public async Task<CrudResult<Order>> RetryOrderAsync(
+        Guid orderId,
+        CancellationToken cancellationToken = default)
+    {
+        var result = new CrudResult<Order>();
+        var order = await GetOrderAsync(orderId, cancellationToken);
+
+        if (order == null)
+        {
+            result.AddErrorMessage($"Order {orderId} not found.");
+            return result;
+        }
+
+        result.ResultObject = order;
+
+        if (!string.IsNullOrWhiteSpace(order.FulfilmentProviderReference))
+        {
+            result.AddWarningMessage("Order has already been submitted successfully.");
+            return result;
+        }
+
+        if (order.Invoice?.IsCancelled == true ||
+            order.Status is OrderStatus.Cancelled or OrderStatus.OnHold or OrderStatus.Shipped or OrderStatus.Completed)
+        {
+            result.AddErrorMessage(order.Invoice?.IsCancelled == true
+                ? "Cannot retry fulfilment for a cancelled invoice."
+                : $"Cannot retry fulfilment while order status is {order.Status}.");
+            return result;
+        }
+
+        if (order.Status != OrderStatus.FulfilmentFailed &&
+            string.IsNullOrWhiteSpace(order.FulfilmentErrorMessage))
+        {
+            result.AddErrorMessage("Order is not in a retryable state.");
+            return result;
+        }
+
+        var providerConfig = await fulfilmentService.ResolveProviderForWarehouseAsync(order.WarehouseId, cancellationToken);
+        if (providerConfig == null)
+        {
+            result.AddErrorMessage("No fulfilment provider configured for this order.");
+            return result;
+        }
+
+        var retryResult = await fulfilmentService.RetrySubmissionAsync(orderId, cancellationToken);
+        result.ResultObject = retryResult.ResultObject ?? order;
+        result.Messages.AddRange(retryResult.Messages);
+
+        await PublishSubmissionNotificationsAsync(retryResult, providerConfig, cancellationToken);
+
+        if (order.Invoice != null && result.ResultObject != null)
+        {
+            await notificationPublisher.PublishAsync(
+                new InvoiceAggregateChangedNotification(
+                    order.Invoice,
+                    AggregateChangeType.Updated,
+                    AggregateChangeSource.Order,
+                    result.ResultObject),
+                cancellationToken);
+        }
+
+        return result;
+    }
+
     private async Task<Order?> GetOrderAsync(Guid orderId, CancellationToken cancellationToken)
     {
         using var scope = efCoreScopeProvider.CreateScope();
         var order = await scope.ExecuteWithContextAsync(async db =>
             await db.Orders
+                .Include(o => o.Invoice)
                 .AsNoTracking()
                 .FirstOrDefaultAsync(o => o.Id == orderId, cancellationToken));
         scope.Complete();

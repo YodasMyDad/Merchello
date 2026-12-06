@@ -590,14 +590,17 @@ public class TaxCalculationServiceTests : IClassFixture<ServiceTestFixture>
         var result = _taxCalculationService.CalculateLineItemTax(input, "GBP");
 
         // Assert
-        // Only taxable item gets the order discount
+        // Order-level discount pro-rates across all eligible items (taxable + non-taxable) so VAT is not under-collected;
+        // non-taxable items still incur £0 tax.
         var taxable = result.LineItems.First(li => li.Sku == "TAXABLE");
         var nonTaxable = result.LineItems.First(li => li.Sku == "NON-TAXABLE");
 
-        taxable.ProRatedOrderDiscount.ShouldBe(20m); // Gets full discount
-        nonTaxable.ProRatedOrderDiscount.ShouldBe(0m); // No discount pro-rating
+        taxable.ProRatedOrderDiscount.ShouldBe(10m); // 50% share of £20 order discount
+        nonTaxable.ProRatedOrderDiscount.ShouldBe(10m); // 50% share of £20 order discount
 
-        taxable.TaxableAmount.ShouldBe(80m); // 100 - 20
+        taxable.TaxableAmount.ShouldBe(90m); // 100 - 10
+        nonTaxable.TaxAmount.ShouldBe(0m);
+        result.TotalTax.ShouldBe(18m); // 20% of £90
     }
 
     [Fact]

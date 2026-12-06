@@ -31,9 +31,19 @@ public record CalculateLineItemsResult
     public required decimal Total { get; init; }
 
     /// <summary>
-    /// Shipping amount (echoed back for convenience)
+    /// Gross shipping amount (echoed back for convenience)
     /// </summary>
     public required decimal Shipping { get; init; }
+
+    /// <summary>
+    /// Portion of Discount that applies to shipping (FreeShipping discounts).
+    /// </summary>
+    public decimal ShippingDiscount { get; init; }
+
+    /// <summary>
+    /// Net shipping amount charged after shipping discounts (Shipping - ShippingDiscount).
+    /// </summary>
+    public decimal NetShipping => Math.Max(0m, Shipping - ShippingDiscount);
 
     /// <summary>
     /// Effective shipping tax rate percentage used for proportional calculation.

@@ -1,11 +1,14 @@
 using System.Text;
 using Merchello.Core.ProductSync.Models;
 using Merchello.Core.ProductSync.Services.Interfaces;
+using Microsoft.Extensions.Options;
 
 namespace Merchello.Core.ProductSync.Services;
 
-public class ShopifyCsvMapper : IShopifyCsvMapper
+public class ShopifyCsvMapper(IOptions<ProductSyncSettings>? options = null) : IShopifyCsvMapper
 {
+    private readonly int? _maxCsvBytes = options?.Value.MaxCsvBytes;
+
     public async Task<ProductSyncCsvDocument> ParseAsync(
         Stream csvStream,
         ProductSyncProfile profile,
@@ -14,53 +17,80 @@ public class ShopifyCsvMapper : IShopifyCsvMapper
         if (csvStream.CanSeek)
         {
             csvStream.Seek(0, SeekOrigin.Begin);
-        }
-
-        using var reader = new StreamReader(csvStream, Encoding.UTF8, detectEncodingFromByteOrderMarks: true, leaveOpen: true);
-        var content = await reader.ReadToEndAsync();
-        cancellationToken.ThrowIfCancellationRequested();
-
-        var records = ParseRecords(content);
-        if (records.Count == 0)
-        {
-            return new ProductSyncCsvDocument();
-        }
-
-        var headers = records[0]
-            .Select(x => x.Trim())
-            .ToList();
-
-        var rows = new List<ProductSyncCsvRow>();
-        for (var rowIndex = 1; rowIndex < records.Count; rowIndex++)
-        {
-            cancellationToken.ThrowIfCancellationRequested();
-
-            var record = records[rowIndex];
-            if (record.All(x => string.IsNullOrWhiteSpace(x)))
+            if (_maxCsvBytes.HasValue && csvStream.Length > _maxCsvBytes.Value)
             {
-                continue;
+                throw new InvalidOperationException(
+                    $"CSV exceeded the maximum allowed size of {_maxCsvBytes.Value} bytes.");
+            }
+        }
+
+        Stream readStream = _maxCsvBytes.HasValue
+            ? new ByteCountingStream(csvStream, _maxCsvBytes.Value)
+            : csvStream;
+
+        try
+        {
+            using var reader = new StreamReader(
+                readStream,
+                Encoding.UTF8,
+                detectEncodingFromByteOrderMarks: true,
+                bufferSize: 8192,
+                leaveOpen: true);
+
+            List<string>? headers = null;
+            var rows = new List<ProductSyncCsvRow>();
+            var rawRecordIndex = 0;
+
+            await foreach (var record in ReadRecordsAsync(reader, cancellationToken))
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+
+                if (headers == null)
+                {
+                    headers = record.Select(x => x.Trim()).ToList();
+                    rawRecordIndex = 1;
+                    continue;
+                }
+
+                rawRecordIndex++;
+                if (record.All(x => string.IsNullOrWhiteSpace(x)))
+                {
+                    continue;
+                }
+
+                var values = new Dictionary<string, string?>(StringComparer.OrdinalIgnoreCase);
+                for (var columnIndex = 0; columnIndex < headers.Count; columnIndex++)
+                {
+                    var header = headers[columnIndex];
+                    var value = columnIndex < record.Count
+                        ? record[columnIndex]
+                        : null;
+
+                    values[header] = string.IsNullOrWhiteSpace(value) ? null : value.Trim();
+                }
+
+                // Row numbers are 1-based and include the header row.
+                rows.Add(new ProductSyncCsvRow(rawRecordIndex, values));
             }
 
-            var values = new Dictionary<string, string?>(StringComparer.OrdinalIgnoreCase);
-            for (var columnIndex = 0; columnIndex < headers.Count; columnIndex++)
+            if (headers == null)
             {
-                var header = headers[columnIndex];
-                var value = columnIndex < record.Count
-                    ? record[columnIndex]
-                    : null;
-
-                values[header] = string.IsNullOrWhiteSpace(value) ? null : value.Trim();
+                return new ProductSyncCsvDocument();
             }
 
-            // Row numbers are 1-based and include the header row.
-            rows.Add(new ProductSyncCsvRow(rowIndex + 1, values));
+            return new ProductSyncCsvDocument
+            {
+                Headers = headers,
+                Rows = rows
+            };
         }
-
-        return new ProductSyncCsvDocument
+        finally
         {
-            Headers = headers,
-            Rows = rows
-        };
+            if (!ReferenceEquals(readStream, csvStream))
+            {
+                await readStream.DisposeAsync();
+            }
+        }
     }
 
     public async Task WriteAsync(
@@ -89,7 +119,7 @@ public class ShopifyCsvMapper : IShopifyCsvMapper
         }
 
         using var writer = new StreamWriter(destinationStream, new UTF8Encoding(encoderShouldEmitUTF8Identifier: true), leaveOpen: true);
-        await writer.WriteLineAsync(string.Join(",", headers.Select(EscapeCsvValue)));
+        await writer.WriteLineAsync(string.Join(",", headers.Select(EscapeCsvValue)).AsMemory(), cancellationToken);
 
         foreach (var row in rows)
         {
@@ -99,102 +129,120 @@ public class ShopifyCsvMapper : IShopifyCsvMapper
                 .Select(header => row[header] ?? string.Empty)
                 .Select(EscapeCsvValue);
 
-            await writer.WriteLineAsync(string.Join(",", values));
+            await writer.WriteLineAsync(string.Join(",", values).AsMemory(), cancellationToken);
         }
 
-        await writer.FlushAsync();
+        await writer.FlushAsync(cancellationToken);
     }
 
-    private static List<List<string>> ParseRecords(string content)
+    private static async IAsyncEnumerable<List<string>> ReadRecordsAsync(
+        StreamReader reader,
+        [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken cancellationToken)
     {
-        List<List<string>> records = [];
+        var buffer = new char[8192];
         List<string> currentRecord = [];
         var fieldBuilder = new StringBuilder();
         var inQuotes = false;
+        var pendingQuoteInQuotedField = false;
+        var pendingCarriageReturn = false;
 
-        for (var i = 0; i < content.Length; i++)
+        while (true)
         {
-            var c = content[i];
-
-            if (inQuotes)
+            var charsRead = await reader.ReadAsync(buffer.AsMemory(), cancellationToken);
+            if (charsRead == 0)
             {
-                if (c == '"')
+                break;
+            }
+
+            for (var i = 0; i < charsRead; i++)
+            {
+                var c = buffer[i];
+
+                if (pendingCarriageReturn)
                 {
-                    if (i + 1 < content.Length && content[i + 1] == '"')
+                    pendingCarriageReturn = false;
+                    if (c == '\n')
                     {
-                        fieldBuilder.Append('"');
-                        i++;
-                    }
-                    else
-                    {
-                        inQuotes = false;
+                        continue;
                     }
                 }
-                else
+
+                if (pendingQuoteInQuotedField)
                 {
-                    if (c == '\r')
+                    pendingQuoteInQuotedField = false;
+                    if (c == '"')
+                    {
+                        // Escaped double-quote ("") inside a quoted field
+                        fieldBuilder.Append('"');
+                        continue;
+                    }
+
+                    // Previous quote closed the quoted field; process current character outside quotes
+                    inQuotes = false;
+                }
+
+                if (inQuotes)
+                {
+                    if (c == '"')
+                    {
+                        pendingQuoteInQuotedField = true;
+                    }
+                    else if (c == '\r')
                     {
                         // Normalize quoted multiline fields to LF so behavior is platform-consistent.
                         fieldBuilder.Append('\n');
-                        if (i + 1 < content.Length && content[i + 1] == '\n')
-                        {
-                            i++;
-                        }
+                        pendingCarriageReturn = true;
                     }
                     else
                     {
                         fieldBuilder.Append(c);
                     }
+
+                    continue;
                 }
 
-                continue;
-            }
-
-            switch (c)
-            {
-                case '"':
-                    inQuotes = true;
-                    break;
-                case ',':
-                    currentRecord.Add(fieldBuilder.ToString());
-                    fieldBuilder.Clear();
-                    break;
-                case '\r':
-                    currentRecord.Add(fieldBuilder.ToString());
-                    fieldBuilder.Clear();
-                    records.Add(currentRecord);
-                    currentRecord = [];
-                    if (i + 1 < content.Length && content[i + 1] == '\n')
-                    {
-                        i++;
-                    }
-                    break;
-                case '\n':
-                    currentRecord.Add(fieldBuilder.ToString());
-                    fieldBuilder.Clear();
-                    records.Add(currentRecord);
-                    currentRecord = [];
-                    break;
-                default:
-                    fieldBuilder.Append(c);
-                    break;
+                switch (c)
+                {
+                    case '"':
+                        if (fieldBuilder.Length == 0)
+                        {
+                            inQuotes = true;
+                        }
+                        else
+                        {
+                            fieldBuilder.Append('"');
+                        }
+                        break;
+                    case ',':
+                        currentRecord.Add(fieldBuilder.ToString());
+                        fieldBuilder.Clear();
+                        break;
+                    case '\r':
+                        currentRecord.Add(fieldBuilder.ToString());
+                        fieldBuilder.Clear();
+                        yield return currentRecord;
+                        currentRecord = [];
+                        pendingCarriageReturn = true;
+                        break;
+                    case '\n':
+                        currentRecord.Add(fieldBuilder.ToString());
+                        fieldBuilder.Clear();
+                        yield return currentRecord;
+                        currentRecord = [];
+                        break;
+                    default:
+                        fieldBuilder.Append(c);
+                        break;
+                }
             }
         }
 
-        // Final row
-        if (inQuotes)
-        {
-            // Be permissive: keep content and close field at EOF.
-            inQuotes = false;
-        }
-
+        // Final row at EOF
         if (fieldBuilder.Length > 0 || currentRecord.Count > 0)
         {
             currentRecord.Add(fieldBuilder.ToString());
-            records.Add(currentRecord);
+            yield return currentRecord;
         }
-
-        return records;
     }
 
     private static string EscapeCsvValue(string? value)
@@ -210,5 +258,62 @@ public class ShopifyCsvMapper : IShopifyCsvMapper
         }
 
         return value;
+    }
+
+    private sealed class ByteCountingStream(Stream inner, int maxBytes) : Stream
+    {
+        private long _totalBytesRead;
+
+        public override bool CanRead => inner.CanRead;
+        public override bool CanSeek => inner.CanSeek;
+        public override bool CanWrite => false;
+        public override long Length => inner.Length;
+        public override long Position
+        {
+            get => inner.Position;
+            set => inner.Position = value;
+        }
+
+        public override void Flush() => inner.Flush();
+
+        public override int Read(byte[] buffer, int offset, int count)
+        {
+            var read = inner.Read(buffer, offset, count);
+            AccountBytes(read);
+            return read;
+        }
+
+        public override async ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default)
+        {
+            var read = await inner.ReadAsync(buffer, cancellationToken);
+            AccountBytes(read);
+            return read;
+        }
+
+        public override async Task<int> ReadAsync(byte[] buffer, int offset, int count, CancellationToken cancellationToken)
+        {
+            var read = await inner.ReadAsync(buffer.AsMemory(offset, count), cancellationToken);
+            AccountBytes(read);
+            return read;
+        }
+
+        public override long Seek(long offset, SeekOrigin origin) => inner.Seek(offset, origin);
+        public override void SetLength(long value) => throw new NotSupportedException();
+        public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+
+        private void AccountBytes(int bytesRead)
+        {
+            if (bytesRead <= 0)
+            {
+                return;
+            }
+
+            _totalBytesRead += bytesRead;
+            if (_totalBytesRead > maxBytes)
+            {
+                throw new InvalidOperationException(
+                    $"CSV exceeded the maximum allowed size of {maxBytes} bytes.");
+            }
+        }
     }
 }

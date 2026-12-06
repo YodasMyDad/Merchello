@@ -1,228 +1,92 @@
 # Customizing Checkout Views
 
-Merchello ships with a Shopify-style checkout rendered via Razor views. This guide covers where the views live, what data they receive, and how to customize them safely.
+Checkout views ship inside the Merchello RCL under `~/App_Plugins/Merchello/Views/Checkout/` and are resolved via logical view names (`"Checkout/..."`) so host overrides in `~/Views/Checkout/` take priority automatically. Most stores only need branding configuration (`StoreSettings` + `CheckoutSettings`) or `ConfirmationRedirectUrl` — override views only for custom markup.
 
-**What it is:** A set of Razor views in the Merchello RCL under `~/App_Plugins/Merchello/Views/Checkout/`, driven by `MerchelloCheckoutController` and fed a `CheckoutViewModel`.
+## Rendering & Views
 
-**Why customize:** Most stores only need logo, colours, and a custom confirmation URL — all of which are configuration, not code. Reach for view overrides only when branding requirements go beyond the built-in settings.
+[`CheckoutContentFinder`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello/Routing/CheckoutContentFinder.cs) intercepts `/checkout/*` (after Umbraco's `ContentFinderByUrl`) into a virtual `MerchelloCheckoutPage` (`"MerchelloCheckout"`), which route-hijacks to [`MerchelloCheckoutController.Index`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello/Controllers/MerchelloCheckoutController.cs). No Umbraco content nodes are needed.
 
-## How Checkout Rendering Works
+| View (`~/App_Plugins/Merchello/Views/Checkout/`) | Route / Step | Model |
+|--------------------------------------------------|--------------|-------|
+| `SinglePage.cshtml` | `Information`, `Shipping`, `Payment` | `CheckoutViewModel` |
+| `Confirmation.cshtml` | `/checkout/confirmation/{invoiceId}` | `CheckoutViewModel` |
+| `PostPurchase.cshtml` | `/checkout/post-purchase/{invoiceId}` | `CheckoutViewModel` |
+| `Return.cshtml` / `Cancel.cshtml` | `/checkout/return`, `/checkout/cancel` | `CheckoutViewModel` |
+| `ResetPassword.cshtml` | `/checkout/reset-password` (`CheckoutPasswordResetController`) | `PasswordResetViewModel` |
+| `_Layout.cshtml`, `_AddressForm.cshtml`, `_ExpressCheckout.cshtml`, `_OrderSummary.cshtml` | Shared layout & partials | `CheckoutViewModel` |
+| `Terms.cshtml`, `Privacy.cshtml` | Fallback for `GET /api/merchello/checkout/terms/{key}` | None |
 
-[`CheckoutContentFinder`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello/Routing/CheckoutContentFinder.cs) intercepts any `/checkout/*` URL, parses the step and optional invoice ID from the path, and sets a virtual `IPublishedContent` (`MerchelloCheckoutPage`) whose content type alias is `"MerchelloCheckout"`. Umbraco's route hijacking then resolves [`MerchelloCheckoutController`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello/Controllers/MerchelloCheckoutController.cs) by controller-name convention and its `Index(CancellationToken)` action renders the Razor view for the current step.
+## CheckoutViewModel
 
-You do not create Umbraco content nodes for checkout pages — the virtual content is generated from the URL.
+| Group | Properties |
+|-------|------------|
+| **Core** | `Step`, `Settings` (`CheckoutSettings`), `Store` (`StoreSettings`), `Basket?`, `Session?` |
+| **Location & Shipping** | `BillingCountries`, `ShippingCountries`, `ShippingGroups`, `DefaultCountryCode`, `DefaultStateCode` |
+| **Display Currency** | `DisplayCurrencyCode`, `DisplayCurrencySymbol`, `ExchangeRate`, `CurrencyDecimalPlaces`, `DisplayTotal`, `DisplaySubTotal`, `DisplayShipping`, `DisplayTax`, `DisplayDiscount` |
+| **Tax-Inclusive** | `DisplayPricesIncTax`, `TaxInclusiveDisplaySubTotal`, `FormattedTaxInclusiveDisplaySubTotal`, `TaxInclusiveDisplayDiscount`, `TaxIncludedMessage` |
+| **UI & Auth** | `HasItems`, `IsSinglePageCheckout`, `ShowDiscountCode`, `IsLoggedIn`, `MemberEmail`, `HasDigitalProducts`, `LogoPositionClass` |
+| **Confirmation & SDKs** | `Confirmation` (`OrderConfirmationDto?`), `LineItemsJson`, `AddressLookup` (`AddressLookupClientConfigDto?`), `ExpressCheckoutConfig` (`ExpressCheckoutConfigDto?`) |
 
----
-
-## View Locations
-
-All checkout views are served from the Merchello RCL at:
-
-```
-~/App_Plugins/Merchello/Views/Checkout/
-```
-
-| View | Step | Purpose |
-|------|------|---------|
-| `SinglePage.cshtml` | Information, Shipping, Payment | The main single-page checkout |
-| `Confirmation.cshtml` | Confirmation | Order confirmation after payment |
-| `PostPurchase.cshtml` | PostPurchase | Post-purchase upsell page |
-| `Return.cshtml` | PaymentReturn | Payment provider redirect return |
-| `Cancel.cshtml` | PaymentCancelled | Payment cancellation page |
-| `ResetPassword.cshtml` | N/A | Password reset form |
-
-The single-page checkout handles Information, Shipping, and Payment steps in one view with client-side step navigation.
-
----
-
-## The CheckoutViewModel
-
-Every checkout view receives a `CheckoutViewModel` with all the data needed for rendering.
-
-### Core Properties
-
-| Property | Type | Description |
-|----------|------|-------------|
-| `Step` | `CheckoutStep` | Current step (Information, Shipping, Payment, Confirmation, etc.) |
-| `Settings` | `CheckoutSettings` | Branding and configuration (logo, colors, store name) |
-| `Store` | `StoreSettings` | Store identity and contact information |
-| `Basket` | `Basket?` | The shopping basket (null on confirmation page) |
-| `Session` | `CheckoutSession?` | Checkout session tracking progress |
-
-### Country and Shipping
-
-| Property | Type | Description |
-|----------|------|-------------|
-| `BillingCountries` | `IReadOnlyCollection<CountryDto>` | All countries for billing address |
-| `ShippingCountries` | `IReadOnlyCollection<CountryDto>` | Countries you can ship to |
-| `ShippingGroups` | `IReadOnlyCollection<ShippingGroupDto>` | Shipping groups with options |
-| `DefaultCountryCode` | `string?` | Pre-selected country code |
-| `DefaultStateCode` | `string?` | Pre-selected state/region code |
-
-### Currency and Display
-
-| Property | Type | Description |
-|----------|------|-------------|
-| `DisplayCurrencyCode` | `string?` | Customer's display currency (e.g., "GBP") |
-| `DisplayCurrencySymbol` | `string?` | Currency symbol (e.g., "£") |
-| `ExchangeRate` | `decimal` | Exchange rate from store to display currency |
-| `CurrencyDecimalPlaces` | `int` | Decimal places for formatting (e.g., 2 for GBP, 0 for JPY) |
-| `DisplayTotal` | `decimal` | Pre-calculated total in display currency |
-| `DisplaySubTotal` | `decimal` | Pre-calculated subtotal |
-| `DisplayShipping` | `decimal` | Pre-calculated shipping cost |
-| `DisplayTax` | `decimal` | Pre-calculated tax amount |
-| `DisplayDiscount` | `decimal` | Pre-calculated discount amount |
-
-### Tax-Inclusive Display
-
-| Property | Type | Description |
-|----------|------|-------------|
-| `DisplayPricesIncTax` | `bool` | Whether prices include tax |
-| `TaxInclusiveDisplaySubTotal` | `decimal` | Subtotal with tax included |
-| `TaxIncludedMessage` | `string?` | e.g., "Including £10.17 in taxes" |
-
-### UI State
-
-| Property | Type | Description |
-|----------|------|-------------|
-| `HasItems` | `bool` | Whether the basket has items |
-| `IsSinglePageCheckout` | `bool` | Whether this is the single-page view |
-| `ShowDiscountCode` | `bool` | Whether to show discount code input |
-| `IsLoggedIn` | `bool` | Whether the customer is signed in |
-| `MemberEmail` | `string?` | Logged-in member's email |
-| `HasDigitalProducts` | `bool` | Whether basket has digital products |
-| `LogoPositionClass` | `string` | CSS class for logo alignment |
-
-### Confirmation
-
-| Property | Type | Description |
-|----------|------|-------------|
-| `Confirmation` | `OrderConfirmationDto?` | Order confirmation data |
-| `LineItemsJson` | `string?` | Pre-serialized line items for analytics |
-
-### Integration
-
-| Property | Type | Description |
-|----------|------|-------------|
-| `AddressLookup` | `AddressLookupClientConfigDto?` | Address lookup provider config |
-| `ExpressCheckoutConfig` | `ExpressCheckoutConfigDto?` | Express checkout SDK config |
-
-> **Invariant:** All monetary calculations are server-side via `CheckoutService.CalculateBasketAsync()`. Views must render the pre-calculated `Display*` / `TaxInclusive*` fields — never compute totals, tax, or currency conversion in Razor or JS. Multi-currency: display uses multiply (`amount * rate`); the actual charge flow uses divide (`amount / rate`). Charging from display amounts is forbidden — see [Multi-Currency Overview](../multi-currency/multi-currency-overview.md).
-
----
+!!! warning "Display & Multi-Currency Invariant"
+    Render pre-calculated `Display*` / `TaxInclusive*` properties directly — never compute totals, tax, or currency conversion in Razor or JS. Display multiplies (`amount * rate`); invoicing divides by the locked rate ([Multi-Currency Overview](../multi-currency/multi-currency-overview.md)).
 
 ## Overriding Views
 
-Views in your project take priority over RCL views, following standard ASP.NET Core view discovery.
+### Option 1: Host Project Override
 
-### Option 1: Override in Your Project
+`MerchelloCheckoutController`, `CheckoutPasswordResetController`, `CheckoutApiController.GetTermsContent` (custom-key fallback), and all built-in checkout layouts/partials use logical view names (`"Checkout/SinglePage"`, `"Checkout/_Layout"`, `"Checkout/_AddressForm"`, etc.). Merchello registers `/Views/{0}.cshtml` **before** `/App_Plugins/Merchello/Views/{0}.cshtml`, so ASP.NET Core checks your host project first and falls back automatically to the RCL views:
 
-Create the same file path in your project's `Views` folder:
+1. `YourProject/Views/Checkout/{ViewName}.cshtml` **(Recommended)**
+2. `YourProject/App_Plugins/Merchello/Views/Checkout/{ViewName}.cshtml` *(legacy override location, still supported)*
+3. Merchello RCL embedded view (`~/App_Plugins/Merchello/Views/Checkout/{ViewName}.cshtml`)
 
+```text
+YourProject/Views/Checkout/
+  _Layout.cshtml         <-- overrides checkout layout without colliding with /Views/Shared/_Layout.cshtml
+  SinglePage.cshtml      <-- overrides single-page checkout view
+  _OrderSummary.cshtml   <-- overrides order summary partial only
+  Confirmation.cshtml    <-- overrides confirmation view
 ```
-YourProject/
-  Views/
-    Checkout/
-      SinglePage.cshtml      <-- overrides the RCL version
-      Confirmation.cshtml     <-- overrides the RCL version
-```
 
-> **Warning:** When you override a view, you take ownership of it. Future Merchello updates to that view won't automatically apply to your override. Keep customizations minimal to reduce maintenance.
+You can override a single view, layout, or partial in `~/Views/Checkout/` while inheriting the remaining RCL views untouched. Overridden views do not receive future Merchello markup or Alpine.js updates automatically — keep overrides minimal.
 
 ### Option 2: Custom Confirmation Redirect
 
-If you only need to customize the confirmation page, configure a redirect URL instead:
+Set `Merchello:Checkout:ConfirmationRedirectUrl` (e.g., `"/thank-you"`). After validating `ConfirmationToken` and clearing the basket cookie, Merchello redirects to `/thank-you?invoiceId={guid}&invoiceNumber={number}`.
+
+## Branding & Configuration
+
+Bound from `appsettings.json` (`Merchello:Store` → [`StoreSettings`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Shared/Models/StoreSettings.cs), `Merchello:Checkout` → [`CheckoutSettings`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Checkout/Models/CheckoutSettings.cs)) and overridable at runtime via DB-backed backoffice store settings (`IMerchelloStoreSettingsService`):
+
+| Setting | Section | Default / Behaviour |
+|---------|---------|---------------------|
+| `Name`, `LogoUrl`, `Email`, `Phone`, `TermsUrl`, `PrivacyUrl` | `Store` | Header logo/title and footer contact/policy links |
+| `HeaderBackgroundImageUrl`, `HeaderBackgroundColor` | `Checkout` | `null` — banner styling on `.checkout-header` |
+| `LogoPosition`, `LogoMaxWidth` | `Checkout` | `Left` (`Left`/`Center`/`Right`), `200` px |
+| `PrimaryColor`, `AccentColor`, `ErrorColor` | `Checkout` | `#000000`, `#0066FF`, `#DC2626` → CSS vars `--color-primary`, `--color-accent`, `--color-error` |
+| `HeadingFontFamily`, `BodyFontFamily` | `Checkout` | `system-ui` → CSS vars `--font-heading`, `--font-body` |
+| `BackgroundColor`, `TextColor` | `Checkout` | `#FFFFFF`, `#333333` → applied directly on `body` |
+| `BillingPhoneRequired` (alias `RequirePhone`) | `Checkout` | `true` — requires billing phone number |
+| `OrderTerms` | `Checkout` | Optional `{ ShowCheckbox, CheckboxText, CheckboxRequired }` supporting `{key:Label}` modal links |
+| `ConfirmationRedirectUrl` | `Checkout` | `null` — custom post-payment redirect URL |
+| `SessionSlidingTimeoutMinutes`, `SessionAbsoluteTimeoutMinutes`, `LogSessionExpirations` | `Checkout` | `30`, `240`, `true` ([Checkout Session](checkout-session.md)) |
+| `CustomScriptUrl` | `Checkout` | `null` — script loaded in `_Layout.cshtml`; subscribe via `window.MerchelloCheckout.on('event', cb)` (e.g., `checkout:begin`) |
 
 ```json
 {
   "Merchello": {
+    "Store": { "Name": "My Store", "LogoUrl": "/img/logo.png" },
     "Checkout": {
-      "ConfirmationRedirectUrl": "/thank-you"
+      "PrimaryColor": "#111827",
+      "AccentColor": "#2563EB",
+      "OrderTerms": { "ShowCheckbox": true, "CheckboxText": "I agree to {terms:Terms} and {privacy:Privacy}", "CheckboxRequired": true },
+      "CustomScriptUrl": "/js/checkout-analytics.js"
     }
   }
 }
 ```
 
-The checkout redirects to your URL with query parameters:
+## Recovery Links & Security
 
-```
-/thank-you?invoiceId=abc123&invoiceNumber=INV-001
-```
-
-This lets you build the confirmation page however you want while keeping the rest of the checkout intact.
-
----
-
-## Checkout Settings
-
-Branding is split across two configuration sections:
-
-- `Merchello:Store` binds [`StoreSettings`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Shared/Models/StoreSettings.cs) — things that are the store's identity (name, **logo URL**, contact details).
-- `Merchello:Checkout` binds [`CheckoutSettings`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Checkout/Models/CheckoutSettings.cs) — checkout-specific colours, typography, and behaviour.
-
-```json
-{
-  "Merchello": {
-    "Store": {
-      "Name": "My Store",
-      "LogoUrl": "/img/logo.png"
-    },
-    "Checkout": {
-      "LogoPosition": "Left",
-      "LogoMaxWidth": 200,
-      "PrimaryColor": "#000000",
-      "AccentColor": "#0066FF",
-      "BackgroundColor": "#FFFFFF",
-      "TextColor": "#333333",
-      "ErrorColor": "#DC2626",
-      "HeadingFontFamily": "system-ui",
-      "BodyFontFamily": "system-ui",
-      "BillingPhoneRequired": true,
-      "ConfirmationRedirectUrl": null,
-      "HeaderBackgroundImageUrl": null,
-      "HeaderBackgroundColor": null,
-      "SessionSlidingTimeoutMinutes": 30,
-      "SessionAbsoluteTimeoutMinutes": 240,
-      "CustomScriptUrl": null
-    }
-  }
-}
-```
-
-| Setting | Section | Description |
-|---------|---------|-------------|
-| `LogoUrl` | `Store` | URL to your store logo (used in checkout header + email header) |
-| `LogoPosition` | `Checkout` | `Left`, `Center`, or `Right` alignment |
-| `LogoMaxWidth` | `Checkout` | Max logo width in pixels (default 200) |
-| `PrimaryColor`, `AccentColor`, `BackgroundColor`, `TextColor`, `ErrorColor` | `Checkout` | Theme colours exposed as CSS custom properties in `_Layout.cshtml` |
-| `HeadingFontFamily`, `BodyFontFamily` | `Checkout` | Font stacks exposed as CSS custom properties |
-| `HeaderBackgroundImageUrl`, `HeaderBackgroundColor` | `Checkout` | Banner image/colour above the logo |
-| `BillingPhoneRequired` | `Checkout` | Require a phone on the billing address |
-| `ConfirmationRedirectUrl` | `Checkout` | Custom URL to redirect after order completion (skips built-in confirmation page) |
-| `SessionSlidingTimeoutMinutes`, `SessionAbsoluteTimeoutMinutes` | `Checkout` | Checkout session timeouts (0 disables) — see [Checkout Session](checkout-session.md) |
-| `CustomScriptUrl` | `Checkout` | URL to a custom JS file loaded in the checkout (analytics, A/B testing) |
-
----
-
-## Cart Recovery Links
-
-The checkout handles recovery links at `/checkout/recover/{token}` automatically. When a customer clicks a recovery link from an abandoned cart email:
-
-1. The recovery token is validated.
-2. The basket is restored from the abandoned checkout snapshot.
-3. The basket cookie is set.
-4. The customer is redirected to `/checkout/information`.
-
-No additional code is needed for this to work.
-
----
-
-## Security Notes for View Overrides
-
-If you override checkout views, keep these behaviors intact:
-
-- **Confirmation page access** is protected by a cookie token -- only the customer who placed the order can view confirmation details.
-- **Confirmation and post-purchase pages** set no-cache headers to prevent shared computer users from seeing previous orders.
-- **Basket cleanup** happens automatically after a successful order (the basket cookie is deleted).
-
-These are handled by the controller, so they work automatically unless you bypass the standard rendering pipeline.
+- **Recovery links:** `/checkout/recover/{token}` is handled automatically by `MerchelloCheckoutController` (validates token, restores basket, sets guest cookie, redirects to `/checkout/information`).
+- **Controller protections:** Confirmation and post-purchase views validate a Data Protection-signed, time-bound `ConfirmationToken` cookie (`ct1:...`) bound to `invoiceId`, emit `Cache-Control: no-store, no-cache, must-revalidate, max-age=0`, and clear `BasketId` + `merchello:Basket` cache automatically on valid confirmation.

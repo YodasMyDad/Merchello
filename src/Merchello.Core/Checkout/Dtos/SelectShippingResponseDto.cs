@@ -30,4 +30,9 @@ public class SelectShippingResponseDto
     /// Updated shipping groups with selections applied.
     /// </summary>
     public List<ShippingGroupDto>? ShippingGroups { get; set; }
+
+    /// <summary>
+    /// User-facing warnings (e.g., discount codes invalidated after shipping selection change).
+    /// </summary>
+    public List<string> Warnings { get; set; } = [];
 }

@@ -74,7 +74,7 @@ public class BraintreePaymentProviderTests
         var fields = (await _provider.GetConfigurationFieldsAsync()).ToList();
 
         // Assert
-        fields.Count.ShouldBe(4);
+        fields.Count.ShouldBe(5);
 
         // Verify required configuration fields
         var merchantId = fields.FirstOrDefault(f => f.Key == "merchantId");
@@ -93,6 +93,10 @@ public class BraintreePaymentProviderTests
         var merchantAccountId = fields.FirstOrDefault(f => f.Key == "merchantAccountId");
         merchantAccountId.ShouldNotBeNull();
         merchantAccountId!.IsRequired.ShouldBeFalse(); // Optional field
+
+        var merchantAccountIdsByCurrency = fields.FirstOrDefault(f => f.Key == "merchantAccountIdsByCurrency");
+        merchantAccountIdsByCurrency.ShouldNotBeNull();
+        merchantAccountIdsByCurrency!.IsRequired.ShouldBeFalse(); // Optional multi-currency routing map
     }
 
     [Fact]

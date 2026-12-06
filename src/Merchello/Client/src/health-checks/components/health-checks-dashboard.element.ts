@@ -37,13 +37,25 @@ export class MerchelloHealthChecksDashboardElement extends UmbElementMixin(LitEl
   @state() private _errorMessage: string | null = null;
 
   #modalManager: UmbModalManagerContext | undefined;
+  #isConnected = false;
+  #runTokens: Map<string, number> = new Map();
 
-  override connectedCallback(): void {
-    super.connectedCallback();
+  constructor() {
+    super();
     this.consumeContext(UMB_MODAL_MANAGER_CONTEXT, (context) => {
       this.#modalManager = context;
     });
+  }
+
+  override connectedCallback(): void {
+    super.connectedCallback();
+    this.#isConnected = true;
     void this._loadAvailableChecks();
+  }
+
+  override disconnectedCallback(): void {
+    super.disconnectedCallback();
+    this.#isConnected = false;
   }
 
   private async _loadAvailableChecks(): Promise<void> {
@@ -51,6 +63,7 @@ export class MerchelloHealthChecksDashboardElement extends UmbElementMixin(LitEl
     this._errorMessage = null;
 
     const { data, error } = await MerchelloApi.getHealthChecks();
+    if (!this.#isConnected) return;
 
     this._isLoadingChecks = false;
 
@@ -65,18 +78,24 @@ export class MerchelloHealthChecksDashboardElement extends UmbElementMixin(LitEl
   }
 
   private async _runAllChecks(): Promise<void> {
-    if (this._isRunningAll) return;
+    if (this._isRunningAll || this._isLoadingChecks) return;
     this._isRunningAll = true;
 
-    // Mark all as running
+    // Mark all as running and assign per-check run tokens
+    const checksSnapshot = this._checks.map((c) => {
+      const nextToken = (this.#runTokens.get(c.metadata.alias) ?? 0) + 1;
+      this.#runTokens.set(c.metadata.alias, nextToken);
+      return { alias: c.metadata.alias, token: nextToken };
+    });
     this._checks = this._checks.map((c) => ({ ...c, isRunning: true, result: null }));
 
     // Run all checks in parallel, update each card as it completes
-    const promises = this._checks.map(async (checkState) => {
-      const { data, error } = await MerchelloApi.runHealthCheck(checkState.metadata.alias);
+    const promises = checksSnapshot.map(async ({ alias, token }) => {
+      const { data, error } = await MerchelloApi.runHealthCheck(alias);
+      if (!this.#isConnected || this.#runTokens.get(alias) !== token) return;
 
       this._checks = this._checks.map((c) =>
-        c.metadata.alias === checkState.metadata.alias
+        c.metadata.alias === alias
           ? { ...c, result: error ? null : (data ?? null), isRunning: false }
           : c,
       );
@@ -86,15 +105,24 @@ export class MerchelloHealthChecksDashboardElement extends UmbElementMixin(LitEl
     });
 
     await Promise.allSettled(promises);
-    this._isRunningAll = false;
+    if (this.#isConnected) {
+      this._isRunningAll = false;
+    }
   }
 
   private async _runSingleCheck(alias: string): Promise<void> {
+    const existing = this._checks.find((c) => c.metadata.alias === alias);
+    if (!existing || existing.isRunning) return;
+
+    const token = (this.#runTokens.get(alias) ?? 0) + 1;
+    this.#runTokens.set(alias, token);
+
     this._checks = this._checks.map((c) =>
       c.metadata.alias === alias ? { ...c, isRunning: true } : c,
     );
 
     const { data, error } = await MerchelloApi.runHealthCheck(alias);
+    if (!this.#isConnected || this.#runTokens.get(alias) !== token) return;
 
     this._checks = this._checks.map((c) =>
       c.metadata.alias === alias
@@ -105,25 +133,19 @@ export class MerchelloHealthChecksDashboardElement extends UmbElementMixin(LitEl
     this._sortChecks();
   }
 
+  private _getCheckSortRank(check: CheckState): number {
+    if (check.isRunning) return 3;
+    const status = check.result?.status;
+    if (!status) return 4;
+    return STATUS_ORDER[status] ?? 2;
+  }
+
   private _sortChecks(): void {
+    // Strictly transitive comparator: error (0) < warning (1) < success (2) < running (3) < unrun (4)
     this._checks = [...this._checks].sort((a, b) => {
-      // Running checks stay in place
-      if (a.isRunning || b.isRunning) return 0;
-
-      // Checks with results sort by status priority
-      const aStatus = a.result?.status;
-      const bStatus = b.result?.status;
-
-      // No result = sort to bottom
-      if (!aStatus && !bStatus) return a.metadata.sortOrder - b.metadata.sortOrder;
-      if (!aStatus) return 1;
-      if (!bStatus) return -1;
-
-      const aOrder = STATUS_ORDER[aStatus] ?? 3;
-      const bOrder = STATUS_ORDER[bStatus] ?? 3;
-
-      if (aOrder !== bOrder) return aOrder - bOrder;
-      return a.metadata.sortOrder - b.metadata.sortOrder;
+      const rankDiff = this._getCheckSortRank(a) - this._getCheckSortRank(b);
+      if (rankDiff !== 0) return rankDiff;
+      return a.metadata.sortOrder - b.metadata.sortOrder || a.metadata.name.localeCompare(b.metadata.name);
     });
   }
 

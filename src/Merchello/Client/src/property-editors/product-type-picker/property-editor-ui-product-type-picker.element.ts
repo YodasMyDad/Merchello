@@ -78,11 +78,15 @@ export class MerchelloPropertyEditorUiProductTypePickerElement
   override connectedCallback(): void {
     super.connectedCallback();
     this.#isConnected = true;
+    if (this.value) {
+      void this.#loadSelectionFromValue(this.value);
+    }
   }
 
   override disconnectedCallback(): void {
     super.disconnectedCallback();
     this.#isConnected = false;
+    this._isLoading = false;
   }
 
   public set config(config: UmbPropertyEditorConfigCollection | undefined) {
@@ -100,7 +104,12 @@ export class MerchelloPropertyEditorUiProductTypePickerElement
 
   public override set value(val: string | undefined) {
     super.value = val;
-    this.#loadSelectionFromValue(val);
+    if (this.#isConnected) {
+      void this.#loadSelectionFromValue(val);
+    } else if (!val) {
+      this._selection = [];
+      this._isLoading = false;
+    }
   }
 
   public override get value(): string | undefined {
@@ -113,6 +122,7 @@ export class MerchelloPropertyEditorUiProductTypePickerElement
 
     if (!val) {
       this._selection = [];
+      this._isLoading = false;
       if (this._maxItems !== 1) {
         this.#sorter.setModel([]);
       }
@@ -122,6 +132,7 @@ export class MerchelloPropertyEditorUiProductTypePickerElement
     const ids = val.split(",").filter((id) => id.trim());
     if (ids.length === 0) {
       this._selection = [];
+      this._isLoading = false;
       if (this._maxItems !== 1) {
         this.#sorter.setModel([]);
       }
@@ -131,17 +142,24 @@ export class MerchelloPropertyEditorUiProductTypePickerElement
     // Load all product types if not already loaded
     if (this._allProductTypes.length === 0) {
       this._isLoading = true;
-      const { data } = await MerchelloApi.getProductTypes();
+      try {
+        const { data } = await MerchelloApi.getProductTypes();
 
-      // Check if this request is still the latest and component is still connected
-      if (!this.#isConnected || requestId !== this.#loadingRequestId) return;
+        // Check if this request is still the latest and component is still connected
+        if (!this.#isConnected || requestId !== this.#loadingRequestId) return;
 
-      this._allProductTypes = data ?? [];
+        this._allProductTypes = data ?? [];
+      } finally {
+        if (this.#isConnected && requestId === this.#loadingRequestId) {
+          this._isLoading = false;
+        }
+      }
+    } else {
       this._isLoading = false;
     }
 
     // Check again after async operation
-    if (requestId !== this.#loadingRequestId) return;
+    if (!this.#isConnected || requestId !== this.#loadingRequestId) return;
 
     // Map IDs to full product type info, marking missing items as notFound
     const selection: SelectedProductType[] = [];
@@ -187,10 +205,15 @@ export class MerchelloPropertyEditorUiProductTypePickerElement
     // Load product types if needed
     if (this._allProductTypes.length === 0) {
       this._isLoading = true;
-      const { data } = await MerchelloApi.getProductTypes();
-      if (!this.#isConnected) return;
-      this._allProductTypes = data ?? [];
-      this._isLoading = false;
+      try {
+        const { data } = await MerchelloApi.getProductTypes();
+        if (!this.#isConnected) return;
+        this._allProductTypes = data ?? [];
+      } finally {
+        if (this.#isConnected) {
+          this._isLoading = false;
+        }
+      }
     }
 
     const isMultiSelect = this._maxItems !== 1;
@@ -206,7 +229,7 @@ export class MerchelloPropertyEditorUiProductTypePickerElement
       .onSubmit()
       .catch(() => undefined);
 
-    if (!result || result.selectedIds.length === 0) return;
+    if (!this.#isConnected || !result || result.selectedIds.length === 0) return;
 
     // Build new selection from result
     const newItems: SelectedProductType[] = result.selectedIds.map((id, index) => {
@@ -468,6 +491,13 @@ export class MerchelloPropertyEditorUiProductTypePickerElement
 
     .not-found {
       background: var(--uui-color-danger-standalone);
+      color: var(--uui-color-danger-contrast);
+    }
+
+    .not-found .type-id,
+    .not-found .drag-handle {
+      color: var(--uui-color-danger-contrast);
+      opacity: 0.9;
     }
 
     .type-id {

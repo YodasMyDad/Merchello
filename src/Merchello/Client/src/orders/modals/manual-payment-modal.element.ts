@@ -2,7 +2,7 @@ import { html, css, nothing } from "@umbraco-cms/backoffice/external/lit";
 import { customElement, state } from "@umbraco-cms/backoffice/external/lit";
 import { UmbModalBaseElement } from "@umbraco-cms/backoffice/modal";
 import { MerchelloApi } from "@api/merchello-api.js";
-import { formatCurrency } from "@shared/utils/formatting.js";
+import { formatCurrency, getCurrencyStep } from "@shared/utils/formatting.js";
 import { modalLayoutStyles } from "@shared/styles/modal-layout.styles.js";
 import type {
   ManualPaymentModalData,
@@ -15,31 +15,54 @@ interface UuiSelectOption {
   selected?: boolean;
 }
 
+const MANUAL_PAYMENT_FORM_ID = "MerchelloManualPaymentForm";
+
 @customElement("merchello-manual-payment-modal")
 export class MerchelloManualPaymentModalElement extends UmbModalBaseElement<
   ManualPaymentModalData,
   ManualPaymentModalValue
 > {
   @state() private _amount: number = 0;
+  @state() private _amountInput: string = "";
   @state() private _paymentMethod: string = "";
+  @state() private _reference: string = "";
+  @state() private _dateReceived: string = "";
   @state() private _description: string = "";
+  @state() private _confirmOverpayment: boolean = false;
   @state() private _isSaving: boolean = false;
   @state() private _isLoadingOptions: boolean = true;
   @state() private _errorMessage: string | null = null;
   @state() private _paymentMethodOptions: UuiSelectOption[] = [];
 
+  #idempotencyKey = typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
+    ? `manual-pay-${crypto.randomUUID()}`
+    : `manual-pay-${Date.now()}-${Math.random().toString(36).slice(2)}`;
+
   override connectedCallback(): void {
     super.connectedCallback();
     // Default amount to balance due
-    this._amount = this.data?.balanceDue ?? 0;
+    const defaultAmount = this.data?.balanceDue ?? 0;
+    this._amount = defaultAmount;
+    this._amountInput = defaultAmount > 0 ? String(defaultAmount) : "";
+    this._dateReceived = this._getTodayLocalDate();
     // Load payment method options from API
     this._loadPaymentMethodOptions();
+  }
+
+  private _getTodayLocalDate(): string {
+    const now = new Date();
+    const year = now.getFullYear();
+    const month = String(now.getMonth() + 1).padStart(2, "0");
+    const day = String(now.getDate()).padStart(2, "0");
+    return `${year}-${month}-${day}`;
   }
 
   private async _loadPaymentMethodOptions(): Promise<void> {
     this._isLoadingOptions = true;
 
     const { data, error } = await MerchelloApi.getManualPaymentFormFields();
+
+    if (!this.isConnected) return;
 
     if (error || !data) {
       // Fallback to default options if API fails
@@ -77,18 +100,31 @@ export class MerchelloManualPaymentModalElement extends UmbModalBaseElement<
     this._isLoadingOptions = false;
   }
 
+  private async _handleSubmit(e: SubmitEvent): Promise<void> {
+    e.preventDefault();
+    await this._handleSave();
+  }
+
   private async _handleSave(): Promise<void> {
+    if (this._isSaving || this._isLoadingOptions) return;
     const invoiceId = this.data?.invoiceId;
     if (!invoiceId) return;
 
+    const balanceDue = this.data?.balanceDue ?? 0;
+
     // Validate
-    if (this._amount <= 0) {
-      this._errorMessage = "Amount must be greater than zero";
+    if (!Number.isFinite(this._amount) || this._amount <= 0) {
+      this._errorMessage = "Amount must be greater than zero.";
+      return;
+    }
+
+    if (this._amount > balanceDue && !this._confirmOverpayment) {
+      this._errorMessage = "Please confirm that you intend to record an overpayment.";
       return;
     }
 
     if (!this._paymentMethod) {
-      this._errorMessage = "Payment method is required";
+      this._errorMessage = "Payment method is required.";
       return;
     }
 
@@ -98,8 +134,13 @@ export class MerchelloManualPaymentModalElement extends UmbModalBaseElement<
     const { error } = await MerchelloApi.recordManualPayment(invoiceId, {
       amount: this._amount,
       paymentMethod: this._paymentMethod,
-      description: this._description || undefined,
+      reference: this._reference.trim() || null,
+      dateReceived: this._dateReceived || null,
+      description: this._description.trim() || undefined,
+      idempotencyKey: this.#idempotencyKey,
     });
+
+    if (!this.isConnected) return;
 
     if (error) {
       this._errorMessage = error.message;
@@ -116,102 +157,186 @@ export class MerchelloManualPaymentModalElement extends UmbModalBaseElement<
     this.modalContext?.reject();
   }
 
+  private _handleAmountInput(e: Event): void {
+    const raw = (e.target as HTMLInputElement).value;
+    this._amountInput = raw;
+    const parsed = raw.trim() === "" ? 0 : Number(raw);
+    this._amount = Number.isFinite(parsed) ? parsed : 0;
+    const balanceDue = this.data?.balanceDue ?? 0;
+    if (this._amount <= balanceDue) {
+      this._confirmOverpayment = false;
+    }
+    this._errorMessage = null;
+  }
+
   override render() {
     const balanceDue = this.data?.balanceDue ?? 0;
     const currencyCode = this.data?.currencyCode;
     const currencySymbol = this.data?.currencySymbol;
+    const storeCurrencyCode = this.data?.storeCurrencyCode;
+    const storeCurrencySymbol = this.data?.storeCurrencySymbol;
+    const balanceDueInStoreCurrency = this.data?.balanceDueInStoreCurrency;
+    const isMultiCurrency = Boolean(
+      storeCurrencyCode &&
+      currencyCode &&
+      currencyCode.toUpperCase() !== storeCurrencyCode.toUpperCase()
+    );
+    const currencyStep = getCurrencyStep(currencyCode);
+    const isOverpayment = Number.isFinite(this._amount) && this._amount > balanceDue;
+    const overpaymentDelta = isOverpayment ? this._amount - balanceDue : 0;
+    const today = this._getTodayLocalDate();
 
     return html`
       <umb-body-layout headline="Record Manual Payment">
         <div id="main">
           ${this._errorMessage
             ? html`
-                <div class="error-message">
+                <div class="error-message" role="alert">
                   <uui-icon name="icon-alert"></uui-icon>
-                  ${this._errorMessage}
+                  <span>${this._errorMessage}</span>
                 </div>
               `
             : nothing}
 
           <div class="balance-info">
-            <span>Balance Due:</span>
-            <strong>${formatCurrency(balanceDue, currencyCode, currencySymbol)}</strong>
+            <span>Balance Due${currencyCode ? ` (${currencyCode})` : ""}:</span>
+            <div class="balance-values">
+              <strong>${formatCurrency(balanceDue, currencyCode, currencySymbol)}</strong>
+              ${isMultiCurrency && balanceDueInStoreCurrency != null && storeCurrencyCode
+                ? html`<small class="balance-store-equiv">≈ ${formatCurrency(balanceDueInStoreCurrency, storeCurrencyCode, storeCurrencySymbol)}</small>`
+                : nothing}
+            </div>
           </div>
 
-          <div class="form-field">
-            <label for="amount">Amount *</label>
-            <uui-input
-              id="amount"
-              type="number"
-              min="0.01"
-              max="${balanceDue}"
-              step="0.01"
-              .value=${String(this._amount)}
-              required
-              @input=${(e: Event) => {
-                this._amount = parseFloat((e.target as HTMLInputElement).value) || 0;
-              }}
-            ></uui-input>
-            ${this._amount > balanceDue
-              ? html`
-                  <div class="amount-warning" role="status" aria-live="polite">
-                    <uui-icon name="icon-alert"></uui-icon>
-                    <div class="amount-warning-content">
-                      <strong>Amount exceeds balance due.</strong>
-                      <p>Enter an amount up to ${formatCurrency(balanceDue, currencyCode, currencySymbol)}.</p>
-                    </div>
-                  </div>
-                `
-              : nothing}
-          </div>
+          <uui-box>
+            <uui-form>
+              <form id=${MANUAL_PAYMENT_FORM_ID} @submit=${this._handleSubmit}>
+                <uui-form-layout-item>
+                  <uui-label slot="label" for="amount" required>Amount${currencyCode ? ` (${currencyCode})` : ""}</uui-label>
+                  <uui-input
+                    id="amount"
+                    label="Amount${currencyCode ? ` (${currencyCode})` : ""}"
+                    type="number"
+                    min=${currencyStep}
+                    step=${currencyStep}
+                    .value=${this._amountInput}
+                    ?disabled=${this._isSaving}
+                    required
+                    @input=${this._handleAmountInput}
+                  >
+                    ${currencySymbol
+                      ? html`<span slot="prepend" style="padding: 0 8px; color: var(--uui-color-text-alt);">${currencySymbol}</span>`
+                      : nothing}
+                  </uui-input>
+                  ${isOverpayment
+                    ? html`
+                        <div class="amount-warning" role="status" aria-live="polite">
+                          <uui-icon name="icon-alert"></uui-icon>
+                          <div class="amount-warning-content">
+                            <strong>Amount exceeds balance due by ${formatCurrency(overpaymentDelta, currencyCode, currencySymbol)}.</strong>
+                            <p>Recording this payment will leave a Credit Due of ${formatCurrency(overpaymentDelta, currencyCode, currencySymbol)} on the invoice.</p>
+                            <uui-checkbox
+                              label="Confirm recording an overpayment"
+                              ?checked=${this._confirmOverpayment}
+                              ?disabled=${this._isSaving}
+                              @change=${(e: Event) => {
+                                this._confirmOverpayment = (e.target as HTMLInputElement).checked;
+                                this._errorMessage = null;
+                              }}
+                            >
+                              I intend to record an overpayment
+                            </uui-checkbox>
+                          </div>
+                        </div>
+                      `
+                    : nothing}
+                </uui-form-layout-item>
 
-          <div class="form-field">
-            <label for="paymentMethod">Payment Method *</label>
-            <uui-select
-              id="paymentMethod"
-              .options=${this._paymentMethodOptions}
-              ?disabled=${this._isLoadingOptions}
-              required
-              @change=${(e: Event) => {
-                this._paymentMethod = (e.target as HTMLSelectElement).value;
-              }}
-            ></uui-select>
-          </div>
+                <uui-form-layout-item>
+                  <uui-label slot="label" for="paymentMethod" required>Payment Method</uui-label>
+                  <uui-select
+                    id="paymentMethod"
+                    label="Payment method"
+                    .options=${this._paymentMethodOptions}
+                    ?disabled=${this._isLoadingOptions || this._isSaving}
+                    required
+                    @change=${(e: Event) => {
+                      this._paymentMethod = (e.target as HTMLSelectElement).value;
+                      this._errorMessage = null;
+                    }}
+                  ></uui-select>
+                </uui-form-layout-item>
 
-          <div class="form-field">
-            <label for="description">Description (Optional)</label>
-            <uui-textarea
-              id="description"
-              label="Description"
-              .value=${this._description}
-              placeholder="Add any notes about this payment..."
-              @input=${(e: Event) => {
-                this._description = (e.target as HTMLTextAreaElement).value;
-              }}
-            ></uui-textarea>
-          </div>
+                <uui-form-layout-item>
+                  <uui-label slot="label" for="reference">Reference Number</uui-label>
+                  <uui-input
+                    id="reference"
+                    label="Reference number"
+                    .value=${this._reference}
+                    placeholder="Check number, bank transfer reference, etc."
+                    maxlength="200"
+                    ?disabled=${this._isSaving}
+                    @input=${(e: Event) => {
+                      this._reference = (e.target as HTMLInputElement).value;
+                    }}
+                  ></uui-input>
+                </uui-form-layout-item>
+
+                <uui-form-layout-item>
+                  <uui-label slot="label" for="dateReceived">Date Received</uui-label>
+                  <uui-input
+                    id="dateReceived"
+                    label="Date received"
+                    type="date"
+                    max=${today}
+                    .value=${this._dateReceived}
+                    ?disabled=${this._isSaving}
+                    @input=${(e: Event) => {
+                      this._dateReceived = (e.target as HTMLInputElement).value;
+                    }}
+                  ></uui-input>
+                </uui-form-layout-item>
+
+                <uui-form-layout-item>
+                  <uui-label slot="label" for="description">Notes</uui-label>
+                  <uui-textarea
+                    id="description"
+                    label="Notes"
+                    .value=${this._description}
+                    maxlength="500"
+                    placeholder="Add any notes about this payment..."
+                    ?disabled=${this._isSaving}
+                    @input=${(e: Event) => {
+                      this._description = (e.target as HTMLTextAreaElement).value;
+                    }}
+                  ></uui-textarea>
+                </uui-form-layout-item>
+              </form>
+            </uui-form>
+          </uui-box>
         </div>
 
-        <div slot="actions">
-          <uui-button
-            label="Cancel"
-            look="secondary"
-            @click=${this._handleCancel}
-            ?disabled=${this._isSaving}
-          >
-            Cancel
-          </uui-button>
-          <uui-button
-            label="Record Payment"
-            look="primary"
-            color="positive"
-            @click=${this._handleSave}
-            ?disabled=${this._isSaving || this._amount <= 0}
-          >
-            ${this._isSaving ? html`<uui-loader-circle></uui-loader-circle>` : nothing}
-            Record Payment
-          </uui-button>
-        </div>
+        <uui-button
+          slot="actions"
+          label="Cancel"
+          look="secondary"
+          @click=${this._handleCancel}
+          ?disabled=${this._isSaving}
+        >
+          Cancel
+        </uui-button>
+        <uui-button
+          slot="actions"
+          type="submit"
+          form=${MANUAL_PAYMENT_FORM_ID}
+          label=${isOverpayment ? "Record Overpayment" : "Record Payment"}
+          look="primary"
+          color="positive"
+          ?disabled=${this._isSaving || this._isLoadingOptions || !Number.isFinite(this._amount) || this._amount <= 0 || (isOverpayment && !this._confirmOverpayment)}
+        >
+          ${this._isSaving ? html`<uui-loader-circle></uui-loader-circle>` : nothing}
+          ${isOverpayment ? "Record Overpayment" : "Record Payment"}
+        </uui-button>
       </umb-body-layout>
     `;
   }
@@ -246,6 +371,18 @@ export class MerchelloManualPaymentModalElement extends UmbModalBaseElement<
 
     .balance-info strong {
       font-size: 1.25rem;
+    }
+
+    .balance-values {
+      display: flex;
+      flex-direction: column;
+      align-items: flex-end;
+      gap: 2px;
+    }
+
+    .balance-store-equiv {
+      font-size: 0.75rem;
+      color: var(--uui-color-text-alt);
     }
 
     .form-field {

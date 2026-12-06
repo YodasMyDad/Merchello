@@ -45,7 +45,7 @@ public sealed class RoroParameterModelAnalyzer : DiagnosticAnalyzer
 
         context.ReportDiagnostic(Diagnostic.Create(
             DiagnosticDescriptors.RoroParameterModel,
-            method.Locations[0],
+            method.Locations.FirstOrDefault() ?? Location.None,
             method.ToDisplayString(),
             scalarCount));
     }

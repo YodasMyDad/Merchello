@@ -2,6 +2,51 @@ function getApi() {
     return window.MerchelloApi;
 }
 
+const SAFE_COLOR_REGEX = /^(?:#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{4}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})|rgba?\(\s*\d{1,3}(?:%|\b)(?:\s*,\s*|\s+)\d{1,3}(?:%|\b)(?:\s*,\s*|\s+)\d{1,3}(?:%|\b)(?:\s*(?:,|\/)\s*(?:0|1|0?\.\d+|\d{1,3}%))?\s*\)|hsla?\(\s*\d{1,3}(?:deg|rad|grad|turn)?(?:\s*,\s*|\s+)\d{1,3}%(?:\s*,\s*|\s+)\d{1,3}%(?:\s*(?:,|\/)\s*(?:0|1|0?\.\d+|\d{1,3}%))?\s*\)|transparent|[a-zA-Z]{3,24})$/;
+const ALLOWED_BORDER_STYLES = new Set(["none", "solid", "dashed", "dotted", "double"]);
+
+function buildSanitizedUpsellStyle(surfaceStyle, elementKey) {
+    const elStyle = surfaceStyle?.[elementKey];
+    if (!elStyle || typeof elStyle !== "object") return "";
+    const parts = [];
+    if (typeof elStyle.textColor === "string" && SAFE_COLOR_REGEX.test(elStyle.textColor.trim())) {
+        parts.push(`color: ${elStyle.textColor.trim()}`);
+    }
+    if (typeof elStyle.backgroundColor === "string" && SAFE_COLOR_REGEX.test(elStyle.backgroundColor.trim())) {
+        parts.push(`background-color: ${elStyle.backgroundColor.trim()}`);
+    }
+    if (typeof elStyle.borderColor === "string" && SAFE_COLOR_REGEX.test(elStyle.borderColor.trim())) {
+        parts.push(`border-color: ${elStyle.borderColor.trim()}`);
+    }
+    if (typeof elStyle.borderStyle === "string" && ALLOWED_BORDER_STYLES.has(elStyle.borderStyle.trim().toLowerCase())) {
+        parts.push(`border-style: ${elStyle.borderStyle.trim().toLowerCase()}`);
+    } else if (elStyle.borderColor || Number.isFinite(Number(elStyle.borderWidth))) {
+        parts.push("border-style: solid");
+    }
+    if (elStyle.borderWidth != null && Number.isFinite(Number(elStyle.borderWidth))) {
+        const width = Math.min(12, Math.max(0, Math.round(Number(elStyle.borderWidth))));
+        parts.push(`border-width: ${width}px`);
+    }
+    if (elStyle.borderRadius != null && Number.isFinite(Number(elStyle.borderRadius))) {
+        const radius = Math.min(64, Math.max(0, Math.round(Number(elStyle.borderRadius))));
+        parts.push(`border-radius: ${radius}px`);
+    }
+    return parts.join("; ");
+}
+
+function isSafeProductUrl(url) {
+    if (typeof url !== "string") return false;
+    const trimmed = url.trim();
+    if (!trimmed) return false;
+    if (trimmed.startsWith("/") && !trimmed.startsWith("//")) return true;
+    try {
+        const parsed = new URL(trimmed, window.location.origin);
+        return parsed.protocol === "https:" || parsed.protocol === "http:";
+    } catch {
+        return false;
+    }
+}
+
 export function registerProductPage(Alpine) {
     Alpine.data("productPage", (config) => ({
         selectedVariantId: config.selectedVariantId,
@@ -13,6 +58,8 @@ export function registerProductPage(Alpine) {
         productId: config.productId || null,
         upsellSuggestions: [],
         upsellsLoading: false,
+        trackedUpsellKeys: new Set(),
+        upsellRequestId: 0,
 
         mainSwiper: null,
         thumbsSwiper: null,
@@ -27,9 +74,13 @@ export function registerProductPage(Alpine) {
         googleAutoDiscount: config.googleAutoDiscount || null,
 
         get hasGoogleAutoDiscount() {
-            if (!this.googleAutoDiscount) return false;
+            if (!this.googleAutoDiscount || !this.selectedVariantId) return false;
+            const offerId = String(this.googleAutoDiscount.offerId || "").trim().toLowerCase();
+            if (!offerId || offerId !== String(this.selectedVariantId).trim().toLowerCase()) {
+                return false;
+            }
             const pageExpiry = new Date(this.googleAutoDiscount.pageExpiryUtc);
-            return pageExpiry > new Date();
+            return !Number.isNaN(pageExpiry.getTime()) && pageExpiry > new Date();
         },
 
         get googleAutoDiscountLabel() {
@@ -115,9 +166,16 @@ export function registerProductPage(Alpine) {
         },
 
         get displayTotalPrice() {
-            const base = this.hasGoogleAutoDiscount
-                ? this.googleAutoDiscount.discountedPrice
-                : this.displayPrice;
+            let base = this.displayPrice;
+            if (this.hasGoogleAutoDiscount) {
+                const activeCurrency = (Alpine.store("currency")?.code || "").toUpperCase();
+                const gadCurrency = (this.googleAutoDiscount.currencyCode || "").toUpperCase();
+                if (!activeCurrency || !gadCurrency || activeCurrency === gadCurrency) {
+                    base = this.googleAutoDiscount.discountedPrice;
+                } else {
+                    base = this.displayPrice * (1 - (this.googleAutoDiscount.discountPercentage || 0) / 100);
+                }
+            }
             const addonsTotal = this.selectedAddons.reduce((sum, addon) => sum + (addon.displayPrice || 0), 0);
             return base + addonsTotal;
         },
@@ -327,6 +385,7 @@ export function registerProductPage(Alpine) {
             const variant = this.variants.find((item) => item.variantOptionsKey === variantKey);
 
             if (variant) {
+                const variantChanged = this.selectedVariantId !== variant.id;
                 this.selectedVariantId = variant.id;
                 this.syncSelectedOptionsFromVariant(variant);
 
@@ -338,6 +397,10 @@ export function registerProductPage(Alpine) {
                 this.$nextTick(() => {
                     setTimeout(() => this.initGallerySwipers(), 50);
                 });
+
+                if (variantChanged) {
+                    void this.loadProductUpsells();
+                }
             }
         },
 
@@ -425,23 +488,38 @@ export function registerProductPage(Alpine) {
             }
         },
 
+        isSafeProductUrl(url) {
+            return isSafeProductUrl(url);
+        },
+
+        getUpsellStyle(suggestion, elementKey) {
+            return buildSanitizedUpsellStyle(suggestion?.displayStyles?.productPage, elementKey);
+        },
+
         async loadProductUpsells() {
-            if (!this.productId) return;
+            const targetId = this.selectedVariantId || this.productId;
+            if (!targetId) return;
 
             const api = getApi();
             if (!api) return;
 
+            const reqId = ++this.upsellRequestId;
             this.upsellsLoading = true;
             try {
-                const result = await api.upsells.getProductSuggestions(this.productId);
+                const result = await api.upsells.getProductSuggestions(targetId);
+                if (reqId !== this.upsellRequestId) return;
                 if (result.success) {
-                    this.upsellSuggestions = result.data || [];
+                    this.upsellSuggestions = (result.data || []).filter(
+                        (s) => (s.products && s.products.length > 0) || Boolean(s.message && s.message.trim())
+                    );
                     this.trackProductUpsellImpressions();
                 }
             } catch (error) {
                 console.error("Failed to load product upsells:", error);
             } finally {
-                this.upsellsLoading = false;
+                if (reqId === this.upsellRequestId) {
+                    this.upsellsLoading = false;
+                }
             }
         },
 
@@ -451,7 +529,10 @@ export function registerProductPage(Alpine) {
 
             const events = [];
             for (const suggestion of this.upsellSuggestions) {
-                for (const product of suggestion.products) {
+                for (const product of suggestion.products || []) {
+                    const key = `${suggestion.upsellRuleId}:${product.productId}`;
+                    if (this.trackedUpsellKeys.has(key)) continue;
+                    this.trackedUpsellKeys.add(key);
                     events.push({
                         upsellRuleId: suggestion.upsellRuleId,
                         eventType: "Impression",

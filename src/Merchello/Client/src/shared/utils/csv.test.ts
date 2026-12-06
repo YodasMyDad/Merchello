@@ -95,34 +95,54 @@ describe("csv utilities", () => {
       const result = generateCsv([], columns);
       expect(result).toBe('"Name, Full"');
     });
+
+    it("neutralizes spreadsheet formula injection prefixes", () => {
+      const columns: CsvColumn<{ value: string }>[] = [
+        { header: "Value", accessor: (item) => item.value },
+      ];
+      const data = [
+        { value: "=CMD|' /C calc'!A0" },
+        { value: "+1+1" },
+        { value: "-2+3" },
+        { value: "@SUM(A1:A2)" },
+        { value: "\t=1+1" },
+        { value: "\r=1+1" },
+      ];
+
+      const result = generateCsv(data, columns);
+      expect(result).toContain("'=CMD|' /C calc'!A0");
+      expect(result).toContain("'+1+1");
+      expect(result).toContain("'-2+3");
+      expect(result).toContain("'@SUM(A1:A2)");
+      expect(result).toContain("'\t=1+1");
+      expect(result).toContain(`"'\r=1+1"`);
+    });
   });
 
   describe("formatDateForCsv", () => {
-    it("formats date in DD/MM/YYYY format", () => {
+    it("formats date in ISO YYYY-MM-DD format", () => {
       const dateString = "2024-06-15T10:30:00Z";
       const result = formatDateForCsv(dateString);
 
-      const expected = new Date(dateString).toLocaleDateString("en-GB");
-
-      expect(result).toBe(expected);
+      expect(result).toBe("2024-06-15");
     });
 
     it("handles dates at start of year", () => {
       const dateString = "2024-01-01T00:00:00Z";
       const result = formatDateForCsv(dateString);
 
-      const expected = new Date(dateString).toLocaleDateString("en-GB");
-
-      expect(result).toBe(expected);
+      expect(result).toBe("2024-01-01");
     });
 
     it("handles dates at end of year", () => {
       const dateString = "2024-12-31T23:59:59Z";
       const result = formatDateForCsv(dateString);
 
-      const expected = new Date(dateString).toLocaleDateString("en-GB");
+      expect(result).toBe("2024-12-31");
+    });
 
-      expect(result).toBe(expected);
+    it("returns original input for invalid date strings", () => {
+      expect(formatDateForCsv("not-a-date")).toBe("not-a-date");
     });
   });
 });

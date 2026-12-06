@@ -35,6 +35,7 @@ export const MERCHELLO_ANALYTICS_ENTITY_TYPE = "merchello-analytics";
 export const MERCHELLO_DISCOUNTS_ENTITY_TYPE = "merchello-discounts";
 export const MERCHELLO_SUPPLIERS_ENTITY_TYPE = "merchello-suppliers";
 export const MERCHELLO_WAREHOUSES_ENTITY_TYPE = "merchello-warehouses";
+export const MERCHELLO_SHIPPING_ENTITY_TYPE = "merchello-shipping";
 export const MERCHELLO_EMAILS_ENTITY_TYPE = "merchello-emails";
 export const MERCHELLO_PROVIDERS_ENTITY_TYPE = "merchello-providers";
 export const MERCHELLO_WEBHOOKS_ENTITY_TYPE = "merchello-webhooks";

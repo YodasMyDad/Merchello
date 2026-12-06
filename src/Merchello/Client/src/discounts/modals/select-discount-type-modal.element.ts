@@ -1,6 +1,7 @@
 import { html, css } from "@umbraco-cms/backoffice/external/lit";
 import { customElement, state } from "@umbraco-cms/backoffice/external/lit";
 import { UmbModalBaseElement } from "@umbraco-cms/backoffice/modal";
+import { umbFocus } from "@umbraco-cms/backoffice/lit-element";
 import { modalLayoutStyles } from "@shared/styles/modal-layout.styles.js";
 import {
   DiscountCategory,
@@ -26,16 +27,16 @@ export class MerchelloSelectDiscountTypeModalElement extends UmbModalBaseElement
     if (this._selectedCategory === null) return;
 
     this.value = { selectedCategory: this._selectedCategory };
-    this.modalContext?.submit();
+    this._submitModal();
   }
 
   private _handleCancel(): void {
-    this.modalContext?.reject();
+    this._rejectModal();
   }
 
   override render() {
     return html`
-      <umb-body-layout headline="Create Discount">
+      <uui-dialog-layout headline="Create Discount">
         <div id="main">
           <p class="description">
             Select the type of discount you want to create.
@@ -43,9 +44,10 @@ export class MerchelloSelectDiscountTypeModalElement extends UmbModalBaseElement
 
           <div class="category-grid">
             ${DISCOUNT_CATEGORIES.map(
-              (cat) => html`
+              (cat, idx) => html`
                 <button
                   type="button"
+                  ${idx === 0 ? umbFocus() : ""}
                   aria-pressed=${this._selectedCategory === cat.category}
                   class="category-card ${this._selectedCategory === cat.category ? "selected" : ""}"
                   @click=${() => this._handleCategorySelect(cat.category)}
@@ -81,7 +83,7 @@ export class MerchelloSelectDiscountTypeModalElement extends UmbModalBaseElement
         >
           Continue
         </uui-button>
-      </umb-body-layout>
+      </uui-dialog-layout>
     `;
   }
 

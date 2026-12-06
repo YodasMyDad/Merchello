@@ -13,7 +13,7 @@ public class UpsellFactory
 {
     /// <summary>
     /// Creates a new UpsellRule from parameters.
-    /// Status is always Draft — activation is explicit via ActivateAsync().
+    /// Future-dated rules start as Scheduled; otherwise rules start as Draft until activated via ActivateAsync().
     /// </summary>
     public UpsellRule Create(CreateUpsellParameters parameters)
     {

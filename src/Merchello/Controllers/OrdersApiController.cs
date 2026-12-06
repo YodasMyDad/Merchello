@@ -87,13 +87,13 @@ public class OrdersApiController(
 
             if (creditCustomers.Count > 0)
             {
-                var exceededIds = new HashSet<Guid>();
-                foreach (var c in creditCustomers)
-                {
-                    var balance = await statementService.GetOutstandingBalanceAsync(c.Id, ct);
-                    if (balance.CreditLimitExceeded)
-                        exceededIds.Add(c.Id);
-                }
+                var balances = await statementService.GetOutstandingBalancesAsync(
+                    creditCustomers.Select(c => c.Id),
+                    ct);
+                var exceededIds = balances
+                    .Where(kvp => kvp.Value.CreditLimitExceeded)
+                    .Select(kvp => kvp.Key)
+                    .ToHashSet();
 
                 var invoiceCustomerMap = result.Items.ToDictionary(i => i.Id, i => i.CustomerId);
                 foreach (var item in items)
@@ -255,10 +255,30 @@ public class OrdersApiController(
         if (result.Messages.Any(m => m.ResultMessageType == ResultMessageType.Error))
         {
             var errorMessage = result.Messages.First(m => m.ResultMessageType == ResultMessageType.Error).Message;
+            if (errorMessage?.Contains("not found", StringComparison.OrdinalIgnoreCase) == true)
+            {
+                return NotFound(new CancelInvoiceResultDto
+                {
+                    Success = false,
+                    ErrorMessage = errorMessage
+                });
+            }
+
             return BadRequest(new CancelInvoiceResultDto
             {
                 Success = false,
                 ErrorMessage = errorMessage
+            });
+        }
+
+        var warningMessage = result.Messages
+            .FirstOrDefault(m => m.ResultMessageType == ResultMessageType.Warning)?.Message;
+        if (!string.IsNullOrWhiteSpace(warningMessage))
+        {
+            return BadRequest(new CancelInvoiceResultDto
+            {
+                Success = false,
+                ErrorMessage = warningMessage
             });
         }
 
@@ -286,7 +306,7 @@ public class OrdersApiController(
         // Get current backoffice user if available
         var currentUser = backOfficeSecurityAccessor.BackOfficeSecurity?.CurrentUser;
         var authorId = currentUser?.Key;
-        var authorName = currentUser?.Name;
+        var authorName = currentUser?.Name ?? currentUser?.Username;
 
         var result = await invoiceService.AddNoteAsync(new AddInvoiceNoteParameters
         {
@@ -433,7 +453,7 @@ public class OrdersApiController(
         // Get current backoffice user
         var currentUser = backOfficeSecurityAccessor.BackOfficeSecurity?.CurrentUser;
         var authorId = currentUser?.Key;
-        var authorName = currentUser?.Name;
+        var authorName = currentUser?.Name ?? currentUser?.Username;
 
         var result = await invoiceEditService.EditInvoiceAsync(new EditInvoiceParameters
         {
@@ -528,6 +548,50 @@ public class OrdersApiController(
     }
 
     /// <summary>
+    /// Retry a failed fulfilment submission for an order.
+    /// </summary>
+    [HttpPost("orders/{orderId:guid}/fulfillment/retry")]
+    [ProducesResponseType<RetryFulfillmentResultDto>(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    public async Task<IActionResult> RetryOrderFulfillment(Guid orderId, CancellationToken ct)
+    {
+        var result = await fulfilmentSubmissionService.RetryOrderAsync(orderId, ct);
+
+        if (CrudError(result) is { } error)
+        {
+            return error;
+        }
+
+        if (result.ResultObject == null)
+        {
+            return BadRequest("Order retry did not return an order result.");
+        }
+
+        var order = result.ResultObject;
+        var alreadySubmitted = result.Messages.Any(m =>
+            m.ResultMessageType == ResultMessageType.Warning &&
+            m.Message?.Contains("already been submitted", StringComparison.OrdinalIgnoreCase) == true);
+        var submitted = !alreadySubmitted && !string.IsNullOrWhiteSpace(order.FulfilmentProviderReference);
+        var message = result.Messages
+            .FirstOrDefault(m =>
+                m.ResultMessageType == ResultMessageType.Success ||
+                m.ResultMessageType == ResultMessageType.Warning)?.Message
+            ?? (alreadySubmitted
+                ? "Order has already been submitted to fulfilment."
+                : "Order submitted to fulfilment provider.");
+
+        return Ok(new RetryFulfillmentResultDto
+        {
+            OrderId = order.Id,
+            Submitted = submitted,
+            AlreadySubmitted = alreadySubmitted,
+            Message = message ?? string.Empty,
+            FulfilmentProviderReference = order.FulfilmentProviderReference
+        });
+    }
+
+    /// <summary>
     /// Create a shipment for an order
     /// </summary>
     [HttpPost("orders/{orderId:guid}/shipments")]
@@ -564,10 +628,8 @@ public class OrdersApiController(
 
         var result = await shipmentService.UpdateShipmentAsync(parameters, ct);
 
-        if (result.ResultObject == null)
-        {
-            return NotFound();
-        }
+        if (CrudError(result) is { } error) return error;
+        if (result.ResultObject == null) return NotFound("Shipment not found");
 
         var productImages = await GetProductImagesForShipment(result.ResultObject, ct);
         return Ok(ordersDtoMapper.MapToShipmentDetail(result.ResultObject, productImages));
@@ -586,18 +648,11 @@ public class OrdersApiController(
 
         var result = await shipmentService.UpdateShipmentStatusAsync(parameters, ct);
 
-        if (!result.Success)
-        {
-            if (result.ResultObject == null)
-            {
-                return NotFound();
-            }
-            var errorMessage = result.Messages.FirstOrDefault(m => m.ResultMessageType == ResultMessageType.Error)?.Message;
-            return BadRequest(new { error = errorMessage ?? "Failed to update shipment status" });
-        }
+        if (CrudError(result) is { } error) return error;
+        if (result.ResultObject == null) return NotFound("Shipment not found");
 
-        var productImages = await GetProductImagesForShipment(result.ResultObject!, ct);
-        return Ok(ordersDtoMapper.MapToShipmentDetail(result.ResultObject!, productImages));
+        var productImages = await GetProductImagesForShipment(result.ResultObject, ct);
+        return Ok(ordersDtoMapper.MapToShipmentDetail(result.ResultObject, productImages));
     }
 
     /// <summary>
@@ -639,7 +694,7 @@ public class OrdersApiController(
         // Get current backoffice user
         var currentUser = backOfficeSecurityAccessor.BackOfficeSecurity?.CurrentUser;
         var authorId = currentUser?.Key;
-        var authorName = currentUser?.Name;
+        var authorName = currentUser?.Name ?? currentUser?.Username;
 
         var result = await invoiceService.CreateManualOrderAsync(
             request,

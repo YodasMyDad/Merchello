@@ -4,10 +4,49 @@ const MILLISECONDS_IN_DAY = 1000 * 60 * 60 * 24;
 const UTC_SUFFIX_REGEX = /(?:[zZ]|[+-]\d{2}:\d{2})$/;
 
 /**
- * Format a number as currency using store settings.
- * Always includes thousand separators for consistency.
+ * Get the standard ISO 4217 decimal places for a currency code (e.g., JPY = 0, USD = 2, KWD = 3).
+ * @param currencyCode - ISO 4217 currency code. Falls back to store settings currency code.
+ * @returns Number of decimal places (0, 2, or 3; defaults to 2 if unrecognized)
+ */
+export function getCurrencyDecimalPlaces(currencyCode?: string): number {
+  const code = (currencyCode || getCurrencyCode() || "USD").trim().toUpperCase();
+  if (code.length !== 3) {
+    return 2;
+  }
+
+  try {
+    const resolved = new Intl.NumberFormat("en-US", {
+      style: "currency",
+      currency: code,
+    }).resolvedOptions();
+    if (typeof resolved.maximumFractionDigits === "number") {
+      return resolved.maximumFractionDigits;
+    }
+  } catch {
+    // Unknown currency code - fall back to 2 decimals
+  }
+
+  return 2;
+}
+
+/**
+ * Get the HTML number input step string matching a currency's minor unit precision
+ * (e.g., "1" for JPY, "0.01" for USD/GBP/EUR, "0.001" for KWD/BHD).
+ * @param currencyCode - ISO 4217 currency code. Falls back to store settings currency code.
+ */
+export function getCurrencyStep(currencyCode?: string): string {
+  const decimals = getCurrencyDecimalPlaces(currencyCode);
+  if (decimals <= 0) {
+    return "1";
+  }
+  return `0.${"0".repeat(decimals - 1)}1`;
+}
+
+/**
+ * Format a number as currency using ISO 4217 decimal precision and thousand separators.
+ * Honors zero-decimal (JPY, KRW) and three-decimal (BHD, KWD, OMR) currencies natively.
  * @param amount - The numeric amount to format
- * @param currencyCode - Optional currency code (e.g., "USD", "GBP"). Falls back to store settings.
+ * @param currencyCode - Optional currency code (e.g., "USD", "GBP", "JPY"). Falls back to store settings.
  * @param currencySymbol - Optional currency symbol. Only used if currencyCode fails.
  * @returns Formatted currency string with symbol and thousand separators
  */
@@ -18,15 +57,14 @@ export function formatCurrency(amount: number, currencyCode?: string, currencySy
     return new Intl.NumberFormat(undefined, {
       style: "currency",
       currency: code,
-      minimumFractionDigits: 2,
-      maximumFractionDigits: 2,
     }).format(amount);
   } catch {
-    // Fallback if currency code is invalid - still use thousand separators
+    // Fallback if currency code is invalid - still use thousand separators and currency precision
     const symbol = currencySymbol ?? getCurrencySymbol();
+    const decimals = getCurrencyDecimalPlaces(code);
     const formattedNumber = new Intl.NumberFormat(undefined, {
-      minimumFractionDigits: 2,
-      maximumFractionDigits: 2,
+      minimumFractionDigits: decimals,
+      maximumFractionDigits: decimals,
     }).format(amount);
     return `${symbol}${formattedNumber}`;
   }
@@ -75,7 +113,7 @@ export function formatRelativeDate(dateString: string): string {
     return `Today at ${formatTime(date, useUtc ? "UTC" : undefined)}`;
   } else if (diffDays === 1) {
     return `Yesterday at ${formatTime(date, useUtc ? "UTC" : undefined)}`;
-  } else if (diffDays < 7) {
+  } else if (diffDays > 1 && diffDays < 7) {
     return `${date.toLocaleDateString("en-US", { weekday: "long", timeZone: useUtc ? "UTC" : undefined })} at ${formatTime(date, useUtc ? "UTC" : undefined)}`;
   } else {
     return date.toLocaleDateString("en-US", {
@@ -153,5 +191,33 @@ export function formatPercent(value: number): string {
  */
 export function formatItemCount(count: number): string {
   return `${count} item${count !== 1 ? "s" : ""}`;
+}
+
+/**
+ * Validates and returns a safe http(s) URL string, or null if empty/unsafe (blocks javascript:, data:, etc.).
+ */
+export function getSafeHttpUrl(url: string | null | undefined): string | null {
+  if (!url) return null;
+  const trimmed = url.trim();
+  if (!trimmed) return null;
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol === "http:" || parsed.protocol === "https:") {
+      return parsed.href;
+    }
+  } catch {
+    // Invalid URL
+  }
+  return null;
+}
+
+/**
+ * Formats a Date into a local YYYY-MM-DD string suitable for <input type="date">.
+ */
+export function formatLocalDateInput(date: Date): string {
+  const year = date.getFullYear();
+  const month = String(date.getMonth() + 1).padStart(2, "0");
+  const day = String(date.getDate()).padStart(2, "0");
+  return `${year}-${month}-${day}`;
 }
 

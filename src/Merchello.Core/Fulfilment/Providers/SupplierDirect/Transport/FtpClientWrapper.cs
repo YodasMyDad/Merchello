@@ -129,7 +129,17 @@ public sealed class FtpClientWrapper : IFtpClient
         if (_disposed) return;
         _disposed = true;
 
-        await DisconnectAsync();
-        _client.Dispose();
+        try
+        {
+            await DisconnectAsync();
+        }
+        catch (Exception ex)
+        {
+            _logger.LogDebug(ex, "Error disconnecting FTP client for {Host} during dispose", _settings.Host);
+        }
+        finally
+        {
+            _client.Dispose();
+        }
     }
 }

@@ -240,9 +240,9 @@ public class ShipBobWebhookValidatorTests
     [Fact]
     public void Validate_WithFutureTimestamp_ReturnsFailed()
     {
-        // Arrange - 5 minutes in the future
+        // Arrange - 10 minutes in the future (beyond 5 minute tolerance)
         var body = """{"topic":"order.shipped","data":{}}""";
-        var timestamp = DateTimeOffset.UtcNow.AddMinutes(5).ToUnixTimeSeconds();
+        var timestamp = DateTimeOffset.UtcNow.AddMinutes(10).ToUnixTimeSeconds();
         var messageId = "msg_test";
 
         var signedPayload = $"{messageId}.{timestamp}.{body}";
@@ -261,6 +261,31 @@ public class ShipBobWebhookValidatorTests
         // Assert
         result.IsValid.ShouldBeFalse();
         result.ErrorMessage!.ShouldContain("future");
+    }
+
+    [Fact]
+    public void Validate_WithSmallFutureClockSkew_ReturnsSuccess()
+    {
+        // Arrange - 30 seconds in the future (within 5 minute tolerance)
+        var body = """{"topic":"order.shipped","data":{}}""";
+        var timestamp = DateTimeOffset.UtcNow.AddSeconds(30).ToUnixTimeSeconds();
+        var messageId = "msg_skew";
+
+        var signedPayload = $"{messageId}.{timestamp}.{body}";
+        var signature = ComputeHmacSha256(signedPayload, TestSecret);
+
+        var headers = new Dictionary<string, string>
+        {
+            [ShipBobWebhookValidator.SignatureHeader] = $"v1,{signature}",
+            [ShipBobWebhookValidator.TimestampHeader] = timestamp.ToString(),
+            [ShipBobWebhookValidator.MessageIdHeader] = messageId
+        };
+
+        // Act
+        var result = _validator.Validate(headers, body, TestSecret);
+
+        // Assert
+        result.IsValid.ShouldBeTrue();
     }
 
     [Fact]

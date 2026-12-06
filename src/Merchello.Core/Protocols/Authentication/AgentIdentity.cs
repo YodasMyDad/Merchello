@@ -6,7 +6,7 @@ namespace Merchello.Core.Protocols.Authentication;
 public class AgentIdentity
 {
     /// <summary>
-    /// Unique agent identifier.
+    /// Unique agent identifier (e.g., canonical UCP platform profile URI).
     /// </summary>
     public required string AgentId { get; init; }
 
@@ -21,9 +21,24 @@ public class AgentIdentity
     public required string Protocol { get; init; }
 
     /// <summary>
-    /// Capabilities the agent supports.
+    /// Protocol version declared by the platform profile (YYYY-MM-DD).
+    /// </summary>
+    public string? ProtocolVersion { get; init; }
+
+    /// <summary>
+    /// Capabilities the agent supports (reverse-domain capability names).
     /// </summary>
     public IReadOnlyList<string> Capabilities { get; init; } = [];
+
+    /// <summary>
+    /// Capability versions declared by the platform profile, keyed by reverse-domain name.
+    /// </summary>
+    public IReadOnlyDictionary<string, IReadOnlyList<string>>? CapabilityVersions { get; init; }
+
+    /// <summary>
+    /// Whether the platform declared supports_multi_group=true in its fulfillment config.
+    /// </summary>
+    public bool SupportsMultiGroupFulfillment { get; init; }
 
     /// <summary>
     /// When this identity expires, if applicable.

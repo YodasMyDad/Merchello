@@ -13,6 +13,11 @@ public class DiscountContext
     public Guid? CustomerId { get; set; }
 
     /// <summary>
+    /// Optional customer email address (used for guest per-customer usage limit checks).
+    /// </summary>
+    public string? CustomerEmail { get; set; }
+
+    /// <summary>
     /// The line items in the order.
     /// </summary>
     public List<DiscountContextLineItem> LineItems { get; set; } = [];
@@ -51,6 +56,12 @@ public class DiscountContext
     /// The customer's segment IDs for eligibility checking.
     /// </summary>
     public List<Guid>? CustomerSegmentIds { get; set; }
+
+    /// <summary>
+    /// Optional basket ID when evaluating checkout discounts (used to exclude
+    /// prior unpaid checkout invoices for the same basket during payment retries).
+    /// </summary>
+    public Guid? BasketId { get; set; }
 
     /// <summary>
     /// IDs of discounts already applied to the order.

@@ -1,4 +1,7 @@
+using System.Globalization;
+using System.Text;
 using System.Text.Json;
+using System.Xml;
 using System.Xml.Linq;
 using Merchello.Core.Accounting.Models;
 using Merchello.Core.Accounting.Services.Interfaces;
@@ -121,10 +124,13 @@ public class GoogleProductFeedGenerator(
             });
         }
 
-        var baseUrl = ResolveBaseUrl();
-        var storeCurrency = settings.Value.StoreCurrencyCode.ToUpperInvariant();
+        var effectiveMerchello = await ResolveEffectiveMerchelloSettingsAsync(cancellationToken);
+        var effectiveStore = effectiveMerchello.Store ?? settings.Value.Store ?? new StoreSettings();
+        var baseUrl = ResolveBaseUrl(effectiveStore);
+        var storeCurrency = effectiveMerchello.StoreCurrencyCode.ToUpperInvariant();
         var feedCurrency = feed.CurrencyCode.ToUpperInvariant();
-        var storeName = ResolveStoreName();
+        var storeName = ResolveStoreName(effectiveStore);
+        var mediaUrlCache = new Dictionary<string, string?>(StringComparer.OrdinalIgnoreCase);
 
         var conversionRate = 1m;
         if (!string.Equals(storeCurrency, feedCurrency, StringComparison.OrdinalIgnoreCase))
@@ -200,9 +206,9 @@ public class GoogleProductFeedGenerator(
 
         XNamespace g = "http://base.google.com/ns/1.0";
         var channel = new XElement("channel",
-            new XElement("title", storeName),
-            new XElement("link", baseUrl),
-            new XElement("description", $"{storeName} Google Shopping Feed"));
+            new XElement("title", SanitizeXmlText(storeName)),
+            new XElement("link", SanitizeXmlText(baseUrl)),
+            new XElement("description", SanitizeXmlText($"{storeName} Google Shopping Feed")));
 
         var generatedItems = new List<ProductFeedGeneratedItem>(filteredProducts.Count);
 
@@ -215,13 +221,13 @@ public class GoogleProductFeedGenerator(
             var title = ResolveTitle(product, root) ?? product.Id.ToString();
             var description = ResolveDescription(product, root) ?? product.Id.ToString();
             var link = BuildProductLink(baseUrl, root.RootUrl, product.Url);
-            var (imageLink, additionalImageLinks) = ResolveImageLinks(baseUrl, product, root);
+            var (imageLink, additionalImageLinks) = ResolveImageLinks(baseUrl, product, root, mediaUrlCache);
             var availability = ResolveAvailability(product);
             var condition = NormalizeCondition(
                 FirstNonEmpty(product.ShoppingFeedCondition, root.ShoppingFeedCondition, "new"),
                 product.Id,
                 warnings);
-            var brand = ResolveBrand(product, root);
+            var brand = ResolveBrand(product, root, storeName);
 
             if (string.IsNullOrWhiteSpace(link))
             {
@@ -239,16 +245,16 @@ public class GoogleProductFeedGenerator(
             var hasValidSale = product.OnSale && product.PreviousPrice.HasValue && product.PreviousPrice.Value > product.Price;
 
             item.Add(new XElement(g + "id", product.Id.ToString()));
-            item.Add(new XElement(g + "title", title));
-            item.Add(new XElement(g + "description", description));
-            item.Add(new XElement(g + "link", link));
+            item.Add(new XElement(g + "title", SanitizeXmlText(title)));
+            item.Add(new XElement(g + "description", SanitizeXmlText(description)));
+            item.Add(new XElement(g + "link", SanitizeXmlText(link)));
             if (!string.IsNullOrWhiteSpace(imageLink))
             {
-                item.Add(new XElement(g + "image_link", imageLink));
+                item.Add(new XElement(g + "image_link", SanitizeXmlText(imageLink)));
             }
             foreach (var additionalImageLink in additionalImageLinks)
             {
-                item.Add(new XElement(g + "additional_image_link", additionalImageLink));
+                item.Add(new XElement(g + "additional_image_link", SanitizeXmlText(additionalImageLink)));
             }
 
             item.Add(new XElement(g + "availability", availability));
@@ -275,14 +281,14 @@ public class GoogleProductFeedGenerator(
             {
                 var cogsRatio = product.CostOfGoods / product.Price;
 
-                // Google requires COGS between 5% and 95% of price
+                // Google requires COGS between 5% and 95% of price; COGS is always tax-exclusive
                 if (cogsRatio >= 0.05m && cogsRatio <= 0.95m)
                 {
                     var cogsFormatted = await ResolveDisplayPriceAsync(
                         product.CostOfGoods,
                         root.TaxGroupId,
                         feed.CountryCode,
-                        taxInclusive,
+                        taxInclusive: false,
                         conversionRate,
                         feedCurrency,
                         taxRatesByGroup,
@@ -307,12 +313,12 @@ public class GoogleProductFeedGenerator(
 
             if (!string.IsNullOrWhiteSpace(product.Gtin))
             {
-                item.Add(new XElement(g + "gtin", product.Gtin));
+                item.Add(new XElement(g + "gtin", SanitizeXmlText(product.Gtin)));
             }
 
             if (!string.IsNullOrWhiteSpace(product.SupplierSku))
             {
-                item.Add(new XElement(g + "mpn", product.SupplierSku));
+                item.Add(new XElement(g + "mpn", SanitizeXmlText(product.SupplierSku)));
             }
 
             if (string.IsNullOrWhiteSpace(product.Gtin) && string.IsNullOrWhiteSpace(product.SupplierSku))
@@ -322,12 +328,12 @@ public class GoogleProductFeedGenerator(
 
             if (!string.IsNullOrWhiteSpace(brand))
             {
-                item.Add(new XElement(g + "brand", brand));
+                item.Add(new XElement(g + "brand", SanitizeXmlText(brand)));
             }
 
             if (!string.IsNullOrWhiteSpace(root.GoogleShoppingFeedCategory))
             {
-                item.Add(new XElement(g + "google_product_category", root.GoogleShoppingFeedCategory));
+                item.Add(new XElement(g + "google_product_category", SanitizeXmlText(root.GoogleShoppingFeedCategory)));
             }
 
             if (variantCountByRoot.TryGetValue(product.ProductRootId, out var rootCount) && rootCount > 1)
@@ -395,7 +401,7 @@ public class GoogleProductFeedGenerator(
 
             foreach (var promotionId in promotionIds)
             {
-                item.Add(new XElement(g + "promotion_id", promotionId));
+                item.Add(new XElement(g + "promotion_id", SanitizeXmlText(promotionId)));
             }
 
             generatedItems.Add(new ProductFeedGeneratedItem
@@ -446,7 +452,23 @@ public class GoogleProductFeedGenerator(
             await db.Discounts
                 .AsNoTracking()
                 .Where(d => d.ShowInFeed)
-                .ToListAsync(cancellationToken));
+                .ToListAsync(cancellationToken)) ?? [];
+
+        var limitedIds = discounts
+            .Where(d => d.TotalUsageLimit.HasValue)
+            .Select(d => d.Id)
+            .ToList();
+
+        var usageCountsByDiscountId = limitedIds.Count > 0
+            ? await scope.ExecuteWithContextAsync(async db =>
+                await db.DiscountUsages
+                    .AsNoTracking()
+                    .Where(u => limitedIds.Contains(u.DiscountId) &&
+                                !db.Invoices.Any(i => i.Id == u.InvoiceId && (i.IsDeleted || i.IsCancelled)))
+                    .GroupBy(u => u.DiscountId)
+                    .Select(g => new { DiscountId = g.Key, Count = g.Count() })
+                    .ToDictionaryAsync(x => x.DiscountId, x => x.Count, cancellationToken)) ?? []
+            : new Dictionary<Guid, int>();
         scope.Complete();
 
         foreach (var discount in discounts)
@@ -462,6 +484,19 @@ public class GoogleProductFeedGenerator(
             }
 
             if (discount.EndsAt.HasValue && discount.EndsAt.Value < now)
+            {
+                continue;
+            }
+
+            // Skip discounts that have exhausted their total usage limit
+            if (discount.TotalUsageLimit.HasValue &&
+                usageCountsByDiscountId.GetValueOrDefault(discount.Id, 0) >= discount.TotalUsageLimit.Value)
+            {
+                continue;
+            }
+
+            // Skip customer-restricted discounts (Google Shopping promotions must be publicly redeemable)
+            if (discount.EligibilityRules.Any(r => r.EligibilityType != DiscountEligibilityType.AllCustomers))
             {
                 continue;
             }
@@ -493,7 +528,15 @@ public class GoogleProductFeedGenerator(
                 EndsAtUtc = discount.EndsAt,
                 Priority = discount.Priority,
                 PercentOff = discount.ValueType == DiscountValueType.Percentage ? discount.Value : null,
-                AmountOff = discount.ValueType == DiscountValueType.FixedAmount ? discount.Value : null
+                AmountOff = discount.ValueType == DiscountValueType.FixedAmount ? discount.Value : null,
+                MinimumPurchaseAmount = discount.RequirementType == DiscountRequirementType.MinimumPurchaseAmount &&
+                                        discount.RequirementValue is > 0m
+                    ? discount.RequirementValue
+                    : null,
+                MinimumPurchaseQuantity = discount.RequirementType == DiscountRequirementType.MinimumQuantity &&
+                                          discount.RequirementValue is > 0m
+                    ? (int)Math.Ceiling(discount.RequirementValue.Value)
+                    : null
             };
 
             foreach (var product in products)
@@ -669,7 +712,24 @@ public class GoogleProductFeedGenerator(
                 return null;
             }
 
-            return await resolver.ResolveAsync(context, args, cancellationToken);
+            try
+            {
+                return await resolver.ResolveAsync(context, args, cancellationToken);
+            }
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+            {
+                throw;
+            }
+            catch (Exception ex)
+            {
+                logger.LogWarning(
+                    ex,
+                    "Product feed resolver '{ResolverAlias}' failed for product {ProductId}",
+                    resolverAlias,
+                    context.Product.Id);
+                warnings.Add($"Resolver '{resolverAlias}' failed for product {context.Product.Id}: {ex.Message}");
+                return null;
+            }
         }
 
         return staticValue;
@@ -699,18 +759,48 @@ public class GoogleProductFeedGenerator(
         }
 
         var converted = currencyService.Round(price * conversionRate, feedCurrency);
-        return $"{converted:0.00} {feedCurrency}";
+        var decimalPlaces = currencyService.GetDecimalPlaces(feedCurrency);
+        return $"{converted.ToString($"F{decimalPlaces}", CultureInfo.InvariantCulture)} {feedCurrency}";
     }
 
-    private string ResolveBaseUrl()
+    private string ResolveBaseUrl(StoreSettings effectiveStore)
     {
+        if (TryNormalizeHttpUrl(effectiveStore.WebsiteUrl, out var configuredStoreUrl))
+        {
+            return configuredStoreUrl;
+        }
+
+        if (TryNormalizeHttpUrl(settings.Value.Store?.WebsiteUrl, out var appSettingsUrl))
+        {
+            return appSettingsUrl;
+        }
+
         var request = httpContextAccessor.HttpContext?.Request;
         if (request != null && request.Host.HasValue)
         {
             return $"{request.Scheme}://{request.Host}{request.PathBase}".TrimEnd('/');
         }
 
-        return ResolveStoreWebsiteUrl()?.TrimEnd('/') ?? "https://localhost";
+        return "https://localhost";
+    }
+
+    private static bool TryNormalizeHttpUrl(string? value, out string normalized)
+    {
+        normalized = string.Empty;
+        if (string.IsNullOrWhiteSpace(value))
+        {
+            return false;
+        }
+
+        if (Uri.TryCreate(value.Trim(), UriKind.Absolute, out var uri) &&
+            (string.Equals(uri.Scheme, Uri.UriSchemeHttp, StringComparison.OrdinalIgnoreCase) ||
+             string.Equals(uri.Scheme, Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase)))
+        {
+            normalized = uri.ToString().TrimEnd('/');
+            return true;
+        }
+
+        return false;
     }
 
     private static string? FirstNonEmpty(params string?[] values)
@@ -779,7 +869,11 @@ public class GoogleProductFeedGenerator(
         return trimmed;
     }
 
-    private (string? ImageLink, List<string> AdditionalImageLinks) ResolveImageLinks(string baseUrl, Product product, ProductRoot root)
+    private (string? ImageLink, List<string> AdditionalImageLinks) ResolveImageLinks(
+        string baseUrl,
+        Product product,
+        ProductRoot root,
+        Dictionary<string, string?> mediaUrlCache)
     {
         var imageReferences = new List<string>();
         AddImageReferences(imageReferences, product.Images);
@@ -799,7 +893,7 @@ public class GoogleProductFeedGenerator(
 
         foreach (var imageReference in imageReferences)
         {
-            var resolved = ResolveImageReference(baseUrl, imageReference);
+            var resolved = ResolveImageReference(baseUrl, imageReference, mediaUrlCache);
             if (string.IsNullOrWhiteSpace(resolved))
             {
                 continue;
@@ -825,18 +919,26 @@ public class GoogleProductFeedGenerator(
         return (mainImageLink, additionalImageLinks);
     }
 
-    private string? ResolveImageReference(string baseUrl, string imageReference)
+    private string? ResolveImageReference(
+        string baseUrl,
+        string imageReference,
+        Dictionary<string, string?> mediaUrlCache)
     {
-        var resolved = mediaUrlResolver.ResolveMediaUrl(imageReference);
-        if (string.IsNullOrWhiteSpace(resolved))
+        if (!mediaUrlCache.TryGetValue(imageReference, out var resolved))
         {
-            // Only use raw value if it is already a URL/path. Never emit unresolved GUIDs.
-            if (imageReference.StartsWith("/", StringComparison.Ordinal) ||
-                imageReference.StartsWith("http://", StringComparison.OrdinalIgnoreCase) ||
-                imageReference.StartsWith("https://", StringComparison.OrdinalIgnoreCase))
+            resolved = mediaUrlResolver.ResolveMediaUrl(imageReference);
+            if (string.IsNullOrWhiteSpace(resolved))
             {
-                resolved = imageReference;
+                // Only use raw value if it is already a URL/path. Never emit unresolved GUIDs.
+                if (imageReference.StartsWith("/", StringComparison.Ordinal) ||
+                    imageReference.StartsWith("http://", StringComparison.OrdinalIgnoreCase) ||
+                    imageReference.StartsWith("https://", StringComparison.OrdinalIgnoreCase))
+                {
+                    resolved = imageReference;
+                }
             }
+
+            mediaUrlCache[imageReference] = resolved;
         }
 
         return string.IsNullOrWhiteSpace(resolved)
@@ -874,7 +976,7 @@ public class GoogleProductFeedGenerator(
         return hasStock ? "in_stock" : "out_of_stock";
     }
 
-    private string ResolveBrand(Product product, ProductRoot root)
+    private static string ResolveBrand(Product product, ProductRoot root, string storeName)
     {
         var configuredBrand = FirstNonEmpty(product.ShoppingFeedBrand, root.ShoppingFeedBrand);
         if (!string.IsNullOrWhiteSpace(configuredBrand))
@@ -896,14 +998,31 @@ public class GoogleProductFeedGenerator(
             .Select(x => x.Warehouse?.Supplier?.Name)
             .FirstOrDefault(n => !string.IsNullOrWhiteSpace(n));
 
-        return firstSupplier ?? ResolveStoreName();
+        return firstSupplier ?? storeName;
     }
 
-    private string ResolveStoreName() =>
-        _storeSettingsService?.GetRuntimeSettings().Merchello.Store.Name ?? settings.Value.Store.Name ?? "Merchello";
+    private async Task<MerchelloSettings> ResolveEffectiveMerchelloSettingsAsync(CancellationToken cancellationToken)
+    {
+        var fallback = settings.Value;
+        if (_storeSettingsService == null)
+        {
+            return fallback;
+        }
 
-    private string? ResolveStoreWebsiteUrl() =>
-        _storeSettingsService?.GetRuntimeSettings().Merchello.Store.WebsiteUrl ?? settings.Value.Store.WebsiteUrl;
+        try
+        {
+            var runtime = await _storeSettingsService.GetRuntimeSettingsAsync(cancellationToken);
+            return runtime.Merchello ?? fallback;
+        }
+        catch (Exception ex)
+        {
+            logger.LogWarning(ex, "Failed to resolve DB-backed store settings for product feed generator; falling back to appsettings.");
+            return fallback;
+        }
+    }
+
+    private string ResolveStoreName(StoreSettings effectiveStore) =>
+        FirstNonEmpty(effectiveStore.Name, settings.Value.Store?.Name, "Merchello")!;
 
     private static string? InferOptionValue(Product product, string optionTypeAlias)
     {
@@ -911,28 +1030,76 @@ public class GoogleProductFeedGenerator(
             .Where(o => o.IsVariant && string.Equals(o.OptionTypeAlias, optionTypeAlias, StringComparison.OrdinalIgnoreCase))
             .ToList();
 
-        if (options.Count == 0 || string.IsNullOrWhiteSpace(product.Name))
+        if (options.Count == 0)
         {
             return null;
         }
+
+        var selectedValueIds = ParseVariantOptionValueIds(product.VariantOptionsKey);
+        if (selectedValueIds.Count > 0)
+        {
+            foreach (var option in options)
+            {
+                var matched = option.ProductOptionValues
+                    .OrderBy(v => v.SortOrder)
+                    .FirstOrDefault(v => selectedValueIds.Contains(v.Id) && !string.IsNullOrWhiteSpace(v.Name));
+
+                if (matched != null)
+                {
+                    return matched.Name!.Trim();
+                }
+            }
+
+            return null;
+        }
+
+        if (string.IsNullOrWhiteSpace(product.Name))
+        {
+            return null;
+        }
+
+        // Legacy fallback when VariantOptionsKey is empty: match whole tokens rather than arbitrary substrings
+        var nameTokens = product.Name
+            .Split([' ', '-', '/', ',', '(', ')', '|', ':'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
 
         foreach (var option in options)
         {
             foreach (var value in option.ProductOptionValues.OrderBy(v => v.SortOrder))
             {
-                if (string.IsNullOrWhiteSpace(value.Name))
+                var candidate = value.Name?.Trim();
+                if (string.IsNullOrWhiteSpace(candidate))
                 {
                     continue;
                 }
 
-                if (product.Name.Contains(value.Name, StringComparison.OrdinalIgnoreCase))
+                if (string.Equals(product.Name.Trim(), candidate, StringComparison.OrdinalIgnoreCase) ||
+                    nameTokens.Any(token => string.Equals(token, candidate, StringComparison.OrdinalIgnoreCase)))
                 {
-                    return value.Name;
+                    return candidate;
                 }
             }
         }
 
         return null;
+    }
+
+    private static HashSet<Guid> ParseVariantOptionValueIds(string? variantOptionsKey)
+    {
+        var ids = new HashSet<Guid>();
+        if (string.IsNullOrWhiteSpace(variantOptionsKey))
+        {
+            return ids;
+        }
+
+        foreach (var part in variantOptionsKey.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+        {
+            if (Guid.TryParse(part, out var id) && id != Guid.Empty)
+            {
+                ids.Add(id);
+            }
+        }
+
+        return ids;
     }
 
     private string? ResolveShippingLabel(
@@ -989,12 +1156,47 @@ public class GoogleProductFeedGenerator(
 
     private static void AddOptionalElement(XElement parent, XName name, string? value)
     {
-        if (string.IsNullOrWhiteSpace(value))
+        var sanitized = SanitizeXmlText(value)?.Trim();
+        if (string.IsNullOrWhiteSpace(sanitized))
         {
             return;
         }
 
-        parent.Add(new XElement(name, value.Trim()));
+        parent.Add(new XElement(name, sanitized));
+    }
+
+    private static string SanitizeXmlText(string? value)
+    {
+        if (string.IsNullOrEmpty(value))
+        {
+            return string.Empty;
+        }
+
+        StringBuilder? builder = null;
+        for (var i = 0; i < value.Length; i++)
+        {
+            var c = value[i];
+            if (char.IsHighSurrogate(c) &&
+                i + 1 < value.Length &&
+                char.IsLowSurrogate(value[i + 1]) &&
+                XmlConvert.IsXmlSurrogatePair(value[i + 1], c))
+            {
+                builder?.Append(c);
+                builder?.Append(value[i + 1]);
+                i++;
+                continue;
+            }
+
+            if (XmlConvert.IsXmlChar(c))
+            {
+                builder?.Append(c);
+                continue;
+            }
+
+            builder ??= new StringBuilder(value, 0, i, value.Length);
+        }
+
+        return builder?.ToString() ?? value;
     }
 
     private static string? BuildProductLink(string baseUrl, string? rootUrl, string? variantUrl)

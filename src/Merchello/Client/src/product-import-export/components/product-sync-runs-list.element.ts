@@ -38,6 +38,8 @@ export class MerchelloProductSyncRunsListElement extends UmbElementMixin(LitElem
   #notificationContext?: UmbNotificationContext;
   #pollTimer: ReturnType<typeof setInterval> | null = null;
   #isConnected = false;
+  #reloadRequestId = 0;
+  #issuesRequestId = 0;
 
   constructor() {
     super();
@@ -52,10 +54,11 @@ export class MerchelloProductSyncRunsListElement extends UmbElementMixin(LitElem
     this.reload();
 
     this.#pollTimer = setInterval(() => {
+      if (this._isLoading || this._isRefreshing) return;
       const hasActiveRun = this._runs.some((run) =>
         run.status === ProductSyncRunStatus.Queued || run.status === ProductSyncRunStatus.Running);
       if (hasActiveRun) {
-        this.reload(true);
+        void this.reload(true);
       }
     }, 5000);
   }
@@ -71,6 +74,8 @@ export class MerchelloProductSyncRunsListElement extends UmbElementMixin(LitElem
   }
 
   public async reload(silent = false): Promise<void> {
+    const requestId = ++this.#reloadRequestId;
+
     if (silent) {
       this._isRefreshing = true;
     } else {
@@ -91,7 +96,7 @@ export class MerchelloProductSyncRunsListElement extends UmbElementMixin(LitElem
     }
 
     const { data, error } = await MerchelloApi.getProductSyncRuns(params);
-    if (!this.#isConnected) return;
+    if (!this.#isConnected || requestId !== this.#reloadRequestId) return;
 
     if (error || !data) {
       this._errorMessage = error?.message ?? "Unable to load run history.";
@@ -139,6 +144,7 @@ export class MerchelloProductSyncRunsListElement extends UmbElementMixin(LitElem
   }
 
   private async _loadIssues(runId: string): Promise<void> {
+    const requestId = ++this.#issuesRequestId;
     this._loadingIssuesRunId = runId;
 
     const params: ProductSyncIssueQueryParams = {
@@ -147,7 +153,7 @@ export class MerchelloProductSyncRunsListElement extends UmbElementMixin(LitElem
     };
 
     const { data, error } = await MerchelloApi.getProductSyncRunIssues(runId, params);
-    if (!this.#isConnected) return;
+    if (!this.#isConnected || requestId !== this.#issuesRequestId) return;
 
     if (error || !data) {
       this._issuesByRun = {
@@ -173,6 +179,7 @@ export class MerchelloProductSyncRunsListElement extends UmbElementMixin(LitElem
   }
 
   private async _downloadExport(run: ProductSyncRunDto): Promise<void> {
+    if (this._downloadingRunId) return;
     this._downloadingRunId = run.id;
     const { blob, fileName, error } = await MerchelloApi.downloadProductSyncExport(run.id);
     this._downloadingRunId = null;

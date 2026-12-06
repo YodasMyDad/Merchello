@@ -65,10 +65,19 @@ public class CheckoutMemberService(
     /// <inheritdoc />
     public async Task<SignInResultDto> SignInAsync(string email, string password, CancellationToken ct = default)
     {
+        const string genericError = "Invalid email or password";
+
         var member = await memberManager.FindByEmailAsync(email);
         if (member == null)
         {
-            return new SignInResultDto { Success = false, ErrorMessage = "Account not found" };
+            var failedAttemptsForUnknown = IncrementFailedAttempts(email);
+            return new SignInResultDto
+            {
+                Success = false,
+                FailedAttempts = failedAttemptsForUnknown,
+                ShowForgotPassword = failedAttemptsForUnknown >= MaxFailedAttemptsBeforeForgotPassword,
+                ErrorMessage = genericError
+            };
         }
 
         var signInResult = await memberSignInManager.PasswordSignInAsync(
@@ -87,9 +96,7 @@ public class CheckoutMemberService(
             Success = false,
             FailedAttempts = failedAttempts,
             ShowForgotPassword = failedAttempts >= MaxFailedAttemptsBeforeForgotPassword,
-            ErrorMessage = signInResult.IsLockedOut
-                ? "Account locked. Please try again later or reset your password."
-                : "Invalid password"
+            ErrorMessage = genericError
         };
     }
 
@@ -103,12 +110,16 @@ public class CheckoutMemberService(
         var existingMember = await memberManager.FindByEmailAsync(parameters.Email);
         if (existingMember != null)
         {
-            // Validate password before linking — prevents account hijacking
-            var passwordValid = await memberManager.CheckPasswordAsync(existingMember, parameters.Password);
-            if (!passwordValid) return null;
+            // Validate password via PasswordSignInAsync with lockout enforcement to prevent account hijacking and brute-force
+            var signInResult = await memberSignInManager.PasswordSignInAsync(
+                existingMember.UserName!,
+                parameters.Password,
+                isPersistent: false,
+                lockoutOnFailure: true);
+
+            if (!signInResult.Succeeded) return null;
 
             await EnsureMemberInGroupAsync(existingMember);
-            await memberSignInManager.SignInAsync(existingMember, isPersistent: false);
             return existingMember.Key;
         }
 
@@ -331,7 +342,7 @@ public class CheckoutMemberService(
             return new ValidateResetTokenResultDto
             {
                 IsValid = false,
-                ErrorMessage = "This reset link has expired or is invalid. Please request a new one."
+                ErrorMessage = "Invalid or expired reset link."
             };
         }
 
@@ -374,18 +385,27 @@ public class CheckoutMemberService(
 
         if (!resetResult.Succeeded)
         {
-            var errorMessage = resetResult.Errors.FirstOrDefault()?.Description
-                ?? "Unable to reset password. The link may have expired.";
-
             return new ResetPasswordResultDto
             {
                 Success = false,
-                ErrorMessage = errorMessage
+                ErrorMessage = "Invalid or expired reset link."
             };
         }
 
         logger.LogInformation("Password reset completed for member: {Email}", parameters.Email);
 
         return new ResetPasswordResultDto { Success = true };
+    }
+
+    /// <inheritdoc />
+    public async Task<Guid?> GetCurrentMemberKeyAsync(CancellationToken ct = default)
+    {
+        if (!memberManager.IsLoggedIn())
+        {
+            return null;
+        }
+
+        var member = await memberManager.GetCurrentMemberAsync();
+        return member?.Key;
     }
 }

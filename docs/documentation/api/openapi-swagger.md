@@ -1,113 +1,71 @@
 # OpenAPI / Swagger Documentation
 
-Merchello exposes two OpenAPI (Swagger) documents that describe its API surface. You can use these to explore endpoints interactively, generate client SDKs, or integrate with API testing tools.
+Merchello registers two OpenAPI (Swagger) documents in Umbraco's Swagger UI for interactive exploration, Postman/Insomnia import, and client SDK generation.
 
 ---
 
-## Available Swagger Documents
+## Registered Swagger Documents
 
-Merchello registers two separate Swagger documents, each covering a different audience:
+| Document ID | Title | Version | Base path(s) | Auth |
+| --- | --- | --- | --- | --- |
+| `merchello` | Merchello Backoffice API | `1.0` | `/umbraco/api/v1` | Umbraco backoffice OAuth (`MerchelloOperationSecurityFilter`) |
+| `merchello-storefront` | Merchello Storefront API | `1.0` | `/api/merchello/storefront`, `/api/merchello/checkout`, `/api/merchello/feeds` | Mostly anonymous (some member endpoints) |
 
-### 1. Backoffice API (`merchello`)
+**Swagger UI:** `https://yourdomain.com/umbraco/swagger` (select **Merchello Backoffice API** or **Merchello Storefront API** from the top dropdown alongside Umbraco's core documents).
 
-- **Title:** Merchello Backoffice API
-- **Version:** 1.0
-- **Covers:** All admin/management endpoints (products, orders, customers, payments, providers, settings, reporting, etc.)
-- **Authentication:** Requires Umbraco backoffice session
-- **Base path:** `/umbraco/api/v1`
+**OpenAPI JSON specs:**
 
-### 2. Storefront API (`merchello-storefront`)
-
-- **Title:** Merchello Storefront API
-- **Version:** 1.0
-- **Description:** Public checkout and storefront endpoints for headless clients
-- **Covers:** Basket operations, checkout flow, storefront context, payment processing, upsells, downloads
-- **Authentication:** Most endpoints are anonymous; some require member authentication
-- **Base paths:** `/api/merchello/storefront`, `/api/merchello/checkout`, `/api/merchello/downloads`
-
----
-
-## Accessing Swagger UI
-
-Swagger UI is available through Umbraco's built-in Swagger integration. The URLs follow Umbraco's standard pattern:
-
-```
-https://yourdomain.com/umbraco/swagger
-```
-
-From the Swagger UI, use the document selector dropdown at the top of the page to switch between:
-
-- **merchello** -- the backoffice API
-- **merchello-storefront** -- the public storefront API
-
-> **Note:** Umbraco registers its own API documents alongside Merchello's. You will see Umbraco's core API documents in the dropdown as well. Look for the ones prefixed with "Merchello" in the title.
-
----
-
-## OpenAPI JSON URLs
-
-You can access the raw OpenAPI JSON specifications at:
-
-```
+```text
 https://yourdomain.com/umbraco/swagger/merchello/swagger.json
 https://yourdomain.com/umbraco/swagger/merchello-storefront/swagger.json
 ```
 
-These are useful for:
-
-- **Client SDK generation** with tools like [NSwag](https://github.com/RicoSuter/NSwag), [openapi-generator](https://openapi-generator.tech/), or [Kiota](https://learn.microsoft.com/en-us/openapi/kiota/)
-- **API testing** with Postman or Insomnia (import the JSON directly)
-- **Documentation generation** with tools like Redoc or Stoplight
-
 ---
 
-## How Controllers Map to Documents
+## Controller Mapping & Coverage
 
-Merchello uses Umbraco's `[MapToApi]` attribute and `[ApiExplorerSettings(GroupName)]` to route controllers into the correct Swagger document:
+Controllers map to Swagger documents via Umbraco's `[MapToApi]` and `[ApiExplorerSettings(GroupName)]` attributes:
 
-| Attribute | Swagger Document |
-|-----------|-----------------|
-| `[MapToApi("merchello")]` | Backoffice API |
-| `[MapToApi("merchello-storefront")]` | Storefront API |
+- **Backoffice (`merchello`):** All admin controllers inherit `MerchelloApiControllerBase`, which applies `[BackOfficeRoute("api/v{version:apiVersion}")]`, `[Authorize(Policy = AuthorizationPolicies.SectionAccessContent)]`, and `[MapToApi("merchello")]`. Each controller adds `[ApiVersion("1.0")]` and `[ApiExplorerSettings(GroupName = "Merchello")]`.
+- **Storefront (`merchello-storefront`):** Mapped explicitly by three controllers:
+  - `StorefrontApiController` (`/api/merchello/storefront`)
+  - `CheckoutApiController` (`/api/merchello/checkout` — basket, addresses, lookup, shipping, discounts, accounts, recovery)
+  - `ProductFeedsPublicController` (`/api/merchello/feeds`)
 
-**Backoffice controllers** inherit from `MerchelloApiControllerBase`, which sets the `MapToApi` attribute to `merchello` and applies the `[BackOfficeRoute]` and `[Authorize]` attributes.
-
-**Storefront controllers** apply `[MapToApi("merchello-storefront")]` directly and use the route prefix `/api/merchello/storefront` or `/api/merchello/checkout`.
-
-Some controllers (like payment webhooks and fulfillment webhooks) are not mapped to either Swagger document because they use custom routes outside the standard API prefixes.
+> **Note:** Several public controllers are **not** mapped to `merchello-storefront` and will not appear in its OpenAPI JSON: `CheckoutPaymentsApiController` (`/api/merchello/checkout` payment & express routes), `CheckoutLogApiController` (`/api/merchello/checkout/log`), `PostPurchaseUpsellController` (`/api/merchello/checkout/post-purchase`), `StorefrontUpsellController` (`/api/merchello/storefront/upsells`), `StorefrontSavedPaymentMethodsController` (`/api/merchello/storefront/payment-methods`), `DownloadsController` (`/api/merchello/downloads`), inbound webhook controllers (`/umbraco/merchello/webhooks/*`), and UCP/well-known controllers. Refer to [Storefront API](storefront-api.md), [Checkout API](checkout-api.md), [Downloads API](downloads-api.md), and [Webhook API](webhook-api.md) for those contracts.
 
 ---
 
 ## Generating a TypeScript Client
 
-If you are building a headless storefront, you can generate a typed TypeScript client from the storefront Swagger document:
+Generate typed clients from `swagger.json` using [NSwag](https://github.com/RicoSuter/NSwag), [openapi-generator](https://openapi-generator.tech/), or [Kiota](https://learn.microsoft.com/en-us/openapi/kiota/):
 
 ```bash
-# Using NSwag
+# NSwag
 npx nswag openapi2tsclient \
   /input:https://yourdomain.com/umbraco/swagger/merchello-storefront/swagger.json \
   /output:src/api/merchello-client.ts
 
-# Using openapi-generator
+# openapi-generator
 npx @openapitools/openapi-generator-cli generate \
   -i https://yourdomain.com/umbraco/swagger/merchello-storefront/swagger.json \
   -g typescript-fetch \
   -o src/api/generated
 ```
 
-> **Tip:** Pin a specific API version in your generated client to avoid breaking changes when Merchello is updated. The API uses ASP.NET API versioning (`/api/v{version:apiVersion}`), so you can target a specific version.
+> **Note:** Only the Backoffice Admin API (`/umbraco/api/v1`) uses ASP.NET API versioning (`api/v{version:apiVersion}`). Storefront and checkout routes under `/api/merchello/*` are unversioned.
 
 ---
 
 ## Customizing Swagger
 
-Merchello's Swagger configuration is set up in `Startup.cs` using Swashbuckle. If you need to customize the Swagger output (e.g., add additional metadata, include custom headers), you can modify the `SwaggerGenOptions` in your own startup code:
+Merchello configures Swashbuckle in [`Startup.cs`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello/Startup.cs), registers `MerchelloOperationSecurityFilter` (`BackOfficeSecurityRequirementsOperationFilterBase`) for backoffice OAuth in Swagger UI, and registers `CustomOperationHandler` (`IOperationIdHandler`) to emit concise action-name operation IDs for `Merchello.Controllers`.
+
+Extend `SwaggerGenOptions` in your host app if you need extra metadata or filters:
 
 ```csharp
 builder.Services.Configure<SwaggerGenOptions>(opt =>
 {
-    // Your customizations here
+    // Custom Swashbuckle options
 });
 ```
-
-The operation IDs are generated by a custom `IOperationIdHandler` (`CustomOperationHandler`) to produce clean, predictable operation IDs suitable for client generation.

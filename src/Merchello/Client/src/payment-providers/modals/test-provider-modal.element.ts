@@ -12,7 +12,8 @@ import type {
 } from '@payment-providers/types/payment-providers.types.js';
 import { PaymentIntegrationType } from '@payment-providers/types/payment-providers.types.js';
 import { MerchelloApi } from "@api/merchello-api.js";
-import { getCurrencySymbol, getStoreSettings } from "@api/store-settings.js";
+import { getCurrencyCode, getStoreSettings } from "@api/store-settings.js";
+import { getCurrencyStep } from "@shared/utils/formatting.js";
 import { modalLayoutStyles } from "@shared/styles/modal-layout.styles.js";
 
 const STORAGE_KEY = "merchello-test-payment-provider-form";
@@ -41,6 +42,7 @@ export class MerchelloTestPaymentProviderModalElement extends UmbModalBaseElemen
 
   // Form state
   @state() private _amount: number = 100.0;
+  @state() private _currencyCode: string = getCurrencyCode();
 
   // Session tab state
   @state() private _isTesting = false;
@@ -56,10 +58,18 @@ export class MerchelloTestPaymentProviderModalElement extends UmbModalBaseElemen
   // Payment adapter reference
   #currentAdapter?: {
     render?: (container: HTMLElement, session: unknown, checkout: unknown) => Promise<void>;
-    tokenize?: () => Promise<{ success: boolean; nonce?: string; error?: string; isButtonFlow?: boolean }>;
-    tokenizeWithVerification?: (options: unknown) => Promise<{ success: boolean; nonce?: string; error?: string; isButtonFlow?: boolean }>;
+    tokenize?: () => Promise<{ success: boolean; nonce?: string; error?: string; errorMessage?: string; isButtonFlow?: boolean }>;
+    tokenizeWithVerification?: (options: unknown) => Promise<{ success: boolean; nonce?: string; error?: string; errorMessage?: string; isButtonFlow?: boolean }>;
     teardown?: () => void;
   };
+
+  // Mounted express adapter references (methodAlias -> adapter)
+  #expressAdapters: Map<string, {
+    teardown?: (methodAlias?: string) => void;
+    teardownAll?: () => void;
+  }> = new Map();
+
+  private static _scriptPromises: Map<string, Promise<void>> = new Map();
 
   // Express checkout tab state
   @state() private _expressMethods: PaymentMethodSettingDto[] = [];
@@ -105,11 +115,27 @@ export class MerchelloTestPaymentProviderModalElement extends UmbModalBaseElemen
   override connectedCallback(): void {
     super.connectedCallback();
     this.#isConnected = true;
-    this._restoreSavedValues();
-    getStoreSettings();
     this._checkPaymentLinkSupport();
     this._checkVaultingSupport();
+    this._restoreSavedValues();
+    this._validateActiveTab();
+    void this._loadStoreCurrency();
     this._createLightDomContainer();
+
+    // Trigger data loader for restored active tab
+    if (this._activeTab === 'webhooks') {
+      void this._loadWebhookTemplates();
+    } else if (this._activeTab === 'express') {
+      void this._loadExpressMethods();
+    }
+  }
+
+  private async _loadStoreCurrency(): Promise<void> {
+    const settings = await getStoreSettings();
+    if (!this.#isConnected) return;
+    if (settings.currencyCode) {
+      this._currencyCode = settings.currencyCode;
+    }
   }
 
   private _createLightDomContainer(): void {
@@ -149,7 +175,7 @@ export class MerchelloTestPaymentProviderModalElement extends UmbModalBaseElemen
   override disconnectedCallback(): void {
     super.disconnectedCallback();
     this.#isConnected = false;
-    // Tear down adapter if active
+    // Tear down standard payment adapter if active
     if (this.#currentAdapter?.teardown) {
       try {
         this.#currentAdapter.teardown();
@@ -158,10 +184,29 @@ export class MerchelloTestPaymentProviderModalElement extends UmbModalBaseElemen
       }
     }
     this.#currentAdapter = undefined;
+    // Tear down mounted express checkout adapters
+    this._teardownExpressAdapters();
     // Clean up Cardinal z-index fix
     this._removeCardinalZIndexFix();
     // Clean up light DOM containers
     this._cleanupLightDomContainers();
+  }
+
+  private _teardownExpressAdapters(): void {
+    const tornDownUnified = new Set<unknown>();
+    for (const [methodAlias, adapter] of this.#expressAdapters.entries()) {
+      try {
+        if (adapter.teardown) {
+          adapter.teardown(methodAlias);
+        } else if (adapter.teardownAll && !tornDownUnified.has(adapter)) {
+          tornDownUnified.add(adapter);
+          adapter.teardownAll();
+        }
+      } catch {
+        // Ignore teardown errors
+      }
+    }
+    this.#expressAdapters.clear();
   }
 
   private _cleanupLightDomContainers(): void {
@@ -190,6 +235,20 @@ export class MerchelloTestPaymentProviderModalElement extends UmbModalBaseElemen
     }
   }
 
+  private _validateActiveTab(): void {
+    const validTabs: TabType[] = ['session', 'payment', 'express', 'webhooks', 'paymentlinks', 'vault'];
+    if (!validTabs.includes(this._activeTab)) {
+      this._activeTab = 'session';
+      return;
+    }
+    if (this._activeTab === 'paymentlinks' && !this._supportsPaymentLinks) {
+      this._activeTab = 'session';
+    }
+    if (this._activeTab === 'vault' && !this._supportsVaulting) {
+      this._activeTab = 'session';
+    }
+  }
+
   private _saveFormValues(): void {
     try {
       const values: SavedFormValues = {
@@ -203,8 +262,8 @@ export class MerchelloTestPaymentProviderModalElement extends UmbModalBaseElemen
   }
 
   private _injectCardinalZIndexFix(): void {
-    // Prevent duplicate injection
-    if (this.#cardinalStyleElement) return;
+    // Do not inject global <style> after modal disconnect or duplicate
+    if (!this.#isConnected || this.#cardinalStyleElement) return;
 
     const style = document.createElement('style');
     style.id = 'merchello-cardinal-zindex-fix';
@@ -228,6 +287,7 @@ export class MerchelloTestPaymentProviderModalElement extends UmbModalBaseElemen
       this.#cardinalStyleElement.remove();
       this.#cardinalStyleElement = undefined;
     }
+    document.getElementById('merchello-cardinal-zindex-fix')?.remove();
   }
 
   private async _handleTabChange(tab: TabType): Promise<void> {
@@ -275,7 +335,10 @@ export class MerchelloTestPaymentProviderModalElement extends UmbModalBaseElemen
       return;
     }
 
-    const request: TestPaymentProviderDto = { amount: this._amount };
+    const request: TestPaymentProviderDto = {
+      amount: this._amount,
+      currencyCode: this._currencyCode || undefined,
+    };
     const { data, error } = await MerchelloApi.testPaymentProvider(settingId, request);
 
     if (!this.#isConnected) return;
@@ -317,7 +380,10 @@ export class MerchelloTestPaymentProviderModalElement extends UmbModalBaseElemen
     }
 
     // First create a test session
-    const request: TestPaymentProviderDto = { amount: this._amount };
+    const request: TestPaymentProviderDto = {
+      amount: this._amount,
+      currencyCode: this._currencyCode || undefined,
+    };
     const { data, error } = await MerchelloApi.testPaymentProvider(settingId, request);
 
     if (!this.#isConnected) return;
@@ -355,9 +421,11 @@ export class MerchelloTestPaymentProviderModalElement extends UmbModalBaseElemen
     try {
       // Load SDK script
       await this._loadScript(data.javaScriptSdkUrl);
+      if (!this.#isConnected) return;
 
       // Load adapter script
       await this._loadScript(data.adapterUrl);
+      if (!this.#isConnected) return;
 
       // Inject z-index fix for Cardinal 3DS modal (used by Braintree)
       this._injectCardinalZIndexFix();
@@ -365,43 +433,62 @@ export class MerchelloTestPaymentProviderModalElement extends UmbModalBaseElemen
       // Set loaded=true BEFORE rendering so the placeholder is visible for measuring
       this._paymentFormLoaded = true;
       await this.updateComplete;
+      if (!this.#isConnected) return;
 
       // Try to render the payment form
       await this._renderPaymentAdapter(data);
     } catch (err) {
+      if (!this.#isConnected) return;
       this._paymentFormLoaded = false;
       this._paymentFormError = err instanceof Error ? err.message : "Failed to load payment form";
     }
 
-    this._isLoadingPaymentForm = false;
+    if (this.#isConnected) {
+      this._isLoadingPaymentForm = false;
+    }
   }
 
   private _loadScript(url: string, timeoutMs: number = 30000): Promise<void> {
-    return new Promise((resolve, reject) => {
-      // Check if script already loaded
-      if (document.querySelector(`script[src="${url}"]`)) {
-        resolve();
-        return;
-      }
+    const cachedPromise = MerchelloTestPaymentProviderModalElement._scriptPromises.get(url);
+    if (cachedPromise) {
+      return cachedPromise;
+    }
 
+    const existingScript = Array.from(document.scripts).find((s) => s.src === url || s.getAttribute('src') === url);
+    if (existingScript && existingScript.dataset.merchelloLoading !== 'true') {
+      return Promise.resolve();
+    }
+
+    const promise = new Promise<void>((resolve, reject) => {
       const script = document.createElement('script');
       script.src = url;
+      script.dataset.merchelloLoading = 'true';
+
+      const cleanupOnFailure = (err: Error): void => {
+        MerchelloTestPaymentProviderModalElement._scriptPromises.delete(url);
+        script.remove();
+        reject(err);
+      };
 
       // Set up timeout
       const timeoutId = setTimeout(() => {
-        reject(new Error(`Script loading timed out after ${timeoutMs / 1000} seconds: ${url}`));
+        cleanupOnFailure(new Error(`Script loading timed out after ${timeoutMs / 1000} seconds: ${url}`));
       }, timeoutMs);
 
       script.onload = () => {
         clearTimeout(timeoutId);
+        delete script.dataset.merchelloLoading;
         resolve();
       };
       script.onerror = () => {
         clearTimeout(timeoutId);
-        reject(new Error(`Failed to load script: ${url}`));
+        cleanupOnFailure(new Error(`Failed to load script: ${url}`));
       };
       document.head.appendChild(script);
     });
+
+    MerchelloTestPaymentProviderModalElement._scriptPromises.set(url, promise);
+    return promise;
   }
 
   private async _renderPaymentAdapter(session: TestPaymentProviderResultDto): Promise<void> {
@@ -533,11 +620,12 @@ export class MerchelloTestPaymentProviderModalElement extends UmbModalBaseElemen
         : await this.#currentAdapter.tokenize();
 
       if (!tokenResult.success) {
+        const tokenError = tokenResult.errorMessage || tokenResult.error;
         // Check if this is a button-based flow (like PayPal)
         if (tokenResult.isButtonFlow) {
-          this._paymentFormError = tokenResult.error || "Please use the payment button to complete payment.";
+          this._paymentFormError = tokenError || "Please use the payment button to complete payment.";
         } else {
-          this._paymentFormError = tokenResult.error || "Failed to get payment details. Please check your card information.";
+          this._paymentFormError = tokenError || "Failed to get payment details. Please check your card information.";
         }
         this._isProcessingPayment = false;
         return;
@@ -549,6 +637,7 @@ export class MerchelloTestPaymentProviderModalElement extends UmbModalBaseElemen
         paymentMethodToken: tokenResult.nonce,
         methodAlias: this._testResult.methodAlias,
         amount: this._amount,
+        currencyCode: this._currencyCode || undefined,
         testInvoiceId: this._testResult.testInvoiceId,
       });
 
@@ -629,20 +718,35 @@ export class MerchelloTestPaymentProviderModalElement extends UmbModalBaseElemen
       const clientSdkUrl = data.sdkConfig?.clientSdkUrl as string | undefined;
       if (clientSdkUrl) {
         await this._loadScript(clientSdkUrl);
+        if (!this.#isConnected) return;
       }
 
       // Load the method-specific SDK
       if (data.sdkUrl) {
         await this._loadScript(data.sdkUrl);
+        if (!this.#isConnected) return;
       }
 
       // Load the custom adapter if provided
       if (data.customAdapterUrl) {
         await this._loadScript(data.customAdapterUrl);
+        if (!this.#isConnected) return;
       }
 
       // Wait for next frame to ensure container is in DOM
       await new Promise(resolve => requestAnimationFrame(resolve));
+      if (!this.#isConnected) return;
+
+      // Tear down any previously mounted adapter for this method before re-rendering
+      const previousAdapter = this.#expressAdapters.get(method.methodAlias);
+      if (previousAdapter) {
+        try {
+          previousAdapter.teardown?.(method.methodAlias);
+        } catch {
+          // Ignore teardown errors
+        }
+        this.#expressAdapters.delete(method.methodAlias);
+      }
 
       // Find the Shadow DOM placeholder for this method
       const shadowPlaceholder = this.shadowRoot?.querySelector(`#express-button-${method.methodAlias}`) as HTMLElement;
@@ -677,8 +781,10 @@ export class MerchelloTestPaymentProviderModalElement extends UmbModalBaseElemen
       // Try provider-specific adapter first, then generic
       const providerAlias = this.data?.setting.providerAlias || '';
       const adapter = (adapters[`${providerAlias}:${method.methodAlias}`] || adapters[providerAlias]) as {
-        render?: (container: HTMLElement, method: unknown, config: unknown, checkout: unknown) => Promise<void>;
-        teardown?: (methodAlias: string) => void;
+        config?: { supportsStandard?: boolean };
+        render?: (...args: unknown[]) => Promise<void>;
+        teardown?: (methodAlias?: string) => void;
+        teardownAll?: () => void;
       };
 
       if (!adapter?.render) {
@@ -705,11 +811,13 @@ export class MerchelloTestPaymentProviderModalElement extends UmbModalBaseElemen
             transactionId: nonce,
           };
           this._loadingExpressMethod = undefined;
+          return { success: true };
         },
       };
 
       // Prepare method config for the adapter
       const methodConfig = {
+        providerAlias,
         methodAlias: method.methodAlias,
         sdkUrl: data.sdkUrl,
         sdkConfig: data.sdkConfig,
@@ -718,15 +826,40 @@ export class MerchelloTestPaymentProviderModalElement extends UmbModalBaseElemen
       // Prepare checkout config
       const checkoutConfig = {
         amount: this._amount,
-        currency: data.sdkConfig?.currency || 'USD',
+        currency: data.sdkConfig?.currency || this._currencyCode || getCurrencyCode(),
       };
 
-      await adapter.render(lightDomContainer, methodConfig, checkoutConfig, mockCheckout);
+      // Unified adapters (e.g., PayPal) take 3 args: (container, config, context);
+      // express-only adapters (Stripe, Braintree, WorldPay) take 4 args: (container, method, config, checkout).
+      if (adapter.config?.supportsStandard) {
+        await adapter.render(lightDomContainer, checkoutConfig, {
+          isExpress: true,
+          method: methodConfig,
+          checkout: mockCheckout,
+          session: null,
+        });
+      } else {
+        await adapter.render(lightDomContainer, methodConfig, checkoutConfig, mockCheckout);
+      }
+
+      if (!this.#isConnected) {
+        try {
+          adapter.teardown?.(method.methodAlias);
+        } catch {
+          // Ignore teardown errors
+        }
+        return;
+      }
+
+      this.#expressAdapters.set(method.methodAlias, adapter);
     } catch (err) {
+      if (!this.#isConnected) return;
       this._expressError = err instanceof Error ? err.message : "Failed to load express button";
     }
 
-    this._loadingExpressMethod = undefined;
+    if (this.#isConnected) {
+      this._loadingExpressMethod = undefined;
+    }
   }
 
   // ============================================
@@ -905,18 +1038,33 @@ export class MerchelloTestPaymentProviderModalElement extends UmbModalBaseElemen
   }
 
   private _renderAmountInput(): unknown {
-    const currencySymbol = getCurrencySymbol();
+    const currencyCode = this._currencyCode || getCurrencyCode();
+    const currencyStep = getCurrencyStep(currencyCode);
     return html`
       <div class="form-row">
-        <label>Test Amount (${currencySymbol})</label>
-        <uui-input
-          label="Test amount"
-          type="number"
-          min="0.01"
-          step="0.01"
-          .value=${String(this._amount)}
-          @input=${(e: Event) => (this._amount = parseFloat((e.target as HTMLInputElement).value) || 100)}
-        ></uui-input>
+        <label>Test Amount (${currencyCode})</label>
+        <div style="display:flex;gap:var(--uui-size-space-2);align-items:center;">
+          <uui-input
+            label="Test amount"
+            type="number"
+            min=${currencyStep}
+            step=${currencyStep}
+            style="flex:1;"
+            .value=${String(this._amount)}
+            @input=${(e: Event) => (this._amount = parseFloat((e.target as HTMLInputElement).value) || 100)}
+          ></uui-input>
+          <uui-input
+            label="Currency code"
+            type="text"
+            maxlength="3"
+            style="width:84px;text-transform:uppercase;"
+            .value=${this._currencyCode}
+            placeholder=${getCurrencyCode()}
+            @input=${(e: Event) => {
+              this._currencyCode = (e.target as HTMLInputElement).value.trim().toUpperCase();
+            }}
+          ></uui-input>
+        </div>
       </div>
     `;
   }
@@ -1338,7 +1486,7 @@ export class MerchelloTestPaymentProviderModalElement extends UmbModalBaseElemen
                   <uui-button
                     label="Open payment link"
                     look="primary"
-                    @click=${() => window.open(this._paymentLinkResult?.paymentUrl, '_blank')}
+                    @click=${() => window.open(this._paymentLinkResult?.paymentUrl, '_blank', 'noopener,noreferrer')}
                   >
                     <uui-icon name="icon-out"></uui-icon> Open Link
                   </uui-button>
@@ -1425,7 +1573,7 @@ export class MerchelloTestPaymentProviderModalElement extends UmbModalBaseElemen
                 ${this._vaultSetupResult.redirectUrl ? html`
                   <div class="detail-row">
                     <span class="detail-label">Approval URL</span>
-                    <a class="url-link" href="${this._vaultSetupResult.redirectUrl}" target="_blank" rel="noopener">
+                    <a class="url-link" href="${this._vaultSetupResult.redirectUrl}" target="_blank" rel="noopener noreferrer">
                       ${this._vaultSetupResult.redirectUrl}
                     </a>
                   </div>
@@ -1539,12 +1687,12 @@ export class MerchelloTestPaymentProviderModalElement extends UmbModalBaseElemen
             <p class="hint">Charge the saved payment method.</p>
 
             <div class="form-row">
-              <label>Charge Amount</label>
+              <label>Charge Amount (${this._currencyCode || getCurrencyCode()})</label>
               <uui-input
                 label="Charge amount"
                 type="number"
-                min="0.01"
-                step="0.01"
+                min=${getCurrencyStep(this._currencyCode)}
+                step=${getCurrencyStep(this._currencyCode)}
                 .value=${String(this._vaultChargeAmount)}
                 @input=${(e: Event) => (this._vaultChargeAmount = parseFloat((e.target as HTMLInputElement).value) || 10)}
               ></uui-input>
@@ -1600,6 +1748,7 @@ export class MerchelloTestPaymentProviderModalElement extends UmbModalBaseElemen
   }
 
   private async _handleCreateVaultSetup(): Promise<void> {
+    if (this._isCreatingVaultSetup) return;
     this._isCreatingVaultSetup = true;
     this._vaultSetupResult = undefined;
     this._vaultConfirmResult = undefined;
@@ -1614,6 +1763,7 @@ export class MerchelloTestPaymentProviderModalElement extends UmbModalBaseElemen
 
     try {
       const { data, error } = await MerchelloApi.testVaultSetup(settingId, {});
+      if (!this.#isConnected) return;
 
       if (error || !data) {
         this._vaultSetupResult = {
@@ -1634,16 +1784,20 @@ export class MerchelloTestPaymentProviderModalElement extends UmbModalBaseElemen
         }
       }
     } catch (err) {
+      if (!this.#isConnected) return;
       this._vaultSetupResult = {
         success: false,
         errorMessage: err instanceof Error ? err.message : "Unexpected error"
       };
     }
 
-    this._isCreatingVaultSetup = false;
+    if (this.#isConnected) {
+      this._isCreatingVaultSetup = false;
+    }
   }
 
   private async _handleConfirmVaultSetup(): Promise<void> {
+    if (this._isConfirmingVault) return;
     this._isConfirmingVault = true;
     this._vaultConfirmResult = undefined;
     this._vaultChargeResult = undefined;
@@ -1662,6 +1816,7 @@ export class MerchelloTestPaymentProviderModalElement extends UmbModalBaseElemen
         paymentMethodToken: this._vaultPaymentMethodToken || undefined,
         providerCustomerId: this._vaultSetupResult.providerCustomerId
       });
+      if (!this.#isConnected) return;
 
       if (error || !data) {
         this._vaultConfirmResult = {
@@ -1682,16 +1837,20 @@ export class MerchelloTestPaymentProviderModalElement extends UmbModalBaseElemen
         };
       }
     } catch (err) {
+      if (!this.#isConnected) return;
       this._vaultConfirmResult = {
         success: false,
         errorMessage: err instanceof Error ? err.message : "Unexpected error"
       };
     }
 
-    this._isConfirmingVault = false;
+    if (this.#isConnected) {
+      this._isConfirmingVault = false;
+    }
   }
 
   private async _handleTestVaultCharge(): Promise<void> {
+    if (this._isChargingVault) return;
     this._isChargingVault = true;
     this._vaultChargeResult = undefined;
 
@@ -1707,8 +1866,9 @@ export class MerchelloTestPaymentProviderModalElement extends UmbModalBaseElemen
         providerMethodId: this._vaultConfirmResult.providerMethodId,
         providerCustomerId: this._vaultConfirmResult.providerCustomerId ?? this._vaultSetupResult?.providerCustomerId,
         amount: this._vaultChargeAmount,
-        currencyCode: "USD"
+        currencyCode: this._currencyCode || getCurrencyCode()
       });
+      if (!this.#isConnected) return;
 
       if (error || !data) {
         this._vaultChargeResult = {
@@ -1723,13 +1883,16 @@ export class MerchelloTestPaymentProviderModalElement extends UmbModalBaseElemen
         };
       }
     } catch (err) {
+      if (!this.#isConnected) return;
       this._vaultChargeResult = {
         success: false,
         errorMessage: err instanceof Error ? err.message : "Unexpected error"
       };
     }
 
-    this._isChargingVault = false;
+    if (this.#isConnected) {
+      this._isChargingVault = false;
+    }
   }
 
   private async _handleDeleteVaultedMethod(): Promise<void> {
@@ -1740,12 +1903,14 @@ export class MerchelloTestPaymentProviderModalElement extends UmbModalBaseElemen
 
     try {
       await MerchelloApi.testVaultDelete(settingId, this._vaultConfirmResult.providerMethodId);
+      if (!this.#isConnected) return;
 
       // Reset vault state
       this._vaultSetupResult = undefined;
       this._vaultConfirmResult = undefined;
       this._vaultChargeResult = undefined;
     } catch (err) {
+      if (!this.#isConnected) return;
       this._errorMessage = err instanceof Error ? err.message : "Failed to delete vaulted method";
     }
   }

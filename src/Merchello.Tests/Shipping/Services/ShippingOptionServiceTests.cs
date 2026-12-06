@@ -981,6 +981,167 @@ public class ShippingOptionServiceTests
         persistedRule.Description.ShouldBe("Surcharge premium zone");
     }
 
+    [Fact]
+    public async Task AddCostAsync_RejectsNegativeCostAndEmptyCountry()
+    {
+        var option = await CreateShippingOptionViaService();
+
+        var negativeResult = await _service.AddCostAsync(option.Id, new CreateShippingCostDto
+        {
+            CountryCode = "GB",
+            Cost = -5m
+        });
+        negativeResult.Success.ShouldBeFalse();
+        negativeResult.Messages.ShouldContain(m => m.Message == "Shipping cost cannot be negative");
+
+        var emptyCountryResult = await _service.AddCostAsync(option.Id, new CreateShippingCostDto
+        {
+            CountryCode = "  ",
+            Cost = 5m
+        });
+        emptyCountryResult.Success.ShouldBeFalse();
+        emptyCountryResult.Messages.ShouldContain(m => m.Message == "Country code is required");
+    }
+
+    [Fact]
+    public async Task AddWeightTierAsync_RejectsNegativeValuesAndOverlappingRanges_AllowsAdjacent()
+    {
+        var option = await CreateShippingOptionViaService();
+
+        var negMin = await _service.AddWeightTierAsync(option.Id, new CreateShippingWeightTierDto
+        {
+            CountryCode = "GB",
+            MinWeightKg = -1m,
+            MaxWeightKg = 5m,
+            Surcharge = 2m
+        });
+        negMin.Success.ShouldBeFalse();
+
+        var negSurcharge = await _service.AddWeightTierAsync(option.Id, new CreateShippingWeightTierDto
+        {
+            CountryCode = "GB",
+            MinWeightKg = 0m,
+            MaxWeightKg = 5m,
+            Surcharge = -2m
+        });
+        negSurcharge.Success.ShouldBeFalse();
+
+        // Valid [0, 5)
+        var tier1 = await _service.AddWeightTierAsync(option.Id, new CreateShippingWeightTierDto
+        {
+            CountryCode = "GB",
+            MinWeightKg = 0m,
+            MaxWeightKg = 5m,
+            Surcharge = 2m
+        });
+        tier1.Success.ShouldBeTrue();
+
+        // Adjacent [5, 10) is valid
+        var tier2 = await _service.AddWeightTierAsync(option.Id, new CreateShippingWeightTierDto
+        {
+            CountryCode = "GB",
+            MinWeightKg = 5m,
+            MaxWeightKg = 10m,
+            Surcharge = 5m
+        });
+        tier2.Success.ShouldBeTrue();
+
+        // Overlapping [3, 8) for same country is rejected
+        var overlapping = await _service.AddWeightTierAsync(option.Id, new CreateShippingWeightTierDto
+        {
+            CountryCode = "GB",
+            MinWeightKg = 3m,
+            MaxWeightKg = 8m,
+            Surcharge = 4m
+        });
+        overlapping.Success.ShouldBeFalse();
+        overlapping.Messages.ShouldContain(m => m.Message!.Contains("overlapping", StringComparison.OrdinalIgnoreCase));
+
+        // Same weight range for different country (*) is allowed
+        var universalTier = await _service.AddWeightTierAsync(option.Id, new CreateShippingWeightTierDto
+        {
+            CountryCode = "*",
+            MinWeightKg = 0m,
+            MaxWeightKg = 10m,
+            Surcharge = 8m
+        });
+        universalTier.Success.ShouldBeTrue();
+    }
+
+    [Fact]
+    public async Task AddPostcodeRuleAsync_ValidatesPatternsSurchargesAndDuplicates()
+    {
+        var option = await CreateShippingOptionViaService();
+
+        // Reversed UK outcode range rejected
+        var reversedUk = await _service.AddPostcodeRuleAsync(option.Id, new CreateShippingPostcodeRuleDto
+        {
+            CountryCode = "GB",
+            Pattern = "IV28-IV21",
+            MatchType = "OutcodeRange",
+            Action = "Surcharge",
+            Surcharge = 10m
+        });
+        reversedUk.Success.ShouldBeFalse();
+
+        // Reversed numeric range rejected
+        var reversedNumeric = await _service.AddPostcodeRuleAsync(option.Id, new CreateShippingPostcodeRuleDto
+        {
+            CountryCode = "US",
+            Pattern = "91000-90000",
+            MatchType = "NumericRange",
+            Action = "Surcharge",
+            Surcharge = 10m
+        });
+        reversedNumeric.Success.ShouldBeFalse();
+
+        // Negative surcharge rejected
+        var negSurcharge = await _service.AddPostcodeRuleAsync(option.Id, new CreateShippingPostcodeRuleDto
+        {
+            CountryCode = "GB",
+            Pattern = "IV21-IV28",
+            MatchType = "OutcodeRange",
+            Action = "Surcharge",
+            Surcharge = -5m
+        });
+        negSurcharge.Success.ShouldBeFalse();
+
+        // £0 exemption surcharge is valid
+        var zeroExemption = await _service.AddPostcodeRuleAsync(option.Id, new CreateShippingPostcodeRuleDto
+        {
+            CountryCode = "GB",
+            Pattern = "IV1-IV3",
+            MatchType = "OutcodeRange",
+            Action = "Surcharge",
+            Surcharge = 0m
+        });
+        zeroExemption.Success.ShouldBeTrue();
+
+        // Block normalizes non-zero surcharge to 0
+        var blockRule = await _service.AddPostcodeRuleAsync(option.Id, new CreateShippingPostcodeRuleDto
+        {
+            CountryCode = "GB",
+            Pattern = "IV21-IV28",
+            MatchType = "OutcodeRange",
+            Action = "Block",
+            Surcharge = 99m
+        });
+        blockRule.Success.ShouldBeTrue();
+        blockRule.ResultObject!.Surcharge.ShouldBe(0m);
+
+        // Duplicate (differing only in case/whitespace) is rejected
+        var duplicateRule = await _service.AddPostcodeRuleAsync(option.Id, new CreateShippingPostcodeRuleDto
+        {
+            CountryCode = "gb",
+            Pattern = "iv21 - iv28",
+            MatchType = "OutcodeRange",
+            Action = "Surcharge",
+            Surcharge = 15m
+        });
+        duplicateRule.Success.ShouldBeFalse();
+        duplicateRule.Messages.ShouldContain(m => m.Message!.Contains("already exists", StringComparison.OrdinalIgnoreCase));
+    }
+
     #endregion
 
     #region Helpers

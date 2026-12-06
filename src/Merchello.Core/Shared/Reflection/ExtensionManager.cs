@@ -67,18 +67,44 @@ namespace Merchello.Core.Shared.Reflection
     public IEnumerable<Type> GetImplementations<T>(Func<Assembly, bool>? predicate, bool useCaching = false)
     {
       var type = typeof(T);
+      var canUseCache = useCaching && predicate == null;
 
-      if (useCaching && AssemblyManager.TryGetTypes(type, out var cachedTypes))
+      if (canUseCache && AssemblyManager.TryGetTypes(type, out var cachedTypes))
         return cachedTypes;
 
       List<Type> implementations = [];
 
       foreach (var assembly in GetAssemblies(predicate))
-        foreach (var exportedType in assembly?.GetExportedTypes()!)
+      {
+        if (assembly == null)
+          continue;
+
+        Type[] exportedTypes;
+        try
+        {
+          exportedTypes = assembly.GetExportedTypes();
+        }
+        catch (ReflectionTypeLoadException ex)
+        {
+          exportedTypes = ex.Types.Where(t => t != null && t.IsPublic).Cast<Type>().ToArray();
+        }
+        catch (NotSupportedException)
+        {
+          continue;
+        }
+        catch (FileNotFoundException)
+        {
+          continue;
+        }
+
+        foreach (var exportedType in exportedTypes)
+        {
           if (type.GetTypeInfo().IsAssignableFrom(exportedType) && exportedType.GetTypeInfo().IsClass)
             implementations.Add(exportedType);
+        }
+      }
 
-      if (useCaching)
+      if (canUseCache)
         AssemblyManager.CacheTypes(type, implementations);
 
       return implementations;
@@ -251,9 +277,9 @@ namespace Merchello.Core.Shared.Reflection
           if (!implementation.GetTypeInfo().IsAbstract)
           {
             T? instance;
-            if (args.Any())
+            if (args.Length > 0)
             {
-               instance = (T)Activator.CreateInstance(implementation, args)!;
+              instance = (T)ActivatorUtilities.CreateInstance(serviceProvider, implementation, args);
             }
             else
             {

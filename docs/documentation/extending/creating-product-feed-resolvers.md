@@ -1,40 +1,30 @@
 # Creating Product Feed Value Resolvers
 
-Product feed value resolvers let you add custom fields to Google Shopping feeds and other product data exports. They resolve dynamic values for each product at feed generation time -- things like "on sale" status, stock availability, product categories, or any custom logic.
+Product feed value resolvers compute per-product values at feed generation time for Google Shopping XML feeds (and other exports). Resolvers can populate both **custom labels** (`g:custom_label_0`–`g:custom_label_4`) and **custom fields** (`<g:{attribute}>`).
 
-## Quick Overview
+## Contracts
 
-To create a product feed resolver:
-
-1. Create a class that implements `IProductFeedValueResolver`
-2. Optionally implement `IProductFeedResolverMetadata` for richer backoffice UI
-3. Reference your assembly from the web project (auto-discovered)
-
-## How Resolvers Work
-
-When Merchello generates a product feed, it processes each product and evaluates custom field expressions. When an expression references a resolver (by alias), Merchello calls your resolver's `ResolveAsync()` method with the product context.
-
-```
-Feed generation starts
-    -> For each product:
-        -> For each custom field in the feed config:
-            -> If field uses a resolver alias:
-                -> Call resolver.ResolveAsync(context, args)
-                -> Use returned string as the field value
-```
-
-## The Interface
+Implement `IProductFeedValueResolver`, and optionally `IProductFeedResolverMetadata` for richer backoffice UI display. Any implementing class in a referenced assembly is auto-discovered by `ExtensionManager`.
 
 ```csharp
 public interface IProductFeedValueResolver
 {
-    string Alias { get; }        // Unique identifier, used in feed configuration
-    string Description { get; }  // Brief description of what this resolver does
+    string Alias { get; }       // Unique, case-insensitive identifier used in feed config
+    string Description { get; } // Brief summary
 
     Task<string?> ResolveAsync(
         ProductFeedResolverContext context,
         IReadOnlyDictionary<string, string> args,
         CancellationToken cancellationToken = default);
+}
+
+public interface IProductFeedResolverMetadata
+{
+    string DisplayName { get; }
+    string? HelpText { get; }
+    bool SupportsArgs { get; }
+    string? ArgsHelpText { get; }
+    string? ArgsExampleJson { get; }
 }
 ```
 
@@ -43,6 +33,7 @@ public interface IProductFeedValueResolver
 ```csharp
 using Merchello.Core.ProductFeeds.Models;
 using Merchello.Core.ProductFeeds.Services.Interfaces;
+using Merchello.Core.Shared.Extensions;
 
 public class BrandResolver : IProductFeedValueResolver
 {
@@ -54,9 +45,7 @@ public class BrandResolver : IProductFeedValueResolver
         IReadOnlyDictionary<string, string> args,
         CancellationToken cancellationToken = default)
     {
-        // Get brand from product root's extended data.
-        // ExtendedData values may be JsonElement after deserialization -- always
-        // UnwrapJsonElement() before treating them as CLR values.
+        // ExtendedData values may be JsonElement after deserialization.
         var brand = context.ProductRoot.ExtendedData
             .GetValueOrDefault("Brand")?.UnwrapJsonElement()?.ToString();
 
@@ -65,48 +54,22 @@ public class BrandResolver : IProductFeedValueResolver
 }
 ```
 
-## Adding Backoffice UI Metadata
+## Backoffice Metadata & Arguments
 
-Implement `IProductFeedResolverMetadata` to give the backoffice richer information about your resolver:
-
-```csharp
-public class BrandResolver : IProductFeedValueResolver, IProductFeedResolverMetadata
-{
-    public string Alias => "brand";
-    public string Description => "Returns the product's brand name.";
-
-    // IProductFeedResolverMetadata
-    public string DisplayName => "Brand Name";
-    public string? HelpText => "Resolves the brand name from product extended data.";
-    public bool SupportsArgs => false;       // Does this resolver accept arguments?
-    public string? ArgsHelpText => null;
-    public string? ArgsExampleJson => null;
-
-    public Task<string?> ResolveAsync(
-        ProductFeedResolverContext context,
-        IReadOnlyDictionary<string, string> args,
-        CancellationToken cancellationToken = default)
-    {
-        var brand = context.ProductRoot.ExtendedData
-            .GetValueOrDefault("Brand")?.UnwrapJsonElement()?.ToString();
-        return Task.FromResult(brand);
-    }
-}
-```
-
-## Resolver with Arguments
-
-Some resolvers accept arguments to customize their behavior:
+Implement `IProductFeedResolverMetadata` to expose a friendly name, help text, and JSON argument hints in the feed editor:
 
 ```csharp
+using Merchello.Core.ProductFeeds.Models;
+using Merchello.Core.ProductFeeds.Services.Interfaces;
+
 public class PriceFormatResolver : IProductFeedValueResolver, IProductFeedResolverMetadata
 {
     public string Alias => "formatted-price";
-    public string Description => "Returns the product price in a specific format.";
+    public string Description => "Returns the product price with a currency code.";
     public string DisplayName => "Formatted Price";
-    public string? HelpText => "Formats the product price with currency code.";
+    public string? HelpText => "Formats the variant price with an optional currency override.";
     public bool SupportsArgs => true;
-    public string? ArgsHelpText => "Specify 'currency' to override the default currency code.";
+    public string? ArgsHelpText => "Specify 'currency' to override the feed's default currency code.";
     public string? ArgsExampleJson => """{"currency": "USD"}""";
 
     public Task<string?> ResolveAsync(
@@ -114,107 +77,52 @@ public class PriceFormatResolver : IProductFeedValueResolver, IProductFeedResolv
         IReadOnlyDictionary<string, string> args,
         CancellationToken cancellationToken = default)
     {
-        var currency = args.GetValueOrDefault("currency", "GBP");
-        var price = context.Product.Price;
-        var formatted = $"{price:F2} {currency}";
-
-        return Task.FromResult<string?>(formatted);
+        var currency = args.GetValueOrDefault("currency", context.Feed.CurrencyCode);
+        return Task.FromResult<string?>($"{context.Product.Price:F2} {currency}");
     }
 }
 ```
 
-## The Resolver Context
+## Resolver Context
 
-Your resolver receives a `ProductFeedResolverContext` with:
+`ProductFeedResolverContext` passes three objects to `ResolveAsync`:
 
-```csharp
-public class ProductFeedResolverContext
-{
-    public Product Product { get; set; }         // The specific variant
-    public ProductRoot ProductRoot { get; set; }  // The parent product root
-    public ProductFeed Feed { get; set; }         // The feed being generated
-}
-```
+| Property | Type | Key Data Available |
+|---|---|---|
+| `Product` | `Product` | Variant `Sku`, `Price`, `OnSale`, `PreviousPrice`, `CanPurchase`, `AvailableForPurchase`, `Gtin`, `HsCode`, `ProductWarehouses` (stock), `PackageConfigurations` (weight/dimensions), `VariantOptionsKey`, `ShoppingFeed*` overrides |
+| `ProductRoot` | `ProductRoot` | `RootName`, `Description`, `TaxGroup`, `ProductType`, `Collections`, `RootImages`, `Products` (all variants), `ProductOptions`, `ProductRootWarehouses`, `DefaultPackageConfigurations`, `ExtendedData` |
+| `Feed` | `ProductFeed` | `Name`, `Slug`, `CountryCode`, `CurrencyCode`, `LanguageCode`, `IncludeTaxInPrice`, serialized filter/label/field configs |
 
-This gives you access to:
+## Google Shopping Value Conventions
 
-- **Product**: SKU, price, sale price, stock, weight, dimensions, extended data, option choices
-- **ProductRoot**: Name, description, tax group, collection membership, images, all variants, extended data
-- **Feed**: Feed configuration, title, target country/currency settings
+Resolvers return plain strings placed directly inside `<g:{attribute}>` elements:
 
-## Google Shopping Feed Format
-
-Product feed resolvers are most commonly used to populate fields in a Google Shopping XML / RSS feed. Your resolver returns a plain string -- the feed generator places it inside the corresponding `<g:field>` element. Typical conventions:
-
-- **Booleans**: return the literal strings `"true"` / `"false"` (not `"True"` / `"1"`).
-- **Availability** (`g:availability`): return one of `"in_stock"`, `"out_of_stock"`, `"preorder"`, `"backorder"`.
-- **Prices** (`g:price`, `g:sale_price`): return `"<amount> <ISO currency>"`, e.g. `"19.99 GBP"`.
-- **Condition** (`g:condition`): return `"new"`, `"refurbished"`, or `"used"`.
-- **Identifiers** (`g:gtin`, `g:mpn`, `g:brand`): return a plain string with no surrounding markup.
-- Return `null` when the value is genuinely unknown so the generator can omit the element rather than emit an empty tag.
+- **Booleans:** `"true"` / `"false"` (lowercase, not `"True"` or `"1"`).
+- **Availability (`g:availability`):** `"in_stock"`, `"out_of_stock"`, `"preorder"`, or `"backorder"`.
+- **Prices (`g:price`, `g:sale_price`):** `"<amount> <ISO currency>"` (e.g., `"19.99 GBP"`).
+- **Condition (`g:condition`):** `"new"`, `"refurbished"`, or `"used"`.
+- **Identifiers (`g:gtin`, `g:mpn`, `g:brand`):** Plain string with no markup.
+- **Missing values:** Return `null` so the generator omits the tag rather than emitting an empty element.
 
 ## Built-in Resolvers
 
-Merchello includes several built-in resolvers you can use as reference:
-
-| Resolver | Alias | Description | Location |
+| Resolver | Alias | Behavior | Source |
 |---|---|---|---|
-| On Sale | `on-sale` | Returns "true" when sale pricing is active | [ProductFeedOnSaleResolver.cs](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/ProductFeeds/Services/ProductFeedOnSaleResolver.cs) |
-| Stock Status | `stock-status` | Returns availability based on stock levels | [ProductFeedStockStatusResolver.cs](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/ProductFeeds/Services/ProductFeedStockStatusResolver.cs) |
-| Product Type | `product-type` | Returns the Google product type | [ProductFeedProductTypeResolver.cs](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/ProductFeeds/Services/ProductFeedProductTypeResolver.cs) |
-| Collections | `collections` | Returns collection membership | [ProductFeedCollectionsResolver.cs](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/ProductFeeds/Services/ProductFeedCollectionsResolver.cs) |
-| Supplier | `supplier` | Returns supplier information | [ProductFeedSupplierResolver.cs](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/ProductFeeds/Services/ProductFeedSupplierResolver.cs) |
-| Native Commerce | `native-commerce` | Composite resolver for OpenAI / native-commerce feed extras | [ProductFeedNativeCommerceResolver.cs](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/ProductFeeds/Services/ProductFeedNativeCommerceResolver.cs) |
+| On Sale | `on-sale` | `"true"` when `OnSale && PreviousPrice > Price`, else `"false"` | [ProductFeedOnSaleResolver.cs](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/ProductFeeds/Services/ProductFeedOnSaleResolver.cs) |
+| Stock Status | `stock-status` | `"in_stock"` or `"out_of_stock"` from purchasability & tracked warehouse stock | [ProductFeedStockStatusResolver.cs](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/ProductFeeds/Services/ProductFeedStockStatusResolver.cs) |
+| Product Type | `product-type` | Merchello `ProductRoot.ProductType?.Name` | [ProductFeedProductTypeResolver.cs](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/ProductFeeds/Services/ProductFeedProductTypeResolver.cs) |
+| Collections | `collections` | Alphabetical comma-separated `ProductRoot.Collections` names (`null` if empty) | [ProductFeedCollectionsResolver.cs](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/ProductFeeds/Services/ProductFeedCollectionsResolver.cs) |
+| Supplier | `supplier` | Highest-priority warehouse supplier name from `ProductRootWarehouses` | [ProductFeedSupplierResolver.cs](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/ProductFeeds/Services/ProductFeedSupplierResolver.cs) |
+| Native Commerce | `native-commerce` | `"true"` when the UCP protocol adapter is enabled (enables Google's Buy button on AI surfaces), else `null` | [ProductFeedNativeCommerceResolver.cs](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/ProductFeeds/Services/ProductFeedNativeCommerceResolver.cs) |
 
-## Example: On Sale Resolver (Built-in)
+## Registry & Best Practices
 
-Here's the actual built-in on-sale resolver for reference:
+Discovered resolvers are cached and deduplicated case-insensitively by `Alias` in `IProductFeedResolverRegistry` (`GetResolvers()`, `GetResolver(string alias)`), which feeds both `GoogleProductFeedGenerator` and the backoffice selector UI.
 
-```csharp
-public class ProductFeedOnSaleResolver : IProductFeedValueResolver, IProductFeedResolverMetadata
-{
-    public string Alias => "on-sale";
-    public string Description => "Returns true when sale pricing is active.";
-    public string DisplayName => "On Sale";
-    public string? HelpText => "Returns true when a valid sale price is currently active for the product.";
-    public bool SupportsArgs => false;
-    public string? ArgsHelpText => null;
-    public string? ArgsExampleJson => null;
+- **Keep resolvers fast:** `ResolveAsync` runs per product per feed generation (potentially thousands of calls). Avoid per-product database queries; derive values from the pre-loaded `context` or pre-cached lookups.
+- **Return `null` when unknown:** The feed generator safely skips `null` outputs.
+- **Unique aliases:** Duplicate aliases (case-insensitive) are collapsed to the first discovered instance.
+- **Constructor injection only:** `ExtensionManager` instantiates resolvers via `ActivatorUtilities.CreateInstance`. See [Extension Manager](extension-manager.md).
+- **Avoid `Task.WhenAll` with DB calls:** Umbraco's `EFCoreScope` relies on `AsyncLocal` ambient state that breaks under concurrent DB operations.
 
-    public Task<string?> ResolveAsync(
-        ProductFeedResolverContext context,
-        IReadOnlyDictionary<string, string> args,
-        CancellationToken cancellationToken = default)
-    {
-        var onSale = context.Product.OnSale &&
-                     context.Product.PreviousPrice.HasValue &&
-                     context.Product.PreviousPrice.Value > context.Product.Price;
-
-        return Task.FromResult<string?>(onSale ? "true" : "false");
-    }
-}
-```
-
-## Resolver Registry
-
-All discovered resolvers are registered in `IProductFeedResolverRegistry`:
-
-```csharp
-public interface IProductFeedResolverRegistry
-{
-    IReadOnlyCollection<IProductFeedValueResolver> GetResolvers();
-    IProductFeedValueResolver? GetResolver(string alias);
-}
-```
-
-The backoffice uses this registry to show available resolvers in the feed configuration UI (with display names and help text from `IProductFeedResolverMetadata`).
-
-## Tips
-
-- **Return `null`** when a value can't be resolved -- the feed generator handles null gracefully.
-- **Keep resolvers fast** -- they're called once per product per feed generation, which can be thousands of calls. Avoid per-product database round-trips; preload everything you need outside the resolver when possible.
-- **Use constructor injection** for any services you need (HTTP clients, database services, etc.). Setter injection and service locator are not supported -- `ExtensionManager` activates resolvers via `ActivatorUtilities.CreateInstance`. See [Extension Manager](extension-manager.md).
-- **Resolver aliases must be unique** across all discovered assemblies.
-- **Don't use `Task.WhenAll`** around database-touching work inside a resolver. Umbraco's `EFCoreScope` uses `AsyncLocal` ambient state and concurrent DB calls corrupt it.
-
-Interface: [IProductFeedValueResolver.cs](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/ProductFeeds/Services/Interfaces/IProductFeedValueResolver.cs). Context: [ProductFeedResolverContext.cs](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/ProductFeeds/Models/ProductFeedResolverContext.cs).
+Reference: [IProductFeedValueResolver.cs](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/ProductFeeds/Services/Interfaces/IProductFeedValueResolver.cs), [ProductFeedResolverContext.cs](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/ProductFeeds/Models/ProductFeedResolverContext.cs), [Google Shopping Feeds](../product-feeds/product-feeds-overview.md).

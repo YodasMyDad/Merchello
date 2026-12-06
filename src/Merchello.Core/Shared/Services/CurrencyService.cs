@@ -1,5 +1,6 @@
-using System.Collections.Concurrent;
+using System.Collections.Frozen;
 using System.Globalization;
+using Merchello.Core.Shared.Dtos;
 using Merchello.Core.Shared.Helpers;
 using Merchello.Core.Shared.Models;
 using Merchello.Core.Shared.Services.Interfaces;
@@ -9,7 +10,7 @@ namespace Merchello.Core.Shared.Services;
 
 public class CurrencyService(IOptions<MerchelloSettings> settings) : ICurrencyService
 {
-    private static readonly ConcurrentDictionary<string, CultureInfo?> CurrencyCultureCache = new(StringComparer.OrdinalIgnoreCase);
+    private readonly record struct CurrencyLookupEntry(CultureInfo Culture, string Symbol, string EnglishName);
 
     private static readonly HashSet<string> ZeroDecimalCurrencies = new(StringComparer.OrdinalIgnoreCase)
     {
@@ -21,12 +22,17 @@ public class CurrencyService(IOptions<MerchelloSettings> settings) : ICurrencySe
         "BHD", "IQD", "JOD", "KWD", "LYD", "OMR", "TND"
     };
 
+    // Fixed one-time startup lookup table — avoids unbounded cache growth and repeated culture scans on untrusted input.
+    private static readonly FrozenDictionary<string, CurrencyLookupEntry> CurrencyLookup = BuildCurrencyLookup();
+    private static readonly IReadOnlyList<CurrencyDto> SupportedCurrencies = BuildSupportedCurrencies();
+
     public CurrencyInfo GetCurrency(string currencyCode)
     {
         var code = NormalizeCurrencyCode(currencyCode);
         var decimals = GetDecimalPlaces(code);
-        var culture = GetCulture(code);
-        var symbol = culture?.NumberFormat.CurrencySymbol ?? GetCurrencySymbolFromRegion(code) ?? code;
+        var hasEntry = CurrencyLookup.TryGetValue(code, out var entry);
+        var culture = hasEntry ? entry.Culture : null;
+        var symbol = hasEntry ? entry.Symbol : code;
         var symbolBefore = culture?.NumberFormat.CurrencyPositivePattern is 0 or 2;
 
         return new CurrencyInfo(
@@ -35,6 +41,8 @@ public class CurrencyService(IOptions<MerchelloSettings> settings) : ICurrencySe
             DecimalPlaces: decimals,
             SymbolBefore: symbolBefore);
     }
+
+    public IReadOnlyList<CurrencyDto> GetSupportedCurrencies() => SupportedCurrencies;
 
     public string FormatAmount(decimal amount, string currencyCode)
     {
@@ -99,6 +107,11 @@ public class CurrencyService(IOptions<MerchelloSettings> settings) : ICurrencySe
     /// <inheritdoc />
     public decimal ConvertToPresentmentCurrency(decimal storeCurrencyAmount, decimal exchangeRate, string presentmentCurrency)
     {
+        if (exchangeRate <= 0m)
+        {
+            throw new ArgumentOutOfRangeException(nameof(exchangeRate), exchangeRate, "Exchange rate must be greater than zero.");
+        }
+
         // Rate is presentment → store, so divide to convert store → presentment
         // Example: $100 USD with rate 1.36 (GBP→USD) = £73.53 GBP
         return Round(storeCurrencyAmount / exchangeRate, presentmentCurrency);
@@ -119,76 +132,76 @@ public class CurrencyService(IOptions<MerchelloSettings> settings) : ICurrencySe
         _ => throw new ArgumentOutOfRangeException(nameof(decimals), decimals, "Unsupported currency decimal places")
     };
 
-    /// <summary>
-    /// Gets the culture associated with a currency code, with caching.
-    /// </summary>
-    /// <remarks>
-    /// Exceptions are intentionally swallowed here because:
-    /// 1. RegionInfo constructor throws for some valid culture names (expected behavior)
-    /// 2. This is a best-effort lookup - returning null is acceptable
-    /// 3. Logging every failed lookup would be extremely noisy
-    /// </remarks>
     private static CultureInfo? GetCulture(string currencyCode)
-        => CurrencyCultureCache.GetOrAdd(currencyCode, code =>
-        {
-            // Try preferred culture first for consistent symbol display
-            var preferredCulture = CurrencySymbolHelper.GetPreferredCulture(code);
-            if (preferredCulture != null)
-                return preferredCulture;
+        => CurrencyLookup.TryGetValue(currencyCode, out var entry) ? entry.Culture : null;
 
-            // Fallback: enumerate all cultures
-            try
-            {
-                return CultureInfo.GetCultures(CultureTypes.SpecificCultures)
-                    .FirstOrDefault(c =>
-                    {
-                        try
-                        {
-                            var region = new RegionInfo(c.Name);
-                            return region.ISOCurrencySymbol.Equals(code, StringComparison.OrdinalIgnoreCase);
-                        }
-                        catch
-                        {
-                            // RegionInfo throws for some culture names - expected behavior
-                            return false;
-                        }
-                    });
-            }
-            catch
-            {
-                // Fallback for any unexpected culture enumeration errors
-                return null;
-            }
-        });
-
-    /// <summary>
-    /// Attempts to get the currency symbol from regional information.
-    /// </summary>
-    /// <remarks>
-    /// Exceptions are intentionally swallowed here because:
-    /// 1. RegionInfo constructor throws for some valid culture names (expected behavior)
-    /// 2. This is a best-effort lookup - returning null falls back to using the currency code
-    /// 3. Logging every failed lookup would be extremely noisy
-    /// </remarks>
-    private static string? GetCurrencySymbolFromRegion(string currencyCode)
+    private static FrozenDictionary<string, CurrencyLookupEntry> BuildCurrencyLookup()
     {
+        var map = new Dictionary<string, CurrencyLookupEntry>(StringComparer.OrdinalIgnoreCase);
+
         try
         {
-            var region = CultureInfo.GetCultures(CultureTypes.SpecificCultures)
-                .Select(c =>
+            foreach (var culture in CultureInfo.GetCultures(CultureTypes.SpecificCultures))
+            {
+                try
                 {
-                    try { return new RegionInfo(c.Name); }
-                    catch { return null; } // RegionInfo throws for some culture names
-                })
-                .FirstOrDefault(r => r?.ISOCurrencySymbol.Equals(currencyCode, StringComparison.OrdinalIgnoreCase) == true);
+                    var region = new RegionInfo(culture.Name);
+                    var isoCode = region.ISOCurrencySymbol;
+                    if (string.IsNullOrWhiteSpace(isoCode))
+                    {
+                        continue;
+                    }
 
-            return region?.CurrencySymbol;
+                    if (!map.ContainsKey(isoCode))
+                    {
+                        var preferredCulture = CurrencySymbolHelper.GetPreferredCulture(isoCode);
+                        var resolvedCulture = preferredCulture ?? culture;
+                        var symbol = resolvedCulture.NumberFormat.CurrencySymbol;
+                        if (string.IsNullOrWhiteSpace(symbol))
+                        {
+                            symbol = region.CurrencySymbol;
+                        }
+
+                        var englishName = string.IsNullOrWhiteSpace(region.CurrencyEnglishName)
+                            ? isoCode
+                            : region.CurrencyEnglishName;
+
+                        map[isoCode] = new CurrencyLookupEntry(
+                            resolvedCulture,
+                            string.IsNullOrWhiteSpace(symbol) ? isoCode : symbol,
+                            englishName);
+                    }
+                }
+                catch
+                {
+                    // RegionInfo throws for some culture names - expected behavior
+                }
+            }
         }
         catch
         {
-            // Fallback for any unexpected culture enumeration errors
-            return null;
+            // Best-effort startup table build
         }
+
+        return map.ToFrozenDictionary(StringComparer.OrdinalIgnoreCase);
+    }
+
+    private static IReadOnlyList<CurrencyDto> BuildSupportedCurrencies()
+    {
+        return CurrencyLookup
+            .OrderBy(kvp => kvp.Key, StringComparer.OrdinalIgnoreCase)
+            .Select(kvp => new CurrencyDto
+            {
+                Code = kvp.Key.ToUpperInvariant(),
+                Name = kvp.Value.EnglishName,
+                Symbol = kvp.Value.Symbol,
+                DecimalPlaces = ZeroDecimalCurrencies.Contains(kvp.Key)
+                    ? 0
+                    : ThreeDecimalCurrencies.Contains(kvp.Key)
+                        ? 3
+                        : 2
+            })
+            .ToList();
     }
 }
 

@@ -1,162 +1,99 @@
 # Reporting and Analytics
 
-Merchello provides a reporting system for tracking sales performance, understanding trends, and exporting data. All reporting data is served through [`IReportingService`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Reporting/Services/Interfaces/IReportingService.cs) ([implementation](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Reporting/Services/ReportingService.cs)) and exposed via the backoffice API in [`ReportingApiController`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello/Controllers/ReportingApiController.cs).
+All reporting queries run through [`IReportingService`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Reporting/Services/Interfaces/IReportingService.cs) ([implementation](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Reporting/Services/ReportingService.cs)) and aggregate monetary values in **store currency** (`*InStoreCurrency` fields on invoices, orders, payments, and line items). Backoffice endpoints live under `/umbraco/api/v1` on [`ReportingApiController.cs`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello/Controllers/ReportingApiController.cs) and [`OrdersApiController.cs`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello/Controllers/OrdersApiController.cs).
+
+## Period Comparison (`compareMode`)
+
+Summary, breakdown, and `-with-totals` time series endpoints accept `startDate`, `endDate`, `compareMode` ([`CompareMode.cs`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Reporting/Services/Parameters/CompareMode.cs)), and optional `comparisonStartDate`/`comparisonEndDate`:
+
+| `compareMode` | Behavior |
+| --- | --- |
+| `Previous` *(default)* | Preceding period of equal length |
+| `PreviousYear` | Same calendar dates one year earlier |
+| `Custom` | Explicit `comparisonStartDate` and `comparisonEndDate` (falls back to `Previous` if omitted) |
+| `None` | Disables comparison (deltas return `0` or `null`) |
 
 ## KPI Summary
 
-The summary endpoint gives you the key metrics at a glance:
-
-```
-GET /api/v1/reporting/summary?startDate=2025-01-01&endDate=2025-01-31
+```http
+GET /umbraco/api/v1/reporting/summary?startDate=2025-01-01&endDate=2025-01-31&compareMode=Previous
 ```
 
-Returns an `AnalyticsSummaryDto` with:
+Returns `AnalyticsSummaryDto` containing:
 
-- **Gross sales** -- Total revenue before adjustments
-- **Returning customers** -- Customers who have ordered before
-- **Orders fulfilled** -- Completed orders in the period
-- **Total orders** -- All orders in the period
-
-### Period Comparison
-
-Every summary endpoint supports comparison with a previous period. You can use automatic or custom comparison:
-
-```
-GET /api/v1/reporting/summary?startDate=2025-01-01&endDate=2025-01-31&compareMode=Previous
-```
-
-Compare modes:
-- `Previous` -- Automatically compares with the preceding period of equal length
-- `Custom` -- Provide explicit `comparisonStartDate` and `comparisonEndDate`
-
-The response includes percentage changes for each metric.
+- `GrossSales`, `ReturningCustomerRate` (% of customers in period who ordered before `startDate`), `OrdersFulfilled`, `TotalOrders`
+- Percentage deltas: `GrossSalesChange`, `ReturningCustomerRateChange`, `OrdersFulfilledChange`, `TotalOrdersChange`
+- Daily sparkline arrays: `GrossSalesSparkline`, `ReturningCustomerSparkline`, `OrdersFulfilledSparkline`, `TotalOrdersSparkline`
 
 ## Sales Breakdown
 
-Get a detailed breakdown of how your sales numbers are composed:
-
-```
-GET /api/v1/reporting/breakdown?startDate=2025-01-01&endDate=2025-01-31
+```http
+GET /umbraco/api/v1/reporting/breakdown?startDate=2025-01-01&endDate=2025-01-31&compareMode=Previous
 ```
 
-Returns a `SalesBreakdownDto` with:
+Returns `SalesBreakdownDto` (each metric also has a `*Change` comparison field):
 
-| Metric | Description |
-|---|---|
-| Gross sales | Total product revenue |
-| Discounts | Total discount amounts applied |
-| Returns | Refunded amounts |
-| Net sales | Gross - discounts - returns |
-| Shipping | Shipping charges collected |
-| Taxes | Tax amounts collected |
-| Total | Final total |
-
-This also supports `compareMode` for period-over-period comparison.
+| Field | Calculation |
+| --- | --- |
+| `GrossSales` | Sum of invoice subtotals (store currency) |
+| `Discounts` | Sum of invoice discounts |
+| `Returns` | Absolute sum of refund / partial-refund payments |
+| `NetSales` | `GrossSales - Discounts - Returns` |
+| `ShippingCharges` | Sum of order shipping costs |
+| `ReturnFees` | Return fees (currently `0`) |
+| `Taxes` | Sum of invoice taxes |
+| `TotalSales` | `NetSales + ShippingCharges + Taxes - ReturnFees` |
+| `TotalCost` | COGS across `Product`, `Addon`, and `Custom` line items (`Cost * Quantity`) |
+| `GrossProfit` | `NetSales - TotalCost` |
+| `GrossProfitMargin` | `(GrossProfit / NetSales) * 100` (`GrossProfitMarginChange` is percentage-point delta) |
 
 ## Time Series Data
 
-Merchello provides daily time series data for charts and graphs.
+Prefer the `-with-totals` endpoints — they return `TimeSeriesResultDto` (`DataPoints`, `PeriodTotal`, `ComparisonTotal`, `PercentChange`) calculated server-side so clients do not duplicate aggregation math:
 
-### Sales Time Series
-
-```
-GET /api/v1/reporting/sales-timeseries?startDate=2025-01-01&endDate=2025-01-31
-```
-
-Returns a list of `TimeSeriesDataPointDto` with date and value for each day.
-
-### Sales Time Series with Totals (Preferred)
-
-```
-GET /api/v1/reporting/sales-timeseries-with-totals?startDate=2025-01-01&endDate=2025-01-31
+```http
+GET /umbraco/api/v1/reporting/sales-timeseries-with-totals?startDate=2025-01-01&endDate=2025-01-31
+GET /umbraco/api/v1/reporting/aov-timeseries-with-totals?startDate=2025-01-01&endDate=2025-01-31
 ```
 
-Returns a `TimeSeriesResultDto` that includes:
-- Daily data points
-- Period totals calculated on the backend
-- Percentage change vs. comparison period
+Raw point-only endpoints (`/sales-timeseries` and `/aov-timeseries`) return `List<TimeSeriesDataPointDto>` (`Date`, `Value`, `ComparisonValue`) and cap `endDate` to a maximum of **730 days** (2 years) from `startDate`.
 
-> **Tip:** Use the `-with-totals` endpoints whenever possible. They calculate totals and percentage changes on the backend so your frontend does not need to duplicate that math.
+## Best Sellers (Service Only)
 
-### Average Order Value Time Series
-
-```
-GET /api/v1/reporting/aov-timeseries-with-totals?startDate=2025-01-01&endDate=2025-01-31
-```
-
-Same structure as sales time series, but for average order value (AOV).
-
-### Date Range Limit
-
-Time series queries are limited to a maximum of 730 days (2 years) to prevent unbounded database queries. If you request a range exceeding this limit, the end date is automatically capped.
-
-## Best Sellers
-
-The reporting service can return your best-selling products (no dedicated API endpoint — consumed by the backoffice dashboard):
+`IReportingService.GetBestSellersAsync()` ranks products by total quantity sold across confirmed orders (`Processing` through `Completed`, excluding `Cancelled` and `OnHold`). It is not exposed as a dedicated REST endpoint:
 
 ```csharp
 var bestSellers = await reportingService.GetBestSellersAsync(
     take: 8,
     fromDate: DateTime.UtcNow.AddDays(-30),
-    toDate: DateTime.UtcNow);
+    toDate: DateTime.UtcNow,
+    cancellationToken: ct);
 ```
 
-Products are ranked by total quantity sold (descending).
+## Order Stats, Dashboard Stats & CSV Export
 
-## Order Statistics
+Exposed on [`OrdersApiController.cs`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello/Controllers/OrdersApiController.cs):
 
-Quick stats for today's operations — exposed via the Orders API:
-
-```
-GET /api/v1/orders/stats
-```
-
-Returns `OrderStatsDto` with today's counts (`Orders`, `Items`, `Fulfilled`, `Outstanding`). Implementation: [OrdersApiController.GetOrderStats](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello/Controllers/OrdersApiController.cs#L120).
-
-## Dashboard Statistics
-
-Monthly metrics with percentage changes for the main dashboard:
-
-```
-GET /api/v1/orders/dashboard-stats
-```
-
-Returns `DashboardStatsDto`. Implementation: [OrdersApiController.GetDashboardStats](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello/Controllers/OrdersApiController.cs#L130).
-
-## CSV Export
-
-Export order data for a date range — exposed via the Orders API:
-
-```
-POST /api/v1/orders/export
-Content-Type: application/json
-
-{
-  "fromDate": "2025-01-01T00:00:00Z",
-  "toDate": "2025-01-31T23:59:59Z"
-}
-```
-
-Returns a list of `OrderExportItemDto` records with all fields needed for a comprehensive CSV export (order number, customer, line items, totals). Implementation: [OrdersApiController.ExportOrders](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello/Controllers/OrdersApiController.cs#L140).
+- **`GET /umbraco/api/v1/orders/stats`** → `OrderStatsDto`: `OrdersToday`, `ItemsOrderedToday`, `OrdersFulfilledToday`, `TotalOutstandingValue`, `OutstandingInvoiceCount`, `OverdueInvoiceCount`, `CurrencyCode`.
+- **`GET /umbraco/api/v1/orders/dashboard-stats`** → `DashboardStatsDto`: `StoreCurrencyCode`, `StoreCurrencySymbol`, `OrdersThisMonth`, `OrdersChangePercent`, `RevenueThisMonth`, `RevenueChangePercent`, `ProductCount`, `ProductCountChange`, `CustomerCount`, `CustomerCountChange`.
+- **`POST /umbraco/api/v1/orders/export`** → accepts `{ "fromDate": "...", "toDate": "..." }` (`ExportOrderDto`) and returns `List<OrderExportItemDto>` with invoice-level CSV fields: `InvoiceNumber`, `InvoiceDate`, `PaymentStatus`, `BillingName`, `SubTotal`, `Tax`, `Shipping`, `Total`, `CurrencyCode`, `StoreCurrencyCode`, and `*InStoreCurrency` equivalents.
 
 ## API Summary
 
-Reporting endpoints live under `/api/v1/reporting` (see [ReportingApiController.cs](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello/Controllers/ReportingApiController.cs)). Order stats / dashboard / export live under `/api/v1/orders`.
-
-| Endpoint | Method | Description |
-|---|---|---|
-| `/api/v1/reporting/summary` | GET | KPI summary with comparison |
-| `/api/v1/reporting/breakdown` | GET | Sales breakdown with comparison |
-| `/api/v1/reporting/sales-timeseries` | GET | Daily sales data points |
-| `/api/v1/reporting/sales-timeseries-with-totals` | GET | Sales data with calculated totals and comparison |
-| `/api/v1/reporting/aov-timeseries` | GET | Daily average order value |
-| `/api/v1/reporting/aov-timeseries-with-totals` | GET | AOV data with calculated totals and comparison |
-| `/api/v1/orders/stats` | GET | Today's order stats |
-| `/api/v1/orders/dashboard-stats` | GET | Monthly dashboard stats with percent change |
-| `/api/v1/orders/export` | POST | Order export data for CSV generation |
+| Method | Endpoint | Description |
+| --- | --- | --- |
+| `GET` | `/umbraco/api/v1/reporting/summary` | KPI summary, deltas, and sparklines |
+| `GET` | `/umbraco/api/v1/reporting/breakdown` | Sales, COGS, and profit breakdown |
+| `GET` | `/umbraco/api/v1/reporting/sales-timeseries` | Daily sales points (730-day cap) |
+| `GET` | `/umbraco/api/v1/reporting/sales-timeseries-with-totals` | Daily sales with server totals & comparison |
+| `GET` | `/umbraco/api/v1/reporting/aov-timeseries` | Daily AOV points (730-day cap) |
+| `GET` | `/umbraco/api/v1/reporting/aov-timeseries-with-totals` | Daily AOV with server totals & comparison |
+| `GET` | `/umbraco/api/v1/orders/stats` | Today's order counts and unpaid/overdue totals |
+| `GET` | `/umbraco/api/v1/orders/dashboard-stats` | Monthly dashboard stats with percent change |
+| `POST` | `/umbraco/api/v1/orders/export` | Invoice-level rows for CSV export |
 
 ## Related Topics
 
-- [Orders](../orders/)
+- [Orders Overview](../orders/orders-overview.md)
 - [Background Jobs](../background-jobs/background-jobs.md)
 - [Admin API](../api/admin-api.md)

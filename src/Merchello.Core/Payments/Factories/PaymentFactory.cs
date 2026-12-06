@@ -31,20 +31,27 @@ public class PaymentFactory(ICurrencyService currencyService)
         string? riskScoreSource = null,
         string? methodDisplayName = null)
     {
+        var roundedAmount = currencyService.Round(amount, currencyCode);
         var amountInStoreCurrency = CalculateAmountInStoreCurrency(
-            amount, currencyCode, storeCurrencyCode, pricingExchangeRate);
+            roundedAmount, currencyCode, storeCurrencyCode, pricingExchangeRate);
+        var normalizedSettlementCurrency = string.IsNullOrWhiteSpace(settlementCurrencyCode)
+            ? null
+            : settlementCurrencyCode.Trim().ToUpperInvariant();
+        var hasSettlementData = !string.IsNullOrWhiteSpace(normalizedSettlementCurrency) ||
+                                settlementExchangeRate.HasValue ||
+                                settlementAmount.HasValue;
 
         return new Payment
         {
             Id = GuidExtensions.NewSequentialGuid,
             InvoiceId = invoiceId,
-            Amount = amount,
+            Amount = roundedAmount,
             CurrencyCode = currencyCode,
             AmountInStoreCurrency = amountInStoreCurrency,
-            SettlementCurrencyCode = settlementCurrencyCode,
+            SettlementCurrencyCode = normalizedSettlementCurrency,
             SettlementExchangeRate = settlementExchangeRate,
             SettlementAmount = settlementAmount,
-            SettlementExchangeRateSource = settlementExchangeRateSource ?? providerAlias,
+            SettlementExchangeRateSource = hasSettlementData ? (settlementExchangeRateSource ?? providerAlias) : null,
             PaymentProviderAlias = providerAlias,
             PaymentMethod = methodDisplayName,
             PaymentType = PaymentType.Payment,
@@ -70,23 +77,47 @@ public class PaymentFactory(ICurrencyService currencyService)
         string paymentMethod,
         string? description = null)
     {
+        var roundedAmount = currencyService.Round(amount, currencyCode);
         var amountInStoreCurrency = CalculateAmountInStoreCurrency(
-            amount, currencyCode, storeCurrencyCode, pricingExchangeRate);
+            roundedAmount, currencyCode, storeCurrencyCode, pricingExchangeRate);
 
+        var normalizedMethod = NormalizeManualPaymentMethod(paymentMethod);
         return new Payment
         {
             Id = GuidExtensions.NewSequentialGuid,
             InvoiceId = invoiceId,
-            Amount = amount,
+            Amount = roundedAmount,
             CurrencyCode = currencyCode,
             AmountInStoreCurrency = amountInStoreCurrency,
-            PaymentMethod = paymentMethod,
+            PaymentMethod = normalizedMethod,
             PaymentProviderAlias = "manual",
             PaymentType = PaymentType.Payment,
             TransactionId = $"MANUAL-{Guid.NewGuid():N}".ToUpperInvariant(),
-            Description = description ?? $"Manual payment: {paymentMethod}",
+            Description = description ?? $"Manual payment: {normalizedMethod}",
             PaymentSuccess = true,
             DateCreated = DateTime.UtcNow
+        };
+    }
+
+    /// <summary>
+    /// Normalizes manual payment method slugs (e.g., "bank_transfer") to human-readable display names.
+    /// </summary>
+    public static string NormalizeManualPaymentMethod(string paymentMethod)
+    {
+        if (string.IsNullOrWhiteSpace(paymentMethod))
+        {
+            return "Manual Payment";
+        }
+
+        return paymentMethod.Trim().ToLowerInvariant() switch
+        {
+            "cash" => "Cash",
+            "check" or "cheque" => "Check",
+            "bank_transfer" or "bank transfer" => "Bank Transfer",
+            "credit_card_manual" => "Credit Card (Manual)",
+            "paypal_manual" => "PayPal (Manual)",
+            "other" => "Other",
+            _ => paymentMethod.Trim()
         };
     }
 
@@ -103,16 +134,18 @@ public class PaymentFactory(ICurrencyService currencyService)
         decimal? pricingExchangeRate,
         bool isPartialRefund)
     {
+        var roundedRefund = currencyService.Round(refundAmount, currencyCode);
         var refundAmountInStoreCurrency = CalculateAmountInStoreCurrency(
-            refundAmount, currencyCode, storeCurrencyCode, pricingExchangeRate);
+            roundedRefund, currencyCode, storeCurrencyCode, pricingExchangeRate);
 
         return new Payment
         {
             Id = GuidExtensions.NewSequentialGuid,
             InvoiceId = originalPayment.InvoiceId,
-            Amount = -refundAmount, // Negative for refund
+            Amount = -roundedRefund, // Negative for refund
             CurrencyCode = currencyCode,
             AmountInStoreCurrency = refundAmountInStoreCurrency.HasValue ? -refundAmountInStoreCurrency : null,
+            PaymentMethod = originalPayment.PaymentMethod,
             PaymentProviderAlias = originalPayment.PaymentProviderAlias,
             PaymentType = isPartialRefund ? PaymentType.PartialRefund : PaymentType.Refund,
             TransactionId = transactionId,
@@ -136,14 +169,15 @@ public class PaymentFactory(ICurrencyService currencyService)
         decimal? pricingExchangeRate,
         bool isPartialRefund)
     {
+        var roundedRefund = currencyService.Round(refundAmount, currencyCode);
         var refundAmountInStoreCurrency = CalculateAmountInStoreCurrency(
-            refundAmount, currencyCode, storeCurrencyCode, pricingExchangeRate);
+            roundedRefund, currencyCode, storeCurrencyCode, pricingExchangeRate);
 
         return new Payment
         {
             Id = GuidExtensions.NewSequentialGuid,
             InvoiceId = originalPayment.InvoiceId,
-            Amount = -refundAmount, // Negative for refund
+            Amount = -roundedRefund, // Negative for refund
             CurrencyCode = currencyCode,
             AmountInStoreCurrency = refundAmountInStoreCurrency.HasValue ? -refundAmountInStoreCurrency : null,
             PaymentMethod = originalPayment.PaymentMethod,
@@ -157,6 +191,23 @@ public class PaymentFactory(ICurrencyService currencyService)
             DateCreated = DateTime.UtcNow
         };
     }
+
+    /// <summary>
+    /// Creates an unpersisted Payment carrier holding a provider PaymentResult for RequiresAction / Pending states.
+    /// Never saved to the database (PaymentSuccess = false).
+    /// </summary>
+    public Payment CreateNonPersistedResultCarrier(
+        Guid invoiceId,
+        string providerAlias,
+        PaymentResult paymentResult) =>
+        new()
+        {
+            InvoiceId = invoiceId,
+            PaymentProviderAlias = providerAlias,
+            TransactionId = paymentResult.TransactionId,
+            PaymentSuccess = false,
+            PaymentResult = paymentResult
+        };
 
     private decimal? CalculateAmountInStoreCurrency(
         decimal amount,

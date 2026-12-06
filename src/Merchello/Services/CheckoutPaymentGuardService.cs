@@ -1,0 +1,538 @@
+using Merchello.Core;
+using Merchello.Core.Accounting.Models;
+using Merchello.Core.Checkout.Models;
+using Merchello.Core.Checkout.Services.Interfaces;
+using Merchello.Core.Checkout.Services.Parameters;
+using Merchello.Core.Customers.Services.Interfaces;
+using Merchello.Core.Locality.Models;
+using Merchello.Core.Payments.Models;
+using Merchello.Core.Payments.Providers;
+using Merchello.Core.Payments.Services.Interfaces;
+using Merchello.Core.Payments.Services.Parameters;
+using Merchello.Core.Shared.Extensions;
+using Merchello.Core.Shared.Services.Interfaces;
+using Merchello.Core.Upsells.Services.Interfaces;
+using Merchello.Core.Upsells.Services.Parameters;
+using Microsoft.AspNetCore.DataProtection;
+using Microsoft.AspNetCore.Http;
+using Microsoft.Extensions.Logging;
+using Umbraco.Cms.Core.Media;
+using Umbraco.Cms.Core.PropertyEditors;
+using Umbraco.Cms.Core.Security;
+using Umbraco.Cms.Core.Services;
+
+namespace Merchello.Services;
+
+/// <summary>
+/// Shared security, ownership, storefront method authorization, and post-payment helpers
+/// for checkout payment orchestration services.
+/// </summary>
+public class CheckoutPaymentGuardService(
+    IPaymentService paymentService,
+    ICheckoutService checkoutService,
+    ICheckoutSessionService checkoutSessionService,
+    ICustomerService customerService,
+    IPostPurchaseUpsellService postPurchaseUpsellService,
+    IMediaService mediaService,
+    MediaUrlGeneratorCollection mediaUrlGenerators,
+    IMemberManager memberManager,
+    IHttpContextAccessor httpContextAccessor,
+    ILogger<CheckoutPaymentGuardService> logger,
+    IDataProtectionProvider? dataProtectionProvider = null,
+    ICurrencyService? currencyService = null) : ICheckoutPaymentGuardService
+{
+    private HttpContext CurrentHttpContext =>
+        httpContextAccessor.HttpContext ?? throw new InvalidOperationException("No active HTTP context.");
+
+    /// <inheritdoc />
+    public (PaymentMethodDefinition? Method, string? ErrorMessage) ResolveAuthorizedStorefrontMethod(
+        RegisteredPaymentProvider provider,
+        string? requestedMethodAlias,
+        bool requireExpress = false,
+        bool requireDirectForm = false)
+    {
+        var availableMethods = provider.Provider.GetAvailablePaymentMethods();
+        if (availableMethods == null || availableMethods.Count == 0)
+        {
+            return (null, $"Payment provider '{provider.Metadata.Alias}' has no available payment methods.");
+        }
+
+        PaymentMethodDefinition? methodDef;
+
+        if (!string.IsNullOrWhiteSpace(requestedMethodAlias))
+        {
+            methodDef = availableMethods.FirstOrDefault(m =>
+                string.Equals(m.Alias, requestedMethodAlias, StringComparison.OrdinalIgnoreCase));
+        }
+        else
+        {
+            // When methodAlias is omitted, only resolve an enabled storefront method (never a hidden/backoffice method)
+            var enabledCheckoutMethods = availableMethods
+                .Where(m => IsMethodEnabledForStorefront(provider, m, requireExpress, requireDirectForm))
+                .ToList();
+
+            methodDef = enabledCheckoutMethods.FirstOrDefault(m =>
+                    string.Equals(m.Alias, provider.Metadata.Alias, StringComparison.OrdinalIgnoreCase))
+                ?? (enabledCheckoutMethods.Count == 1 ? enabledCheckoutMethods[0] : null);
+        }
+
+        if (methodDef == null)
+        {
+            return (null, $"Payment method '{requestedMethodAlias ?? provider.Metadata.Alias}' is not available for provider '{provider.Metadata.Alias}'.");
+        }
+
+        // Defense in depth: the built-in backoffice "manual" DirectForm method is strictly forbidden on storefront checkout.
+        if (string.Equals(provider.Metadata.Alias, Constants.PaymentProviders.Aliases.Manual, StringComparison.OrdinalIgnoreCase) &&
+            string.Equals(methodDef.Alias, Constants.PaymentProviders.Aliases.Manual, StringComparison.OrdinalIgnoreCase) &&
+            methodDef.IntegrationType == PaymentIntegrationType.DirectForm)
+        {
+            return (null, "Manual offline payments cannot be submitted from storefront checkout.");
+        }
+
+        if (!IsMethodEnabledForStorefront(provider, methodDef, requireExpress, requireDirectForm))
+        {
+            return (null, $"Payment method '{methodDef.DisplayName}' is not enabled for checkout.");
+        }
+
+        return (methodDef, null);
+    }
+
+    private static bool IsMethodEnabledForStorefront(
+        RegisteredPaymentProvider provider,
+        PaymentMethodDefinition methodDef,
+        bool requireExpress,
+        bool requireDirectForm)
+    {
+        var methodSetting = provider.Setting?.MethodSettings?.FirstOrDefault(ms =>
+            string.Equals(ms.MethodAlias, methodDef.Alias, StringComparison.OrdinalIgnoreCase));
+
+        if (methodSetting != null && !methodSetting.IsEnabled)
+        {
+            return false;
+        }
+
+        var showInCheckout = methodSetting?.ShowInCheckout ?? methodDef.ShowInCheckoutByDefault;
+        if (!showInCheckout)
+        {
+            return false;
+        }
+
+        if (requireExpress && !methodDef.IsExpressCheckout)
+        {
+            return false;
+        }
+
+        if (requireDirectForm && methodDef.IntegrationType != PaymentIntegrationType.DirectForm)
+        {
+            return false;
+        }
+
+        return true;
+    }
+
+    /// <inheritdoc />
+    public string? ValidateInvoicePayable(Invoice invoice)
+    {
+        if (invoice.IsCancelled)
+        {
+            return "This invoice has been cancelled and cannot be paid.";
+        }
+
+        var statusDetails = paymentService.CalculatePaymentStatus(new CalculatePaymentStatusParameters
+        {
+            Payments = invoice.Payments ?? [],
+            InvoiceTotal = invoice.Total,
+            CurrencyCode = invoice.CurrencyCode
+        });
+
+        if (statusDetails.Status == InvoicePaymentStatus.Refunded)
+        {
+            return "This invoice has been refunded and cannot accept new payments.";
+        }
+
+        if (statusDetails.Status == InvoicePaymentStatus.Paid &&
+            (invoice.Total > 0m || (invoice.Payments?.Any(p => p.PaymentSuccess) == true)))
+        {
+            return "This invoice has already been paid.";
+        }
+
+        return null;
+    }
+
+    /// <inheritdoc />
+    public async Task<(bool IsAuthorized, string ErrorMessage)> ValidateInvoiceCheckoutOwnershipAsync(
+        Invoice invoice,
+        Guid invoiceId,
+        string operationName,
+        Basket? currentBasket,
+        CheckoutSession? session,
+        CancellationToken cancellationToken = default,
+        Guid? requiredCustomerId = null)
+    {
+        if (currentBasket == null)
+        {
+            logger.LogWarning(
+                "{Operation}: invoice access denied for invoice {InvoiceId} because there is no active checkout basket.",
+                operationName,
+                invoiceId);
+            return (false, "No active checkout session.");
+        }
+
+        session ??= await checkoutSessionService.GetSessionAsync(currentBasket.Id, cancellationToken);
+
+        var hasSessionInvoiceMatch = session.InvoiceId.HasValue && session.InvoiceId.Value == invoiceId;
+        var hasBasketInvoiceMatch = invoice.BasketId.HasValue && invoice.BasketId.Value == currentBasket.Id;
+
+        Guid? resolvedCustomerId = requiredCustomerId;
+        if (!resolvedCustomerId.HasValue)
+        {
+            var member = await memberManager.GetCurrentMemberAsync();
+            if (member != null)
+            {
+                var customer = await customerService.GetByMemberKeyAsync(member.Key, cancellationToken);
+                resolvedCustomerId = customer?.Id;
+            }
+        }
+
+        var hasCustomerOwnership = resolvedCustomerId.HasValue && invoice.CustomerId == resolvedCustomerId.Value;
+        if (hasSessionInvoiceMatch || hasBasketInvoiceMatch || hasCustomerOwnership)
+        {
+            return (true, string.Empty);
+        }
+
+        logger.LogWarning(
+            "{Operation}: invoice ownership validation failed. Invoice {InvoiceId}, InvoiceBasketId {InvoiceBasketId}, SessionInvoiceId {SessionInvoiceId}, CurrentBasketId {CurrentBasketId}, InvoiceCustomerId {InvoiceCustomerId}, RequestCustomerId {RequestCustomerId}",
+            operationName,
+            invoiceId,
+            invoice.BasketId,
+            session.InvoiceId,
+            currentBasket.Id,
+            invoice.CustomerId,
+            resolvedCustomerId);
+
+        return (false, "You do not have permission to pay this invoice.");
+    }
+
+    /// <inheritdoc />
+    public async Task<bool> ValidateReturnOwnershipAsync(
+        Invoice invoice,
+        CancellationToken cancellationToken = default)
+    {
+        var currentBasket = await checkoutService.GetBasket(
+            new GetBasketParameters(), cancellationToken);
+
+        if (currentBasket != null)
+        {
+            if (invoice.BasketId.HasValue && invoice.BasketId.Value == currentBasket.Id)
+            {
+                return true;
+            }
+
+            var session = await checkoutSessionService.GetSessionAsync(
+                currentBasket.Id, cancellationToken);
+            if (session?.InvoiceId == invoice.Id)
+            {
+                return true;
+            }
+        }
+
+        var member = await memberManager.GetCurrentMemberAsync();
+        if (member != null)
+        {
+            var customer = await customerService.GetByMemberKeyAsync(
+                member.Key, cancellationToken);
+            if (customer != null && invoice.CustomerId == customer.Id)
+            {
+                return true;
+            }
+        }
+
+        logger.LogWarning(
+            "HandleReturn: ownership validation failed for invoice {InvoiceId}. "
+            + "BasketAvailable={BasketAvailable}, Authenticated={Authenticated}",
+            invoice.Id,
+            currentBasket != null,
+            member != null);
+
+        return false;
+    }
+
+    /// <inheritdoc />
+    public async Task<bool> IsAuthenticatedCustomerAsync(CancellationToken cancellationToken = default)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        return memberManager.IsLoggedIn() || await memberManager.GetCurrentMemberAsync() != null;
+    }
+
+    /// <inheritdoc />
+    public (bool IsValid, string? ErrorMessage) ValidateCheckoutSession(CheckoutSession session)
+    {
+        if (string.IsNullOrWhiteSpace(session.BillingAddress.Email))
+            return (false, "Email is required. Please complete the checkout information step first.");
+
+        if (string.IsNullOrWhiteSpace(session.BillingAddress.Name))
+            return (false, "Billing name is required. Please complete the checkout information step first.");
+
+        if (string.IsNullOrWhiteSpace(session.BillingAddress.AddressOne))
+            return (false, "Billing address is required. Please complete the checkout information step first.");
+
+        if (string.IsNullOrWhiteSpace(session.BillingAddress.TownCity))
+            return (false, "Billing city is required. Please complete the checkout information step first.");
+
+        if (string.IsNullOrWhiteSpace(session.BillingAddress.CountryCode))
+            return (false, "Billing country is required. Please complete the checkout information step first.");
+
+        if (!session.ShippingSameAsBilling)
+        {
+            if (string.IsNullOrWhiteSpace(session.ShippingAddress.Name))
+                return (false, "Shipping name is required. Please complete the checkout information step first.");
+
+            if (string.IsNullOrWhiteSpace(session.ShippingAddress.AddressOne))
+                return (false, "Shipping address is required. Please complete the checkout information step first.");
+
+            if (string.IsNullOrWhiteSpace(session.ShippingAddress.TownCity))
+                return (false, "Shipping city is required. Please complete the checkout information step first.");
+
+            if (string.IsNullOrWhiteSpace(session.ShippingAddress.CountryCode))
+                return (false, "Shipping country is required. Please complete the checkout information step first.");
+        }
+
+        return (true, null);
+    }
+
+    /// <inheritdoc />
+    public bool BasketRequiresShipping(Basket basket) =>
+        basket.LineItems.Any(li => li.LineItemType == LineItemType.Product && !IsDigitalLineItem(li));
+
+    /// <inheritdoc />
+    public bool IsDigitalLineItem(LineItem lineItem)
+    {
+        if (!lineItem.ExtendedData.TryGetValue("IsDigital", out var value))
+        {
+            return false;
+        }
+
+        var unwrapped = value.UnwrapJsonElement();
+        return unwrapped is true ||
+               (unwrapped is string s && bool.TryParse(s, out var parsed) && parsed);
+    }
+
+    /// <inheritdoc />
+    public bool ExpressInvoiceMatchesSession(
+        Invoice invoice,
+        CheckoutSession session,
+        decimal expectedShippingTotal,
+        string? expectedCurrencyCode = null)
+    {
+        if (!string.IsNullOrWhiteSpace(expectedCurrencyCode) &&
+            !string.IsNullOrWhiteSpace(invoice.CurrencyCode) &&
+            !string.Equals(invoice.CurrencyCode, expectedCurrencyCode, StringComparison.OrdinalIgnoreCase))
+        {
+            return false;
+        }
+
+        if (!AddressesMatch(invoice.BillingAddress, session.BillingAddress) ||
+            !AddressesMatch(invoice.ShippingAddress, session.ShippingAddress))
+        {
+            return false;
+        }
+
+        var storeCurrency = invoice.StoreCurrencyCode;
+        var isMultiCurrency = !string.IsNullOrWhiteSpace(invoice.CurrencyCode) &&
+                              !string.IsNullOrWhiteSpace(storeCurrency) &&
+                              !string.Equals(invoice.CurrencyCode, storeCurrency, StringComparison.OrdinalIgnoreCase);
+
+        decimal invoiceShippingStore = 0m;
+        foreach (var order in invoice.Orders ?? [])
+        {
+            if (order.ShippingCostInStoreCurrency.HasValue)
+            {
+                invoiceShippingStore += order.ShippingCostInStoreCurrency.Value;
+            }
+            else if (!isMultiCurrency)
+            {
+                invoiceShippingStore += order.ShippingCost;
+            }
+            else if (invoice.PricingExchangeRate is > 0m)
+            {
+                var converted = order.ShippingCost * invoice.PricingExchangeRate.Value;
+                invoiceShippingStore += currencyService != null
+                    ? currencyService.Round(converted, storeCurrency!)
+                    : Math.Round(converted, 2, MidpointRounding.AwayFromZero);
+            }
+            else
+            {
+                return false;
+            }
+        }
+
+        var decimals = currencyService != null && !string.IsNullOrWhiteSpace(storeCurrency)
+            ? currencyService.GetDecimalPlaces(storeCurrency)
+            : 2;
+        var tolerance = 1m / (decimal)Math.Pow(10, decimals);
+        if (Math.Abs(invoiceShippingStore - expectedShippingTotal) > tolerance)
+        {
+            return false;
+        }
+
+        return true;
+    }
+
+    /// <inheritdoc />
+    public bool AddressesMatch(Address? a, Address? b)
+    {
+        if (a == null && b == null) return true;
+        if (a == null || b == null) return false;
+
+        return string.Equals(a.Name?.Trim(), b.Name?.Trim(), StringComparison.OrdinalIgnoreCase) &&
+               string.Equals(a.AddressOne?.Trim(), b.AddressOne?.Trim(), StringComparison.OrdinalIgnoreCase) &&
+               string.Equals(a.AddressTwo?.Trim(), b.AddressTwo?.Trim(), StringComparison.OrdinalIgnoreCase) &&
+               string.Equals(a.TownCity?.Trim(), b.TownCity?.Trim(), StringComparison.OrdinalIgnoreCase) &&
+               string.Equals(a.PostalCode?.Trim(), b.PostalCode?.Trim(), StringComparison.OrdinalIgnoreCase) &&
+               string.Equals(a.CountryCode?.Trim(), b.CountryCode?.Trim(), StringComparison.OrdinalIgnoreCase) &&
+               string.Equals(a.CountyState?.RegionCode?.Trim(), b.CountyState?.RegionCode?.Trim(), StringComparison.OrdinalIgnoreCase) &&
+               string.Equals(a.Email?.Trim(), b.Email?.Trim(), StringComparison.OrdinalIgnoreCase);
+    }
+
+    /// <inheritdoc />
+    public Dictionary<string, string> MergeInvoiceIdIntoProviderData(
+        Dictionary<string, string>? providerData,
+        Guid invoiceId)
+    {
+        var merged = providerData != null
+            ? new Dictionary<string, string>(providerData, StringComparer.OrdinalIgnoreCase)
+            : new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        merged["invoiceId"] = invoiceId.ToString();
+        return merged;
+    }
+
+    /// <inheritdoc />
+    public string? ResolveMediaUrl(Guid mediaKey)
+    {
+        var media = mediaService.GetById(mediaKey);
+        if (media == null)
+        {
+            return null;
+        }
+
+        var umbracoFile = media.GetValue<string>("umbracoFile");
+        if (string.IsNullOrEmpty(umbracoFile))
+        {
+            return null;
+        }
+
+        return mediaUrlGenerators.TryGetMediaPath(media.ContentType.Alias, umbracoFile, out var mediaPath)
+            ? mediaPath
+            : null;
+    }
+
+    /// <inheritdoc />
+    public async Task PreparePendingVaultForPostPurchaseAsync(
+        Guid invoiceId,
+        string providerAlias,
+        CancellationToken cancellationToken = default)
+    {
+        if (string.IsNullOrWhiteSpace(providerAlias))
+        {
+            return;
+        }
+
+        try
+        {
+            await postPurchaseUpsellService.PreparePendingVaultAsync(invoiceId, providerAlias, cancellationToken);
+        }
+        catch (Exception ex)
+        {
+            logger.LogWarning(ex,
+                "Failed to mark pending vault for post-purchase on invoice {InvoiceId}.",
+                invoiceId);
+        }
+    }
+
+    /// <inheritdoc />
+    public async Task ClearPendingVaultForPostPurchaseAsync(
+        Guid invoiceId,
+        bool releaseProvisionalHold = true,
+        CancellationToken cancellationToken = default)
+    {
+        try
+        {
+            await postPurchaseUpsellService.ClearPendingVaultAsync(invoiceId, releaseProvisionalHold, cancellationToken);
+        }
+        catch (Exception ex)
+        {
+            logger.LogWarning(ex,
+                "Failed to clear pending vault marker for post-purchase on invoice {InvoiceId}.",
+                invoiceId);
+        }
+    }
+
+    /// <inheritdoc />
+    public async Task<string> ResolvePostPurchaseRedirectAsync(
+        Guid invoiceId,
+        string providerAlias,
+        Guid? savedPaymentMethodId,
+        CancellationToken cancellationToken = default)
+    {
+        if (string.IsNullOrWhiteSpace(providerAlias))
+        {
+            return $"/checkout/confirmation/{invoiceId}";
+        }
+
+        try
+        {
+            var initResult = await postPurchaseUpsellService.InitializePostPurchaseAsync(
+                new InitializePostPurchaseParameters
+                {
+                    InvoiceId = invoiceId,
+                    ProviderAlias = providerAlias,
+                    SavedPaymentMethodId = savedPaymentMethodId
+                },
+                cancellationToken);
+
+            if (initResult.Success && initResult.Data)
+            {
+                return $"/checkout/post-purchase/{invoiceId}";
+            }
+        }
+        catch (Exception ex)
+        {
+            logger.LogWarning(ex,
+                "Post-purchase initialization failed for invoice {InvoiceId}. Proceeding to confirmation.",
+                invoiceId);
+        }
+
+        return $"/checkout/confirmation/{invoiceId}";
+    }
+
+    /// <inheritdoc />
+    public void SetConfirmationToken(Guid invoiceId)
+    {
+        if (dataProtectionProvider == null)
+        {
+            logger.LogWarning(
+                "IDataProtectionProvider is unavailable; skipping confirmation token cookie for invoice {InvoiceId}.",
+                invoiceId);
+            return;
+        }
+
+        var token = ConfirmationTokenHelper.CreateToken(dataProtectionProvider, invoiceId);
+        CurrentHttpContext.Response.Cookies.Append(
+            Constants.Cookies.ConfirmationToken,
+            token,
+            new CookieOptions
+            {
+                HttpOnly = true,
+                Secure = CurrentHttpContext.Request.IsHttps,
+                SameSite = SameSiteMode.Strict,
+                Expires = DateTimeOffset.UtcNow.AddHours(24)
+            });
+    }
+
+    /// <inheritdoc />
+    public void ClearBasketCookieAndSession()
+    {
+        CurrentHttpContext.Response.Cookies.Delete(Constants.Cookies.BasketId);
+        CurrentHttpContext.Items.Remove("merchello:Basket");
+    }
+}

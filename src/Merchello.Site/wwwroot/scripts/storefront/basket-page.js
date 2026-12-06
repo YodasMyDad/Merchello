@@ -2,6 +2,51 @@ function getApi() {
     return window.MerchelloApi;
 }
 
+const SAFE_COLOR_REGEX = /^(?:#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{4}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})|rgba?\(\s*\d{1,3}(?:%|\b)(?:\s*,\s*|\s+)\d{1,3}(?:%|\b)(?:\s*,\s*|\s+)\d{1,3}(?:%|\b)(?:\s*(?:,|\/)\s*(?:0|1|0?\.\d+|\d{1,3}%))?\s*\)|hsla?\(\s*\d{1,3}(?:deg|rad|grad|turn)?(?:\s*,\s*|\s+)\d{1,3}%(?:\s*,\s*|\s+)\d{1,3}%(?:\s*(?:,|\/)\s*(?:0|1|0?\.\d+|\d{1,3}%))?\s*\)|transparent|[a-zA-Z]{3,24})$/;
+const ALLOWED_BORDER_STYLES = new Set(["none", "solid", "dashed", "dotted", "double"]);
+
+function buildSanitizedUpsellStyle(surfaceStyle, elementKey) {
+    const elStyle = surfaceStyle?.[elementKey];
+    if (!elStyle || typeof elStyle !== "object") return "";
+    const parts = [];
+    if (typeof elStyle.textColor === "string" && SAFE_COLOR_REGEX.test(elStyle.textColor.trim())) {
+        parts.push(`color: ${elStyle.textColor.trim()}`);
+    }
+    if (typeof elStyle.backgroundColor === "string" && SAFE_COLOR_REGEX.test(elStyle.backgroundColor.trim())) {
+        parts.push(`background-color: ${elStyle.backgroundColor.trim()}`);
+    }
+    if (typeof elStyle.borderColor === "string" && SAFE_COLOR_REGEX.test(elStyle.borderColor.trim())) {
+        parts.push(`border-color: ${elStyle.borderColor.trim()}`);
+    }
+    if (typeof elStyle.borderStyle === "string" && ALLOWED_BORDER_STYLES.has(elStyle.borderStyle.trim().toLowerCase())) {
+        parts.push(`border-style: ${elStyle.borderStyle.trim().toLowerCase()}`);
+    } else if (elStyle.borderColor || Number.isFinite(Number(elStyle.borderWidth))) {
+        parts.push("border-style: solid");
+    }
+    if (elStyle.borderWidth != null && Number.isFinite(Number(elStyle.borderWidth))) {
+        const width = Math.min(12, Math.max(0, Math.round(Number(elStyle.borderWidth))));
+        parts.push(`border-width: ${width}px`);
+    }
+    if (elStyle.borderRadius != null && Number.isFinite(Number(elStyle.borderRadius))) {
+        const radius = Math.min(64, Math.max(0, Math.round(Number(elStyle.borderRadius))));
+        parts.push(`border-radius: ${radius}px`);
+    }
+    return parts.join("; ");
+}
+
+function isSafeProductUrl(url) {
+    if (typeof url !== "string") return false;
+    const trimmed = url.trim();
+    if (!trimmed) return false;
+    if (trimmed.startsWith("/") && !trimmed.startsWith("//")) return true;
+    try {
+        const parsed = new URL(trimmed, window.location.origin);
+        return parsed.protocol === "https:" || parsed.protocol === "http:";
+    } catch {
+        return false;
+    }
+}
+
 export function registerBasketPage(Alpine) {
     Alpine.data("basketPage", (config) => ({
         items: config.items || [],
@@ -17,7 +62,8 @@ export function registerBasketPage(Alpine) {
         formattedDisplayDiscount: config.formattedDisplayDiscount || "",
         formattedDisplayTax: config.formattedDisplayTax || "",
         formattedDisplayTotal: config.formattedDisplayTotal || "",
-        currencySymbol: config.currencySymbol || "$",
+        currencySymbol: config.displayCurrencySymbol || config.currencySymbol || "$",
+        displayCurrencyCode: config.displayCurrencyCode || config.currency || "",
         itemCount: config.itemCount || 0,
         isEmpty: config.isEmpty ?? true,
         updatingItemId: null,
@@ -31,6 +77,7 @@ export function registerBasketPage(Alpine) {
 
         upsellSuggestions: [],
         upsellsLoading: false,
+        trackedUpsellKeys: new Set(),
 
         displayTotal: config.displayTotal || 0,
         displayTax: config.displayTax || 0,
@@ -83,7 +130,11 @@ export function registerBasketPage(Alpine) {
         },
 
         init() {
-            Alpine.store("basket").update(this.itemCount, this.total, this.formattedTotal);
+            Alpine.store("basket").update(
+                this.itemCount,
+                this.displayTotal ?? this.total,
+                this.formattedDisplayTotal || this.formattedTotal
+            );
 
             window.addEventListener("pageshow", (event) => {
                 if (event.persisted) {
@@ -164,7 +215,7 @@ export function registerBasketPage(Alpine) {
                     this.shippingGroupCount = data.groupCount || 0;
                     this.hasShippingEstimate = true;
 
-                    if (data.displayTotal) {
+                    if (data.displayTotal !== undefined && data.displayTotal !== null) {
                         this.displayTotal = data.displayTotal;
                         this.formattedDisplayTotal = data.formattedDisplayTotal || "";
                     }
@@ -211,6 +262,7 @@ export function registerBasketPage(Alpine) {
             if (result.success) {
                 this.updateFromResponse(result.data);
                 await this.fetchEstimatedShipping();
+                await this.loadUpsells();
             }
         },
 
@@ -229,7 +281,10 @@ export function registerBasketPage(Alpine) {
             this.formattedDisplayDiscount = data.formattedDisplayDiscount || "";
             this.formattedDisplayTax = data.formattedDisplayTax || "";
             this.formattedDisplayTotal = data.formattedDisplayTotal || "";
-            this.currencySymbol = data.currencySymbol || this.currencySymbol;
+            this.currencySymbol = data.displayCurrencySymbol || data.currencySymbol || this.currencySymbol;
+            if (data.displayCurrencyCode || data.currency) {
+                this.displayCurrencyCode = data.displayCurrencyCode || data.currency;
+            }
             this.itemCount = data.itemCount;
             this.isEmpty = data.isEmpty;
 
@@ -242,7 +297,11 @@ export function registerBasketPage(Alpine) {
             this.formattedTaxInclusiveDisplayDiscount = data.formattedTaxInclusiveDisplayDiscount || "";
             this.taxIncludedMessage = data.taxIncludedMessage || null;
 
-            Alpine.store("basket").update(data.itemCount, data.total, data.formattedTotal);
+            Alpine.store("basket").update(
+                data.itemCount,
+                data.displayTotal ?? data.total,
+                data.formattedDisplayTotal || data.formattedTotal
+            );
         },
 
         async updateQuantity(itemId, newQuantity) {
@@ -308,12 +367,23 @@ export function registerBasketPage(Alpine) {
             this.updateQuantity(item.id, item.quantity - 1);
         },
 
+        isSafeProductUrl(url) {
+            return isSafeProductUrl(url);
+        },
+
+        getUpsellStyle(suggestion, elementKey) {
+            return buildSanitizedUpsellStyle(suggestion?.displayStyles?.basket, elementKey);
+        },
+
         async loadUpsells() {
             const api = getApi();
             if (!api) return;
 
             const countryCode = Alpine.store("country").code;
-            if (!countryCode || this.isEmpty) return;
+            if (!countryCode || this.isEmpty) {
+                this.upsellSuggestions = [];
+                return;
+            }
 
             this.upsellsLoading = true;
             try {
@@ -322,7 +392,9 @@ export function registerBasketPage(Alpine) {
                     regionCode: this.selectedRegion || undefined
                 });
                 if (result.success) {
-                    this.upsellSuggestions = result.data || [];
+                    this.upsellSuggestions = (result.data || []).filter(
+                        (s) => (s.products && s.products.length > 0) || Boolean(s.message && s.message.trim())
+                    );
                     this.trackUpsellImpressions();
                 }
             } catch (error) {
@@ -338,7 +410,10 @@ export function registerBasketPage(Alpine) {
 
             const events = [];
             for (const suggestion of this.upsellSuggestions) {
-                for (const product of suggestion.products) {
+                for (const product of suggestion.products || []) {
+                    const key = `${suggestion.upsellRuleId}:${product.productId}`;
+                    if (this.trackedUpsellKeys.has(key)) continue;
+                    this.trackedUpsellKeys.add(key);
                     events.push({
                         upsellRuleId: suggestion.upsellRuleId,
                         eventType: "Impression",

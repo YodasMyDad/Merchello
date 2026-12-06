@@ -7,7 +7,7 @@ import type { TestShippingProviderDto, TestShippingProviderResultDto } from "@sh
 import { MerchelloApi } from "@api/merchello-api.js";
 import { getCurrencySymbol, getStoreSettings } from "@api/store-settings.js";
 import type { SelectOption } from "@shared/types/index.js";
-import { formatNumber } from "@shared/utils/formatting.js";
+import { formatCurrency, getCurrencyStep } from "@shared/utils/formatting.js";
 import { modalLayoutStyles } from "@shared/styles/modal-layout.styles.js";
 
 const STORAGE_KEY = "merchello-test-provider-form";
@@ -55,12 +55,13 @@ export class MerchelloTestProviderModalElement extends UmbModalBaseElement<
   @state() private _errorMessage: string | null = null;
 
   #isConnected = false;
+  #regionsRequestId = 0;
 
   override connectedCallback(): void {
     super.connectedCallback();
     this.#isConnected = true;
-    this._loadInitialData();
     this._restoreSavedValues();
+    this._loadInitialData();
   }
 
   override disconnectedCallback(): void {
@@ -151,11 +152,12 @@ export class MerchelloTestProviderModalElement extends UmbModalBaseElement<
   }
 
   private async _loadRegions(countryCode: string): Promise<void> {
+    const requestId = ++this.#regionsRequestId;
     this._isLoadingRegions = true;
     this._regions = [];
 
     const { data } = await MerchelloApi.getLocalityRegions(countryCode);
-    if (!this.#isConnected) return;
+    if (!this.#isConnected || requestId !== this.#regionsRequestId) return;
 
     if (data) {
       this._regions = data;
@@ -169,13 +171,16 @@ export class MerchelloTestProviderModalElement extends UmbModalBaseElement<
     this._countryCode = value;
     this._regionCode = "";
     if (value) {
-      this._loadRegions(value);
+      void this._loadRegions(value);
     } else {
+      this.#regionsRequestId++;
       this._regions = [];
+      this._isLoadingRegions = false;
     }
   }
 
   private async _handleTest(): Promise<void> {
+    if (this._isTesting) return;
     if (!this._warehouseId || !this._countryCode) {
       this._errorMessage = "Please select a warehouse and destination country.";
       return;
@@ -374,7 +379,7 @@ export class MerchelloTestProviderModalElement extends UmbModalBaseElement<
             label="Item Value"
             type="number"
             min="0"
-            step="0.01"
+            step=${getCurrencyStep()}
             .value=${String(this._itemsSubtotal)}
             @input=${(e: Event) =>
               (this._itemsSubtotal = parseFloat((e.target as HTMLInputElement).value) || 0)}
@@ -388,7 +393,6 @@ export class MerchelloTestProviderModalElement extends UmbModalBaseElement<
     if (!this._testResult) return nothing;
 
     const { isSuccessful: success, serviceLevels, errors } = this._testResult;
-    const currencySymbol = getCurrencySymbol();
 
     // Separate configured vs other available service types
     const configuredLevels = serviceLevels.filter((sl) => sl.isConfigured);
@@ -413,7 +417,7 @@ export class MerchelloTestProviderModalElement extends UmbModalBaseElement<
               <div class="results-group">
                 <h4>Configured Service Types</h4>
                 <div class="service-levels">
-                  ${configuredLevels.map((level) => this._renderServiceLevelCard(level, currencySymbol, true))}
+                  ${configuredLevels.map((level) => this._renderServiceLevelCard(level, true))}
                 </div>
               </div>
             `
@@ -424,7 +428,7 @@ export class MerchelloTestProviderModalElement extends UmbModalBaseElement<
               <div class="results-group">
                 <h4>${hasConfigured ? "Other Available Services" : "Available Service Types"}</h4>
                 <div class="service-levels">
-                  ${otherLevels.map((level) => this._renderServiceLevelCard(level, currencySymbol, false))}
+                  ${otherLevels.map((level) => this._renderServiceLevelCard(level, false))}
                 </div>
               </div>
             `
@@ -439,7 +443,6 @@ export class MerchelloTestProviderModalElement extends UmbModalBaseElement<
 
   private _renderServiceLevelCard(
     level: import("@shipping/types/shipping.types.js").TestShippingServiceLevelDto,
-    currencySymbol: string,
     showValidation: boolean
   ): unknown {
     const isValid = level.isValid !== false;
@@ -456,7 +459,7 @@ export class MerchelloTestProviderModalElement extends UmbModalBaseElement<
             ${level.serviceType || level.serviceName}
           </span>
           ${isValid
-            ? html`<span class="service-cost">${currencySymbol}${formatNumber(level.totalCost, 2)}</span>`
+            ? html`<span class="service-cost">${formatCurrency(level.totalCost, level.currencyCode || undefined)}</span>`
             : html`<span class="service-invalid">Invalid / Not Available</span>`}
         </div>
         ${isValid

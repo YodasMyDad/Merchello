@@ -8,6 +8,10 @@ import {
   formatDate,
   formatDateTime,
   formatRelativeDate,
+  getCurrencyDecimalPlaces,
+  getCurrencyStep,
+  getSafeHttpUrl,
+  formatLocalDateInput,
 } from "@shared/utils/formatting.js";
 
 describe("formatting utilities", () => {
@@ -36,6 +40,42 @@ describe("formatting utilities", () => {
       const result = formatCurrency(100, "INVALID", "$");
       expect(result).toContain("$");
       expect(result).toMatch(/100\.00/);
+    });
+
+    it("formats zero-decimal currencies (JPY, KRW) without decimal places", () => {
+      const jpy = formatCurrency(1500, "JPY");
+      expect(jpy).toMatch(/1[,.]?500/);
+      expect(jpy).not.toMatch(/\.00$/);
+
+      const krw = formatCurrency(25000, "KRW");
+      expect(krw).toMatch(/25[,.]?000/);
+      expect(krw).not.toMatch(/\.00$/);
+    });
+
+    it("formats three-decimal currencies (KWD, BHD) with three decimal places", () => {
+      const kwd = formatCurrency(12.345, "KWD");
+      expect(kwd).toMatch(/12\.345/);
+
+      const bhd = formatCurrency(5.5, "BHD");
+      expect(bhd).toMatch(/5\.500/);
+    });
+  });
+
+  describe("getCurrencyDecimalPlaces and getCurrencyStep", () => {
+    it("returns ISO 4217 precision for 0, 2, and 3 decimal currencies", () => {
+      expect(getCurrencyDecimalPlaces("JPY")).toBe(0);
+      expect(getCurrencyDecimalPlaces("KRW")).toBe(0);
+      expect(getCurrencyDecimalPlaces("USD")).toBe(2);
+      expect(getCurrencyDecimalPlaces("GBP")).toBe(2);
+      expect(getCurrencyDecimalPlaces("KWD")).toBe(3);
+      expect(getCurrencyDecimalPlaces("BHD")).toBe(3);
+    });
+
+    it("returns matching HTML input step values", () => {
+      expect(getCurrencyStep("JPY")).toBe("1");
+      expect(getCurrencyStep("USD")).toBe("0.01");
+      expect(getCurrencyStep("EUR")).toBe("0.01");
+      expect(getCurrencyStep("KWD")).toBe("0.001");
     });
   });
 
@@ -152,6 +192,12 @@ describe("formatting utilities", () => {
       expect(result).not.toContain(" at ");
     });
 
+    it("formats future dates with month-day-year format instead of weekday", () => {
+      const result = formatRelativeDate("2024-07-15T12:00:00Z");
+      expect(result).toMatch(/Jul\s+15,\s+2024/);
+      expect(result).not.toContain(" at ");
+    });
+
     it("formats yesterday correctly when less than 24 hours ago", () => {
       // Now is June 15 at 07:24 AM, event was June 14 at 4:04 PM (~15h ago)
       vi.setSystemTime(new Date("2024-06-15T07:24:00Z"));
@@ -198,6 +244,28 @@ describe("formatting utilities", () => {
       const result = formatRelativeDate("2024-06-15T03:00:00Z");
       expect(result).toContain("Today at ");
       expect(result).toMatch(/03:00\s?AM/);
+    });
+  });
+
+  describe("getSafeHttpUrl", () => {
+    it("allows http and https URLs", () => {
+      expect(getSafeHttpUrl("https://track.example.com/123")).toBe("https://track.example.com/123");
+      expect(getSafeHttpUrl("http://example.com/track?id=1")).toBe("http://example.com/track?id=1");
+    });
+
+    it("rejects javascript, data, and invalid URLs", () => {
+      expect(getSafeHttpUrl("javascript:alert(1)")).toBeNull();
+      expect(getSafeHttpUrl("data:text/html,<script>alert(1)</script>")).toBeNull();
+      expect(getSafeHttpUrl("not a url")).toBeNull();
+      expect(getSafeHttpUrl("")).toBeNull();
+      expect(getSafeHttpUrl(null)).toBeNull();
+    });
+  });
+
+  describe("formatLocalDateInput", () => {
+    it("formats local Date components as YYYY-MM-DD", () => {
+      expect(formatLocalDateInput(new Date(2026, 0, 5))).toBe("2026-01-05");
+      expect(formatLocalDateInput(new Date(2026, 11, 31))).toBe("2026-12-31");
     });
   });
 });

@@ -28,6 +28,7 @@ public static partial class UpsellDisplayStylesSanitizer
         {
             CheckoutInline = SanitizeSurface(styles.CheckoutInline),
             CheckoutInterstitial = SanitizeSurface(styles.CheckoutInterstitial),
+            OrderBump = SanitizeSurface(styles.OrderBump),
             PostPurchase = SanitizeSurface(styles.PostPurchase),
             Basket = SanitizeSurface(styles.Basket),
             ProductPage = SanitizeSurface(styles.ProductPage),
@@ -133,6 +134,7 @@ public static partial class UpsellDisplayStylesSanitizer
     {
         return styles.CheckoutInline == null &&
                styles.CheckoutInterstitial == null &&
+               styles.OrderBump == null &&
                styles.PostPurchase == null &&
                styles.Basket == null &&
                styles.ProductPage == null &&
@@ -169,10 +171,10 @@ public static partial class UpsellDisplayStylesSanitizer
     [GeneratedRegex("^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})$")]
     private static partial Regex HexColorRegex();
 
-    [GeneratedRegex("^rgba?\\(\\s*\\d{1,3}(?:\\.\\d+)?\\s*,\\s*\\d{1,3}(?:\\.\\d+)?\\s*,\\s*\\d{1,3}(?:\\.\\d+)?(?:\\s*,\\s*(?:0|1|0?\\.\\d+))?\\s*\\)$", RegexOptions.IgnoreCase)]
+    [GeneratedRegex("^rgba?\\(\\s*(?:\\d{1,3}(?:\\.\\d+)?\\s*,\\s*\\d{1,3}(?:\\.\\d+)?\\s*,\\s*\\d{1,3}(?:\\.\\d+)?(?:\\s*,\\s*(?:0|1|0?\\.\\d+|\\d{1,3}(?:\\.\\d+)?%))?|\\d{1,3}(?:\\.\\d+)?\\s+\\d{1,3}(?:\\.\\d+)?\\s+\\d{1,3}(?:\\.\\d+)?(?:\\s*/\\s*(?:0|1|0?\\.\\d+|\\d{1,3}(?:\\.\\d+)?%))?)\\s*\\)$", RegexOptions.IgnoreCase)]
     private static partial Regex RgbColorRegex();
 
-    [GeneratedRegex("^hsla?\\(\\s*\\d{1,3}(?:\\.\\d+)?\\s*(?:deg)?\\s*,\\s*\\d{1,3}(?:\\.\\d+)?%\\s*,\\s*\\d{1,3}(?:\\.\\d+)?%(?:\\s*,\\s*(?:0|1|0?\\.\\d+))?\\s*\\)$", RegexOptions.IgnoreCase)]
+    [GeneratedRegex("^hsla?\\(\\s*(?:\\d{1,3}(?:\\.\\d+)?\\s*(?:deg)?\\s*,\\s*\\d{1,3}(?:\\.\\d+)?%\\s*,\\s*\\d{1,3}(?:\\.\\d+)?%(?:\\s*,\\s*(?:0|1|0?\\.\\d+|\\d{1,3}(?:\\.\\d+)?%))?|\\d{1,3}(?:\\.\\d+)?(?:deg|rad|grad|turn)?\\s+\\d{1,3}(?:\\.\\d+)?%\\s+\\d{1,3}(?:\\.\\d+)?%(?:\\s*/\\s*(?:0|1|0?\\.\\d+|\\d{1,3}(?:\\.\\d+)?%))?)\\s*\\)$", RegexOptions.IgnoreCase)]
     private static partial Regex HslColorRegex();
 
     [GeneratedRegex("^[a-zA-Z]+$")]

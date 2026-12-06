@@ -7,7 +7,7 @@ namespace Merchello.Core.Caching.Refreshers;
 
 /// <summary>
 /// Single generic cache refresher for all Merchello cache invalidation.
-/// Clears cache by prefix across all servers in a load-balanced environment.
+/// Clears cache by key, tag, or prefix across all servers in a load-balanced environment.
 /// </summary>
 public sealed class MerchelloCacheRefresher(
     AppCaches appCaches,
@@ -53,12 +53,31 @@ public sealed class MerchelloCacheRefresher(
             if (payload.ClearAll)
             {
                 AppCaches.RuntimeCache.ClearByRegex("^merchello:");
+                continue;
             }
-            else if (!string.IsNullOrEmpty(payload.Prefix))
+
+            if (payload.Keys is { Length: > 0 })
+            {
+                foreach (var key in payload.Keys)
+                {
+                    if (!string.IsNullOrEmpty(key))
+                    {
+                        AppCaches.RuntimeCache.ClearByKey(key);
+                    }
+                }
+            }
+
+            if (!string.IsNullOrEmpty(payload.Tag))
+            {
+                AppCaches.RuntimeCache.ClearByRegex($"^{System.Text.RegularExpressions.Regex.Escape(payload.Tag)}");
+            }
+
+            if (!string.IsNullOrEmpty(payload.Prefix))
             {
                 AppCaches.RuntimeCache.ClearByRegex($"^merchello:{System.Text.RegularExpressions.Regex.Escape(payload.Prefix)}:");
             }
-            else if (!string.IsNullOrEmpty(payload.Key))
+
+            if (!string.IsNullOrEmpty(payload.Key))
             {
                 AppCaches.RuntimeCache.ClearByKey(payload.Key);
             }

@@ -1,7 +1,8 @@
-using Merchello.Core.Accounting.Models;
 using Merchello.Core.Checkout.Dtos;
 using Merchello.Core.Checkout.Models;
 using Merchello.Core.Checkout.Strategies.Models;
+using Merchello.Core.Locality.Dtos;
+using Merchello.Core.Locality.Models;
 using Merchello.Core.Storefront.Models;
 
 namespace Merchello.Services;
@@ -28,5 +29,11 @@ public interface ICheckoutDtoMapper
         OrderGroupingResult result,
         Dictionary<Guid, string>? selectedOptions,
         StorefrontDisplayContext displayContext,
-        decimal? effectiveShippingTaxRate = null);
+        decimal? effectiveShippingTaxRate = null,
+        Dictionary<Guid, DateTime>? selectedDeliveryDates = null);
+
+    /// <summary>
+    /// Maps a domain address to an API DTO, returning null when the address has no customer-entered data.
+    /// </summary>
+    AddressDto? MapAddressToDto(Address? address);
 }

@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Net.Http.Headers;
 using System.Text;
 using System.Text.Json;
@@ -5,6 +6,7 @@ using Merchello.Core.Payments.Models;
 using Merchello.Core.Payments.Providers.PayPal.Models;
 using Merchello.Core.Payments.Services.Parameters;
 using Merchello.Core.Shared.Providers;
+using Merchello.Core.Shared.Services.Interfaces;
 using PaypalServerSdk.Standard;
 using PaypalServerSdk.Standard.Authentication;
 using PaypalServerSdk.Standard.Exceptions;
@@ -26,9 +28,17 @@ namespace Merchello.Core.Payments.Providers.PayPal;
 /// Required webhook events: CHECKOUT.ORDER.APPROVED, PAYMENT.CAPTURE.COMPLETED,
 /// PAYMENT.CAPTURE.DENIED, PAYMENT.CAPTURE.REFUNDED
 /// </remarks>
-public class PayPalPaymentProvider(IHttpClientFactory httpClientFactory) : PaymentProviderBase
+public class PayPalPaymentProvider(
+    IHttpClientFactory httpClientFactory,
+    ICurrencyService? currencyService = null) : PaymentProviderBase
 {
+    private static readonly HashSet<string> PayPalZeroDecimalCurrencies = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "HUF", "JPY", "TWD", "KRW"
+    };
+
     private readonly IHttpClientFactory _httpClientFactory = httpClientFactory;
+    private readonly ICurrencyService? _currencyService = currencyService;
     private PaypalServerSdkClient? _client;
     private string? _clientId;
     private string? _webhookId;
@@ -266,9 +276,10 @@ public class PayPalPaymentProvider(IHttpClientFactory httpClientFactory) : Payme
                         Amount = new AmountWithBreakdown()
                         {
                             CurrencyCode = request.Currency.ToUpperInvariant(),
-                            MValue = request.Amount.ToString("F2", System.Globalization.CultureInfo.InvariantCulture)
+                            MValue = FormatPayPalAmount(request.Amount, request.Currency)
                         },
-                        ReferenceId = request.InvoiceId.ToString(),
+                        ReferenceId = request.InvoiceId == Guid.Empty ? "default" : request.InvoiceId.ToString(),
+                        CustomId = request.InvoiceId == Guid.Empty ? null : request.InvoiceId.ToString(),
                         Description = request.Description ?? $"Order #{request.InvoiceId}"
                     }
                 ],
@@ -373,8 +384,8 @@ public class PayPalPaymentProvider(IHttpClientFactory httpClientFactory) : Payme
     {
         List<string> parameters =
         [
-            $"client-id={_clientId}",
-            $"currency={currency.ToUpperInvariant()}",
+            $"client-id={Uri.EscapeDataString(_clientId!)}",
+            $"currency={Uri.EscapeDataString(currency.ToUpperInvariant())}",
             "intent=capture",
             "components=buttons,funding-eligibility"
         ];
@@ -409,6 +420,24 @@ public class PayPalPaymentProvider(IHttpClientFactory httpClientFactory) : Payme
         {
             var ordersController = _client.OrdersController;
 
+            // Validate order binding (invoice, currency, amount) before capturing funds.
+            var existingOrderResponse = await ordersController.GetOrderAsync(new GetOrderInput { Id = orderId });
+            var existingOrder = existingOrderResponse.Data;
+            if (existingOrder is null)
+            {
+                return PaymentResult.Failed("PayPal order not found.");
+            }
+
+            var preCaptureValidationError = ValidatePayPalOrderAgainstExpected(
+                existingOrder,
+                request.InvoiceId,
+                request.Amount,
+                request.CurrencyCode);
+            if (preCaptureValidationError != null)
+            {
+                return PaymentResult.Failed(preCaptureValidationError, "ORDER_MISMATCH");
+            }
+
             // Capture the approved order
             var captureInput = new CaptureOrderInput()
             {
@@ -428,13 +457,34 @@ public class PayPalPaymentProvider(IHttpClientFactory httpClientFactory) : Payme
             if (order.Status == OrderStatus.Completed)
             {
                 // Extract capture details
-                var capture = order.PurchaseUnits?.FirstOrDefault()?
-                    .Payments?.Captures?.FirstOrDefault();
+                var purchaseUnit = order.PurchaseUnits?.FirstOrDefault();
+                var capture = purchaseUnit?.Payments?.Captures?.FirstOrDefault();
+                if (capture?.Status is not null && capture.Status != CaptureStatus.Completed)
+                {
+                    return capture.Status == CaptureStatus.Pending
+                        ? PaymentResult.Pending(capture.Id ?? order.Id ?? orderId, request.Amount ?? 0m)
+                        : PaymentResult.Failed($"PayPal capture status was {capture.Status}.");
+                }
 
                 var transactionId = capture?.Id ?? order.Id ?? orderId;
-                var capturedAmount = decimal.TryParse(capture?.Amount?.MValue, out var amt)
+                var capturedAmount = decimal.TryParse(
+                    capture?.Amount?.MValue,
+                    NumberStyles.Number,
+                    CultureInfo.InvariantCulture,
+                    out var amt)
                     ? amt
                     : request.Amount ?? 0;
+
+                var capturedCurrency = capture?.Amount?.CurrencyCode ?? purchaseUnit?.Amount?.CurrencyCode;
+                var postCaptureValidationError = ValidatePayPalCapturedAmountAndCurrency(
+                    capturedAmount,
+                    capturedCurrency,
+                    request.Amount,
+                    request.CurrencyCode);
+                if (postCaptureValidationError != null)
+                {
+                    return PaymentResult.Failed(postCaptureValidationError, "AMOUNT_MISMATCH");
+                }
 
                 VaultConfirmResult? vaultDetails = null;
                 if (request.SavePaymentMethod)
@@ -461,22 +511,27 @@ public class PayPalPaymentProvider(IHttpClientFactory httpClientFactory) : Payme
                     }
                 }
 
+                var (settlementCurrency, settlementAmount, settlementExchangeRate) = ExtractPayPalSettlement(capture?.SellerReceivableBreakdown);
+
                 return new PaymentResult
                 {
                     Success = true,
                     TransactionId = transactionId,
                     Amount = capturedAmount,
                     Status = PaymentResultStatus.Completed,
+                    SettlementCurrency = settlementCurrency,
+                    SettlementAmount = settlementAmount,
+                    SettlementExchangeRate = settlementExchangeRate,
                     VaultedMethodDetails = vaultDetails
                 };
             }
 
-            // Handle other statuses
+            // Handle other statuses - after calling CaptureOrderAsync, Approved means capture did not complete
             return order.Status switch
             {
-                OrderStatus.Approved => PaymentResult.Pending(
-                    transactionId: order.Id ?? orderId,
-                    amount: request.Amount ?? 0),
+                OrderStatus.Approved => PaymentResult.Failed(
+                    "PayPal order was approved but capture did not complete.",
+                    "ORDER_NOT_CAPTURED"),
 
                 OrderStatus.Voided => PaymentResult.Failed(
                     "Payment was cancelled."),
@@ -582,6 +637,24 @@ public class PayPalPaymentProvider(IHttpClientFactory httpClientFactory) : Payme
         {
             var ordersController = _client.OrdersController;
 
+            // Inspect the order before capture to prevent currency/amount mismatch against the final invoice.
+            var existingOrderResponse = await ordersController.GetOrderAsync(new GetOrderInput { Id = request.PaymentToken });
+            var existingOrder = existingOrderResponse.Data;
+            if (existingOrder is null)
+            {
+                return ExpressCheckoutResult.Failed("PayPal order not found.");
+            }
+
+            var preCaptureError = ValidatePayPalOrderAgainstExpected(
+                existingOrder,
+                expectedInvoiceId: Guid.Empty, // Express orders may be created before the invoice exists
+                expectedAmount: request.Amount,
+                expectedCurrency: request.Currency);
+            if (preCaptureError != null)
+            {
+                return ExpressCheckoutResult.Failed(preCaptureError, "AMOUNT_MISMATCH");
+            }
+
             // Capture the approved order
             // The PaymentToken is the PayPal Order ID that was approved
             var captureInput = new CaptureOrderInput()
@@ -601,24 +674,48 @@ public class PayPalPaymentProvider(IHttpClientFactory httpClientFactory) : Payme
             if (order.Status == OrderStatus.Completed)
             {
                 // Extract capture details
-                var capture = order.PurchaseUnits?.FirstOrDefault()?
-                    .Payments?.Captures?.FirstOrDefault();
+                var purchaseUnit = order.PurchaseUnits?.FirstOrDefault();
+                var capture = purchaseUnit?.Payments?.Captures?.FirstOrDefault();
+                if (capture?.Status is not null && capture.Status != CaptureStatus.Completed)
+                {
+                    return ExpressCheckoutResult.Failed($"PayPal capture status was {capture.Status}.");
+                }
 
                 var transactionId = capture?.Id ?? order.Id ?? request.PaymentToken;
-                var capturedAmount = decimal.TryParse(capture?.Amount?.MValue, out var amt)
+                var capturedAmount = decimal.TryParse(
+                    capture?.Amount?.MValue,
+                    NumberStyles.Number,
+                    CultureInfo.InvariantCulture,
+                    out var amt)
                     ? amt
                     : request.Amount;
 
-                return ExpressCheckoutResult.Completed(
+                var capturedCurrency = capture?.Amount?.CurrencyCode ?? purchaseUnit?.Amount?.CurrencyCode;
+                var postCaptureError = ValidatePayPalCapturedAmountAndCurrency(
+                    capturedAmount,
+                    capturedCurrency,
+                    request.Amount,
+                    request.Currency);
+                if (postCaptureError != null)
+                {
+                    return ExpressCheckoutResult.Failed(postCaptureError, "AMOUNT_MISMATCH");
+                }
+
+                var (settlementCurrency, settlementAmount, settlementExchangeRate) = ExtractPayPalSettlement(capture?.SellerReceivableBreakdown);
+                var expressResult = ExpressCheckoutResult.Completed(
                     transactionId: transactionId,
                     amount: capturedAmount);
+                expressResult.SettlementCurrency = settlementCurrency;
+                expressResult.SettlementAmount = settlementAmount;
+                expressResult.SettlementExchangeRate = settlementExchangeRate;
+                return expressResult;
             }
 
             return order.Status switch
             {
-                OrderStatus.Approved => ExpressCheckoutResult.Pending(
-                    transactionId: order.Id ?? request.PaymentToken,
-                    amount: request.Amount),
+                OrderStatus.Approved => ExpressCheckoutResult.Failed(
+                    "PayPal order was approved but capture did not complete.",
+                    errorCode: "ORDER_NOT_CAPTURED"),
 
                 OrderStatus.Voided => ExpressCheckoutResult.Failed(
                     "Payment was cancelled.",
@@ -674,12 +771,13 @@ public class PayPalPaymentProvider(IHttpClientFactory httpClientFactory) : Payme
                 var authResponse = await paymentsController.GetAuthorizedPaymentAsync(authInput);
                 var authorization = authResponse.Data;
 
+                var captureCurrency = authorization?.Amount?.CurrencyCode ?? "USD";
                 captureInput.Body = new CaptureRequest()
                 {
                     Amount = new Money()
                     {
-                        CurrencyCode = authorization?.Amount?.CurrencyCode ?? "USD",
-                        MValue = amount.Value.ToString("F2", System.Globalization.CultureInfo.InvariantCulture)
+                        CurrencyCode = captureCurrency,
+                        MValue = FormatPayPalAmount(amount.Value, captureCurrency)
                     },
                     FinalCapture = false
                 };
@@ -693,7 +791,11 @@ public class PayPalPaymentProvider(IHttpClientFactory httpClientFactory) : Payme
                 return PaymentCaptureResult.Failure("Failed to capture PayPal authorization.");
             }
 
-            var capturedAmount = decimal.TryParse(capture.Amount?.MValue, out var amt)
+            var capturedAmount = decimal.TryParse(
+                capture.Amount?.MValue,
+                NumberStyles.Number,
+                CultureInfo.InvariantCulture,
+                out var amt)
                 ? amt
                 : amount ?? 0;
 
@@ -734,7 +836,10 @@ public class PayPalPaymentProvider(IHttpClientFactory httpClientFactory) : Payme
             var refundInput = new RefundCapturedPaymentInput()
             {
                 CaptureId = request.TransactionId,
-                Prefer = "return=representation"
+                Prefer = "return=representation",
+                PaypalRequestId = !string.IsNullOrEmpty(request.IdempotencyKey)
+                    ? TruncateRequestId(request.IdempotencyKey)
+                    : null
             };
 
             // Add refund request body if partial amount or reason specified
@@ -748,11 +853,12 @@ public class PayPalPaymentProvider(IHttpClientFactory httpClientFactory) : Payme
                     var getInput = new GetCapturedPaymentInput() { CaptureId = request.TransactionId };
                     var captureResponse = await paymentsController.GetCapturedPaymentAsync(getInput);
                     var originalCapture = captureResponse.Data;
+                    var refundCurrency = originalCapture?.Amount?.CurrencyCode ?? request.CurrencyCode ?? "USD";
 
                     refundRequestBody.Amount = new Money()
                     {
-                        CurrencyCode = originalCapture?.Amount?.CurrencyCode ?? "USD",
-                        MValue = request.Amount.Value.ToString("F2", System.Globalization.CultureInfo.InvariantCulture)
+                        CurrencyCode = refundCurrency,
+                        MValue = FormatPayPalAmount(request.Amount.Value, refundCurrency)
                     };
                 }
 
@@ -772,7 +878,11 @@ public class PayPalPaymentProvider(IHttpClientFactory httpClientFactory) : Payme
                 return RefundResult.Failure("Failed to process PayPal refund.");
             }
 
-            var refundedAmount = decimal.TryParse(refund.Amount?.MValue, out var amt)
+            var refundedAmount = decimal.TryParse(
+                refund.Amount?.MValue,
+                NumberStyles.Number,
+                CultureInfo.InvariantCulture,
+                out var amt)
                 ? amt
                 : request.Amount ?? 0;
 
@@ -1027,7 +1137,8 @@ public class PayPalPaymentProvider(IHttpClientFactory httpClientFactory) : Payme
             "PAYMENT.CAPTURE.REFUNDED" => HandleCaptureRefunded(webhookEvent),
             _ => WebhookProcessingResult.Successful(
                 WebhookEventType.Unknown,
-                transactionId: webhookEvent.Id ?? "unknown")
+                transactionId: webhookEvent.Id ?? "unknown",
+                eventId: webhookEvent.Id)
         };
     }
 
@@ -1035,19 +1146,22 @@ public class PayPalPaymentProvider(IHttpClientFactory httpClientFactory) : Payme
     {
         var orderId = webhookEvent.Resource?.Id;
 
-        // Try to extract invoice ID from reference_id
+        // Try to extract invoice ID from custom_id or reference_id
         Guid? invoiceId = null;
-        var referenceId = webhookEvent.Resource?.PurchaseUnits?.FirstOrDefault()?.ReferenceId;
-        if (!string.IsNullOrEmpty(referenceId) && Guid.TryParse(referenceId, out var parsedId))
+        var unit = webhookEvent.Resource?.PurchaseUnits?.FirstOrDefault();
+        var invoiceIdCandidate = unit?.CustomId ?? unit?.ReferenceId;
+        if (!string.IsNullOrEmpty(invoiceIdCandidate) && Guid.TryParse(invoiceIdCandidate, out var parsedId))
         {
             invoiceId = parsedId;
         }
 
-        // Order approved - waiting for capture
+        // Order approved by buyer, but NOT captured yet — do NOT mark as PaymentCompleted.
+        // Payment recording occurs on PAYMENT.CAPTURE.COMPLETED.
         return WebhookProcessingResult.Successful(
-            eventType: WebhookEventType.PaymentCompleted,
+            eventType: WebhookEventType.Unknown,
             transactionId: orderId ?? webhookEvent.Id ?? "unknown",
-            invoiceId: invoiceId);
+            invoiceId: invoiceId,
+            eventId: webhookEvent.Id);
     }
 
     private WebhookProcessingResult HandleCaptureCompleted(PayPalWebhookEvent webhookEvent)
@@ -1056,7 +1170,8 @@ public class PayPalPaymentProvider(IHttpClientFactory httpClientFactory) : Payme
         var amountValue = webhookEvent.Resource?.Amount?.Value;
 
         decimal? amount = null;
-        if (!string.IsNullOrEmpty(amountValue) && decimal.TryParse(amountValue, out var parsedAmount))
+        if (!string.IsNullOrEmpty(amountValue) &&
+            decimal.TryParse(amountValue, NumberStyles.Number, CultureInfo.InvariantCulture, out var parsedAmount))
         {
             amount = parsedAmount;
         }
@@ -1073,7 +1188,9 @@ public class PayPalPaymentProvider(IHttpClientFactory httpClientFactory) : Payme
             eventType: WebhookEventType.PaymentCompleted,
             transactionId: captureId ?? webhookEvent.Id ?? "unknown",
             invoiceId: invoiceId,
-            amount: amount);
+            amount: amount,
+            eventId: webhookEvent.Id,
+            currencyCode: webhookEvent.Resource?.Amount?.CurrencyCode);
     }
 
     private WebhookProcessingResult HandleCaptureDenied(PayPalWebhookEvent webhookEvent)
@@ -1090,7 +1207,8 @@ public class PayPalPaymentProvider(IHttpClientFactory httpClientFactory) : Payme
         return WebhookProcessingResult.Successful(
             eventType: WebhookEventType.PaymentFailed,
             transactionId: captureId ?? webhookEvent.Id ?? "unknown",
-            invoiceId: invoiceId);
+            invoiceId: invoiceId,
+            eventId: webhookEvent.Id);
     }
 
     private WebhookProcessingResult HandleCaptureRefunded(PayPalWebhookEvent webhookEvent)
@@ -1099,7 +1217,8 @@ public class PayPalPaymentProvider(IHttpClientFactory httpClientFactory) : Payme
         var amountValue = webhookEvent.Resource?.Amount?.Value;
 
         decimal? amount = null;
-        if (!string.IsNullOrEmpty(amountValue) && decimal.TryParse(amountValue, out var parsedAmount))
+        if (!string.IsNullOrEmpty(amountValue) &&
+            decimal.TryParse(amountValue, NumberStyles.Number, CultureInfo.InvariantCulture, out var parsedAmount))
         {
             amount = parsedAmount;
         }
@@ -1107,7 +1226,9 @@ public class PayPalPaymentProvider(IHttpClientFactory httpClientFactory) : Payme
         return WebhookProcessingResult.Successful(
             eventType: WebhookEventType.RefundCompleted,
             transactionId: refundId ?? webhookEvent.Id ?? "unknown",
-            amount: amount);
+            amount: amount,
+            eventId: webhookEvent.Id,
+            currencyCode: webhookEvent.Resource?.Amount?.CurrencyCode);
     }
 
     // =====================================================
@@ -1128,9 +1249,9 @@ public class PayPalPaymentProvider(IHttpClientFactory httpClientFactory) : Payme
             {
                 EventType = "CHECKOUT.ORDER.APPROVED",
                 DisplayName = "Order Approved",
-                Description = "Fired when a customer approves the PayPal order (before capture).",
+                Description = "Fired when a customer approves the PayPal order (before capture; does not mark payment completed).",
                 Category = WebhookEventCategory.Payment,
-                MerchelloEventType = WebhookEventType.PaymentCompleted
+                MerchelloEventType = WebhookEventType.Unknown
             },
             new()
             {
@@ -1182,8 +1303,8 @@ public class PayPalPaymentProvider(IHttpClientFactory httpClientFactory) : Payme
         // Generate appropriate payload based on event type
         var transactionId = parameters.TransactionId ?? $"PAYID-{Guid.NewGuid():N}"[..20].ToUpperInvariant();
         var invoiceId = parameters.InvoiceId ?? Guid.NewGuid();
-        var amount = parameters.Amount.ToString("F2", System.Globalization.CultureInfo.InvariantCulture);
         var currency = parameters.Currency.ToUpperInvariant();
+        var amount = FormatPayPalAmount(parameters.Amount, currency);
         var timestamp = DateTime.UtcNow.ToString("yyyy-MM-ddTHH:mm:ssZ");
 
         var payload = parameters.EventType.ToUpperInvariant() switch
@@ -1248,9 +1369,13 @@ public class PayPalPaymentProvider(IHttpClientFactory httpClientFactory) : Payme
             """;
     }
 
-    private static string GenerateCaptureCompletedPayload(string transactionId, Guid invoiceId, string amount, string currency, string timestamp)
+    private string GenerateCaptureCompletedPayload(string transactionId, Guid invoiceId, string amount, string currency, string timestamp)
     {
         var webhookId = $"WH-{Guid.NewGuid():N}".ToUpperInvariant()[..20];
+        var parsedAmount = decimal.TryParse(amount, NumberStyles.Number, CultureInfo.InvariantCulture, out var amt) ? amt : 0m;
+        var feeDecimal = GetPayPalDecimalPlaces(currency) == 0 ? 1m : 0.50m;
+        var feeStr = FormatPayPalAmount(feeDecimal, currency);
+        var netAmount = FormatPayPalAmount(Math.Max(0m, parsedAmount - feeDecimal), currency);
         return $$"""
             {
                 "id": "{{webhookId}}",
@@ -1279,11 +1404,11 @@ public class PayPalPaymentProvider(IHttpClientFactory httpClientFactory) : Payme
                         },
                         "paypal_fee": {
                             "currency_code": "{{currency}}",
-                            "value": "0.50"
+                            "value": "{{feeStr}}"
                         },
                         "net_amount": {
                             "currency_code": "{{currency}}",
-                            "value": "{{(decimal.Parse(amount) - 0.50m):F2}}"
+                            "value": "{{netAmount}}"
                         }
                     },
                     "create_time": "{{timestamp}}",
@@ -1320,10 +1445,11 @@ public class PayPalPaymentProvider(IHttpClientFactory httpClientFactory) : Payme
             """;
     }
 
-    private static string GenerateCaptureRefundedPayload(string transactionId, string amount, string currency, string timestamp)
+    private string GenerateCaptureRefundedPayload(string transactionId, string amount, string currency, string timestamp)
     {
         var refundId = $"REFUND-{Guid.NewGuid():N}".ToUpperInvariant()[..20];
         var webhookId = $"WH-{Guid.NewGuid():N}".ToUpperInvariant()[..20];
+        var zeroFee = FormatPayPalAmount(0m, currency);
         return $$"""
             {
                 "id": "{{webhookId}}",
@@ -1347,7 +1473,7 @@ public class PayPalPaymentProvider(IHttpClientFactory httpClientFactory) : Payme
                         },
                         "paypal_fee": {
                             "currency_code": "{{currency}}",
-                            "value": "0.00"
+                            "value": "{{zeroFee}}"
                         },
                         "net_amount": {
                             "currency_code": "{{currency}}",
@@ -1428,9 +1554,10 @@ public class PayPalPaymentProvider(IHttpClientFactory httpClientFactory) : Payme
             }
 
             // Send the invoice to generate the payment link (without sending email to customer)
+            var escapedInvoiceId = Uri.EscapeDataString(invoiceId);
             using var sendRequest = new HttpRequestMessage(
                 HttpMethod.Post,
-                $"{baseUrl}/v2/invoicing/invoices/{invoiceId}/send");
+                $"{baseUrl}/v2/invoicing/invoices/{escapedInvoiceId}/send");
             sendRequest.Headers.Authorization = new AuthenticationHeaderValue("Bearer", accessToken);
             sendRequest.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("application/json"));
             sendRequest.Content = new StringContent(
@@ -1449,7 +1576,7 @@ public class PayPalPaymentProvider(IHttpClientFactory httpClientFactory) : Payme
             }
 
             // Get the invoice details to extract the payer-view link
-            using var getRequest = new HttpRequestMessage(HttpMethod.Get, $"{baseUrl}/v2/invoicing/invoices/{invoiceId}");
+            using var getRequest = new HttpRequestMessage(HttpMethod.Get, $"{baseUrl}/v2/invoicing/invoices/{escapedInvoiceId}");
             getRequest.Headers.Authorization = new AuthenticationHeaderValue("Bearer", accessToken);
             getRequest.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("application/json"));
 
@@ -1540,7 +1667,7 @@ public class PayPalPaymentProvider(IHttpClientFactory httpClientFactory) : Payme
             // Cancel the invoice
             using var cancelRequest = new HttpRequestMessage(
                 HttpMethod.Post,
-                $"{baseUrl}/v2/invoicing/invoices/{providerLinkId}/cancel");
+                $"{baseUrl}/v2/invoicing/invoices/{Uri.EscapeDataString(providerLinkId)}/cancel");
             cancelRequest.Headers.Authorization = new AuthenticationHeaderValue("Bearer", accessToken);
             cancelRequest.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("application/json"));
             cancelRequest.Content = new StringContent(
@@ -1592,7 +1719,7 @@ public class PayPalPaymentProvider(IHttpClientFactory httpClientFactory) : Payme
     /// <summary>
     /// Builds the PayPal invoice payload from the payment link request.
     /// </summary>
-    private static string BuildInvoicePayload(PaymentLinkRequest request, string? brandName)
+    private string BuildInvoicePayload(PaymentLinkRequest request, string? brandName)
     {
         List<object> items = [];
 
@@ -1605,11 +1732,11 @@ public class PayPalPaymentProvider(IHttpClientFactory httpClientFactory) : Payme
                 {
                     name = lineItem.Name,
                     description = lineItem.Description,
-                    quantity = lineItem.Quantity.ToString(),
+                    quantity = lineItem.Quantity.ToString(CultureInfo.InvariantCulture),
                     unit_amount = new
                     {
                         currency_code = request.Currency.ToUpperInvariant(),
-                        value = lineItem.Amount.ToString("F2", System.Globalization.CultureInfo.InvariantCulture)
+                        value = FormatPayPalAmount(lineItem.Amount, request.Currency)
                     }
                 });
             }
@@ -1624,12 +1751,13 @@ public class PayPalPaymentProvider(IHttpClientFactory httpClientFactory) : Payme
                 unit_amount = new
                 {
                     currency_code = request.Currency.ToUpperInvariant(),
-                    value = request.Amount.ToString("F2", System.Globalization.CultureInfo.InvariantCulture)
+                    value = FormatPayPalAmount(request.Amount, request.Currency)
                 }
             });
         }
 
-        var invoiceNumber = ("MER-" + request.InvoiceId.ToString("N"))[..20];
+        // Include a short unique suffix so regenerating a payment link after deactivation does not hit DUPLICATE_INVOICE_NUMBER
+        var invoiceNumber = $"MER-{request.InvoiceId:N}"[..16] + "-" + Guid.NewGuid().ToString("N")[..6];
         var invoiceMemo = "Merchello Invoice " + request.InvoiceId;
 
         var invoice = new
@@ -1956,11 +2084,12 @@ public class PayPalPaymentProvider(IHttpClientFactory httpClientFactory) : Payme
                     new
                     {
                         reference_id = request.InvoiceId.ToString(),
+                        custom_id = request.InvoiceId.ToString(),
                         description = request.Description,
                         amount = new
                         {
                             currency_code = request.CurrencyCode.ToUpperInvariant(),
-                            value = request.Amount.ToString("F2", System.Globalization.CultureInfo.InvariantCulture)
+                            value = FormatPayPalAmount(request.Amount, request.CurrencyCode)
                         }
                     }
                 },
@@ -1977,6 +2106,10 @@ public class PayPalPaymentProvider(IHttpClientFactory httpClientFactory) : Payme
             using var orderRequest = new HttpRequestMessage(HttpMethod.Post, $"{baseUrl}/v2/checkout/orders");
             orderRequest.Headers.Authorization = new AuthenticationHeaderValue("Bearer", accessToken);
             orderRequest.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("application/json"));
+            if (!string.IsNullOrEmpty(request.IdempotencyKey))
+            {
+                orderRequest.Headers.TryAddWithoutValidation("PayPal-Request-Id", TruncateRequestId(request.IdempotencyKey));
+            }
             orderRequest.Content = new StringContent(orderPayload, Encoding.UTF8, "application/json");
 
             using var orderResponse = await httpClient.SendAsync(orderRequest, cancellationToken);
@@ -1991,11 +2124,10 @@ public class PayPalPaymentProvider(IHttpClientFactory httpClientFactory) : Payme
             var orderId = orderDoc.RootElement.GetProperty("id").GetString();
             var orderStatus = orderDoc.RootElement.GetProperty("status").GetString();
 
-            // If order is already completed (auto-captured), extract capture ID
+            // If order is already completed (auto-captured), verify capture status, currency, and amount
             if (orderStatus == "COMPLETED")
             {
-                var captureId = ExtractCaptureId(orderDoc.RootElement);
-                return PaymentResult.Completed(captureId ?? orderId!, request.Amount);
+                return BuildVaultedCapturePaymentResult(orderDoc.RootElement, orderId!, request.Amount, request.CurrencyCode);
             }
 
             // If order is approved, capture it
@@ -2003,9 +2135,16 @@ public class PayPalPaymentProvider(IHttpClientFactory httpClientFactory) : Payme
             {
                 using var captureRequest = new HttpRequestMessage(
                     HttpMethod.Post,
-                    $"{baseUrl}/v2/checkout/orders/{orderId}/capture");
+                    $"{baseUrl}/v2/checkout/orders/{Uri.EscapeDataString(orderId!)}/capture");
                 captureRequest.Headers.Authorization = new AuthenticationHeaderValue("Bearer", accessToken);
                 captureRequest.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("application/json"));
+                if (!string.IsNullOrEmpty(request.IdempotencyKey))
+                {
+                    captureRequest.Headers.TryAddWithoutValidation(
+                        "PayPal-Request-Id",
+                        TruncateRequestId($"{request.IdempotencyKey}-capture"));
+                }
+                captureRequest.Content = new StringContent("{}", Encoding.UTF8, "application/json");
 
                 using var captureResponse = await httpClient.SendAsync(captureRequest, cancellationToken);
                 var captureResponseContent = await captureResponse.Content.ReadAsStringAsync(cancellationToken);
@@ -2016,8 +2155,7 @@ public class PayPalPaymentProvider(IHttpClientFactory httpClientFactory) : Payme
                 }
 
                 using var captureDoc = JsonDocument.Parse(captureResponseContent);
-                var captureId = ExtractCaptureId(captureDoc.RootElement);
-                return PaymentResult.Completed(captureId ?? orderId!, request.Amount);
+                return BuildVaultedCapturePaymentResult(captureDoc.RootElement, orderId!, request.Amount, request.CurrencyCode);
             }
 
             return PaymentResult.Failed($"Unexpected order status: {orderStatus}");
@@ -2091,7 +2229,7 @@ public class PayPalPaymentProvider(IHttpClientFactory httpClientFactory) : Payme
             // Delete the payment token
             using var deleteRequest = new HttpRequestMessage(
                 HttpMethod.Delete,
-                $"{baseUrl}/v3/vault/payment-tokens/{providerMethodId}");
+                $"{baseUrl}/v3/vault/payment-tokens/{Uri.EscapeDataString(providerMethodId)}");
             deleteRequest.Headers.Authorization = new AuthenticationHeaderValue("Bearer", accessToken);
 
             using var deleteResponse = await httpClient.SendAsync(deleteRequest, cancellationToken);
@@ -2103,4 +2241,252 @@ public class PayPalPaymentProvider(IHttpClientFactory httpClientFactory) : Payme
             return false;
         }
     }
+
+    internal string FormatPayPalAmount(decimal amount, string? currencyCode)
+    {
+        var decimals = GetPayPalDecimalPlaces(currencyCode);
+        var rounded = Math.Round(amount, decimals, MidpointRounding.AwayFromZero);
+        return decimals == 0
+            ? rounded.ToString("F0", CultureInfo.InvariantCulture)
+            : rounded.ToString("F2", CultureInfo.InvariantCulture);
+    }
+
+    private int GetPayPalDecimalPlaces(string? currencyCode)
+    {
+        if (string.IsNullOrWhiteSpace(currencyCode))
+        {
+            return 2;
+        }
+
+        // PayPal-specific zero-decimal currencies (includes HUF & TWD which ISO 4217 treats as 2-decimal)
+        if (PayPalZeroDecimalCurrencies.Contains(currencyCode.Trim()))
+        {
+            return 0;
+        }
+
+        if (_currencyService != null)
+        {
+            return _currencyService.GetDecimalPlaces(currencyCode) == 0 ? 0 : 2;
+        }
+
+        return 2;
+    }
+
+    private PaymentResult BuildVaultedCapturePaymentResult(
+        JsonElement orderElement,
+        string fallbackOrderId,
+        decimal expectedAmount,
+        string expectedCurrency)
+    {
+        JsonElement? captureEl = null;
+        if (orderElement.TryGetProperty("purchase_units", out var purchaseUnits) &&
+            purchaseUnits.ValueKind == JsonValueKind.Array &&
+            purchaseUnits.GetArrayLength() > 0)
+        {
+            var firstUnit = purchaseUnits[0];
+            if (firstUnit.TryGetProperty("payments", out var payments) &&
+                payments.TryGetProperty("captures", out var captures) &&
+                captures.ValueKind == JsonValueKind.Array &&
+                captures.GetArrayLength() > 0)
+            {
+                captureEl = captures[0];
+            }
+        }
+
+        var captureId = captureEl.HasValue && captureEl.Value.TryGetProperty("id", out var idProp)
+            ? idProp.GetString()
+            : null;
+        var transactionId = captureId ?? fallbackOrderId;
+
+        if (captureEl.HasValue && captureEl.Value.TryGetProperty("status", out var statusProp))
+        {
+            var captureStatus = statusProp.GetString();
+            if (string.Equals(captureStatus, "PENDING", StringComparison.OrdinalIgnoreCase))
+            {
+                return PaymentResult.Pending(transactionId, expectedAmount);
+            }
+
+            if (!string.IsNullOrWhiteSpace(captureStatus) &&
+                !string.Equals(captureStatus, "COMPLETED", StringComparison.OrdinalIgnoreCase))
+            {
+                return PaymentResult.Failed($"PayPal vaulted capture status was {captureStatus}.", captureStatus);
+            }
+        }
+
+        var actualAmount = expectedAmount;
+        string? actualCurrency = null;
+        if (captureEl.HasValue && captureEl.Value.TryGetProperty("amount", out var amountObj))
+        {
+            if (amountObj.TryGetProperty("currency_code", out var currProp))
+            {
+                actualCurrency = currProp.GetString();
+            }
+
+            if (amountObj.TryGetProperty("value", out var valProp) &&
+                decimal.TryParse(valProp.GetString(), NumberStyles.Number, CultureInfo.InvariantCulture, out var parsedVal))
+            {
+                actualAmount = parsedVal;
+            }
+        }
+
+        var validationError = ValidatePayPalCapturedAmountAndCurrency(actualAmount, actualCurrency, expectedAmount, expectedCurrency);
+        if (validationError != null)
+        {
+            return PaymentResult.Failed(validationError, "AMOUNT_MISMATCH");
+        }
+
+        string? settlementCurrency = null;
+        decimal? settlementAmount = null;
+        decimal? settlementRate = null;
+        if (captureEl.HasValue && captureEl.Value.TryGetProperty("seller_receivable_breakdown", out var breakdown))
+        {
+            if (breakdown.TryGetProperty("receivable_amount", out var receivable) ||
+                breakdown.TryGetProperty("net_amount", out receivable))
+            {
+                if (receivable.TryGetProperty("currency_code", out var sc))
+                {
+                    settlementCurrency = sc.GetString()?.Trim().ToUpperInvariant();
+                }
+
+                if (receivable.TryGetProperty("value", out var sv) &&
+                    decimal.TryParse(sv.GetString(), NumberStyles.Number, CultureInfo.InvariantCulture, out var parsedSettlement))
+                {
+                    settlementAmount = parsedSettlement;
+                }
+            }
+
+            if (breakdown.TryGetProperty("exchange_rate", out var fxObj) &&
+                fxObj.TryGetProperty("value", out var fxVal) &&
+                decimal.TryParse(fxVal.GetString(), NumberStyles.Number, CultureInfo.InvariantCulture, out var parsedFx) &&
+                parsedFx > 0m)
+            {
+                settlementRate = parsedFx;
+            }
+        }
+
+        return new PaymentResult
+        {
+            Success = true,
+            Status = PaymentResultStatus.Completed,
+            TransactionId = transactionId,
+            Amount = actualAmount,
+            SettlementCurrency = settlementCurrency,
+            SettlementAmount = settlementAmount,
+            SettlementExchangeRate = settlementRate
+        };
+    }
+
+    private static (string? Currency, decimal? Amount, decimal? ExchangeRate) ExtractPayPalSettlement(
+        SellerReceivableBreakdown? breakdown)
+    {
+        if (breakdown == null)
+        {
+            return (null, null, null);
+        }
+
+        var receivable = breakdown.ReceivableAmount ?? breakdown.NetAmount;
+        var settlementCurrency = string.IsNullOrWhiteSpace(receivable?.CurrencyCode)
+            ? null
+            : receivable.CurrencyCode.Trim().ToUpperInvariant();
+        decimal? settlementAmount = decimal.TryParse(
+            receivable?.MValue,
+            NumberStyles.Number,
+            CultureInfo.InvariantCulture,
+            out var parsedAmt)
+            ? parsedAmt
+            : null;
+        decimal? settlementRate = decimal.TryParse(
+            breakdown.ExchangeRate?.MValue,
+            NumberStyles.Number,
+            CultureInfo.InvariantCulture,
+            out var parsedRate) && parsedRate > 0m
+            ? parsedRate
+            : null;
+
+        return (settlementCurrency, settlementAmount, settlementRate);
+    }
+
+    private string? ValidatePayPalOrderAgainstExpected(
+        PaypalServerSdk.Standard.Models.Order order,
+        Guid expectedInvoiceId,
+        decimal? expectedAmount,
+        string? expectedCurrency)
+    {
+        var purchaseUnit = order.PurchaseUnits?.FirstOrDefault();
+        if (purchaseUnit == null)
+        {
+            return "PayPal order contains no purchase unit.";
+        }
+
+        if (expectedInvoiceId != Guid.Empty)
+        {
+            var orderInvoiceRef = purchaseUnit.CustomId ?? purchaseUnit.ReferenceId;
+            if (string.IsNullOrWhiteSpace(orderInvoiceRef) ||
+                !Guid.TryParse(orderInvoiceRef, out var parsedInvoiceId) ||
+                parsedInvoiceId != expectedInvoiceId)
+            {
+                return "PayPal order does not match this invoice.";
+            }
+        }
+
+        if (expectedAmount.HasValue || !string.IsNullOrWhiteSpace(expectedCurrency))
+        {
+            if (!decimal.TryParse(
+                    purchaseUnit.Amount?.MValue,
+                    NumberStyles.Number,
+                    CultureInfo.InvariantCulture,
+                    out var orderAmount))
+            {
+                return "PayPal order amount is missing or invalid.";
+            }
+
+            if (!string.IsNullOrWhiteSpace(expectedCurrency) &&
+                string.IsNullOrWhiteSpace(purchaseUnit.Amount?.CurrencyCode))
+            {
+                return "PayPal order currency is missing.";
+            }
+
+            var amountError = ValidatePayPalCapturedAmountAndCurrency(
+                orderAmount,
+                purchaseUnit.Amount?.CurrencyCode,
+                expectedAmount,
+                expectedCurrency);
+            if (amountError != null)
+            {
+                return amountError;
+            }
+        }
+
+        return null;
+    }
+
+    private string? ValidatePayPalCapturedAmountAndCurrency(
+        decimal actualAmount,
+        string? actualCurrency,
+        decimal? expectedAmount,
+        string? expectedCurrency)
+    {
+        if (!string.IsNullOrWhiteSpace(expectedCurrency) &&
+            !string.IsNullOrWhiteSpace(actualCurrency) &&
+            !string.Equals(actualCurrency, expectedCurrency, StringComparison.OrdinalIgnoreCase))
+        {
+            return $"PayPal currency mismatch: expected {expectedCurrency.ToUpperInvariant()}, got {actualCurrency.ToUpperInvariant()}.";
+        }
+
+        if (expectedAmount.HasValue)
+        {
+            var effectiveCurrency = expectedCurrency ?? actualCurrency;
+            var decimals = GetPayPalDecimalPlaces(effectiveCurrency);
+            var tolerance = decimals == 0 ? 1m : 0.01m;
+            if (Math.Abs(actualAmount - expectedAmount.Value) > tolerance)
+            {
+                return $"PayPal amount mismatch: expected {FormatPayPalAmount(expectedAmount.Value, effectiveCurrency)}, got {FormatPayPalAmount(actualAmount, effectiveCurrency)}.";
+            }
+        }
+
+        return null;
+    }
+
+    private static string TruncateRequestId(string key) =>
+        key.Length <= 108 ? key : key[..108];
 }

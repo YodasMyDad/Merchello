@@ -865,14 +865,8 @@ public class DiscountEngineTests
             method: DiscountMethod.Automatic,
             value: 10m);
 
-        var queryResult = new PaginatedList<Discount>([automaticDiscount], 1, 1, 100);
-
-        _discountServiceMock.Setup(s => s.QueryAsync(
-            It.Is<DiscountQueryParameters>(p =>
-                p.Status == DiscountStatus.Active &&
-                p.Method == DiscountMethod.Automatic),
-            It.IsAny<CancellationToken>()))
-            .ReturnsAsync(queryResult);
+        _discountServiceMock.Setup(s => s.GetActiveAutomaticDiscountsAsync(It.IsAny<CancellationToken>()))
+            .ReturnsAsync([automaticDiscount]);
 
         _discountServiceMock.Setup(s => s.GetUsageCountAsync(automaticDiscount.Id, It.IsAny<CancellationToken>()))
             .ReturnsAsync(0);
@@ -896,12 +890,8 @@ public class DiscountEngineTests
         var discount2 = CreateDiscount(category: DiscountCategory.AmountOffOrder, method: DiscountMethod.Automatic, value: 5m);
         discount2.Priority = 1;
 
-        var queryResult = new PaginatedList<Discount>([discount1, discount2], 2, 1, 100);
-
-        _discountServiceMock.Setup(s => s.QueryAsync(
-            It.IsAny<DiscountQueryParameters>(),
-            It.IsAny<CancellationToken>()))
-            .ReturnsAsync(queryResult);
+        _discountServiceMock.Setup(s => s.GetActiveAutomaticDiscountsAsync(It.IsAny<CancellationToken>()))
+            .ReturnsAsync([discount1, discount2]);
 
         _discountServiceMock.Setup(s => s.GetUsageCountAsync(It.IsAny<Guid>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(0);

@@ -53,6 +53,17 @@ public interface IStatementService
         CancellationToken cancellationToken = default);
 
     /// <summary>
+    /// Gets outstanding balance summaries for multiple customers in a single batch query.
+    /// Avoids N+1 queries when checking credit limits across a list of orders.
+    /// </summary>
+    /// <param name="customerIds">Customer IDs to evaluate.</param>
+    /// <param name="cancellationToken">Cancellation token.</param>
+    /// <returns>Dictionary mapping customer ID to outstanding balance summary in store currency.</returns>
+    Task<Dictionary<Guid, OutstandingBalanceDto>> GetOutstandingBalancesAsync(
+        IEnumerable<Guid> customerIds,
+        CancellationToken cancellationToken = default);
+
+    /// <summary>
     /// Gets all outstanding invoices with filtering and pagination.
     /// For the Outstanding sidebar section in the backoffice.
     /// </summary>

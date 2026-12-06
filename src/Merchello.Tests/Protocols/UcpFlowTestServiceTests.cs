@@ -3,11 +3,13 @@ using Merchello.Core.Protocols.Interfaces;
 using Merchello.Core.Protocols.Models;
 using Merchello.Core.Protocols.UCP.Dtos.Testing;
 using Merchello.Core.Protocols.UCP.Services;
+using Merchello.Core.Protocols.Webhooks;
 using Merchello.Core.Protocols.Webhooks.Interfaces;
 using Merchello.Core.Settings.Models;
 using Merchello.Core.Settings.Services.Interfaces;
 using Merchello.Core.Shared.Models;
 using Merchello.Tests.TestInfrastructure;
+using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using Moq;
@@ -27,7 +29,7 @@ public class UcpFlowTestServiceTests
             RequireHttps = true,
             Ucp = new UcpSettings
             {
-                Version = "2026-01-23",
+                Version = ProtocolVersions.CurrentUcpVersion,
                 Capabilities = new UcpCapabilitySettings
                 {
                     Checkout = true,
@@ -49,6 +51,25 @@ public class UcpFlowTestServiceTests
     }
 
     [Fact]
+    public async Task GetDiagnosticsAsync_OutsideDevelopmentEnvironment_StrictModeIsUnavailable()
+    {
+        var service = CreateService(
+            environmentName: Environments.Production,
+            protocolSettings: new ProtocolSettings
+            {
+                PublicBaseUrl = "https://example.com",
+                RequireHttps = true,
+                Ucp = new UcpSettings { Version = ProtocolVersions.CurrentUcpVersion }
+            });
+
+        var diagnostics = await service.GetDiagnosticsAsync();
+
+        diagnostics.StrictModeAvailable.ShouldBeFalse();
+        diagnostics.StrictModeBlockReason.ShouldNotBeNull();
+        diagnostics.StrictModeBlockReason.ShouldContain("Development");
+    }
+
+    [Fact]
     public async Task ExecuteCompleteSessionAsync_DryRun_SkipsExecutionAndReturnsPreview()
     {
         var protocolManagerMock = new Mock<ICommerceProtocolManager>();
@@ -58,7 +79,7 @@ public class UcpFlowTestServiceTests
             {
                 PublicBaseUrl = "https://localhost",
                 RequireHttps = true,
-                Ucp = new UcpSettings { Version = "2026-01-23" }
+                Ucp = new UcpSettings { Version = ProtocolVersions.CurrentUcpVersion }
             });
 
         var request = new UcpTestCompleteSessionRequestDto
@@ -115,7 +136,7 @@ public class UcpFlowTestServiceTests
             {
                 PublicBaseUrl = "https://localhost",
                 RequireHttps = true,
-                Ucp = new UcpSettings { Version = "2026-01-23" }
+                Ucp = new UcpSettings { Version = ProtocolVersions.CurrentUcpVersion }
             });
 
         var request = new UcpTestCreateSessionRequestDto
@@ -164,7 +185,7 @@ public class UcpFlowTestServiceTests
     {
         var httpHandler = new MockHttpMessageHandler
         {
-            ResponseContent = """{"ucp":{"version":"2026-01-23"}}"""
+            ResponseContent = """{"ucp":{"version":"2026-08-25"}}"""
         };
         var httpClientFactoryMock = new Mock<IHttpClientFactory>();
         httpClientFactoryMock
@@ -177,7 +198,7 @@ public class UcpFlowTestServiceTests
             {
                 PublicBaseUrl = "https://example.com",
                 RequireHttps = true,
-                Ucp = new UcpSettings { Version = "2026-01-23" }
+                Ucp = new UcpSettings { Version = ProtocolVersions.CurrentUcpVersion }
             });
 
         var result = await service.ExecuteManifestAsync(new UcpTestManifestRequestDto
@@ -200,7 +221,39 @@ public class UcpFlowTestServiceTests
     }
 
     [Fact]
-    public async Task ExecuteGetSessionAsync_WhenAdapterThrows_ReturnsStructuredFailureResult()
+    public async Task ExecuteGetOrderAsync_ExtractsOrderIdAndCheckoutIdWithoutClobberingSessionId()
+    {
+        var adapterMock = new Mock<ICommerceProtocolAdapter>();
+        adapterMock
+            .Setup(x => x.GetOrderAsync(
+                "order-99",
+                It.IsAny<Core.Protocols.Authentication.AgentIdentity>(),
+                It.IsAny<CancellationToken>()))
+            .ReturnsAsync(ProtocolResponse.Ok(new
+            {
+                id = "order-99",
+                checkout_id = "sess-42",
+                currency = "USD"
+            }));
+
+        var protocolManagerMock = new Mock<ICommerceProtocolManager>();
+        protocolManagerMock.Setup(x => x.GetAdaptersAsync(It.IsAny<CancellationToken>())).ReturnsAsync([adapterMock.Object]);
+        protocolManagerMock.Setup(x => x.GetAdapter(ProtocolAliases.Ucp)).Returns(adapterMock.Object);
+
+        var service = CreateService(protocolManagerMock: protocolManagerMock);
+        var result = await service.ExecuteGetOrderAsync(new UcpTestGetOrderRequestDto
+        {
+            ModeRequested = "adapter",
+            OrderId = "order-99"
+        });
+
+        result.Success.ShouldBeTrue();
+        result.OrderId.ShouldBe("order-99");
+        result.SessionId.ShouldBe("sess-42");
+    }
+
+    [Fact]
+    public async Task ExecuteGetSessionAsync_WhenAdapterThrows_ReturnsSanitizedStructuredFailureResult()
     {
         var adapterMock = new Mock<ICommerceProtocolAdapter>();
         adapterMock
@@ -208,7 +261,7 @@ public class UcpFlowTestServiceTests
                 It.IsAny<string>(),
                 It.IsAny<Core.Protocols.Authentication.AgentIdentity>(),
                 It.IsAny<CancellationToken>()))
-            .ThrowsAsync(new InvalidOperationException("adapter boom"));
+            .ThrowsAsync(new InvalidOperationException("internal secret db error"));
 
         var protocolManagerMock = new Mock<ICommerceProtocolManager>();
         protocolManagerMock
@@ -224,7 +277,7 @@ public class UcpFlowTestServiceTests
             {
                 PublicBaseUrl = "https://localhost",
                 RequireHttps = true,
-                Ucp = new UcpSettings { Version = "2026-01-23" }
+                Ucp = new UcpSettings { Version = ProtocolVersions.CurrentUcpVersion }
             });
 
         var result = await service.ExecuteGetSessionAsync(new UcpTestGetSessionRequestDto
@@ -236,7 +289,7 @@ public class UcpFlowTestServiceTests
         result.Success.ShouldBeFalse();
         result.ErrorCode.ShouldBe("adapter_execution_error");
         result.ErrorMessage.ShouldNotBeNull();
-        result.ErrorMessage.ShouldContain("adapter boom");
+        result.ErrorMessage.ShouldNotContain("internal secret");
         result.Response.ShouldNotBeNull();
         result.Response.StatusCode.ShouldBe(500);
     }
@@ -268,7 +321,7 @@ public class UcpFlowTestServiceTests
             {
                 PublicBaseUrl = "https://appsettings-protocol.example.com",
                 RequireHttps = true,
-                Ucp = new UcpSettings { Version = "2026-01-23" }
+                Ucp = new UcpSettings { Version = ProtocolVersions.CurrentUcpVersion }
             });
 
         var diagnostics = await service.GetDiagnosticsAsync();
@@ -302,7 +355,7 @@ public class UcpFlowTestServiceTests
             {
                 PublicBaseUrl = "https://protocol.example.com",
                 RequireHttps = true,
-                Ucp = new UcpSettings { Version = "2026-01-23" }
+                Ucp = new UcpSettings { Version = ProtocolVersions.CurrentUcpVersion }
             });
 
         var diagnostics = await service.GetDiagnosticsAsync();
@@ -334,7 +387,7 @@ public class UcpFlowTestServiceTests
             protocolSettings: new ProtocolSettings
             {
                 RequireHttps = true,
-                Ucp = new UcpSettings { Version = "2026-01-23" }
+                Ucp = new UcpSettings { Version = ProtocolVersions.CurrentUcpVersion }
             });
 
         var diagnostics = await service.GetDiagnosticsAsync();
@@ -348,7 +401,8 @@ public class UcpFlowTestServiceTests
         Mock<IHttpClientFactory>? httpClientFactoryMock = null,
         Mock<IMerchelloStoreSettingsService>? storeSettingsServiceMock = null,
         ProtocolSettings? protocolSettings = null,
-        MerchelloSettings? merchelloSettings = null)
+        MerchelloSettings? merchelloSettings = null,
+        string? environmentName = null)
     {
         protocolManagerMock ??= new Mock<ICommerceProtocolManager>();
         httpClientFactoryMock ??= new Mock<IHttpClientFactory>();
@@ -358,10 +412,19 @@ public class UcpFlowTestServiceTests
             .Setup(x => x.GetCurrentKeyIdAsync(It.IsAny<CancellationToken>()))
             .ReturnsAsync("key-1");
 
-        var webhookSignerMock = new Mock<IWebhookSigner>();
-        webhookSignerMock
-            .Setup(x => x.SignAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<CancellationToken>()))
-            .ReturnsAsync("signed");
+        var httpMessageSignerMock = new Mock<IUcpHttpMessageSigner>();
+        httpMessageSignerMock
+            .Setup(x => x.SignRequestAsync(
+                It.IsAny<HttpRequestMessage>(),
+                It.IsAny<byte[]>(),
+                It.IsAny<string>(),
+                It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new UcpSignedHttpHeaders
+            {
+                KeyId = "key-1",
+                SignatureInput = "sig1=(\"@method\" \"@authority\" \"@path\");keyid=\"key-1\";alg=\"ecdsa-p256-sha256\"",
+                Signature = "sig1=:AAAA:"
+            });
 
         if (storeSettingsServiceMock == null)
         {
@@ -384,7 +447,7 @@ public class UcpFlowTestServiceTests
         {
             PublicBaseUrl = "https://example.com",
             RequireHttps = true,
-            Ucp = new UcpSettings { Version = "2026-01-23" }
+            Ucp = new UcpSettings { Version = ProtocolVersions.CurrentUcpVersion }
         };
 
         merchelloSettings ??= new MerchelloSettings
@@ -395,14 +458,20 @@ public class UcpFlowTestServiceTests
             }
         };
 
+        var hostEnvironmentMock = new Mock<IHostEnvironment>();
+        hostEnvironmentMock
+            .SetupGet(x => x.EnvironmentName)
+            .Returns(environmentName ?? Environments.Development);
+
         return new UcpFlowTestService(
             protocolManagerMock.Object,
             signingKeyStoreMock.Object,
-            webhookSignerMock.Object,
+            httpMessageSignerMock.Object,
             httpClientFactoryMock.Object,
             Options.Create(protocolSettings),
             Options.Create(merchelloSettings),
             storeSettingsServiceMock.Object,
+            hostEnvironmentMock.Object,
             Mock.Of<ILogger<UcpFlowTestService>>());
     }
 }

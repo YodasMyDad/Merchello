@@ -18,9 +18,24 @@ public class ApplyGoogleAutoDiscountParameters
     public required string LinkedSku { get; init; }
 
     /// <summary>
-    /// The discount percentage from Google's JWT.
+    /// Optional parent line item ID to bind the Google auto discount unambiguously when multiple lines share a SKU.
     /// </summary>
-    public required int DiscountPercentage { get; init; }
+    public Guid? ParentLineItemId { get; init; }
+
+    /// <summary>
+    /// The discount percentage from Google's JWT (used as fallback when DiscountedPrice is not provided).
+    /// </summary>
+    public int DiscountPercentage { get; init; }
+
+    /// <summary>
+    /// The exact signed discounted unit price ('p') from Google's JWT, if provided.
+    /// </summary>
+    public decimal? DiscountedPrice { get; init; }
+
+    /// <summary>
+    /// Currency code ('c') of <see cref="DiscountedPrice"/> from Google's JWT.
+    /// </summary>
+    public string? CurrencyCode { get; init; }
 
     /// <summary>
     /// The Google discount code for tracking/reporting.

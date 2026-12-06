@@ -1,6 +1,8 @@
+using System.Globalization;
 using System.Text.Json;
 using Merchello.Core.DigitalProducts.Models;
 using Merchello.Core.Products.Models;
+using Merchello.Core.Shared.Extensions;
 
 namespace Merchello.Core.DigitalProducts.Extensions;
 
@@ -15,7 +17,7 @@ public static class ProductRootDigitalExtensions
     public static DigitalDeliveryMethod GetDigitalDeliveryMethod(this ProductRoot product)
     {
         if (product.ExtendedData.TryGetValue(Constants.ExtendedDataKeys.DigitalDeliveryMethod, out var value) &&
-            Enum.TryParse<DigitalDeliveryMethod>(value?.ToString(), out var method))
+            Enum.TryParse<DigitalDeliveryMethod>(value?.UnwrapJsonElement()?.ToString(), out var method))
         {
             return method;
         }
@@ -35,7 +37,7 @@ public static class ProductRootDigitalExtensions
     {
         if (product.ExtendedData.TryGetValue(Constants.ExtendedDataKeys.DigitalFileIds, out var value))
         {
-            var valueStr = value?.ToString();
+            var valueStr = value?.UnwrapJsonElement()?.ToString();
             if (!string.IsNullOrEmpty(valueStr))
             {
                 try
@@ -59,28 +61,44 @@ public static class ProductRootDigitalExtensions
         => product.ExtendedData[Constants.ExtendedDataKeys.DigitalFileIds] = JsonSerializer.Serialize(fileIds);
 
     /// <summary>
-    /// Gets the number of days download links remain valid. 0 means unlimited.
+    /// Gets the configured number of days download links remain valid, or null to use the store default.
+    /// 0 means unlimited (never expires).
     /// </summary>
-    public static int GetDownloadLinkExpiryDays(this ProductRoot product)
+    public static int? GetDownloadLinkExpiryDays(this ProductRoot product)
     {
-        if (product.ExtendedData.TryGetValue(Constants.ExtendedDataKeys.DownloadLinkExpiryDays, out var value))
-            return int.TryParse(value?.ToString(), out var days) ? days : 30;
-        return 30;  // Default 30 days
+        if (product.ExtendedData.TryGetValue(Constants.ExtendedDataKeys.DownloadLinkExpiryDays, out var value) &&
+            int.TryParse(
+                value?.UnwrapJsonElement()?.ToString(),
+                NumberStyles.Integer,
+                CultureInfo.InvariantCulture,
+                out var days))
+        {
+            return days;
+        }
+        return null;
     }
 
     /// <summary>
     /// Sets the number of days download links remain valid. 0 means unlimited.
     /// </summary>
     public static void SetDownloadLinkExpiryDays(this ProductRoot product, int days)
-        => product.ExtendedData[Constants.ExtendedDataKeys.DownloadLinkExpiryDays] = days.ToString();
+        => product.ExtendedData[Constants.ExtendedDataKeys.DownloadLinkExpiryDays] =
+            days.ToString(CultureInfo.InvariantCulture);
 
     /// <summary>
     /// Gets the maximum number of downloads allowed per link. 0 means unlimited.
     /// </summary>
     public static int GetMaxDownloadsPerLink(this ProductRoot product)
     {
-        if (product.ExtendedData.TryGetValue(Constants.ExtendedDataKeys.MaxDownloadsPerLink, out var value))
-            return int.TryParse(value?.ToString(), out var max) ? max : 0;
+        if (product.ExtendedData.TryGetValue(Constants.ExtendedDataKeys.MaxDownloadsPerLink, out var value) &&
+            int.TryParse(
+                value?.UnwrapJsonElement()?.ToString(),
+                NumberStyles.Integer,
+                CultureInfo.InvariantCulture,
+                out var max))
+        {
+            return max;
+        }
         return 0;  // 0 = unlimited
     }
 
@@ -88,7 +106,8 @@ public static class ProductRootDigitalExtensions
     /// Sets the maximum number of downloads allowed per link. 0 means unlimited.
     /// </summary>
     public static void SetMaxDownloadsPerLink(this ProductRoot product, int maxDownloads)
-        => product.ExtendedData[Constants.ExtendedDataKeys.MaxDownloadsPerLink] = maxDownloads.ToString();
+        => product.ExtendedData[Constants.ExtendedDataKeys.MaxDownloadsPerLink] =
+            maxDownloads.ToString(CultureInfo.InvariantCulture);
 
     /// <summary>
     /// Returns true if this is a digital product with files configured.

@@ -17,6 +17,7 @@ using Merchello.Core.Shared.Helpers;
 using Merchello.Core.Products.Models;
 using Merchello.Core.Products.Services.Interfaces;
 using Merchello.Core.Products.Services.Parameters;
+using Merchello.Core.Settings.Models;
 using Merchello.Core.Shipping.Services.Interfaces;
 using Merchello.Core.Shared.Extensions;
 using Merchello.Core.Shipping.Services.Parameters;
@@ -58,14 +59,21 @@ public class DbSeeder(
     IWarehouseService warehouseService,
     ISupplierService supplierService,
     IUpsellService upsellService,
-    ILogger<DbSeeder> logger)
+    ILogger<DbSeeder> logger,
+    IShippingOptionService? shippingOptionService = null)
 {
     /// <summary>
     /// Tracks the UK Domestic Only shipping option ID for country-restricted products.
     /// </summary>
     private Guid _ukOnlyShippingOptionId;
 
-    public async Task SeedAsync(CancellationToken cancellationToken = default)
+    public Task SeedAsync(CancellationToken cancellationToken = default) =>
+        SeedAsync(StoreMode.Advanced, null, cancellationToken);
+
+    public async Task SeedAsync(
+        StoreMode storeMode,
+        Guid? existingDefaultWarehouseId = null,
+        CancellationToken cancellationToken = default)
     {
         // Check if already seeded (via service)
         if (await productService.AnyProductsExistAsync(cancellationToken))
@@ -74,18 +82,29 @@ public class DbSeeder(
             return;
         }
 
-        logger.LogInformation("Merchello seed data: Starting comprehensive seed...");
-
-        // 1. Create Tax Group (UK VAT 20%) via service
-        var taxGroupResult = await taxService.CreateTaxGroup("UK VAT 20%", 20m, cancellationToken);
-        if (!taxGroupResult.Success || taxGroupResult.ResultObject == null)
+        if (storeMode == StoreMode.Simple)
         {
-            taxGroupResult.LogBadMessages(logger);
-            logger.LogWarning("Failed to create tax group, seeding cannot continue");
+            await SeedSimpleModeAsync(existingDefaultWarehouseId, cancellationToken);
             return;
         }
-        var ukVat = taxGroupResult.ResultObject;
-        logger.LogDebug("Created tax group: {Name}", ukVat.Name);
+
+        logger.LogInformation("Merchello seed data: Starting comprehensive seed...");
+
+        // 1. Reuse existing tax group or create default (UK VAT 20%) via service
+        var existingTaxGroups = await taxService.GetTaxGroups(cancellationToken);
+        var ukVat = existingTaxGroups.FirstOrDefault();
+        if (ukVat == null)
+        {
+            var taxGroupResult = await taxService.CreateTaxGroup("UK VAT 20%", 20m, cancellationToken);
+            if (!taxGroupResult.Success || taxGroupResult.ResultObject == null)
+            {
+                taxGroupResult.LogBadMessages(logger);
+                logger.LogWarning("Failed to create tax group, seeding cannot continue");
+                return;
+            }
+            ukVat = taxGroupResult.ResultObject;
+            logger.LogDebug("Created tax group: {Name}", ukVat.Name);
+        }
 
         // 1b. Activate Manual Tax Provider (ensures tax calculations use the provider system)
         await taxProviderManager.SetActiveProviderAsync("manual", cancellationToken);
@@ -216,9 +235,18 @@ public class DbSeeder(
             ("digital", "Digital Product")
         };
 
+        var existingTypes = await productTypeService.GetProductTypes(cancellationToken);
         Dictionary<string, ProductType> types = [];
         foreach (var (alias, name) in typeNames)
         {
+            var existing = existingTypes.FirstOrDefault(t =>
+                string.Equals(t.Name, name, StringComparison.OrdinalIgnoreCase));
+            if (existing != null)
+            {
+                types[alias] = existing;
+                continue;
+            }
+
             try
             {
                 var result = await productTypeService.CreateProductType(name, cancellationToken);
@@ -239,6 +267,385 @@ public class DbSeeder(
         }
 
         return types;
+    }
+
+    private async Task SeedSimpleModeAsync(Guid? existingDefaultWarehouseId, CancellationToken cancellationToken)
+    {
+        logger.LogInformation("Merchello seed data: Starting Simple Mode single-location seed...");
+
+        // 1. Reuse existing tax group or create a starter group, and ensure manual tax provider is active
+        var existingTaxGroups = await taxService.GetTaxGroups(cancellationToken);
+        var defaultTaxGroup = existingTaxGroups.FirstOrDefault();
+        if (defaultTaxGroup == null)
+        {
+            var taxGroupResult = await taxService.CreateTaxGroup("Standard Tax", 20m, cancellationToken);
+            if (!taxGroupResult.Success || taxGroupResult.ResultObject == null)
+            {
+                taxGroupResult.LogBadMessages(logger);
+                logger.LogWarning("Failed to create tax group for Simple Mode seed");
+                return;
+            }
+            defaultTaxGroup = taxGroupResult.ResultObject;
+        }
+        await taxProviderManager.SetActiveProviderAsync("manual", cancellationToken);
+
+        // 2. Ensure product types and collections
+        var productTypes = await CreateProductTypesAsync(cancellationToken);
+        var collections = await CreateCollectionsAsync(cancellationToken);
+
+        // 3. Resolve or create the single managed warehouse (no suppliers)
+        Warehouse? primaryWarehouse = null;
+        if (existingDefaultWarehouseId.HasValue)
+        {
+            primaryWarehouse = await warehouseService.GetWarehouseByIdAsync(existingDefaultWarehouseId.Value, cancellationToken);
+        }
+
+        if (primaryWarehouse == null)
+        {
+            var existingWarehouses = await warehouseService.GetWarehouses(cancellationToken);
+            primaryWarehouse = existingWarehouses.FirstOrDefault();
+        }
+
+        if (primaryWarehouse == null)
+        {
+            var warehouseResult = await warehouseService.CreateWarehouse(new CreateWarehouseParameters
+            {
+                Name = "Main Store Location",
+                Code = "MAIN",
+                Address = new Address
+                {
+                    AddressOne = "100 Commerce Street",
+                    TownCity = "London",
+                    PostalCode = "EC1A 1BB",
+                    Country = "United Kingdom",
+                    CountryCode = "GB"
+                },
+                ServiceRegions =
+                [
+                    ("*", null, false)
+                ],
+                ShippingOptions =
+                [
+                    new ShippingOptionConfig
+                    {
+                        Name = "Standard Shipping",
+                        DaysFrom = 3,
+                        DaysTo = 5,
+                        Cost = 4.99m
+                    },
+                    new ShippingOptionConfig
+                    {
+                        Name = "Express Shipping",
+                        DaysFrom = 1,
+                        DaysTo = 2,
+                        Cost = 12.99m,
+                        IsNextDay = true
+                    }
+                ]
+            }, cancellationToken);
+
+            if (!warehouseResult.Success || warehouseResult.ResultObject == null)
+            {
+                warehouseResult.LogBadMessages(logger);
+                logger.LogWarning("Failed to create primary location for Simple Mode seed");
+                return;
+            }
+
+            primaryWarehouse = warehouseResult.ResultObject;
+        }
+        else if (primaryWarehouse.ShippingOptions.Count == 0 && shippingOptionService != null)
+        {
+            await shippingOptionService.CreateAsync(
+                new Merchello.Core.Shipping.Dtos.CreateShippingOptionDto
+                {
+                    Name = "Standard Shipping",
+                    WarehouseId = primaryWarehouse.Id,
+                    FixedCost = 4.99m,
+                    DaysFrom = 3,
+                    DaysTo = 5,
+                    IsEnabled = true
+                },
+                cancellationToken);
+            primaryWarehouse = await warehouseService.GetWarehouseByIdAsync(primaryWarehouse.Id, cancellationToken) ?? primaryWarehouse;
+        }
+
+        var singleWarehouseArray = new[] { primaryWarehouse };
+
+        // 4. Create filters
+        var (colorFilters, sizeFilters) = await CreateFiltersAsync(cancellationToken);
+
+        // 5. Create concise single-location demo catalog
+        var clothingCollections = new[] { "clothing", "tshirts" }
+            .Where(collections.ContainsKey)
+            .Select(k => collections[k])
+            .ToList();
+        var hoodieCollections = new[] { "clothing", "hoodies" }
+            .Where(collections.ContainsKey)
+            .Select(k => collections[k])
+            .ToList();
+        var accessoryCollections = new[] { "accessories" }
+            .Where(collections.ContainsKey)
+            .Select(k => collections[k])
+            .ToList();
+        var drinkwareCollections = new[] { "drinkware" }
+            .Where(collections.ContainsKey)
+            .Select(k => collections[k])
+            .ToList();
+        var digitalCollections = new[] { "digital" }
+            .Where(collections.ContainsKey)
+            .Select(k => collections[k])
+            .ToList();
+
+        var fallbackType = productTypes.Values.First();
+
+        await CreateProductAsync(
+            "Classic Cotton T-Shirt",
+            "Everyday organic cotton tee with a relaxed fit.",
+            24.99m,
+            defaultTaxGroup,
+            productTypes.GetValueOrDefault("tshirt", fallbackType),
+            clothingCollections,
+            0.25m,
+            ["Black", "White", "Navy"],
+            ["S", "M", "L", "XL"],
+            singleWarehouseArray,
+            [(0, 25, 60, true)],
+            colorFilters,
+            sizeFilters);
+
+        await CreateProductAsync(
+            "Heavyweight Pullover Hoodie",
+            "Warm fleece-lined pullover hoodie built for daily wear.",
+            59.99m,
+            defaultTaxGroup,
+            productTypes.GetValueOrDefault("hoodie", fallbackType),
+            hoodieCollections,
+            0.65m,
+            ["Charcoal", "Forest Green"],
+            ["M", "L", "XL"],
+            singleWarehouseArray,
+            [(0, 15, 35, true)],
+            colorFilters,
+            sizeFilters);
+
+        await CreateProductAsync(
+            "Ceramic Coffee Mug",
+            "11oz matte ceramic mug, dishwasher and microwave safe.",
+            14.50m,
+            defaultTaxGroup,
+            productTypes.GetValueOrDefault("mug", fallbackType),
+            drinkwareCollections,
+            0.4m,
+            ["White", "Black"],
+            null,
+            singleWarehouseArray,
+            [(0, 30, 50, true)],
+            colorFilters,
+            null);
+
+        await CreateProductAsync(
+            "Canvas Tote Bag",
+            "Heavy-duty 12oz cotton canvas carry-all tote.",
+            18.00m,
+            defaultTaxGroup,
+            productTypes.GetValueOrDefault("bag", fallbackType),
+            accessoryCollections,
+            0.3m,
+            null,
+            null,
+            singleWarehouseArray,
+            [(0, 20, 40, true)]);
+
+        await CreateProductAsync(
+            "Limited Edition Enamel Pin Set",
+            "Collector set of 3 hard-enamel lapel pins (low stock example).",
+            12.00m,
+            defaultTaxGroup,
+            productTypes.GetValueOrDefault("accessories", fallbackType),
+            accessoryCollections,
+            0.08m,
+            null,
+            null,
+            singleWarehouseArray,
+            [(0, 3, 5, true)]);
+
+        // Digital product (no warehouse needed)
+        await productService.CreateProductRoot(new Merchello.Core.Products.Dtos.CreateProductRootDto
+        {
+            RootName = "Digital Lookbook & Care Guide",
+            ProductTypeId = productTypes.GetValueOrDefault("digital", fallbackType).Id,
+            TaxGroupId = defaultTaxGroup.Id,
+            CollectionIds = digitalCollections.Select(c => c.Id).ToList(),
+            IsDigitalProduct = true,
+            DefaultVariant = new Merchello.Core.Products.Dtos.CreateVariantDto
+            {
+                Sku = "DIG-GUIDE-001",
+                Price = 9.00m,
+                CostOfGoods = 0m,
+                AvailableForPurchase = true,
+                CanPurchase = true
+            }
+        }, cancellationToken);
+
+        // 6. Create a welcome discount code
+        var welcomeDiscount = await discountService.CreateAsync(new CreateDiscountParameters
+        {
+            Name = "Welcome 10% Off",
+            Description = "Starter welcome discount code for new customers.",
+            Category = DiscountCategory.AmountOffOrder,
+            Method = DiscountMethod.Code,
+            Code = "WELCOME10",
+            ValueType = DiscountValueType.Percentage,
+            Value = 10m,
+            TargetRules =
+            [
+                new CreateDiscountTargetRuleParameters
+                {
+                    TargetType = DiscountTargetType.AllProducts
+                }
+            ]
+        }, cancellationToken);
+        if (welcomeDiscount.ResultObject != null)
+        {
+            await discountService.ActivateAsync(welcomeDiscount.ResultObject.Id, cancellationToken);
+        }
+
+        // 7. Create sample customers
+        await CreateCustomersAsync(cancellationToken);
+
+        // 8. Seed concise single-location orders + 1 explicit split-shipment example
+        var products = await productService.GetAllProductsWithTaxGroupAsync(cancellationToken);
+        var physicalProducts = products.Where(p => p.ProductRoot?.IsDigitalProduct != true).ToList();
+        if (physicalProducts.Count > 0)
+        {
+            await SeedSimpleModeSplitShipmentInvoiceAsync(primaryWarehouse, physicalProducts, cancellationToken);
+            await SeedInvoicesViaServicesAsync(products, 8, cancellationToken);
+        }
+
+        var invoiceCount = await invoiceService.GetInvoiceCountAsync(cancellationToken);
+        var productCount = await productService.GetProductCountAsync(cancellationToken);
+        var customerCount = await customerService.GetCountAsync(cancellationToken);
+        logger.LogInformation(
+            "Merchello Simple Mode seed completed - {ProductCount} products, {CustomerCount} customers, {InvoiceCount} invoices",
+            productCount,
+            customerCount,
+            invoiceCount);
+    }
+
+    private async Task SeedSimpleModeSplitShipmentInvoiceAsync(
+        Warehouse primaryWarehouse,
+        List<Product> physicalProducts,
+        CancellationToken cancellationToken)
+    {
+        if (physicalProducts.Count < 2)
+        {
+            return;
+        }
+
+        var preferredCountry = primaryWarehouse.ServiceRegions
+            .FirstOrDefault(r => !r.IsExcluded && !string.IsNullOrWhiteSpace(r.CountryCode) && r.CountryCode != "*")
+            ?.CountryCode
+            ?? primaryWarehouse.Address?.CountryCode
+            ?? "GB";
+
+        var sampleCustomers = GetSampleCustomers();
+        var matchedCustomer = sampleCustomers.FirstOrDefault(c =>
+            string.Equals((c.shipping ?? c.billing).CountryCode, preferredCountry, StringComparison.OrdinalIgnoreCase));
+
+        var shippingAddress = matchedCustomer.billing != null
+            ? CloneAddress(matchedCustomer.shipping ?? matchedCustomer.billing)
+            : new Address
+            {
+                Name = "Alex Taylor",
+                Email = "alex.taylor@example.com",
+                AddressOne = "42 High Street",
+                TownCity = "London",
+                PostalCode = "SW1A 1AA",
+                Country = preferredCountry,
+                CountryCode = preferredCountry
+            };
+        var billingAddress = matchedCustomer.billing != null
+            ? CloneAddress(matchedCustomer.billing)
+            : CloneAddress(shippingAddress);
+
+        var currencyCode = GetCurrencyForCountry(preferredCountry);
+        var basket = checkoutService.CreateBasket(currencyCode, GetCurrencySymbol(currencyCode));
+
+        var firstProduct = physicalProducts[0];
+        var secondProduct = physicalProducts.FirstOrDefault(p => p.ProductRootId != firstProduct.ProductRootId) ?? physicalProducts[1];
+
+        await checkoutService.AddToBasketAsync(basket, checkoutService.CreateLineItem(firstProduct, 2), preferredCountry, cancellationToken);
+        await checkoutService.AddToBasketAsync(basket, checkoutService.CreateLineItem(secondProduct, 1), preferredCountry, cancellationToken);
+
+        var shippingResult = await shippingService.GetShippingOptionsForBasket(
+            new GetShippingOptionsParameters
+            {
+                Basket = basket,
+                ShippingAddress = shippingAddress
+            },
+            cancellationToken);
+
+        if (shippingResult.WarehouseGroups.Count == 0 ||
+            shippingResult.WarehouseGroups.Any(g => g.AvailableShippingOptions.Count == 0))
+        {
+            return;
+        }
+
+        var selectedShipping = shippingResult.WarehouseGroups
+            .ToDictionary(g => g.GroupId, g => g.AvailableShippingOptions.First().SelectionKey);
+
+        var session = new CheckoutSession
+        {
+            BasketId = basket.Id,
+            BillingAddress = billingAddress,
+            ShippingAddress = shippingAddress,
+            SelectedShippingOptions = selectedShipping
+        };
+
+        var invoiceResult = await invoiceService.CreateOrderFromBasketAsync(basket, session, source: null, cancellationToken);
+        if (!invoiceResult.Success || invoiceResult.ResultObject?.Orders is not { Count: > 0 } orders)
+        {
+            return;
+        }
+
+        var invoice = invoiceResult.ResultObject;
+        var random = new Random(101);
+        await RecordPaymentForScenarioAsync(invoice, PaymentScenario.ManualFull, random, ["Card", "Bank Transfer"], cancellationToken);
+
+        // Create TWO split shipments from this single order to showcase Simple Mode split-shipment support!
+        var order = orders.First();
+        var productLines = order.LineItems?.Where(li => li.ProductId.HasValue).ToList() ?? [];
+        if (productLines.Count >= 2)
+        {
+            await TransitionOrderToStatusAsync(order.Id, OrderStatus.Processing, cancellationToken);
+
+            var firstShipment = await shipmentService.CreateShipmentAsync(new CreateShipmentParameters
+            {
+                OrderId = order.Id,
+                LineItems = new Dictionary<Guid, int> { [productLines[0].Id] = productLines[0].Quantity },
+                Carrier = "DHL",
+                TrackingNumber = "SPLIT-SHIP-001",
+                TrackingUrl = "https://www.dhl.com/en/express/tracking.html?AWB=SPLIT-SHIP-001"
+            }, cancellationToken);
+
+            if (firstShipment.Success && firstShipment.ResultObject != null)
+            {
+                await shipmentService.UpdateShipmentStatusAsync(new UpdateShipmentStatusParameters
+                {
+                    ShipmentId = firstShipment.ResultObject.Id,
+                    NewStatus = Shipping.Models.ShipmentStatus.Shipped
+                }, cancellationToken);
+            }
+
+            await shipmentService.CreateShipmentAsync(new CreateShipmentParameters
+            {
+                OrderId = order.Id,
+                LineItems = new Dictionary<Guid, int> { [productLines[1].Id] = productLines[1].Quantity },
+                Carrier = "DHL",
+                TrackingNumber = "SPLIT-SHIP-002",
+                TrackingUrl = "https://www.dhl.com/en/express/tracking.html?AWB=SPLIT-SHIP-002"
+            }, cancellationToken);
+        }
     }
 
     private async Task<Dictionary<string, ProductCollection>> CreateCollectionsAsync(CancellationToken cancellationToken)

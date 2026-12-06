@@ -16,4 +16,9 @@ public interface IDiscountRuleNameResolver
     /// Resolves names for eligibility rule IDs based on eligibility type.
     /// </summary>
     Task ResolveEligibilityRuleNamesAsync(List<DiscountEligibilityRuleDto> rules, CancellationToken ct = default);
+
+    /// <summary>
+    /// Resolves display names for Buy X Get Y target IDs.
+    /// </summary>
+    Task ResolveBuyXGetYTargetNamesAsync(DiscountBuyXGetYConfigDto? config, CancellationToken ct = default);
 }

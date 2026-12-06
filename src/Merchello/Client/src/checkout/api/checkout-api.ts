@@ -1,0 +1,562 @@
+import type {
+  AddressDto,
+  AddressLookupAddressDto,
+  AddressLookupClientConfigDto,
+  AddressLookupSuggestionDto,
+  CheckoutBasketDto,
+  CheckoutPaymentOptionsDto,
+  CheckoutStateDto,
+  ExpressCheckoutConfigDto,
+  ExpressQuoteRequestDto,
+  ExpressQuoteResponseDto,
+  PaymentSessionResultDto,
+  ProcessPaymentResultDto,
+  RegionDto,
+  ShippingGroupDto,
+  UpsellSuggestionDto,
+} from "../types/checkout.types.js";
+import type { ExpressCustomerData } from "../types/payment-adapter.types.js";
+
+const CHECKOUT_BASE_URL = "/api/merchello/checkout";
+const STOREFRONT_BASE_URL = "/api/merchello/storefront";
+
+export interface ApiResultBase {
+  success: boolean;
+  message?: string;
+  errorMessage?: string;
+  errors?: Record<string, string>;
+}
+
+export interface InitializeCheckoutPayload {
+  countryCode: string;
+  regionCode?: string | null;
+  stateCode?: string | null;
+  postalCode?: string | null;
+  autoSelectShipping?: boolean;
+  email?: string | null;
+  previousShippingSelections?: Record<string, string>;
+}
+
+export interface InitializeCheckoutResponse extends ApiResultBase {
+  basket?: CheckoutBasketDto;
+  shippingGroups?: ShippingGroupDto[];
+  combinedShippingTotal?: number;
+  formattedCombinedShippingTotal?: string;
+  shippingAutoSelected?: boolean;
+  currencyDecimalPlaces?: number;
+  warnings?: string[];
+}
+
+export interface SaveAddressesPayload {
+  email: string;
+  billingAddress: Partial<AddressDto>;
+  shippingAddress: Partial<AddressDto>;
+  shippingSameAsBilling: boolean;
+  acceptsMarketing?: boolean;
+  password?: string | null;
+}
+
+export interface SaveAddressesResponse extends ApiResultBase {
+  basket?: CheckoutBasketDto;
+  warnings?: string[];
+}
+
+export interface SaveShippingPayload {
+  selections: Record<string, string>;
+  quotedCosts?: Record<string, number>;
+  deliveryDates?: Record<string, string>;
+}
+
+export interface SaveShippingResponse extends ApiResultBase {
+  basket?: CheckoutBasketDto;
+  shippingGroups?: ShippingGroupDto[];
+  warnings?: string[];
+}
+
+export interface DiscountResponse extends ApiResultBase {
+  basket?: CheckoutBasketDto;
+  discountDelta?: number;
+  warnings?: string[];
+}
+
+export interface ValidatePasswordResponse {
+  isValid: boolean;
+  errors: string[];
+}
+
+export interface SignInResponse {
+  success: boolean;
+  errorMessage?: string;
+  showForgotPassword?: boolean;
+}
+
+export interface CreditCheckResponse {
+  hasCreditLimit: boolean;
+  creditLimitExceeded: boolean;
+}
+
+export interface TermsContentResponse {
+  success: boolean;
+  html?: string;
+  message?: string;
+}
+
+export interface AddressLookupSuggestionsResponse {
+  success: boolean;
+  errorMessage?: string;
+  suggestions: AddressLookupSuggestionDto[];
+}
+
+export interface AddressLookupResolveResponse {
+  success: boolean;
+  errorMessage?: string;
+  address?: AddressLookupAddressDto;
+}
+
+export interface PaymentReturnResponse {
+  success: boolean;
+  paymentId?: string | null;
+  invoiceId?: string | null;
+  redirectUrl?: string | null;
+  message?: string | null;
+}
+
+export interface ResetPasswordResponse {
+  success: boolean;
+  errorMessage?: string | null;
+  validationErrors?: string[] | null;
+}
+
+export interface ExpressProcessPayload {
+  providerAlias: string;
+  methodAlias: string;
+  paymentToken: string;
+  customerData: ExpressCustomerData;
+  providerData?: Record<string, unknown>;
+}
+
+export interface ExpressProcessResponse {
+  success: boolean;
+  invoiceId?: string;
+  redirectUrl?: string;
+  errorMessage?: string;
+  message?: string;
+}
+
+export interface UpsellEventItem {
+  upsellRuleId: string;
+  productId: string;
+  eventType: "Impression" | "Click";
+  displayLocation: number;
+}
+
+export async function fetchWithTimeout(
+  url: string,
+  options: RequestInit = {},
+  timeoutMs = 30000,
+): Promise<Response> {
+  const controller = new AbortController();
+  const externalSignal = options.signal;
+
+  const onExternalAbort = (): void => {
+    controller.abort(externalSignal?.reason);
+  };
+
+  if (externalSignal) {
+    if (externalSignal.aborted) {
+      controller.abort(externalSignal.reason);
+    } else {
+      externalSignal.addEventListener("abort", onExternalAbort, { once: true });
+    }
+  }
+
+  const timeoutId = window.setTimeout(() => controller.abort(new DOMException("Request timed out", "TimeoutError")), timeoutMs);
+
+  try {
+    return await fetch(url, {
+      ...options,
+      signal: controller.signal,
+    });
+  } finally {
+    window.clearTimeout(timeoutId);
+    if (externalSignal) {
+      externalSignal.removeEventListener("abort", onExternalAbort);
+    }
+  }
+}
+
+async function fetchJson<T>(url: string, options: RequestInit = {}, timeoutMs = 30000): Promise<T> {
+  const response = await fetchWithTimeout(
+    url,
+    {
+      ...options,
+      headers: {
+        "Content-Type": "application/json",
+        ...options.headers,
+      },
+    },
+    timeoutMs,
+  );
+
+  if (response.status === 204) {
+    return { success: true } as T;
+  }
+
+  const contentType = response.headers.get("content-type") ?? "";
+  const isJson = contentType.includes("application/json") || contentType.includes("+json");
+
+  if (!isJson) {
+    if (!response.ok) {
+      const msg = `Request failed with status ${response.status}`;
+      return { success: false, message: msg, errorMessage: msg } as T;
+    }
+    return { success: true } as T;
+  }
+
+  let data: unknown;
+  try {
+    data = await response.json();
+  } catch {
+    const msg = `Invalid server response (status ${response.status})`;
+    return { success: false, message: msg, errorMessage: msg } as T;
+  }
+
+  if (!response.ok && data && typeof data === "object" && !("success" in data)) {
+    const record = data as Record<string, unknown>;
+    const msg =
+      (typeof record.errorMessage === "string" && record.errorMessage) ||
+      (typeof record.message === "string" && record.message) ||
+      (typeof record.detail === "string" && record.detail) ||
+      (typeof record.title === "string" && record.title) ||
+      `Request failed with status ${response.status}`;
+    return {
+      ...record,
+      success: false,
+      message: msg,
+      errorMessage: msg,
+    } as T;
+  }
+
+  return data as T;
+}
+
+export class CheckoutApiClient {
+  public async getState(
+    params: {
+      countryCode?: string;
+      regionCode?: string;
+      postalCode?: string;
+      includePaymentOptions?: boolean;
+      includeUpsells?: boolean;
+    } = {},
+    signal?: AbortSignal,
+  ): Promise<CheckoutStateDto> {
+    const query = new URLSearchParams();
+    if (params.countryCode) query.set("countryCode", params.countryCode);
+    if (params.regionCode) query.set("regionCode", params.regionCode);
+    if (params.postalCode) query.set("postalCode", params.postalCode);
+    if (params.includePaymentOptions !== undefined) {
+      query.set("includePaymentOptions", String(params.includePaymentOptions));
+    }
+    if (params.includeUpsells !== undefined) {
+      query.set("includeUpsells", String(params.includeUpsells));
+    }
+    const qs = query.toString();
+    return fetchJson<CheckoutStateDto>(`${CHECKOUT_BASE_URL}/state${qs ? `?${qs}` : ""}`, { signal });
+  }
+
+  public async getBasket(signal?: AbortSignal): Promise<CheckoutBasketDto> {
+    return fetchJson<CheckoutBasketDto>(`${CHECKOUT_BASE_URL}/basket`, { signal });
+  }
+
+  public async initialize(
+    payload: InitializeCheckoutPayload,
+    signal?: AbortSignal,
+  ): Promise<InitializeCheckoutResponse> {
+    return fetchJson<InitializeCheckoutResponse>(`${CHECKOUT_BASE_URL}/initialize`, {
+      method: "POST",
+      body: JSON.stringify(payload),
+      signal,
+    });
+  }
+
+  public async saveAddresses(
+    payload: SaveAddressesPayload,
+    signal?: AbortSignal,
+  ): Promise<SaveAddressesResponse> {
+    return fetchJson<SaveAddressesResponse>(`${CHECKOUT_BASE_URL}/addresses`, {
+      method: "POST",
+      body: JSON.stringify(payload),
+      signal,
+    });
+  }
+
+  public async saveShipping(
+    payload: SaveShippingPayload,
+    signal?: AbortSignal,
+  ): Promise<SaveShippingResponse> {
+    return fetchJson<SaveShippingResponse>(`${CHECKOUT_BASE_URL}/shipping`, {
+      method: "POST",
+      body: JSON.stringify(payload),
+      signal,
+    });
+  }
+
+  public async getRegions(
+    addressType: "billing" | "shipping",
+    countryCode: string,
+    signal?: AbortSignal,
+  ): Promise<RegionDto[]> {
+    const response = await fetchWithTimeout(
+      `${CHECKOUT_BASE_URL}/${addressType}/regions/${encodeURIComponent(countryCode)}`,
+      { signal },
+    );
+    if (!response.ok) {
+      throw new Error(`Failed to load ${addressType} regions (${response.status})`);
+    }
+    const data = await response.json();
+    return Array.isArray(data) ? (data as RegionDto[]) : [];
+  }
+
+  public async applyDiscount(code: string, signal?: AbortSignal): Promise<DiscountResponse> {
+    return fetchJson<DiscountResponse>(`${CHECKOUT_BASE_URL}/discount/apply`, {
+      method: "POST",
+      body: JSON.stringify({ code }),
+      signal,
+    });
+  }
+
+  public async removeDiscount(discountId: string, signal?: AbortSignal): Promise<DiscountResponse> {
+    return fetchJson<DiscountResponse>(
+      `${CHECKOUT_BASE_URL}/discount/${encodeURIComponent(discountId)}`,
+      {
+        method: "DELETE",
+        signal,
+      },
+    );
+  }
+
+  public async captureEmail(email: string, signal?: AbortSignal): Promise<ApiResultBase> {
+    return fetchJson<ApiResultBase>(`${CHECKOUT_BASE_URL}/capture-email`, {
+      method: "POST",
+      body: JSON.stringify({ email }),
+      signal,
+    });
+  }
+
+  public async captureAddress(payload: SaveAddressesPayload, signal?: AbortSignal): Promise<ApiResultBase> {
+    return fetchJson<ApiResultBase>(`${CHECKOUT_BASE_URL}/capture-address`, {
+      method: "POST",
+      body: JSON.stringify(payload),
+      signal,
+    });
+  }
+
+  public async checkCreditStatus(email: string, signal?: AbortSignal): Promise<CreditCheckResponse> {
+    return fetchJson<CreditCheckResponse>(`${CHECKOUT_BASE_URL}/credit-check`, {
+      method: "POST",
+      body: JSON.stringify({ email }),
+      signal,
+    });
+  }
+
+  public async validatePassword(password: string, signal?: AbortSignal): Promise<ValidatePasswordResponse> {
+    return fetchJson<ValidatePasswordResponse>(`${CHECKOUT_BASE_URL}/validate-password`, {
+      method: "POST",
+      body: JSON.stringify({ password }),
+      signal,
+    });
+  }
+
+  public async signIn(email: string, password: string, signal?: AbortSignal): Promise<SignInResponse> {
+    return fetchJson<SignInResponse>(`${CHECKOUT_BASE_URL}/sign-in`, {
+      method: "POST",
+      body: JSON.stringify({ email, password }),
+      signal,
+    });
+  }
+
+  public async signOut(signal?: AbortSignal): Promise<ApiResultBase> {
+    return fetchJson<ApiResultBase>(`${CHECKOUT_BASE_URL}/sign-out`, {
+      method: "POST",
+      signal,
+    });
+  }
+
+  public async forgotPassword(email: string, signal?: AbortSignal): Promise<ApiResultBase> {
+    return fetchJson<ApiResultBase>(`${CHECKOUT_BASE_URL}/forgot-password`, {
+      method: "POST",
+      body: JSON.stringify({ email }),
+      signal,
+    });
+  }
+
+  public async resetPassword(
+    payload: { email: string; token: string; newPassword: string },
+    signal?: AbortSignal,
+  ): Promise<ResetPasswordResponse> {
+    return fetchJson<ResetPasswordResponse>(`${CHECKOUT_BASE_URL}/reset-password`, {
+      method: "POST",
+      body: JSON.stringify(payload),
+      signal,
+    });
+  }
+
+  public async getTermsContent(key: string, signal?: AbortSignal): Promise<TermsContentResponse> {
+    return fetchJson<TermsContentResponse>(
+      `${CHECKOUT_BASE_URL}/terms/${encodeURIComponent(key)}`,
+      { signal },
+    );
+  }
+
+  public async getPaymentOptions(signal?: AbortSignal): Promise<CheckoutPaymentOptionsDto> {
+    return fetchJson<CheckoutPaymentOptionsDto>(`${CHECKOUT_BASE_URL}/payment-options`, { signal });
+  }
+
+  public async initiatePayment(
+    payload: {
+      providerAlias: string;
+      methodAlias?: string | null;
+      returnUrl: string;
+      cancelUrl: string;
+      savePaymentMethod?: boolean;
+    },
+    signal?: AbortSignal,
+  ): Promise<PaymentSessionResultDto> {
+    return fetchJson<PaymentSessionResultDto>(`${CHECKOUT_BASE_URL}/pay`, {
+      method: "POST",
+      body: JSON.stringify(payload),
+      signal,
+    });
+  }
+
+  public async processSavedPayment(
+    payload: { invoiceId: string; savedPaymentMethodId: string; idempotencyKey: string },
+    signal?: AbortSignal,
+  ): Promise<ProcessPaymentResultDto> {
+    return fetchJson<ProcessPaymentResultDto>(`${CHECKOUT_BASE_URL}/process-saved-payment`, {
+      method: "POST",
+      body: JSON.stringify(payload),
+      signal,
+    });
+  }
+
+  public async processDirectPayment(
+    payload: {
+      invoiceId?: string | null;
+      providerAlias: string;
+      methodAlias?: string | null;
+      formData: Record<string, string>;
+    },
+    signal?: AbortSignal,
+  ): Promise<ProcessPaymentResultDto> {
+    return fetchJson<ProcessPaymentResultDto>(`${CHECKOUT_BASE_URL}/process-direct-payment`, {
+      method: "POST",
+      body: JSON.stringify(payload),
+      signal,
+    });
+  }
+
+  public async checkPaymentReturn(search: string, signal?: AbortSignal): Promise<PaymentReturnResponse> {
+    const query = search.startsWith("?") ? search.slice(1) : search;
+    return fetchJson<PaymentReturnResponse>(`${CHECKOUT_BASE_URL}/return?${query}`, { signal });
+  }
+
+  public async getExpressConfig(signal?: AbortSignal): Promise<ExpressCheckoutConfigDto> {
+    return fetchJson<ExpressCheckoutConfigDto>(`${CHECKOUT_BASE_URL}/express-config`, { signal });
+  }
+
+  public async quoteExpressCheckout(
+    payload: ExpressQuoteRequestDto,
+    signal?: AbortSignal,
+  ): Promise<ExpressQuoteResponseDto> {
+    return fetchJson<ExpressQuoteResponseDto>(`${CHECKOUT_BASE_URL}/express/quote`, {
+      method: "POST",
+      body: JSON.stringify(payload),
+      signal,
+    });
+  }
+
+  public async processExpressCheckout(
+    payload: ExpressProcessPayload,
+    signal?: AbortSignal,
+  ): Promise<ExpressProcessResponse> {
+    return fetchJson<ExpressProcessResponse>(`${CHECKOUT_BASE_URL}/express`, {
+      method: "POST",
+      body: JSON.stringify(payload),
+      signal,
+    });
+  }
+
+  public async getAddressLookupConfig(signal?: AbortSignal): Promise<AddressLookupClientConfigDto> {
+    return fetchJson<AddressLookupClientConfigDto>(`${CHECKOUT_BASE_URL}/address-lookup/config`, { signal });
+  }
+
+  public async getAddressLookupSuggestions(
+    payload: { query: string; countryCode?: string; limit?: number; sessionId?: string },
+    signal?: AbortSignal,
+  ): Promise<AddressLookupSuggestionsResponse> {
+    return fetchJson<AddressLookupSuggestionsResponse>(`${CHECKOUT_BASE_URL}/address-lookup/suggestions`, {
+      method: "POST",
+      body: JSON.stringify(payload),
+      signal,
+    });
+  }
+
+  public async resolveAddressLookup(
+    payload: { id: string; countryCode?: string; sessionId?: string },
+    signal?: AbortSignal,
+  ): Promise<AddressLookupResolveResponse> {
+    return fetchJson<AddressLookupResolveResponse>(`${CHECKOUT_BASE_URL}/address-lookup/resolve`, {
+      method: "POST",
+      body: JSON.stringify(payload),
+      signal,
+    });
+  }
+
+  public async getCheckoutUpsells(
+    countryCode: string,
+    regionCode?: string | null,
+    signal?: AbortSignal,
+  ): Promise<UpsellSuggestionDto[]> {
+    const params = new URLSearchParams({ location: "Checkout", countryCode });
+    if (regionCode) {
+      params.set("regionCode", regionCode);
+    }
+    const response = await fetchWithTimeout(`${STOREFRONT_BASE_URL}/upsells?${params.toString()}`, { signal });
+    if (!response.ok) {
+      throw new Error(`Failed to load upsells (${response.status})`);
+    }
+    const data = await response.json();
+    return Array.isArray(data) ? (data as UpsellSuggestionDto[]) : [];
+  }
+
+  public async trackUpsellEvents(events: UpsellEventItem[], signal?: AbortSignal): Promise<void> {
+    if (events.length === 0) return;
+    await fetchJson<ApiResultBase>(`${STOREFRONT_BASE_URL}/upsells/events`, {
+      method: "POST",
+      body: JSON.stringify({ events }),
+      signal,
+    });
+  }
+
+  public async addProductToBasket(productId: string, quantity = 1, signal?: AbortSignal): Promise<ApiResultBase> {
+    return fetchJson<ApiResultBase>(`${STOREFRONT_BASE_URL}/basket/add`, {
+      method: "POST",
+      body: JSON.stringify({ productId, quantity }),
+      signal,
+    });
+  }
+
+  public async removeLineItemFromBasket(lineItemId: string, signal?: AbortSignal): Promise<ApiResultBase> {
+    return fetchJson<ApiResultBase>(
+      `${STOREFRONT_BASE_URL}/basket/${encodeURIComponent(lineItemId)}`,
+      {
+        method: "DELETE",
+        signal,
+      },
+    );
+  }
+}
+
+export const checkoutApi = new CheckoutApiClient();

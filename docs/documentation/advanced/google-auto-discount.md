@@ -1,116 +1,76 @@
 # Google Auto Discount Integration
 
-Merchello integrates with Google's automatic discount feature, which lets Google Shopping display discounted prices directly in search results. When a shopper clicks through from Google, the discount is automatically applied to their checkout session.
+Merchello integrates with Google Shopping's automatic discounts so discounted prices clicked through from Google (`?pv2=<jwt>`) are validated, persisted in an encrypted cookie, and applied when the shopper adds the matching product to their basket.
 
 ## How It Works
 
-Google Shopping can send shoppers to your site with a `pv2` query parameter in the URL. This parameter contains a signed JWT token with discount information (discounted price, discount percentage, currency, offer ID, etc.).
+`MerchelloStartupFilter` automatically registers `GoogleAutoDiscountMiddleware` (`app.UseGoogleAutoDiscount()`) when `AddMerchello()` is called:
 
-Merchello's `GoogleAutoDiscountMiddleware` intercepts these requests, validates the token, and stores the discount information in an encrypted cookie so it persists through the checkout flow.
-
-### The Flow
-
-```
-1. Shopper sees discounted price on Google Shopping
-2. Clicks through to your product page
-   URL: https://yourstore.com/products/blue-widget?pv2=eyJhbGci...
-3. GoogleAutoDiscountMiddleware intercepts the request
-4. Validates the pv2 JWT against your configured merchant ID(s)
-5. Stores discount info in an encrypted cookie (merchello_gad)
-6. Redirects to the same URL without the pv2 parameter
-7. On subsequent requests, restores discount from cookie
-8. Checkout service applies the discount during basket calculation
+```text
+1. Shopper clicks Google Shopping listing: https://yourstore.com/products/widget?pv2=eyJhbGci...
+2. GoogleAutoDiscountMiddleware intercepts the GET request and reads enabled feed merchant IDs
+3. GoogleAutoDiscountService verifies the ES256 JWT signature, merchant ID, and expiry
+4. Middleware stores GoogleAutoDiscountActiveDto in HttpContext.Items and encrypted cookie (merchello_gad)
+5. Middleware issues a 302 redirect to the same URL without pv2 (preserving other query parameters)
+6. Subsequent requests restore the DTO from merchello_gad into HttpContext.Items
+7. Adding the matching product (OfferId == ProductId) via StorefrontApiController applies the discount
 ```
 
-## Middleware Details
+## JWT Validation (`GoogleAutoDiscountService`)
 
-The middleware (`GoogleAutoDiscountMiddleware`) runs on every request and does two things:
+`IGoogleAutoDiscountService.ValidateAndParseAsync(pv2Token, expectedMerchantId)` verifies:
 
-### On GET requests with a `pv2` parameter
+- **Pre-signature checks:** 3-part JWT structure, `m` claim matches `expectedMerchantId`, and `exp` is in the future.
+- **ES256 signature:** Fetches Google's public key (supports JWK `keys[0]` and PEM formats; verifies P1363 64-byte and DER signatures) from `Merchello:ProductFeeds:GoogleAutoDiscountPublicKeyUrl` (default: `https://www.gstatic.com/shopping/merchant/auto_discount/signing_key.json`) via named `HttpClient` `"GoogleAutoDiscount"`, cached 24 hours under `merchello:google-auto-discount:public-key` (tag `merchello:google-auto-discount`).
+- **Claims parsed:** `p` (required `DiscountedPrice`), `dp` (`DiscountPercentage`), `dc` (`DiscountCode`), `c` (`CurrencyCode`), and `o` (`OfferId`).
 
-1. Looks up all product feeds that have an auto-discount merchant ID configured
-2. Tries to validate the JWT token against each merchant ID
-3. On successful validation, creates a `GoogleAutoDiscountActiveDto` with:
-   - `DiscountedPrice` -- the price Google is advertising
-   - `DiscountPercentage` -- the discount percentage
-   - `DiscountCode` -- the discount code to apply
-   - `CurrencyCode` -- the currency of the discounted price
-   - `OfferId` -- the Google Shopping offer ID
-   - `PageExpiryUtc` -- when the discount should stop showing on the page (30 minutes)
-   - `CheckoutExpiryUtc` -- when the discount expires for checkout purposes (48 hours, or JWT expiry, whichever is sooner)
-4. Sets the DTO on `HttpContext.Items["MerchelloGoogleAutoDiscount"]` for immediate use
-5. Encrypts the DTO and stores it in a secure cookie
-6. Redirects to the same URL without the `pv2` parameter (to avoid bookmark/share issues)
+## Cookie Security & Expiry Windows
 
-### On all other requests
+The `merchello_gad` cookie is encrypted with ASP.NET Core Data Protection (`IDataProtectionProvider`, purpose `"MerchelloGoogleAutoDiscount"`):
 
-1. Checks for the `merchello_gad` cookie
-2. If found, decrypts and deserializes the discount data
-3. Checks if the checkout expiry has passed -- if so, deletes the cookie
-4. Otherwise, sets the DTO on `HttpContext.Items` for the checkout service to pick up
+| Option | Value |
+| --- | --- |
+| `HttpOnly` / `Secure` / `IsEssential` | `true` / `true` / `true` |
+| `SameSite` | `Lax` (allows redirect from Google) |
+| `Expires` | `CheckoutExpiryUtc` |
 
-## Cookie Security
+Both expiry windows are capped at the JWT's `exp` timestamp (`min(now + window, jwtExpiry)`):
 
-The discount cookie uses multiple layers of protection:
-
-| Property | Value | Why |
-|---|---|---|
-| `HttpOnly` | `true` | Cannot be read by JavaScript |
-| `Secure` | `true` | Only sent over HTTPS |
-| `SameSite` | `Lax` | Allows the initial redirect from Google |
-| `IsEssential` | `true` | Not affected by cookie consent (it is functional, not tracking) |
-| Encryption | ASP.NET Data Protection | Cookie payload is encrypted using `IDataProtectionProvider` |
-| Expiry | `CheckoutExpiryUtc` | Cookie auto-expires when the discount window closes |
-
-## Expiry Windows
-
-There are two expiry windows, and the shorter of each window or the JWT expiry is used:
-
-| Window | Duration | Purpose |
-|---|---|---|
-| Page display | 30 minutes | How long the discounted price shows on product pages |
-| Checkout | 48 hours | How long the discount remains valid for checkout |
-
-> **Note:** The JWT token from Google has its own expiry. Merchello uses whichever expires sooner -- the configured window or the JWT expiry.
+| Window | Max Duration | Purpose |
+| --- | --- | --- |
+| `PageExpiryUtc` | 30 minutes | Display discounted price on product pages |
+| `CheckoutExpiryUtc` | 48 hours | Honor discount during add-to-basket and checkout (cookie deleted once elapsed) |
 
 ## Configuration
 
-To enable Google auto discounts, you need:
+1. Configure an enabled product feed in the Merchello backoffice with your Google Merchant Center merchant ID and auto-discount settings enabled.
+2. `GoogleAutoDiscountMiddleware` queries merchant IDs automatically via `IProductFeedService.GetAutoDiscountMerchantIdsAsync()` — no separate merchant ID config is needed.
 
-1. A product feed configured in the Merchello backoffice with a Google Merchant Center merchant ID
-2. Auto-discount settings enabled on that product feed
-3. Products listed on Google Shopping with automatic discounts configured in Google Merchant Center
+## Storefront, Checkout & Custom Code Usage
 
-The middleware reads merchant IDs from enabled product feeds via `IProductFeedService.GetAutoDiscountMerchantIdsAsync()`. You do not need to configure merchant IDs separately -- they come from your product feed settings.
-
-## Reading the Discount in Your Code
-
-The active discount (if any) is available via `HttpContext.Items`:
+- **Add to basket (`POST /api/merchello/storefront/basket/add`):** `StorefrontApiController` checks `HttpContext.Items["MerchelloGoogleAutoDiscount"]`; when unexpired and `OfferId` matches `ProductId`, it invokes `ICheckoutDiscountService.ApplyGoogleAutoDiscountAsync(...)`.
+- **Client-side checkout API (`GET /api/merchello/feeds/auto-discount/active`):** Returns `200 OK` with `GoogleAutoDiscountActiveDto` or `204 No Content`. Called by `checkout.store.js` (`loadGoogleAutoDiscount()`).
+- **Server-side code:**
 
 ```csharp
-// In a controller or service with HttpContext access
-var discount = httpContext.Items["MerchelloGoogleAutoDiscount"] as GoogleAutoDiscountActiveDto;
-if (discount != null)
+if (httpContext.Items["MerchelloGoogleAutoDiscount"] is GoogleAutoDiscountActiveDto discount)
 {
-    // A Google auto discount is active
-    var discountedPrice = discount.DiscountedPrice;
-    var discountCode = discount.DiscountCode;
-    var isPageExpired = discount.PageExpiryUtc <= DateTime.UtcNow;
-    var isCheckoutExpired = discount.CheckoutExpiryUtc <= DateTime.UtcNow;
+    var showOnPage = discount.PageExpiryUtc > DateTime.UtcNow;
+    var validForCheckout = discount.CheckoutExpiryUtc > DateTime.UtcNow;
 }
 ```
 
-> **Tip:** The page expiry and checkout expiry serve different purposes. You might want to stop showing the discounted price on the product page after 30 minutes (page expiry), but still honor the discount during checkout for up to 48 hours (checkout expiry).
+## Fault Tolerance
 
-## Error Handling
-
-The middleware is designed to be fault-tolerant. If anything goes wrong (invalid token, decryption failure, service error), it logs a warning and continues the request pipeline normally. A Google auto-discount failure should never prevent a customer from using your site.
+Any validation failure, key-fetch error, or cookie decryption error is logged (Warning/Debug) and swallowed so normal storefront traffic is never blocked. Corrupted or expired cookies are automatically deleted.
 
 ## Key Files
 
 | File | Description |
-|---|---|
-| `Merchello/Middleware/GoogleAutoDiscountMiddleware.cs` | The middleware implementation |
-| `Merchello.Core/ProductFeeds/Dtos/GoogleAutoDiscountActiveDto.cs` | DTO stored in HttpContext and cookie |
-| `Merchello.Core/ProductFeeds/Services/Interfaces/IGoogleAutoDiscountService.cs` | JWT validation service |
-| `Merchello.Core/ProductFeeds/Services/Interfaces/IProductFeedService.cs` | Product feed service (merchant ID lookup) |
+| --- | --- |
+| `src/Merchello/Middleware/GoogleAutoDiscountMiddleware.cs` | `pv2` interception, redirect, and cookie restoration |
+| `src/Merchello.Core/ProductFeeds/Services/GoogleAutoDiscountService.cs` | ES256 JWT validation and 24h public key cache |
+| `src/Merchello.Core/ProductFeeds/Dtos/GoogleAutoDiscountActiveDto.cs` | Active discount DTO |
+| `src/Merchello.Core/ProductFeeds/ProductFeedSettings.cs` | `GoogleAutoDiscountPublicKeyUrl` setting |
+| `src/Merchello/Controllers/ProductFeedsPublicController.cs` | `GET /api/merchello/feeds/auto-discount/active` |
+| `src/Merchello/Controllers/StorefrontApiController.cs` | Applies active auto-discount on basket add |

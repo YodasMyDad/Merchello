@@ -51,6 +51,7 @@ public class OrderDetailDto
     public decimal? TotalInStoreCurrency { get; set; }
 
     public decimal AmountPaid { get; set; }
+    public decimal TotalRefunded { get; set; }
     public decimal BalanceDue { get; set; }
     public decimal? AmountPaidInStoreCurrency { get; set; }
     public decimal? BalanceDueInStoreCurrency { get; set; }
@@ -106,9 +107,29 @@ public class OrderDetailDto
     public string? MaxRiskScoreSource { get; set; }
 
     /// <summary>
+    /// Risk level classification ("high", "medium", "low", "minimal") calculated by backend.
+    /// </summary>
+    public string? RiskLevel { get; set; }
+
+    /// <summary>
     /// Whether the invoice has been cancelled
     /// </summary>
     public bool IsCancelled { get; set; }
+
+    /// <summary>
+    /// When the invoice was cancelled (UTC).
+    /// </summary>
+    public DateTime? DateCancelled { get; set; }
+
+    /// <summary>
+    /// Name of the user or system that cancelled the invoice.
+    /// </summary>
+    public string? CancelledBy { get; set; }
+
+    /// <summary>
+    /// Reason recorded when the invoice was cancelled.
+    /// </summary>
+    public string? CancellationReason { get; set; }
 
     // Addresses
     public AddressDto? BillingAddress { get; set; }

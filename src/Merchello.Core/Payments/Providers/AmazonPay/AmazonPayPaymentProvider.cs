@@ -1,3 +1,5 @@
+using System.Security.Cryptography;
+using System.Text;
 using Amazon.Pay.API;
 using Amazon.Pay.API.Types;
 using Amazon.Pay.API.WebStore;
@@ -9,6 +11,7 @@ using Merchello.Core.Accounting.Services.Interfaces;
 using MerchelloAddress = Merchello.Core.Locality.Models.Address;
 using Merchello.Core.Payments.Models;
 using Merchello.Core.Shared.Providers;
+using Merchello.Core.Shared.Services.Interfaces;
 using Microsoft.Extensions.Logging;
 
 namespace Merchello.Core.Payments.Providers.AmazonPay;
@@ -26,10 +29,12 @@ namespace Merchello.Core.Payments.Providers.AmazonPay;
 /// </remarks>
 public class AmazonPayPaymentProvider(
     IInvoiceService invoiceService,
-    ILogger<AmazonPayPaymentProvider> logger) : PaymentProviderBase
+    ILogger<AmazonPayPaymentProvider> logger,
+    ICurrencyService? currencyService = null) : PaymentProviderBase
 {
     private readonly IInvoiceService _invoiceService = invoiceService;
     private readonly ILogger<AmazonPayPaymentProvider> _logger = logger;
+    private readonly ICurrencyService? _currencyService = currencyService;
 
     private WebStoreClient? _client;
     private string? _publicKeyId;
@@ -222,7 +227,9 @@ public class AmazonPayPaymentProvider(
             createRequest.MerchantMetadata.MerchantReferenceId = request.InvoiceId.ToString();
             createRequest.MerchantMetadata.NoteToBuyer = request.Description;
 
-            var response = _client.CreateCheckoutSession(createRequest);
+            var response = await Task.Run(
+                () => _client.CreateCheckoutSession(createRequest),
+                cancellationToken);
             if (!response.Success)
             {
                 return PaymentSessionResult.Failed("Failed to create Amazon Pay checkout session.");
@@ -243,9 +250,10 @@ public class AmazonPayPaymentProvider(
                 updateRequest.MerchantMetadata.MerchantReferenceId = request.InvoiceId.ToString();
                 updateRequest.MerchantMetadata.NoteToBuyer = request.Description;
 
-                var updateResponse = _client.UpdateCheckoutSession(
-                    response.CheckoutSessionId ?? string.Empty,
-                    updateRequest);
+                var checkoutSessionId = response.CheckoutSessionId ?? string.Empty;
+                var updateResponse = await Task.Run(
+                    () => _client.UpdateCheckoutSession(checkoutSessionId, updateRequest),
+                    cancellationToken);
 
                 if (!updateResponse.Success)
                 {
@@ -297,7 +305,10 @@ public class AmazonPayPaymentProvider(
             return PaymentResult.Failed($"Unsupported currency for Amazon Pay: {request.CurrencyCode}");
         }
 
-        var amount = request.Amount ?? 0;
+        var rawAmount = request.Amount ?? 0m;
+        var amount = _currencyService != null && !string.IsNullOrWhiteSpace(request.CurrencyCode)
+            ? _currencyService.Round(rawAmount, request.CurrencyCode)
+            : rawAmount;
         if (amount <= 0)
         {
             return PaymentResult.Failed("Payment amount is required.");
@@ -306,40 +317,83 @@ public class AmazonPayPaymentProvider(
         try
         {
             var completeRequest = new CompleteCheckoutSessionRequest(amount, currency);
-            var completeResponse = _client.CompleteCheckoutSession(checkoutSessionId, completeRequest);
+            var completeResponse = await Task.Run(
+                () => _client.CompleteCheckoutSession(checkoutSessionId, completeRequest),
+                cancellationToken);
 
             if (!completeResponse.Success)
             {
                 return PaymentResult.Failed("Failed to complete Amazon Pay checkout session.");
             }
 
-            var chargePermissionId = completeResponse.ChargePermissionId;
-            if (string.IsNullOrWhiteSpace(chargePermissionId))
+            ChargeResponse chargeResponse;
+
+            // With PaymentIntent.AuthorizeWithCapture, CompleteCheckoutSession already creates and captures
+            // the charge and returns ChargeId. Inspect that charge instead of calling CreateCharge a second time.
+            if (!string.IsNullOrWhiteSpace(completeResponse.ChargeId))
             {
-                return PaymentResult.Failed("Amazon Pay did not return a charge permission ID.");
+                var existingChargeId = completeResponse.ChargeId;
+                chargeResponse = await Task.Run(
+                    () => _client.GetCharge(existingChargeId),
+                    cancellationToken);
+
+                if (!chargeResponse.Success)
+                {
+                    return PaymentResult.Failed("Failed to retrieve Amazon Pay charge status.");
+                }
             }
-
-            var chargeRequest = new CreateChargeRequest(chargePermissionId, amount, currency)
+            else
             {
-                CaptureNow = true
-            };
+                // Fallback only when Amazon Pay did not create a charge during CompleteCheckoutSession
+                var chargePermissionId = completeResponse.ChargePermissionId;
+                if (string.IsNullOrWhiteSpace(chargePermissionId))
+                {
+                    return PaymentResult.Failed("Amazon Pay did not return a charge ID or charge permission ID.");
+                }
 
-            var chargeResponse = _client.CreateCharge(chargeRequest);
-            if (!chargeResponse.Success)
-            {
-                return PaymentResult.Failed("Amazon Pay charge failed.");
+                var chargeRequest = new CreateChargeRequest(chargePermissionId, amount, currency)
+                {
+                    CaptureNow = true
+                };
+
+                var headers = new Dictionary<string, string>
+                {
+                    ["x-amz-pay-idempotency-key"] = BuildAmazonPayIdempotencyKey(request.IdempotencyKey, request.InvoiceId, checkoutSessionId)
+                };
+
+                chargeResponse = await Task.Run(
+                    () => _client.CreateCharge(chargeRequest, headers),
+                    cancellationToken);
+
+                if (!chargeResponse.Success)
+                {
+                    return PaymentResult.Failed("Amazon Pay charge failed.");
+                }
             }
 
             var status = chargeResponse.StatusDetails?.State?.ToLowerInvariant();
-            var transactionId = chargeResponse.ChargeId ?? checkoutSessionId;
+            var transactionId = chargeResponse.ChargeId ?? completeResponse.ChargeId ?? checkoutSessionId;
+
+            var reportedCurrency = chargeResponse.CaptureAmount?.CurrencyCode
+                ?? chargeResponse.ChargeAmount?.CurrencyCode;
+            if (reportedCurrency.HasValue && reportedCurrency.Value != currency)
+            {
+                return PaymentResult.Failed(
+                    $"Amazon Pay charge currency ({reportedCurrency.Value}) does not match expected currency ({currency}).",
+                    "currency_mismatch");
+            }
+
+            var chargedAmount = chargeResponse.CaptureAmount?.Amount
+                ?? chargeResponse.ChargeAmount?.Amount
+                ?? amount;
 
             return status switch
             {
-                "captured" => PaymentResult.Completed(transactionId, amount),
-                "authorized" => PaymentResult.Authorized(transactionId, amount),
-                "pending" or "authorizationinitiated" => PaymentResult.Pending(transactionId, amount),
-                "declined" or "canceled" or "cancelled" => PaymentResult.Failed("Amazon Pay declined the charge."),
-                _ => PaymentResult.Pending(transactionId, amount)
+                "captured" => PaymentResult.Completed(transactionId, chargedAmount),
+                "authorized" => PaymentResult.Authorized(transactionId, chargedAmount),
+                "pending" or "authorizationinitiated" => PaymentResult.Pending(transactionId, chargedAmount),
+                "declined" or "canceled" or "cancelled" or "nonchargeable" => PaymentResult.Failed("Amazon Pay declined the charge."),
+                _ => PaymentResult.Failed($"Unexpected Amazon Pay charge state: {chargeResponse.StatusDetails?.State ?? "unknown"}")
             };
         }
         catch (Exception ex)
@@ -433,7 +487,10 @@ public class AmazonPayPaymentProvider(
     private static bool TryParseCurrency(string? currencyCode, out Currency currency)
     {
         if (!string.IsNullOrWhiteSpace(currencyCode) &&
-            Enum.TryParse(currencyCode, true, out Currency parsed))
+            currencyCode.Trim().Length == 3 &&
+            currencyCode.Trim().All(char.IsAsciiLetter) &&
+            Enum.TryParse(currencyCode.Trim(), true, out Currency parsed) &&
+            Enum.IsDefined(parsed))
         {
             currency = parsed;
             return true;
@@ -441,6 +498,18 @@ public class AmazonPayPaymentProvider(
 
         currency = default;
         return false;
+    }
+
+    /// <summary>
+    /// Builds a deterministic 32-character alphanumeric idempotency key for Amazon Pay API v2.
+    /// </summary>
+    private static string BuildAmazonPayIdempotencyKey(string? idempotencyKey, Guid invoiceId, string checkoutSessionId)
+    {
+        var seed = !string.IsNullOrWhiteSpace(idempotencyKey)
+            ? idempotencyKey
+            : $"{invoiceId:N}:{checkoutSessionId}";
+        var hash = SHA256.HashData(Encoding.UTF8.GetBytes(seed));
+        return Convert.ToHexString(hash)[..32];
     }
 
 }

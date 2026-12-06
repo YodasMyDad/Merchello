@@ -49,12 +49,19 @@ public partial class CheckoutValidator(
         }
 
         // Shipping address validation (if not same as billing)
-        if (!request.ShippingSameAsBilling && request.ShippingAddress != null)
+        if (!request.ShippingSameAsBilling)
         {
-            var shippingErrors = ValidateAddress(request.ShippingAddress, "shipping");
-            foreach (var error in shippingErrors)
+            if (request.ShippingAddress == null)
             {
-                errors[error.Key] = error.Value;
+                errors["shippingAddress"] = "Shipping address is required.";
+            }
+            else
+            {
+                var shippingErrors = ValidateAddress(request.ShippingAddress, "shipping");
+                foreach (var error in shippingErrors)
+                {
+                    errors[error.Key] = error.Value;
+                }
             }
         }
 
@@ -116,6 +123,8 @@ public partial class CheckoutValidator(
     public Dictionary<string, string> ValidateShippingSelections(List<OrderGroup> groups, Dictionary<Guid, string> selections)
     {
         var errors = new Dictionary<string, string>();
+        var warehouseCounts = BuildWarehouseGroupCounts(groups);
+        var reservedGroupKeys = BuildReservedGroupKeys(groups);
 
         foreach (var group in groups)
         {
@@ -125,7 +134,9 @@ public partial class CheckoutValidator(
                 continue;
             }
 
-            var selectionKey = ResolveSelectionKey(group, selections);
+            var allowWarehouseFallback = group.WarehouseId.HasValue &&
+                warehouseCounts.GetValueOrDefault(group.WarehouseId.Value, 0) == 1;
+            var selectionKey = ResolveSelectionKey(group, selections, allowWarehouseFallback, reservedGroupKeys);
 
             if (string.IsNullOrEmpty(selectionKey))
             {
@@ -146,42 +157,76 @@ public partial class CheckoutValidator(
     public Dictionary<Guid, string> AugmentShippingSelections(List<OrderGroup> groups, Dictionary<Guid, string> selections)
     {
         var augmented = new Dictionary<Guid, string>(selections);
+        var warehouseCounts = BuildWarehouseGroupCounts(groups);
+        var reservedGroupKeys = BuildReservedGroupKeys(groups);
 
         foreach (var group in groups)
         {
-            var selectedKey = ResolveSelectionKey(group, selections);
+            var isUniqueWarehouse = group.WarehouseId.HasValue &&
+                warehouseCounts.GetValueOrDefault(group.WarehouseId.Value, 0) == 1;
+            var selectedKey = ResolveSelectionKey(group, selections, isUniqueWarehouse, reservedGroupKeys);
             if (string.IsNullOrEmpty(selectedKey)) continue;
 
             augmented[group.GroupId] = selectedKey;
-            if (group.WarehouseId.HasValue)
+            // Only mirror under WarehouseId when a single group belongs to that warehouse
+            // so multiple groups from the same warehouse do not overwrite each other.
+            if (isUniqueWarehouse)
             {
-                augmented[group.WarehouseId.Value] = selectedKey;
+                augmented[group.WarehouseId!.Value] = selectedKey;
             }
         }
 
         return augmented;
     }
 
+    private static Dictionary<Guid, int> BuildWarehouseGroupCounts(List<OrderGroup> groups) =>
+        groups
+            .Where(g => g.WarehouseId.HasValue)
+            .GroupBy(g => g.WarehouseId!.Value)
+            .ToDictionary(g => g.Key, g => g.Count());
+
+    private static HashSet<Guid> BuildReservedGroupKeys(List<OrderGroup> groups)
+    {
+        var keys = new HashSet<Guid>();
+        foreach (var group in groups)
+        {
+            keys.Add(group.GroupId);
+            if (group.WarehouseId.HasValue)
+            {
+                keys.Add(group.WarehouseId.Value);
+            }
+        }
+        return keys;
+    }
+
     /// <summary>
-    /// Resolves a shipping selection key for a group using multi-fallback lookup:
-    /// GroupId, then WarehouseId, then searching available options.
+    /// Resolves a shipping selection key for a group using safe fallback lookup:
+    /// GroupId, then WarehouseId (only when warehouse maps to one group),
+    /// then unreserved selection keys matching this group's available options.
     /// </summary>
-    private static string? ResolveSelectionKey(OrderGroup group, Dictionary<Guid, string> selections)
+    private static string? ResolveSelectionKey(
+        OrderGroup group,
+        Dictionary<Guid, string> selections,
+        bool allowWarehouseFallback,
+        HashSet<Guid> reservedGroupKeys)
     {
         // Try 1: lookup by GroupId
         if (selections.TryGetValue(group.GroupId, out var foundById) && !string.IsNullOrEmpty(foundById))
             return foundById;
 
-        // Try 2: lookup by WarehouseId
-        if (group.WarehouseId.HasValue &&
+        // Try 2: lookup by WarehouseId (only when this warehouse has a single group)
+        if (allowWarehouseFallback &&
+            group.WarehouseId.HasValue &&
             selections.TryGetValue(group.WarehouseId.Value, out var foundByWarehouse) &&
             !string.IsNullOrEmpty(foundByWarehouse))
             return foundByWarehouse;
 
-        // Try 3: search all selections for one matching this group's available options
+        // Try 3: search ONLY unreserved selection keys (never steal another group's explicit selection)
         var availableSelectionKeys = group.AvailableShippingOptions.Select(o => o.SelectionKey).ToHashSet();
         var matchingSelection = selections.FirstOrDefault(kvp =>
-            !string.IsNullOrEmpty(kvp.Value) && availableSelectionKeys.Contains(kvp.Value));
+            !reservedGroupKeys.Contains(kvp.Key) &&
+            !string.IsNullOrEmpty(kvp.Value) &&
+            availableSelectionKeys.Contains(kvp.Value));
 
         return !string.IsNullOrEmpty(matchingSelection.Value) ? matchingSelection.Value : null;
     }

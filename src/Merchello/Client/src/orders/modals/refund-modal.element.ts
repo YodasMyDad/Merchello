@@ -3,9 +3,11 @@ import { customElement, state } from "@umbraco-cms/backoffice/external/lit";
 import { UmbModalBaseElement } from "@umbraco-cms/backoffice/modal";
 import { MerchelloApi } from "@api/merchello-api.js";
 import { getStoreSettings } from "@api/store-settings.js";
-import { formatCurrency, formatShortDate } from "@shared/utils/formatting.js";
+import { formatCurrency, formatShortDate, getCurrencyStep } from "@shared/utils/formatting.js";
 import type { RefundModalData, RefundModalValue } from "@orders/modals/refund-modal.token.js";
 import { modalLayoutStyles } from "@shared/styles/modal-layout.styles.js";
+
+const REFUND_FORM_ID = "MerchelloRefundForm";
 
 @customElement("merchello-refund-modal")
 export class MerchelloRefundModalElement extends UmbModalBaseElement<
@@ -13,25 +15,36 @@ export class MerchelloRefundModalElement extends UmbModalBaseElement<
   RefundModalValue
 > {
   @state() private _amount: number = 0;
+  @state() private _amountInput: string = "";
+  @state() private _effectiveRefundableAmount: number = 0;
   @state() private _reason: string = "";
   @state() private _isManualRefund: boolean = false;
+  @state() private _isPreviewing: boolean = false;
   @state() private _isSaving: boolean = false;
   @state() private _errorMessage: string | null = null;
   @state() private _quickAmountPercentages: number[] = [50];
 
+  #previewRequestId = 0;
+  #idempotencyKey = typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
+    ? `refund-${crypto.randomUUID()}`
+    : `refund-${Date.now()}-${Math.random().toString(36).slice(2)}`;
+
   override connectedCallback(): void {
     super.connectedCallback();
-    // Default to suggested amount (overpayment) if provided, otherwise full refundable amount
-    this._amount = this.data?.suggestedRefundAmount ?? this.data?.payment.refundableAmount ?? 0;
-
-    // Force manual refund if:
-    // 1. No provider alias (manual payment)
-    // 2. Provider is "manual"
-    // 3. Provider refund is not available (provider not installed, doesn't support refunds, etc.)
     const payment = this.data?.payment;
-    this._isManualRefund = !payment?.paymentProviderAlias ||
-                           payment.paymentProviderAlias === "manual" ||
-                           !payment.canRefundViaProvider;
+    this._effectiveRefundableAmount = payment?.refundableAmount ?? 0;
+
+    // Force manual refund if no provider alias, provider is "manual" (case-insensitive), or provider cannot refund
+    const isManualAlias = !payment?.paymentProviderAlias ||
+      payment.paymentProviderAlias.toLowerCase() === "manual";
+    this._isManualRefund = isManualAlias || !payment?.canRefundViaProvider;
+
+    // Default to suggested amount (overpayment) if provided & allowed, otherwise full refundable amount
+    const defaultAmount = this._isFullRefundLocked
+      ? this._effectiveRefundableAmount
+      : (this.data?.suggestedRefundAmount ?? this._effectiveRefundableAmount);
+    this._amount = defaultAmount;
+    this._amountInput = defaultAmount > 0 ? String(defaultAmount) : "";
 
     // Load quick amount percentages from settings
     this._loadSettings();
@@ -39,8 +52,8 @@ export class MerchelloRefundModalElement extends UmbModalBaseElement<
 
   /** Whether the payment has a non-manual provider alias */
   private get _hasProviderAlias(): boolean {
-    const p = this.data?.payment;
-    return !!p?.paymentProviderAlias && p.paymentProviderAlias !== "manual";
+    const alias = this.data?.payment?.paymentProviderAlias;
+    return !!alias && alias.toLowerCase() !== "manual";
   }
 
   /** Whether provider-based refund is available */
@@ -48,8 +61,19 @@ export class MerchelloRefundModalElement extends UmbModalBaseElement<
     return this.data?.payment?.canRefundViaProvider ?? false;
   }
 
+  /** Whether provider requires full refunds only (locks partial editing unless recording manual refund) */
+  private get _isFullRefundLocked(): boolean {
+    const payment = this.data?.payment;
+    return Boolean(
+      payment?.canRefundViaProvider &&
+      !payment.supportsPartialRefunds &&
+      !this._isManualRefund
+    );
+  }
+
   private async _loadSettings(): Promise<void> {
     const settings = await getStoreSettings();
+    if (!this.isConnected) return;
     this._quickAmountPercentages = settings.refundQuickAmountPercentages;
   }
 
@@ -57,43 +81,84 @@ export class MerchelloRefundModalElement extends UmbModalBaseElement<
    * Preview refund calculation using backend API for proper currency rounding.
    */
   private async _previewRefund(paymentId: string, percentage?: number): Promise<void> {
+    const requestId = ++this.#previewRequestId;
+    this._isPreviewing = true;
     const { data, error } = await MerchelloApi.previewRefund(paymentId, { percentage });
 
+    if (!this.isConnected || requestId !== this.#previewRequestId) return;
+    this._isPreviewing = false;
+
     if (error || !data) {
-      this._errorMessage = "Unable to preview refund amount. Please enter an amount manually.";
+      this._errorMessage = error?.message || "Unable to preview refund amount. Please enter an amount manually.";
       return;
     }
 
     this._errorMessage = null;
+    this._effectiveRefundableAmount = data.refundableAmount;
     this._amount = data.requestedAmount;
+    this._amountInput = String(data.requestedAmount);
+  }
+
+  private _handleAmountInput(e: Event): void {
+    // Cancel any in-flight preview so slow responses never overwrite manual input
+    this.#previewRequestId++;
+    this._isPreviewing = false;
+    const raw = (e.target as HTMLInputElement).value;
+    this._amountInput = raw;
+    const parsed = raw.trim() === "" ? 0 : Number(raw);
+    this._amount = Number.isFinite(parsed) ? parsed : 0;
+    this._errorMessage = null;
+  }
+
+  private _handleManualRefundToggle(checked: boolean): void {
+    if (!this._canRefundViaProvider) return;
+    this._isManualRefund = checked;
+    // Switching back to a full-refund-only provider resets the amount to the full refundable amount
+    if (this._isFullRefundLocked) {
+      this.#previewRequestId++;
+      this._isPreviewing = false;
+      this._amount = this._effectiveRefundableAmount;
+      this._amountInput = String(this._effectiveRefundableAmount);
+    }
+    this._errorMessage = null;
+  }
+
+  private async _handleSubmit(e: SubmitEvent): Promise<void> {
+    e.preventDefault();
+    await this._handleSave();
   }
 
   private async _handleSave(): Promise<void> {
+    if (this._isSaving || this._isPreviewing) return;
     const payment = this.data?.payment;
     if (!payment) return;
 
-    // UX validation only - business rules (amount <= refundable) are validated by backend
     if (!this._reason.trim()) {
-      this._errorMessage = "Refund reason is required";
+      this._errorMessage = "Refund reason is required.";
       return;
     }
 
-    if (this._amount <= 0) {
-      this._errorMessage = "Please enter a refund amount";
+    if (!Number.isFinite(this._amount) || this._amount <= 0) {
+      this._errorMessage = "Please enter a refund amount greater than zero.";
       return;
     }
 
-    // Note: Backend validates that amount doesn't exceed refundable amount
-    // and will return appropriate error message if exceeded
+    if (this._amount > this._effectiveRefundableAmount) {
+      this._errorMessage = `Refund amount cannot exceed refundable amount (${formatCurrency(this._effectiveRefundableAmount, payment.currencyCode, payment.currencySymbol)}).`;
+      return;
+    }
 
     this._isSaving = true;
     this._errorMessage = null;
 
     const { error } = await MerchelloApi.processRefund(payment.id, {
       amount: this._amount,
-      reason: this._reason,
+      reason: this._reason.trim(),
       isManualRefund: this._isManualRefund,
+      idempotencyKey: this.#idempotencyKey,
     });
+
+    if (!this.isConnected) return;
 
     if (error) {
       this._errorMessage = error.message;
@@ -113,22 +178,36 @@ export class MerchelloRefundModalElement extends UmbModalBaseElement<
   override render() {
     const payment = this.data?.payment;
     if (!payment) return nothing;
+    const currencyStep = getCurrencyStep(payment.currencyCode);
+    const storeCurrencyCode = this.data?.storeCurrencyCode;
+    const storeCurrencySymbol = this.data?.storeCurrencySymbol;
+    const isMultiCurrency = Boolean(
+      storeCurrencyCode &&
+      payment.currencyCode &&
+      payment.currencyCode.toUpperCase() !== storeCurrencyCode.toUpperCase()
+    );
+    const refundableAmount = this._effectiveRefundableAmount;
+    const alreadyRefunded = Math.max(0, payment.amount - refundableAmount);
+    const exceedsRefundable = Number.isFinite(this._amount) && this._amount > refundableAmount;
+    const submitLabel = this._isManualRefund
+      ? "Record Manual Refund"
+      : `Refund via ${payment.paymentProviderAlias ?? "Provider"}`;
 
     return html`
       <umb-body-layout headline="Process Refund">
         <div id="main">
           ${this._errorMessage
             ? html`
-                <div class="error-message">
+                <div class="error-message" role="alert">
                   <uui-icon name="icon-alert"></uui-icon>
-                  ${this._errorMessage}
+                  <span>${this._errorMessage}</span>
                 </div>
               `
             : nothing}
 
           ${this.data?.suggestedRefundAmount != null && this.data.suggestedRefundAmount > 0
             ? html`
-                <div class="suggested-amount-info">
+                <div class="suggested-amount-info" role="status">
                   <uui-icon name="icon-info"></uui-icon>
                   <span>Suggested refund of ${formatCurrency(
                     this.data.suggestedRefundAmount,
@@ -144,8 +223,37 @@ export class MerchelloRefundModalElement extends UmbModalBaseElement<
             <h3>Original Payment</h3>
             <div class="info-row">
               <span>Amount:</span>
-              <strong>${formatCurrency(payment.amount, payment.currencyCode, payment.currencySymbol)}</strong>
+              <strong>${formatCurrency(payment.amount, payment.currencyCode, payment.currencySymbol)} (${payment.currencyCode})</strong>
             </div>
+            ${alreadyRefunded > 0
+              ? html`
+                  <div class="info-row">
+                    <span>Already Refunded:</span>
+                    <span>-${formatCurrency(alreadyRefunded, payment.currencyCode, payment.currencySymbol)}</span>
+                  </div>
+                `
+              : nothing}
+            ${isMultiCurrency && payment.amountInStoreCurrency != null && storeCurrencyCode
+              ? html`
+                  <div class="info-row">
+                    <span>Store Equivalent:</span>
+                    <span>≈ ${formatCurrency(payment.amountInStoreCurrency, storeCurrencyCode, storeCurrencySymbol)}</span>
+                  </div>
+                `
+              : nothing}
+            ${payment.settlementAmount != null && payment.settlementCurrencyCode
+              ? html`
+                  <div class="info-row">
+                    <span>Gateway Settlement:</span>
+                    <span>
+                      ${formatCurrency(Math.abs(payment.settlementAmount), payment.settlementCurrencyCode)}
+                      ${payment.settlementExchangeRate != null
+                        ? ` (rate: ${payment.settlementExchangeRate}${payment.settlementExchangeRateSource ? `, ${payment.settlementExchangeRateSource}` : ""})`
+                        : ""}
+                    </span>
+                  </div>
+                `
+              : nothing}
             <div class="info-row">
               <span>Date:</span>
               <span>${formatShortDate(payment.dateCreated)}</span>
@@ -172,7 +280,7 @@ export class MerchelloRefundModalElement extends UmbModalBaseElement<
               : nothing}
             <div class="info-row highlight">
               <span>Refundable Amount:</span>
-              <strong>${formatCurrency(payment.refundableAmount, payment.currencyCode, payment.currencySymbol)}</strong>
+              <strong>${formatCurrency(refundableAmount, payment.currencyCode, payment.currencySymbol)}</strong>
             </div>
             ${payment.canRefundViaProvider && !payment.supportsPartialRefunds
               ? html`
@@ -184,122 +292,143 @@ export class MerchelloRefundModalElement extends UmbModalBaseElement<
           </div>
 
           <!-- Refund Form -->
-          <div class="form-field">
-            <label for="amount">Refund Amount *</label>
-            <uui-input
-              id="amount"
-              type="number"
-              min="0.01"
-              max="${payment.refundableAmount}"
-              step="0.01"
-              .value=${String(this._amount)}
-              required
-              @input=${(e: Event) => {
-                this._amount = parseFloat((e.target as HTMLInputElement).value) || 0;
-              }}
-            ></uui-input>
-            <!-- Quick amount buttons use backend preview API for proper currency rounding.
-                 Backend validates actual refund amount in processRefund API call. -->
-            <div class="amount-buttons">
-              <uui-button
-                look="secondary"
-                label="Full Refund"
-                compact
-                @click=${() => this._previewRefund(payment.id)}
-              >
-                Full Refund
-              </uui-button>
-              ${payment.supportsPartialRefunds || this._isManualRefund
-                ? this._quickAmountPercentages.map(
-                    (pct) => html`
-                      <uui-button
-                        look="secondary"
-                        label="${pct}%"
-                        compact
-                        @click=${() => this._previewRefund(payment.id, pct)}
-                      >
-                        ${pct}%
-                      </uui-button>
-                    `
-                  )
-                : nothing}
-            </div>
-          </div>
-
-          <div class="form-field">
-            <label for="reason">Reason for Refund *</label>
-            <uui-textarea
-              id="reason"
-              label="Reason for refund"
-              .value=${this._reason}
-              placeholder="Enter the reason for this refund..."
-              required
-              @input=${(e: Event) => {
-                this._reason = (e.target as HTMLTextAreaElement).value;
-              }}
-            ></uui-textarea>
-          </div>
-
-          ${this._hasProviderAlias
-            ? html`
-                <!-- Show warning if provider refund is not available -->
-                ${!this._canRefundViaProvider
-                  ? html`
-                      <div class="provider-warning">
-                        <uui-icon name="icon-alert"></uui-icon>
-                        <div class="warning-content">
-                          <strong>Provider refund not available</strong>
-                          <p>${payment.cannotRefundViaProviderReason}</p>
+          <uui-box>
+            <uui-form>
+              <form id=${REFUND_FORM_ID} @submit=${this._handleSubmit}>
+                <uui-form-layout-item>
+                  <uui-label slot="label" for="amount" required>Refund Amount (${payment.currencyCode})</uui-label>
+                  <uui-input
+                    id="amount"
+                    label="Refund amount (${payment.currencyCode})"
+                    type="number"
+                    min=${currencyStep}
+                    max="${refundableAmount}"
+                    step=${currencyStep}
+                    .value=${this._amountInput}
+                    ?readonly=${this._isFullRefundLocked}
+                    ?disabled=${this._isSaving || this._isPreviewing}
+                    required
+                    @input=${this._handleAmountInput}
+                  >
+                    ${payment.currencySymbol
+                      ? html`<span slot="prepend" style="padding: 0 8px; color: var(--uui-color-text-alt);">${payment.currencySymbol}</span>`
+                      : nothing}
+                  </uui-input>
+                  ${exceedsRefundable
+                    ? html`
+                        <div class="field-error" role="alert">
+                          Amount exceeds the refundable balance of ${formatCurrency(refundableAmount, payment.currencyCode, payment.currencySymbol)}.
                         </div>
+                      `
+                    : nothing}
+                  <div class="amount-buttons">
+                    <uui-button
+                      look="secondary"
+                      label="Full Refund"
+                      compact
+                      ?disabled=${this._isSaving || this._isPreviewing}
+                      @click=${() => this._previewRefund(payment.id)}
+                    >
+                      ${this._isPreviewing ? html`<uui-loader-circle></uui-loader-circle>` : "Full Refund"}
+                    </uui-button>
+                    ${payment.supportsPartialRefunds || this._isManualRefund
+                      ? this._quickAmountPercentages.map(
+                          (pct) => html`
+                            <uui-button
+                              look="secondary"
+                              label="${pct}% of remaining refundable amount"
+                              compact
+                              ?disabled=${this._isSaving || this._isPreviewing}
+                              @click=${() => this._previewRefund(payment.id, pct)}
+                            >
+                              ${pct}% of remaining
+                            </uui-button>
+                          `
+                        )
+                      : nothing}
+                  </div>
+                </uui-form-layout-item>
+
+                <uui-form-layout-item>
+                  <uui-label slot="label" for="reason" required>Reason for Refund</uui-label>
+                  <uui-textarea
+                    id="reason"
+                    label="Reason for refund"
+                    .value=${this._reason}
+                    maxlength="1000"
+                    placeholder="Enter the reason for this refund..."
+                    ?disabled=${this._isSaving}
+                    required
+                    @input=${(e: Event) => {
+                      this._reason = (e.target as HTMLTextAreaElement).value;
+                      this._errorMessage = null;
+                    }}
+                  ></uui-textarea>
+                </uui-form-layout-item>
+
+                ${this._hasProviderAlias
+                  ? html`
+                      ${!this._canRefundViaProvider
+                        ? html`
+                            <div class="provider-warning" role="status">
+                              <uui-icon name="icon-alert"></uui-icon>
+                              <div class="warning-content">
+                                <strong>Provider refund not available</strong>
+                                <p>${payment.cannotRefundViaProviderReason || "This payment provider cannot process automatic refunds."}</p>
+                              </div>
+                            </div>
+                          `
+                        : nothing}
+                      <div class="form-field checkbox-field">
+                        <uui-checkbox
+                          id="isManualRefund"
+                          label="Manual refund (already processed externally)"
+                          ?checked=${this._isManualRefund}
+                          ?disabled=${!this._canRefundViaProvider || this._isSaving}
+                          @change=${(e: Event) => this._handleManualRefundToggle((e.target as HTMLInputElement).checked)}
+                        >
+                          Manual refund (already processed externally)
+                        </uui-checkbox>
+                        <p class="field-description">
+                          ${this._canRefundViaProvider
+                            ? this._isManualRefund
+                              ? html`Records a ledger-only manual refund — no money will be transferred via ${payment.paymentProviderAlias}.`
+                              : html`Refunds ${formatCurrency(Math.max(0, this._amount), payment.currencyCode, payment.currencySymbol)} directly via ${payment.paymentProviderAlias}.`
+                            : html`Records a manual refund only — you must process the actual refund directly with ${payment.paymentProviderAlias}.`}
+                        </p>
                       </div>
                     `
-                  : nothing}
-                <div class="form-field checkbox-field">
-                  <uui-checkbox
-                    id="isManualRefund"
-                    label="Manual refund"
-                    ?checked=${this._isManualRefund}
-                    ?disabled=${!this._canRefundViaProvider}
-                    @change=${(e: Event) => {
-                      if (this._canRefundViaProvider) {
-                        this._isManualRefund = (e.target as HTMLInputElement).checked;
-                      }
-                    }}
-                  >
-                    Manual refund (already processed externally)
-                  </uui-checkbox>
-                  <p class="field-description">
-                    ${this._canRefundViaProvider
-                      ? html`Check this if you have already processed the refund through ${payment.paymentProviderAlias}
-                             and just need to record it here.`
-                      : html`This refund will be recorded as manual. You must process the actual refund
-                             directly with ${payment.paymentProviderAlias}.`}
-                  </p>
-                </div>
-              `
-            : nothing}
+                  : html`
+                      <p class="manual-only-note">
+                        Records a ledger-only manual refund — no automatic funds transfer is triggered.
+                      </p>
+                    `}
+              </form>
+            </uui-form>
+          </uui-box>
         </div>
 
-        <div slot="actions">
-          <uui-button
-            label="Cancel"
-            look="secondary"
-            @click=${this._handleCancel}
-            ?disabled=${this._isSaving}
-          >
-            Cancel
-          </uui-button>
-          <uui-button
-            label="Process Refund"
-            look="primary"
-            color="danger"
-            @click=${this._handleSave}
-            ?disabled=${this._isSaving || this._amount <= 0 || !this._reason.trim()}
-          >
-            ${this._isSaving ? html`<uui-loader-circle></uui-loader-circle>` : nothing}
-            Process Refund
-          </uui-button>
-        </div>
+        <uui-button
+          slot="actions"
+          label="Cancel"
+          look="secondary"
+          @click=${this._handleCancel}
+          ?disabled=${this._isSaving}
+        >
+          Cancel
+        </uui-button>
+        <uui-button
+          slot="actions"
+          type="submit"
+          form=${REFUND_FORM_ID}
+          label=${submitLabel}
+          look="primary"
+          color="danger"
+          ?disabled=${this._isSaving || this._isPreviewing || !Number.isFinite(this._amount) || this._amount <= 0 || exceedsRefundable || !this._reason.trim()}
+        >
+          ${this._isSaving ? html`<uui-loader-circle></uui-loader-circle>` : nothing}
+          ${submitLabel}
+        </uui-button>
       </umb-body-layout>
     `;
   }
@@ -368,9 +497,22 @@ export class MerchelloRefundModalElement extends UmbModalBaseElement<
     }
 
     .full-refund-only {
-      color: var(--uui-color-warning);
+      color: var(--merchello-color-warning-status-background, #8a6500);
       font-size: 0.75rem;
+      font-weight: 500;
       font-style: italic;
+    }
+
+    .field-error {
+      margin-top: var(--uui-size-space-1);
+      color: var(--uui-color-danger);
+      font-size: 0.8125rem;
+    }
+
+    .manual-only-note {
+      margin: var(--uui-size-space-2) 0 0 0;
+      font-size: 0.8125rem;
+      color: var(--uui-color-text-alt);
     }
 
     .form-field {

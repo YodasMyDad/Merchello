@@ -1,4 +1,6 @@
 import { manifests as entrypoints } from "@entrypoints/manifest.js";
+import { manifests as localization } from "@localization/manifest.js";
+import { manifests as ai } from "@ai/manifest.js";
 import { manifests as section } from "@section/manifest.js";
 import { manifests as tree } from "@tree/manifest.js";
 import { manifests as orders } from "@orders/manifest.js";
@@ -28,6 +30,7 @@ import { manifests as exchangeRateProviders } from "@exchange-rate-providers/man
 import { manifests as addressLookupProviders } from "@address-lookup-providers/manifest.js";
 import { manifests as upsells } from "@upsells/manifest.js";
 import { manifests as settings } from "@settings/manifest.js";
+import { manifests as setup } from "@setup/manifest.js";
 import { manifests as productPicker } from "@shared/product-picker/manifest.js";
 import { manifests as collectionPickerPropertyEditor } from "@property-editors/collection-picker/manifest.js";
 import { manifests as productTypePickerPropertyEditor } from "@property-editors/product-type-picker/manifest.js";
@@ -41,6 +44,8 @@ import { manifests as dropdownLayoutPropertyContext } from "@property-editors/dr
 // We load this bundle from umbraco-package.json
 export const manifests: Array<UmbExtensionManifest> = [
   ...entrypoints,
+  ...localization,
+  ...ai,
   ...section,
   ...tree,
   ...orders,
@@ -70,6 +75,7 @@ export const manifests: Array<UmbExtensionManifest> = [
   ...addressLookupProviders,
   ...upsells,
   ...settings,
+  ...setup,
   ...productPicker,
   ...collectionPickerPropertyEditor,
   ...productTypePickerPropertyEditor,

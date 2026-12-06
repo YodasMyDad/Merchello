@@ -1,30 +1,30 @@
-import { LitElement, html, css } from "@umbraco-cms/backoffice/external/lit";
+import { html, css, nothing } from "@umbraco-cms/backoffice/external/lit";
 import { customElement, state } from "@umbraco-cms/backoffice/external/lit";
-import { UmbElementMixin } from "@umbraco-cms/backoffice/element-api";
-import { UMB_MODAL_CONTEXT } from "@umbraco-cms/backoffice/modal";
-import type { UmbModalContext } from "@umbraco-cms/backoffice/modal";
+import { UmbModalBaseElement } from "@umbraco-cms/backoffice/modal";
 import { UMB_NOTIFICATION_CONTEXT } from "@umbraco-cms/backoffice/notification";
 import type { UmbNotificationContext } from "@umbraco-cms/backoffice/notification";
+import { umbFocus } from "@umbraco-cms/backoffice/lit-element";
 import { MerchelloApi } from "@api/merchello-api.js";
+import { UpsellDisplayLocation } from "@upsells/types/upsell.types.js";
 import type { CreateUpsellModalData, CreateUpsellModalValue } from "@upsells/modals/create-upsell-modal.token.js";
 import { modalLayoutStyles } from "@shared/styles/modal-layout.styles.js";
 
 @customElement("merchello-create-upsell-modal")
-export class MerchelloCreateUpsellModalElement extends UmbElementMixin(LitElement) {
+export class MerchelloCreateUpsellModalElement extends UmbModalBaseElement<
+  CreateUpsellModalData,
+  CreateUpsellModalValue
+> {
   @state() private _name = "";
   @state() private _heading = "";
   @state() private _isSaving = false;
+  @state() private _validationError: string | null = null;
 
   private readonly _formId = "MerchelloCreateUpsellForm";
 
-  #modalContext?: UmbModalContext<CreateUpsellModalData, CreateUpsellModalValue>;
   #notificationContext?: UmbNotificationContext;
 
   constructor() {
     super();
-    this.consumeContext(UMB_MODAL_CONTEXT, (context) => {
-      this.#modalContext = context as UmbModalContext<CreateUpsellModalData, CreateUpsellModalValue>;
-    });
     this.consumeContext(UMB_NOTIFICATION_CONTEXT, (context) => {
       this.#notificationContext = context;
     });
@@ -32,6 +32,9 @@ export class MerchelloCreateUpsellModalElement extends UmbElementMixin(LitElemen
 
   private _handleNameInput(e: Event): void {
     this._name = (e.target as HTMLInputElement).value;
+    if (this._validationError && this._name.trim()) {
+      this._validationError = null;
+    }
   }
 
   private _handleHeadingInput(e: Event): void {
@@ -39,11 +42,16 @@ export class MerchelloCreateUpsellModalElement extends UmbElementMixin(LitElemen
   }
 
   private _handleClose(): void {
-    this.#modalContext?.reject();
+    this._rejectModal();
   }
 
   private _handleSubmit(event: Event): void {
     event.preventDefault();
+    if (!this._name.trim()) {
+      this._validationError = "Upsell name is required.";
+      return;
+    }
+
     const form = event.currentTarget as HTMLFormElement;
     if (!form.checkValidity()) {
       form.reportValidity();
@@ -54,16 +62,19 @@ export class MerchelloCreateUpsellModalElement extends UmbElementMixin(LitElemen
   }
 
   private async _handleCreate(): Promise<void> {
-    if (!this._name.trim()) return;
+    const trimmedName = this._name.trim();
+    if (!trimmedName || this._isSaving) return;
 
     this._isSaving = true;
+    this._validationError = null;
 
     const { data, error } = await MerchelloApi.createUpsell({
-      name: this._name.trim(),
-      heading: this._heading.trim() || this._name.trim(),
-      displayLocation: 1, // Default to Checkout
+      name: trimmedName,
+      heading: this._heading.trim() || trimmedName,
+      displayLocation: UpsellDisplayLocation.Checkout,
     });
 
+    if (!this.isConnected) return;
     this._isSaving = false;
 
     if (error) {
@@ -75,49 +86,52 @@ export class MerchelloCreateUpsellModalElement extends UmbElementMixin(LitElemen
 
     if (data?.id) {
       this.#notificationContext?.peek("positive", {
-        data: { headline: "Upsell created", message: `"${this._name}" has been created` },
+        data: { headline: "Upsell created", message: `"${trimmedName}" has been created` },
       });
-      this.#modalContext?.setValue({ id: data.id });
-      this.#modalContext?.submit();
+      this.value = { id: data.id };
+      this._submitModal();
     }
   }
 
   override render() {
     return html`
-      <umb-body-layout headline="Create Upsell">
-        <uui-box>
-          <uui-form>
-            <form id=${this._formId} @submit=${this._handleSubmit}>
-              <uui-form-layout-item>
-                <uui-label slot="label" for="upsell-name" required>Name</uui-label>
-                <uui-input
-                  id="upsell-name"
-                  name="upsell-name"
-                  .value=${this._name}
-                  @input=${this._handleNameInput}
-                  placeholder="e.g. Bed to Pillow Upsell"
-                  label="Upsell name"
-                  required
-                ></uui-input>
-              </uui-form-layout-item>
+      <uui-dialog-layout headline="Create Upsell">
+        <uui-form>
+          <form id=${this._formId} @submit=${this._handleSubmit}>
+            <uui-form-layout-item>
+              <uui-label slot="label" for="upsell-name" required>Name</uui-label>
+              <uui-input
+                id="upsell-name"
+                name="upsell-name"
+                ${umbFocus()}
+                .value=${this._name}
+                @input=${this._handleNameInput}
+                placeholder="e.g. Bed to Pillow Upsell"
+                label="Upsell name"
+                required
+              ></uui-input>
+              ${this._validationError
+                ? html`<div class="error-message" role="alert">${this._validationError}</div>`
+                : nothing}
+            </uui-form-layout-item>
 
-              <uui-form-layout-item>
-                <uui-label slot="label" for="upsell-heading">Heading</uui-label>
-                <uui-input
-                  id="upsell-heading"
-                  name="upsell-heading"
-                  .value=${this._heading}
-                  @input=${this._handleHeadingInput}
-                  placeholder="e.g. Complete your bedroom"
-                  label="Upsell heading"
-                ></uui-input>
-              </uui-form-layout-item>
-            </form>
-          </uui-form>
-        </uui-box>
+            <uui-form-layout-item>
+              <uui-label slot="label" for="upsell-heading">Heading</uui-label>
+              <uui-input
+                id="upsell-heading"
+                name="upsell-heading"
+                .value=${this._heading}
+                @input=${this._handleHeadingInput}
+                placeholder="e.g. Complete your bedroom"
+                label="Upsell heading"
+              ></uui-input>
+            </uui-form-layout-item>
+          </form>
+        </uui-form>
 
         <uui-button
           slot="actions"
+          look="secondary"
           label="Cancel"
           @click=${this._handleClose}
           ?disabled=${this._isSaving}
@@ -129,11 +143,11 @@ export class MerchelloCreateUpsellModalElement extends UmbElementMixin(LitElemen
           look="primary"
           color="positive"
           label="Create"
-          ?disabled=${this._isSaving}
+          ?disabled=${this._isSaving || !this._name.trim()}
         >
           ${this._isSaving ? "Creating..." : "Create"}
         </uui-button>
-      </umb-body-layout>
+      </uui-dialog-layout>
     `;
   }
 
@@ -148,6 +162,12 @@ export class MerchelloCreateUpsellModalElement extends UmbElementMixin(LitElemen
 
     uui-input {
       width: 100%;
+    }
+
+    .error-message {
+      margin-top: var(--uui-size-space-1);
+      color: var(--uui-color-danger);
+      font-size: var(--uui-type-small-size);
     }
   `,
   ];

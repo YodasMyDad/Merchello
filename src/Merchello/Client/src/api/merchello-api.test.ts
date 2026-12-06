@@ -90,6 +90,12 @@ describe("merchello api client", () => {
         displayPricesIncTax: true,
         showStockLevels: true,
         lowStockThreshold: 5,
+        storeCurrencyCode: "USD",
+        defaultShippingCountry: "US",
+        isCurrencyLocked: false,
+        storeMode: "simple" as const,
+        defaultWarehouseId: null,
+        setupCompleted: true,
       },
       invoiceReminders: {
         reminderDaysBeforeDue: 7,
@@ -177,6 +183,12 @@ describe("merchello api client", () => {
         displayPricesIncTax: true,
         showStockLevels: true,
         lowStockThreshold: 5,
+        storeCurrencyCode: "USD",
+        defaultShippingCountry: "US",
+        isCurrencyLocked: false,
+        storeMode: "simple" as const,
+        defaultWarehouseId: null,
+        setupCompleted: true,
       },
       invoiceReminders: {
         reminderDaysBeforeDue: 7,
@@ -791,5 +803,179 @@ describe("merchello api client", () => {
     expect(result.error).toBeUndefined();
     expect(result.fileName).toBe("shopify-export.csv");
     expect(result.blob).toBe(blob);
+  });
+
+  it("calls store setup, store mode, and currency endpoints with expected routes and verbs", async () => {
+    fetchMock
+      .mockResolvedValueOnce(createMockResponse({ jsonData: { setupCompleted: false, isSimpleMode: true } }))
+      .mockResolvedValueOnce(createMockResponse({ jsonData: { success: true, sampleDataInstalled: false } }))
+      .mockResolvedValueOnce(createMockResponse({ jsonData: { setupCompleted: true, storeMode: "simple" } }))
+      .mockResolvedValueOnce(createMockResponse({ jsonData: { dismissed: true } }))
+      .mockResolvedValueOnce(createMockResponse({ jsonData: { storeKey: "default" } }))
+      .mockResolvedValueOnce(createMockResponse({ jsonData: [{ code: "GBP", symbol: "£", decimalPlaces: 2, name: "British Pound" }] }));
+
+    await MerchelloApi.getSetupStatus();
+    await MerchelloApi.completeSetup({
+      storeMode: "simple",
+      storeName: "My Shop",
+      storeCurrencyCode: "GBP",
+      defaultShippingCountry: "GB",
+      displayPricesIncTax: true,
+      configureTax: true,
+      taxGroupName: "UK VAT",
+      taxRate: 20,
+      isShippingTaxable: true,
+      shippingRegionMode: "domestic",
+      shippingCountryCodes: ["GB"],
+      shippingOptions: [],
+      installSampleData: false,
+    });
+    await MerchelloApi.skipSetup();
+    await MerchelloApi.setGettingStartedDismissed(true);
+    await MerchelloApi.switchStoreMode("advanced");
+    await MerchelloApi.getCurrencies();
+
+    expect(fetchMock).toHaveBeenNthCalledWith(
+      1,
+      "/umbraco/api/v1/setup/status",
+      expect.objectContaining({ method: "GET" })
+    );
+    expect(fetchMock).toHaveBeenNthCalledWith(
+      2,
+      "/umbraco/api/v1/setup/complete",
+      expect.objectContaining({ method: "POST" })
+    );
+    expect(fetchMock).toHaveBeenNthCalledWith(
+      3,
+      "/umbraco/api/v1/setup/skip",
+      expect.objectContaining({ method: "POST" })
+    );
+    expect(fetchMock).toHaveBeenNthCalledWith(
+      4,
+      "/umbraco/api/v1/setup/getting-started",
+      expect.objectContaining({ method: "POST", body: JSON.stringify({ dismissed: true }) })
+    );
+    expect(fetchMock).toHaveBeenNthCalledWith(
+      5,
+      "/umbraco/api/v1/settings/store-mode",
+      expect.objectContaining({ method: "PUT", body: JSON.stringify({ storeMode: "advanced" }) })
+    );
+    expect(fetchMock).toHaveBeenNthCalledWith(
+      6,
+      "/umbraco/api/v1/currencies",
+      expect.objectContaining({ method: "GET" })
+    );
+  });
+
+  it("extracts readable messages from RFC 7807 ValidationProblemDetails, errorMessage JSON, and JSON-quoted strings", async () => {
+    fetchMock
+      .mockResolvedValueOnce(
+        createMockResponse({
+          ok: false,
+          status: 400,
+          statusText: "Bad Request",
+          textData: JSON.stringify({
+            title: "One or more validation errors occurred.",
+            errors: {
+              Reason: ["Cancellation reason is required."],
+              Amount: ["Amount must be greater than zero."],
+            },
+          }),
+        })
+      )
+      .mockResolvedValueOnce(
+        createMockResponse({
+          ok: false,
+          status: 400,
+          statusText: "Bad Request",
+          textData: JSON.stringify({ errorMessage: "Cannot edit a cancelled invoice." }),
+        })
+      )
+      .mockResolvedValueOnce(
+        createMockResponse({
+          ok: false,
+          status: 400,
+          statusText: "Bad Request",
+          textData: JSON.stringify("Order cannot be cancelled once fulfilled."),
+        })
+      );
+
+    const problemResult = await MerchelloApi.cancelInvoice("inv-1", "");
+    expect(problemResult.error?.message).toContain("Cancellation reason is required.");
+    expect(problemResult.error?.message).toContain("Amount must be greater than zero.");
+
+    const errorMessageResult = await MerchelloApi.cancelInvoice("inv-1", "test");
+    expect(errorMessageResult.error?.message).toBe("Cannot edit a cancelled invoice.");
+
+    const quotedResult = await MerchelloApi.cancelInvoice("inv-1", "test");
+    expect(quotedResult.error?.message).toBe("Order cannot be cancelled once fulfilled.");
+  });
+
+  it("validates PDF content-type and parses RFC 5987 filename on statement downloads", async () => {
+    const pdfBlob = new Blob(["%PDF-1.4"], { type: "application/pdf" });
+
+    fetchMock
+      .mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+        statusText: "OK",
+        headers: {
+          get: (name: string) => {
+            const lower = name.toLowerCase();
+            if (lower === "content-type") return "application/pdf";
+            if (lower === "content-disposition") {
+              return "attachment; filename=\"fallback.pdf\"; filename*=UTF-8''statement%202026.pdf";
+            }
+            return null;
+          },
+        } as Headers,
+        blob: vi.fn().mockResolvedValue(pdfBlob),
+        text: vi.fn().mockResolvedValue(""),
+      } as unknown as Response)
+      .mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+        statusText: "OK",
+        headers: {
+          get: (name: string) => (name.toLowerCase() === "content-type" ? "text/html" : null),
+        } as Headers,
+        blob: vi.fn().mockResolvedValue(new Blob(["<html>login</html>"], { type: "text/html" })),
+        text: vi.fn().mockResolvedValue("<html>login</html>"),
+      } as unknown as Response);
+
+    const okResult = await MerchelloApi.downloadCustomerStatement("cust-1");
+    expect(okResult.error).toBeUndefined();
+    expect(okResult.filename).toBe("statement 2026.pdf");
+    expect(okResult.blob).toBe(pdfBlob);
+
+    const htmlResult = await MerchelloApi.downloadCustomerStatement("cust-1");
+    expect(htmlResult.blob).toBeUndefined();
+    expect(htmlResult.error?.message).toContain("PDF");
+  });
+
+  it("calls retryOrderFulfillment endpoint and forwards customerId on getOutstandingInvoices", async () => {
+    fetchMock
+      .mockResolvedValueOnce(
+        createMockResponse({ jsonData: { orderId: "ord-1", submitted: true, alreadySubmitted: false, message: "Submitted" } })
+      )
+      .mockResolvedValueOnce(createMockResponse({ jsonData: { items: [], page: 1, pageSize: 50, totalItems: 0, totalPages: 0 } }));
+
+    await MerchelloApi.retryOrderFulfillment("ord-1");
+    await MerchelloApi.getOutstandingInvoices({
+      customerId: "cust-99",
+      accountCustomersOnly: false,
+      sortBy: "total",
+      sortDirection: "desc",
+    });
+
+    const [retryUrl, retryInit] = fetchMock.mock.calls[0] as [string, RequestInit];
+    expect(retryUrl).toBe("/umbraco/api/v1/orders/ord-1/fulfillment/retry");
+    expect(retryInit.method).toBe("POST");
+
+    const [outstandingUrl] = fetchMock.mock.calls[1] as [string, RequestInit];
+    expect(outstandingUrl).toContain("customerId=cust-99");
+    expect(outstandingUrl).toContain("accountCustomersOnly=false");
+    expect(outstandingUrl).toContain("sortBy=total");
+    expect(outstandingUrl).toContain("sortDirection=desc");
   });
 });

@@ -1,165 +1,109 @@
 # Universal Commerce Protocol (UCP)
 
-The Universal Commerce Protocol (UCP) is an open standard for AI agents to interact with ecommerce systems. Merchello implements UCP through a protocol adapter, allowing AI shopping assistants and automated agents to browse products, manage carts, create checkout sessions, and complete purchases -- all through a standardized API.
+Merchello implements the Universal Commerce Protocol (UCP) **`v2026-08-25`** through [`UCPProtocolAdapter`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Protocols/UCP/UCPProtocolAdapter.cs), enabling AI agents and external commerce platforms to discover store capabilities, search and inspect catalogs, manage carts and checkout sessions, complete payments (including AP2 cryptographic mandates), and track orders via a standard JSON/HTTP contract. Orders created through UCP are tagged with `Invoice.Source.Type = "ucp"`.
 
-> **Security notice:** Enabling UCP exposes transactional endpoints (`/api/v1/checkout-sessions`, `/api/v1/orders`, `/api/v1/carts`) to authenticated external agents. Only turn on the capabilities you need, keep `RequireHttps` enabled in production, and allow-list agent profile URIs via `Ucp:AllowedAgents` rather than `"*"` unless you intentionally want an open store.
+!!! warning "Security"
+    Enabling UCP exposes transactional endpoints (`/api/v1/checkout-sessions`, `/api/v1/orders`, `/api/v1/carts`, `/api/v1/catalog`) to external agents. Enable only the capabilities you need, keep `RequireHttps: true` in production, and replace `Ucp:AllowedAgents: ["*"]` with an explicit list of allowed agent profile URIs.
 
-## What is UCP?
+## Discovery & Capability Negotiation
 
-UCP defines a common language for commerce interactions. Instead of every AI agent needing custom integration code for every ecommerce platform, UCP provides a standard protocol. An agent that speaks UCP can work with any UCP-compatible store.
+[`WellKnownController.cs`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello/Controllers/WellKnownController.cs) serves discovery manifests at `GET /.well-known/ucp` with `Cache-Control` (minimum `max-age=60`), `ETag` (`304 Not Modified`), and `Vary: UCP-Agent`.
 
-Key UCP concepts:
-- **Discovery** -- Agents find stores and their capabilities via `/.well-known/ucp`
-- **Checkout sessions** -- Structured cart-to-payment flows
-- **Capability negotiation** -- Server and agent agree on supported features
-- **Extensions** -- Optional capabilities like discounts, fulfilment, and buyer consent
+Manifests follow the `v2026-08-25` structure:
+- Map-of-arrays registries for `ucp.services`, `ucp.capabilities`, and `ucp.payment_handlers`
+- Top-level `keys[]` JWK array (RFC 7517 public keys, ES256/P-256)
 
-## Discovery Manifest
+When an agent includes a `UCP-Agent` header, Merchello applies UCP's **server-selects** model (exact version matching, namespace authority binding, and multi-parent transitive orphan pruning) and returns only the compatible intersection:
 
-The UCP discovery endpoint lives at:
-
-```
+```http
 GET /.well-known/ucp
+UCP-Agent: profile="https://agent.example.com/.well-known/ucp", version="2026-08-25"
 ```
 
-This returns a manifest describing your store's UCP capabilities. The manifest includes:
-- Store name and description
-- Supported capabilities (checkout, orders, identity linking)
-- Supported extensions (discounts, fulfilment, buyer consent)
-- API endpoints
-- Protocol version
+### Capabilities & Extensions
 
-### Capability Negotiation
+| Type | Setting Key | UCP Namespace | Default | Status |
+| --- | --- | --- | --- | --- |
+| Capability | `Checkout` | `dev.ucp.shopping.checkout` | `true` | Implemented |
+| Capability | `Order` | `dev.ucp.shopping.order` | `true` | Implemented |
+| Capability | `Cart` | `dev.ucp.shopping.cart` | `false` | Implemented (including idempotent `cart_id` conversion) |
+| Capability | `IdentityLinking` | `dev.ucp.common.identity_linking` | `false` | OAuth 2.0 metadata (`oauth-authorization-server` & `oauth-protected-resource`) |
+| Capability | `CatalogSearch` | `dev.ucp.shopping.catalog.search` | `false` | Implemented (`POST /api/v1/catalog/search`) |
+| Capability | `CatalogLookup` | `dev.ucp.shopping.catalog.lookup` | `false` | Implemented (`POST /api/v1/catalog/lookup`, `POST /api/v1/catalog/product`) |
+| Extension | `Discount` | `dev.ucp.shopping.discount` | `true` | Implemented (auto & code discounts, positional JSONPath allocations) |
+| Extension | `Fulfillment` | `dev.ucp.shopping.fulfillment` | `true` | Implemented (multi-group shipping, destinations, live & flat rates) |
+| Extension | `BuyerConsent` | `dev.ucp.shopping.buyer_consent` | `false` | Implemented (business defaults, platform overrides, SMS phone validation) |
+| Extension | `Ap2Mandates` | `dev.ucp.common.payment.ap2_mandate` | `false` | Implemented (`merchant_authorization` JCS detached JWS + `checkout_mandate` SD-JWT verification) |
 
-When an agent provides its capabilities in the `UCP-Agent` header, the server returns a **negotiated manifest** -- only the capabilities both sides support. This is UCP's "server-selects" model.
+When `IdentityLinking` is enabled, `GET /.well-known/oauth-authorization-server` (RFC 8414) and `GET /.well-known/oauth-protected-resource` (RFC 9728) return OAuth 2.0 metadata advertising scopes `ucp:scopes:checkout_session` and `ucp:scopes:order`, grants `authorization_code` and `refresh_token`, and PKCE `S256`.
 
-```
-GET /.well-known/ucp
-UCP-Agent: profile="https://agent.example.com/.well-known/ucp"
-```
+## Protocol Endpoints
 
-## Capabilities
+All transactional endpoints are rate-limited (`"ucp"` policy, 120 requests/minute) and return structured `{ code, content, continue_url? }` error responses.
 
-Merchello supports these UCP capabilities (configurable in settings):
+### Checkout Sessions
 
-| Capability | Description |
-|---|---|
-| `checkout` | Create and manage checkout sessions |
-| `order` | Query order status and details |
-| `identity_linking` | Link agent identity to customer accounts |
+Implemented in [`UcpCheckoutSessionsController.cs`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello/Controllers/UcpCheckoutSessionsController.cs):
 
-### Extensions
+| Method | Route | Description |
+| --- | --- | --- |
+| `POST` | `/api/v1/checkout-sessions` | Create session (accepts optional `cart_id` for idempotent cart conversion) |
+| `GET` | `/api/v1/checkout-sessions/{sessionId}` | Retrieve session state (including terminal `completed`/`canceled` snapshots) |
+| `PUT` | `/api/v1/checkout-sessions/{sessionId}` | Full replacement of line items, buyer/consent, fulfillment, and discounts |
+| `POST` | `/api/v1/checkout-sessions/{sessionId}/complete` | Process payment (`payment.instruments[]`), verify AP2 mandates if negotiated, and return full Checkout object with `order` |
+| `POST` | `/api/v1/checkout-sessions/{sessionId}/cancel` | Cancel session and return full Checkout object (`status: "canceled"`) |
 
-Extensions add optional features to the checkout flow:
+Session `status` values ([`ProtocolSessionStatuses.cs`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Protocols/Constants/ProtocolSessionStatuses.cs)): `incomplete`, `requires_escalation`, `ready_for_complete`, `complete_in_progress`, `completed`, `canceled`.
 
-| Extension | Description |
-|---|---|
-| `discount` | Apply discount codes and promotions |
-| `fulfillment` | Choose shipping/delivery options |
-| `buyer_consent` | Handle terms and consent requirements |
-| `ap2_mandates` | Authorization-to-purchase mandates |
+### Cart, Orders & Catalog APIs
 
-## Checkout Sessions
+| Controller | Method | Route | Description |
+| --- | --- | --- | --- |
+| [`UcpCartController.cs`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello/Controllers/UcpCartController.cs) | `POST` | `/api/v1/carts` | Create pre-checkout cart |
+| `UcpCartController.cs` | `GET` | `/api/v1/carts/{cartId}` | Get cart state |
+| `UcpCartController.cs` | `PUT` | `/api/v1/carts/{cartId}` | Replace cart contents/context |
+| `UcpCartController.cs` | `POST` | `/api/v1/carts/{cartId}/cancel` | Cancel cart (returns final pre-deletion Cart state) |
+| [`UcpOrdersController.cs`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello/Controllers/UcpOrdersController.cs) | `GET` | `/api/v1/orders/{orderId}` | Get UCP order (`line_items`, `fulfillment.expectations`, `fulfillment.events`, `adjustments`, `totals`) |
+| [`UcpCatalogController.cs`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello/Controllers/UcpCatalogController.cs) | `POST` | `/api/v1/catalog/search` | Search products with filters, sorting, and cursor pagination |
+| `UcpCatalogController.cs` | `POST` | `/api/v1/catalog/lookup` | Batch lookup by product ID, SKU, or handle (max 50 IDs) with `inputs` correlation |
+| `UcpCatalogController.cs` | `POST` | `/api/v1/catalog/product` | Retrieve interactive product details with `selected`/`preferences` variant narrowing |
 
-The primary UCP flow is the checkout session. An agent creates a session, adds items, sets addresses, and completes payment. All transactional endpoints are implemented in [`UcpCheckoutSessionsController`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello/Controllers/UcpCheckoutSessionsController.cs) and delegate to [`UCPProtocolAdapter`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Protocols/UCP/UCPProtocolAdapter.cs).
+## Security, Signatures, Idempotency & Durable State
 
-### Session Lifecycle
+[`AgentAuthenticationMiddleware.cs`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello/Middleware/AgentAuthenticationMiddleware.cs) intercepts `/.well-known/ucp`, `/api/v1/checkout-sessions`, `/api/v1/orders`, `/api/v1/carts`, and `/api/v1/catalog`:
 
-1. **Create** -- `POST /api/v1/checkout-sessions`
-2. **Get** -- `GET /api/v1/checkout-sessions/{id}`
-3. **Update** -- `PUT /api/v1/checkout-sessions/{id}` (add items, set addresses, select shipping)
-4. **Complete** -- `POST /api/v1/checkout-sessions/{id}/complete` (process payment)
-5. **Cancel** -- `POST /api/v1/checkout-sessions/{id}/cancel`
+- **Transport & version checks** — enforces `RequireHttps` (`400 https_required`), `MinimumTlsVersion` (`400 tls_version_unsupported`), and UCP version compatibility (`422 version_unsupported`).
+- **RFC 9421 HTTP Message Signatures & RFC 9530 `Content-Digest`** — transactional routes require `UCP-Agent`, `Signature-Input`, `Signature` (raw IEEE P1363 `r||s` for `ES256`/`ES384`, plus `Content-Digest: sha-256=...` for requests with bodies, WBA `tag="web-bot-auth"` RFC 7638 thumbprint binding, multi-signature fallback, and rate-limited profile refresh on unknown `kid`), and a valid GUID `Request-Id`. Transactional responses are also signed with RFC 9421 + `Content-Digest`.
+- **Durable Idempotency (`merchelloProtocolIdempotencyRecords`)** — `Idempotency-Key` is required on all mutating checkout and cart endpoints (including `/cancel`). Replays return the cached response; mismatched payloads or concurrent in-flight keys return `409 idempotency_conflict`; records are retained for 48 hours.
+- **Stateless Durable Protocol Sessions (`merchelloProtocolSessions`)** — UCP requests do not rely on browser cookies or `HttpContext.Session`. Checkout session state (addresses, shipping selections, buyer consent, negotiated capabilities, and terminal snapshots) is persisted durably in SQLite/SQL Server and bound cleanly per request.
+- **Allow-listing & hooks** — validates agents against `AllowedAgents` (DB store settings override `appsettings.json`) and publishes `AgentAuthenticatingNotification` (cancelable) / `AgentAuthenticatedNotification`.
 
-### Session State
-
-Each session tracks:
-- Line items with options and quantities
-- Shipping and billing addresses
-- Selected fulfilment/shipping method
-- Applied discounts
-- Totals breakdown (subtotal, tax, shipping, total)
-- Messages and validation errors
-- Status (active, completed, cancelled, expired)
-
-## Cart API (Draft)
-
-The cart API provides pre-checkout exploration. Agents can create carts, add/remove items, and see pricing before committing to a checkout session. Source: [`UcpCartController`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello/Controllers/UcpCartController.cs).
-
-| Endpoint | Method | Description |
-|---|---|---|
-| `/api/v1/carts` | POST | Create a cart |
-| `/api/v1/carts/{id}` | GET | Get cart state |
-| `/api/v1/carts/{id}` | PUT | Update cart (full replacement) |
-| `/api/v1/carts/{id}/cancel` | POST | Cancel cart |
-
-## Orders API
-
-Agents can query order status after checkout. Source: [`UcpOrdersController`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello/Controllers/UcpOrdersController.cs).
-
-| Endpoint | Method | Description |
-|---|---|---|
-| `/api/v1/orders/{id}` | GET | Get order details in UCP format |
-
-## Catalog API (Draft)
-
-Agents can browse and search the product catalog:
-
-- **Search** -- Query products with filters
-- **Lookup** -- Get a specific product or variant by ID
-
-## Agent Authentication
-
-UCP uses the `UCP-Agent` header for agent identification. The header contains a profile URI pointing to the agent's own `/.well-known/ucp` manifest.
-
-Merchello's [`AgentAuthenticationMiddleware`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello/Middleware/AgentAuthenticationMiddleware.cs) processes this header to:
-
-1. Parse the agent identity
-2. Fetch the agent's profile (if needed)
-3. Validate signing keys
-4. Attach the identity to the request context
-
-The middleware only activates on UCP paths: `/.well-known/ucp`, `/api/v1/checkout-sessions`, `/api/v1/orders`, `/api/v1/carts`. If `ProtocolSettings:RequireHttps` is enabled it rejects non-HTTPS requests with `400 https_required`, and when `MinimumTlsVersion` is set it enforces the TLS handshake version.
-
-### Signing Keys
-
-UCP uses ES256 (ECDSA with P-256) for request signing. The [`UcpSigningKeyRotationJob`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Protocols/Webhooks/UcpSigningKeyRotationJob.cs) background service enforces the configured rotation policy (daily check, rotation after `Ucp:SigningKeyRotationDays`, default 90). Setting `SigningKeyRotationDays` to 0 disables automatic rotation.
-
-### OAuth 2.0 Integration
-
-When the Identity Linking capability is enabled, Merchello exposes standard OAuth 2.0 endpoints:
-
-```
-GET /.well-known/oauth-authorization-server
-```
-
-This returns OAuth 2.0 Authorization Server Metadata (RFC 8414) with:
-- Authorization endpoint
-- Token endpoint
-- Supported scopes (`ucp:scopes:checkout_session`)
-- Supported grant types (`authorization_code`, `refresh_token`)
-- PKCE support (`S256`)
+ES256 (P-256) signing keys are rotated by [`UcpSigningKeyRotationJob`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Protocols/Webhooks/UcpSigningKeyRotationJob.cs) (daily check against `SigningKeyRotationDays`, default `90`; set `0` to disable), keeping retired keys in a **7-day grace window** per spec and pruning expired idempotency records and stale protocol sessions.
 
 ## Configuration
 
-Configure UCP in `appsettings.json` (binds to [`ProtocolSettings`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Protocols/Models/ProtocolSettings.cs) / [`UcpSettings`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Protocols/Models/UcpSettings.cs)):
+Binds to [`ProtocolSettings`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Protocols/Models/ProtocolSettings.cs) / [`UcpSettings`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Protocols/Models/UcpSettings.cs) under `Merchello:Protocols` (plural):
 
 ```json
 {
   "Merchello": {
-    "Protocol": {
+    "Protocols": {
       "ManifestCacheDurationMinutes": 60,
+      "PublicBaseUrl": null,
       "RequireHttps": true,
-      "MinimumTlsVersion": "Tls12",
+      "MinimumTlsVersion": "1.3",
       "Ucp": {
-        "Version": "2025-04-draft",
+        "Version": "2026-08-25",
         "AllowedAgents": ["*"],
         "SigningKeyRotationDays": 90,
         "WebhookTimeoutSeconds": 30,
         "Capabilities": {
           "Checkout": true,
           "Order": true,
-          "IdentityLinking": false
+          "IdentityLinking": false,
+          "Cart": false,
+          "CatalogSearch": false,
+          "CatalogLookup": false
         },
         "Extensions": {
           "Discount": true,
@@ -173,41 +117,18 @@ Configure UCP in `appsettings.json` (binds to [`ProtocolSettings`](https://githu
 }
 ```
 
-`AllowedAgents` accepts exact agent profile URIs or `"*"` for all. Replace `"*"` with an explicit allow list in production.
+`MinimumTlsVersion` accepts `"1.0"`/`"tls1.0"`, `"1.1"`/`"tls1.1"`, `"1.2"`/`"tls1.2"`, or `"1.3"`/`"tls1.3"`. `PublicBaseUrl` falls back to `MerchelloSettings.Store.WebsiteUrl` when unset.
 
-## Protocol Adapter Architecture
+## Architecture, Testing & Order Webhooks
 
-UCP is implemented through the [`ICommerceProtocolAdapter`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Protocols/Interfaces/ICommerceProtocolAdapter.cs) interface, which is discovered by Merchello's `ExtensionManager`. The [`UCPProtocolAdapter`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Protocols/UCP/UCPProtocolAdapter.cs) translates between UCP's protocol format and Merchello's internal checkout/payment models.
-
-The [`ICommerceProtocolManager`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Protocols/Interfaces/ICommerceProtocolManager.cs) coordinates adapters and handles:
-
-- Protocol support detection
-- Manifest generation and caching
-- Capability negotiation (server-selects)
-- Adapter lifecycle
-
-This architecture means you could implement adapters for other commerce protocols beyond UCP using the same framework.
-
-## Testing
-
-Merchello includes a UCP test agent profile endpoint for development (implemented in [`WellKnownController`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello/Controllers/WellKnownController.cs)):
-
-```
-GET /.well-known/ucp-test-agent/{agentId}
-```
-
-This returns a simulated agent profile with the store's published signing keys and negotiated capabilities, making it easier to test UCP flows without a real agent.
-
-The [`UcpTestApiController`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello/Controllers/UcpTestApiController.cs) provides additional testing endpoints backed by [`IUcpFlowTestService`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Protocols/UCP/Services/Interfaces/IUcpFlowTestService.cs) for validating create/update/complete session flows end-to-end.
-
-## UCP Webhooks
-
-UCP supports webhook notifications for session state changes. These are separate from Merchello's standard [outbound webhooks](../webhooks/webhooks-overview.md) and follow UCP's webhook specification with ES256-signed payloads, dispatched by [`UcpOrderWebhookHandler`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Protocols/UCP/Handlers/UcpOrderWebhookHandler.cs) (priority 3000).
+- **Protocol adapter framework** — `ExtensionManager` discovers [`ICommerceProtocolAdapter`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Protocols/Interfaces/ICommerceProtocolAdapter.cs) implementations; [`ICommerceProtocolManager`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Protocols/Interfaces/ICommerceProtocolManager.cs) manages discovery, manifest caching, and capability negotiation.
+- **Testing endpoints** — `GET /.well-known/ucp-test-agent/{agentId}` (Development environment only) returns a simulated `v2026-08-25` agent profile using the store's published signing keys. Backoffice flow testing endpoints live under `/umbraco/api/v1/ucp-test/*` ([`UcpTestApiController.cs`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello/Controllers/UcpTestApiController.cs), backed by [`IUcpFlowTestService`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Protocols/UCP/Services/Interfaces/IUcpFlowTestService.cs)).
+- **UCP order webhooks** — separate from standard [outbound webhooks](../webhooks/webhooks-overview.md), [`UcpOrderWebhookHandler`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Protocols/UCP/Handlers/UcpOrderWebhookHandler.cs) (priority `3000`) listens to `OrderStatusChangedNotification`, `ShipmentCreatedNotification`, `ShipmentStatusChangedNotification`, `ShipmentSavedNotification`, and `PaymentRefundedNotification` for `Invoice.Source.Type == "ucp"` invoices. It maps orders via the shared [`IUcpOrderMapper`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Protocols/UCP/Services/Interfaces/IUcpOrderMapper.cs) and POSTs RFC 9421 + `Content-Digest` signed payloads with Standard Webhooks headers (`Webhook-Id`, `Webhook-Timestamp`, `UCP-Agent`) and bounded transient retries to the agent's SSRF-validated HTTPS webhook URL.
 
 ## Related Topics
 
-- [Checkout](../checkout/)
-- [Notification System](../notifications/notification-system.md) (UCP handler priority 3000)
+- [Checkout Flow](../checkout/checkout-flow.md)
+- [Commerce Protocol Adapters](../extending/commerce-protocol-adapters.md)
+- [Notification System](../notifications/notification-system.md) (UCP webhook handler priority `3000`)
 - [Outbound Webhooks](../webhooks/webhooks-overview.md)
 - [Background Jobs](../background-jobs/background-jobs.md)
-- [Developer reference - docs/UCP.md](https://github.com/YodasMyDad/Merchello/blob/main/docs/UCP.md) (internal integration guide)

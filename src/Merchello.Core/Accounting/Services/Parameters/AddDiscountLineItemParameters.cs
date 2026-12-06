@@ -34,6 +34,11 @@ public class AddDiscountLineItemParameters
     public string? LinkedSku { get; init; }
 
     /// <summary>
+    /// Optional parent line item ID to link discount unambiguously when multiple lines share a SKU
+    /// </summary>
+    public Guid? ParentLineItemId { get; init; }
+
+    /// <summary>
     /// Optional name for the discount
     /// </summary>
     public string? Name { get; init; }

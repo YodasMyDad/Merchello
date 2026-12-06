@@ -171,6 +171,9 @@ public class CustomerSegmentsApiController(
         [FromQuery] int pageSize = 50,
         CancellationToken ct = default)
     {
+        page = Math.Max(1, page);
+        pageSize = Math.Clamp(pageSize, 1, 200);
+
         var segment = await segmentService.GetByIdAsync(id, ct);
         if (segment == null)
         {
@@ -294,6 +297,9 @@ public class CustomerSegmentsApiController(
         [FromQuery] int pageSize = 50,
         CancellationToken ct = default)
     {
+        page = Math.Max(1, page);
+        pageSize = Math.Clamp(pageSize, 1, 200);
+
         var segment = await segmentService.GetByIdAsync(id, ct);
         if (segment == null)
         {

@@ -1,77 +1,48 @@
 # Backoffice Overview
 
-The Merchello backoffice is a management dashboard that sits inside the Umbraco v17 backoffice. It gives you everything you need to run your store: managing products, processing orders, configuring shipping and payments, and viewing sales analytics.
+Merchello registers a dedicated **Merchello** section inside the Umbraco v17 backoffice built with TypeScript, Lit web components, Umbraco UI (`@umbraco-ui`), and Vite.
 
----
+## Navigation Structure
 
-## Main Sections
+Clicking the **Merchello** root node opens **Store Configuration** (currency, store info, countries/regions, product rendering, email/checkout settings) and the **Seed Data** installer when enabled and not yet installed. The **Health Checks** dashboard is registered at the section level.
 
-### Products
+| Tree Item | Children / Views | Purpose |
+| --- | --- | --- |
+| **Orders** | `Outstanding`, `Abandoned Checkouts` | View/edit invoices and orders, process payments/refunds/cancellations, manage shipments, release Supplier Direct orders, export data, track unpaid balances and abandoned cart recovery |
+| **Products** | `Upsells`, `Import & Export` | Manage product roots, variants, add-on options, pricing, stock, digital files, Element Type properties, upsell rules & analytics, and Shopify-format CSV sync |
+| **Customers** | `Customers`, `Segments` | Customer directory, order history, statements, tags, and manual or criteria-based segments |
+| **Collections** / **Filters** / **Product Types** | — | Catalog merchandising, faceted search filter groups/values, and product classifications |
+| **Product Feed** | — | Google Shopping product and promotions XML feeds and custom value resolvers |
+| **Analytics** | — | Revenue summaries, order trends, AOV, and product/country breakdowns |
+| **Discounts** | — | Promotional and automatic discounts, BOGO, free shipping, eligibility rules, and usage tracking |
+| **Suppliers** / **Warehouses** | — | Supplier records, warehouse locations, service regions, shipping options, weight tiers, postcode rules, and stock priority |
+| **Emails** | — | Topic-to-MJML email configurations, token browser, live previews, and test sends |
+| **Providers** | `Payments`, `Shipping`, `Tax`, `Fulfilment`, `Exchange Rates`, `Address Lookup` | Configure built-in and custom providers in one workspace |
+| **Webhooks** | — | Outbound webhook subscriptions, HMAC signing, URL ping/test, and delivery logs |
+| **Notifications** | — | Live explorer of discovered Merchello notifications and registered handler priorities |
 
-Create and manage your product catalog. Define product roots with variants (size, color, etc.), set prices and stock levels, assign to collections, configure filters for storefront faceted search, and manage product images and content.
+### Built-In Providers Available in **Providers**
 
-### Orders
+- **Payments (6):** Manual, Stripe, PayPal, Braintree, WorldPay, Amazon Pay (including payment links, saved methods, connection tests, and webhook simulation)
+- **Shipping (3):** Flat Rate, UPS, FedEx (live carrier rates + warehouse markups/exclusions)
+- **Tax (2):** Manual (tax groups, regional rates, shipping tax overrides), Avalara
+- **Fulfilment (2):** ShipBob, Supplier Direct (with sync/webhook log monitoring and connection tests)
+- **Exchange Rates (1):** Frankfurter (ECB rates)
+- **Address Lookup (1):** getAddress.io
 
-View and manage orders with full details including line items, payments, and shipments. Edit orders (adjust quantities, apply manual discounts, update addresses), process cancellations and refunds, add internal notes, and export order data.
+## Content Property Editors & Presence
 
-### Customers
-
-Browse your customer base, view purchase history and account details. Manage customer segments for targeted marketing and track outstanding balances and statements.
-
-### Discounts
-
-Create discount codes with flexible rules -- percentage or fixed amount, minimum spend requirements, product/collection restrictions, usage limits, and scheduled activation dates. Monitor discount performance and usage.
-
-### Upsells
-
-Configure upsell rules for product pages, the basket, checkout, and post-purchase flows. Track conversion rates and revenue impact through the upsell analytics dashboard.
-
-### Shipping
-
-Set up your shipping configuration: warehouses and service regions, flat-rate shipping options with destination-based pricing, weight tiers, and postcode rules. Configure dynamic carrier providers (e.g., DHL, FedEx) for live rate quotes.
-
-### Payments
-
-Configure payment providers (Stripe, PayPal, Braintree, Worldpay, etc.), manage payment links, and process refunds. Test provider connections and simulate webhook events from the settings screen.
-
-### Fulfillment
-
-Connect to 3PL fulfillment providers for automated order submission and tracking. Monitor sync logs and test provider integrations.
-
-### Tax
-
-Configure tax groups with rates per country/region, or connect an external tax provider for automated tax calculations.
-
-### Email
-
-Set up transactional emails for order confirmations, shipping notifications, abandoned checkout recovery, payment receipts, and more. Customize templates, preview renders, and send test emails.
-
-### Webhooks
-
-Configure outbound webhooks to push store events (new orders, payments, shipments) to external systems. Monitor delivery history and retry failed deliveries.
-
-### Analytics
-
-View sales dashboards with revenue summaries, order trends, average order value, and breakdowns by country and product.
-
-### Settings
-
-Configure your store basics: currency, countries you ship to, exchange rate providers, address lookup providers, and product content settings.
-
----
-
-## Additional Tools
-
-- **Product Feeds** -- Generate and manage Google Shopping feeds.
-- **Product Sync** -- Import and export products via CSV files.
-- **Abandoned Checkouts** -- View abandoned checkout sessions and manage recovery emails.
-- **Health Checks** -- Run diagnostic checks on your store configuration.
-- **Seed Data** -- Install sample products and data for development.
-
----
+- **Umbraco Property Editors:** Six picker editors (`Product Picker`, `Collection Picker`, `Product Type Picker`, `Filter Group Picker`, `Filter Value Picker`, `Google Shopping Category Picker`) let editors reference Merchello entities directly on Umbraco document types.
+- **Real-time Editing Presence:** SignalR presence tracking (`MerchelloPresenceHub`) displays who is actively viewing or editing an entity in the backoffice.
 
 ## Extending the Backoffice
 
-The Merchello backoffice is built with Umbraco's UI framework (TypeScript, Lit web components, and Vite). If you want to extend the backoffice with custom views, workspace actions, or new sections, refer to the Umbraco documentation on building backoffice extensions.
+- **Umbraco Manifests:** Merchello registers sections, trees, routable workspaces, workspace views, modals, dashboards, and property editors through standard Umbraco v17 manifests (`src/Merchello/Client/src/*/manifest.ts`). Custom extensions follow standard Umbraco v17 patterns.
+- **Merchello Actions:** Add custom contextual actions (server-side handlers or custom Lit sidebars/downloads) via [`IMerchelloAction`](../advanced/actions-system.md).
+- **UI Conventions:** See the internal [Backoffice UI/UX Guide](https://github.com/YodasMyDad/Merchello/blob/main/docs/internal/backoffice-ui.md) for Umbraco/UUI primitive rules, `umb-property` dataset wiring, status badge contrast, and manifest casing (`pathname` vs `pathName`).
 
-Merchello uses Umbraco's manifest system for registering UI components, so custom extensions follow the same patterns as any Umbraco v17 package.
+## Related Topics
+
+- [Health Checks](../health-checks/health-checks.md)
+- [Actions System](../advanced/actions-system.md)
+- [Admin API Reference](../api/admin-api.md)

@@ -4,11 +4,11 @@ using Merchello.Core.Payments.Models;
 using Merchello.Core.Payments.Providers;
 using Merchello.Core.Payments.Providers.Interfaces;
 using Merchello.Core.Payments.Services.Interfaces;
+using Merchello.Core.Products.Models;
 using Merchello.Core.Protocols;
 using Merchello.Core.Protocols.Authentication;
 using Merchello.Core.Protocols.Interfaces;
 using Merchello.Core.Protocols.UCP.Dtos;
-using Merchello.Core.Products.Models;
 using Merchello.Core.Shipping.Providers;
 using Merchello.Core.Shipping.Services.Interfaces;
 using Merchello.Core.Shipping.Services.Parameters;
@@ -48,6 +48,8 @@ public class UcpDynamicFulfillmentTests : IClassFixture<ServiceTestFixture>
         createResponse.Success.ShouldBeTrue();
 
         var sessionId = ExtractSessionId(createResponse.Data);
+        _fixture.MockHttpContext.ClearSession();
+
         var getResponse = await _adapter.GetSessionAsync(sessionId, agentIdentity);
         getResponse.Success.ShouldBeTrue();
 
@@ -60,30 +62,31 @@ public class UcpDynamicFulfillmentTests : IClassFixture<ServiceTestFixture>
         {
             Fulfillment = new UcpFulfillmentRequestDto
             {
-                Groups =
+                Methods =
                 [
-                    new UcpFulfillmentGroupSelectionDto
+                    new UcpFulfillmentMethodRequestDto
                     {
-                        Id = groupId,
-                        SelectedOptionId = dynamicOptionId
+                        Type = "shipping",
+                        Groups =
+                        [
+                            new UcpFulfillmentGroupSelectionDto
+                            {
+                                Id = groupId,
+                                SelectedOptionId = dynamicOptionId
+                            }
+                        ]
                     }
                 ]
             }
         }, agentIdentity);
         updateResponse.Success.ShouldBeTrue();
 
+        _fixture.MockHttpContext.ClearSession();
         var updatedSession = await _adapter.GetSessionAsync(sessionId, agentIdentity);
         updatedSession.Success.ShouldBeTrue();
         ExtractSelectedOptionId(updatedSession.Data, groupId).ShouldBe(dynamicOptionId);
 
-        var completeResponse = await _adapter.CompleteSessionAsync(sessionId, new UcpCompleteSessionRequestDto
-        {
-            PaymentHandlerId = "manual:manual",
-            PaymentInstrument = new UcpPaymentInstrumentDto
-            {
-                Data = new Dictionary<string, object> { ["reference"] = "DYN-ROUNDTRIP" }
-            }
-        }, agentIdentity);
+        var completeResponse = await _adapter.CompleteSessionAsync(sessionId, BuildCompleteRequest("DYN-ROUNDTRIP"), agentIdentity);
 
         completeResponse.Success.ShouldBeTrue();
     }
@@ -106,18 +109,11 @@ public class UcpDynamicFulfillmentTests : IClassFixture<ServiceTestFixture>
         var (groupId, dynamicOptionId) = ExtractFirstDynamicOption(sessionBeforeComplete.Data);
         ExtractSelectedOptionId(sessionBeforeComplete.Data, groupId).ShouldBeNull();
 
-        var completeResponse = await _adapter.CompleteSessionAsync(sessionId, new UcpCompleteSessionRequestDto
-        {
-            PaymentHandlerId = "manual:manual",
-            PaymentInstrument = new UcpPaymentInstrumentDto
-            {
-                Data = new Dictionary<string, object> { ["reference"] = "DYN-AUTOSELECT" }
-            }
-        }, agentIdentity);
+        var completeResponse = await _adapter.CompleteSessionAsync(sessionId, BuildCompleteRequest("DYN-AUTOSELECT"), agentIdentity);
 
         completeResponse.Success.ShouldBeTrue();
 
-        // Payment is pending so basket/session remains and we can inspect the auto-selected dynamic option.
+        // Payment is pending so basket/session remains in complete_in_progress and we can inspect auto-selected option.
         var sessionAfterComplete = await _adapter.GetSessionAsync(sessionId, agentIdentity);
         sessionAfterComplete.Success.ShouldBeTrue();
         ExtractSelectedOptionId(sessionAfterComplete.Data, groupId).ShouldBe(dynamicOptionId);
@@ -136,10 +132,7 @@ public class UcpDynamicFulfillmentTests : IClassFixture<ServiceTestFixture>
             {
                 Key = "dynamic-test-provider",
                 DisplayName = "Dynamic Test Provider",
-                ConfigCapabilities = new ProviderConfigCapabilities
-                {
-                    UsesLiveRates = true
-                }
+                ConfigCapabilities = new ProviderConfigCapabilities { UsesLiveRates = true }
             },
             ServiceLevels =
             [
@@ -232,7 +225,7 @@ public class UcpDynamicFulfillmentTests : IClassFixture<ServiceTestFixture>
             .ReturnsAsync((PaymentResult?)null);
     }
 
-    private async Task<Core.Products.Models.Product> CreateShippableProductAsync()
+    private async Task<Product> CreateShippableProductAsync()
     {
         var dataBuilder = _fixture.CreateDataBuilder();
         var taxGroup = dataBuilder.CreateTaxGroup("Standard VAT", 20m);
@@ -280,18 +273,58 @@ public class UcpDynamicFulfillmentTests : IClassFixture<ServiceTestFixture>
         ],
         Buyer = new UcpBuyerInfoDto
         {
-            Email = email,
-            BillingAddress = new UcpAddressDto
-            {
-                GivenName = "Dynamic",
-                FamilyName = "Buyer",
-                AddressLine1 = "123 Main Street",
-                Locality = "Austin",
-                AdministrativeArea = "TX",
-                PostalCode = "78701",
-                CountryCode = "US"
-            },
-            ShippingSameAsBilling = true
+            FirstName = "Dynamic",
+            LastName = "Buyer",
+            Email = email
+        },
+        Fulfillment = new UcpFulfillmentRequestDto
+        {
+            Methods =
+            [
+                new UcpFulfillmentMethodRequestDto
+                {
+                    Type = "shipping",
+                    Destinations =
+                    [
+                        new UcpFulfillmentDestinationDto
+                        {
+                            Id = "dest_1",
+                            FirstName = "Dynamic",
+                            LastName = "Buyer",
+                            StreetAddress = "123 Main Street",
+                            AddressLocality = "Austin",
+                            AddressRegion = "TX",
+                            PostalCode = "78701",
+                            AddressCountry = "US"
+                        }
+                    ],
+                    SelectedDestinationId = "dest_1"
+                }
+            ]
+        }
+    };
+
+    private static UcpCompleteSessionRequestDto BuildCompleteRequest(string reference) => new()
+    {
+        Payment = new UcpPaymentRequestDto
+        {
+            Instruments =
+            [
+                new UcpPaymentInstrumentDto
+                {
+                    Id = "instr_1",
+                    HandlerId = "manual:manual",
+                    Type = "form",
+                    Credential = new UcpPaymentCredentialDto
+                    {
+                        Type = "form",
+                        AdditionalProperties = new Dictionary<string, JsonElement>
+                        {
+                            ["reference"] = JsonSerializer.SerializeToElement(reference)
+                        }
+                    }
+                }
+            ]
         }
     };
 
@@ -300,20 +333,20 @@ public class UcpDynamicFulfillmentTests : IClassFixture<ServiceTestFixture>
         AgentId = $"dynamic-agent-{Guid.NewGuid():N}",
         ProfileUri = "https://agent.example.com/profile",
         Protocol = ProtocolAliases.Ucp,
-        Capabilities = [UcpCapabilityNames.Checkout, UcpCapabilityNames.Order]
+        ProtocolVersion = ProtocolVersions.CurrentUcpVersion,
+        Capabilities = [UcpCapabilityNames.Checkout, UcpCapabilityNames.Order, UcpExtensionNames.Fulfillment]
     };
 
     private static string ExtractSessionId(object? responseData)
     {
         using var doc = JsonDocument.Parse(JsonSerializer.Serialize(responseData));
-        var data = GetEnvelopeData(doc);
-        return data.GetProperty("id").GetString() ?? string.Empty;
+        return doc.RootElement.GetProperty("id").GetString() ?? string.Empty;
     }
 
     private static (string GroupId, string DynamicOptionId) ExtractFirstDynamicOption(object? responseData)
     {
         using var doc = JsonDocument.Parse(JsonSerializer.Serialize(responseData));
-        var methods = GetEnvelopeData(doc).GetProperty("fulfillment").GetProperty("methods");
+        var methods = doc.RootElement.GetProperty("fulfillment").GetProperty("methods");
 
         foreach (var method in methods.EnumerateArray())
         {
@@ -339,7 +372,7 @@ public class UcpDynamicFulfillmentTests : IClassFixture<ServiceTestFixture>
     private static string? ExtractSelectedOptionId(object? responseData, string groupId)
     {
         using var doc = JsonDocument.Parse(JsonSerializer.Serialize(responseData));
-        var methods = GetEnvelopeData(doc).GetProperty("fulfillment").GetProperty("methods");
+        var methods = doc.RootElement.GetProperty("fulfillment").GetProperty("methods");
         foreach (var method in methods.EnumerateArray())
         {
             foreach (var group in method.GetProperty("groups").EnumerateArray())
@@ -357,6 +390,4 @@ public class UcpDynamicFulfillmentTests : IClassFixture<ServiceTestFixture>
 
         return null;
     }
-
-    private static JsonElement GetEnvelopeData(JsonDocument document) => document.RootElement;
 }

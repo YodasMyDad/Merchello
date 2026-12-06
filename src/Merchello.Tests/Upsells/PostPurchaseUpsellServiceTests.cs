@@ -46,7 +46,7 @@ public class PostPurchaseUpsellServiceTests : IClassFixture<ServiceTestFixture>
     [Fact]
     public async Task AddToOrderAsync_WhenPaymentRecordingFails_ReturnsFailureAndSkipsInvoiceEdit()
     {
-        var (invoice, upsellProduct) = await CreatePostPurchaseScenarioAsync();
+        var (invoice, upsellProduct, upsellRuleId) = await CreatePostPurchaseScenarioAsync();
 
         var savedMethodId = Guid.NewGuid();
         var savedMethodServiceMock = CreateSavedMethodServiceMock(invoice.CustomerId, savedMethodId);
@@ -94,7 +94,7 @@ public class PostPurchaseUpsellServiceTests : IClassFixture<ServiceTestFixture>
             InvoiceId = invoice.Id,
             ProductId = upsellProduct.Id,
             Quantity = 1,
-            UpsellRuleId = Guid.NewGuid(),
+            UpsellRuleId = upsellRuleId,
             SavedPaymentMethodId = savedMethodId,
             IdempotencyKey = "post-purchase-idem-failed"
         });
@@ -111,7 +111,7 @@ public class PostPurchaseUpsellServiceTests : IClassFixture<ServiceTestFixture>
     [Fact]
     public async Task AddToOrderAsync_WhenPaymentRecordingSucceeds_ContinuesToInvoiceEdit()
     {
-        var (invoice, upsellProduct) = await CreatePostPurchaseScenarioAsync();
+        var (invoice, upsellProduct, upsellRuleId) = await CreatePostPurchaseScenarioAsync();
 
         var savedMethodId = Guid.NewGuid();
         var savedMethodServiceMock = CreateSavedMethodServiceMock(
@@ -173,7 +173,7 @@ public class PostPurchaseUpsellServiceTests : IClassFixture<ServiceTestFixture>
             InvoiceId = invoice.Id,
             ProductId = upsellProduct.Id,
             Quantity = 1,
-            UpsellRuleId = Guid.NewGuid(),
+            UpsellRuleId = upsellRuleId,
             SavedPaymentMethodId = savedMethodId,
             IdempotencyKey = "post-purchase-idem-success"
         });
@@ -192,6 +192,41 @@ public class PostPurchaseUpsellServiceTests : IClassFixture<ServiceTestFixture>
         paymentServiceMock.Verify(
             x => x.RecordPaymentAsync(It.IsAny<RecordPaymentParameters>(), It.IsAny<CancellationToken>()),
             Times.Once);
+    }
+
+    [Fact]
+    public async Task AddToOrderAsync_WhenUpsellOfferIsIneligible_RejectsBeforeCharging()
+    {
+        var (invoice, upsellProduct, _) = await CreatePostPurchaseScenarioAsync();
+
+        var savedMethodId = Guid.NewGuid();
+        var savedMethodServiceMock = CreateSavedMethodServiceMock(invoice.CustomerId, savedMethodId);
+        var invoiceEditServiceMock = new Mock<IInvoiceEditService>();
+        var paymentServiceMock = new Mock<IPaymentService>();
+        var analyticsServiceMock = new Mock<IUpsellAnalyticsService>();
+
+        var service = CreateService(
+            invoiceEditServiceMock.Object,
+            savedMethodServiceMock.Object,
+            paymentServiceMock.Object,
+            analyticsServiceMock.Object);
+
+        var result = await service.AddToOrderAsync(new AddPostPurchaseUpsellParameters
+        {
+            InvoiceId = invoice.Id,
+            ProductId = upsellProduct.Id,
+            Quantity = 1,
+            UpsellRuleId = Guid.NewGuid(), // Not an active eligible rule
+            SavedPaymentMethodId = savedMethodId,
+            IdempotencyKey = "post-purchase-idem-ineligible"
+        });
+
+        result.Success.ShouldBeFalse();
+        result.ErrorMessage.ShouldNotBeNull();
+        result.ErrorMessage.ShouldContain("not eligible");
+        savedMethodServiceMock.Verify(
+            x => x.ChargeAsync(It.IsAny<ChargeSavedMethodParameters>(), It.IsAny<CancellationToken>()),
+            Times.Never);
     }
 
     private PostPurchaseUpsellService CreateService(
@@ -282,7 +317,7 @@ public class PostPurchaseUpsellServiceTests : IClassFixture<ServiceTestFixture>
         };
     }
 
-    private async Task<(Invoice Invoice, Product UpsellProduct)> CreatePostPurchaseScenarioAsync()
+    private async Task<(Invoice Invoice, Product UpsellProduct, Guid UpsellRuleId)> CreatePostPurchaseScenarioAsync()
     {
         var dataBuilder = _fixture.CreateDataBuilder();
 
@@ -333,9 +368,37 @@ public class PostPurchaseUpsellServiceTests : IClassFixture<ServiceTestFixture>
         await _fixture.DbContext.SaveChangesAsync();
         _fixture.DbContext.ChangeTracker.Clear();
 
+        var upsellService = _fixture.GetService<IUpsellService>();
+        var createRuleResult = await upsellService.CreateAsync(new CreateUpsellParameters
+        {
+            Name = "Post-Purchase Offer",
+            Heading = "Add this to your order",
+            DisplayLocation = UpsellDisplayLocation.Confirmation,
+            CheckoutMode = CheckoutUpsellMode.PostPurchase,
+            TriggerRules =
+            [
+                new CreateUpsellTriggerRuleParameters
+                {
+                    TriggerType = UpsellTriggerType.SpecificProducts,
+                    TriggerIds = [baseRoot.Id]
+                }
+            ],
+            RecommendationRules =
+            [
+                new CreateUpsellRecommendationRuleParameters
+                {
+                    RecommendationType = UpsellRecommendationType.SpecificProducts,
+                    RecommendationIds = [upsellRoot.Id]
+                }
+            ]
+        });
+        createRuleResult.Success.ShouldBeTrue();
+        var activateRuleResult = await upsellService.ActivateAsync(createRuleResult.ResultObject!.Id);
+        activateRuleResult.Success.ShouldBeTrue();
+
         var reloadedInvoice = await _invoiceService.GetInvoiceAsync(invoice.Id);
         reloadedInvoice.ShouldNotBeNull();
 
-        return (reloadedInvoice, upsellProduct);
+        return (reloadedInvoice, upsellProduct, createRuleResult.ResultObject.Id);
     }
 }

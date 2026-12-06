@@ -1,155 +1,106 @@
 # Project Structure and Architecture
 
-Merchello is split into clearly separated projects, each with a specific responsibility. Understanding this structure helps you know where to find things and where your own code should go.
+## Solution Projects
 
-## The Three Projects
+| Project | Role |
+| --- | --- |
+| [Merchello.Core](https://github.com/YodasMyDad/Merchello/tree/main/src/Merchello.Core) | Domain models, `MerchelloDbContext`, services, 25 factories, providers, notifications, and hosted jobs. No dependency on Umbraco's web/UI layer. |
+| [Merchello.Core.Sqlite](https://github.com/YodasMyDad/Merchello/tree/main/src/Merchello.Core.Sqlite) & [Merchello.Core.SqlServer](https://github.com/YodasMyDad/Merchello/tree/main/src/Merchello.Core.SqlServer) | Provider-specific EF Core migrations and composers (shipped transitively with `Umbraco.Community.Merchello`). |
+| [Merchello](https://github.com/YodasMyDad/Merchello/tree/main/src/Merchello) | Umbraco web host / RCL: `Startup.AddMerchello()`, controllers, routing, checkout/email Razor views, SignalR hubs, and Lit/Vite backoffice UI. |
+| [Merchello.Site](https://github.com/YodasMyDad/Merchello/tree/main/src/Merchello.Site) | Example Umbraco v17 storefront and source for [Merchello.StarterSite.Template](https://github.com/YodasMyDad/Merchello/tree/main/src/Merchello.StarterSite.Template) (regenerated via [prepare-starter-template.ps1](https://github.com/YodasMyDad/Merchello/blob/main/scripts/prepare-starter-template.ps1)). |
 
-### Merchello.Core
+Supporting repo projects: `Merchello.ActionExamples` (example `IMerchelloAction` plugin), `Merchello.ArchitectureAnalyzers` (Roslyn rules), and `Merchello.Tests` (xUnit/Moq/Shouldly suite).
 
-This is the heart of the system. It contains all business logic, domain models, services, data access, and provider architecture. It has **no dependency on Umbraco's web layer** -- it only depends on Umbraco's core EF libraries. Browse at [src/Merchello.Core](https://github.com/YodasMyDad/Merchello/tree/main/src/Merchello.Core).
+### Merchello.Core Layout
 
-```
+```text
 Merchello.Core/
-  Accounting/          # Invoices, credit notes, statements
-  Actions/             # Business action abstractions (extension points)
-  AddressLookup/       # Postcode/address lookup providers
-  Auditing/            # Audit trail for entity changes
-  Caching/             # ICacheService, cache refreshers
-  Checkout/            # Basket, checkout session, strategies, abandoned cart
-  Customers/           # Customer records, segments, criteria
-  Data/                # MerchelloDbContext, migrations, DbSeeder
-  DigitalProducts/     # Download tokens, HMAC signing, delivery
-  Discounts/           # Discount engine, calculators (including BuyXGetY)
-  Email/               # Email settings, token resolver, templates, MJML
-  ExchangeRates/       # Currency conversion providers (Frankfurter, etc.)
-  Fulfilment/          # 3PL order submission, status sync, Supplier Direct
-  HealthChecks/        # Built-in store diagnostics
-  Locality/            # Countries, regions, address models, locality catalog
-  Notifications/       # Notification pipeline and handlers
-  Payments/            # Payment lifecycle, provider contracts, idempotency
-  ProductFeeds/        # Google Shopping feed generation
-  ProductSync/         # CSV import/export (Shopify, etc.)
-  Products/            # Products, variants, collections, inventory, filters
-  Protocols/           # UCP (Universal Commerce Protocol) for AI agents
-  Reporting/           # Sales reports, KPIs, best sellers
-  Settings/            # Persisted store settings (overrides appsettings)
-  Shared/              # CrudResult, extensions, helpers
-  Shipping/            # Shipping providers, quotes, cost resolution
-  Storefront/          # StorefrontContextService, display context
-  Suppliers/           # Supplier/vendor management
-  Tax/                 # Tax providers, orchestration, calculation services
-  Upsells/             # Cross-sells, order bumps, post-purchase
-  Warehouses/          # Warehouse management, stock, provider config
-  Webhooks/            # Outbound webhook delivery, topic registry
+  Accounting/       Invoices, credit notes, reminders, statements
+  Actions/          IMerchelloAction abstractions
+  AddressLookup/    Address autocomplete providers
+  Caching/          ICacheService, MerchelloCacheRefresher
+  Checkout/         Basket, checkout session, order grouping, abandoned cart
+  Customers/        Customers, segments, criteria evaluator
+  Data/             MerchelloDbContext, migrations, DbSeeder
+  Developer/        Notification discovery diagnostics
+  DigitalProducts/  HMAC download tokens, delivery links
+  Discounts/        Discount engine, BuyXGetY calculator
+  Email/            Email config, token resolver, MJML compiler
+  ExchangeRates/    Currency conversion providers (Frankfurter)
+  Fulfilment/       3PL submission, status sync, ShipBob, Supplier Direct
+  HealthChecks/     Built-in store diagnostics
+  Locality/         Countries, subdivisions, Address model, ILocalityCatalog
+  Notifications/    Cancelable & post-event notification pipeline
+  Payments/         Payment lifecycle, providers, vaulting, idempotency
+  ProductFeeds/     Google Shopping XML feeds, auto-discounts
+  ProductSync/      Shopify-format CSV import/export
+  Products/         ProductRoots, variants, options, collections, filters, inventory
+  Protocols/        Universal Commerce Protocol (UCP) for AI agents
+  Reporting/        Sales analytics, KPIs, best sellers
+  Settings/         Backoffice-persisted store configuration (MerchelloStore)
+  Shared/           CrudResult<T>, MerchelloSettings, ExtensionManager, rate limiter
+  Shipping/         Flat-rate & live-rate providers, quotes, cost resolver, shipments
+  Storefront/       StorefrontContextService, StorefrontDisplayContext
+  Suppliers/        Supplier entities & services
+  Tax/              Tax groups/rates, ITaxOrchestrationService, shipping tax
+  Upsells/          Upsell rules, engine, analytics, post-purchase
+  Warehouses/       Warehouses, service regions, stock, provider configs, supplier DTOs
+  Webhooks/         OutboundDelivery, HMAC signing, topic registry
 ```
 
-Two sibling projects, [Merchello.Core.SqlServer](https://github.com/YodasMyDad/Merchello/tree/main/src/Merchello.Core.SqlServer) and [Merchello.Core.Sqlite](https://github.com/YodasMyDad/Merchello/tree/main/src/Merchello.Core.Sqlite), provide provider-specific EF Core migrations. Both ship as transitive dependencies of the `Umbraco.Community.Merchello` NuGet package.
+*(Scaffolded planned folders `Auditing/`, `GiftCards/`, `Returns/`, `Search/`, `Stores/`, and `Subscriptions/` also exist; see [Coming Soon](../planned/planned-features.md).)*
 
-Each feature area follows a consistent internal structure:
+Feature folders are created only when needed and follow one layout: `Dtos/` (`*Dto`), `Extensions/`, `Factories/`, `Mapping/` (custom, no AutoMapper), `Models/` (internal domain types), and `Services/{Interfaces,Parameters}/`.
 
-```
-Feature/
-  Dtos/           # API transfer objects (suffix Dto)
-  Extensions/     # C# extension methods
-  Factories/      # Object creation (never new Entity{} directly)
-  Mapping/        # Custom mapping (no AutoMapper)
-  Models/         # Internal domain models
-  Services/
-    Parameters/   # Method parameter models
-    Interfaces/   # Service contracts
-```
+### Merchello (Web Layer) Layout
 
-> **Note:** Not every feature has every folder. Folders are created only when needed.
-
-### Merchello (Web Project)
-
-This is the Umbraco integration layer. It handles HTTP concerns, routing, backoffice UI, and view rendering. It depends on `Merchello.Core` but never the other way around. Browse at [src/Merchello](https://github.com/YodasMyDad/Merchello/tree/main/src/Merchello).
-
-```
+```text
 Merchello/
-  Client/              # TypeScript/Vite/Lit source for backoffice UI
-  Composers/           # Umbraco composer registrations
-  Controllers/         # API controllers (backoffice + storefront)
-  Email/               # Email rendering (Razor-based)
-  Extensions/          # View/media helper extensions
-  Factories/           # MerchelloPublishedElementFactory
-  Filters/             # Action filters (e.g. CheckoutExceptionFilter)
-  Middleware/          # Request pipeline middleware (MerchelloStartupFilter)
-  Models/              # View models (MerchelloProductViewModel, MerchelloSettings binding)
-  Presence/            # Real-time editing presence (SignalR)
-  Routing/             # ProductContentFinder, CheckoutContentFinder
-  Services/            # Web-layer services (storefront DTO mappers)
-  Startup.cs           # DI registration (AddMerchello extension)
-  Tax/                 # Tax provider resolution for views
-  wwwroot/             # Static assets (built into App_Plugins/Merchello)
+  App_Plugins/Merchello/Views/  Built-in Checkout & Email Razor views
+  Client/                       TypeScript/Lit/Vite backoffice UI + public checkout scripts
+  Composers/                    Umbraco composers
+  Controllers/                  Backoffice (/umbraco/api/v1) & storefront/checkout/UCP APIs
+  Email/                        Razor email renderer & MJML helpers
+  Extensions/                   View, media, and TipTap helpers
+  Factories/                    MerchelloPublishedElementFactory
+  Filters/                      CheckoutExceptionFilter, Swagger security filters
+  Middleware/                   MerchelloStartupFilter, UCP auth, Google auto-discount
+  Models/                       MerchelloProductViewModel, MerchelloPublishedProduct, checkout models
+  Presence/                     Real-time backoffice editing presence (SignalR)
+  Routing/                      ProductContentFinder, CheckoutContentFinder
+  Services/                     Web-layer services & DTO mappers
+  Startup.cs                    Single AddMerchello(pluginAssemblies) entry point
+  Styles/                       Tailwind checkout stylesheet source
+  Tax/                          Web-layer tax helpers
+  wwwroot/App_Plugins/Merchello Built backoffice bundle & static checkout assets
 ```
 
-The single `AddMerchello()` extension in [Startup.cs](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello/Startup.cs) registers every service, factory, background job, notification handler, and content finder. You rarely need additional wiring in your own `Program.cs`.
+### Merchello.Site (Starter Store) Layout
 
-### Merchello.Site (Example Store)
-
-This is the starter site -- a working example that shows how to build a storefront using Merchello. When you use the .NET template (via [Merchello.StarterSite.Template](https://github.com/YodasMyDad/Merchello/tree/main/src/Merchello.StarterSite.Template)) you get a copy of this project with `Merchello` referenced as a NuGet package instead of a project reference. Browse at [src/Merchello.Site](https://github.com/YodasMyDad/Merchello/tree/main/src/Merchello.Site).
-
-```
+```text
 Merchello.Site/
-  Basket/
-    Controllers/       # BasketController
-    Models/            # Basket (published content model partial)
-  Category/
-    Controllers/       # CategoryController
-    Models/            # Category, CategoryPageViewModel
-  Home/
-    Controllers/       # HomeController
-    Models/            # Home (published content model with BestSellers)
-  Shared/
-    Controllers/       # BaseController (shared base)
-  Views/
-    Home.cshtml        # Homepage with best sellers
-    Basket.cshtml      # Basket/cart page
-    Category.cshtml    # Category listing page
-    Products/
-      Default.cshtml   # Product detail view (via ProductContentFinder)
-      Partials/        # _ProductGallery, _ProductPurchasePanel, _ProductUpsells
-    Website.cshtml     # Layout template
-  uSync/v17/           # Exported content, data types, document types
-  Program.cs           # Application entry point
-  appsettings.json     # Full configuration example
+  Basket/           BasketController, Basket partial model
+  Category/         CategoryController, Category & CategoryPageViewModel
+  Home/             HomeController, Home partial model (BestSellers)
+  Shared/           BaseController, ViewComponents (ProductBox, ProductFilters, etc.), extensions
+  Views/            Website.cshtml, Home, Basket, Category, Products/{Default,Partials}, Emails/
+  uSync/v17/        Pre-exported content, document types, and data types
+  Program.cs        Standard Umbraco host calling .AddMerchello()
+  appsettings.json  Full configuration example
 ```
-
-The starter template lives at [src/Merchello.StarterSite.Template](https://github.com/YodasMyDad/Merchello/tree/main/src/Merchello.StarterSite.Template) and is regenerated from `Merchello.Site` by [scripts/prepare-starter-template.ps1](https://github.com/YodasMyDad/Merchello/blob/main/scripts/prepare-starter-template.ps1) for each release.
 
 ## Architecture Principles
 
-### Layering Rules
+### Layering & Dependency Direction
 
-Merchello follows strict layering to keep things maintainable:
+Dependencies flow inward only: `Your Site (Merchello.Site) → Merchello → Merchello.Core`. When Core needs a web capability (such as Razor rendering or media URL resolution), Core defines the interface and `Merchello` provides the implementation.
 
-- **Controllers** handle HTTP orchestration only. No business logic, no `DbContext` access. They inject services and delegate work.
-- **Services** contain business logic and data access. They use `EFCoreScope` for transactions and return `CrudResult<T>` for mutations.
-- **Factories** handle all domain object creation. You should never see `new ProductRoot {}` in a service or controller -- that is a factory's job.
-
-```
-Controller  -->  Service  -->  Factory/Provider
-   (HTTP)       (Business)     (Object creation)
-```
-
-### Dependency Direction
-
-Dependencies always flow inward:
-
-```
-Merchello.Site  -->  Merchello  -->  Merchello.Core
-   (Your site)     (Web/Umbraco)    (Business logic)
-```
-
-`Merchello.Core` never references `Merchello` or your site project. When Core needs something implemented in the web layer (like Razor rendering), it defines an interface in Core and the implementation lives in the web project.
-
-### Service Pattern
-
-Services follow a consistent pattern using parameter models (RORO -- Receive an Object, Return an Object):
+- **Controllers:** HTTP orchestration only — no business logic, no `DbContext`.
+- **Services:** Business logic and `EFCoreScope` data access using RORO parameter objects; queries return entities directly, mutations return `CrudResult<T>`.
+- **Factories:** All domain entity creation (25 singleton factories registered in `Startup.cs`; never `new Entity {}`).
 
 ```csharp
-// Query methods return entities directly
+// Query returns entities directly
 var products = await productService.QueryProducts(new ProductQueryParameters
 {
     CollectionIds = [collectionId],
@@ -159,38 +110,41 @@ var products = await productService.QueryProducts(new ProductQueryParameters
     AmountPerPage = 12
 });
 
-// Mutation methods return CrudResult<T>
+// Mutation returns CrudResult<T>
 var result = await productService.CreateProductRoot(createDto, cancellationToken);
-if (!result.Success)
-{
-    // Handle errors via result.Messages
-}
+if (!result.Success) { /* inspect result.Messages */ }
 ```
 
-### Provider Architecture
+### Pluggable Provider Architecture
 
-Merchello uses a pluggable provider system managed by `ExtensionManager`. This allows you to swap or extend:
+`ExtensionManager` discovers **12 plugin interfaces** in `Startup.DiscoverProviderAssemblies()` (pass external assemblies to `AddMerchello(pluginAssemblies)` if not loaded at startup):
 
-- **Shipping providers** (flat rate, UPS, FedEx)
-- **Payment providers** (Stripe, PayPal, Amazon Pay, Braintree, WorldPay)
-- **Tax providers** (manual rates, Avalara AvaTax)
-- **Fulfilment providers** (ShipBob, Supplier Direct)
-- **Exchange rate providers** (Frankfurter, custom)
-- **Order grouping strategies** (warehouse-based, vendor-based)
+| Interface | Built-in Implementations |
+| --- | --- |
+| `IPaymentProvider` | Manual, Stripe, PayPal, Braintree, WorldPay, Amazon Pay (6) |
+| `IShippingProvider` | Flat Rate, UPS, FedEx (3) |
+| `ITaxProvider` | Manual, Avalara AvaTax (2) |
+| `IFulfilmentProvider` | ShipBob, Supplier Direct (2) |
+| `IExchangeRateProvider` | Frankfurter (ECB) |
+| `IAddressLookupProvider` | GetAddress.io |
+| `IOrderGroupingStrategy` | `DefaultOrderGroupingStrategy` (warehouse-based; custom strategies pluggable) |
+| `ICommerceProtocolAdapter` | `UCPProtocolAdapter` |
+| `IProductFeedValueResolver` | 6 built-in Google Shopping resolvers |
+| `IEmailAttachment` | Custom dynamic email attachments |
+| `IHealthCheck` | 4 built-in store diagnostics |
+| `IMerchelloAction` | Custom backoffice admin actions |
 
 ## Where Your Code Goes
 
-When building your own store with Merchello, your code lives in your site project (equivalent to `Merchello.Site`). You will typically create:
+Extend Merchello from your own site project without modifying `Merchello.Core` or `Merchello`:
 
-- **Controllers** that inherit from Umbraco's `SurfaceController` or `RenderController` and inject Merchello services
-- **Views** in `~/Views/Products/` for product rendering
-- **View models** if you need to extend `MerchelloProductViewModel`
-- **Notification handlers** if you need to react to events (order created, payment received, etc.)
-
-You should never need to modify `Merchello.Core` or `Merchello` directly -- everything is designed to be extended from your own project.
+- **Controllers:** inherit `SurfaceController` / `RenderController` and inject Merchello services.
+- **Product views:** add `.cshtml` files under `~/Views/Products/` (or custom `ProductViewLocations`).
+- **Extensions:** implement provider interfaces, `IOrderGroupingStrategy`, or notification handlers in your site or plugin assembly.
 
 ## Next Steps
 
-- [Starter Site Walkthrough](./starter-site-walkthrough.md) -- detailed tour of the example controllers and views
-- [Configuration Reference](./configuration-reference.md) -- all available settings
-- [Products Overview](../products/products-overview.md) -- understand the product data model
+- [Starter Site Walkthrough](./starter-site-walkthrough.md) — tour of controllers and views
+- [Configuration Reference](./configuration-reference.md) — all `appsettings.json` options
+- [Extension Manager](../extending/extension-manager.md) — how plugin discovery works
+- [Products Overview](../products/products-overview.md) — product and variant data model

@@ -5,6 +5,5 @@ namespace Merchello.Core.Protocols;
 /// </summary>
 public static class ProtocolVersions
 {
-    public const string CurrentUcpVersion = "2026-01-23";
-    public const string DraftVersion = "draft";
+    public const string CurrentUcpVersion = "2026-08-25";
 }

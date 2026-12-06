@@ -3,8 +3,10 @@ using Merchello.Core.Locality.Services.Interfaces;
 using Merchello.Core.Settings.Dtos;
 using Merchello.Core.Settings.Models;
 using Merchello.Core.Settings.Services.Interfaces;
+using Merchello.Core.Shared.Dtos;
 using Merchello.Core.Shared.Models;
 using Merchello.Core.Shared.Models.Enums;
+using Merchello.Core.Shared.Services.Interfaces;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Logging;
@@ -178,10 +180,122 @@ public class SettingsApiControllerTests
         dto.OptionUiAliases.ShouldBe(["chips"]);
     }
 
+    [Fact]
+    public async Task GetSettings_ReturnsRuntimeCurrencyModeAndSetupState()
+    {
+        var defaultWarehouseId = Guid.NewGuid();
+        var storeSettingsService = new Mock<IMerchelloStoreSettingsService>();
+        storeSettingsService
+            .Setup(x => x.GetRuntimeSettingsAsync(It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new MerchelloStoreRuntimeSettings
+            {
+                StoreMode = StoreMode.Simple,
+                DefaultWarehouseId = defaultWarehouseId,
+                SetupCompleted = true,
+                Merchello = new MerchelloSettings
+                {
+                    StoreCurrencyCode = "GBP",
+                    DefaultShippingCountry = "GB",
+                    InvoiceNumberPrefix = "UK-",
+                    LowStockThreshold = 4
+                }
+            });
+
+        var controller = CreateController(
+            Options.Create(new MerchelloSettings()),
+            new ConfigurationBuilder().Build(),
+            storeSettingsService.Object);
+
+        var result = await controller.GetSettings(CancellationToken.None);
+        var ok = result.ShouldBeOfType<OkObjectResult>();
+        var dto = ok.Value.ShouldBeOfType<StoreSettingsDto>();
+
+        dto.CurrencyCode.ShouldBe("GBP");
+        dto.CurrencySymbol.ShouldBe("£");
+        dto.DefaultShippingCountry.ShouldBe("GB");
+        dto.StoreMode.ShouldBe("simple");
+        dto.IsSimpleMode.ShouldBeTrue();
+        dto.DefaultWarehouseId.ShouldBe(defaultWarehouseId);
+        dto.SetupCompleted.ShouldBeTrue();
+        dto.InvoiceNumberPrefix.ShouldBe("UK-");
+        dto.LowStockThreshold.ShouldBe(4);
+    }
+
+    [Fact]
+    public async Task SwitchStoreMode_ReturnsBadRequest_WhenModeIsInvalid()
+    {
+        var controller = CreateController(
+            Options.Create(new MerchelloSettings()),
+            new ConfigurationBuilder().Build());
+
+        var result = await controller.SwitchStoreMode(
+            new SwitchStoreModeDto { StoreMode = "invalid-mode" },
+            CancellationToken.None);
+
+        result.ShouldBeOfType<BadRequestObjectResult>();
+    }
+
+    [Fact]
+    public async Task SwitchStoreMode_DelegatesToService_AndReturnsUpdatedConfiguration()
+    {
+        var updated = new StoreConfigurationDto
+        {
+            StoreKey = "default",
+            Store = new StoreConfigurationStorePanelDto { StoreMode = "advanced" }
+        };
+
+        var storeSettingsService = new Mock<IMerchelloStoreSettingsService>();
+        storeSettingsService
+            .Setup(x => x.SwitchStoreModeAsync(StoreMode.Advanced, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new CrudResult<StoreConfigurationDto> { ResultObject = updated });
+
+        var controller = CreateController(
+            Options.Create(new MerchelloSettings()),
+            new ConfigurationBuilder().Build(),
+            storeSettingsService.Object);
+
+        var result = await controller.SwitchStoreMode(
+            new SwitchStoreModeDto { StoreMode = "advanced" },
+            CancellationToken.None);
+
+        var ok = result.ShouldBeOfType<OkObjectResult>();
+        var dto = ok.Value.ShouldBeOfType<StoreConfigurationDto>();
+        dto.Store.StoreMode.ShouldBe("advanced");
+        storeSettingsService.Verify(
+            x => x.SwitchStoreModeAsync(StoreMode.Advanced, It.IsAny<CancellationToken>()),
+            Times.Once);
+    }
+
+    [Fact]
+    public void GetCurrencies_ReturnsSupportedCurrenciesFromCurrencyService()
+    {
+        var currencyService = new Mock<ICurrencyService>();
+        currencyService
+            .Setup(x => x.GetSupportedCurrencies())
+            .Returns([
+                new CurrencyDto { Code = "GBP", Symbol = "£", DecimalPlaces = 2, Name = "British Pound" },
+                new CurrencyDto { Code = "USD", Symbol = "$", DecimalPlaces = 2, Name = "US Dollar" }
+            ]);
+
+        var controller = CreateController(
+            Options.Create(new MerchelloSettings()),
+            new ConfigurationBuilder().Build(),
+            currencyService: currencyService.Object);
+
+        var result = controller.GetCurrencies();
+        var ok = result.ShouldBeOfType<OkObjectResult>();
+        var currencies = ok.Value.ShouldBeAssignableTo<IReadOnlyList<CurrencyDto>>();
+
+        currencies.ShouldNotBeNull();
+        currencies.Count.ShouldBe(2);
+        currencies[0].Code.ShouldBe("GBP");
+    }
+
     private static SettingsApiController CreateController(
         IOptions<MerchelloSettings> settings,
         IConfiguration configuration,
-        IMerchelloStoreSettingsService? storeSettingsService = null)
+        IMerchelloStoreSettingsService? storeSettingsService = null,
+        ICurrencyService? currencyService = null)
     {
         storeSettingsService ??= new Mock<IMerchelloStoreSettingsService>().Object;
 
@@ -191,6 +305,7 @@ public class SettingsApiControllerTests
             new Mock<ILocalityCatalog>().Object,
             null!,
             storeSettingsService,
-            new Mock<ILogger<SettingsApiController>>().Object);
+            new Mock<ILogger<SettingsApiController>>().Object,
+            currencyService);
     }
 }

@@ -21,6 +21,16 @@ export class MerchelloTokenAutocompleteElement extends UmbElementMixin(LitElemen
 
   @query("#input") private _inputElement!: HTMLInputElement;
 
+  #blurTimer?: ReturnType<typeof setTimeout>;
+
+  override disconnectedCallback(): void {
+    super.disconnectedCallback();
+    if (this.#blurTimer) {
+      clearTimeout(this.#blurTimer);
+      this.#blurTimer = undefined;
+    }
+  }
+
   private _handleInput(e: Event): void {
     const input = e.target as HTMLInputElement;
     const value = input.value;
@@ -97,6 +107,10 @@ export class MerchelloTokenAutocompleteElement extends UmbElementMixin(LitElemen
   }
 
   private _selectToken(token: TokenInfoDto): void {
+    if (this.#blurTimer) {
+      clearTimeout(this.#blurTimer);
+      this.#blurTimer = undefined;
+    }
     const value = this.value;
     const cursorPos = this._cursorPosition;
 
@@ -125,9 +139,15 @@ export class MerchelloTokenAutocompleteElement extends UmbElementMixin(LitElemen
   }
 
   private _handleBlur(): void {
+    if (this.#blurTimer) {
+      clearTimeout(this.#blurTimer);
+    }
     // Delay hiding to allow click on dropdown items
-    setTimeout(() => {
-      this._hideAutocomplete();
+    this.#blurTimer = setTimeout(() => {
+      this.#blurTimer = undefined;
+      if (this.isConnected) {
+        this._hideAutocomplete();
+      }
     }, 200);
   }
 

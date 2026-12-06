@@ -5,10 +5,12 @@ using Merchello.Core.Payments.Models;
 using Merchello.Core.Payments.Providers;
 using Merchello.Core.Payments.Providers.Interfaces;
 using Merchello.Core.Payments.Services.Parameters;
+using Merchello.Core.Settings.Services.Interfaces;
 using Merchello.Core.Shared.Extensions;
 using Merchello.Core.Shared.Models;
 using Merchello.Core.Shared.Dtos;
 using Merchello.Core.Shared.Providers;
+using Merchello.Core.Shared.Services.Interfaces;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.Extensions.Options;
@@ -27,9 +29,25 @@ public class PaymentProvidersApiController(
     IPaymentProviderManager providerManager,
     IOptions<MerchelloSettings> merchelloSettings,
     IMediaService mediaService,
-    MediaUrlGeneratorCollection mediaUrlGenerators) : MerchelloApiControllerBase
+    MediaUrlGeneratorCollection mediaUrlGenerators,
+    IMerchelloStoreSettingsService? storeSettingsService = null,
+    ICurrencyService? currencyService = null) : MerchelloApiControllerBase
 {
     private readonly MerchelloSettings _settings = merchelloSettings.Value;
+
+    private async Task<string> GetStoreCurrencyCodeAsync(CancellationToken ct)
+    {
+        if (storeSettingsService != null)
+        {
+            var runtime = await storeSettingsService.GetRuntimeSettingsAsync(ct);
+            if (!string.IsNullOrWhiteSpace(runtime.Merchello.StoreCurrencyCode))
+            {
+                return runtime.Merchello.StoreCurrencyCode;
+            }
+        }
+
+        return _settings.StoreCurrencyCode;
+    }
 
     /// <summary>
     /// Get all available payment providers discovered from assemblies
@@ -55,8 +73,9 @@ public class PaymentProvidersApiController(
         List<PaymentProviderSettingDto> result = [];
         foreach (var setting in settings.OrderBy(s => s.SortOrder))
         {
-            var provider = providers.FirstOrDefault(p => p.Metadata.Alias == setting.ProviderAlias);
-            result.Add(MapToSettingDto(setting, provider));
+            var provider = providers.FirstOrDefault(p =>
+                string.Equals(p.Metadata.Alias, setting.ProviderAlias, StringComparison.OrdinalIgnoreCase));
+            result.Add(await MapToSettingDtoAsync(setting, provider, cancellationToken));
         }
 
         return result;
@@ -77,7 +96,7 @@ public class PaymentProvidersApiController(
         }
 
         var provider = await providerManager.GetProviderAsync(setting.ProviderAlias, requireEnabled: false, cancellationToken);
-        return Ok(MapToSettingDto(setting, provider));
+        return Ok(await MapToSettingDtoAsync(setting, provider, cancellationToken));
     }
 
     /// <summary>
@@ -142,7 +161,7 @@ public class PaymentProvidersApiController(
             return BadRequest(result.Messages.FirstOrDefault()?.Message ?? "Failed to create provider setting.");
         }
 
-        return Ok(MapToSettingDto(result.ResultObject!, provider));
+        return Ok(await MapToSettingDtoAsync(result.ResultObject!, provider, cancellationToken));
     }
 
     /// <summary>
@@ -162,6 +181,8 @@ public class PaymentProvidersApiController(
         {
             return NotFound();
         }
+
+        var provider = await providerManager.GetProviderAsync(setting.ProviderAlias, requireEnabled: false, cancellationToken);
 
         if (request.DisplayName != null)
         {
@@ -185,7 +206,17 @@ public class PaymentProvidersApiController(
 
         if (request.Configuration != null)
         {
-            setting.Configuration = JsonSerializer.Serialize(request.Configuration);
+            var fields = provider != null
+                ? await provider.Provider.GetConfigurationFieldsAsync(cancellationToken)
+                : [];
+            var sensitiveKeys = ProviderSettingsMaskingHelper.GetSensitiveKeys(fields);
+            var existingValues = ProviderSettingsMaskingHelper.ParseSettingsAsStrings(setting.Configuration);
+            var mergedValues = ProviderSettingsMaskingHelper.MergeWithExistingSecrets(
+                request.Configuration,
+                existingValues,
+                sensitiveKeys);
+
+            setting.Configuration = JsonSerializer.Serialize(mergedValues);
         }
 
         setting.DateUpdated = DateTime.UtcNow;
@@ -196,8 +227,8 @@ public class PaymentProvidersApiController(
             return BadRequest(result.Messages.FirstOrDefault()?.Message ?? "Failed to update provider setting.");
         }
 
-        var provider = await providerManager.GetProviderAsync(setting.ProviderAlias, requireEnabled: false, cancellationToken);
-        return Ok(MapToSettingDto(result.ResultObject!, provider));
+        provider = await providerManager.GetProviderAsync(setting.ProviderAlias, requireEnabled: false, cancellationToken);
+        return Ok(await MapToSettingDtoAsync(result.ResultObject!, provider, cancellationToken));
     }
 
     /// <summary>
@@ -236,7 +267,7 @@ public class PaymentProvidersApiController(
 
         var setting = await providerManager.GetProviderSettingAsync(id, cancellationToken);
         var provider = await providerManager.GetProviderAsync(setting!.ProviderAlias, requireEnabled: false, cancellationToken);
-        return Ok(MapToSettingDto(setting, provider));
+        return Ok(await MapToSettingDtoAsync(setting, provider, cancellationToken));
     }
 
     /// <summary>
@@ -297,11 +328,12 @@ public class PaymentProvidersApiController(
         var returnUrl = $"{baseUrl}/umbraco#/merchello/payment-providers?test-return=true&sessionId={testInvoiceId}";
         var cancelUrl = $"{baseUrl}/umbraco#/merchello/payment-providers?test-cancel=true&sessionId={testInvoiceId}";
 
+        var storeCurrency = await GetStoreCurrencyCodeAsync(cancellationToken);
         var paymentRequest = new PaymentRequest
         {
             InvoiceId = testInvoiceId,
             Amount = request.Amount,
-            Currency = request.CurrencyCode ?? _settings.StoreCurrencyCode,
+            Currency = string.IsNullOrWhiteSpace(request.CurrencyCode) ? storeCurrency : request.CurrencyCode.Trim().ToUpperInvariant(),
             ReturnUrl = returnUrl,
             CancelUrl = cancelUrl,
             Description = "Test payment session",
@@ -380,6 +412,7 @@ public class PaymentProvidersApiController(
 
         try
         {
+            var storeCurrency = await GetStoreCurrencyCodeAsync(cancellationToken);
             var processRequest = new ProcessPaymentRequest
             {
                 InvoiceId = request.TestInvoiceId ?? Guid.NewGuid(),
@@ -389,6 +422,7 @@ public class PaymentProvidersApiController(
                 PaymentMethodToken = request.PaymentMethodToken,
                 FormData = request.FormData,
                 Amount = request.Amount,
+                CurrencyCode = string.IsNullOrWhiteSpace(request.CurrencyCode) ? storeCurrency : request.CurrencyCode.Trim().ToUpperInvariant(),
                 IsTestMode = true // Skip features requiring production configuration
             };
 
@@ -425,10 +459,11 @@ public class PaymentProvidersApiController(
             return NotFound("Provider not found.");
         }
 
+        var storeCurrency = await GetStoreCurrencyCodeAsync(cancellationToken);
         var config = await provider.Provider.GetExpressCheckoutClientConfigAsync(
             methodAlias,
             amount,
-            _settings.StoreCurrencyCode,
+            storeCurrency,
             cancellationToken);
 
         if (config == null)
@@ -515,13 +550,14 @@ public class PaymentProvidersApiController(
             else
             {
                 // Try to generate payload from provider template
+                var storeCurrency = await GetStoreCurrencyCodeAsync(cancellationToken);
                 var parameters = new TestWebhookParameters
                 {
                     EventType = request.EventType,
                     TransactionId = request.TransactionId ?? $"test_{Guid.NewGuid():N}",
                     InvoiceId = request.InvoiceId ?? Guid.NewGuid(),
                     Amount = request.Amount,
-                    Currency = _settings.StoreCurrencyCode
+                    Currency = storeCurrency
                 };
 
                 (payload, headers) = await provider.Provider.GenerateTestWebhookPayloadAsync(parameters, cancellationToken);
@@ -558,7 +594,15 @@ public class PaymentProvidersApiController(
                 if (result.TransactionId != null)
                     response.ActionsPerformed.Add($"Transaction ID: {result.TransactionId}");
                 if (result.Amount.HasValue)
-                    response.ActionsPerformed.Add($"Amount: {result.Amount:C}");
+                {
+                    var amountCurrency = !string.IsNullOrWhiteSpace(result.CurrencyCode)
+                        ? result.CurrencyCode
+                        : await GetStoreCurrencyCodeAsync(cancellationToken);
+                    var formatted = currencyService != null
+                        ? currencyService.FormatAmount(result.Amount.Value, amountCurrency)
+                        : $"{result.Amount.Value:N2} {amountCurrency}";
+                    response.ActionsPerformed.Add($"Amount: {formatted}");
+                }
             }
         }
         catch (Exception ex)
@@ -603,11 +647,12 @@ public class PaymentProvidersApiController(
         try
         {
             // Create a payment link request with test data
+            var storeCurrency = await GetStoreCurrencyCodeAsync(cancellationToken);
             var linkRequest = new PaymentLinkRequest
             {
                 InvoiceId = Guid.NewGuid(), // Dummy invoice ID for testing
                 Amount = request.Amount > 0 ? request.Amount : 100.00m,
-                Currency = _settings.StoreCurrencyCode,
+                Currency = storeCurrency,
                 CustomerEmail = "test@example.com",
                 CustomerName = "Test Customer",
                 Description = "Test Payment Link",
@@ -819,6 +864,7 @@ public class PaymentProvidersApiController(
 
         try
         {
+            var storeCurrency = await GetStoreCurrencyCodeAsync(cancellationToken);
             var chargeRequest = new ChargeVaultedMethodRequest
             {
                 InvoiceId = Guid.NewGuid(), // Test invoice
@@ -826,7 +872,7 @@ public class PaymentProvidersApiController(
                 ProviderMethodId = request.ProviderMethodId,
                 ProviderCustomerId = request.ProviderCustomerId,
                 Amount = request.Amount,
-                CurrencyCode = request.CurrencyCode ?? _settings.StoreCurrencyCode,
+                CurrencyCode = string.IsNullOrWhiteSpace(request.CurrencyCode) ? storeCurrency : request.CurrencyCode.Trim().ToUpperInvariant(),
                 Description = "Test vault charge",
                 IdempotencyKey = $"test_{Guid.NewGuid():N}"
             };
@@ -1089,18 +1135,29 @@ public class PaymentProvidersApiController(
         };
     }
 
-    private static PaymentProviderSettingDto MapToSettingDto(PaymentProviderSetting setting, RegisteredPaymentProvider? provider)
+    private static async Task<PaymentProviderSettingDto> MapToSettingDtoAsync(
+        PaymentProviderSetting setting,
+        RegisteredPaymentProvider? provider,
+        CancellationToken cancellationToken)
     {
         Dictionary<string, string>? config = null;
         if (!string.IsNullOrEmpty(setting.Configuration))
         {
-            try
+            var parsed = ProviderSettingsMaskingHelper.ParseSettingsAsStrings(setting.Configuration);
+            if (parsed.Count > 0)
             {
-                config = JsonSerializer.Deserialize<Dictionary<string, string>>(setting.Configuration);
-            }
-            catch
-            {
-                // Ignore deserialization errors
+                if (provider != null)
+                {
+                    var fields = await provider.Provider.GetConfigurationFieldsAsync(cancellationToken);
+                    var sensitiveKeys = ProviderSettingsMaskingHelper.GetSensitiveKeys(fields);
+                    config = ProviderSettingsMaskingHelper.MaskSensitiveValues(parsed, sensitiveKeys);
+                }
+                else
+                {
+                    // Unknown/unloaded provider: fail closed by masking all non-empty settings
+                    var allKeys = parsed.Keys.ToHashSet(StringComparer.OrdinalIgnoreCase);
+                    config = ProviderSettingsMaskingHelper.MaskSensitiveValues(parsed, allKeys);
+                }
             }
         }
 

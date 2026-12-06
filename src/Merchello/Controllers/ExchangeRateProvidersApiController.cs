@@ -1,10 +1,10 @@
-using System.Text.Json;
 using Asp.Versioning;
 using Merchello.Core.ExchangeRates.Dtos;
 using Merchello.Core.ExchangeRates.Models;
 using Merchello.Core.ExchangeRates.Providers;
 using Merchello.Core.ExchangeRates.Providers.Interfaces;
 using Merchello.Core.ExchangeRates.Services.Interfaces;
+using Merchello.Core.Settings.Services.Interfaces;
 using Merchello.Core.Shared.Dtos;
 using Merchello.Core.Shared.Models;
 using Merchello.Core.Shared.Providers;
@@ -22,7 +22,8 @@ namespace Merchello.Controllers;
 public class ExchangeRateProvidersApiController(
     IExchangeRateProviderManager providerManager,
     IExchangeRateCache exchangeRateCache,
-    IOptions<MerchelloSettings> merchelloSettings) : MerchelloApiControllerBase
+    IOptions<MerchelloSettings> merchelloSettings,
+    IMerchelloStoreSettingsService? storeSettingsService = null) : MerchelloApiControllerBase
 {
     private readonly MerchelloSettings _settings = merchelloSettings.Value;
 
@@ -34,7 +35,8 @@ public class ExchangeRateProvidersApiController(
     public async Task<List<ExchangeRateProviderDto>> GetAvailableProviders(CancellationToken cancellationToken = default)
     {
         var providers = await providerManager.GetProvidersAsync(cancellationToken);
-        return providers.Select(MapToProviderDto).ToList();
+        var dtos = await Task.WhenAll(providers.Select(p => MapToProviderDtoAsync(p, cancellationToken)));
+        return dtos.ToList();
     }
 
     /// <summary>
@@ -45,7 +47,8 @@ public class ExchangeRateProvidersApiController(
     public async Task<List<ExchangeRateProviderDto>> GetProviders(CancellationToken cancellationToken = default)
     {
         var providers = await providerManager.GetProvidersAsync(cancellationToken);
-        return providers.Select(MapToProviderDto).ToList();
+        var dtos = await Task.WhenAll(providers.Select(p => MapToProviderDtoAsync(p, cancellationToken)));
+        return dtos.ToList();
     }
 
     /// <summary>
@@ -122,7 +125,15 @@ public class ExchangeRateProvidersApiController(
             return NotFound($"Provider '{alias}' not found.");
         }
 
-        var success = await providerManager.SaveProviderSettingsAsync(alias, request.Configuration, cancellationToken);
+        var fields = await provider.Provider.GetConfigurationFieldsAsync(cancellationToken);
+        var sensitiveKeys = ProviderSettingsMaskingHelper.GetSensitiveKeys(fields);
+        var existingValues = ProviderSettingsMaskingHelper.ParseSettingsAsStrings(provider.Setting?.SettingsJson);
+        var mergedConfiguration = ProviderSettingsMaskingHelper.MergeWithExistingSecrets(
+            request.Configuration,
+            existingValues,
+            sensitiveKeys);
+
+        var success = await providerManager.SaveProviderSettingsAsync(alias, mergedConfiguration, cancellationToken);
         if (!success)
         {
             return BadRequest("Failed to save provider settings.");
@@ -151,7 +162,12 @@ public class ExchangeRateProvidersApiController(
             return NotFound($"Provider '{alias}' not found.");
         }
 
-        var baseCurrency = _settings.StoreCurrencyCode;
+        var runtimeCurrency = storeSettingsService != null
+            ? (await storeSettingsService.GetRuntimeSettingsAsync(cancellationToken)).Merchello.StoreCurrencyCode
+            : null;
+        var baseCurrency = !string.IsNullOrWhiteSpace(runtimeCurrency)
+            ? runtimeCurrency
+            : _settings.StoreCurrencyCode;
         var response = new TestExchangeRateProviderResultDto
         {
             BaseCurrency = baseCurrency
@@ -169,7 +185,7 @@ public class ExchangeRateProvidersApiController(
             if (result.Success && result.Rates.Count > 0)
             {
                 // Return a sample of common currencies
-                var commonCurrencies = new[] { "EUR", "GBP", "JPY", "CAD", "AUD", "CHF", "CNY", "INR", "MXN", "BRL" };
+                var commonCurrencies = new[] { "USD", "EUR", "GBP", "JPY", "CAD", "AUD", "CHF", "CNY", "INR", "MXN", "BRL" };
                 response.SampleRates = result.Rates
                     .Where(r => commonCurrencies.Contains(r.Key, StringComparer.OrdinalIgnoreCase))
                     .OrderBy(r => Array.IndexOf(commonCurrencies, r.Key.ToUpperInvariant()))
@@ -244,23 +260,19 @@ public class ExchangeRateProvidersApiController(
     // Mapping Helpers
     // ============================================
 
-    private static ExchangeRateProviderDto MapToProviderDto(RegisteredExchangeRateProvider registered)
+    private static async Task<ExchangeRateProviderDto> MapToProviderDtoAsync(
+        RegisteredExchangeRateProvider registered,
+        CancellationToken cancellationToken)
     {
         var meta = registered.Metadata;
         Dictionary<string, string>? config = null;
 
-        // Parse configuration but mask sensitive values
         if (registered.Setting != null && !string.IsNullOrEmpty(registered.Setting.SettingsJson))
         {
-            try
-            {
-                config = JsonSerializer.Deserialize<Dictionary<string, string>>(registered.Setting.SettingsJson);
-                // Note: We could mask sensitive values here if needed
-            }
-            catch
-            {
-                // Ignore deserialization errors
-            }
+            var parsed = ProviderSettingsMaskingHelper.ParseSettingsAsStrings(registered.Setting.SettingsJson);
+            var fields = await registered.Provider.GetConfigurationFieldsAsync(cancellationToken);
+            var sensitiveKeys = ProviderSettingsMaskingHelper.GetSensitiveKeys(fields);
+            config = ProviderSettingsMaskingHelper.MaskSensitiveValues(parsed, sensitiveKeys);
         }
 
         return new ExchangeRateProviderDto

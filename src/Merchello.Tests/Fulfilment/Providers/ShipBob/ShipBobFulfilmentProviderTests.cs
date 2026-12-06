@@ -336,9 +336,9 @@ public class ShipBobFulfilmentProviderTests
         // Assert
         templates.ShouldNotBeEmpty();
         templates.ShouldContain(x => x.EventType == "order.shipped");
-        templates.ShouldContain(x => x.EventType == "order.delivered");
-        templates.ShouldContain(x => x.EventType == "order.cancelled");
-        templates.ShouldContain(x => x.EventType == "shipment.created");
+        templates.ShouldContain(x => x.EventType == "order.shipment.delivered");
+        templates.ShouldContain(x => x.EventType == "order.shipment.cancelled");
+        templates.ShouldContain(x => x.EventType == "order.shipment.exception");
     }
 
     [Fact]

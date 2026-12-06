@@ -1,0 +1,98 @@
+using Merchello.AI.Constants;
+using Merchello.AI.Security;
+using Merchello.Core.Products.Services.Interfaces;
+using Merchello.Core.Products.Services.Parameters;
+using Merchello.Core.Settings.Services.Interfaces;
+using Umbraco.AI.Core.Tools;
+
+namespace Merchello.AI.Tools;
+
+/// <summary>
+/// Searches Merchello products by name, SKU, price range, availability, or stock status.
+/// </summary>
+[AITool(
+    MerchelloAIConstants.Tools.SearchProducts,
+    "Search Merchello Products",
+    ScopeId = MerchelloAIConstants.ToolScopes.CatalogRead,
+    Tags = ["merchello", "products", "catalog", "search"])]
+public sealed class SearchProductsTool(
+    IMerchelloAIToolAuthorizer authorizer,
+    IProductService productService,
+    IMerchelloStoreSettingsService storeSettingsService) : AIToolBase<SearchProductsArgs>
+{
+    public override string Description =>
+        "Searches Merchello catalog products by name or SKU with optional stock status, availability, and price range filters. Returns product IDs, names, SKUs, price ranges, variant counts, and stock/purchase status.";
+
+    protected override string? DescribeInvocation(SearchProductsArgs args)
+        => string.IsNullOrWhiteSpace(args.Search)
+            ? "Listing Merchello products"
+            : $"Searching Merchello products for '{args.Search}'";
+
+    protected override async Task<object> ExecuteAsync(
+        SearchProductsArgs args,
+        CancellationToken cancellationToken = default)
+    {
+        if (!authorizer.CanAccessMerchello())
+        {
+            return MerchelloAIToolResults.Unauthorized();
+        }
+
+        var stockFilter = ProductStockStatusFilter.All;
+        if (!string.IsNullOrWhiteSpace(args.StockStatus)
+            && !Enum.TryParse(args.StockStatus, ignoreCase: true, out stockFilter))
+        {
+            return MerchelloAIToolResults.InvalidArgument(
+                $"Invalid stockStatus '{args.StockStatus}'. Valid values: All, InStock, LowStock, OutOfStock.");
+        }
+
+        var availabilityFilter = ProductAvailabilityFilter.All;
+        if (!string.IsNullOrWhiteSpace(args.Availability)
+            && !Enum.TryParse(args.Availability, ignoreCase: true, out availabilityFilter))
+        {
+            return MerchelloAIToolResults.InvalidArgument(
+                $"Invalid availability '{args.Availability}'. Valid values: All, Available, Unavailable.");
+        }
+
+        var runtime = await storeSettingsService.GetRuntimeSettingsAsync(cancellationToken);
+        var page = Math.Max(1, args.Page);
+        var pageSize = Math.Clamp(args.PageSize, 1, 50);
+
+        var results = await productService.QueryProductsSummary(
+            new ProductQueryParameters
+            {
+                Search = args.Search,
+                StockStatusFilter = stockFilter,
+                AvailabilityFilter = availabilityFilter,
+                MinPrice = args.MinPrice,
+                MaxPrice = args.MaxPrice,
+                LowStockThreshold = runtime.Merchello.LowStockThreshold,
+                CurrentPage = page,
+                AmountPerPage = pageSize
+            },
+            cancellationToken);
+
+        return new
+        {
+            currencyCode = runtime.Merchello.StoreCurrencyCode,
+            page = results.PageIndex,
+            totalPages = results.TotalPages,
+            totalItems = results.TotalItems,
+            items = results.Items.Select(p => new
+            {
+                productRootId = p.ProductRootId,
+                defaultVariantId = p.Id,
+                rootName = p.RootName,
+                sku = p.Sku,
+                price = p.Price,
+                minPrice = p.MinPrice,
+                maxPrice = p.MaxPrice,
+                variantCount = p.VariantCount,
+                productTypeName = p.ProductTypeName,
+                collectionNames = p.CollectionNames,
+                isDigitalProduct = p.IsDigitalProduct,
+                purchaseable = p.Purchaseable,
+                purchaseStatus = p.PurchaseStatusLabel
+            }).ToList()
+        };
+    }
+}

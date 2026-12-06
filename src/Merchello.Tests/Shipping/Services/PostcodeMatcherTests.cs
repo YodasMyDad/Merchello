@@ -884,4 +884,146 @@ public class PostcodeMatcherTests
     }
 
     #endregion
+
+    #region Audit Hardening Tests (Specificity, Sub-Districts, International Formats, Validation)
+
+    [Fact]
+    public void EvaluateRules_OverlappingUkOutcodeRanges_NarrowerRangeWinsRegardlessOfOrder()
+    {
+        var broadRule = CreateRule("GB", "IV1-IV63", PostcodeMatchType.OutcodeRange, PostcodeRuleAction.Surcharge, 10.00m);
+        var narrowRule = CreateRule("GB", "IV21-IV28", PostcodeMatchType.OutcodeRange, PostcodeRuleAction.Surcharge, 25.00m);
+
+        // Broad first, narrow second
+        var resultA = _matcher.EvaluateRules("IV25 2CD", "GB", [broadRule, narrowRule]);
+        resultA.Surcharge.ShouldBe(25.00m);
+        resultA.MatchedRule!.Pattern.ShouldBe("IV21-IV28");
+
+        // Narrow first, broad second
+        var resultB = _matcher.EvaluateRules("IV25 2CD", "GB", [narrowRule, broadRule]);
+        resultB.Surcharge.ShouldBe(25.00m);
+        resultB.MatchedRule!.Pattern.ShouldBe("IV21-IV28");
+
+        // Outside narrow range still hits broad range
+        var resultC = _matcher.EvaluateRules("IV10 1AA", "GB", [broadRule, narrowRule]);
+        resultC.Surcharge.ShouldBe(10.00m);
+        resultC.MatchedRule!.Pattern.ShouldBe("IV1-IV63");
+    }
+
+    [Fact]
+    public void EvaluateRules_OverlappingNumericRanges_NarrowerRangeWinsRegardlessOfOrder()
+    {
+        var broadRule = CreateRule("US", "99000-99999", PostcodeMatchType.NumericRange, PostcodeRuleAction.Surcharge, 10.00m);
+        var narrowRule = CreateRule("US", "99600-99799", PostcodeMatchType.NumericRange, PostcodeRuleAction.Surcharge, 25.00m);
+
+        var resultA = _matcher.EvaluateRules("99701", "US", [broadRule, narrowRule]);
+        resultA.Surcharge.ShouldBe(25.00m);
+        resultA.MatchedRule!.Pattern.ShouldBe("99600-99799");
+
+        var resultB = _matcher.EvaluateRules("99701", "US", [narrowRule, broadRule]);
+        resultB.Surcharge.ShouldBe(25.00m);
+        resultB.MatchedRule!.Pattern.ShouldBe("99600-99799");
+    }
+
+    [Theory]
+    [InlineData("SW1A-SW1H", "SW1A 1AA", true)]
+    [InlineData("SW1A-SW1H", "SW1D 2BB", true)]
+    [InlineData("SW1A-SW1H", "SW1H 0AA", true)]
+    [InlineData("SW1A-SW1H", "SW1J 1AA", false)]
+    [InlineData("SW1A-SW1H", "SW1Z 1AA", false)]
+    [InlineData("SW1A-SW1H", "SW1 1AA", false)]
+    [InlineData("SW1-SW10", "SW1A 1AA", true)]
+    [InlineData("SW1-SW10", "SW10 9ZZ", true)]
+    [InlineData("SW1-SW10", "SW11 1AA", false)]
+    [InlineData("IV1-IV28", "IV211", false)] // Malformed partial UK postcode without valid [0-9][A-Z]{2} incode
+    public void IsMatch_UkOutcodeRangeSubDistrictsAndMalformedInputs(string pattern, string postcode, bool expected)
+    {
+        var rule = CreateRule("GB", pattern, PostcodeMatchType.OutcodeRange);
+
+        var result = _matcher.IsMatch(postcode, rule);
+
+        result.ShouldBe(expected);
+    }
+
+    [Fact]
+    public void EvaluateRules_UkSubDistrictRangeBeatsDistrictRange()
+    {
+        var districtRange = CreateRule("GB", "SW1-SW10", PostcodeMatchType.OutcodeRange, PostcodeRuleAction.Surcharge, 5.00m);
+        var subDistrictRange = CreateRule("GB", "SW1A-SW1H", PostcodeMatchType.OutcodeRange, PostcodeRuleAction.Surcharge, 15.00m);
+
+        var result = _matcher.EvaluateRules("SW1A 1AA", "GB", [districtRange, subDistrictRange]);
+
+        result.Surcharge.ShouldBe(15.00m);
+        result.MatchedRule!.Pattern.ShouldBe("SW1A-SW1H");
+    }
+
+    [Fact]
+    public void EvaluateRules_PrefixSpecificityUsesNormalizedLength()
+    {
+        // "IV 21" has raw length 5 (space), normalized length 4 ("IV21");
+        // "IV211" has normalized length 5 -> must beat "IV 21"
+        var spacedPrefix = CreateRule("GB", "IV 21", PostcodeMatchType.Prefix, PostcodeRuleAction.Surcharge, 5.00m);
+        var longerNormalizedPrefix = CreateRule("GB", "IV211", PostcodeMatchType.Prefix, PostcodeRuleAction.Surcharge, 12.00m);
+
+        var result = _matcher.EvaluateRules("IV21 1AB", "GB", [spacedPrefix, longerNormalizedPrefix]);
+
+        result.Surcharge.ShouldBe(12.00m);
+        result.MatchedRule!.Pattern.ShouldBe("IV211");
+    }
+
+    [Fact]
+    public void EvaluateRules_EqualSpecificityAndAction_HigherSurchargeWinsDeterministically()
+    {
+        var lower = CreateRule("GB", "IM1", PostcodeMatchType.Prefix, PostcodeRuleAction.Surcharge, 5.00m);
+        var higher = CreateRule("GB", "IM 1", PostcodeMatchType.Prefix, PostcodeRuleAction.Surcharge, 12.00m);
+
+        _matcher.EvaluateRules("IM1 1AA", "GB", [lower, higher]).Surcharge.ShouldBe(12.00m);
+        _matcher.EvaluateRules("IM1 1AA", "GB", [higher, lower]).Surcharge.ShouldBe(12.00m);
+    }
+
+    [Theory]
+    [InlineData("SE", "11000-11999", "111 22", true)]        // Sweden spaced numeric postcode
+    [InlineData("CZ", "11000-11999", "110 00", true)]        // Czechia spaced numeric postcode
+    [InlineData("PL", "00001-00999", "00-001", true)]        // Poland hyphenated numeric postcode
+    [InlineData("JP", "1000000-1009999", "100-0001", true)]  // Japan hyphenated numeric postcode
+    [InlineData("US", "90000-91000", "90210-1234", true)]    // US ZIP+4 still matches 5-digit range
+    [InlineData("IT", "00100-00199", "185", false)]          // 3-digit code must NOT match 5-digit leading-zero range
+    [InlineData("IT", "00100-00199", "00185", true)]         // Exact 5-digit leading-zero code matches
+    [InlineData("US", "21000-20010", "20500", false)]        // Reversed range rejected
+    [InlineData("US", "-100-500", "200", false)]             // Negative range rejected
+    public void IsMatch_NumericRangeEdgeCasesAndInternationalFormats(string country, string pattern, string postcode, bool expected)
+    {
+        var rule = CreateRule(country, pattern, PostcodeMatchType.NumericRange);
+
+        var result = _matcher.IsMatch(postcode, rule);
+
+        result.ShouldBe(expected);
+    }
+
+    [Theory]
+    [InlineData(PostcodeMatchType.OutcodeRange, "IV21-IV28", true)]
+    [InlineData(PostcodeMatchType.OutcodeRange, "SW1A-SW1H", true)]
+    [InlineData(PostcodeMatchType.OutcodeRange, "IV28-IV21", false)]
+    [InlineData(PostcodeMatchType.OutcodeRange, "IV21-PA28", false)]
+    [InlineData(PostcodeMatchType.OutcodeRange, "SW1H-SW1A", false)]
+    [InlineData(PostcodeMatchType.OutcodeRange, "IV21IV28", false)]
+    [InlineData(PostcodeMatchType.NumericRange, "20010-21000", true)]
+    [InlineData(PostcodeMatchType.NumericRange, "21000-20010", false)]
+    [InlineData(PostcodeMatchType.NumericRange, "-100-500", false)]
+    [InlineData(PostcodeMatchType.NumericRange, "ABC-DEF", false)]
+    [InlineData(PostcodeMatchType.Prefix, "IV", true)]
+    [InlineData(PostcodeMatchType.Prefix, "   ", false)]
+    [InlineData(PostcodeMatchType.Exact, "IM1 1AA", true)]
+    [InlineData(PostcodeMatchType.Exact, "---", false)]
+    public void TryValidatePattern_ValidatesAllMatchTypes(PostcodeMatchType matchType, string pattern, bool expectedValid)
+    {
+        var isValid = PostcodeMatcher.TryValidatePattern(matchType, pattern, out var error);
+
+        isValid.ShouldBe(expectedValid);
+        if (!expectedValid)
+        {
+            error.ShouldNotBeNullOrWhiteSpace();
+        }
+    }
+
+    #endregion
 }

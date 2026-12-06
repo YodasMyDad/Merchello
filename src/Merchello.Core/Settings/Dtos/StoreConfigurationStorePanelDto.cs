@@ -23,4 +23,16 @@ public class StoreConfigurationStorePanelDto
     public bool ShowStockLevels { get; set; } = true;
 
     public int LowStockThreshold { get; set; } = 5;
+
+    public string StoreCurrencyCode { get; set; } = "USD";
+
+    public string? DefaultShippingCountry { get; set; }
+
+    public bool IsCurrencyLocked { get; set; }
+
+    public string StoreMode { get; set; } = "simple";
+
+    public Guid? DefaultWarehouseId { get; set; }
+
+    public bool SetupCompleted { get; set; }
 }

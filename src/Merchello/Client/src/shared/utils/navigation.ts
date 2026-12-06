@@ -68,18 +68,36 @@ export function navigateToOrdersList(): void {
 /** Entity type for outstanding workspace */
 export const OUTSTANDING_ENTITY_TYPE = "merchello-outstanding";
 
+/** Optional query parameters when navigating to the outstanding invoices list */
+export interface OutstandingListNavigationParams {
+  customerId?: string;
+  accountCustomersOnly?: boolean;
+}
+
 /**
  * Generate the URL to the outstanding invoices list.
  */
-export function getOutstandingListHref(): string {
-  return getMerchelloWorkspaceHref(OUTSTANDING_ENTITY_TYPE, "edit/outstanding");
+export function getOutstandingListHref(params?: OutstandingListNavigationParams): string {
+  const base = getMerchelloWorkspaceHref(OUTSTANDING_ENTITY_TYPE, "edit/outstanding");
+  if (!params) return base;
+
+  const query = new URLSearchParams();
+  if (params.customerId) {
+    query.set("customerId", params.customerId);
+  }
+  if (params.accountCustomersOnly !== undefined) {
+    query.set("accountCustomersOnly", String(params.accountCustomersOnly));
+  }
+
+  const queryString = query.toString();
+  return queryString ? `${base}?${queryString}` : base;
 }
 
 /**
  * Navigate programmatically to the outstanding invoices list using SPA routing.
  */
-export function navigateToOutstandingList(): void {
-  navigateToMerchelloWorkspace(OUTSTANDING_ENTITY_TYPE, "edit/outstanding");
+export function navigateToOutstandingList(params?: OutstandingListNavigationParams): void {
+  history.pushState({}, "", getOutstandingListHref(params));
 }
 
 /** Entity type for products workspace (list and detail share same type for tree selection) */
@@ -548,4 +566,43 @@ export function getUpsellsListHref(): string {
  */
 export function navigateToUpsellsList(): void {
   navigateToMerchelloWorkspace(UPSELLS_ENTITY_TYPE, "edit/upsells");
+}
+
+// ============================================
+// Setup, Settings, Shipping & Providers Navigation
+// ============================================
+
+export const ROOT_ENTITY_TYPE = "merchello-root";
+export const SHIPPING_ENTITY_TYPE = "merchello-shipping";
+export const PROVIDERS_ENTITY_TYPE = "merchello-providers";
+
+export function getStoreSettingsHref(): string {
+  return getMerchelloWorkspaceHref(ROOT_ENTITY_TYPE, "edit/root");
+}
+
+export function getSimpleShippingHref(): string {
+  return getMerchelloWorkspaceHref(SHIPPING_ENTITY_TYPE, "edit/shipping");
+}
+
+export function getProvidersViewHref(pathname: "payments" | "shipping" | "tax" | "fulfilment" | "exchange-rates" | "address-lookup"): string {
+  return getMerchelloWorkspaceHref(PROVIDERS_ENTITY_TYPE, `edit/providers/view/${pathname}`);
+}
+
+export function getChecklistTargetHref(target: string): string {
+  switch (target) {
+    case "settings":
+      return getStoreSettingsHref();
+    case "shipping":
+      return getSimpleShippingHref();
+    case "warehouses":
+      return getWarehousesListHref();
+    case "providers-tax":
+      return getProvidersViewHref("tax");
+    case "providers-payments":
+      return getProvidersViewHref("payments");
+    case "products":
+      return getProductsListHref();
+    default:
+      return `${MERCHELLO_SECTION_PATH}/dashboard/overview`;
+  }
 }

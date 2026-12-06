@@ -68,7 +68,7 @@ public class DownloadLink
     /// <summary>
     /// When the link was created.
     /// </summary>
-    public DateTime DateCreated { get; set; }
+    public DateTime DateCreated { get; set; } = DateTime.UtcNow;
 
     /// <summary>
     /// Returns true if the link is still valid (not expired and download limit not reached).

@@ -1,0 +1,391 @@
+using Merchello.Core.Accounting.Factories;
+using Merchello.Core.Accounting.Handlers;
+using Merchello.Core.Accounting.Handlers.Interfaces;
+using Merchello.Core.Accounting.Services;
+using Merchello.Core.Accounting.Services.Interfaces;
+using Merchello.Core.Actions;
+using Merchello.Core.Actions.Interfaces;
+using Merchello.Core.AddressLookup.Providers;
+using Merchello.Core.AddressLookup.Providers.Interfaces;
+using Merchello.Core.AddressLookup.Services;
+using Merchello.Core.AddressLookup.Services.Interfaces;
+using Merchello.Core.Caching.Refreshers;
+using Merchello.Core.Caching.Services;
+using Merchello.Core.Caching.Services.Interfaces;
+using Merchello.Core.Checkout.Factories;
+using Merchello.Core.Checkout.Services;
+using Merchello.Core.Checkout.Services.Interfaces;
+using Merchello.Core.Checkout.Strategies;
+using Merchello.Core.Checkout.Strategies.Interfaces;
+using Merchello.Core.Customers.Factories;
+using Merchello.Core.Customers.Services;
+using Merchello.Core.Customers.Services.Interfaces;
+using Merchello.Core.Data;
+using Merchello.Core.Data.Seeding;
+using Merchello.Core.Developer.Services;
+using Merchello.Core.Developer.Services.Interfaces;
+using Merchello.Core.Discounts.Factories;
+using Merchello.Core.Discounts.Services;
+using Merchello.Core.Discounts.Services.Calculators;
+using Merchello.Core.Discounts.Services.Interfaces;
+using Merchello.Core.Email;
+using Merchello.Core.Email.Attachments;
+using Merchello.Core.Email.Interfaces;
+using Merchello.Core.Email.Services;
+using Merchello.Core.Email.Services.Interfaces;
+using Merchello.Core.ExchangeRates.Providers;
+using Merchello.Core.ExchangeRates.Providers.Interfaces;
+using Merchello.Core.ExchangeRates.Services;
+using Merchello.Core.ExchangeRates.Services.Interfaces;
+using Merchello.Core.Fulfilment.Providers;
+using Merchello.Core.Fulfilment.Providers.Interfaces;
+using Merchello.Core.Fulfilment.Services;
+using Merchello.Core.Fulfilment.Services.Interfaces;
+using Merchello.Core.HealthChecks.Services;
+using Merchello.Core.HealthChecks.Services.Interfaces;
+using Merchello.Core.Locality.Factories;
+using Merchello.Core.Locality.Services;
+using Merchello.Core.Locality.Services.Interfaces;
+using Merchello.Core.Notifications;
+using Merchello.Core.Notifications.Interfaces;
+using Merchello.Core.Payments.Factories;
+using Merchello.Core.Payments.Providers;
+using Merchello.Core.Payments.Providers.Interfaces;
+using Merchello.Core.Payments.Services;
+using Merchello.Core.Payments.Services.Interfaces;
+using Merchello.Core.ProductFeeds.Factories;
+using Merchello.Core.ProductFeeds.Services;
+using Merchello.Core.ProductFeeds.Services.Interfaces;
+using Merchello.Core.Products.Factories;
+using Merchello.Core.Products.Services;
+using Merchello.Core.Products.Services.Interfaces;
+using Merchello.Core.ProductSync.Factories;
+using Merchello.Core.ProductSync.Services;
+using Merchello.Core.ProductSync.Services.Interfaces;
+using Merchello.Core.Protocols;
+using Merchello.Core.Protocols.Authentication;
+using Merchello.Core.Protocols.Authentication.Interfaces;
+using Merchello.Core.Protocols.Interfaces;
+using Merchello.Core.Protocols.Payments;
+using Merchello.Core.Protocols.Payments.Interfaces;
+using Merchello.Core.Protocols.Services;
+using Merchello.Core.Protocols.Services.Interfaces;
+using Merchello.Core.Protocols.UCP.Services;
+using Merchello.Core.Protocols.UCP.Services.Interfaces;
+using Merchello.Core.Protocols.Webhooks;
+using Merchello.Core.Protocols.Webhooks.Interfaces;
+using Merchello.Core.Reporting.Services;
+using Merchello.Core.Reporting.Services.Interfaces;
+using Merchello.Core.Settings.Services;
+using Merchello.Core.Settings.Services.Interfaces;
+using Merchello.Core.Shared.Extensions;
+using Merchello.Core.Shared.RateLimiting;
+using Merchello.Core.Shared.RateLimiting.Interfaces;
+using Merchello.Core.Shared.Reflection;
+using Merchello.Core.Shared.Services;
+using Merchello.Core.Shared.Services.Interfaces;
+using Merchello.Core.Shipping.Factories;
+using Merchello.Core.Shipping.Providers;
+using Merchello.Core.Shipping.Providers.Interfaces;
+using Merchello.Core.Shipping.Services;
+using Merchello.Core.Shipping.Services.Interfaces;
+using Merchello.Core.Storefront.Services;
+using Merchello.Core.Storefront.Services.Interfaces;
+using Merchello.Core.Suppliers.Factories;
+using Merchello.Core.Suppliers.Services;
+using Merchello.Core.Suppliers.Services.Interfaces;
+using Merchello.Core.Tax.Providers;
+using Merchello.Core.Tax.Providers.Interfaces;
+using Merchello.Core.Tax.Services;
+using Merchello.Core.Tax.Services.Interfaces;
+using Merchello.Core.Upsells.Factories;
+using Merchello.Core.Upsells.Services;
+using Merchello.Core.Upsells.Services.Interfaces;
+using Merchello.Core.Warehouses.Factories;
+using Merchello.Core.Warehouses.Services;
+using Merchello.Core.Warehouses.Services.Interfaces;
+using Merchello.Core.Webhooks.Services;
+using Merchello.Core.Webhooks.Services.Interfaces;
+using Merchello.Email.Services;
+using Merchello.Factories;
+using Merchello.Services;
+using Merchello.Tax.Services;
+using Microsoft.AspNetCore.Http;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
+using Umbraco.Cms.Core.DependencyInjection;
+using Umbraco.Extensions;
+
+namespace Merchello.DependencyInjection;
+
+internal static partial class MerchelloBuilderExtensions
+{
+    internal static IUmbracoBuilder AddMerchelloServices(this IUmbracoBuilder builder)
+    {
+        // =====================================================
+        // Infrastructure (Singletons)
+        // =====================================================
+
+        builder.Services.AddMemoryCache();
+
+        // Register Merchello cache refresher for distributed cache invalidation
+        builder.CacheRefreshers().Add<MerchelloCacheRefresher>();
+
+        builder.Services.TryAddSingleton<IHttpContextAccessor, HttpContextAccessor>();
+        builder.Services.AddSingleton<ICacheService, CacheService>();
+        builder.Services.AddSingleton<ICurrencyService, CurrencyService>();
+        builder.Services.AddSingleton<ICountryCurrencyMappingService, CountryCurrencyMappingService>();
+        builder.Services.AddSingleton<ILocalityCatalog, DefaultLocalityCatalog>();
+        builder.Services.AddSingleton<ILocalityCacheInvalidator, LocalityCacheInvalidator>();
+        builder.Services.AddSingleton<SlugHelper>();
+
+        // Real-time editing presence (SignalR)
+        builder.Services.AddSingleton<Presence.Services.Interfaces.IPresenceTrackingService, Presence.Services.PresenceTrackingService>();
+
+        // =====================================================
+        // Factories (Singletons - stateless object creators)
+        // =====================================================
+
+        // Checkout & Orders
+        builder.Services.AddSingleton<AddressFactory>();
+        builder.Services.AddSingleton<BasketFactory>();
+        builder.Services.AddSingleton<InvoiceFactory>();
+        builder.Services.AddSingleton<LineItemFactory>();
+        builder.Services.AddSingleton<OrderFactory>();
+        builder.Services.AddSingleton<PaymentFactory>();
+        builder.Services.AddSingleton<ShipmentFactory>();
+
+        // Products
+        builder.Services.AddSingleton<ProductRootFactory>();
+        builder.Services.AddSingleton<ProductFactory>();
+        builder.Services.AddSingleton<ProductTypeFactory>();
+        builder.Services.AddSingleton<ProductCollectionFactory>();
+        builder.Services.AddSingleton<ProductFilterGroupFactory>();
+        builder.Services.AddSingleton<ProductFilterFactory>();
+        builder.Services.AddSingleton<ProductOptionFactory>();
+        builder.Services.AddSingleton<ProductFeedFactory>();
+        builder.Services.AddSingleton<ProductSyncRunFactory>();
+        builder.Services.AddSingleton<ProductSyncIssueFactory>();
+
+        // Customers
+        builder.Services.AddSingleton<CustomerFactory>();
+        builder.Services.AddSingleton<CustomerSegmentFactory>();
+
+        // Discounts
+        builder.Services.AddSingleton<DiscountFactory>();
+
+        // Upsells
+        builder.Services.AddSingleton<UpsellFactory>();
+
+        // Other
+        builder.Services.AddSingleton<ShippingOptionFactory>();
+        builder.Services.AddSingleton<SupplierFactory>();
+        builder.Services.AddSingleton<TaxGroupFactory>();
+        builder.Services.AddSingleton<WarehouseFactory>();
+
+        // =====================================================
+        // Services (Scoped - use DbContext)
+        // =====================================================
+
+        // Checkout & Orders
+        builder.Services.AddScoped<IBasketCalculationService, BasketCalculationService>();
+        builder.Services.AddScoped<IOrderConfirmationService, OrderConfirmationService>();
+        builder.Services.AddScoped<ICheckoutProtocolStateService, CheckoutProtocolStateService>();
+        builder.Services.AddScoped<ICheckoutService, CheckoutService>();
+        builder.Services.AddScoped(sp => new Lazy<ICheckoutService>(() => sp.GetRequiredService<ICheckoutService>()));
+        builder.Services.AddScoped<ICheckoutDiscountService, CheckoutDiscountService>();
+        builder.Services.AddScoped(sp => new Lazy<ICheckoutDiscountService>(() => sp.GetRequiredService<ICheckoutDiscountService>()));
+        builder.Services.AddScoped<ICheckoutSessionService, CheckoutSessionService>();
+        builder.Services.AddScoped<ICheckoutValidator, CheckoutValidator>();
+        builder.Services.AddScoped<IInvoiceService, InvoiceService>();
+        builder.Services.AddScoped<IInvoiceEditService, InvoiceEditService>();
+        builder.Services.AddScoped<IInvoiceReminderService, InvoiceReminderService>();
+        builder.Services.AddScoped<IUnpaidInvoiceExpirationService, UnpaidInvoiceExpirationService>();
+        builder.Services.AddScoped<ILineItemService, LineItemService>();
+        builder.Services.AddScoped<IOrderStatusHandler, DefaultOrderStatusHandler>();
+        builder.Services.AddScoped<IOrderGroupingStrategyResolver, OrderGroupingStrategyResolver>();
+        builder.Services.AddScoped<DefaultOrderGroupingStrategy>();
+        builder.Services.AddScoped<IActionResolver, ActionResolver>();
+        builder.Services.AddScoped<IAbandonedCheckoutService, AbandonedCheckoutService>();
+
+        // Customers
+        builder.Services.AddScoped<ICustomerService, CustomerService>();
+        builder.Services.AddScoped<ICustomerSegmentService, CustomerSegmentService>();
+        builder.Services.AddScoped<ISegmentCriteriaEvaluator, SegmentCriteriaEvaluator>();
+
+        // Discounts
+        builder.Services.AddScoped<IDiscountService, DiscountService>();
+        builder.Services.AddScoped<IDiscountRuleNameResolver, DiscountRuleNameResolver>();
+        builder.Services.AddScoped<IDiscountEngine, DiscountEngine>();
+        builder.Services.AddScoped<IBuyXGetYCalculator, BuyXGetYCalculator>();
+
+        // Upsells
+        builder.Services.AddScoped<IUpsellService, UpsellService>();
+        builder.Services.AddScoped<IUpsellRuleNameResolver, UpsellRuleNameResolver>();
+        builder.Services.AddScoped<IUpsellEngine, UpsellEngine>();
+        builder.Services.AddScoped<IUpsellContextBuilder, UpsellContextBuilder>();
+        builder.Services.AddSingleton<IUpsellAnalyticsService, UpsellAnalyticsService>();
+        builder.Services.AddScoped<IPostPurchaseUpsellService, PostPurchaseUpsellService>();
+
+        // Products & Inventory
+        builder.Services.AddScoped<IProductService, ProductService>();
+        builder.Services.AddScoped<IProductFilterService, ProductFilterService>();
+        builder.Services.AddScoped<IProductTypeService, ProductTypeService>();
+        builder.Services.AddScoped<IProductCollectionService, ProductCollectionService>();
+        builder.Services.AddScoped<IGoogleShoppingCategoryService, GoogleShoppingCategoryService>();
+        builder.Services.AddScoped<IInventoryService, InventoryService>();
+        builder.Services.AddScoped<IProductFeedService, ProductFeedService>();
+        builder.Services.AddScoped<IGoogleProductFeedGenerator, GoogleProductFeedGenerator>();
+        builder.Services.AddScoped<IGooglePromotionFeedGenerator, GooglePromotionFeedGenerator>();
+        builder.Services.AddScoped<IProductFeedResolverRegistry, ProductFeedResolverRegistry>();
+        builder.Services.AddScoped<IProductFeedMediaUrlResolver, ProductFeedMediaUrlResolver>();
+        builder.Services.AddScoped<IProductFeedValueResolver, ProductFeedSupplierResolver>();
+        builder.Services.AddScoped<IProductFeedValueResolver, ProductFeedStockStatusResolver>();
+        builder.Services.AddScoped<IProductFeedValueResolver, ProductFeedOnSaleResolver>();
+        builder.Services.AddScoped<IProductFeedValueResolver, ProductFeedProductTypeResolver>();
+        builder.Services.AddScoped<IProductFeedValueResolver, ProductFeedCollectionsResolver>();
+        builder.Services.AddScoped<IGoogleAutoDiscountService, GoogleAutoDiscountService>();
+        builder.Services.AddScoped<IShopifyCsvMapper, ShopifyCsvMapper>();
+        builder.Services.AddScoped<IShopifyCsvImportValidator, ShopifyCsvImportValidator>();
+        builder.Services.AddScoped<IProductSyncArtifactService, ProductSyncArtifactService>();
+        builder.Services.AddScoped<IProductSyncService, ProductSyncService>();
+
+        // Digital Products
+        builder.Services.AddSingleton<Core.DigitalProducts.Factories.DownloadLinkFactory>();
+        builder.Services.AddScoped<Core.DigitalProducts.Services.Interfaces.IDigitalProductService, Core.DigitalProducts.Services.DigitalProductService>();
+
+        // Payments
+        builder.Services.AddScoped<IPaymentProviderManager, PaymentProviderManager>();
+        builder.Services.AddScoped<IPaymentService, PaymentService>();
+        builder.Services.AddScoped<IPaymentLinkService, PaymentLinkService>();
+        builder.Services.AddScoped<ISavedPaymentMethodService, SavedPaymentMethodService>();
+        builder.Services.AddSingleton<SavedPaymentMethodFactory>();
+        builder.Services.AddScoped<IWebhookSecurityService, WebhookSecurityService>();
+        builder.Services.AddScoped<IPaymentIdempotencyService, PaymentIdempotencyService>();
+
+        // Shared Services
+        builder.Services.AddSingleton<IRateLimiter, AtomicRateLimiter>();
+        builder.Services.AddSingleton<ISeedDataInstallationState, SeedDataInstallationState>();
+        builder.Services.AddScoped<Filters.CheckoutExceptionFilter>();
+
+        // Shipping
+        builder.Services.AddScoped<IShippingProviderManager, ShippingProviderManager>();
+        builder.Services.AddScoped<IShippingQuoteService, ShippingQuoteService>();
+        builder.Services.AddScoped<IShippingService, ShippingService>();
+        builder.Services.AddScoped<IShippingOptionService, ShippingOptionService>();
+        builder.Services.AddScoped<IShippingOptionEligibilityService, ShippingOptionEligibilityService>();
+        builder.Services.AddScoped<IShipmentService, ShipmentService>();
+        builder.Services.AddScoped<IWarehouseProviderConfigService, WarehouseProviderConfigService>();
+        builder.Services.AddSingleton<IShippingCostResolver, ShippingCostResolver>();
+        builder.Services.AddSingleton<IPostcodeMatcher, PostcodeMatcher>();
+
+        // Fulfilment
+        builder.Services.AddScoped<IFulfilmentProviderManager, FulfilmentProviderManager>();
+        builder.Services.AddScoped<IFulfilmentService, FulfilmentService>();
+        builder.Services.AddScoped<IFulfilmentSubmissionService, FulfilmentSubmissionService>();
+        builder.Services.AddScoped<IFulfilmentSyncService, FulfilmentSyncService>();
+        builder.Services.AddSingleton<Core.Fulfilment.Providers.SupplierDirect.Csv.SupplierDirectCsvGenerator>();
+        builder.Services.AddSingleton<Core.Fulfilment.Providers.SupplierDirect.Transport.IFtpClientFactory, Core.Fulfilment.Providers.SupplierDirect.Transport.FtpClientFactory>();
+
+        // Tax
+        builder.Services.AddScoped<ITaxService, TaxService>();
+        builder.Services.AddScoped<ITaxProviderManager, TaxProviderManager>();
+        builder.Services.AddScoped<ITaxOrchestrationService, TaxOrchestrationService>();
+        builder.Services.AddSingleton<ITaxCalculationService, TaxCalculationService>();
+        builder.Services.AddSingleton<IProviderSettingsProtector, DataProtectionProviderSettingsProtector>();
+
+        // Address Lookup
+        builder.Services.AddScoped<IAddressLookupProviderManager, AddressLookupProviderManager>();
+        builder.Services.AddScoped<IAddressLookupService, AddressLookupService>();
+
+        // Warehouses & Suppliers
+        builder.Services.AddScoped<IWarehouseService, WarehouseService>();
+        builder.Services.AddScoped<ISupplierService, SupplierService>();
+
+        // Locality & Locations
+        builder.Services.AddScoped<ILocationsService, LocationsService>();
+
+        // Storefront
+        builder.Services.AddScoped<IStorefrontContextService, StorefrontContextService>();
+        builder.Services.AddScoped<ICurrencyConversionService, CurrencyConversionService>();
+
+        // Exchange Rates
+        builder.Services.AddScoped<IExchangeRateProviderManager, ExchangeRateProviderManager>();
+        builder.Services.AddScoped<IExchangeRateCache, ExchangeRateCache>();
+
+        // Reporting
+        builder.Services.AddScoped<IReportingService, ReportingService>();
+
+        // Health Checks
+        builder.Services.AddScoped<IHealthCheckService, HealthCheckService>();
+
+        // Webhooks
+        builder.Services.AddSingleton<IWebhookTopicRegistry, WebhookTopicRegistry>();
+        builder.Services.AddScoped<IWebhookDispatcher, WebhookDispatcher>();
+        builder.Services.AddScoped<IWebhookService, WebhookService>();
+
+        // Email
+        builder.Services.AddSingleton<IEmailTopicRegistry, EmailTopicRegistry>();
+        builder.Services.AddSingleton<IEmailTokenResolver, EmailTokenResolver>();
+        builder.Services.AddSingleton<IEmailTemplateDiscoveryService, EmailTemplateDiscoveryService>();
+        builder.Services.AddSingleton<IMjmlCompiler, MjmlCompiler>();
+        builder.Services.AddScoped<IEmailAttachmentResolver, EmailAttachmentResolver>();
+        builder.Services.AddSingleton<IEmailAttachmentStorageService, EmailAttachmentStorageService>();
+        builder.Services.AddScoped<IEmailConfigurationService, EmailConfigurationService>();
+        builder.Services.AddScoped<IEmailTemplateRenderer, EmailRazorViewRenderer>();
+        builder.Services.AddSingleton<ISampleNotificationFactory, SampleNotificationFactory>();
+        builder.Services.AddScoped<IEmailService, EmailService>();
+
+        // PDF & Statements
+        builder.Services.AddSingleton<IPdfService, PdfService>();
+        builder.Services.AddScoped<IStatementService, StatementService>();
+
+        // Other Scoped
+        builder.Services.AddScoped<DbSeeder>();
+        builder.Services.AddScoped<IMerchelloStoreSettingsService, MerchelloStoreSettingsService>();
+        builder.Services.AddScoped<IStoreSetupService, StoreSetupService>();
+        builder.Services.AddSingleton<ExtensionManager>();
+        builder.Services.AddScoped<IMerchelloNotificationPublisher, MerchelloNotificationPublisher>();
+
+        // Developer Tools
+        builder.Services.AddScoped<INotificationDiscoveryService, NotificationDiscoveryService>();
+
+        // Protocols
+        builder.Services.AddScoped<ICommerceProtocolManager, CommerceProtocolManager>();
+        builder.Services.AddScoped<IPaymentHandlerExporter, PaymentHandlerExporter>();
+        builder.Services.AddSingleton<ISigningKeyStore, SigningKeyStore>();
+        builder.Services.AddScoped<IWebhookSigner, WebhookSigner>();
+        builder.Services.AddScoped<IUcpHttpMessageSigner, UcpHttpMessageSigner>();
+        builder.Services.AddScoped<IProtocolSessionStore, ProtocolSessionStore>();
+        builder.Services.AddScoped<IUcpIdempotencyStore, UcpIdempotencyStore>();
+        builder.Services.AddScoped<IUcpOrderMapper, UcpOrderMapper>();
+        builder.Services.AddScoped<IUcpCatalogService, UcpCatalogService>();
+        builder.Services.AddScoped<IUcpAgentProfileService, UcpAgentProfileService>();
+        builder.Services.AddScoped<IUcpFlowTestService, UcpFlowTestService>();
+        builder.Services.AddScoped<IAgentAuthenticator, UcpAgentAuthenticator>();
+        // UCPProtocolAdapter is auto-discovered by ExtensionManager (implements ICommerceProtocolAdapter)
+
+        // =====================================================
+        // Web Services (require ASP.NET Core / Umbraco Web)
+        // =====================================================
+
+        builder.Services.AddScoped<ICheckoutMemberService, CheckoutMemberService>();
+        builder.Services.AddScoped<ICheckoutDtoMapper, CheckoutDtoMapper>();
+        builder.Services.AddScoped<IStorefrontDtoMapper, StorefrontDtoMapper>();
+        builder.Services.AddScoped<ICheckoutPaymentGuardService, CheckoutPaymentGuardService>();
+        builder.Services.AddScoped<ICheckoutExpressPaymentService, CheckoutExpressPaymentService>();
+        builder.Services.AddScoped<ICheckoutSavedPaymentService, CheckoutSavedPaymentService>();
+        builder.Services.AddScoped<ICheckoutPaymentsOrchestrationService, CheckoutPaymentsOrchestrationService>();
+        builder.Services.AddScoped<ICheckoutStateService, CheckoutStateService>();
+        builder.Services.AddScoped<IOrdersDtoMapper, OrdersDtoMapper>();
+        builder.Services.AddScoped<IOrdersRequestMapper, OrdersRequestMapper>();
+        builder.Services.AddScoped<IMediaUrlResolver, MediaUrlResolver>();
+
+        // Front-End Rendering
+        builder.Services.AddScoped<MerchelloPublishedElementFactory>();
+        builder.Services.AddScoped<IMerchelloViewModelFactory, MerchelloViewModelFactory>();
+        builder.Services.AddScoped<IRichTextRenderer, RichTextRenderer>();
+
+        return builder;
+    }
+}

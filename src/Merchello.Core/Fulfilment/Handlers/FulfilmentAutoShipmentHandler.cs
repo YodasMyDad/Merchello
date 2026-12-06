@@ -1,8 +1,11 @@
+using Merchello.Core;
 using Merchello.Core.Accounting.Models;
 using Merchello.Core.Data;
 using Merchello.Core.Fulfilment.Notifications;
 using Merchello.Core.Fulfilment.Providers.Interfaces;
 using Merchello.Core.Notifications;
+using Merchello.Core.Shared.Extensions;
+using Merchello.Core.Shipping.Models;
 using Merchello.Core.Shipping.Services.Interfaces;
 using Merchello.Core.Shipping.Services.Parameters;
 using Microsoft.EntityFrameworkCore;
@@ -50,12 +53,12 @@ public class FulfilmentAutoShipmentHandler(
                 return;
             }
 
-            // Idempotency check: does a shipment already exist for this order?
+            // Idempotency check: does an active (non-cancelled) shipment already exist for this order?
             using var checkScope = efCoreScopeProvider.CreateScope();
             var existingShipments = await checkScope.ExecuteWithContextAsync(async db =>
                 await db.Shipments
                     .AsNoTracking()
-                    .AnyAsync(s => s.OrderId == order.Id, ct));
+                    .AnyAsync(s => s.OrderId == order.Id && s.Status != ShipmentStatus.Cancelled, ct));
             checkScope.Complete();
 
             if (existingShipments)
@@ -82,9 +85,9 @@ public class FulfilmentAutoShipmentHandler(
                 return;
             }
 
-            // Build line items to ship (all product line items)
+            // Build line items to ship (physical product and custom line items only)
             var lineItemsToShip = orderWithItems.LineItems
-                .Where(li => li.LineItemType == LineItemType.Product)
+                .Where(li => li.LineItemType is LineItemType.Product or LineItemType.Custom && !IsDigitalLineItem(li))
                 .ToDictionary(li => li.Id, li => li.Quantity);
 
             if (lineItemsToShip.Count == 0)
@@ -124,4 +127,8 @@ public class FulfilmentAutoShipmentHandler(
             logger.LogError(ex, "Error creating auto-shipment for order {OrderId}", order.Id);
         }
     }
+
+    private static bool IsDigitalLineItem(LineItem lineItem) =>
+        lineItem.ExtendedData.TryGetValue(Constants.ExtendedDataKeys.IsDigital, out var val) &&
+        val.UnwrapJsonElement() is true or "true" or "True";
 }

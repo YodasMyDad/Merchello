@@ -14,6 +14,7 @@ using Merchello.Core.Settings.Services.Interfaces;
 using Merchello.Core.Shared.Models;
 using Merchello.Core.Shared.Security;
 using Microsoft.AspNetCore.Http;
+using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 
@@ -22,11 +23,12 @@ namespace Merchello.Core.Protocols.UCP.Services;
 public class UcpFlowTestService(
     ICommerceProtocolManager protocolManager,
     ISigningKeyStore signingKeyStore,
-    IWebhookSigner webhookSigner,
+    IUcpHttpMessageSigner httpMessageSigner,
     IHttpClientFactory httpClientFactory,
     IOptions<ProtocolSettings> protocolSettings,
     IOptions<MerchelloSettings> merchelloSettings,
     IMerchelloStoreSettingsService storeSettingsService,
+    IHostEnvironment hostEnvironment,
     ILogger<UcpFlowTestService> logger) : IUcpFlowTestService
 {
     private const string AdapterMode = "adapter";
@@ -39,6 +41,7 @@ public class UcpFlowTestService(
 
     private static readonly JsonSerializerOptions SnapshotJsonOptions = new()
     {
+        PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
         DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull
     };
 
@@ -47,12 +50,13 @@ public class UcpFlowTestService(
         var strictAvailability = await ResolveStrictAvailabilityAsync(ct);
         var agentId = NormalizeAgentId(null);
         var configuredBaseUrl = await ResolveConfiguredPublicBaseUrlAsync(ct);
+        var effectiveUcp = await ResolveEffectiveUcpSettingsAsync(ct);
 
         return new UcpFlowDiagnosticsDto
         {
-            ProtocolVersion = _protocolSettings.Ucp.Version,
-            Capabilities = GetConfiguredCapabilities(),
-            Extensions = GetConfiguredExtensions(),
+            ProtocolVersion = effectiveUcp.Version,
+            Capabilities = GetConfiguredCapabilities(effectiveUcp),
+            Extensions = GetConfiguredExtensions(effectiveUcp),
             RequireHttps = _protocolSettings.RequireHttps,
             MinimumTlsVersion = _protocolSettings.MinimumTlsVersion,
             PublicBaseUrl = NormalizeOriginalBaseUrl(configuredBaseUrl),
@@ -164,10 +168,9 @@ public class UcpFlowTestService(
             dryRunSkipExecution: isDryRun,
             dryRunResponseData: new
             {
-                sessionId = safeSessionId,
+                id = safeSessionId,
                 message = "Dry run enabled. /complete was not executed and no order was created.",
-                paymentHandlerId = payload.PaymentHandlerId,
-                paymentInstrument = payload.PaymentInstrument
+                payment = payload.Payment
             },
             adapterExecutor: (adapter, agent, token) => adapter.CompleteSessionAsync(safeSessionId, payload, agent, token),
             ct: ct);
@@ -185,7 +188,7 @@ public class UcpFlowTestService(
             strictPath: $"/api/v1/checkout-sessions/{Uri.EscapeDataString(safeSessionId)}/cancel",
             strictPayload: null,
             strictTransactional: true,
-            strictRequiresIdempotency: false,
+            strictRequiresIdempotency: true,
             dryRun: false,
             dryRunSkipExecution: false,
             dryRunResponseData: null,
@@ -212,6 +215,7 @@ public class UcpFlowTestService(
             adapterExecutor: (adapter, agent, token) => adapter.GetOrderAsync(safeOrderId, agent, token),
             ct: ct);
     }
+
     private async Task<UcpFlowStepResultDto> ExecuteStepAsync(
         string step,
         string? modeRequestedRaw,
@@ -231,6 +235,7 @@ public class UcpFlowTestService(
         var timestampUtc = DateTime.UtcNow;
         var modeRequested = NormalizeMode(modeRequestedRaw);
         var strictAvailability = await ResolveStrictAvailabilityAsync(ct);
+        var effectiveUcp = await ResolveEffectiveUcpSettingsAsync(ct);
         var modeExecuted = modeRequested;
         string? fallbackReason = null;
 
@@ -246,7 +251,7 @@ public class UcpFlowTestService(
 
         var agentId = NormalizeAgentId(requestedAgentId);
         var agentProfileUrl = BuildSimulatedAgentProfileUrl(strictAvailability.EffectiveBaseUrl, agentId);
-        var agentIdentity = BuildAgentIdentity(agentId, agentProfileUrl);
+        var agentIdentity = BuildAgentIdentity(agentProfileUrl, effectiveUcp);
 
         var requestBody = SerializeSnapshotBody(strictPayload);
         var requestSnapshot = new UcpFlowRequestSnapshotDto
@@ -308,6 +313,7 @@ public class UcpFlowTestService(
                     strictTransactional,
                     strictRequiresIdempotency,
                     agentProfileUrl,
+                    effectiveUcp.Version,
                     ct);
 
                 requestSnapshot.Headers = strictResult.RequestHeaders;
@@ -321,7 +327,9 @@ public class UcpFlowTestService(
 
                 var responseData = DeserializeResponseData(strictResult.ResponseBody);
                 var success = strictResult.StatusCode is >= 200 and < 300;
-                var (errorCode, errorMessage) = ExtractError(strictResult.ResponseBody);
+                var (errorCode, errorMessage) = success
+                    ? (null, null)
+                    : ExtractError(strictResult.ResponseBody);
 
                 stopwatch.Stop();
 
@@ -341,15 +349,16 @@ public class UcpFlowTestService(
                     errorCode,
                     errorMessage);
             }
-            catch (Exception ex)
+            catch (Exception ex) when (ex is not OperationCanceledException)
             {
                 logger.LogWarning(ex, "UCP strict flow test step {Step} failed", step);
 
+                const string safeMessage = "Strict HTTP request failed. Verify HTTPS endpoint reachability and check server logs for details.";
                 var responseSnapshot = new UcpFlowResponseSnapshotDto
                 {
-                    StatusCode = StatusCodes.Status500InternalServerError,
+                    StatusCode = StatusCodes.Status502BadGateway,
                     Headers = [],
-                    Body = ex.Message,
+                    Body = SerializeSnapshotBody(new { code = "strict_http_error", content = safeMessage }),
                     TimestampUtc = DateTime.UtcNow
                 };
 
@@ -369,18 +378,19 @@ public class UcpFlowTestService(
                     responseSnapshot,
                     responseData: null,
                     errorCode: "strict_http_error",
-                    errorMessage: ex.Message);
+                    errorMessage: safeMessage);
             }
         }
 
         var adapter = await ResolveUcpAdapterAsync(ct);
         if (adapter == null)
         {
+            const string missingAdapterMessage = "UCP protocol adapter is not available.";
             var responseSnapshot = new UcpFlowResponseSnapshotDto
             {
                 StatusCode = StatusCodes.Status404NotFound,
                 Headers = [],
-                Body = "UCP protocol adapter is not available.",
+                Body = SerializeSnapshotBody(new { code = "adapter_not_available", content = missingAdapterMessage }),
                 TimestampUtc = DateTime.UtcNow
             };
 
@@ -400,7 +410,7 @@ public class UcpFlowTestService(
                 responseSnapshot,
                 responseData: null,
                 errorCode: "adapter_not_available",
-                errorMessage: "UCP protocol adapter is not available.");
+                errorMessage: missingAdapterMessage);
         }
 
         try
@@ -410,8 +420,9 @@ public class UcpFlowTestService(
                 ? adapterResponse.Data
                 : new
                 {
-                    error = adapterResponse.Error?.Code,
-                    message = adapterResponse.Error?.Message,
+                    code = adapterResponse.Error?.Code ?? "invalid",
+                    content = adapterResponse.Error?.Message ?? "An error occurred.",
+                    continue_url = adapterResponse.Error?.ContinueUrl,
                     details = adapterResponse.Error?.Details
                 };
 
@@ -442,15 +453,16 @@ public class UcpFlowTestService(
                 adapterResponse.Error?.Code,
                 adapterResponse.Error?.Message);
         }
-        catch (Exception ex)
+        catch (Exception ex) when (ex is not OperationCanceledException)
         {
             logger.LogWarning(ex, "UCP adapter flow test step {Step} failed", step);
 
+            const string safeMessage = "Adapter execution failed unexpectedly. Check server logs for details.";
             var responseSnapshot = new UcpFlowResponseSnapshotDto
             {
                 StatusCode = StatusCodes.Status500InternalServerError,
                 Headers = [],
-                Body = ex.Message,
+                Body = SerializeSnapshotBody(new { code = "adapter_execution_error", content = safeMessage }),
                 TimestampUtc = DateTime.UtcNow
             };
 
@@ -470,7 +482,7 @@ public class UcpFlowTestService(
                 responseSnapshot,
                 responseData: null,
                 errorCode: "adapter_execution_error",
-                errorMessage: ex.Message);
+                errorMessage: safeMessage);
         }
     }
 
@@ -483,6 +495,7 @@ public class UcpFlowTestService(
         bool includeTransactionalHeaders,
         bool requiresIdempotency,
         string agentProfileUrl,
+        string ucpVersion,
         CancellationToken ct)
     {
         if (string.IsNullOrWhiteSpace(effectiveBaseUrl))
@@ -490,27 +503,40 @@ public class UcpFlowTestService(
             throw new InvalidOperationException("Strict mode cannot execute without an effective base URL.");
         }
 
-        var requestHeaders = await BuildStrictRequestHeadersAsync(
-            step,
-            requestBody,
-            includeTransactionalHeaders,
-            requiresIdempotency,
-            agentProfileUrl,
-            ct);
-
         var url = BuildStrictUrl(effectiveBaseUrl, strictPath);
         using var request = new HttpRequestMessage(method, url);
         request.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("application/json"));
+        request.Headers.TryAddWithoutValidation(ProtocolHeaders.UcpAgent, BuildAgentHeader(agentProfileUrl, ucpVersion));
+        request.Headers.TryAddWithoutValidation("User-Agent", $"Merchello-UCP-FlowTester/{ucpVersion}");
 
-        foreach (var header in requestHeaders)
-        {
-            request.Headers.TryAddWithoutValidation(header.Key, header.Value);
-        }
-
+        byte[] payloadBytes = [];
         if (!string.IsNullOrWhiteSpace(requestBody))
         {
-            request.Content = new StringContent(requestBody, Encoding.UTF8, "application/json");
+            payloadBytes = Encoding.UTF8.GetBytes(requestBody);
+            request.Content = new ByteArrayContent(payloadBytes);
+            request.Content.Headers.ContentType = new MediaTypeHeaderValue("application/json")
+            {
+                CharSet = "utf-8"
+            };
         }
+
+        if (includeTransactionalHeaders)
+        {
+            var requestId = Guid.NewGuid().ToString();
+            request.Headers.TryAddWithoutValidation(ProtocolHeaders.RequestId, requestId);
+
+            if (requiresIdempotency)
+            {
+                request.Headers.TryAddWithoutValidation(
+                    ProtocolHeaders.IdempotencyKey,
+                    $"ucp-flow-test:{step}:{requestId}");
+            }
+
+            var keyId = await signingKeyStore.GetCurrentKeyIdAsync(ct);
+            await httpMessageSigner.SignRequestAsync(request, payloadBytes, keyId, ct);
+        }
+
+        var requestHeaders = CollectRequestHeaders(request);
 
         var client = httpClientFactory.CreateClient(StrictHttpClientName);
         using var response = await client.SendAsync(request, ct);
@@ -520,39 +546,6 @@ public class UcpFlowTestService(
         return (requestHeaders, responseHeaders, (int)response.StatusCode, responseBody);
     }
 
-    private async Task<Dictionary<string, string>> BuildStrictRequestHeadersAsync(
-        string step,
-        string requestBody,
-        bool includeTransactionalHeaders,
-        bool requiresIdempotency,
-        string agentProfileUrl,
-        CancellationToken ct)
-    {
-        var headers = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
-        {
-            [ProtocolHeaders.UcpAgent] = BuildAgentHeader(agentProfileUrl),
-            ["User-Agent"] = "Merchello-UCP-FlowTester/1.0"
-        };
-
-        if (!includeTransactionalHeaders)
-        {
-            return headers;
-        }
-
-        var requestId = Guid.NewGuid().ToString();
-        headers[ProtocolHeaders.RequestId] = requestId;
-
-        if (requiresIdempotency)
-        {
-            headers[ProtocolHeaders.IdempotencyKey] = $"ucp-flow-test:{step}:{requestId}";
-        }
-
-        var keyId = await signingKeyStore.GetCurrentKeyIdAsync(ct);
-        var signature = await webhookSigner.SignAsync(requestBody, keyId, ct);
-        headers[ProtocolHeaders.RequestSignature] = signature;
-
-        return headers;
-    }
     private async Task<ICommerceProtocolAdapter?> ResolveUcpAdapterAsync(CancellationToken ct)
     {
         await protocolManager.GetAdaptersAsync(ct);
@@ -562,6 +555,15 @@ public class UcpFlowTestService(
     private async Task<(bool Available, string? Reason, string? EffectiveBaseUrl)> ResolveStrictAvailabilityAsync(CancellationToken ct)
     {
         var effectiveBaseUrl = await ResolveEffectiveBaseUrlAsync(ct);
+
+        if (!hostEnvironment.IsDevelopment())
+        {
+            return (
+                false,
+                "Strict mode uses the local development test-agent profile endpoint (/.well-known/ucp-test-agent/{agentId}), which is only enabled in the Development environment.",
+                effectiveBaseUrl);
+        }
+
         if (string.IsNullOrWhiteSpace(effectiveBaseUrl))
         {
             return (false, "No effective public base URL is configured.", null);
@@ -690,8 +692,8 @@ public class UcpFlowTestService(
             ? DefaultAgentId
             : requestedAgentId.Trim();
 
-    private string BuildAgentHeader(string agentProfileUrl)
-        => $"profile=\"{agentProfileUrl}\", version=\"{_protocolSettings.Ucp.Version}\"";
+    private static string BuildAgentHeader(string agentProfileUrl, string version)
+        => $"profile=\"{agentProfileUrl}\", version=\"{version}\"";
 
     private static string BuildSimulatedAgentProfileUrl(string? effectiveBaseUrl, string agentId)
     {
@@ -702,19 +704,37 @@ public class UcpFlowTestService(
         return $"{root}/.well-known/ucp-test-agent/{Uri.EscapeDataString(agentId)}";
     }
 
-    private static AgentIdentity BuildAgentIdentity(string agentId, string agentProfileUrl)
+    private static AgentIdentity BuildAgentIdentity(string agentProfileUrl, UcpSettings effectiveUcp)
     {
+        var caps = new List<string>();
+        var versions = new Dictionary<string, IReadOnlyList<string>>(StringComparer.OrdinalIgnoreCase);
+
+        void AddCap(string name)
+        {
+            caps.Add(name);
+            versions[name] = [effectiveUcp.Version];
+        }
+
+        if (effectiveUcp.Capabilities.Checkout) AddCap(UcpCapabilityNames.Checkout);
+        if (effectiveUcp.Capabilities.Order) AddCap(UcpCapabilityNames.Order);
+        if (effectiveUcp.Capabilities.Cart) AddCap(UcpCapabilityNames.Cart);
+        if (effectiveUcp.Capabilities.IdentityLinking) AddCap(UcpCapabilityNames.IdentityLinking);
+        if (effectiveUcp.Capabilities.CatalogSearch) AddCap(UcpCapabilityNames.CatalogSearch);
+        if (effectiveUcp.Capabilities.CatalogLookup) AddCap(UcpCapabilityNames.CatalogLookup);
+        if (effectiveUcp.Extensions.Discount) AddCap(UcpExtensionNames.Discount);
+        if (effectiveUcp.Extensions.Fulfillment) AddCap(UcpExtensionNames.Fulfillment);
+        if (effectiveUcp.Extensions.BuyerConsent) AddCap(UcpExtensionNames.BuyerConsent);
+
         return new AgentIdentity
         {
-            AgentId = agentId,
+            // Canonical AgentId matches strict mode's authenticated ProfileUri so switching modes preserves ownership
+            AgentId = agentProfileUrl,
             ProfileUri = agentProfileUrl,
             Protocol = ProtocolAliases.Ucp,
-            Capabilities = [
-                UcpCapabilityNames.Checkout,
-                UcpCapabilityNames.Order,
-                UcpExtensionNames.Discount,
-                UcpExtensionNames.Fulfillment
-            ]
+            ProtocolVersion = effectiveUcp.Version,
+            Capabilities = caps,
+            CapabilityVersions = versions,
+            SupportsMultiGroupFulfillment = true
         };
     }
 
@@ -735,9 +755,29 @@ public class UcpFlowTestService(
     private static string GetAdapterPseudoMethod(HttpMethod method)
         => method.Method.ToUpperInvariant();
 
+    private static Dictionary<string, string> CollectRequestHeaders(HttpRequestMessage request)
+    {
+        Dictionary<string, string> headers = new(StringComparer.OrdinalIgnoreCase);
+
+        foreach (var header in request.Headers)
+        {
+            headers[header.Key] = string.Join(", ", header.Value);
+        }
+
+        if (request.Content != null)
+        {
+            foreach (var header in request.Content.Headers)
+            {
+                headers[header.Key] = string.Join(", ", header.Value);
+            }
+        }
+
+        return headers;
+    }
+
     private static Dictionary<string, string> CollectResponseHeaders(HttpResponseMessage response)
     {
-        Dictionary<string, string> headers = [];
+        Dictionary<string, string> headers = new(StringComparer.OrdinalIgnoreCase);
 
         foreach (var header in response.Headers)
         {
@@ -795,13 +835,19 @@ public class UcpFlowTestService(
         {
             using var json = JsonDocument.Parse(responseBody);
             var root = json.RootElement;
-            var errorCode = TryReadStringProperty(root, "error", "code");
-            var errorMessage = TryReadStringProperty(root, "message", "error_message", "errorMessage");
+            if (root.ValueKind != JsonValueKind.Object)
+            {
+                return (null, responseBody);
+            }
+
+            // UCP v2026-08-25 error_response.json: { code, content, continue_url? }
+            var errorCode = TryReadStringProperty(root, "code", "error");
+            var errorMessage = TryReadStringProperty(root, "content", "message", "error_message", "errorMessage");
 
             if (root.TryGetProperty("error", out var errorProperty) && errorProperty.ValueKind == JsonValueKind.Object)
             {
                 errorCode ??= TryReadStringProperty(errorProperty, "code", "error");
-                errorMessage ??= TryReadStringProperty(errorProperty, "message", "error_message", "errorMessage");
+                errorMessage ??= TryReadStringProperty(errorProperty, "content", "message", "error_message", "errorMessage");
             }
 
             return (errorCode, errorMessage);
@@ -828,7 +874,7 @@ public class UcpFlowTestService(
         string? errorCode,
         string? errorMessage)
     {
-        var (sessionId, status, orderId) = ExtractIdentifiers(responseData, responseSnapshot.Body);
+        var (sessionId, status, orderId) = ExtractIdentifiers(step, responseData, responseSnapshot.Body);
 
         return new UcpFlowStepResultDto
         {
@@ -853,14 +899,17 @@ public class UcpFlowTestService(
         };
     }
 
-    private static (string? SessionId, string? Status, string? OrderId) ExtractIdentifiers(object? responseData, string? responseBody)
+    private static (string? SessionId, string? Status, string? OrderId) ExtractIdentifiers(
+        string step,
+        object? responseData,
+        string? responseBody)
     {
-        if (TryExtractIdentifiersFromObject(responseData, out var fromObject))
+        if (TryExtractIdentifiersFromObject(step, responseData, out var fromObject))
         {
             return fromObject;
         }
 
-        if (TryExtractIdentifiersFromJson(responseBody, out var fromJson))
+        if (TryExtractIdentifiersFromJson(step, responseBody, out var fromJson))
         {
             return fromJson;
         }
@@ -869,6 +918,7 @@ public class UcpFlowTestService(
     }
 
     private static bool TryExtractIdentifiersFromObject(
+        string step,
         object? payload,
         out (string? SessionId, string? Status, string? OrderId) identifiers)
     {
@@ -881,7 +931,7 @@ public class UcpFlowTestService(
         try
         {
             var json = JsonSerializer.Serialize(payload, SnapshotJsonOptions);
-            return TryExtractIdentifiersFromJson(json, out identifiers);
+            return TryExtractIdentifiersFromJson(step, json, out identifiers);
         }
         catch (Exception)
         {
@@ -890,6 +940,7 @@ public class UcpFlowTestService(
     }
 
     private static bool TryExtractIdentifiersFromJson(
+        string step,
         string? json,
         out (string? SessionId, string? Status, string? OrderId) identifiers)
     {
@@ -903,11 +954,39 @@ public class UcpFlowTestService(
         {
             using var document = JsonDocument.Parse(json);
             var root = document.RootElement;
+            if (root.ValueKind != JsonValueKind.Object)
+            {
+                return false;
+            }
 
-            identifiers = (
-                SessionId: TryReadStringProperty(root, "id", "session_id", "sessionId"),
-                Status: TryReadStringProperty(root, "status"),
-                OrderId: TryReadStringProperty(root, "order_id", "orderId"));
+            if (string.Equals(step, "get_order", StringComparison.OrdinalIgnoreCase))
+            {
+                // Order responses use `id` for order ID and `checkout_id` for originating session ID
+                identifiers = (
+                    SessionId: TryReadStringProperty(root, "checkout_id", "checkoutId"),
+                    Status: TryReadStringProperty(root, "status"),
+                    OrderId: TryReadStringProperty(root, "id", "order_id", "orderId"));
+            }
+            else if (string.Equals(step, "manifest", StringComparison.OrdinalIgnoreCase))
+            {
+                identifiers = (null, null, null);
+                return false;
+            }
+            else
+            {
+                var orderId = TryReadStringProperty(root, "order_id", "orderId");
+                if (string.IsNullOrWhiteSpace(orderId) &&
+                    root.TryGetProperty("order", out var orderEl) &&
+                    orderEl.ValueKind == JsonValueKind.Object)
+                {
+                    orderId = TryReadStringProperty(orderEl, "id");
+                }
+
+                identifiers = (
+                    SessionId: TryReadStringProperty(root, "id", "session_id", "sessionId"),
+                    Status: TryReadStringProperty(root, "status"),
+                    OrderId: orderId);
+            }
 
             return identifiers.SessionId != null || identifiers.Status != null || identifiers.OrderId != null;
         }
@@ -942,48 +1021,106 @@ public class UcpFlowTestService(
         return null;
     }
 
-    private List<string> GetConfiguredCapabilities()
+    private async Task<UcpSettings> ResolveEffectiveUcpSettingsAsync(CancellationToken ct)
+    {
+        var cfg = _protocolSettings.Ucp;
+        try
+        {
+            var runtime = await storeSettingsService.GetRuntimeSettingsAsync(ct);
+            var db = runtime?.Ucp;
+            if (db == null)
+            {
+                return cfg;
+            }
+
+            return new UcpSettings
+            {
+                Version = cfg.Version,
+                AllowedAgents = db.AllowedAgents ?? cfg.AllowedAgents,
+                SigningKeyRotationDays = cfg.SigningKeyRotationDays,
+                WebhookTimeoutSeconds = db.WebhookTimeoutSeconds ?? cfg.WebhookTimeoutSeconds,
+                Capabilities = new UcpCapabilitySettings
+                {
+                    Checkout = db.CapabilityCheckout ?? cfg.Capabilities.Checkout,
+                    Order = db.CapabilityOrder ?? cfg.Capabilities.Order,
+                    IdentityLinking = db.CapabilityIdentityLinking ?? cfg.Capabilities.IdentityLinking,
+                    Cart = db.CapabilityCart ?? cfg.Capabilities.Cart,
+                    CatalogSearch = db.CapabilityCatalogSearch ?? cfg.Capabilities.CatalogSearch,
+                    CatalogLookup = db.CapabilityCatalogLookup ?? cfg.Capabilities.CatalogLookup
+                },
+                Extensions = new UcpExtensionSettings
+                {
+                    Discount = db.ExtensionDiscount ?? cfg.Extensions.Discount,
+                    Fulfillment = db.ExtensionFulfillment ?? cfg.Extensions.Fulfillment,
+                    BuyerConsent = db.ExtensionBuyerConsent ?? cfg.Extensions.BuyerConsent,
+                    Ap2Mandates = db.ExtensionAp2Mandates ?? cfg.Extensions.Ap2Mandates
+                }
+            };
+        }
+        catch (Exception ex)
+        {
+            logger.LogWarning(ex, "Failed to resolve DB-backed UCP settings for flow diagnostics; falling back to appsettings.");
+            return cfg;
+        }
+    }
+
+    private static List<string> GetConfiguredCapabilities(UcpSettings ucpSettings)
     {
         List<string> capabilities = [];
 
-        if (_protocolSettings.Ucp.Capabilities.Checkout)
+        if (ucpSettings.Capabilities.Checkout)
         {
             capabilities.Add(UcpCapabilityNames.Checkout);
         }
 
-        if (_protocolSettings.Ucp.Capabilities.Order)
+        if (ucpSettings.Capabilities.Order)
         {
             capabilities.Add(UcpCapabilityNames.Order);
         }
 
-        if (_protocolSettings.Ucp.Capabilities.IdentityLinking)
+        if (ucpSettings.Capabilities.Cart)
+        {
+            capabilities.Add(UcpCapabilityNames.Cart);
+        }
+
+        if (ucpSettings.Capabilities.IdentityLinking)
         {
             capabilities.Add(UcpCapabilityNames.IdentityLinking);
+        }
+
+        if (ucpSettings.Capabilities.CatalogSearch)
+        {
+            capabilities.Add(UcpCapabilityNames.CatalogSearch);
+        }
+
+        if (ucpSettings.Capabilities.CatalogLookup)
+        {
+            capabilities.Add(UcpCapabilityNames.CatalogLookup);
         }
 
         return capabilities;
     }
 
-    private List<string> GetConfiguredExtensions()
+    private static List<string> GetConfiguredExtensions(UcpSettings ucpSettings)
     {
         List<string> extensions = [];
 
-        if (_protocolSettings.Ucp.Extensions.Discount)
+        if (ucpSettings.Extensions.Discount)
         {
             extensions.Add(UcpExtensionNames.Discount);
         }
 
-        if (_protocolSettings.Ucp.Extensions.Fulfillment)
+        if (ucpSettings.Extensions.Fulfillment)
         {
             extensions.Add(UcpExtensionNames.Fulfillment);
         }
 
-        if (_protocolSettings.Ucp.Extensions.BuyerConsent)
+        if (ucpSettings.Extensions.BuyerConsent)
         {
             extensions.Add(UcpExtensionNames.BuyerConsent);
         }
 
-        if (_protocolSettings.Ucp.Extensions.Ap2Mandates)
+        if (ucpSettings.Extensions.Ap2Mandates)
         {
             extensions.Add(UcpExtensionNames.Ap2Mandates);
         }
@@ -999,7 +1136,7 @@ public class UcpFlowTestService(
             Currency = NormalizeNullableString(request?.Currency),
             Buyer = MapBuyer(request?.Buyer),
             Discounts = MapDiscounts(request?.Discounts),
-            Fulfillment = MapFulfillment(request?.Fulfillment)
+            Fulfillment = MapFulfillment(request?.Fulfillment, request?.Buyer)
         };
     }
 
@@ -1010,16 +1147,20 @@ public class UcpFlowTestService(
             LineItems = MapLineItems(request?.LineItems),
             Buyer = MapBuyer(request?.Buyer),
             Discounts = MapDiscounts(request?.Discounts),
-            Fulfillment = MapFulfillment(request?.Fulfillment)
+            Fulfillment = MapFulfillment(request?.Fulfillment, request?.Buyer)
         };
     }
 
     private static UcpCompleteSessionRequestDto MapCompletePayload(UcpFlowTestCompleteSessionPayloadDto? request)
     {
+        var handlerId = NormalizeNullableString(request?.PaymentHandlerId);
+        var instrument = MapPaymentInstrument(handlerId, request?.PaymentInstrument);
+
         return new UcpCompleteSessionRequestDto
         {
-            PaymentHandlerId = NormalizeNullableString(request?.PaymentHandlerId),
-            PaymentInstrument = MapPaymentInstrument(request?.PaymentInstrument)
+            Payment = instrument != null
+                ? new UcpPaymentRequestDto { Instruments = [instrument] }
+                : null
         };
     }
 
@@ -1098,55 +1239,53 @@ public class UcpFlowTestService(
             return null;
         }
 
+        var primaryAddr = buyer.ShippingAddress ?? buyer.BillingAddress;
         var mapped = new UcpBuyerInfoDto
         {
+            FirstName = NormalizeNullableString(primaryAddr?.GivenName),
+            LastName = NormalizeNullableString(primaryAddr?.FamilyName),
             Email = NormalizeNullableString(buyer.Email),
-            Phone = NormalizeNullableString(buyer.Phone),
-            BillingAddress = MapAddress(buyer.BillingAddress),
-            ShippingAddress = MapAddress(buyer.ShippingAddress),
-            ShippingSameAsBilling = buyer.ShippingSameAsBilling
+            PhoneNumber = NormalizeNullableString(buyer.Phone ?? primaryAddr?.Phone)
         };
 
-        return mapped.Email == null &&
-               mapped.Phone == null &&
-               mapped.BillingAddress == null &&
-               mapped.ShippingAddress == null &&
-               mapped.ShippingSameAsBilling == null
+        return mapped.FirstName == null &&
+               mapped.LastName == null &&
+               mapped.Email == null &&
+               mapped.PhoneNumber == null
             ? null
             : mapped;
     }
 
-    private static UcpAddressDto? MapAddress(UcpFlowTestAddressDto? address)
+    private static UcpFulfillmentDestinationDto? MapShippingDestination(UcpFlowTestAddressDto? address, string? destinationId = null)
     {
         if (address == null)
         {
             return null;
         }
 
-        var mapped = new UcpAddressDto
+        var mapped = new UcpFulfillmentDestinationDto
         {
-            GivenName = NormalizeNullableString(address.GivenName),
-            FamilyName = NormalizeNullableString(address.FamilyName),
-            Organization = NormalizeNullableString(address.Organization),
-            AddressLine1 = NormalizeNullableString(address.AddressLine1),
-            AddressLine2 = NormalizeNullableString(address.AddressLine2),
-            Locality = NormalizeNullableString(address.Locality),
-            AdministrativeArea = NormalizeNullableString(address.AdministrativeArea),
+            Id = NormalizeNullableString(destinationId) ?? "dest_shipping",
+            FirstName = NormalizeNullableString(address.GivenName),
+            LastName = NormalizeNullableString(address.FamilyName),
+            StreetAddress = NormalizeNullableString(address.AddressLine1),
+            ExtendedAddress = NormalizeNullableString(address.AddressLine2),
+            AddressLocality = NormalizeNullableString(address.Locality),
+            AddressRegion = NormalizeNullableString(address.AdministrativeArea),
             PostalCode = NormalizeNullableString(address.PostalCode),
-            CountryCode = NormalizeNullableString(address.CountryCode),
-            Phone = NormalizeNullableString(address.Phone)
+            AddressCountry = NormalizeNullableString(address.CountryCode)?.ToUpperInvariant(),
+            PhoneNumber = NormalizeNullableString(address.Phone)
         };
 
-        return mapped.GivenName == null &&
-               mapped.FamilyName == null &&
-               mapped.Organization == null &&
-               mapped.AddressLine1 == null &&
-               mapped.AddressLine2 == null &&
-               mapped.Locality == null &&
-               mapped.AdministrativeArea == null &&
+        return mapped.FirstName == null &&
+               mapped.LastName == null &&
+               mapped.StreetAddress == null &&
+               mapped.ExtendedAddress == null &&
+               mapped.AddressLocality == null &&
+               mapped.AddressRegion == null &&
                mapped.PostalCode == null &&
-               mapped.CountryCode == null &&
-               mapped.Phone == null
+               mapped.AddressCountry == null &&
+               mapped.PhoneNumber == null
             ? null
             : mapped;
     }
@@ -1173,26 +1312,49 @@ public class UcpFlowTestService(
             };
     }
 
-    private static UcpFulfillmentRequestDto? MapFulfillment(UcpFlowTestFulfillmentDto? fulfillment)
+    private static UcpFulfillmentRequestDto? MapFulfillment(
+        UcpFlowTestFulfillmentDto? fulfillment,
+        UcpFlowTestBuyerInfoDto? buyer)
     {
-        if (fulfillment == null)
+        var methods = MapFulfillmentMethods(fulfillment?.Methods) ?? [];
+        var topLevelGroups = MapFulfillmentGroupSelections(fulfillment?.Groups);
+
+        // Derive canonical shipping destination from buyer's shipping/billing address when not explicitly supplied in methods
+        var buyerShippingAddress = buyer?.ShippingSameAsBilling == true
+            ? (buyer.BillingAddress ?? buyer.ShippingAddress)
+            : (buyer?.ShippingAddress ?? buyer?.BillingAddress);
+        var buyerDestination = MapShippingDestination(buyerShippingAddress);
+
+        if (methods.Count == 0 && (topLevelGroups != null || buyerDestination != null))
         {
-            return null;
+            methods.Add(new UcpFulfillmentMethodRequestDto
+            {
+                Type = "shipping",
+                Destinations = buyerDestination != null ? [buyerDestination] : null,
+                SelectedDestinationId = buyerDestination?.Id,
+                Groups = topLevelGroups
+            });
+        }
+        else if (methods.Count > 0)
+        {
+            var shippingMethod = methods.FirstOrDefault(m =>
+                string.Equals(m.Type, "shipping", StringComparison.OrdinalIgnoreCase)) ?? methods[0];
+
+            if (buyerDestination != null && (shippingMethod.Destinations == null || shippingMethod.Destinations.Count == 0))
+            {
+                shippingMethod.Destinations = [buyerDestination];
+                shippingMethod.SelectedDestinationId ??= buyerDestination.Id;
+            }
+
+            if (topLevelGroups != null && (shippingMethod.Groups == null || shippingMethod.Groups.Count == 0))
+            {
+                shippingMethod.Groups = topLevelGroups;
+            }
         }
 
-        var methods = MapFulfillmentMethods(fulfillment.Methods);
-        var groups = MapFulfillmentGroupSelections(fulfillment.Groups);
-
-        if (methods == null && groups == null)
-        {
-            return null;
-        }
-
-        return new UcpFulfillmentRequestDto
-        {
-            Methods = methods,
-            Groups = groups
-        };
+        return methods.Count > 0
+            ? new UcpFulfillmentRequestDto { Methods = methods }
+            : null;
     }
 
     private static List<UcpFulfillmentMethodRequestDto>? MapFulfillmentMethods(List<UcpFlowTestFulfillmentMethodDto>? methods)
@@ -1203,13 +1365,18 @@ public class UcpFlowTestService(
         }
 
         var mapped = methods
-            .Select(method => new UcpFulfillmentMethodRequestDto
+            .Select(method =>
             {
-                Type = NormalizeNullableString(method.Type),
-                Destinations = MapFulfillmentDestinations(method.Destinations),
-                Groups = MapFulfillmentGroupSelections(method.Groups)
+                var destinations = MapFulfillmentDestinations(method.Destinations);
+                return new UcpFulfillmentMethodRequestDto
+                {
+                    Type = NormalizeNullableString(method.Type) ?? "shipping",
+                    Destinations = destinations,
+                    SelectedDestinationId = destinations?.FirstOrDefault()?.Id,
+                    Groups = MapFulfillmentGroupSelections(method.Groups)
+                };
             })
-            .Where(method => method.Type != null || method.Destinations != null || method.Groups != null)
+            .Where(method => method.Destinations != null || method.Groups != null || method.Type != null)
             .ToList();
 
         return mapped.Count > 0 ? mapped : null;
@@ -1223,12 +1390,9 @@ public class UcpFlowTestService(
         }
 
         var mapped = destinations
-            .Select(destination => new UcpFulfillmentDestinationDto
-            {
-                Type = NormalizeNullableString(destination.Type),
-                Address = MapAddress(destination.Address)
-            })
-            .Where(destination => destination.Type != null || destination.Address != null)
+            .Select((destination, idx) => MapShippingDestination(destination.Address, $"dest_{idx + 1}"))
+            .Where(destination => destination != null)
+            .Cast<UcpFulfillmentDestinationDto>()
             .ToList();
 
         return mapped.Count > 0 ? mapped : null;
@@ -1253,33 +1417,45 @@ public class UcpFlowTestService(
         return mapped.Count > 0 ? mapped : null;
     }
 
-    private static UcpPaymentInstrumentDto? MapPaymentInstrument(UcpFlowTestPaymentInstrumentDto? paymentInstrument)
+    private static UcpPaymentInstrumentDto? MapPaymentInstrument(
+        string? handlerId,
+        UcpFlowTestPaymentInstrumentDto? paymentInstrument)
     {
-        if (paymentInstrument == null)
+        var type = NormalizeNullableString(paymentInstrument?.Type);
+        var token = NormalizeNullableString(paymentInstrument?.Token);
+        var extraData = MapPaymentDataDictionary(paymentInstrument?.Data);
+
+        if (handlerId == null && type == null && token == null && extraData == null)
         {
             return null;
         }
 
-        var mapped = new UcpPaymentInstrumentDto
-        {
-            Type = NormalizeNullableString(paymentInstrument.Type),
-            Token = NormalizeNullableString(paymentInstrument.Token),
-            Data = MapPaymentDataDictionary(paymentInstrument.Data)
-        };
+        var credential = token != null || extraData != null
+            ? new UcpPaymentCredentialDto
+            {
+                Type = type ?? "token",
+                Token = token,
+                AdditionalProperties = extraData
+            }
+            : null;
 
-        return mapped.Type == null && mapped.Token == null && mapped.Data == null
-            ? null
-            : mapped;
+        return new UcpPaymentInstrumentDto
+        {
+            Id = "instr_flow_test",
+            HandlerId = handlerId,
+            Type = type ?? "token",
+            Credential = credential
+        };
     }
 
-    private static Dictionary<string, object>? MapPaymentDataDictionary(Dictionary<string, object>? data)
+    private static Dictionary<string, JsonElement>? MapPaymentDataDictionary(Dictionary<string, object>? data)
     {
         if (data == null || data.Count == 0)
         {
             return null;
         }
 
-        Dictionary<string, object> mapped = [];
+        Dictionary<string, JsonElement> mapped = [];
 
         foreach (var (key, value) in data)
         {
@@ -1289,7 +1465,9 @@ public class UcpFlowTestService(
                 continue;
             }
 
-            mapped[normalizedKey] = value;
+            mapped[normalizedKey] = value is JsonElement je
+                ? je.Clone()
+                : JsonSerializer.SerializeToElement(value, SnapshotJsonOptions);
         }
 
         return mapped.Count > 0 ? mapped : null;

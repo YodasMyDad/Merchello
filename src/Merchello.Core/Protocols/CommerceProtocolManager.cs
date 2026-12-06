@@ -1,9 +1,11 @@
 using Merchello.Core.Caching.Services.Interfaces;
 using Merchello.Core.Protocols.Authentication;
 using Merchello.Core.Protocols.Interfaces;
+using Merchello.Core.Protocols.Models;
 using Merchello.Core.Shared.Reflection;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Options;
 using System.Runtime.CompilerServices;
 
 namespace Merchello.Core.Protocols;
@@ -18,6 +20,7 @@ public class CommerceProtocolManager : ICommerceProtocolManager, IDisposable
     private readonly IServiceScopeFactory? _serviceScopeFactory;
     private readonly ICacheService _cacheService;
     private readonly ILogger<CommerceProtocolManager> _logger;
+    private readonly ProtocolSettings? _protocolSettings;
     private readonly SemaphoreSlim _cacheLock = new(1, 1);
     private volatile IReadOnlyList<ICommerceProtocolAdapter>? _cachedAdapters;
     private IServiceScope? _adapterScope;
@@ -30,12 +33,14 @@ public class CommerceProtocolManager : ICommerceProtocolManager, IDisposable
         ExtensionManager extensionManager,
         IServiceScopeFactory serviceScopeFactory,
         ICacheService cacheService,
-        ILogger<CommerceProtocolManager> logger)
+        ILogger<CommerceProtocolManager> logger,
+        IOptions<ProtocolSettings>? protocolSettings = null)
     {
         _extensionManager = extensionManager;
         _serviceScopeFactory = serviceScopeFactory;
         _cacheService = cacheService;
         _logger = logger;
+        _protocolSettings = protocolSettings?.Value;
     }
 
     /// <summary>
@@ -192,11 +197,17 @@ public class CommerceProtocolManager : ICommerceProtocolManager, IDisposable
     /// <inheritdoc />
     public async Task<object?> GetCachedManifestAsync(string alias, CancellationToken ct = default)
     {
+        EnsureInitialized();
+
         var cacheKey = $"{ProtocolCacheKeys.ManifestPrefix}{alias.ToLowerInvariant()}";
+        var cacheMinutes = _protocolSettings != null
+            ? Math.Max(1, _protocolSettings.ManifestCacheDurationMinutes)
+            : (int)ProtocolCacheDurations.ManifestCache.TotalMinutes;
+        var cacheDuration = TimeSpan.FromMinutes(cacheMinutes);
 
         return await _cacheService.GetOrCreateAsync(
             cacheKey,
-            async _ =>
+            async token =>
             {
                 var adapter = GetAdapter(alias);
                 if (adapter == null || !adapter.IsEnabled)
@@ -204,9 +215,9 @@ public class CommerceProtocolManager : ICommerceProtocolManager, IDisposable
                     return null;
                 }
 
-                return await adapter.GenerateManifestAsync(ct);
+                return await adapter.GenerateManifestAsync(token);
             },
-            ProtocolCacheDurations.ManifestCache,
+            cacheDuration,
             ["protocols", $"protocol:{alias}"],
             ct);
     }
@@ -238,10 +249,28 @@ public class CommerceProtocolManager : ICommerceProtocolManager, IDisposable
     /// </summary>
     public void ClearCache()
     {
-        DisposeAdapters();
-        _adapterScope?.Dispose();
-        _adapterScope = null;
-        _cachedAdapters = null;
+        if (_disposed)
+        {
+            return;
+        }
+
+        _cacheLock.Wait();
+        try
+        {
+            if (_disposed)
+            {
+                return;
+            }
+
+            DisposeAdapters();
+            _adapterScope?.Dispose();
+            _adapterScope = null;
+            _cachedAdapters = null;
+        }
+        finally
+        {
+            _cacheLock.Release();
+        }
     }
 
     private void DisposeAdapters()
@@ -269,14 +298,24 @@ public class CommerceProtocolManager : ICommerceProtocolManager, IDisposable
     public void Dispose()
     {
         if (_disposed) return;
-        _disposed = true;
 
-        DisposeAdapters();
-        _adapterScope?.Dispose();
-        _adapterScope = null;
-        _cachedAdapters = null;
+        _cacheLock.Wait();
+        try
+        {
+            if (_disposed) return;
+            _disposed = true;
+
+            DisposeAdapters();
+            _adapterScope?.Dispose();
+            _adapterScope = null;
+            _cachedAdapters = null;
+        }
+        finally
+        {
+            _cacheLock.Release();
+        }
+
         _cacheLock.Dispose();
-
         GC.SuppressFinalize(this);
     }
 }

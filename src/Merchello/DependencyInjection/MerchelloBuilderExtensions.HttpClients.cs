@@ -1,0 +1,86 @@
+using System.Net;
+using Merchello.Core.ProductSync.Services;
+using Merchello.Core.Shared.Security;
+using Microsoft.Extensions.DependencyInjection;
+using Umbraco.Cms.Core.DependencyInjection;
+
+namespace Merchello.DependencyInjection;
+
+internal static partial class MerchelloBuilderExtensions
+{
+    internal static IUmbracoBuilder AddMerchelloHttpClients(this IUmbracoBuilder builder)
+    {
+        builder.Services.AddHttpClient(nameof(ProductSyncService), client =>
+        {
+            // Product image import enforces its own cancellation tokens.
+            // Keep client timeout uncapped and disable auto-redirect to revalidate each hop.
+            client.Timeout = Timeout.InfiniteTimeSpan;
+            client.DefaultRequestHeaders.UserAgent.ParseAdd("Merchello-ProductSync/1.0");
+        }).ConfigurePrimaryHttpMessageHandler(() => UrlSecurityValidator.CreateSafeSocketsHttpHandler(
+            DecompressionMethods.GZip | DecompressionMethods.Deflate | DecompressionMethods.Brotli));
+
+        builder.Services.AddHttpClient("Webhooks", client =>
+        {
+            // Per-subscription webhook timeout is enforced via cancellation tokens in WebhookDispatcher.
+            // Keep HttpClient timeout uncapped to avoid a hidden global 100s ceiling.
+            client.Timeout = Timeout.InfiniteTimeSpan;
+        }).ConfigurePrimaryHttpMessageHandler(() => UrlSecurityValidator.CreateSafeSocketsHttpHandler());
+
+        builder.Services.AddHttpClient("UcpWebhooks", client =>
+        {
+            // Per-request UCP webhook timeout is enforced in UcpOrderWebhookHandler via CancellationToken.
+            // Keep the factory default uncapped so per-request timeouts are the effective ceiling.
+            client.Timeout = Timeout.InfiniteTimeSpan;
+        }).ConfigurePrimaryHttpMessageHandler(() => UrlSecurityValidator.CreateSafeSocketsHttpHandler());
+
+        builder.Services.AddHttpClient("UcpAgentProfile", client =>
+        {
+            client.Timeout = TimeSpan.FromSeconds(10);
+        }).ConfigurePrimaryHttpMessageHandler(() => UrlSecurityValidator.CreateSafeSocketsHttpHandler());
+
+        builder.Services.AddHttpClient("UcpFlowStrict", client =>
+        {
+            // Strict UCP flow tester executes real signed HTTP calls to configured public base URL.
+            // Enforce SSRF protection and disable auto-redirect just like UcpWebhooks/UcpAgentProfile.
+            client.Timeout = TimeSpan.FromSeconds(45);
+        }).ConfigurePrimaryHttpMessageHandler(() => UrlSecurityValidator.CreateSafeSocketsHttpHandler());
+
+        builder.Services.AddHttpClient("GoogleAutoDiscount", client =>
+        {
+            client.Timeout = TimeSpan.FromSeconds(10);
+        });
+
+        builder.Services.AddHttpClient("FedEx", client =>
+        {
+            client.Timeout = TimeSpan.FromSeconds(30);
+        }).ConfigurePrimaryHttpMessageHandler(() => new SocketsHttpHandler
+        {
+            AutomaticDecompression = DecompressionMethods.GZip | DecompressionMethods.Deflate
+        });
+
+        builder.Services.AddHttpClient("UPS", client =>
+        {
+            client.Timeout = TimeSpan.FromSeconds(30);
+        }).ConfigurePrimaryHttpMessageHandler(() => new SocketsHttpHandler
+        {
+            AutomaticDecompression = DecompressionMethods.GZip | DecompressionMethods.Deflate
+        });
+
+        builder.Services.AddHttpClient("ShipBob", client =>
+        {
+            client.Timeout = TimeSpan.FromSeconds(30);
+        });
+
+        builder.Services.AddHttpClient("WorldPay", client =>
+        {
+            client.Timeout = TimeSpan.FromSeconds(30);
+        });
+
+        builder.Services.AddHttpClient("AddressLookup", client =>
+        {
+            client.Timeout = TimeSpan.FromSeconds(15);
+        });
+
+        return builder;
+    }
+}

@@ -9,6 +9,8 @@ namespace Merchello.Core.Accounting.Dtos;
 public class FulfillmentOrderDto
 {
     public Guid Id { get; set; }
+    public Guid WarehouseId { get; set; }
+    public string? WarehouseName { get; set; }
     public OrderStatus Status { get; set; }
 
     /// <summary>
@@ -66,7 +68,27 @@ public class FulfillmentOrderDto
     public string? SupplierDirectSubmissionTrigger { get; set; }
 
     /// <summary>
+    /// Whether this individual order has remaining shippable items and can be fulfilled.
+    /// </summary>
+    public bool CanFulfill { get; set; }
+
+    /// <summary>
     /// Whether this order can be explicitly released to Supplier Direct now.
     /// </summary>
     public bool CanReleaseSupplierDirect { get; set; }
+
+    /// <summary>
+    /// Whether this order's failed fulfilment submission can be retried.
+    /// </summary>
+    public bool CanRetryFulfilment { get; set; }
+
+    /// <summary>
+    /// Latest provider-reported fulfilment status from webhooks/polling.
+    /// </summary>
+    public string? FulfilmentProviderStatus { get; set; }
+
+    /// <summary>
+    /// Timestamp when the provider status was last updated.
+    /// </summary>
+    public DateTime? FulfilmentStatusUpdatedAt { get; set; }
 }

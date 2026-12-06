@@ -79,6 +79,7 @@ public static class UpsellTriggerMatcher
 
     /// <summary>
     /// Checks if the basket meets a cart value trigger condition.
+    /// Fails closed if the trigger configuration is missing or malformed.
     /// </summary>
     public static bool DoesBasketMatchCartValueTrigger(
         List<UpsellContextLineItem> lineItems,
@@ -87,14 +88,16 @@ public static class UpsellTriggerMatcher
         if (!IsCartValueTrigger(rule.TriggerType))
             return false;
 
+        if (!TryParseCartValueFromTriggerIds(rule.TriggerIds, rule.TriggerType, out var value, out var min, out var max))
+            return false;
+
         var cartTotal = lineItems.Sum(li => li.UnitPrice * li.Quantity);
-        var triggerValue = ParseCartValueFromTriggerIds(rule.TriggerIds);
 
         return rule.TriggerType switch
         {
-            UpsellTriggerType.MinimumCartValue => cartTotal >= triggerValue.Value,
-            UpsellTriggerType.MaximumCartValue => cartTotal <= triggerValue.Value,
-            UpsellTriggerType.CartValueBetween => cartTotal >= triggerValue.Min && cartTotal <= triggerValue.Max,
+            UpsellTriggerType.MinimumCartValue => cartTotal >= value,
+            UpsellTriggerType.MaximumCartValue => cartTotal <= value,
+            UpsellTriggerType.CartValueBetween => cartTotal >= min && cartTotal <= max,
             _ => false
         };
     }
@@ -109,8 +112,8 @@ public static class UpsellTriggerMatcher
 
     private static bool DoesLineItemMatchRule(UpsellContextLineItem lineItem, UpsellTriggerRule rule)
     {
-        if (IsCartValueTrigger(rule.TriggerType))
-            return false; // Cart value triggers don't match individual line items
+        if (IsCartValueTrigger(rule.TriggerType) || lineItem.IsAddon)
+            return false; // Cart value triggers don't match individual line items; add-ons only contribute to cart value
 
         var targetIds = rule.GetTriggerIdsList();
         if (targetIds.Count == 0) return false;
@@ -126,7 +129,8 @@ public static class UpsellTriggerMatcher
             UpsellTriggerType.SpecificProducts =>
                 targetIds.Contains(lineItem.ProductId) || targetIds.Contains(lineItem.ProductRootId),
             UpsellTriggerType.Suppliers =>
-                lineItem.SupplierId.HasValue && targetIds.Contains(lineItem.SupplierId.Value),
+                (lineItem.SupplierIds.Count > 0 && lineItem.SupplierIds.Any(sid => targetIds.Contains(sid))) ||
+                (lineItem.SupplierId.HasValue && targetIds.Contains(lineItem.SupplierId.Value)),
             _ => false
         };
     }
@@ -136,27 +140,55 @@ public static class UpsellTriggerMatcher
             or UpsellTriggerType.MaximumCartValue
             or UpsellTriggerType.CartValueBetween;
 
-    private static (decimal Value, decimal Min, decimal Max) ParseCartValueFromTriggerIds(string? triggerIds)
+    private static bool TryParseCartValueFromTriggerIds(
+        string? triggerIds,
+        UpsellTriggerType triggerType,
+        out decimal value,
+        out decimal min,
+        out decimal max)
     {
-        if (string.IsNullOrEmpty(triggerIds))
-            return (0, 0, 0);
+        value = 0m;
+        min = 0m;
+        max = 0m;
+
+        if (string.IsNullOrWhiteSpace(triggerIds))
+            return false;
 
         try
         {
             using var doc = System.Text.Json.JsonDocument.Parse(triggerIds);
             var root = doc.RootElement;
+            if (root.ValueKind != System.Text.Json.JsonValueKind.Object)
+                return false;
 
-            if (root.TryGetProperty("min", out var minProp) && root.TryGetProperty("max", out var maxProp))
-                return (0, minProp.GetDecimal(), maxProp.GetDecimal());
+            if (triggerType == UpsellTriggerType.CartValueBetween)
+            {
+                if (root.TryGetProperty("min", out var minProp) &&
+                    minProp.ValueKind == System.Text.Json.JsonValueKind.Number &&
+                    minProp.TryGetDecimal(out min) &&
+                    root.TryGetProperty("max", out var maxProp) &&
+                    maxProp.ValueKind == System.Text.Json.JsonValueKind.Number &&
+                    maxProp.TryGetDecimal(out max) &&
+                    min <= max)
+                {
+                    return true;
+                }
 
-            if (root.TryGetProperty("value", out var valueProp))
-                return (valueProp.GetDecimal(), 0, 0);
+                return false;
+            }
+
+            if (root.TryGetProperty("value", out var valueProp) &&
+                valueProp.ValueKind == System.Text.Json.JsonValueKind.Number &&
+                valueProp.TryGetDecimal(out value))
+            {
+                return true;
+            }
         }
         catch
         {
-            // Swallow parse errors
+            // Fail closed on malformed JSON
         }
 
-        return (0, 0, 0);
+        return false;
     }
 }

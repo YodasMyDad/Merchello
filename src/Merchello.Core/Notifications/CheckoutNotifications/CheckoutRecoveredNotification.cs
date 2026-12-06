@@ -11,7 +11,8 @@ public class CheckoutRecoveredNotification(
     Guid? basketId,
     string? customerEmail,
     decimal basketTotal,
-    DateTime originalAbandonmentDate) : MerchelloNotification
+    DateTime originalAbandonmentDate,
+    string? currencyCode = null) : MerchelloNotification
 {
     /// <summary>
     /// The ID of the abandoned checkout record.
@@ -32,6 +33,11 @@ public class CheckoutRecoveredNotification(
     /// The total value of the recovered basket.
     /// </summary>
     public decimal BasketTotal { get; } = basketTotal;
+
+    /// <summary>
+    /// The ISO 4217 currency code of <see cref="BasketTotal"/>.
+    /// </summary>
+    public string? CurrencyCode { get; } = currencyCode;
 
     /// <summary>
     /// When the checkout was originally abandoned.

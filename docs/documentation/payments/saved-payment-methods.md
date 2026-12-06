@@ -1,41 +1,25 @@
 # Saved Payment Methods (Vaulting)
 
-Saved payment methods let customers store their card details for faster checkout on future orders. Merchello handles vaulting through the payment provider — card details are never stored in your database. Full service surface: [`ISavedPaymentMethodService.cs`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Payments/Services/Interfaces/ISavedPaymentMethodService.cs). For a deeper dive into the design and payment-side wiring, see [VaultedPayments.md](https://github.com/YodasMyDad/Merchello/blob/main/docs/VaultedPayments.md) in the repo root.
+Saved payment methods vault card and wallet credentials at the payment provider — Merchello stores only provider tokens and display metadata (provider alias, card brand, last 4 digits, expiry, display label, and consent fields), never full card numbers or CVVs.
 
-## How Vaulting Works
-
-When a customer saves a payment method, the card details are stored securely at the payment provider (Stripe, Braintree, or PayPal). Merchello stores only a reference:
-
-- Provider alias (e.g., "stripe")
-- Card brand (e.g., "Visa")
-- Last 4 digits (e.g., "4242")
-- Expiry month/year
-- Provider's token for charging
-
-> **Note:** No sensitive card data (full card numbers, CVVs) is ever stored in the Merchello database.
-
----
+Service interface: [`ISavedPaymentMethodService.cs`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Payments/Services/Interfaces/ISavedPaymentMethodService.cs). Internal wiring: [Checkout & Payments Architecture](https://github.com/YodasMyDad/Merchello/blob/main/docs/internal/subsystems/checkout-and-payments.md).
 
 ## Supported Providers
 
-| Provider | Vaulting | Provider Customer ID Required |
-|----------|---------|-------------------------------|
-| Stripe | Yes | Yes -- creates a Stripe Customer |
-| PayPal | Yes | No -- uses vault tokens directly |
-| Braintree | Yes | Yes -- creates a Braintree Customer |
+Enable vaulting per provider via **Enable Card Vaulting** in the provider's backoffice settings.
+
+| Provider | Vaulting | `RequiresProviderCustomerId` |
+|----------|----------|------------------------------|
+| Stripe | Yes | Yes (creates Stripe Customer) |
+| PayPal | Yes | No (standalone vault tokens) |
+| Braintree | Yes | Yes (creates Braintree Customer) |
 | WorldPay | No | N/A |
 | Amazon Pay | No | N/A |
 | Manual | No | N/A |
 
-To enable vaulting for a provider, toggle the **Enable Card Vaulting** option in the provider's backoffice configuration.
-
----
-
 ## Saving Methods During Checkout
 
-The simplest way for customers to save a payment method is during checkout. When the customer opts in to "Save this card for future purchases", the method is saved after successful payment.
-
-The checkout API handles this via `savePaymentMethod: true` in [`InitiatePaymentDto`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Payments/Dtos/InitiatePaymentDto.cs) posted to `POST /api/merchello/checkout/pay`:
+Pass `savePaymentMethod: true` in [`InitiatePaymentDto`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Payments/Dtos/InitiatePaymentDto.cs) to `POST /api/merchello/checkout/pay`:
 
 ```json
 {
@@ -47,20 +31,15 @@ The checkout API handles this via `savePaymentMethod: true` in [`InitiatePayment
 }
 ```
 
-After the payment succeeds, `ISavedPaymentMethodService.SaveFromCheckoutAsync()` stores the reference — the provider's vault token, card brand/last4/expiry, and `ConsentDateUtc` / `ConsentIpAddress`.
-
----
+Vaulting during checkout requires an authenticated member and a provider with `SupportsVaultedPayments` and `IsVaultingEnabled = true` (otherwise `savePaymentMethod` is ignored). On successful payment, `ISavedPaymentMethodService.SaveFromCheckoutAsync()` persists the token reference, display metadata, and `ConsentDateUtc` / `ConsentIpAddress`.
 
 ## Standalone Vault Setup
 
-Customers can also save payment methods outside of checkout (e.g. from an account settings page). This uses a two-step setup flow exposed by [`StorefrontSavedPaymentMethodsController`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello/Controllers/StorefrontSavedPaymentMethodsController.cs).
+Customers can add payment methods from an account page via a two-step flow on [`StorefrontSavedPaymentMethodsController`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello/Controllers/StorefrontSavedPaymentMethodsController.cs):
 
-### Step 1: Create Setup Session
+### 1. Create Setup Session
 
-```http
-POST /api/merchello/storefront/payment-methods/setup
-Content-Type: application/json
-```
+`POST /api/merchello/storefront/payment-methods/setup`
 
 ```json
 {
@@ -71,27 +50,13 @@ Content-Type: application/json
 }
 ```
 
-**Response ([`VaultSetupResponseDto`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Payments/Dtos/VaultSetupResponseDto.cs)):**
+Returns [`VaultSetupResponseDto`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Payments/Dtos/VaultSetupResponseDto.cs): `{ success, setupSessionId, clientSecret, redirectUrl, providerCustomerId, sdkConfig, errorMessage }`.
 
-```json
-{
-  "success": true,
-  "setupSessionId": "seti_...",
-  "clientSecret": "seti_..._secret_...",
-  "redirectUrl": null,
-  "providerCustomerId": "cus_...",
-  "sdkConfig": { }
-}
-```
+### 2. Confirm Setup
 
-### Step 2: Confirm Setup
+After the customer completes the provider SDK or redirect flow, confirm and persist:
 
-After the customer completes the SDK form (enters card, passes 3D Secure, etc.):
-
-```http
-POST /api/merchello/storefront/payment-methods/confirm
-Content-Type: application/json
-```
+`POST /api/merchello/storefront/payment-methods/confirm`
 
 ```json
 {
@@ -103,40 +68,12 @@ Content-Type: application/json
 }
 ```
 
-**Response:**
-
-```json
-{
-  "success": true,
-  "paymentMethod": {
-    "id": "...",
-    "providerAlias": "stripe",
-    "cardBrand": "Visa",
-    "last4": "4242",
-    "expiryFormatted": "12/28",
-    "isDefault": true
-  }
-}
-```
-
----
+Returns `{ "success": true, "paymentMethod": StorefrontSavedMethodDto }`.
 
 ## Using Saved Methods at Checkout
 
-When a logged-in customer reaches the payment step, the checkout API returns their saved methods alongside provider payment methods:
-
-```http
-GET /api/merchello/checkout/payment-options
-```
-
-Returns [`CheckoutPaymentOptionsDto`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Checkout/Dtos/CheckoutPaymentOptionsDto.cs) — provider methods + saved methods + `CanSavePaymentMethods` flag.
-
-To pay with a saved method, POST [`ProcessSavedPaymentMethodDto`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Payments/Dtos/ProcessSavedPaymentMethodDto.cs):
-
-```http
-POST /api/merchello/checkout/process-saved-payment
-Content-Type: application/json
-```
+1. `GET /api/merchello/checkout/payment-options` returns [`CheckoutPaymentOptionsDto`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Checkout/Dtos/CheckoutPaymentOptionsDto.cs) containing active `providers`, the logged-in customer's `savedPaymentMethods` (filtered to enabled vaulting providers), `hasSavedPaymentMethods`, and `canSavePaymentMethods`.
+2. Pay off-session (no CVV) by posting [`ProcessSavedPaymentMethodDto`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Payments/Dtos/ProcessSavedPaymentMethodDto.cs) to `POST /api/merchello/checkout/process-saved-payment`:
 
 ```json
 {
@@ -146,143 +83,90 @@ Content-Type: application/json
 }
 ```
 
-This charges the saved method off-session (no CVV required). The provider handles the charge using the stored token, and `Payment.IdempotencyKey` prevents duplicate charges if the client retries.
+Checkout verifies member authentication (`401`), method ownership (`403`), invoice ownership (`403`), and expiry (`400`), charges the provider, and records the `Payment` with `IdempotencyKey`.
 
-> **Note:** Saved payment requires authentication. The endpoint returns `401 Unauthorized` for anonymous users and enforces ownership — customers can only charge their own saved methods.
+## API Endpoints
 
----
+### Storefront API (`/api/merchello/storefront/payment-methods`)
 
-## Managing Saved Methods (Storefront API)
+All routes require member authentication (`401` if anonymous) and enforce ownership against the signed-in customer.
 
-All storefront endpoints require authentication and only allow access to the current customer's methods.
+| Endpoint | Purpose |
+|----------|---------|
+| `GET /` | List the current customer's saved methods (`StorefrontSavedMethodDto[]`) |
+| `POST /setup` | Start a standalone vault setup session (`VaultSetupRequestDto`) |
+| `POST /confirm` | Confirm setup and save the method (`VaultConfirmRequestDto`) |
+| `POST /{id}/set-default` | Mark a saved method as default |
+| `DELETE /{id}` | Delete from provider (Stripe/PayPal/Braintree) and Merchello DB |
+| `GET /providers` | List enabled providers with vaulting turned on |
 
-### List Methods
-
-```
-GET /api/merchello/storefront/payment-methods
-```
-
-Returns all saved methods for the current customer:
+Example `StorefrontSavedMethodDto`:
 
 ```json
-[
-  {
-    "id": "...",
-    "providerAlias": "stripe",
-    "methodType": "Card",
-    "cardBrand": "Visa",
-    "last4": "4242",
-    "expiryFormatted": "12/28",
-    "isExpired": false,
-    "displayLabel": "Visa ending in 4242",
-    "isDefault": true,
-    "iconHtml": "<svg>...</svg>"
-  }
-]
+{
+  "id": "...",
+  "providerAlias": "stripe",
+  "methodType": "Card",
+  "cardBrand": "Visa",
+  "last4": "4242",
+  "expiryFormatted": "12/28",
+  "isExpired": false,
+  "displayLabel": "Visa ending in 4242",
+  "isDefault": true,
+  "iconHtml": "<svg>...</svg>"
+}
 ```
 
-### Set Default
+### Backoffice API (`/umbraco/api/v1`)
 
-```
-POST /api/merchello/storefront/payment-methods/{id}/set-default
-```
+Exposed by [`SavedPaymentMethodsApiController`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello/Controllers/SavedPaymentMethodsApiController.cs):
 
-### Delete Method
-
-```
-DELETE /api/merchello/storefront/payment-methods/{id}
-```
-
-Removes the method from both the provider (Stripe/Braintree) and the Merchello database.
-
-### Get Vault Providers
-
-```
-GET /api/merchello/storefront/payment-methods/providers
-```
-
-Returns providers that support vaulting and have it enabled.
-
----
-
-## Managing Saved Methods (Backoffice API)
-
-Staff can view and manage customer payment methods from the backoffice:
-
-### List Customer Methods
-
-```
-GET /umbraco/api/v1/customers/{customerId}/saved-payment-methods
-```
-
-### View Method Detail
-
-```
-GET /umbraco/api/v1/saved-payment-methods/{id}
-```
-
-### Set Default
-
-```
-POST /umbraco/api/v1/saved-payment-methods/{id}/set-default
-```
-
-### Delete Method
-
-```
-DELETE /umbraco/api/v1/saved-payment-methods/{id}
-```
-
----
+| Endpoint | Purpose |
+|----------|---------|
+| `GET /customers/{customerId}/saved-payment-methods` | List saved methods for a customer (`SavedPaymentMethodListItemDto[]`) |
+| `GET /saved-payment-methods/{id}` | Get full method details including consent timestamps (`SavedPaymentMethodDetailDto`) |
+| `POST /saved-payment-methods/{id}/set-default` | Set customer's default method |
+| `DELETE /saved-payment-methods/{id}` | Delete from provider and database |
 
 ## ISavedPaymentMethodService Reference
 
 | Method | Purpose |
 |--------|---------|
-| `GetCustomerPaymentMethodsAsync(customerId)` | List all saved methods for a customer |
-| `GetPaymentMethodAsync(id)` | Get a specific saved method |
+| `GetCustomerPaymentMethodsAsync(customerId)` | List saved methods ordered by default, then newest |
+| `GetPaymentMethodAsync(id)` | Load a saved method by ID |
 | `GetDefaultPaymentMethodAsync(customerId)` | Get the customer's default method |
-| `CreateSetupSessionAsync(params)` | Start a vault setup session |
-| `ConfirmSetupAsync(params)` | Confirm and save a method |
-| `SaveFromCheckoutAsync(params)` | Save a method after checkout payment |
-| `SetDefaultAsync(id)` | Set a method as default |
-| `DeleteAsync(id)` | Delete from provider and database |
-| `ChargeAsync(params)` | Charge a saved method off-session |
-| `GetOrCreateProviderCustomerIdAsync(customerId, alias)` | Get/create provider customer |
-
----
+| `CreateSetupSessionAsync(parameters)` | Create a provider vault setup session |
+| `ConfirmSetupAsync(parameters)` | Confirm vault setup and save the method |
+| `SaveFromCheckoutAsync(parameters)` | Save a method captured during checkout |
+| `SetDefaultAsync(id)` | Set default and clear prior defaults for that customer |
+| `DeleteAsync(id)` | Delete from provider (best-effort) and database |
+| `ChargeAsync(parameters)` | Charge a saved method off-session via provider |
+| `GetOrCreateProviderCustomerIdAsync(customerId, alias)` | Return existing `ProviderCustomerId` for this customer/provider, or `null` if not yet created |
 
 ## Off-Session Charging
 
-Saved methods can be charged off-session for scenarios like:
-
-- Post-purchase upsells
-- Repeat purchases
-- Subscription renewals
-
-`ChargeAsync` always attaches the charge to an **invoice** — create one first if the charge doesn't originate from an existing order. See [`ChargeSavedMethodParameters`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Payments/Services/Parameters/ChargeSavedMethodParameters.cs):
+Use `ChargeAsync` for post-purchase upsells, repeat orders, or renewals via [`ChargeSavedMethodParameters`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Payments/Services/Parameters/ChargeSavedMethodParameters.cs):
 
 ```csharp
 var result = await savedPaymentMethodService.ChargeAsync(
     new ChargeSavedMethodParameters
     {
-        InvoiceId            = invoiceId,                // required - charge is recorded against an invoice
-        SavedPaymentMethodId = methodId,                 // required
-        Amount               = 29.99m,                   // null = charge the invoice balance due
-        Description          = "Monthly subscription",
-        IdempotencyKey       = "sub-2026-04-renewal-1"   // recommended for subscriptions
+        InvoiceId = invoiceId,               // required; currency comes from Invoice.CurrencyCode
+        SavedPaymentMethodId = methodId,     // required
+        Amount = 29.99m,                     // null charges Invoice.Total (pass explicit amount for partial balances)
+        Description = "Monthly renewal",
+        IdempotencyKey = "sub-2026-04-1"     // recommended to prevent duplicate charges
     },
-    cancellationToken);
+    ct);
 ```
 
-The currency comes from the invoice — the service does not take a `CurrencyCode`. Merchello validates the saved method is owned by the invoice's customer before charging.
-
----
+!!! warning "Direct caller responsibilities"
+    `ISavedPaymentMethodService.ChargeAsync()` charges the provider and returns `CrudResult<PaymentResult>` — it does **not** verify `savedMethod.CustomerId == invoice.CustomerId` or persist the `Payment` row. Direct callers (outside checkout) must check customer ownership first and call `IPaymentService.RecordPaymentAsync()` after a successful charge.
 
 ## Security
 
-- **Ownership checks** — Storefront endpoints verify the payment method belongs to the current customer; backoffice charges validate ownership against the invoice's customer.
-- **Authentication required** — Storefront endpoints return `401` for unauthenticated requests.
-- **Consent tracking** — `ConsentDateUtc` and `ConsentIpAddress` are recorded when a method is saved.
-- **Expiry detection** — Methods are automatically flagged as expired based on `ExpiryMonth`/`ExpiryYear`.
-- **Idempotency** — Pass an `IdempotencyKey` on saved-method charges and refunds to make retries safe (see [Payment System Overview](payment-system-overview.md#idempotency-dedupe-invariant)).
+- **Ownership checks:** Storefront endpoints verify `method.CustomerId == currentCustomer.Id`; checkout also verifies invoice ownership.
+- **Authentication:** Storefront endpoints return `401 Unauthorized` for anonymous requests.
+- **Consent tracking:** `ConsentDateUtc` and `ConsentIpAddress` are recorded when a method is saved.
+- **Expiry detection:** Cards are flagged `IsExpired = true` once UTC time reaches the first day of the month after `ExpiryMonth`/`ExpiryYear`.
+- **Idempotency:** Supply `IdempotencyKey` on saved-method charges to make retries safe (see [Idempotency & Dedupe](payment-system-overview.md#idempotency-dedupe-invariant)).

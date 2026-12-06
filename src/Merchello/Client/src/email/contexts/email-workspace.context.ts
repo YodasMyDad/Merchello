@@ -1,22 +1,28 @@
 import { UmbContextBase } from "@umbraco-cms/backoffice/class-api";
+import { UmbContextToken } from "@umbraco-cms/backoffice/context-api";
 import { UmbEntityContext } from "@umbraco-cms/backoffice/entity";
-import type { UmbRoutableWorkspaceContext } from "@umbraco-cms/backoffice/workspace";
+import type { UmbRoutableWorkspaceContext, UmbWorkspaceContext } from "@umbraco-cms/backoffice/workspace";
 import {
   UMB_WORKSPACE_CONTEXT,
   UmbWorkspaceRouteManager,
 } from "@umbraco-cms/backoffice/workspace";
 import type { UmbControllerHost } from "@umbraco-cms/backoffice/controller-api";
-import { UmbObjectState } from "@umbraco-cms/backoffice/observable-api";
+import { UmbObjectState, UmbStringState } from "@umbraco-cms/backoffice/observable-api";
 import { MERCHELLO_EMAILS_ENTITY_TYPE } from "@tree/types/tree.types.js";
 import { MerchelloTreeExpansionController } from "@tree/services/tree-expansion.controller.js";
 import type { EmailConfigurationDetailDto } from "@email/types/email.types.js";
+import type {
+  MerchelloFieldChangeHandler,
+  MerchelloFieldChangeResult,
+  MerchelloSaveHandler,
+} from "@shared/types/workspace-ai-bridge.types.js";
 import { MerchelloApi } from "@api/merchello-api.js";
 
 export const MERCHELLO_EMAILS_WORKSPACE_ALIAS = "Merchello.Emails.Workspace";
 
 /**
  * Workspace context for emails - handles both list and email editor views.
- * Uses single entity type for consistent tree selection.
+ * Propagates reactive entity identity and live edit hooks for Umbraco and Umbraco.AI.
  */
 export class MerchelloEmailsWorkspaceContext
   extends UmbContextBase
@@ -27,9 +33,19 @@ export class MerchelloEmailsWorkspaceContext
 
   #entityContext = new UmbEntityContext(this);
 
+  #unique = new UmbStringState<string | undefined>(undefined);
+  readonly unique = this.#unique.asObservable();
+
+  #name = new UmbStringState<string | undefined>(undefined);
+  readonly name = this.#name.asObservable();
+
   // Email configuration state
   #emailId?: string;
   #isNew = false;
+  #draftEmail?: Partial<EmailConfigurationDetailDto>;
+  #fieldChangeHandler?: MerchelloFieldChangeHandler;
+  #saveHandler?: MerchelloSaveHandler;
+
   #email = new UmbObjectState<EmailConfigurationDetailDto | undefined>(undefined);
   readonly email = this.#email.asObservable();
   #isLoading = new UmbObjectState<boolean>(false);
@@ -56,9 +72,14 @@ export class MerchelloEmailsWorkspaceContext
         setup: () => {
           this.#isNew = true;
           this.#emailId = undefined;
+          this.#draftEmail = undefined;
           this.#isLoading.setValue(false);
           this.#loadError.setValue(null);
-          this.#email.setValue(this._createEmptyEmail());
+          const empty = this._createEmptyEmail();
+          this.#email.setValue(empty);
+          this.#name.setValue("New Email Configuration");
+          this.#entityContext.setUnique(null);
+          this.#unique.setValue("new");
         },
       },
       // Email detail/edit route
@@ -68,6 +89,7 @@ export class MerchelloEmailsWorkspaceContext
         setup: (_component, info) => {
           this.#isNew = false;
           const id = info.match.params.id;
+          this.#setActiveIdentity(id);
           this.loadEmail(id);
         },
       },
@@ -79,9 +101,13 @@ export class MerchelloEmailsWorkspaceContext
           // Reset email state when viewing list
           this.#emailId = undefined;
           this.#email.setValue(undefined);
+          this.#draftEmail = undefined;
           this.#isNew = false;
+          this.#name.setValue(undefined);
           this.#isLoading.setValue(false);
           this.#loadError.setValue(null);
+          this.#entityContext.setUnique("emails");
+          this.#unique.setValue(undefined);
         },
       },
       // Default redirect
@@ -97,19 +123,98 @@ export class MerchelloEmailsWorkspaceContext
   }
 
   getUnique(): string | undefined {
-    return this.#emailId ?? "emails";
+    if (this.#emailId) return this.#emailId;
+    if (this.#isNew) return "new";
+    return "emails";
   }
 
   get isNew(): boolean {
     return this.#isNew;
   }
 
+  getIsNew(): boolean {
+    return this.#isNew;
+  }
+
+  getName(): string {
+    return this.#draftEmail?.name || this.#email.getValue()?.name || (this.#isNew ? "New Email" : "Untitled Email");
+  }
+
+  hasActiveEmail(): boolean {
+    return this.#isNew || Boolean(this.#email.getValue());
+  }
+
+  getData(): EmailConfigurationDetailDto | undefined {
+    const base = this.#email.getValue();
+    if (!base && !this.#draftEmail) return undefined;
+    return {
+      ...(base ?? this._createEmptyEmail()),
+      ...(this.#draftEmail ?? {}),
+    };
+  }
+
+  syncDraft(emailDraft: Partial<EmailConfigurationDetailDto>): void {
+    this.#draftEmail = { ...emailDraft };
+    if (typeof emailDraft.name === "string") {
+      this.#name.setValue(emailDraft.name || (this.#isNew ? "New Email" : "Untitled Email"));
+    }
+  }
+
+  registerEditorBridge(fieldHandler: MerchelloFieldChangeHandler, saveHandler: MerchelloSaveHandler): void {
+    this.#fieldChangeHandler = fieldHandler;
+    this.#saveHandler = saveHandler;
+  }
+
+  unregisterEditorBridge(): void {
+    this.#fieldChangeHandler = undefined;
+    this.#saveHandler = undefined;
+  }
+
+  async applyFieldChange(path: string, value: unknown): Promise<MerchelloFieldChangeResult> {
+    if (this.#fieldChangeHandler) {
+      return await this.#fieldChangeHandler(path, value);
+    }
+
+    const current = this.getData();
+    if (!current) {
+      return { success: false, error: "No email configuration is currently open." };
+    }
+
+    if (
+      path === "name" ||
+      path === "subjectExpression" ||
+      path === "description" ||
+      path === "toExpression" ||
+      path === "fromExpression" ||
+      path === "ccExpression" ||
+      path === "bccExpression"
+    ) {
+      const updated = { ...current, [path]: typeof value === "string" ? value : null };
+      this.#email.setValue(updated);
+      this.#draftEmail = updated;
+      if (path === "name") {
+        this.#name.setValue(updated.name || "Untitled Email");
+      }
+      return { success: true };
+    }
+
+    return { success: false, error: `Unsupported email field "${path}".` };
+  }
+
+  async requestSubmit(): Promise<void> {
+    if (!this.#saveHandler) {
+      throw new Error("Email editor is not mounted and cannot be saved.");
+    }
+    await this.#saveHandler();
+  }
+
   // Email loading and management
 
   async loadEmail(unique: string): Promise<void> {
-    this.#emailId = unique;
+    this.#setActiveIdentity(unique);
     this.#isLoading.setValue(true);
     this.#loadError.setValue(null);
+    this.#draftEmail = undefined;
     this.#email.setValue(undefined);
 
     const { data, error } = await MerchelloApi.getEmailConfiguration(unique);
@@ -120,6 +225,7 @@ export class MerchelloEmailsWorkspaceContext
     }
 
     this.#email.setValue(data);
+    this.#name.setValue(data.name || "Untitled Email");
     this.#isLoading.setValue(false);
   }
 
@@ -131,12 +237,20 @@ export class MerchelloEmailsWorkspaceContext
 
   updateEmail(email: EmailConfigurationDetailDto): void {
     this.#email.setValue(email);
+    this.#draftEmail = { ...email };
+    this.#name.setValue(email.name || "Untitled Email");
     this.#isLoading.setValue(false);
     this.#loadError.setValue(null);
-    if (email.id && this.#isNew) {
-      this.#emailId = email.id;
+    if (email.id && (this.#isNew || this.#emailId !== email.id)) {
       this.#isNew = false;
+      this.#setActiveIdentity(email.id);
     }
+  }
+
+  #setActiveIdentity(id: string): void {
+    this.#emailId = id;
+    this.#entityContext.setUnique(id);
+    this.#unique.setValue(id);
   }
 
   private _createEmptyEmail(): EmailConfigurationDetailDto {
@@ -163,5 +277,15 @@ export class MerchelloEmailsWorkspaceContext
     };
   }
 }
+
+export const MERCHELLO_EMAILS_WORKSPACE_CONTEXT = new UmbContextToken<
+  UmbWorkspaceContext,
+  MerchelloEmailsWorkspaceContext
+>(
+  "UmbWorkspaceContext",
+  undefined,
+  (context): context is MerchelloEmailsWorkspaceContext =>
+    context.getEntityType?.() === MERCHELLO_EMAILS_ENTITY_TYPE,
+);
 
 export { MerchelloEmailsWorkspaceContext as api };

@@ -1,12 +1,13 @@
 import { UmbContextBase } from "@umbraco-cms/backoffice/class-api";
+import { UmbContextToken } from "@umbraco-cms/backoffice/context-api";
 import { UmbEntityContext } from "@umbraco-cms/backoffice/entity";
-import type { UmbRoutableWorkspaceContext } from "@umbraco-cms/backoffice/workspace";
+import type { UmbRoutableWorkspaceContext, UmbWorkspaceContext } from "@umbraco-cms/backoffice/workspace";
 import {
   UMB_WORKSPACE_CONTEXT,
   UmbWorkspaceRouteManager,
 } from "@umbraco-cms/backoffice/workspace";
 import type { UmbControllerHost } from "@umbraco-cms/backoffice/controller-api";
-import { UmbObjectState } from "@umbraco-cms/backoffice/observable-api";
+import { UmbObjectState, UmbStringState } from "@umbraco-cms/backoffice/observable-api";
 import { MERCHELLO_WAREHOUSES_ENTITY_TYPE } from "@tree/types/tree.types.js";
 import { MerchelloTreeExpansionController } from "@tree/services/tree-expansion.controller.js";
 import type { WarehouseDetailDto } from "@warehouses/types/warehouses.types.js";
@@ -26,6 +27,9 @@ export class MerchelloWarehousesWorkspaceContext
   readonly routes: UmbWorkspaceRouteManager;
 
   #entityContext = new UmbEntityContext(this);
+
+  #unique = new UmbStringState<string | undefined>(undefined);
+  readonly unique = this.#unique.asObservable();
 
   // Warehouse detail state
   #warehouseId?: string;
@@ -54,6 +58,8 @@ export class MerchelloWarehousesWorkspaceContext
           this.#isNew = true;
           this.#warehouseId = undefined;
           this.#warehouse.setValue(this._createEmptyWarehouse());
+          this.#entityContext.setUnique(null);
+          this.#unique.setValue("new");
         },
       },
       // Warehouse detail route (GUID parameter)
@@ -63,6 +69,7 @@ export class MerchelloWarehousesWorkspaceContext
         setup: (_component, info) => {
           this.#isNew = false;
           const id = info.match.params.id;
+          this.#setActiveIdentity(id);
           this.load(id);
         },
       },
@@ -75,6 +82,8 @@ export class MerchelloWarehousesWorkspaceContext
           this.#warehouseId = undefined;
           this.#warehouse.setValue(undefined);
           this.#isNew = false;
+          this.#entityContext.setUnique("warehouses");
+          this.#unique.setValue(undefined);
         },
       },
       // Default redirect
@@ -100,7 +109,7 @@ export class MerchelloWarehousesWorkspaceContext
   // Warehouse loading and management
 
   async load(unique: string): Promise<void> {
-    this.#warehouseId = unique;
+    this.#setActiveIdentity(unique);
     const { data, error } = await MerchelloApi.getWarehouseDetail(unique);
     if (error) {
       return;
@@ -116,10 +125,16 @@ export class MerchelloWarehousesWorkspaceContext
 
   updateWarehouse(warehouse: WarehouseDetailDto): void {
     this.#warehouse.setValue(warehouse);
-    if (warehouse.id && this.#isNew) {
-      this.#warehouseId = warehouse.id;
+    if (warehouse.id && (this.#isNew || this.#warehouseId !== warehouse.id)) {
       this.#isNew = false;
+      this.#setActiveIdentity(warehouse.id);
     }
+  }
+
+  #setActiveIdentity(id: string): void {
+    this.#warehouseId = id;
+    this.#entityContext.setUnique(id);
+    this.#unique.setValue(id);
   }
 
   private _createEmptyWarehouse(): WarehouseDetailDto {
@@ -150,5 +165,15 @@ export class MerchelloWarehousesWorkspaceContext
     };
   }
 }
+
+export const MERCHELLO_WAREHOUSES_WORKSPACE_CONTEXT = new UmbContextToken<
+  UmbWorkspaceContext,
+  MerchelloWarehousesWorkspaceContext
+>(
+  "UmbWorkspaceContext",
+  undefined,
+  (context): context is MerchelloWarehousesWorkspaceContext =>
+    context.getEntityType?.() === MERCHELLO_WAREHOUSES_ENTITY_TYPE,
+);
 
 export { MerchelloWarehousesWorkspaceContext as api };

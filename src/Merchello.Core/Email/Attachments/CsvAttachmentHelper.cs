@@ -39,28 +39,33 @@ public static class CsvAttachmentHelper
     }
 
     /// <summary>
-    /// Escapes a field value for CSV (handles quotes, commas, newlines).
+    /// Escapes a field value for CSV (handles quotes, commas, newlines, and spreadsheet formula injection).
     /// </summary>
     private static string EscapeCsvField(string? value)
     {
         if (string.IsNullOrEmpty(value))
             return string.Empty;
 
+        // Neutralize spreadsheet formula injection (CWE-1236)
+        var safeValue = value[0] is '=' or '+' or '-' or '@' or '\t' or '\r'
+            ? $"'{value}"
+            : value;
+
         // If the value contains special characters, wrap in quotes and escape existing quotes
-        if (value.Contains(',') || value.Contains('"') || value.Contains('\n') || value.Contains('\r'))
+        if (safeValue.Contains(',') || safeValue.Contains('"') || safeValue.Contains('\n') || safeValue.Contains('\r'))
         {
-            return $"\"{value.Replace("\"", "\"\"")}\"";
+            return $"\"{safeValue.Replace("\"", "\"\"")}\"";
         }
 
-        return value;
+        return safeValue;
     }
 
     /// <summary>
     /// Formats a decimal as currency for CSV.
     /// </summary>
-    public static string FormatCurrency(decimal value, string currencySymbol = "$")
+    public static string FormatCurrency(decimal value, string currencySymbol = "$", int decimalPlaces = 2)
     {
-        return $"{currencySymbol}{value.ToString("N2", CultureInfo.InvariantCulture)}";
+        return $"{currencySymbol}{value.ToString($"N{decimalPlaces}", CultureInfo.InvariantCulture)}";
     }
 
     /// <summary>

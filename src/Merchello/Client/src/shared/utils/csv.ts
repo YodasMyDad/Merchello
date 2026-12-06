@@ -8,9 +8,12 @@ export interface CsvColumn<T> {
   accessor: (item: T) => string | number | null | undefined;
 }
 
+const CSV_FORMULA_PREFIX_REGEX = /^[=+\-@\t\r]/;
+
 /**
  * Escape a value for CSV format.
- * Wraps in quotes if contains comma, quote, or newline.
+ * Neutralizes spreadsheet formula injection (CWE-1236).
+ * Wraps in quotes if contains comma, quote, carriage return, or newline.
  * Doubles any quotes within the value.
  */
 function escapeValue(value: string | number | null | undefined): string {
@@ -18,10 +21,20 @@ function escapeValue(value: string | number | null | undefined): string {
     return "";
   }
 
-  const stringValue = String(value);
+  let stringValue = String(value);
+
+  // Neutralize formula injection in spreadsheet applications (Excel, Sheets, Calc)
+  if (CSV_FORMULA_PREFIX_REGEX.test(stringValue)) {
+    stringValue = `'${stringValue}`;
+  }
 
   // If contains special characters, wrap in quotes and escape internal quotes
-  if (stringValue.includes(",") || stringValue.includes('"') || stringValue.includes("\n")) {
+  if (
+    stringValue.includes(",") ||
+    stringValue.includes('"') ||
+    stringValue.includes("\n") ||
+    stringValue.includes("\r")
+  ) {
     return `"${stringValue.replace(/"/g, '""')}"`;
   }
 
@@ -74,15 +87,18 @@ export function downloadCsv(content: string, filename: string): void {
 }
 
 /**
- * Format a date string for CSV export (YYYY-MM-DD format).
+ * Format a date string for CSV export in unambiguous ISO YYYY-MM-DD format.
  * @param dateString - ISO date string to format
- * @returns Formatted date string
+ * @returns Formatted date string (YYYY-MM-DD) or the original string if invalid
  */
 export function formatDateForCsv(dateString: string): string {
   const date = new Date(dateString);
-  return date.toLocaleDateString("en-GB", {    
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit",
-  });
+  if (Number.isNaN(date.getTime())) {
+    return dateString;
+  }
+
+  const year = date.getUTCFullYear();
+  const month = String(date.getUTCMonth() + 1).padStart(2, "0");
+  const day = String(date.getUTCDate()).padStart(2, "0");
+  return `${year}-${month}-${day}`;
 }

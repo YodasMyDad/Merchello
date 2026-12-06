@@ -7,14 +7,14 @@
     "watch": "tsc && vite build --watch",
     "build": "npm run test:run && npm run build:backoffice && npm run build:checkout",
     "build:backoffice": "tsc && vite build",
-    "build:checkout": "npx tailwindcss -c ../Styles/tailwind.config.js -i ../Styles/checkout.css -o ../wwwroot/App_Plugins/Merchello/css/checkout.css --minify",
+    "build:checkout": "vite build --config vite.checkout.config.ts && node scripts/build-checkout-adapters.mjs && npx tailwindcss -c ../Styles/tailwind.config.js -i ../Styles/checkout.css -o ../wwwroot/App_Plugins/Merchello/css/checkout.css --minify",
     "test": "vitest",
     "test:ui": "vitest --ui",
     "test:run": "vitest run"
   },
   "devDependencies": {
     "@open-wc/testing": "^4.0.0",
-    "@umbraco-cms/backoffice": "^17.0.0",
+    "@umbraco-cms/backoffice": "^17.8.2",
     "@vitest/ui": "^3.0.0",
     "autoprefixer": "^10.4.21",
     "jsdom": "^28.1.0",
@@ -26,7 +26,7 @@
   },
   "dependencies": {
     "chart.js": "^4.5.1",
-    "dompurify": "^3.2.4",
-    "marked": "^17.0.1"
+    "dompurify": "^3.4.1",
+    "marked": "^18.0.0"
   }
 }

@@ -6,26 +6,11 @@
         <Nullable>enable</Nullable>
         <GeneratePackageOnBuild>true</GeneratePackageOnBuild>
         <PackageId>Umbraco.Community.Merchello.Core</PackageId>
-        <Authors>Lee Messenger</Authors>
         <Description>Merchello ecommerce core library for Umbraco - enterprise ecommerce made simple</Description>
         <PackageTags>umbraco;ecommerce;merchello</PackageTags>
-        <PackageProjectUrl>https://github.com/YodasMyDad/Merchello</PackageProjectUrl>
-        <RepositoryUrl>https://github.com/YodasMyDad/Merchello</RepositoryUrl>
-        <RepositoryType>git</RepositoryType>
-        <PackageLicenseExpression>MIT</PackageLicenseExpression>
         <PackageReadmeFile>README.md</PackageReadmeFile>
         <PackageIcon>merchello.png</PackageIcon>
-        <LocalNugetSource>$(MSBuildProjectDirectory)/../../NugetSource</LocalNugetSource>
     </PropertyGroup>
-
-    <Target Name="CopyNuGetPackage" AfterTargets="Pack">
-        <PropertyGroup>
-            <PackageOutputDir>$(OutputPath)..\</PackageOutputDir>
-            <GeneratedPackage>$(PackageOutputDir)\$(PackageId).$(Version).nupkg</GeneratedPackage>
-        </PropertyGroup>
-        <Copy SourceFiles="$(GeneratedPackage)" DestinationFolder="$(LocalNugetSource)" />
-    </Target>
-
 
   <!-- Allow test project to access internal members -->
   <ItemGroup>
@@ -33,42 +18,37 @@
   </ItemGroup>
 
   <ItemGroup>
-    <!-- Umbraco EF Core integration -->
-    <PackageReference Include="Umbraco.Cms.Persistence.EFCore" Version="*" />
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
+  </ItemGroup>
 
-    <!-- Other packages -->
-    <PackageReference Include="Microsoft.AspNetCore.Authentication.Facebook" Version="10.0.4" />
-    <PackageReference Include="Microsoft.AspNetCore.Authentication.Google" Version="10.0.4" />
-    <PackageReference Include="Microsoft.AspNetCore.Authentication.MicrosoftAccount" Version="10.0.4" />
-    <PackageReference Include="Microsoft.AspNetCore.Components.Web" Version="10.0.4" />
-    <PackageReference Include="Microsoft.AspNetCore.Diagnostics.EntityFrameworkCore" Version="10.0.4" />
-    <PackageReference Include="Microsoft.Extensions.Caching.Hybrid" Version="10.5.0" />
-    <PackageReference Include="Microsoft.Extensions.Caching.StackExchangeRedis" Version="10.0.4" />
-    <PackageReference Include="Microsoft.Extensions.Localization" Version="10.0.4" />
-    <PackageReference Include="HtmlSanitizer" Version="9.0.892" />
-    <PackageReference Include="FluentValidation" Version="12.1.1" />
-    <PackageReference Include="Humanizer" Version="3.0.10" />
+  <ItemGroup>
+    <!-- Umbraco EF Core integration -->
+    <PackageReference Include="Umbraco.Cms.Persistence.EFCore" />
+
+    <!-- Core libraries -->
+    <PackageReference Include="HtmlSanitizer" />
+    <PackageReference Include="FluentValidation" />
+    <PackageReference Include="Humanizer" />
 
     <!-- RFC 8941 Structured Field Values parsing for UCP-Agent headers -->
-    <PackageReference Include="StructuredFieldValues" Version="0.7.7" />
+    <PackageReference Include="StructuredFieldValues" />
 
-    <!-- PDF Generation (MIT licensed, free for commercial use) -->
-    <PackageReference Include="PDFsharp" Version="6.2.4" />
+    <!-- PDF Generation (MIT licensed, free for commercial use; 6.5.0+ switched to AGPL-3.0-only) -->
+    <PackageReference Include="PDFsharp" />
 
     <!-- MJML Email Template Compilation -->
-    <PackageReference Include="Mjml.Net" Version="4.11.0" />
+    <PackageReference Include="Mjml.Net" />
 
     <!-- Provider dependencies -->
-    <PackageReference Include="Avalara.AvaTax" Version="26.4.0" />
-    <PackageReference Include="Amazon.Pay.API.SDK" Version="2.7.4" />
-    <PackageReference Include="Braintree" Version="5.39.0" />
-    <PackageReference Include="PayPalServerSDK" Version="2.2.0" />
-    <PackageReference Include="Stripe.net" Version="51.0.0" />
-    <PackageReference Include="Microsoft.Extensions.Http" Version="10.0.4" />
+    <PackageReference Include="Avalara.AvaTax" />
+    <PackageReference Include="Amazon.Pay.API.SDK" />
+    <PackageReference Include="Braintree" />
+    <PackageReference Include="PayPalServerSDK" />
+    <PackageReference Include="Stripe.net" />
 
     <!-- FTP/SFTP for Supplier Direct fulfilment provider -->
-    <PackageReference Include="FluentFTP" Version="54.1.1" />
-    <PackageReference Include="SSH.NET" Version="2025.1.0" />
+    <PackageReference Include="FluentFTP" />
+    <PackageReference Include="SSH.NET" />
   </ItemGroup>
 
   <ItemGroup>

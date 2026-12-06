@@ -1,3 +1,4 @@
+using System.Globalization;
 using Asp.Versioning;
 using Merchello.Core.Shared.Dtos;
 using Merchello.Core.Shared.Providers;
@@ -17,8 +18,6 @@ namespace Merchello.Controllers;
 public class TaxProvidersApiController(
     ITaxProviderManager providerManager) : MerchelloApiControllerBase
 {
-    private const string SensitiveMask = "********";
-
     /// <summary>
     /// Get all available tax providers.
     /// </summary>
@@ -119,35 +118,20 @@ public class TaxProvidersApiController(
             return NotFound($"Provider '{alias}' not found.");
         }
 
-        var mergedConfiguration = new Dictionary<string, string>(
-            request.Configuration ?? [],
-            StringComparer.OrdinalIgnoreCase);
-
         var existingConfiguration = provider.Configuration?.GetAll();
         var fields = await provider.Provider.GetConfigurationFieldsAsync(cancellationToken);
-        var sensitiveKeys = fields
-            .Where(f => f.IsSensitive)
-            .Select(f => f.Key)
-            .ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var sensitiveKeys = ProviderSettingsMaskingHelper.GetSensitiveKeys(fields);
+        var mergedConfiguration = ProviderSettingsMaskingHelper.MergeWithExistingSecrets(
+            request.Configuration,
+            existingConfiguration,
+            sensitiveKeys);
 
-        foreach (var key in sensitiveKeys)
+        if (string.Equals(provider.Metadata.Alias, "avalara", StringComparison.OrdinalIgnoreCase) &&
+            mergedConfiguration.TryGetValue("accountId", out var accountIdRaw) &&
+            !string.IsNullOrWhiteSpace(accountIdRaw) &&
+            (!int.TryParse(accountIdRaw.Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out var parsedAccountId) || parsedAccountId <= 0))
         {
-            var submittedValue = mergedConfiguration.GetValueOrDefault(key);
-            var shouldKeepExisting = string.IsNullOrWhiteSpace(submittedValue) || IsMaskedValue(submittedValue);
-
-            if (!shouldKeepExisting)
-            {
-                continue;
-            }
-
-            if (existingConfiguration != null && existingConfiguration.TryGetValue(key, out var existingValue))
-            {
-                mergedConfiguration[key] = existingValue;
-            }
-            else
-            {
-                mergedConfiguration.Remove(key);
-            }
+            return BadRequest("Avalara Account ID must be a positive numeric value.");
         }
 
         var success = await providerManager.SaveProviderSettingsAsync(alias, mergedConfiguration, cancellationToken);
@@ -205,21 +189,9 @@ public class TaxProvidersApiController(
         var configurationValues = registered.Configuration?.GetAll();
         if (configurationValues is { Count: > 0 })
         {
-            config = configurationValues.ToDictionary(k => k.Key, v => v.Value, StringComparer.OrdinalIgnoreCase);
-
             var fields = await registered.Provider.GetConfigurationFieldsAsync(cancellationToken);
-            var sensitiveKeys = fields
-                .Where(f => f.IsSensitive)
-                .Select(f => f.Key)
-                .ToHashSet(StringComparer.OrdinalIgnoreCase);
-
-            foreach (var key in config.Keys.Where(k => sensitiveKeys.Contains(k)).ToList())
-            {
-                if (!string.IsNullOrEmpty(config[key]))
-                {
-                    config[key] = SensitiveMask;
-                }
-            }
+            var sensitiveKeys = ProviderSettingsMaskingHelper.GetSensitiveKeys(fields);
+            config = ProviderSettingsMaskingHelper.MaskSensitiveValues(configurationValues, sensitiveKeys);
         }
 
         return new TaxProviderDto
@@ -255,22 +227,5 @@ public class TaxProvidersApiController(
                 Label = o.Label
             }).ToList()
         };
-    }
-
-    private static bool IsMaskedValue(string value)
-    {
-        if (string.IsNullOrWhiteSpace(value))
-        {
-            return false;
-        }
-
-        if (value == SensitiveMask)
-        {
-            return true;
-        }
-
-        var bulletMask = new string('\u2022', 8);
-        var mojibakeBulletMask = string.Concat(Enumerable.Repeat("\u00E2\u20AC\u00A2", 8));
-        return value == bulletMask || value == mojibakeBulletMask;
     }
 }

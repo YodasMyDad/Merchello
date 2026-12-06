@@ -9,6 +9,7 @@ using Merchello.Core.Payments.Providers;
 using Merchello.Core.Payments.Providers.Interfaces;
 using Merchello.Core.Payments.Services.Interfaces;
 using Merchello.Core.Payments.Services.Parameters;
+using Merchello.Core.Settings.Services.Interfaces;
 using Merchello.Core.Shared.Extensions;
 using Merchello.Core.Shared.Models;
 using Merchello.Core.Shared.Models.Enums;
@@ -34,10 +35,20 @@ public class PaymentService(
     IRateLimiter rateLimiter,
     IPaymentIdempotencyService idempotencyService,
     IOptions<MerchelloSettings> settings,
-    ILogger<PaymentService> logger) : IPaymentService
+    ILogger<PaymentService> logger,
+    IMerchelloStoreSettingsService? storeSettingsService = null) : IPaymentService
 {
     private readonly MerchelloSettings _settings = settings.Value;
     private readonly ICurrencyService _currencyService = currencyService;
+    private readonly IMerchelloStoreSettingsService? _storeSettingsService = storeSettingsService;
+
+    private string GetEffectiveStoreCurrencyCode()
+    {
+        var runtimeCurrency = _storeSettingsService?.GetRuntimeSettings().Merchello.StoreCurrencyCode;
+        return !string.IsNullOrWhiteSpace(runtimeCurrency)
+            ? runtimeCurrency
+            : _settings.StoreCurrencyCode;
+    }
 
     /// <summary>
     /// Rate limit: max 10 payment session requests per minute per invoice.
@@ -49,13 +60,24 @@ public class PaymentService(
     /// </summary>
     private static readonly TimeSpan RateLimitWindow = TimeSpan.FromMinutes(1);
 
+    /// <summary>
+    /// Striped locks to serialize concurrent refunds against the same original payment.
+    /// </summary>
+    private static readonly SemaphoreSlim[] RefundLocks =
+        Enumerable.Range(0, 256).Select(_ => new SemaphoreSlim(1, 1)).ToArray();
+
+    private static SemaphoreSlim GetRefundLock(Guid paymentId) =>
+        RefundLocks[(paymentId.GetHashCode() & int.MaxValue) % RefundLocks.Length];
+
     /// <inheritdoc />
     public async Task<PaymentSessionResult> CreatePaymentSessionAsync(
         CreatePaymentSessionParameters parameters,
         CancellationToken cancellationToken = default)
     {
-        // Rate limit payment session creation per invoice using atomic rate limiter
-        var rateLimitKey = $"payment_rate_{parameters.InvoiceId}";
+        // Rate limit payment session creation per invoice (avoid shared Guid.Empty bucket for DirectForm)
+        var rateLimitKey = parameters.InvoiceId != Guid.Empty
+            ? $"payment_rate_{parameters.InvoiceId}"
+            : $"payment_rate_direct_{parameters.ProviderAlias}:{(parameters.CustomerEmail ?? "anonymous").Trim().ToLowerInvariant()}";
         var rateLimitResult = rateLimiter.TryAcquire(rateLimitKey, MaxPaymentSessionsPerMinute, RateLimitWindow);
 
         if (!rateLimitResult.IsAllowed)
@@ -137,8 +159,9 @@ public class PaymentService(
             Currency = invoice.CurrencyCode,
             ReturnUrl = parameters.ReturnUrl,
             CancelUrl = parameters.CancelUrl,
-            CustomerEmail = parameters.CustomerEmail,
-            CustomerName = parameters.CustomerName,
+            CustomerId = invoice.CustomerId,
+            CustomerEmail = parameters.CustomerEmail ?? invoice.BillingAddress?.Email,
+            CustomerName = parameters.CustomerName ?? invoice.BillingAddress?.Name,
             Description = $"Payment for Invoice {invoice.InvoiceNumber}",
             SavePaymentMethod = parameters.SavePaymentMethod,
             Metadata = new()
@@ -184,6 +207,17 @@ public class PaymentService(
 
                 if (cachedResult.Success)
                 {
+                    var existingPayment = await GetPaymentByIdempotencyKeyAsync(
+                        request.IdempotencyKey,
+                        cancellationToken,
+                        PaymentType.Payment);
+
+                    if (existingPayment != null)
+                    {
+                        existingPayment.PaymentResult = cachedResult;
+                        result.ResultObject = existingPayment;
+                    }
+
                     result.AddSuccessMessage("Payment already processed (idempotent request).");
                 }
                 else
@@ -220,14 +254,31 @@ public class PaymentService(
             // Process the payment with the provider
             var paymentResult = await registeredProvider.Provider.ProcessPaymentAsync(request, cancellationToken);
 
-            // Cache the result for idempotency
-            if (!string.IsNullOrEmpty(request.IdempotencyKey))
-            {
-                idempotencyService.CachePaymentResult(request.IdempotencyKey, paymentResult);
-            }
-
             if (!paymentResult.Success)
             {
+                if (paymentResult.Status == PaymentResultStatus.RequiresAction && paymentResult.ActionRequired != null)
+                {
+                    // Clear processing marker (never cache) so customer can complete 3DS challenge and resubmit
+                    if (!string.IsNullOrEmpty(request.IdempotencyKey))
+                    {
+                        idempotencyService.ClearProcessingMarker(request.IdempotencyKey);
+                    }
+
+                    // Attach unpersisted Payment carrier holding ActionRequired while keeping result.Success == false
+                    // so existing callers remain fail-closed while orchestration can surface the challenge to the adapter.
+                    result.ResultObject = paymentFactory.CreateNonPersistedResultCarrier(
+                        request.InvoiceId,
+                        request.ProviderAlias,
+                        paymentResult);
+                    result.AddErrorMessage(paymentResult.ErrorMessage ?? "Additional authentication is required.");
+                    return result;
+                }
+
+                if (!string.IsNullOrEmpty(request.IdempotencyKey))
+                {
+                    idempotencyService.CachePaymentResult(request.IdempotencyKey, paymentResult);
+                }
+
                 result.AddErrorMessage(paymentResult.ErrorMessage ?? "Payment processing failed.");
                 return result;
             }
@@ -235,6 +286,11 @@ public class PaymentService(
             // Check if provider explicitly wants to skip payment recording (e.g., Purchase Order)
             if (paymentResult.SkipPaymentRecording)
             {
+                if (!string.IsNullOrEmpty(request.IdempotencyKey))
+                {
+                    idempotencyService.CachePaymentResult(request.IdempotencyKey, paymentResult);
+                }
+
                 logger.LogInformation(
                     "Skipping payment recording for invoice {InvoiceId} via {Provider} (SkipPaymentRecording=true)",
                     request.InvoiceId, request.ProviderAlias);
@@ -243,21 +299,13 @@ public class PaymentService(
                 return result;
             }
 
-            // Record the payment if completed, authorized, or pending
-            // Pending status is used for async payment confirmations (e.g., webhooks)
+            // Only record Completed or Authorized payments as PaymentSuccess = true.
+            // Never record Pending or RequiresAction payments as successful/paid before confirmation.
             if (paymentResult.Status == PaymentResultStatus.Completed ||
-                paymentResult.Status == PaymentResultStatus.Authorized ||
-                paymentResult.Status == PaymentResultStatus.Pending)
+                paymentResult.Status == PaymentResultStatus.Authorized)
             {
                 // Look up the method display name from the provider
                 var methodDisplayName = GetMethodDisplayName(registeredProvider.Provider, request.MethodAlias);
-
-                if (paymentResult.Status == PaymentResultStatus.Pending)
-                {
-                    logger.LogInformation(
-                        "Payment pending for invoice {InvoiceId} via {Provider}. Recording payment with pending status. TransactionId: {TransactionId}",
-                        request.InvoiceId, request.ProviderAlias, paymentResult.TransactionId);
-                }
 
                 var recordResult = await RecordPaymentAsync(
                     new RecordPaymentParameters
@@ -278,6 +326,11 @@ public class PaymentService(
                     },
                     cancellationToken);
 
+                if (!recordResult.Success && !string.IsNullOrEmpty(request.IdempotencyKey))
+                {
+                    idempotencyService.ClearProcessingMarker(request.IdempotencyKey);
+                }
+
                 // Attach the PaymentResult to the Payment so controller can access VaultedMethodDetails
                 if (recordResult.ResultObject != null)
                 {
@@ -287,10 +340,33 @@ public class PaymentService(
                 return recordResult;
             }
 
-            if (paymentResult.Success)
-                result.AddSuccessMessage($"Payment processing completed with status: {paymentResult.Status}");
-            else
-                result.AddErrorMessage($"Payment processing completed with status: {paymentResult.Status}");
+            if (paymentResult.Status == PaymentResultStatus.Pending)
+            {
+                if (!string.IsNullOrEmpty(request.IdempotencyKey))
+                {
+                    idempotencyService.ClearProcessingMarker(request.IdempotencyKey);
+                }
+
+                logger.LogInformation(
+                    "Payment is pending external confirmation for invoice {InvoiceId} via {Provider}. Skipping payment recording until confirmed. TransactionId: {TransactionId}",
+                    request.InvoiceId, request.ProviderAlias, paymentResult.TransactionId);
+
+                result.ResultObject = paymentFactory.CreateNonPersistedResultCarrier(
+                    request.InvoiceId,
+                    request.ProviderAlias,
+                    paymentResult);
+                result.AddSuccessMessage("Payment is pending confirmation. Payment will be recorded when confirmed.");
+                return result;
+            }
+
+            if (!string.IsNullOrEmpty(request.IdempotencyKey))
+            {
+                idempotencyService.ClearProcessingMarker(request.IdempotencyKey);
+            }
+
+            result.AddErrorMessage(
+                paymentResult.ErrorMessage ??
+                $"Payment requires additional action or did not complete (status: {paymentResult.Status}).");
             return result;
         }
         catch (Exception ex)
@@ -334,6 +410,39 @@ public class PaymentService(
                 return false;
             }
 
+            if (invoice.IsDeleted || invoice.IsCancelled)
+            {
+                logger.LogWarning(
+                    "Refusing to record payment {TransactionId} against {State} invoice {InvoiceId}.",
+                    parameters.TransactionId,
+                    invoice.IsDeleted ? "deleted" : "cancelled",
+                    parameters.InvoiceId);
+                result.AddErrorMessage("Cannot record payment for a cancelled or deleted invoice.");
+                return false;
+            }
+
+            // Fail closed if provider/webhook reported a currency that does not match the invoice currency
+            if (!string.IsNullOrWhiteSpace(parameters.CurrencyCode) &&
+                !string.Equals(parameters.CurrencyCode.Trim(), invoice.CurrencyCode, StringComparison.OrdinalIgnoreCase))
+            {
+                logger.LogCritical(
+                    "Currency mismatch recording payment {TransactionId} for invoice {InvoiceId}: provider reported {ReportedCurrency}, invoice expects {InvoiceCurrency}.",
+                    parameters.TransactionId,
+                    parameters.InvoiceId,
+                    parameters.CurrencyCode.Trim().ToUpperInvariant(),
+                    invoice.CurrencyCode);
+                result.AddErrorMessage(
+                    $"Payment currency ({parameters.CurrencyCode.Trim().ToUpperInvariant()}) does not match invoice currency ({invoice.CurrencyCode}).");
+                return false;
+            }
+
+            var roundedPaymentAmount = _currencyService.Round(parameters.Amount, invoice.CurrencyCode);
+            if (parameters.Amount > 0m && roundedPaymentAmount <= 0m)
+            {
+                result.AddErrorMessage($"Payment amount rounds to zero for currency {invoice.CurrencyCode}.");
+                return false;
+            }
+
             // Check for duplicate webhook event ID
             if (!string.IsNullOrEmpty(parameters.WebhookEventId))
             {
@@ -373,9 +482,21 @@ public class PaymentService(
                 .FirstOrDefaultAsync(p => p.TransactionId == parameters.TransactionId, cancellationToken);
             if (existingPayment != null)
             {
-                logger.LogWarning(
-                    "Duplicate payment transaction {TransactionId} for invoice {InvoiceId}. Ignoring.",
-                    parameters.TransactionId, parameters.InvoiceId);
+                // Backfill missing settlement or risk data (e.g., webhook arriving after sync capture)
+                var updated = BackfillSettlementAndRisk(existingPayment, parameters);
+                if (updated)
+                {
+                    await db.SaveChangesAsync(cancellationToken);
+                    logger.LogInformation(
+                        "Backfilled settlement/risk details on existing payment {PaymentId} ({TransactionId}) for invoice {InvoiceId}.",
+                        existingPayment.Id, parameters.TransactionId, parameters.InvoiceId);
+                }
+                else
+                {
+                    logger.LogWarning(
+                        "Duplicate payment transaction {TransactionId} for invoice {InvoiceId}. Ignoring.",
+                        parameters.TransactionId, parameters.InvoiceId);
+                }
 
                 // Return existing payment as success (idempotent)
                 result.ResultObject = existingPayment;
@@ -385,7 +506,7 @@ public class PaymentService(
 
             var payment = paymentFactory.CreatePayment(
                 invoiceId: parameters.InvoiceId,
-                amount: parameters.Amount,
+                amount: roundedPaymentAmount,
                 currencyCode: invoice.CurrencyCode,
                 storeCurrencyCode: invoice.StoreCurrencyCode,
                 pricingExchangeRate: invoice.PricingExchangeRate,
@@ -515,6 +636,11 @@ public class PaymentService(
 
                 if (cachedResult.Success)
                 {
+                    result.ResultObject = await GetPaymentByIdempotencyKeyAsync(
+                        idempotencyKey,
+                        cancellationToken,
+                        PaymentType.Refund,
+                        PaymentType.PartialRefund);
                     result.AddSuccessMessage("Refund already processed (idempotent request).");
                 }
                 else
@@ -523,189 +649,244 @@ public class PaymentService(
                 }
                 return result;
             }
-
-            // Mark as processing to prevent concurrent duplicates
-            if (!await idempotencyService.TryMarkAsProcessingAsync(idempotencyKey, cancellationToken))
-            {
-                result.AddErrorMessage("Refund is already being processed. Please wait.");
-                return result;
-            }
         }
 
         // Validate refund reason (required business rule)
         if (string.IsNullOrWhiteSpace(reason))
         {
-            ClearRefundIdempotencyMarker(idempotencyKey);
             result.AddErrorMessage("Refund reason is required.");
             return result;
         }
 
-        // Load the original payment
-        using var scope = efCoreScopeProvider.CreateScope();
-        var originalPayment = await scope.ExecuteWithContextAsync(async db =>
-            await db.Payments
-                .Include(p => p.Refunds)
-                .FirstOrDefaultAsync(p => p.Id == paymentId, cancellationToken));
+        // Serialize concurrent refunds against the same original payment so refundableAmount cannot race
+        var refundLock = GetRefundLock(paymentId);
+        await refundLock.WaitAsync(cancellationToken);
 
-        if (originalPayment == null)
-        {
-            ClearRefundIdempotencyMarker(idempotencyKey);
-            result.AddErrorMessage($"Payment '{paymentId}' not found.");
-            scope.Complete();
-            return result;
-        }
-
-        if (originalPayment.PaymentType != PaymentType.Payment)
-        {
-            ClearRefundIdempotencyMarker(idempotencyKey);
-            result.AddErrorMessage("Cannot refund a refund payment.");
-            scope.Complete();
-            return result;
-        }
-
-        // Calculate refundable amount
-        var existingRefunds = originalPayment.Refunds?.Sum(r => Math.Abs(r.Amount)) ?? 0;
-        var refundableAmount = originalPayment.Amount - existingRefunds;
-        var refundAmount = amount ?? refundableAmount;
-
-        if (refundAmount <= 0)
-        {
-            ClearRefundIdempotencyMarker(idempotencyKey);
-            result.AddErrorMessage("Refund amount must be greater than zero.");
-            scope.Complete();
-            return result;
-        }
-
-        if (refundAmount > refundableAmount)
-        {
-            ClearRefundIdempotencyMarker(idempotencyKey);
-            result.AddErrorMessage($"Refund amount ({refundAmount:C}) exceeds refundable amount ({refundableAmount:C}).");
-            scope.Complete();
-            return result;
-        }
-
-        // Get the provider to process the refund
-        if (string.IsNullOrEmpty(originalPayment.PaymentProviderAlias))
-        {
-            ClearRefundIdempotencyMarker(idempotencyKey);
-            result.AddErrorMessage("Payment has no provider alias. Use RecordManualRefundAsync instead.");
-            scope.Complete();
-            return result;
-        }
-
-        // Publish "Before" notification - handlers can cancel
-        var refundingNotification = new PaymentRefundingNotification(originalPayment, refundAmount, reason);
-        if (await notificationPublisher.PublishCancelableAsync(refundingNotification, cancellationToken))
-        {
-            ClearRefundIdempotencyMarker(idempotencyKey);
-            result.AddErrorMessage(refundingNotification.CancelReason ?? "Refund cancelled");
-            scope.Complete();
-            return result;
-        }
-
-        var registeredProvider = await providerManager.GetProviderAsync(
-            originalPayment.PaymentProviderAlias,
-            requireEnabled: false, // Allow refunds even if provider is disabled
-            cancellationToken);
-
-        if (registeredProvider == null)
-        {
-            ClearRefundIdempotencyMarker(idempotencyKey);
-            result.AddErrorMessage($"Payment provider '{originalPayment.PaymentProviderAlias}' not found.");
-            scope.Complete();
-            return result;
-        }
-
-        if (!registeredProvider.Metadata.SupportsRefunds)
-        {
-            ClearRefundIdempotencyMarker(idempotencyKey);
-            result.AddErrorMessage($"Provider '{originalPayment.PaymentProviderAlias}' does not support refunds.");
-            scope.Complete();
-            return result;
-        }
-
-        if (refundAmount < refundableAmount && !registeredProvider.Metadata.SupportsPartialRefunds)
-        {
-            ClearRefundIdempotencyMarker(idempotencyKey);
-            result.AddErrorMessage($"Provider '{originalPayment.PaymentProviderAlias}' does not support partial refunds.");
-            scope.Complete();
-            return result;
-        }
-
-        // Process refund with provider
-        var refundRequest = new RefundRequest
-        {
-            PaymentId = paymentId,
-            TransactionId = originalPayment.TransactionId!,
-            Amount = refundAmount,
-            Reason = reason,
-            IdempotencyKey = idempotencyKey
-        };
-
-        RefundResult refundResult;
+        Payment? originalPayment = null;
+        var hasProcessingMarker = false;
         try
         {
-            refundResult = await registeredProvider.Provider.RefundPaymentAsync(refundRequest, cancellationToken);
+            // Re-check idempotency and acquire in-flight marker inside the payment lock
+            if (!string.IsNullOrEmpty(idempotencyKey))
+            {
+                var cachedResult = await idempotencyService.GetCachedRefundResultAsync(idempotencyKey, cancellationToken);
+                if (cachedResult != null)
+                {
+                    if (cachedResult.Success)
+                    {
+                        result.ResultObject = await GetPaymentByIdempotencyKeyAsync(
+                            idempotencyKey,
+                            cancellationToken,
+                            PaymentType.Refund,
+                            PaymentType.PartialRefund);
+                        result.AddSuccessMessage("Refund already processed (idempotent request).");
+                    }
+                    else
+                    {
+                        result.AddErrorMessage(cachedResult.ErrorMessage ?? "Refund previously failed.");
+                    }
+                    return result;
+                }
 
-            // Cache the result for idempotency
+                if (!await idempotencyService.TryMarkAsProcessingAsync(idempotencyKey, cancellationToken))
+                {
+                    result.AddErrorMessage("Refund is already being processed. Please wait.");
+                    return result;
+                }
+
+                hasProcessingMarker = true;
+            }
+
+            // Load the original payment in a short-lived read scope (closed BEFORE notifications & external HTTP calls)
+            using (var readScope = efCoreScopeProvider.CreateScope())
+            {
+                originalPayment = await readScope.ExecuteWithContextAsync(async db =>
+                    await db.Payments
+                        .AsNoTracking()
+                        .Include(p => p.Refunds)
+                        .FirstOrDefaultAsync(p => p.Id == paymentId, cancellationToken));
+                readScope.Complete();
+            }
+
+            if (originalPayment == null)
+            {
+                result.AddErrorMessage($"Payment '{paymentId}' not found.");
+                return result;
+            }
+
+            if (originalPayment.PaymentType != PaymentType.Payment)
+            {
+                result.AddErrorMessage("Cannot refund a refund payment.");
+                return result;
+            }
+
+            if (!originalPayment.PaymentSuccess)
+            {
+                result.AddErrorMessage("Cannot refund an unsuccessful payment.");
+                return result;
+            }
+
+            // Calculate refundable amount using currency-aware rounding
+            var paymentCurrency = string.IsNullOrWhiteSpace(originalPayment.CurrencyCode)
+                ? GetEffectiveStoreCurrencyCode()
+                : originalPayment.CurrencyCode;
+            var existingRefunds = _currencyService.Round(
+                originalPayment.Refunds?.Where(r => r.PaymentSuccess).Sum(r => Math.Abs(r.Amount)) ?? 0m,
+                paymentCurrency);
+            var refundableAmount = _currencyService.Round(originalPayment.Amount - existingRefunds, paymentCurrency);
+            var refundAmount = _currencyService.Round(amount ?? refundableAmount, paymentCurrency);
+
+            if (refundAmount <= 0)
+            {
+                result.AddErrorMessage("Refund amount must be greater than zero.");
+                return result;
+            }
+
+            if (refundAmount > refundableAmount)
+            {
+                result.AddErrorMessage(
+                    $"Refund amount ({_currencyService.FormatAmount(refundAmount, paymentCurrency)}) exceeds refundable amount ({_currencyService.FormatAmount(refundableAmount, paymentCurrency)}).");
+                return result;
+            }
+
+            // Get the provider to process the refund
+            if (string.IsNullOrEmpty(originalPayment.PaymentProviderAlias))
+            {
+                result.AddErrorMessage("Payment has no provider alias. Use RecordManualRefundAsync instead.");
+                return result;
+            }
+
+            // Publish "Before" notification - handlers can cancel (outside DB scope)
+            var refundingNotification = new PaymentRefundingNotification(originalPayment, refundAmount, reason);
+            if (await notificationPublisher.PublishCancelableAsync(refundingNotification, cancellationToken))
+            {
+                result.AddErrorMessage(refundingNotification.CancelReason ?? "Refund cancelled");
+                return result;
+            }
+
+            var registeredProvider = await providerManager.GetProviderAsync(
+                originalPayment.PaymentProviderAlias,
+                requireEnabled: false, // Allow refunds even if provider is disabled
+                cancellationToken);
+
+            if (registeredProvider == null)
+            {
+                result.AddErrorMessage($"Payment provider '{originalPayment.PaymentProviderAlias}' not found.");
+                return result;
+            }
+
+            if (!registeredProvider.Metadata.SupportsRefunds)
+            {
+                result.AddErrorMessage($"Provider '{originalPayment.PaymentProviderAlias}' does not support refunds.");
+                return result;
+            }
+
+            if (refundAmount < refundableAmount && !registeredProvider.Metadata.SupportsPartialRefunds)
+            {
+                result.AddErrorMessage($"Provider '{originalPayment.PaymentProviderAlias}' does not support partial refunds.");
+                return result;
+            }
+
+            var isPartialRefund = refundAmount < originalPayment.Amount || existingRefunds > 0;
+
+            // Process refund with provider outside any DB scope
+            var refundRequest = new RefundRequest
+            {
+                PaymentId = paymentId,
+                TransactionId = originalPayment.TransactionId!,
+                Amount = refundAmount,
+                CurrencyCode = originalPayment.CurrencyCode,
+                OriginalAmount = originalPayment.Amount,
+                IsPartialRefund = isPartialRefund,
+                Reason = reason,
+                IdempotencyKey = idempotencyKey
+            };
+
+            RefundResult refundResult;
+            try
+            {
+                refundResult = await registeredProvider.Provider.RefundPaymentAsync(refundRequest, cancellationToken);
+            }
+            catch (Exception ex)
+            {
+                logger.LogError(ex, "Failed to process refund for payment {PaymentId}", paymentId);
+                result.AddErrorMessage($"Refund processing failed: {ex.Message}");
+                return result;
+            }
+
+            if (!refundResult.Success)
+            {
+                if (!string.IsNullOrEmpty(idempotencyKey))
+                {
+                    idempotencyService.CacheRefundResult(idempotencyKey, refundResult);
+                    hasProcessingMarker = false;
+                }
+
+                result.AddErrorMessage($"Provider refund failed: {refundResult.ErrorMessage}");
+                return result;
+            }
+
+            // Record the refund payment in a short write scope
+            using (var writeScope = efCoreScopeProvider.CreateScope())
+            {
+                await writeScope.ExecuteWithContextAsync<bool>(async db =>
+                {
+                    var invoice = await db.Invoices
+                        .AsNoTracking()
+                        .FirstOrDefaultAsync(i => i.Id == originalPayment.InvoiceId, cancellationToken);
+
+                    var invoiceCurrency = !string.IsNullOrWhiteSpace(originalPayment.CurrencyCode)
+                        ? originalPayment.CurrencyCode
+                        : (invoice?.CurrencyCode ?? GetEffectiveStoreCurrencyCode());
+                    var storeCurrency = invoice?.StoreCurrencyCode ?? GetEffectiveStoreCurrencyCode();
+                    var recordedRefundAmount = refundResult.AmountRefunded.HasValue && refundResult.AmountRefunded.Value > 0m
+                        ? _currencyService.Round(refundResult.AmountRefunded.Value, invoiceCurrency)
+                        : refundAmount;
+
+                    var refundPayment = paymentFactory.CreateRefund(
+                        originalPayment: originalPayment,
+                        refundAmount: recordedRefundAmount,
+                        reason: reason,
+                        transactionId: refundResult.RefundTransactionId!,
+                        currencyCode: invoiceCurrency,
+                        storeCurrencyCode: storeCurrency,
+                        pricingExchangeRate: invoice?.PricingExchangeRate,
+                        isPartialRefund: isPartialRefund);
+
+                    refundPayment.IdempotencyKey = idempotencyKey;
+
+                    db.Payments.Add(refundPayment);
+                    await db.SaveChangesAsync(cancellationToken);
+
+                    result.ResultObject = refundPayment;
+                    logger.LogInformation(
+                        "Refund recorded: {RefundId} for payment {PaymentId}, amount {Amount}, reason: {Reason}",
+                        refundPayment.Id, paymentId, refundAmount, reason);
+
+                    return true;
+                });
+                writeScope.Complete();
+            }
+
+            // Clear the idempotency marker only AFTER durable persistence + scope.Complete()
             if (!string.IsNullOrEmpty(idempotencyKey))
             {
                 idempotencyService.CacheRefundResult(idempotencyKey, refundResult);
+                hasProcessingMarker = false;
             }
         }
-        catch (Exception ex)
+        finally
         {
-            logger.LogError(ex, "Failed to process refund for payment {PaymentId}", paymentId);
-            ClearRefundIdempotencyMarker(idempotencyKey);
-            result.AddErrorMessage($"Refund processing failed: {ex.Message}");
-            scope.Complete();
-            return result;
+            if (hasProcessingMarker)
+            {
+                ClearRefundIdempotencyMarker(idempotencyKey);
+            }
+
+            refundLock.Release();
         }
 
-        if (!refundResult.Success)
-        {
-            result.AddErrorMessage($"Provider refund failed: {refundResult.ErrorMessage}");
-            scope.Complete();
-            return result;
-        }
-
-        // Record the refund payment
-        await scope.ExecuteWithContextAsync<bool>(async db =>
-        {
-            var isPartialRefund = refundAmount < originalPayment.Amount;
-            var invoice = await db.Invoices
-                .AsNoTracking()
-                .FirstOrDefaultAsync(i => i.Id == originalPayment.InvoiceId, cancellationToken);
-
-            var invoiceCurrency = invoice?.CurrencyCode ?? originalPayment.CurrencyCode;
-            var storeCurrency = invoice?.StoreCurrencyCode ?? _settings.StoreCurrencyCode;
-
-            var refundPayment = paymentFactory.CreateRefund(
-                originalPayment: originalPayment,
-                refundAmount: refundAmount,
-                reason: reason,
-                transactionId: refundResult.RefundTransactionId!,
-                currencyCode: invoiceCurrency,
-                storeCurrencyCode: storeCurrency,
-                pricingExchangeRate: invoice?.PricingExchangeRate,
-                isPartialRefund: isPartialRefund);
-
-            refundPayment.IdempotencyKey = idempotencyKey;
-
-            db.Payments.Add(refundPayment);
-            await db.SaveChangesAsync(cancellationToken);
-
-            result.ResultObject = refundPayment;
-            logger.LogInformation(
-                "Refund recorded: {RefundId} for payment {PaymentId}, amount {Amount}, reason: {Reason}",
-                refundPayment.Id, paymentId, refundAmount, reason);
-
-            return true;
-        });
-        scope.Complete();
-
-        // Publish "After" notification
-        if (result.ResultObject != null)
+        // Publish "After" notification outside lock and scope
+        if (result.ResultObject != null && originalPayment != null)
         {
             await notificationPublisher.PublishAsync(
                 new PaymentRefundedNotification(originalPayment, result.ResultObject),
@@ -722,30 +903,38 @@ public class PaymentService(
     {
         var result = new CrudResult<Dtos.RefundPreviewDto>();
 
-        // Load the original payment
-        using var scope = efCoreScopeProvider.CreateScope();
-        var originalPayment = await scope.ExecuteWithContextAsync(async db =>
-            await db.Payments
-                .AsNoTracking()
-                .Include(p => p.Refunds)
-                .FirstOrDefaultAsync(p => p.Id == parameters.PaymentId, cancellationToken));
+        // Load the original payment in a short-lived read scope
+        Payment? originalPayment;
+        using (var scope = efCoreScopeProvider.CreateScope())
+        {
+            originalPayment = await scope.ExecuteWithContextAsync(async db =>
+                await db.Payments
+                    .AsNoTracking()
+                    .Include(p => p.Refunds)
+                    .FirstOrDefaultAsync(p => p.Id == parameters.PaymentId, cancellationToken));
+            scope.Complete();
+        }
 
         if (originalPayment == null)
         {
             result.AddErrorMessage($"Payment '{parameters.PaymentId}' not found.");
-            scope.Complete();
             return result;
         }
 
         if (originalPayment.PaymentType != PaymentType.Payment)
         {
             result.AddErrorMessage("Cannot refund a refund payment.");
-            scope.Complete();
+            return result;
+        }
+
+        if (!originalPayment.PaymentSuccess)
+        {
+            result.AddErrorMessage("Cannot refund an unsuccessful payment.");
             return result;
         }
 
         // Calculate refundable amount
-        var existingRefunds = originalPayment.Refunds?.Sum(r => Math.Abs(r.Amount)) ?? 0;
+        var existingRefunds = originalPayment.Refunds?.Where(r => r.PaymentSuccess).Sum(r => Math.Abs(r.Amount)) ?? 0;
         var refundableAmount = originalPayment.Amount - existingRefunds;
 
         // Calculate requested amount based on percentage or direct amount
@@ -793,8 +982,6 @@ public class PaymentService(
                 supportsPartialRefund = registeredProvider.Metadata.SupportsPartialRefunds;
             }
         }
-
-        scope.Complete();
 
         result.ResultObject = new Dtos.RefundPreviewDto
         {
@@ -863,7 +1050,7 @@ public class PaymentService(
 
             if (invoice == null)
             {
-                return (InvoiceTotal: 0m, CurrencyCode: _settings.StoreCurrencyCode, Payments: (List<Payment>)[]);
+                return (Found: false, InvoiceTotal: 0m, CurrencyCode: GetEffectiveStoreCurrencyCode(), Payments: (List<Payment>)[]);
             }
 
             var payments = await db.Payments
@@ -871,9 +1058,14 @@ public class PaymentService(
                 .Where(p => p.InvoiceId == invoiceId && p.PaymentSuccess)
                 .ToListAsync(cancellationToken);
 
-            return (InvoiceTotal: invoice.Total, CurrencyCode: invoice.CurrencyCode, Payments: payments);
+            return (Found: true, InvoiceTotal: invoice.Total, CurrencyCode: invoice.CurrencyCode, Payments: payments);
         });
         scope.Complete();
+
+        if (!statusInfo.Found)
+        {
+            return InvoicePaymentStatus.Unpaid;
+        }
 
         var details = CalculatePaymentStatus(new CalculatePaymentStatusParameters
         {
@@ -921,23 +1113,57 @@ public class PaymentService(
 
         if (!string.IsNullOrEmpty(storeCurrencyCode))
         {
-            storeTotalPaid = paymentList
-                .Where(p => p.PaymentSuccess && p.PaymentType == PaymentType.Payment)
-                .Sum(p => p.AmountInStoreCurrency ?? p.Amount);
+            var isSameCurrency = string.Equals(currencyCode, storeCurrencyCode, StringComparison.OrdinalIgnoreCase);
+            var hasStoreInvoiceTotal = isSameCurrency || invoiceTotalInStoreCurrency.HasValue;
 
-            storeTotalRefunded = paymentList
-                .Where(p => p.PaymentSuccess &&
-                      (p.PaymentType == PaymentType.Refund || p.PaymentType == PaymentType.PartialRefund))
-                .Sum(p => Math.Abs((decimal)(p.AmountInStoreCurrency ?? p.Amount)));
+            if (hasStoreInvoiceTotal)
+            {
+                var storeInvoiceTotal = _currencyService.Round(
+                    isSameCurrency ? (invoiceTotalInStoreCurrency ?? invoiceTotal) : invoiceTotalInStoreCurrency!.Value,
+                    storeCurrencyCode);
 
-            storeTotalPaid = _currencyService.Round(storeTotalPaid.Value, storeCurrencyCode);
-            storeTotalRefunded = _currencyService.Round(storeTotalRefunded.Value, storeCurrencyCode);
+                decimal? ResolvePaymentStoreAmount(Payment p)
+                {
+                    if (p.AmountInStoreCurrency.HasValue)
+                    {
+                        return p.AmountInStoreCurrency.Value;
+                    }
 
-            storeNetPayment = storeTotalPaid - storeTotalRefunded;
-            var storeInvoiceTotal = invoiceTotalInStoreCurrency ?? invoiceTotal;
-            storeInvoiceTotal = _currencyService.Round(storeInvoiceTotal, storeCurrencyCode);
-            storeBalanceDue = Math.Max(0, storeInvoiceTotal - storeNetPayment.Value);
-            storeCreditDue = _currencyService.Round(Math.Max(0m, storeNetPayment.Value - storeInvoiceTotal), storeCurrencyCode);
+                    if (isSameCurrency || string.Equals(p.CurrencyCode, storeCurrencyCode, StringComparison.OrdinalIgnoreCase))
+                    {
+                        return p.Amount;
+                    }
+
+                    if (invoiceTotal > 0m && invoiceTotalInStoreCurrency.HasValue)
+                    {
+                        return _currencyService.Round(
+                            p.Amount * (invoiceTotalInStoreCurrency.Value / invoiceTotal),
+                            storeCurrencyCode);
+                    }
+
+                    return null;
+                }
+
+                var paidStoreAmounts = paymentList
+                    .Where(p => p.PaymentSuccess && p.PaymentType == PaymentType.Payment)
+                    .Select(ResolvePaymentStoreAmount)
+                    .ToList();
+
+                var refundedStoreAmounts = paymentList
+                    .Where(p => p.PaymentSuccess &&
+                          (p.PaymentType == PaymentType.Refund || p.PaymentType == PaymentType.PartialRefund))
+                    .Select(ResolvePaymentStoreAmount)
+                    .ToList();
+
+                if (paidStoreAmounts.All(a => a.HasValue) && refundedStoreAmounts.All(a => a.HasValue))
+                {
+                    storeTotalPaid = _currencyService.Round(paidStoreAmounts.Sum(a => a!.Value), storeCurrencyCode);
+                    storeTotalRefunded = _currencyService.Round(refundedStoreAmounts.Sum(a => Math.Abs(a!.Value)), storeCurrencyCode);
+                    storeNetPayment = storeTotalPaid - storeTotalRefunded;
+                    storeBalanceDue = Math.Max(0m, storeInvoiceTotal - storeNetPayment.Value);
+                    storeCreditDue = _currencyService.Round(Math.Max(0m, storeNetPayment.Value - storeInvoiceTotal), storeCurrencyCode);
+                }
+            }
         }
 
         // Determine status (based on invoice currency, not store currency)
@@ -1003,6 +1229,19 @@ public class PaymentService(
             return result;
         }
 
+        if (!string.IsNullOrWhiteSpace(parameters.IdempotencyKey))
+        {
+            var existingByKey = await GetPaymentByIdempotencyKeyAsync(
+                parameters.IdempotencyKey,
+                cancellationToken,
+                PaymentType.Payment);
+            if (existingByKey != null)
+            {
+                result.ResultObject = existingByKey;
+                return result;
+            }
+        }
+
         using var scope = efCoreScopeProvider.CreateScope();
         await scope.ExecuteWithContextAsync<bool>(async db =>
         {
@@ -1015,14 +1254,52 @@ public class PaymentService(
                 return false;
             }
 
+            if (invoice.IsDeleted || invoice.IsCancelled)
+            {
+                logger.LogWarning(
+                    "Refusing to record manual payment against {State} invoice {InvoiceId}.",
+                    invoice.IsDeleted ? "deleted" : "cancelled",
+                    parameters.InvoiceId);
+                result.AddErrorMessage("Cannot record payment for a cancelled or deleted invoice.");
+                return false;
+            }
+
+            var roundedManualAmount = _currencyService.Round(parameters.Amount, invoice.CurrencyCode);
+            if (roundedManualAmount <= 0m)
+            {
+                result.AddErrorMessage("Payment amount must be greater than zero.");
+                return false;
+            }
+
+            var normalizedMethod = PaymentFactory.NormalizeManualPaymentMethod(parameters.PaymentMethod);
+            var trimmedRef = parameters.Reference?.Trim();
+            var trimmedDesc = parameters.Description?.Trim();
+            var combinedDescription = (trimmedRef, trimmedDesc) switch
+            {
+                ({ Length: > 0 }, { Length: > 0 }) => $"Ref: {trimmedRef} - {trimmedDesc}",
+                ({ Length: > 0 }, _) => $"{normalizedMethod} - Ref: {trimmedRef}",
+                (_, { Length: > 0 }) => trimmedDesc,
+                _ => null
+            };
+
             var payment = paymentFactory.CreateManualPayment(
                 invoiceId: parameters.InvoiceId,
-                amount: parameters.Amount,
+                amount: roundedManualAmount,
                 currencyCode: invoice.CurrencyCode,
                 storeCurrencyCode: invoice.StoreCurrencyCode,
                 pricingExchangeRate: invoice.PricingExchangeRate,
-                paymentMethod: parameters.PaymentMethod,
-                description: parameters.Description);
+                paymentMethod: normalizedMethod,
+                description: combinedDescription);
+
+            if (!string.IsNullOrWhiteSpace(parameters.IdempotencyKey))
+            {
+                payment.IdempotencyKey = parameters.IdempotencyKey;
+            }
+
+            if (parameters.DateReceived.HasValue)
+            {
+                payment.DateCreated = ResolvePaymentReceivedTimestamp(parameters.DateReceived.Value);
+            }
 
             // Publish "Before" notification - handlers can cancel or modify
             var creatingNotification = new PaymentCreatingNotification(payment);
@@ -1079,64 +1356,128 @@ public class PaymentService(
         }
 
         Payment? originalPayment = null;
-        using var scope = efCoreScopeProvider.CreateScope();
-        await scope.ExecuteWithContextAsync<bool>(async db =>
+        var refundLock = GetRefundLock(paymentId);
+        await refundLock.WaitAsync(cancellationToken);
+        try
         {
-            // Load original payment
-            originalPayment = await db.Payments
-                .Include(p => p.Refunds)
-                .FirstOrDefaultAsync(p => p.Id == paymentId, cancellationToken);
+            if (!string.IsNullOrWhiteSpace(parameters.IdempotencyKey))
+            {
+                var existingRefund = await GetPaymentByIdempotencyKeyAsync(
+                    parameters.IdempotencyKey,
+                    cancellationToken,
+                    PaymentType.Refund,
+                    PaymentType.PartialRefund);
+                if (existingRefund != null)
+                {
+                    result.ResultObject = existingRefund;
+                    return result;
+                }
+            }
+
+            using (var readScope = efCoreScopeProvider.CreateScope())
+            {
+                originalPayment = await readScope.ExecuteWithContextAsync(async db =>
+                    await db.Payments
+                        .AsNoTracking()
+                        .Include(p => p.Refunds)
+                        .FirstOrDefaultAsync(p => p.Id == paymentId, cancellationToken));
+                readScope.Complete();
+            }
 
             if (originalPayment == null)
             {
                 result.AddErrorMessage($"Payment '{paymentId}' not found.");
-                return false;
+                return result;
             }
 
             if (originalPayment.PaymentType != PaymentType.Payment)
             {
                 result.AddErrorMessage("Cannot refund a refund payment.");
-                return false;
+                return result;
             }
 
-            // Calculate refundable amount
-            var existingRefunds = originalPayment.Refunds?.Sum(r => Math.Abs(r.Amount)) ?? 0;
-            var refundableAmount = originalPayment.Amount - existingRefunds;
-
-            if (amount > refundableAmount)
+            if (!originalPayment.PaymentSuccess)
             {
-                result.AddErrorMessage($"Refund amount ({amount:C}) exceeds refundable amount ({refundableAmount:C}).");
-                return false;
+                result.AddErrorMessage("Cannot refund an unsuccessful payment.");
+                return result;
             }
 
-            var isPartialRefund = amount < originalPayment.Amount;
-            var invoice = await db.Invoices
-                .AsNoTracking()
-                .FirstOrDefaultAsync(i => i.Id == originalPayment.InvoiceId, cancellationToken);
+            // Calculate refundable amount using currency-aware rounding
+            var paymentCurrency = string.IsNullOrWhiteSpace(originalPayment.CurrencyCode)
+                ? GetEffectiveStoreCurrencyCode()
+                : originalPayment.CurrencyCode;
+            var roundedAmount = _currencyService.Round(amount, paymentCurrency);
+            if (roundedAmount <= 0m)
+            {
+                result.AddErrorMessage("Refund amount must be greater than zero.");
+                return result;
+            }
 
-            var invoiceCurrency = invoice?.CurrencyCode ?? originalPayment.CurrencyCode;
-            var storeCurrency = invoice?.StoreCurrencyCode ?? _settings.StoreCurrencyCode;
+            var existingRefunds = _currencyService.Round(
+                originalPayment.Refunds?.Where(r => r.PaymentSuccess).Sum(r => Math.Abs(r.Amount)) ?? 0m,
+                paymentCurrency);
+            var refundableAmount = _currencyService.Round(originalPayment.Amount - existingRefunds, paymentCurrency);
 
-            var refundPayment = paymentFactory.CreateManualRefund(
-                originalPayment: originalPayment,
-                refundAmount: amount,
-                reason: reason,
-                currencyCode: invoiceCurrency,
-                storeCurrencyCode: storeCurrency,
-                pricingExchangeRate: invoice?.PricingExchangeRate,
-                isPartialRefund: isPartialRefund);
+            if (roundedAmount > refundableAmount)
+            {
+                result.AddErrorMessage(
+                    $"Refund amount ({_currencyService.FormatAmount(roundedAmount, paymentCurrency)}) exceeds refundable amount ({_currencyService.FormatAmount(refundableAmount, paymentCurrency)}).");
+                return result;
+            }
 
-            db.Payments.Add(refundPayment);
-            await db.SaveChangesAsync(cancellationToken);
+            // Publish "Before" notification - handlers can cancel (outside DB scope)
+            var refundingNotification = new PaymentRefundingNotification(originalPayment, roundedAmount, reason);
+            if (await notificationPublisher.PublishCancelableAsync(refundingNotification, cancellationToken))
+            {
+                result.AddErrorMessage(refundingNotification.CancelReason ?? "Refund cancelled");
+                return result;
+            }
 
-            result.ResultObject = refundPayment;
-            logger.LogInformation(
-                "Manual refund recorded: {RefundId} for payment {PaymentId}, amount {Amount}, reason: {Reason}",
-                refundPayment.Id, paymentId, amount, reason);
+            using (var writeScope = efCoreScopeProvider.CreateScope())
+            {
+                await writeScope.ExecuteWithContextAsync<bool>(async db =>
+                {
+                    var isPartialRefund = roundedAmount < originalPayment.Amount || existingRefunds > 0;
+                    var invoice = await db.Invoices
+                        .AsNoTracking()
+                        .FirstOrDefaultAsync(i => i.Id == originalPayment.InvoiceId, cancellationToken);
 
-            return true;
-        });
-        scope.Complete();
+                    var invoiceCurrency = !string.IsNullOrWhiteSpace(originalPayment.CurrencyCode)
+                        ? originalPayment.CurrencyCode
+                        : (invoice?.CurrencyCode ?? GetEffectiveStoreCurrencyCode());
+                    var storeCurrency = invoice?.StoreCurrencyCode ?? GetEffectiveStoreCurrencyCode();
+
+                    var refundPayment = paymentFactory.CreateManualRefund(
+                        originalPayment: originalPayment,
+                        refundAmount: roundedAmount,
+                        reason: reason,
+                        currencyCode: invoiceCurrency,
+                        storeCurrencyCode: storeCurrency,
+                        pricingExchangeRate: invoice?.PricingExchangeRate,
+                        isPartialRefund: isPartialRefund);
+
+                    if (!string.IsNullOrWhiteSpace(parameters.IdempotencyKey))
+                    {
+                        refundPayment.IdempotencyKey = parameters.IdempotencyKey;
+                    }
+
+                    db.Payments.Add(refundPayment);
+                    await db.SaveChangesAsync(cancellationToken);
+
+                    result.ResultObject = refundPayment;
+                    logger.LogInformation(
+                        "Manual refund recorded: {RefundId} for payment {PaymentId}, amount {Amount}, reason: {Reason}",
+                        refundPayment.Id, paymentId, amount, reason);
+
+                    return true;
+                });
+                writeScope.Complete();
+            }
+        }
+        finally
+        {
+            refundLock.Release();
+        }
 
         // Publish "After" notification
         if (result.ResultObject != null && originalPayment != null)
@@ -1173,6 +1514,16 @@ public class PaymentService(
                 .ToListAsync(cancellationToken));
         scope.Complete();
         return payments;
+    }
+
+    private async Task<Payment?> GetPaymentByIdempotencyKeyAsync(
+        string idempotencyKey,
+        CancellationToken cancellationToken,
+        params PaymentType[] paymentTypes)
+    {
+        return await QuerySinglePaymentAsync(
+            query => query.Where(p => p.IdempotencyKey == idempotencyKey && paymentTypes.Contains(p.PaymentType)),
+            cancellationToken);
     }
 
     private async Task<Payment?> QuerySinglePaymentAsync(
@@ -1239,7 +1590,10 @@ public class PaymentService(
                 result.AddWarningMessage($"Invoice {missingId} not found, deleted, or cancelled.");
             }
 
-            var paymentDate = parameters.DateReceived ?? DateTime.UtcNow;
+            var paymentDate = parameters.DateReceived.HasValue
+                ? ResolvePaymentReceivedTimestamp(parameters.DateReceived.Value)
+                : DateTime.UtcNow;
+            var normalizedMethod = PaymentFactory.NormalizeManualPaymentMethod(parameters.PaymentMethod);
 
             foreach (var invoice in invoices)
             {
@@ -1251,16 +1605,16 @@ public class PaymentService(
                     CurrencyCode = invoice.CurrencyCode
                 });
 
-                if (status.BalanceDue <= 0)
+                if (status.Status == InvoicePaymentStatus.Refunded || status.BalanceDue <= 0)
                 {
                     result.AddWarningMessage($"Invoice {invoice.InvoiceNumber} has no outstanding balance.");
                     continue;
                 }
 
                 // Create payment for outstanding balance
-                var description = !string.IsNullOrEmpty(parameters.Reference)
-                    ? $"{parameters.PaymentMethod} - Ref: {parameters.Reference}"
-                    : parameters.PaymentMethod;
+                var description = !string.IsNullOrWhiteSpace(parameters.Reference)
+                    ? $"{normalizedMethod} - Ref: {parameters.Reference.Trim()}"
+                    : normalizedMethod;
 
                 var payment = paymentFactory.CreateManualPayment(
                     invoiceId: invoice.Id,
@@ -1268,7 +1622,7 @@ public class PaymentService(
                     currencyCode: invoice.CurrencyCode,
                     storeCurrencyCode: invoice.StoreCurrencyCode,
                     pricingExchangeRate: invoice.PricingExchangeRate,
-                    paymentMethod: parameters.PaymentMethod,
+                    paymentMethod: normalizedMethod,
                     description: description);
 
                 // Override the date created if custom date provided
@@ -1321,5 +1675,70 @@ public class PaymentService(
         }
 
         return result;
+    }
+
+    private static DateTime ResolvePaymentReceivedTimestamp(DateTime dateReceived)
+    {
+        var utc = dateReceived.Kind == DateTimeKind.Local
+            ? dateReceived.ToUniversalTime()
+            : DateTime.SpecifyKind(dateReceived, DateTimeKind.Utc);
+
+        // Date-only values (midnight) should not sort ahead of same-day invoices on statements.
+        if (utc.TimeOfDay == TimeSpan.Zero)
+        {
+            var now = DateTime.UtcNow;
+            var withTime = utc.Date.Add(now.TimeOfDay);
+            return withTime > now ? now : withTime;
+        }
+
+        return utc;
+    }
+
+    private static bool BackfillSettlementAndRisk(Payment existingPayment, RecordPaymentParameters parameters)
+    {
+        var changed = false;
+        var hasSettlementData = !string.IsNullOrWhiteSpace(parameters.SettlementCurrencyCode) ||
+                                parameters.SettlementExchangeRate.HasValue ||
+                                parameters.SettlementAmount.HasValue;
+
+        if (hasSettlementData)
+        {
+            if (string.IsNullOrWhiteSpace(existingPayment.SettlementCurrencyCode) &&
+                !string.IsNullOrWhiteSpace(parameters.SettlementCurrencyCode))
+            {
+                existingPayment.SettlementCurrencyCode = parameters.SettlementCurrencyCode.Trim().ToUpperInvariant();
+                changed = true;
+            }
+
+            if (!existingPayment.SettlementExchangeRate.HasValue && parameters.SettlementExchangeRate.HasValue)
+            {
+                existingPayment.SettlementExchangeRate = parameters.SettlementExchangeRate;
+                changed = true;
+            }
+
+            if (!existingPayment.SettlementAmount.HasValue && parameters.SettlementAmount.HasValue)
+            {
+                existingPayment.SettlementAmount = parameters.SettlementAmount;
+                changed = true;
+            }
+
+            if (changed && string.IsNullOrWhiteSpace(existingPayment.SettlementExchangeRateSource))
+            {
+                existingPayment.SettlementExchangeRateSource = parameters.SettlementExchangeRateSource ?? parameters.ProviderAlias;
+            }
+        }
+
+        if (!existingPayment.RiskScore.HasValue && parameters.RiskScore.HasValue)
+        {
+            existingPayment.RiskScore = parameters.RiskScore;
+            if (string.IsNullOrWhiteSpace(existingPayment.RiskScoreSource) && !string.IsNullOrWhiteSpace(parameters.RiskScoreSource))
+            {
+                existingPayment.RiskScoreSource = parameters.RiskScoreSource;
+            }
+
+            changed = true;
+        }
+
+        return changed;
     }
 }

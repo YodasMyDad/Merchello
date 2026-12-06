@@ -30,6 +30,7 @@ export class MerchelloCustomersListElement extends UmbElementMixin(LitElement) {
   #modalManager?: UmbModalManagerContext;
   #notificationContext?: UmbNotificationContext;
   #isConnected = false;
+  #loadRequestId = 0;
 
   constructor() {
     super();
@@ -64,6 +65,7 @@ export class MerchelloCustomersListElement extends UmbElementMixin(LitElement) {
   }
 
   private async _loadCustomers(): Promise<void> {
+    const requestId = ++this.#loadRequestId;
     this._isLoading = true;
     this._errorMessage = null;
 
@@ -78,7 +80,7 @@ export class MerchelloCustomersListElement extends UmbElementMixin(LitElement) {
 
     const { data, error } = await MerchelloApi.getCustomers(params);
 
-    if (!this.#isConnected) return;
+    if (!this.#isConnected || requestId !== this.#loadRequestId) return;
 
     if (error) {
       this._errorMessage = error.message;
@@ -111,6 +113,10 @@ export class MerchelloCustomersListElement extends UmbElementMixin(LitElement) {
   }
 
   private _handleSearchClear(): void {
+    if (this._searchDebounceTimer) {
+      clearTimeout(this._searchDebounceTimer);
+      this._searchDebounceTimer = null;
+    }
     this._searchTerm = "";
     this._page = 1;
     this._loadCustomers();
@@ -279,7 +285,9 @@ export class MerchelloCustomersListElement extends UmbElementMixin(LitElement) {
             <uui-button
               look="secondary"
               compact
-              label=${`View orders for ${customerName}`}
+              ?disabled=${!customer.email}
+              title=${customer.email ? `View orders for ${customerName}` : "Customer has no email address"}
+              label=${customer.email ? `View orders for ${customerName}` : "No email address on file"}
               @click=${() => this._handleViewOrders(customer)}>
               <uui-icon name="icon-receipt-dollar"></uui-icon>
             </uui-button>

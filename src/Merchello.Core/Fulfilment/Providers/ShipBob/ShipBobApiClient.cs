@@ -1,6 +1,6 @@
+using System.Globalization;
 using System.Net;
 using System.Net.Http.Headers;
-using System.Net.Http.Json;
 using System.Text;
 using System.Text.Json;
 using Merchello.Core.Fulfilment.Providers.ShipBob.Models;
@@ -36,14 +36,14 @@ public sealed class ShipBobApiClient : IDisposable
         _httpClient = new HttpClient
         {
             BaseAddress = new Uri(settings.ApiBaseUrl.TrimEnd('/')),
-            Timeout = TimeSpan.FromSeconds(settings.TimeoutSeconds)
+            Timeout = TimeSpan.FromSeconds(Math.Max(1, settings.TimeoutSeconds))
         };
         _ownsHttpClient = true;
-        ConfigureHttpClient();
     }
 
     /// <summary>
     /// Creates a new ShipBobApiClient with provided HttpClient.
+    /// Per-request headers are applied on each HttpRequestMessage to avoid mutating shared/pooled HttpClients.
     /// </summary>
     public ShipBobApiClient(HttpClient httpClient, ShipBobSettings settings, ILogger? logger = null)
     {
@@ -51,24 +51,6 @@ public sealed class ShipBobApiClient : IDisposable
         _settings = settings ?? throw new ArgumentNullException(nameof(settings));
         _logger = logger;
         _ownsHttpClient = false;
-        ConfigureHttpClient();
-    }
-
-    private void ConfigureHttpClient()
-    {
-        _httpClient.DefaultRequestHeaders.Clear();
-        _httpClient.DefaultRequestHeaders.Accept.Add(new MediaTypeWithQualityHeaderValue("application/json"));
-
-        if (!string.IsNullOrWhiteSpace(_settings.PersonalAccessToken))
-        {
-            _httpClient.DefaultRequestHeaders.Authorization =
-                new AuthenticationHeaderValue("Bearer", _settings.PersonalAccessToken);
-        }
-
-        if (_settings.ChannelId.HasValue)
-        {
-            _httpClient.DefaultRequestHeaders.Add("shipbob_channel_id", _settings.ChannelId.Value.ToString());
-        }
     }
 
     #region Orders
@@ -346,6 +328,13 @@ public sealed class ShipBobApiClient : IDisposable
 
         try
         {
+            var requestUri = _httpClient.BaseAddress != null
+                ? new Uri(url, UriKind.Relative)
+                : new Uri($"{_settings.ApiBaseUrl.TrimEnd('/')}{url}", UriKind.Absolute);
+
+            using var request = new HttpRequestMessage(method, requestUri);
+            request.Content = content;
+
             if (_settings.EnableDebugLogging)
             {
                 _logger?.LogDebug("[ShipBob:{RequestId}] {Method} {Url}", requestId, method, url);
@@ -355,13 +344,30 @@ public sealed class ShipBobApiClient : IDisposable
                     _logger?.LogDebug("[ShipBob:{RequestId}] Request body: {Body}", requestId, body);
                 }
             }
+            request.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("application/json"));
 
-            using var request = new HttpRequestMessage(method, url);
-            request.Content = content;
+            if (!string.IsNullOrWhiteSpace(_settings.PersonalAccessToken))
+            {
+                request.Headers.Authorization =
+                    new AuthenticationHeaderValue("Bearer", _settings.PersonalAccessToken);
+            }
 
-            using var response = await _httpClient.SendAsync(request, cancellationToken);
+            if (_settings.ChannelId.HasValue)
+            {
+                request.Headers.TryAddWithoutValidation(
+                    "shipbob_channel_id",
+                    _settings.ChannelId.Value.ToString(CultureInfo.InvariantCulture));
+            }
 
-            var responseBody = await response.Content.ReadAsStringAsync(cancellationToken);
+            using var timeoutCts = !_ownsHttpClient && _settings.TimeoutSeconds > 0
+                ? CancellationTokenSource.CreateLinkedTokenSource(cancellationToken)
+                : null;
+            timeoutCts?.CancelAfter(TimeSpan.FromSeconds(_settings.TimeoutSeconds));
+            var effectiveToken = timeoutCts?.Token ?? cancellationToken;
+
+            using var response = await _httpClient.SendAsync(request, effectiveToken);
+
+            var responseBody = await response.Content.ReadAsStringAsync(effectiveToken);
 
             if (_settings.EnableDebugLogging)
             {
@@ -408,7 +414,7 @@ public sealed class ShipBobApiClient : IDisposable
                 }
             };
         }
-        catch (TaskCanceledException ex) when (!cancellationToken.IsCancellationRequested)
+        catch (OperationCanceledException ex) when (!cancellationToken.IsCancellationRequested)
         {
             _logger?.LogError(ex, "[ShipBob:{RequestId}] Request timeout", requestId);
             return new ShipBobApiResult<TResponse>

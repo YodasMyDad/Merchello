@@ -1,3 +1,5 @@
+using Merchello.Core.Accounting.Extensions;
+using Merchello.Core.Accounting.Models;
 using Merchello.Core.Data;
 using Merchello.Core.Payments.Models;
 using Merchello.Core.Payments.Providers;
@@ -376,6 +378,148 @@ public class PaymentLinkServiceTests : IClassFixture<ServiceTestFixture>
         result.ShouldContain(p => p.Alias == "stripe" && p.DisplayName == "Stripe" && p.IconHtml == "<svg>stripe</svg>");
         result.ShouldContain(p => p.Alias == "paypal" && p.DisplayName == "PayPal" && p.IconHtml == "<svg>paypal</svg>");
         result.ShouldNotContain(p => p.Alias == "manual");
+    }
+
+    #endregion
+
+    #region Lifecycle Guards, Staleness & Refundable Math
+
+    private static Mock<IPaymentProviderManager> CreateEnabledStripeProviderManagerMock()
+    {
+        var mockProvider = new Mock<IPaymentProvider>();
+        mockProvider.Setup(p => p.Metadata).Returns(new PaymentProviderMetadata
+        {
+            Alias = "stripe",
+            DisplayName = "Stripe",
+            SupportsPaymentLinks = true
+        });
+        var registered = new RegisteredPaymentProvider(
+            mockProvider.Object,
+            new PaymentProviderSetting { ProviderAlias = "stripe", DisplayName = "Stripe", IsEnabled = true });
+        var pmMock = new Mock<IPaymentProviderManager>();
+        pmMock.Setup(m => m.GetProviderAsync("stripe", true, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(registered);
+        return pmMock;
+    }
+
+    [Fact]
+    public async Task CreatePaymentLinkAsync_ReturnsError_WhenInvoiceIsCancelled()
+    {
+        // Arrange
+        var dataBuilder = _fixture.CreateDataBuilder();
+        var invoice = dataBuilder.CreateInvoice(total: 100m);
+        invoice.IsCancelled = true;
+        await dataBuilder.SaveChangesAsync();
+        _fixture.DbContext.ChangeTracker.Clear();
+
+        var service = CreateService(CreateEnabledStripeProviderManagerMock());
+
+        // Act
+        var result = await service.CreatePaymentLinkAsync(invoice.Id, "stripe", "admin");
+
+        // Assert
+        result.Success.ShouldBeFalse();
+        result.Messages.ShouldContain(m => m.Message!.Contains("cancelled", StringComparison.OrdinalIgnoreCase));
+    }
+
+    [Fact]
+    public async Task CreatePaymentLinkAsync_ReturnsError_WhenInvoiceIsAlreadyPaid()
+    {
+        // Arrange
+        var dataBuilder = _fixture.CreateDataBuilder();
+        var invoice = dataBuilder.CreateInvoice(total: 100m);
+        dataBuilder.CreatePayment(invoice, amount: 100m);
+        await dataBuilder.SaveChangesAsync();
+        _fixture.DbContext.ChangeTracker.Clear();
+
+        var service = CreateService(CreateEnabledStripeProviderManagerMock());
+
+        // Act
+        var result = await service.CreatePaymentLinkAsync(invoice.Id, "stripe", "admin");
+
+        // Assert
+        result.Success.ShouldBeFalse();
+        result.Messages.ShouldContain(m => m.Message!.Contains("paid", StringComparison.OrdinalIgnoreCase));
+    }
+
+    [Fact]
+    public async Task GetPaymentLinkAsync_MarksIsAmountStale_WhenInvoiceBalanceChanges()
+    {
+        // Arrange
+        var dataBuilder = _fixture.CreateDataBuilder();
+        var invoice = dataBuilder.CreateInvoice(total: 150m);
+        await dataBuilder.SaveChangesAsync();
+        _fixture.DbContext.ChangeTracker.Clear();
+
+        var mockProvider = new Mock<IPaymentProvider>();
+        mockProvider.Setup(p => p.Metadata).Returns(new PaymentProviderMetadata
+        {
+            Alias = "stripe",
+            DisplayName = "Stripe",
+            SupportsPaymentLinks = true
+        });
+        mockProvider
+            .Setup(p => p.CreatePaymentLinkAsync(It.IsAny<PaymentLinkRequest>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new PaymentLinkResult
+            {
+                Success = true,
+                PaymentUrl = "https://pay.stripe.com/link_stale",
+                ProviderLinkId = "link_stale"
+            });
+
+        var registered = new RegisteredPaymentProvider(
+            mockProvider.Object,
+            new PaymentProviderSetting { ProviderAlias = "stripe", DisplayName = "Stripe", IsEnabled = true });
+        var pmMock = new Mock<IPaymentProviderManager>();
+        pmMock.Setup(m => m.GetProviderAsync("stripe", true, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(registered);
+
+        var service = CreateService(pmMock);
+        var createResult = await service.CreatePaymentLinkAsync(invoice.Id, "stripe", "admin");
+        createResult.Success.ShouldBeTrue();
+
+        // Simulate invoice edit increasing total after link creation
+        await using (var db = _fixture.CreateDbContext())
+        {
+            var inv = await db.Invoices.FindAsync(invoice.Id);
+            inv!.Total = 200m;
+            await db.SaveChangesAsync();
+        }
+        _fixture.DbContext.ChangeTracker.Clear();
+
+        // Act
+        var info = await service.GetPaymentLinkForInvoiceAsync(invoice.Id);
+
+        // Assert
+        info.ShouldNotBeNull();
+        info.HasActiveLink.ShouldBeTrue();
+        info.Amount.ShouldBe(150m);
+        info.IsAmountStale.ShouldBeTrue();
+    }
+
+    [Fact]
+    public void PaymentExtensions_GetRefundableAmount_IgnoresFailedPaymentsAndFailedRefunds()
+    {
+        var failedPayment = new Payment
+        {
+            PaymentType = PaymentType.Payment,
+            PaymentSuccess = false,
+            Amount = 100m
+        };
+        failedPayment.GetRefundableAmount().ShouldBe(0m);
+
+        var successfulPayment = new Payment
+        {
+            PaymentType = PaymentType.Payment,
+            PaymentSuccess = true,
+            Amount = 100m,
+            Refunds =
+            [
+                new Payment { PaymentType = PaymentType.PartialRefund, PaymentSuccess = true, Amount = -30m },
+                new Payment { PaymentType = PaymentType.PartialRefund, PaymentSuccess = false, Amount = -40m }
+            ]
+        };
+        successfulPayment.GetRefundableAmount().ShouldBe(70m);
     }
 
     #endregion

@@ -2,6 +2,7 @@ using Asp.Versioning;
 using Merchello.Core.Accounting.Dtos;
 using Merchello.Core.Accounting.Services.Interfaces;
 using Merchello.Core.Locality.Services.Interfaces;
+using Merchello.Core.Settings.Services.Interfaces;
 using Merchello.Core.Shared.Models;
 using Merchello.Core.Tax.Services.Interfaces;
 using Microsoft.AspNetCore.Http;
@@ -19,7 +20,8 @@ public class TaxApiController(
     ITaxService taxService,
     ITaxCalculationService taxCalculationService,
     ILocalityCatalog localityCatalog,
-    IOptions<MerchelloSettings> settings) : MerchelloApiControllerBase
+    IOptions<MerchelloSettings> settings,
+    IMerchelloStoreSettingsService? storeSettingsService = null) : MerchelloApiControllerBase
 {
     /// <summary>
     /// Get all tax groups
@@ -54,15 +56,32 @@ public class TaxApiController(
 
         if (request.TaxGroupId.HasValue)
         {
-            var taxGroup = await taxService.GetTaxGroup(request.TaxGroupId.Value, ct);
-            taxRate = taxGroup?.TaxPercentage ?? 0m;
+            if (!string.IsNullOrWhiteSpace(request.ShippingCountryCode))
+            {
+                taxRate = await taxService.GetApplicableRateAsync(
+                    request.TaxGroupId.Value,
+                    request.ShippingCountryCode.Trim(),
+                    string.IsNullOrWhiteSpace(request.ShippingRegionCode) ? null : request.ShippingRegionCode.Trim(),
+                    ct);
+            }
+            else
+            {
+                var taxGroup = await taxService.GetTaxGroup(request.TaxGroupId.Value, ct);
+                taxRate = taxGroup?.TaxPercentage ?? 0m;
+            }
         }
+
+        var currencyCode = !string.IsNullOrWhiteSpace(request.CurrencyCode)
+            ? request.CurrencyCode.Trim().ToUpperInvariant()
+            : storeSettingsService != null
+                ? (await storeSettingsService.GetRuntimeSettingsAsync(ct)).Merchello.StoreCurrencyCode
+                : settings.Value.StoreCurrencyCode;
 
         var result = taxCalculationService.PreviewTax(
             request.Price + request.AddonsTotal,
             request.Quantity,
             taxRate,
-            settings.Value.StoreCurrencyCode);
+            currencyCode);
 
         return new PreviewCustomItemTaxResultDto
         {

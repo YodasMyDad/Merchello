@@ -2,7 +2,7 @@ import { UmbContextBase } from "@umbraco-cms/backoffice/class-api";
 import type { UmbControllerHost } from "@umbraco-cms/backoffice/controller-api";
 import { UMB_AUTH_CONTEXT } from "@umbraco-cms/backoffice/auth";
 import { UMB_CURRENT_USER_CONTEXT } from "@umbraco-cms/backoffice/current-user";
-import { UmbArrayState } from "@umbraco-cms/backoffice/observable-api";
+import { UmbArrayState, UmbStringState } from "@umbraco-cms/backoffice/observable-api";
 import { HubConnectionBuilder, HubConnectionState, type HubConnection } from "@umbraco-cms/backoffice/external/signalr";
 import { MERCHELLO_PRESENCE_CONTEXT } from "./presence.context-token.js";
 import type { PresenceUser } from "./presence.types.js";
@@ -16,9 +16,13 @@ export class MerchelloPresenceContext extends UmbContextBase {
   #currentUserKey?: string;
   #currentEntityKey?: string;
   #connectingPromise?: Promise<void>;
+  #destroyed = false;
 
   #presenceUsers = new UmbArrayState<PresenceUser>([], (u) => u.userKey);
   readonly presenceUsers = this.#presenceUsers.asObservable();
+
+  #currentUserKeyState = new UmbStringState(undefined);
+  readonly currentUserKey$ = this.#currentUserKeyState.asObservable();
 
   get currentUserKey(): string | undefined {
     return this.#currentUserKey;
@@ -31,42 +35,53 @@ export class MerchelloPresenceContext extends UmbContextBase {
       this.observe(context?.currentUser, (user) => {
         if (user) {
           this.#currentUserKey = user.unique;
+          this.#currentUserKeyState.setValue(user.unique);
         }
       }, "_currentUser");
     });
   }
 
   async joinEntity(entityKey: string): Promise<void> {
-    if (this.#currentEntityKey === entityKey) return;
+    if (this.#destroyed || this.#currentEntityKey === entityKey) return;
 
     // Leave previous entity if any
     if (this.#currentEntityKey) {
       await this.#leaveCurrentEntity();
+      if (this.#destroyed) return;
     }
 
     this.#currentEntityKey = entityKey;
     await this.#ensureConnected();
 
-    // Guard: if another joinEntity() call overtook this one during the
+    // Guard: if destroyed or another joinEntity() call overtook this one during the
     // async connect, bail out — the newer call owns the entity key now.
-    if (this.#currentEntityKey !== entityKey) return;
+    if (this.#destroyed || this.#currentEntityKey !== entityKey) return;
 
     if (this.#connection?.state === HubConnectionState.Connected) {
-      await this.#connection.invoke("JoinEntity", entityKey);
+      try {
+        await this.#connection.invoke("JoinEntity", entityKey);
+      } catch {
+        // Reconnect flow will re-join if connection dropped mid-invoke
+      }
     }
   }
 
   async leaveEntity(): Promise<void> {
     await this.#leaveCurrentEntity();
-    this.#presenceUsers.setValue([]);
+    if (!this.#destroyed) {
+      this.#presenceUsers.setValue([]);
+    }
 
     // Disconnect when not tracking anything
     await this.#disconnect();
   }
 
   override destroy(): void {
-    this.#leaveCurrentEntity().catch(() => {});
-    this.#disconnect().catch(() => {});
+    this.#destroyed = true;
+    this.#stopHeartbeat();
+    this.#leaveCurrentEntity()
+      .finally(() => this.#disconnect())
+      .catch(() => {});
     super.destroy();
   }
 
@@ -86,6 +101,7 @@ export class MerchelloPresenceContext extends UmbContextBase {
   }
 
   async #ensureConnected(): Promise<void> {
+    if (this.#destroyed) return;
     if (this.#connection?.state === HubConnectionState.Connected) return;
     if (this.#connectingPromise) return this.#connectingPromise;
 
@@ -98,14 +114,19 @@ export class MerchelloPresenceContext extends UmbContextBase {
   }
 
   async #doConnect(): Promise<void> {
+    if (this.#destroyed) return;
+
     try {
       // Get auth token from Umbraco's auth context
       const authContext = await this.getContext(UMB_AUTH_CONTEXT);
+      if (this.#destroyed) return;
+
       const config = authContext?.getOpenApiConfiguration();
       const tokenFn = config?.token;
 
-      this.#connection = new HubConnectionBuilder()
+      const connection = new HubConnectionBuilder()
         .withUrl(HUB_PATH, {
+          withCredentials: true,
           accessTokenFactory: async () => {
             const token = tokenFn ? await tokenFn() : undefined;
             return token ?? "";
@@ -114,44 +135,75 @@ export class MerchelloPresenceContext extends UmbContextBase {
         .withAutomaticReconnect()
         .build();
 
-      this.#connection.on("PresenceUpdated", (_entityKey: string, users: PresenceUser[]) => {
+      connection.on("PresenceUpdated", (entityKey: string, users: PresenceUser[]) => {
+        if (this.#destroyed || entityKey !== this.#currentEntityKey) return;
         this.#presenceUsers.setValue(users);
       });
 
-      this.#connection.onreconnected(async () => {
+      connection.onreconnected(async () => {
+        if (this.#destroyed || this.#connection !== connection) return;
         // Re-join entity after reconnect
         if (this.#currentEntityKey) {
-          await this.#connection!.invoke("JoinEntity", this.#currentEntityKey);
+          try {
+            await connection.invoke("JoinEntity", this.#currentEntityKey);
+          } catch {
+            // Ignore invoke errors if connection dropped again
+          }
         }
       });
 
-      this.#connection.onclose(() => {
-        this.#stopHeartbeat();
-        this.#presenceUsers.setValue([]);
+      connection.onclose(() => {
+        if (this.#connection === connection) {
+          this.#stopHeartbeat();
+        }
+        if (!this.#destroyed) {
+          this.#presenceUsers.setValue([]);
+        }
       });
 
-      await this.#connection.start();
+      this.#connection = connection;
+
+      await connection.start();
+      if (this.#destroyed || this.#connection !== connection) {
+        await connection.stop().catch(() => {});
+        if (this.#connection === connection) {
+          this.#connection = undefined;
+        }
+        return;
+      }
+
       this.#startHeartbeat();
     } catch (err) {
-      console.error("[MerchelloPresence] Failed to connect:", err);
+      this.#connection = undefined;
+      this.#currentEntityKey = undefined;
+      if (!this.#destroyed) {
+        console.error("[MerchelloPresence] Failed to connect:", err);
+      }
     }
   }
 
   async #disconnect(): Promise<void> {
     this.#stopHeartbeat();
-    if (this.#connection) {
+    const connection = this.#connection;
+    this.#connection = undefined;
+    if (connection) {
       try {
-        await this.#connection.stop();
+        await connection.stop();
       } catch {
         // Ignore stop errors
       }
-      this.#connection = undefined;
     }
   }
 
   #startHeartbeat(): void {
     this.#stopHeartbeat();
+    if (this.#destroyed) return;
+
     this.#heartbeatTimer = setInterval(async () => {
+      if (this.#destroyed) {
+        this.#stopHeartbeat();
+        return;
+      }
       if (this.#connection?.state === HubConnectionState.Connected) {
         try {
           await this.#connection.invoke("Heartbeat");

@@ -15,10 +15,12 @@ public static class PaymentExtensions
     /// </summary>
     public static decimal GetRefundableAmount(this Payment payment)
     {
-        if (payment.PaymentType != PaymentType.Payment)
+        if (payment.PaymentType != PaymentType.Payment || !payment.PaymentSuccess)
             return 0;
 
-        var existingRefunds = payment.Refunds?.Sum(r => Math.Abs(r.Amount)) ?? 0;
-        return payment.Amount - existingRefunds;
+        var existingRefunds = payment.Refunds?
+            .Where(r => r.PaymentSuccess)
+            .Sum(r => Math.Abs(r.Amount)) ?? 0;
+        return Math.Max(0m, payment.Amount - existingRefunds);
     }
 }

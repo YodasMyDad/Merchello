@@ -3,8 +3,10 @@ import { customElement, state, property } from "@umbraco-cms/backoffice/external
 import { UmbElementMixin } from "@umbraco-cms/backoffice/element-api";
 import { UMB_MODAL_MANAGER_CONTEXT } from "@umbraco-cms/backoffice/modal";
 import type { UmbModalManagerContext } from "@umbraco-cms/backoffice/modal";
+import { UMB_NOTIFICATION_CONTEXT } from "@umbraco-cms/backoffice/notification";
+import type { UmbNotificationContext } from "@umbraco-cms/backoffice/notification";
 import { MerchelloApi } from "@api/merchello-api.js";
-import { formatCurrency, formatShortDate } from "@shared/utils/formatting.js";
+import { formatCurrency, formatDateTime } from "@shared/utils/formatting.js";
 import type { PaymentDto, PaymentStatusDto, PaymentRecordedDetail, RefundProcessedDetail } from "@orders/types/order.types.js";
 import { PaymentType } from "@orders/types/order.types.js";
 import { MERCHELLO_MANUAL_PAYMENT_MODAL } from "@orders/modals/manual-payment-modal.token.js";
@@ -13,44 +15,70 @@ import { MERCHELLO_REFUND_MODAL } from "@orders/modals/refund-modal.token.js";
 @customElement("merchello-payment-panel")
 export class MerchelloPaymentPanelElement extends UmbElementMixin(LitElement) {
   @property({ type: String }) invoiceId: string = "";
+  @property({ type: Number }) refreshTrigger: number = 0;
 
   @state() private _payments: PaymentDto[] = [];
   @state() private _status: PaymentStatusDto | null = null;
   @state() private _isLoading: boolean = true;
   @state() private _errorMessage: string | null = null;
+  @state() private _copiedTransactionId: string | null = null;
 
   #modalManager?: UmbModalManagerContext;
+  #notificationContext?: UmbNotificationContext;
   #isConnected = false;
+  #loadedInvoiceId?: string;
+  #loadRequestId = 0;
+  #copyTimer?: ReturnType<typeof setTimeout>;
 
   constructor() {
     super();
     this.consumeContext(UMB_MODAL_MANAGER_CONTEXT, (context) => {
       this.#modalManager = context;
     });
+    this.consumeContext(UMB_NOTIFICATION_CONTEXT, (context) => {
+      this.#notificationContext = context;
+    });
   }
 
   override connectedCallback(): void {
     super.connectedCallback();
     this.#isConnected = true;
-    if (this.invoiceId) {
-      this._loadPayments();
+    if (this.invoiceId && this.#loadedInvoiceId !== this.invoiceId) {
+      this.#loadedInvoiceId = this.invoiceId;
+      void this._loadPayments();
     }
   }
 
   override disconnectedCallback(): void {
     super.disconnectedCallback();
     this.#isConnected = false;
+    this.#loadedInvoiceId = undefined;
+    if (this.#copyTimer) {
+      clearTimeout(this.#copyTimer);
+      this.#copyTimer = undefined;
+    }
   }
 
   override updated(changedProperties: Map<string, unknown>): void {
-    if (changedProperties.has("invoiceId") && this.invoiceId) {
-      this._loadPayments();
+    if (changedProperties.has("invoiceId") && this.invoiceId && this.#loadedInvoiceId !== this.invoiceId) {
+      this.#loadedInvoiceId = this.invoiceId;
+      void this._loadPayments();
+      return;
     }
+
+    if (changedProperties.has("refreshTrigger") && this.invoiceId && changedProperties.get("refreshTrigger") !== undefined) {
+      void this._loadPayments();
+    }
+  }
+
+  public reload(): Promise<void> {
+    return this._loadPayments();
   }
 
   private async _loadPayments(): Promise<void> {
     if (!this.invoiceId) return;
 
+    const requestId = ++this.#loadRequestId;
     this._isLoading = true;
     this._errorMessage = null;
 
@@ -60,8 +88,8 @@ export class MerchelloPaymentPanelElement extends UmbElementMixin(LitElement) {
         MerchelloApi.getPaymentStatus(this.invoiceId),
       ]);
 
-      // Prevent state updates if component was disconnected during async operation
-      if (!this.#isConnected) return;
+      // Prevent state updates if component was disconnected or superseded during async operation
+      if (!this.#isConnected || requestId !== this.#loadRequestId) return;
 
       if (paymentsResult.error) {
         this._errorMessage = paymentsResult.error.message;
@@ -78,12 +106,14 @@ export class MerchelloPaymentPanelElement extends UmbElementMixin(LitElement) {
       this._payments = paymentsResult.data ?? [];
       this._status = statusResult.data ?? null;
     } catch (err) {
-      // Prevent state updates if component was disconnected during async operation
-      if (!this.#isConnected) return;
+      // Prevent state updates if component was disconnected or superseded during async operation
+      if (!this.#isConnected || requestId !== this.#loadRequestId) return;
       this._errorMessage = err instanceof Error ? err.message : "Failed to load payments";
     }
 
-    this._isLoading = false;
+    if (this.#isConnected && requestId === this.#loadRequestId) {
+      this._isLoading = false;
+    }
   }
 
   private async _openManualPaymentModal(): Promise<void> {
@@ -95,12 +125,19 @@ export class MerchelloPaymentPanelElement extends UmbElementMixin(LitElement) {
         balanceDue: this._status.balanceDue,
         currencyCode: this._status.currencyCode,
         currencySymbol: this._status.currencySymbol,
+        storeCurrencyCode: this._status.storeCurrencyCode,
+        storeCurrencySymbol: this._status.storeCurrencySymbol,
+        balanceDueInStoreCurrency: this._status.balanceDueInStoreCurrency,
       },
     });
 
     const result = await modal.onSubmit().catch(() => undefined);
+    if (!this.#isConnected) return;
     if (result?.recorded) {
       await this._loadPayments();
+      this.#notificationContext?.peek("positive", {
+        data: { headline: "Payment Recorded", message: "Manual payment recorded successfully." },
+      });
       this.dispatchEvent(new CustomEvent<PaymentRecordedDetail>("payment-recorded", {
         detail: { invoiceId: this.invoiceId },
         bubbles: true,
@@ -123,12 +160,21 @@ export class MerchelloPaymentPanelElement extends UmbElementMixin(LitElement) {
       : undefined;
 
     const modal = this.#modalManager.open(this, MERCHELLO_REFUND_MODAL, {
-      data: { payment, suggestedRefundAmount },
+      data: {
+        payment,
+        suggestedRefundAmount,
+        storeCurrencyCode: this._status?.storeCurrencyCode,
+        storeCurrencySymbol: this._status?.storeCurrencySymbol,
+      },
     });
 
     const result = await modal.onSubmit().catch(() => undefined);
+    if (!this.#isConnected) return;
     if (result?.refunded) {
       await this._loadPayments();
+      this.#notificationContext?.peek("positive", {
+        data: { headline: "Refund Processed", message: "Refund processed successfully." },
+      });
       this.dispatchEvent(new CustomEvent<RefundProcessedDetail>("refund-processed", {
         detail: { invoiceId: this.invoiceId },
         bubbles: true,
@@ -137,27 +183,86 @@ export class MerchelloPaymentPanelElement extends UmbElementMixin(LitElement) {
     }
   }
 
+  private async _copyTransactionId(transactionId: string): Promise<void> {
+    try {
+      if (navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(transactionId);
+      } else {
+        const textarea = document.createElement("textarea");
+        textarea.value = transactionId;
+        textarea.style.position = "fixed";
+        textarea.style.opacity = "0";
+        document.body.appendChild(textarea);
+        textarea.select();
+        document.execCommand("copy");
+        document.body.removeChild(textarea);
+      }
+      if (!this.#isConnected) return;
+      this._copiedTransactionId = transactionId;
+      if (this.#copyTimer) clearTimeout(this.#copyTimer);
+      this.#copyTimer = setTimeout(() => {
+        if (this.#isConnected) this._copiedTransactionId = null;
+      }, 2000);
+    } catch {
+      this.#notificationContext?.peek("warning", {
+        data: { headline: "Copy Failed", message: "Unable to copy transaction ID to clipboard." },
+      });
+    }
+  }
+
 
   private _renderPayment(payment: PaymentDto): unknown {
     const isRefund = payment.paymentType === PaymentType.Refund ||
                      payment.paymentType === PaymentType.PartialRefund;
+    const isFailed = !payment.isPaymentSuccessful;
+    const storeCurrencyCode = this._status?.storeCurrencyCode;
+    const storeCurrencySymbol = this._status?.storeCurrencySymbol;
+    const isMultiCurrency = Boolean(
+      storeCurrencyCode &&
+      payment.currencyCode &&
+      payment.currencyCode.toUpperCase() !== storeCurrencyCode.toUpperCase()
+    );
+    const titleText = isRefund
+      ? `${payment.paymentType === PaymentType.PartialRefund ? "Partial Refund" : "Full Refund"}${payment.paymentMethod ? ` (${payment.paymentMethod})` : ""}`
+      : (payment.paymentMethod ?? "Payment");
 
     return html`
-      <div class="payment-item ${isRefund ? 'refund' : ''}">
+      <div class="payment-item ${isRefund ? 'refund' : ''} ${isFailed ? 'failed' : ''}">
         <div class="payment-main">
           <div class="payment-info">
             <div class="payment-method">
               ${isRefund
                 ? html`<uui-icon name="icon-undo"></uui-icon>`
                 : html`<uui-icon name="icon-credit-card"></uui-icon>`}
-              <span>${payment.paymentMethod ?? "Payment"}</span>
+              <span>${titleText}</span>
               ${payment.paymentProviderAlias
                 ? html`<span class="provider-badge">${payment.paymentProviderAlias}</span>`
                 : nothing}
+              ${isFailed
+                ? html`<span class="failed-badge">Failed</span>`
+                : nothing}
             </div>
-            <div class="payment-date">${formatShortDate(payment.dateCreated)}</div>
+            <div class="payment-date">${formatDateTime(payment.dateCreated)}</div>
             ${payment.transactionId
-              ? html`<div class="transaction-id">ID: ${payment.transactionId}</div>`
+              ? html`<div class="transaction-id-row">
+                  <span class="transaction-id">ID: <code>${payment.transactionId}</code></span>
+                  <uui-button
+                    look="secondary"
+                    compact
+                    label=${this._copiedTransactionId === payment.transactionId ? "Copied transaction ID" : "Copy transaction ID"}
+                    @click=${() => this._copyTransactionId(payment.transactionId!)}
+                  >
+                    <uui-icon name=${this._copiedTransactionId === payment.transactionId ? "icon-check" : "icon-documents"}></uui-icon>
+                  </uui-button>
+                </div>`
+              : nothing}
+            ${payment.settlementAmount != null && payment.settlementCurrencyCode
+              ? html`<div class="settlement-info">
+                  Settled: ${formatCurrency(Math.abs(payment.settlementAmount), payment.settlementCurrencyCode)}
+                  ${payment.settlementExchangeRate != null
+                    ? html` <span>(rate: ${payment.settlementExchangeRate}${payment.settlementExchangeRateSource ? `, ${payment.settlementExchangeRateSource}` : ""})</span>`
+                    : nothing}
+                </div>`
               : nothing}
             ${payment.riskScore != null
               ? html`<div class="risk-score ${payment.riskLevel ? `${payment.riskLevel}-risk` : 'minimal-risk'}">
@@ -172,11 +277,18 @@ export class MerchelloPaymentPanelElement extends UmbElementMixin(LitElement) {
               ? html`<div class="refund-reason">Reason: ${payment.refundReason}</div>`
               : nothing}
           </div>
-          <div class="payment-amount ${isRefund ? 'negative' : ''}">
-            ${isRefund ? '-' : ''}${formatCurrency(Math.abs(payment.amount), payment.currencyCode, payment.currencySymbol)}
+          <div class="payment-amount-col">
+            <div class="payment-amount ${isRefund ? 'negative' : ''} ${isFailed ? 'failed-amount' : ''}">
+              ${isRefund ? '-' : ''}${formatCurrency(Math.abs(payment.amount), payment.currencyCode, payment.currencySymbol)}
+            </div>
+            ${isMultiCurrency && payment.amountInStoreCurrency != null && storeCurrencyCode
+              ? html`<div class="payment-store-equivalent">
+                  ≈ ${isRefund ? '-' : ''}${formatCurrency(Math.abs(payment.amountInStoreCurrency), storeCurrencyCode, storeCurrencySymbol)}
+                </div>`
+              : nothing}
           </div>
           <div class="payment-actions">
-            ${!isRefund && payment.refundableAmount > 0
+            ${!isRefund && payment.isPaymentSuccessful && payment.refundableAmount > 0
               ? html`
                   <uui-button
                     look="secondary"
@@ -203,7 +315,7 @@ export class MerchelloPaymentPanelElement extends UmbElementMixin(LitElement) {
   override render() {
     if (this._isLoading) {
       return html`
-        <div class="loading">
+        <div class="loading" role="status" aria-label="Loading payments">
           <uui-loader></uui-loader>
         </div>
       `;
@@ -211,14 +323,22 @@ export class MerchelloPaymentPanelElement extends UmbElementMixin(LitElement) {
 
     if (this._errorMessage) {
       return html`
-        <div class="error">
+        <div class="error" role="alert">
           <uui-icon name="icon-alert"></uui-icon>
           <span>${this._errorMessage}</span>
+          <uui-button look="secondary" compact label="Retry loading payments" @click=${this._loadPayments}>
+            Retry
+          </uui-button>
         </div>
       `;
     }
 
     const status = this._status;
+    const isMultiCurrencyStatus = Boolean(
+      status?.storeCurrencyCode &&
+      status?.currencyCode &&
+      status.currencyCode.toUpperCase() !== status.storeCurrencyCode.toUpperCase()
+    );
 
     return html`
       <div class="payment-panel">
@@ -229,14 +349,17 @@ export class MerchelloPaymentPanelElement extends UmbElementMixin(LitElement) {
               <span class="status-badge ${status?.statusCssClass ?? 'unpaid'}">
                 ${status?.statusDisplay ?? "Unknown"}
               </span>
+              ${status?.isCancelled
+                ? html`<span class="status-badge refunded">Cancelled</span>`
+                : nothing}
               ${status?.maxRiskScore != null
                 ? html`<span class="risk-badge ${status.riskLevel ? `${status.riskLevel}-risk` : 'minimal-risk'}">
                     <uui-icon name="icon-alert"></uui-icon>
-                    Risk: ${status.maxRiskScore}%
+                    Risk: ${status.maxRiskScore}%${status.maxRiskScoreSource ? ` (${status.maxRiskScoreSource})` : ""}
                   </span>`
                 : nothing}
             </div>
-            ${status?.balanceStatusCssClass === 'underpaid'
+            ${status?.balanceStatusCssClass === 'underpaid' && !status.isCancelled
               ? html`
                 <uui-button
                   look="primary"
@@ -253,29 +376,54 @@ export class MerchelloPaymentPanelElement extends UmbElementMixin(LitElement) {
 
           ${status != null && status.creditDue > 0
             ? html`
-                <div class="overpaid-alert">
+                <div class="overpaid-alert" role="status">
                   <uui-icon name="icon-alert"></uui-icon>
-                  <span>This invoice has been overpaid by ${formatCurrency(status.creditDue, status.currencyCode, status.currencySymbol)}. A refund is recommended.</span>
+                  <span>
+                    This invoice has been overpaid by ${formatCurrency(status.creditDue, status.currencyCode, status.currencySymbol)}${isMultiCurrencyStatus && status.creditDueInStoreCurrency != null
+                      ? ` (≈ ${formatCurrency(status.creditDueInStoreCurrency, status.storeCurrencyCode, status.storeCurrencySymbol)})`
+                      : ""}. A refund is recommended.
+                  </span>
                 </div>
               `
             : nothing}
 
           ${status
-            ? html`
+            ? (() => {
+                const isMultiCurrency = Boolean(
+                  status.storeCurrencyCode &&
+                  status.currencyCode &&
+                  status.currencyCode.toUpperCase() !== status.storeCurrencyCode.toUpperCase()
+                );
+                return html`
                 <div class="status-details">
                   <div class="status-row">
                     <span>Invoice Total</span>
-                    <span>${formatCurrency(status.invoiceTotal, status.currencyCode, status.currencySymbol)}</span>
+                    <span class="status-amount-stack">
+                      <span>${formatCurrency(status.invoiceTotal, status.currencyCode, status.currencySymbol)}</span>
+                      ${isMultiCurrency && status.invoiceTotalInStoreCurrency != null
+                        ? html`<small class="status-store-equivalent">≈ ${formatCurrency(status.invoiceTotalInStoreCurrency, status.storeCurrencyCode, status.storeCurrencySymbol)}</small>`
+                        : nothing}
+                    </span>
                   </div>
                   <div class="status-row">
                     <span>Total Paid</span>
-                    <span class="positive">${formatCurrency(status.totalPaid, status.currencyCode, status.currencySymbol)}</span>
+                    <span class="status-amount-stack">
+                      <span class="positive">${formatCurrency(status.totalPaid, status.currencyCode, status.currencySymbol)}</span>
+                      ${isMultiCurrency && status.totalPaidInStoreCurrency != null
+                        ? html`<small class="status-store-equivalent">≈ ${formatCurrency(status.totalPaidInStoreCurrency, status.storeCurrencyCode, status.storeCurrencySymbol)}</small>`
+                        : nothing}
+                    </span>
                   </div>
                   ${status.totalRefunded > 0
                     ? html`
                         <div class="status-row">
                           <span>Total Refunded</span>
-                          <span class="negative">-${formatCurrency(status.totalRefunded, status.currencyCode, status.currencySymbol)}</span>
+                          <span class="status-amount-stack">
+                            <span class="negative">-${formatCurrency(status.totalRefunded, status.currencyCode, status.currencySymbol)}</span>
+                            ${isMultiCurrency && status.totalRefundedInStoreCurrency != null
+                              ? html`<small class="status-store-equivalent">≈ -${formatCurrency(status.totalRefundedInStoreCurrency, status.storeCurrencyCode, status.storeCurrencySymbol)}</small>`
+                              : nothing}
+                          </span>
                         </div>
                       `
                     : nothing}
@@ -283,19 +431,30 @@ export class MerchelloPaymentPanelElement extends UmbElementMixin(LitElement) {
                     ? html`
                         <div class="status-row total overpaid">
                           <span>${status.balanceStatusLabel}</span>
-                          <span class="warning">${formatCurrency(status.creditDue, status.currencyCode, status.currencySymbol)}</span>
+                          <span class="status-amount-stack">
+                            <span class="warning">${formatCurrency(status.creditDue, status.currencyCode, status.currencySymbol)}</span>
+                            ${isMultiCurrency && status.creditDueInStoreCurrency != null
+                              ? html`<small class="status-store-equivalent">≈ ${formatCurrency(status.creditDueInStoreCurrency, status.storeCurrencyCode, status.storeCurrencySymbol)}</small>`
+                              : nothing}
+                          </span>
                         </div>
                       `
                     : html`
                         <div class="status-row total">
                           <span>${status.balanceStatusLabel || 'Balance Due'}</span>
-                          <span class="${status.balanceStatusCssClass === 'underpaid' ? 'negative' : ''}">
-                            ${formatCurrency(status.balanceDue, status.currencyCode, status.currencySymbol)}
+                          <span class="status-amount-stack">
+                            <span class="${status.balanceStatusCssClass === 'underpaid' ? 'negative' : ''}">
+                              ${formatCurrency(status.balanceDue, status.currencyCode, status.currencySymbol)}
+                            </span>
+                            ${isMultiCurrency && status.balanceDueInStoreCurrency != null
+                              ? html`<small class="status-store-equivalent">≈ ${formatCurrency(status.balanceDueInStoreCurrency, status.storeCurrencyCode, status.storeCurrencySymbol)}</small>`
+                              : nothing}
                           </span>
                         </div>
                       `}
                 </div>
-              `
+              `;
+              })()
             : nothing}
         </div>
 
@@ -385,8 +544,8 @@ export class MerchelloPaymentPanelElement extends UmbElementMixin(LitElement) {
     }
 
     .status-badge.awaiting {
-      background: var(--uui-color-default-standalone);
-      color: var(--uui-color-default-contrast);
+      background: var(--merchello-color-warning-status-background, #8a6500);
+      color: #fff;
     }
 
     .status-badge.refunded {
@@ -421,7 +580,7 @@ export class MerchelloPaymentPanelElement extends UmbElementMixin(LitElement) {
     }
 
     .warning {
-      color: var(--uui-color-warning);
+      color: var(--merchello-color-warning-status-background, #8a6500);
     }
 
     .overpaid-alert {
@@ -437,7 +596,7 @@ export class MerchelloPaymentPanelElement extends UmbElementMixin(LitElement) {
     }
 
     .status-row.overpaid {
-      color: var(--uui-color-warning);
+      color: var(--merchello-color-warning-status-background, #8a6500);
     }
 
     .payments-section h3 {
@@ -466,7 +625,39 @@ export class MerchelloPaymentPanelElement extends UmbElementMixin(LitElement) {
 
     .payment-item.refund {
       background: var(--uui-color-surface-alt);
-      border-left: 3px solid var(--uui-color-warning);
+      border-left: 3px solid var(--merchello-color-warning-status-background, #8a6500);
+    }
+
+    .payment-item.failed {
+      background: var(--uui-color-surface-alt);
+      border-left: 3px solid var(--uui-color-danger);
+      opacity: 0.85;
+    }
+
+    .failed-badge {
+      font-size: 0.7rem;
+      font-weight: 600;
+      padding: 1px 6px;
+      border-radius: 8px;
+      background: var(--uui-color-danger-standalone);
+      color: var(--uui-color-danger-contrast);
+    }
+
+    .failed-amount {
+      text-decoration: line-through;
+      color: var(--uui-color-text-alt);
+    }
+
+    .transaction-id-row {
+      display: flex;
+      align-items: center;
+      gap: var(--uui-size-space-1);
+      flex-wrap: wrap;
+    }
+
+    .transaction-id code {
+      font-family: monospace;
+      word-break: break-all;
     }
 
     .payment-main {
@@ -522,6 +713,7 @@ export class MerchelloPaymentPanelElement extends UmbElementMixin(LitElement) {
     .risk-score {
       display: inline-flex;
       align-items: center;
+      align-self: flex-start;
       gap: var(--uui-size-space-1);
       font-size: 0.75rem;
       padding: 2px 8px;
@@ -538,8 +730,8 @@ export class MerchelloPaymentPanelElement extends UmbElementMixin(LitElement) {
     }
 
     .medium-risk {
-      background: var(--uui-color-warning-standalone);
-      color: var(--uui-color-warning-contrast);
+      background: var(--merchello-color-warning-status-background, #8a6500);
+      color: #fff;
     }
 
     .low-risk {
@@ -555,6 +747,27 @@ export class MerchelloPaymentPanelElement extends UmbElementMixin(LitElement) {
     .payment-amount {
       font-weight: 600;
       font-size: 1rem;
+    }
+
+    .payment-amount-col {
+      display: flex;
+      flex-direction: column;
+      align-items: flex-end;
+      gap: 2px;
+    }
+
+    .payment-store-equivalent,
+    .status-store-equivalent,
+    .settlement-info {
+      font-size: 0.75rem;
+      font-weight: 400;
+      color: var(--uui-color-text-alt);
+    }
+
+    .status-amount-stack {
+      display: flex;
+      flex-direction: column;
+      align-items: flex-end;
     }
 
     .payment-amount.negative {

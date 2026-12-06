@@ -1,6 +1,7 @@
 using Merchello.Core;
 using Merchello.Core.Accounting.Models;
 using Merchello.Core.Accounting.Services.Interfaces;
+using Merchello.Core.Customers.Services.Interfaces;
 using Merchello.Core.Products.Extensions;
 using Merchello.Core.Products.Models;
 using Merchello.Core.Products.Services.Interfaces;
@@ -32,7 +33,8 @@ public class UpsellEngine(
     IOptions<MerchelloSettings> merchelloSettings,
     IOptions<UpsellSettings> upsellSettings,
     ILogger<UpsellEngine> logger,
-    IMerchelloStoreSettingsService? storeSettingsService = null) : IUpsellEngine
+    IMerchelloStoreSettingsService? storeSettingsService = null,
+    ICustomerSegmentService? customerSegmentService = null) : IUpsellEngine
 {
     private readonly UpsellSettings _settings = upsellSettings.Value;
     private readonly MerchelloSettings _storeSettings = merchelloSettings.Value;
@@ -44,8 +46,17 @@ public class UpsellEngine(
         if (context.LineItems.Count == 0)
             return [];
 
-        var location = context.Location ?? UpsellDisplayLocation.All;
-        var activeRules = await upsellService.GetActiveUpsellRulesForLocationAsync(location, ct);
+        List<UpsellRule> activeRules;
+        if (context.AutoAddOnly)
+        {
+            var allActive = await upsellService.GetActiveUpsellRulesAsync(ct);
+            activeRules = allActive.Where(r => r.AutoAddToBasket).ToList();
+        }
+        else
+        {
+            var location = context.Location ?? UpsellDisplayLocation.All;
+            activeRules = await upsellService.GetActiveUpsellRulesForLocationAsync(location, ct);
+        }
 
         if (activeRules.Count == 0)
             return [];
@@ -63,7 +74,9 @@ public class UpsellEngine(
             return [];
 
         context.Location = location;
-        var activeRules = await upsellService.GetActiveUpsellRulesForLocationAsync(location, ct);
+        var activeRules = context.AutoAddOnly
+            ? (await upsellService.GetActiveUpsellRulesAsync(ct)).Where(r => r.AutoAddToBasket).ToList()
+            : await upsellService.GetActiveUpsellRulesForLocationAsync(location, ct);
 
         if (activeRules.Count == 0)
             return [];
@@ -72,7 +85,14 @@ public class UpsellEngine(
     }
 
     /// <inheritdoc />
-    public async Task<List<UpsellSuggestion>> GetSuggestionsForInvoiceAsync(Guid invoiceId, CancellationToken ct = default)
+    public Task<List<UpsellSuggestion>> GetSuggestionsForInvoiceAsync(Guid invoiceId, CancellationToken ct = default)
+        => GetSuggestionsForInvoiceLocationAsync(invoiceId, UpsellDisplayLocation.Email, ct);
+
+    /// <inheritdoc />
+    public async Task<List<UpsellSuggestion>> GetSuggestionsForInvoiceLocationAsync(
+        Guid invoiceId,
+        UpsellDisplayLocation location,
+        CancellationToken ct = default)
     {
         var invoice = await invoiceService.GetInvoiceAsync(invoiceId, ct);
         if (invoice == null)
@@ -80,7 +100,7 @@ public class UpsellEngine(
 
         var orderLineItems = invoice.Orders?
             .SelectMany(o => o.LineItems ?? [])
-            .Where(li => li.ProductId.HasValue)
+            .Where(li => li.ProductId.HasValue || li.LineItemType == LineItemType.Addon)
             .ToList() ?? [];
 
         if (orderLineItems.Count == 0)
@@ -96,11 +116,11 @@ public class UpsellEngine(
             LineItems = lineItems,
             CountryCode = invoice.ShippingAddress?.CountryCode,
             RegionCode = invoice.ShippingAddress?.CountyState?.RegionCode,
-            Location = UpsellDisplayLocation.Email,
+            Location = location,
             DisplayContext = BuildInvoiceDisplayContext(invoice)
         };
 
-        var activeRules = await upsellService.GetActiveUpsellRulesForLocationAsync(UpsellDisplayLocation.Email, ct);
+        var activeRules = await upsellService.GetActiveUpsellRulesForLocationAsync(location, ct);
         if (activeRules.Count == 0)
             return [];
 
@@ -142,13 +162,50 @@ public class UpsellEngine(
     {
         var now = DateTime.UtcNow;
         var suggestions = new List<UpsellSuggestion>();
+        var effectiveCountryCode = string.IsNullOrWhiteSpace(context.CountryCode)
+            ? null
+            : context.CountryCode.Trim();
+        var effectiveRegionCode = string.IsNullOrWhiteSpace(context.RegionCode)
+            ? null
+            : context.RegionCode.Trim();
         var displayContext = ResolveDisplayContext(context);
         var useAbsoluteUrls = context.Location == UpsellDisplayLocation.Email;
 
-        // Step 1: Filter by schedule and eligibility
-        var eligibleRules = rules
+        // Pre-filter by mode / auto-add BEFORE evaluation and BEFORE MaxSuggestionsPerLocation capping
+        // so Checkout, PostPurchase, Confirmation, and AutoAdd rules never starve each other.
+        var scopedRules = rules.AsEnumerable();
+        if (context.AutoAddOnly)
+        {
+            scopedRules = scopedRules.Where(r => r.AutoAddToBasket);
+        }
+        else if (context.CheckoutModeFilter.HasValue)
+        {
+            scopedRules = scopedRules.Where(r => r.CheckoutMode == context.CheckoutModeFilter.Value);
+        }
+        else if (context.Location is UpsellDisplayLocation.Checkout or UpsellDisplayLocation.Confirmation)
+        {
+            // PostPurchase rules belong exclusively to the post-purchase one-click flow, not in-checkout or regular confirmation slots
+            scopedRules = scopedRules.Where(r => r.CheckoutMode != CheckoutUpsellMode.PostPurchase);
+        }
+
+        var candidateRules = scopedRules.ToList();
+        if (candidateRules.Count == 0)
+            return [];
+
+        // Step 1: Resolve customer segments if needed, then filter by schedule and eligibility
+        var customerSegmentIds = context.CustomerSegmentIds;
+        if (customerSegmentIds == null &&
+            customerSegmentService != null &&
+            context.CustomerId.HasValue &&
+            context.CustomerId.Value != Guid.Empty &&
+            candidateRules.Any(r => r.EligibilityRules.Any(e => e.EligibilityType == UpsellEligibilityType.CustomerSegments)))
+        {
+            customerSegmentIds = await customerSegmentService.GetCustomerSegmentIdsAsync(context.CustomerId.Value, ct);
+        }
+
+        var eligibleRules = candidateRules
             .Where(r => IsWithinSchedule(r, now))
-            .Where(r => IsEligible(r, context))
+            .Where(r => IsEligible(r, context, customerSegmentIds))
             .ToList();
 
         if (eligibleRules.Count == 0)
@@ -174,20 +231,21 @@ public class UpsellEngine(
         if (matchedRules.Count == 0)
             return [];
 
-        // Step 3: Batch product fetching — group recommendation criteria by type
+        // Step 3: Batch product fetching — partition by (Type, Ids, SortBy, AllVariants) so sibling rules never clobber sorting
         var allRecommendationCriteria = CollectRecommendationCriteria(matchedRules);
         var includeProductFilters = matchedRules.Any(m =>
             m.Rule.RecommendationRules.Any(r =>
                 r.RecommendationType == UpsellRecommendationType.ProductFilters ||
                 r.MatchTriggerFilters));
-        var includeWarehouses = context.CountryCode != null ||
+        // Always include product warehouses so tracked stock availability can be verified accurately
+        var includeWarehouses = true;
+        var includeRootWarehouses = effectiveCountryCode != null ||
             matchedRules.Any(m => m.Rule.RecommendationRules.Any(r =>
                 r.RecommendationType == UpsellRecommendationType.Suppliers));
-        var includeRootWarehouses = includeWarehouses;
         var includeVariants = context.Location != UpsellDisplayLocation.Email;
 
-        var productsByType = allRecommendationCriteria.Count == 0
-            ? new Dictionary<UpsellRecommendationType, List<Product>>()
+        var productsByCriteriaKey = allRecommendationCriteria.Count == 0
+            ? new Dictionary<string, List<Product>>(StringComparer.Ordinal)
             : await BatchFetchRecommendationProductsAsync(
                 allRecommendationCriteria,
                 includeProductFilters,
@@ -197,8 +255,14 @@ public class UpsellEngine(
                 ct);
 
         // Step 4: Per-rule product filtering, deduplication, sorting, and truncation
-        var basketProductIds = context.LineItems.Select(li => li.ProductId).ToHashSet();
-        var basketProductRootIds = context.LineItems.Select(li => li.ProductRootId).ToHashSet();
+        var basketProductIds = context.LineItems
+            .Where(li => !li.IsAddon && li.ProductId != Guid.Empty)
+            .Select(li => li.ProductId)
+            .ToHashSet();
+        var basketProductRootIds = context.LineItems
+            .Where(li => !li.IsAddon && li.ProductRootId != Guid.Empty)
+            .Select(li => li.ProductRootId)
+            .ToHashSet();
 
         foreach (var (rule, matchingLineItems, extractedFilters) in matchedRules)
         {
@@ -212,31 +276,21 @@ public class UpsellEngine(
                     Priority = rule.Priority,
                     CheckoutMode = rule.CheckoutMode,
                     DefaultChecked = rule.DefaultChecked,
+                    AutoAddToBasket = rule.AutoAddToBasket,
                     DisplayStyles = rule.DisplayStyles,
                     Products = []
                 });
                 continue;
             }
 
-            var candidateProducts = GetCandidateProductsForRule(rule, productsByType);
-
-            // Deduplicate by ProductRootId within this rule
-            var seenRoots = new HashSet<Guid>();
-            candidateProducts = candidateProducts
-                .Where(p => seenRoots.Add(p.ProductRootId))
-                .ToList();
-
-            // Apply filter matching
-            if (extractedFilters.Count > 0)
-            {
-                candidateProducts = ApplyFilterMatching(candidateProducts, rule, extractedFilters);
-            }
+            // Collect and apply per-recommendation-rule filter matching BEFORE root deduplication
+            var candidateProducts = GetCandidateProductsForRule(rule, productsByCriteriaKey, extractedFilters);
 
             // Region filtering
-            if (context.CountryCode != null)
+            if (effectiveCountryCode != null)
             {
                 candidateProducts = candidateProducts
-                    .Where(p => CanServeRegion(p, context.CountryCode, context.RegionCode))
+                    .Where(p => CanServeRegion(p, effectiveCountryCode, effectiveRegionCode))
                     .ToList();
             }
 
@@ -248,16 +302,24 @@ public class UpsellEngine(
                     .ToList();
             }
 
-            // Remove unavailable products
+            // Remove unavailable or out-of-stock tracked products
             candidateProducts = candidateProducts
-                .Where(p => p.AvailableForPurchase && p.CanPurchase)
+                .Where(p => p.AvailableForPurchase &&
+                            p.CanPurchase &&
+                            HasAvailableStock(p, effectiveCountryCode, effectiveRegionCode))
+                .ToList();
+
+            // Sort before deduplicating by root so the highest-ranked eligible variant wins per ProductRoot
+            candidateProducts = SortProducts(candidateProducts, rule.SortBy);
+
+            // Deduplicate by ProductRootId AFTER filter/region/availability/stock checks
+            var seenRoots = new HashSet<Guid>();
+            candidateProducts = candidateProducts
+                .Where(p => seenRoots.Add(p.ProductRootId))
                 .ToList();
 
             if (candidateProducts.Count == 0)
                 continue;
-
-            // Sort
-            candidateProducts = SortProducts(candidateProducts, rule.SortBy);
 
             // Take MaxProducts
             candidateProducts = candidateProducts.Take(rule.MaxProducts).ToList();
@@ -266,7 +328,7 @@ public class UpsellEngine(
             var mappedProducts = new List<UpsellProduct>();
             foreach (var p in candidateProducts)
             {
-                mappedProducts.Add(await MapToUpsellProductAsync(p, displayContext, useAbsoluteUrls, ct));
+                mappedProducts.Add(await MapToUpsellProductAsync(p, displayContext, useAbsoluteUrls, effectiveCountryCode, effectiveRegionCode, ct));
             }
 
             suggestions.Add(new UpsellSuggestion
@@ -277,16 +339,17 @@ public class UpsellEngine(
                 Priority = rule.Priority,
                 CheckoutMode = rule.CheckoutMode,
                 DefaultChecked = rule.DefaultChecked,
+                AutoAddToBasket = rule.AutoAddToBasket,
                 DisplayStyles = rule.DisplayStyles,
-                Products = mappedProducts.ToList()
+                Products = mappedProducts
             });
         }
 
-        // Step 5: Sort by priority and apply global cap
-        return suggestions
-            .OrderBy(s => s.Priority)
-            .Take(_settings.MaxSuggestionsPerLocation)
-            .ToList();
+        // Step 5: Sort by priority and apply global cap (AutoAddOnly evaluates all matching auto-add rules)
+        var ordered = suggestions.OrderBy(s => s.Priority);
+        return context.AutoAddOnly
+            ? ordered.ToList()
+            : ordered.Take(_settings.MaxSuggestionsPerLocation).ToList();
     }
 
     // =====================================================
@@ -300,7 +363,10 @@ public class UpsellEngine(
         return true;
     }
 
-    private static bool IsEligible(UpsellRule rule, UpsellContext context)
+    private static bool IsEligible(
+        UpsellRule rule,
+        UpsellContext context,
+        IReadOnlyCollection<Guid>? customerSegmentIds)
     {
         var eligibilityRules = rule.EligibilityRules;
         if (eligibilityRules.Count == 0) return true;
@@ -314,9 +380,9 @@ public class UpsellEngine(
             if (eligibilityIds.Count == 0) continue;
 
             if (eligibility.EligibilityType == UpsellEligibilityType.CustomerSegments
-                && context.CustomerSegmentIds != null)
+                && customerSegmentIds != null)
             {
-                if (eligibilityIds.Any(id => context.CustomerSegmentIds.Contains(id)))
+                if (eligibilityIds.Any(id => customerSegmentIds.Contains(id)))
                     return true;
             }
 
@@ -335,38 +401,49 @@ public class UpsellEngine(
     // Batch Product Fetching
     // =====================================================
 
+    private static string BuildCriteriaKey(
+        UpsellRecommendationType type,
+        List<Guid> sortedDistinctIds,
+        UpsellSortBy sortBy,
+        bool requiresAllVariants) =>
+        $"{(int)type}:{(int)sortBy}:{(requiresAllVariants ? 1 : 0)}:{string.Join(",", sortedDistinctIds)}";
+
     private static List<RecommendationCriteria> CollectRecommendationCriteria(
         List<(UpsellRule Rule, List<UpsellContextLineItem> MatchingLineItems, Dictionary<Guid, HashSet<Guid>> ExtractedFilters)> matchedRules)
     {
-        var criteriaByType = new Dictionary<UpsellRecommendationType, RecommendationCriteriaBuilder>();
+        // Partition criteria by (Type, SortBy, AllVariants, SortedDistinctIds) so rules never starve or clobber each other.
+        var criteriaByKey = new Dictionary<string, RecommendationCriteriaBuilder>(StringComparer.Ordinal);
 
         foreach (var (rule, _, _) in matchedRules)
         {
             foreach (var recRule in rule.RecommendationRules)
             {
-                var ids = recRule.GetRecommendationIdsList();
+                var ids = recRule.GetRecommendationIdsList()
+                    .Distinct()
+                    .OrderBy(id => id)
+                    .ToList();
                 if (ids.Count == 0) continue;
 
-                if (!criteriaByType.TryGetValue(recRule.RecommendationType, out var builder))
+                var requiresAllVariants = recRule.RecommendationType == UpsellRecommendationType.SpecificProducts ||
+                    recRule.MatchTriggerFilters;
+                var key = BuildCriteriaKey(recRule.RecommendationType, ids, rule.SortBy, requiresAllVariants);
+                if (!criteriaByKey.TryGetValue(key, out var builder))
                 {
-                    builder = new RecommendationCriteriaBuilder();
-                    criteriaByType[recRule.RecommendationType] = builder;
+                    builder = new RecommendationCriteriaBuilder(key, recRule.RecommendationType, ids, rule.SortBy, requiresAllVariants);
+                    criteriaByKey[key] = builder;
                 }
 
-                foreach (var id in ids)
-                    builder.Ids.Add(id);
-
-                if (rule.SortBy == UpsellSortBy.BestSeller)
-                    builder.RequiresPopularity = true;
+                if (rule.MaxProducts > builder.MaxProducts)
+                    builder.MaxProducts = rule.MaxProducts;
             }
         }
 
-        return criteriaByType
-            .Select(kvp => new RecommendationCriteria(kvp.Key, kvp.Value.Ids.ToList(), kvp.Value.RequiresPopularity))
+        return criteriaByKey.Values
+            .Select(b => new RecommendationCriteria(b.Key, b.Type, b.Ids, b.SortBy, b.RequiresAllVariants, b.MaxProducts))
             .ToList();
     }
 
-    private async Task<Dictionary<UpsellRecommendationType, List<Product>>> BatchFetchRecommendationProductsAsync(
+    private async Task<Dictionary<string, List<Product>>> BatchFetchRecommendationProductsAsync(
         List<RecommendationCriteria> criteria,
         bool includeProductFilters,
         bool includeWarehouses,
@@ -374,7 +451,7 @@ public class UpsellEngine(
         bool includeVariants,
         CancellationToken ct)
     {
-        var result = new Dictionary<UpsellRecommendationType, List<Product>>();
+        var result = new Dictionary<string, List<Product>>(StringComparer.Ordinal);
 
         foreach (var c in criteria)
         {
@@ -389,12 +466,12 @@ public class UpsellEngine(
             try
             {
                 var products = await productService.QueryProducts(queryParams, ct);
-                result[c.Type] = products.Items.ToList();
+                result[c.Key] = products.Items.ToList();
             }
             catch (Exception ex)
             {
                 logger.LogWarning(ex, "Failed to fetch recommendation products for type {Type}", c.Type);
-                result[c.Type] = [];
+                result.TryAdd(c.Key, []);
             }
         }
 
@@ -413,16 +490,29 @@ public class UpsellEngine(
             return null;
         }
 
+        var pageSize = Math.Clamp(Math.Max(200, criteria.MaxProducts * 10), 200, 500);
+        var orderBy = criteria.SortBy switch
+        {
+            UpsellSortBy.BestSeller => ProductOrderBy.Popularity,
+            UpsellSortBy.PriceLowToHigh => ProductOrderBy.PriceAsc,
+            UpsellSortBy.PriceHighToLow => ProductOrderBy.PriceDesc,
+            UpsellSortBy.Name => ProductOrderBy.ProductRoot,
+            UpsellSortBy.DateAdded => ProductOrderBy.DateCreated,
+            UpsellSortBy.Random => ProductOrderBy.DateCreated,
+            _ => ProductOrderBy.Popularity
+        };
+
         var baseParams = new ProductQueryParameters
         {
-            AmountPerPage = 200,
+            AmountPerPage = pageSize,
             AvailabilityFilter = ProductAvailabilityFilter.Available,
             IncludeProductWarehouses = includeWarehouses,
             IncludeProductRootWarehouses = includeRootWarehouses,
             IncludeProductFilters = includeProductFilters,
             IncludeSiblingVariants = includeVariants,
+            AllVariants = criteria.RequiresAllVariants,
             NoTracking = true,
-            OrderBy = criteria.RequiresPopularity ? ProductOrderBy.Popularity : ProductOrderBy.PriceAsc
+            OrderBy = orderBy
         };
 
         switch (criteria.Type)
@@ -456,21 +546,29 @@ public class UpsellEngine(
 
     private static List<Product> GetCandidateProductsForRule(
         UpsellRule rule,
-        Dictionary<UpsellRecommendationType, List<Product>> productsByType)
+        Dictionary<string, List<Product>> productsByCriteriaKey,
+        Dictionary<Guid, HashSet<Guid>> extractedFilters)
     {
         var candidates = new List<Product>();
+        var seenProductIds = new HashSet<Guid>();
 
         foreach (var recRule in rule.RecommendationRules)
         {
-            if (!productsByType.TryGetValue(recRule.RecommendationType, out var products))
-                continue;
-
-            var recIds = recRule.GetRecommendationIdsList();
+            var recIds = recRule.GetRecommendationIdsList()
+                .Distinct()
+                .OrderBy(id => id)
+                .ToList();
             if (recIds.Count == 0)
             {
-                candidates.AddRange(products);
+                // Empty recommendation IDs must never leak unrelated products
                 continue;
             }
+
+            var requiresAllVariants = recRule.RecommendationType == UpsellRecommendationType.SpecificProducts ||
+                recRule.MatchTriggerFilters;
+            var key = BuildCriteriaKey(recRule.RecommendationType, recIds, rule.SortBy, requiresAllVariants);
+            if (!productsByCriteriaKey.TryGetValue(key, out var products))
+                continue;
 
             var recIdSet = recIds.ToHashSet();
 
@@ -497,7 +595,19 @@ public class UpsellEngine(
                 _ => Enumerable.Empty<Product>()
             };
 
-            candidates.AddRange(filtered);
+            // Scope MatchTriggerFilters strictly to THIS recommendation rule so sibling rules do not bleed
+            if (recRule.MatchTriggerFilters && extractedFilters.Count > 0)
+            {
+                filtered = ApplyFilterMatchingForRule(filtered, recRule, extractedFilters);
+            }
+
+            foreach (var product in filtered)
+            {
+                if (seenProductIds.Add(product.Id))
+                {
+                    candidates.Add(product);
+                }
+            }
         }
 
         return candidates;
@@ -507,51 +617,61 @@ public class UpsellEngine(
     // Filter Matching
     // =====================================================
 
-    private static List<Product> ApplyFilterMatching(
-        List<Product> candidates,
-        UpsellRule rule,
+    private static IEnumerable<Product> ApplyFilterMatchingForRule(
+        IEnumerable<Product> candidates,
+        UpsellRecommendationRule recRule,
         Dictionary<Guid, HashSet<Guid>> extractedFilters)
     {
-        var matchingRecRules = rule.RecommendationRules
-            .Where(r => r.MatchTriggerFilters)
+        var matchFilterIds = recRule.GetMatchFilterIdsList();
+        var matchFilterIdSet = matchFilterIds.Count > 0 ? matchFilterIds.ToHashSet() : null;
+
+        // Filter extracted values to only include specified filter IDs (if any)
+        var groupsToCheck = (matchFilterIdSet != null
+            ? extractedFilters
+                .Select(kvp => (kvp.Key, FilterIds: kvp.Value.Where(fid => matchFilterIdSet.Contains(fid)).ToHashSet()))
+                .Where(x => x.FilterIds.Count > 0)
+            : extractedFilters.Select(kvp => (kvp.Key, FilterIds: kvp.Value)))
             .ToList();
 
-        if (matchingRecRules.Count == 0)
+        if (groupsToCheck.Count == 0)
             return candidates;
 
         return candidates.Where(product =>
         {
-            foreach (var recRule in matchingRecRules)
+            foreach (var (filterGroupId, requiredFilterIds) in groupsToCheck)
             {
-                var matchFilterIds = recRule.GetMatchFilterIdsList();
-                var matchFilterIdSet = matchFilterIds.Count > 0 ? matchFilterIds.ToHashSet() : null;
+                var productFiltersInGroup = product.Filters
+                    .Where(f => f.ProductFilterGroupId == filterGroupId)
+                    .Select(f => f.Id)
+                    .ToHashSet();
 
-                // Filter extracted values to only include specified filter IDs (if any)
-                var groupsToCheck = matchFilterIdSet != null
-                    ? extractedFilters
-                        .Select(kvp => (kvp.Key, FilterIds: kvp.Value.Where(fid => matchFilterIdSet.Contains(fid)).ToHashSet()))
-                        .Where(x => x.FilterIds.Count > 0)
-                    : extractedFilters.Select(kvp => (kvp.Key, FilterIds: kvp.Value));
-
-                foreach (var (filterGroupId, requiredFilterIds) in groupsToCheck)
-                {
-                    var productFiltersInGroup = product.Filters
-                        .Where(f => f.ProductFilterGroupId == filterGroupId)
-                        .Select(f => f.Id)
-                        .ToHashSet();
-
-                    if (!requiredFilterIds.Any(fid => productFiltersInGroup.Contains(fid)))
-                        return false;
-                }
+                if (!requiredFilterIds.Any(fid => productFiltersInGroup.Contains(fid)))
+                    return false;
             }
 
             return true;
-        }).ToList();
+        });
     }
 
     // =====================================================
-    // Region Filtering
+    // Stock & Region Filtering
     // =====================================================
+
+    private static bool HasAvailableStock(Product product, string? countryCode, string? regionCode)
+    {
+        var productWarehouses = product.ProductWarehouses;
+        if (productWarehouses == null || productWarehouses.Count == 0)
+            return true;
+
+        var relevantWarehouses = !string.IsNullOrWhiteSpace(countryCode)
+            ? productWarehouses.Where(pw => pw.Warehouse == null || pw.Warehouse.CanServeRegion(countryCode, regionCode)).ToList()
+            : productWarehouses.ToList();
+
+        if (relevantWarehouses.Count == 0)
+            return false;
+
+        return relevantWarehouses.Any(pw => !pw.TrackStock || pw.Stock - pw.ReservedStock > 0);
+    }
 
     private static bool CanServeRegion(Product product, string countryCode, string? regionCode)
     {
@@ -577,7 +697,7 @@ public class UpsellEngine(
         {
             UpsellSortBy.PriceLowToHigh => products.OrderBy(p => p.Price).ToList(),
             UpsellSortBy.PriceHighToLow => products.OrderByDescending(p => p.Price).ToList(),
-            UpsellSortBy.Name => products.OrderBy(p => p.Name).ToList(),
+            UpsellSortBy.Name => products.OrderBy(p => p.ProductRoot?.RootName ?? p.Name ?? string.Empty, StringComparer.OrdinalIgnoreCase).ToList(),
             UpsellSortBy.DateAdded => products.OrderByDescending(p => p.DateCreated).ToList(),
             UpsellSortBy.Random => products.OrderBy(_ => Random.Shared.Next()).ToList(),
             _ => products // BestSeller uses the order from the query (Popularity sort)
@@ -598,9 +718,9 @@ public class UpsellEngine(
         var effectiveStoreSettings = GetEffectiveStoreSettings();
         var currencyCode = effectiveStoreSettings.StoreCurrencyCode;
         var currencyInfo = currencyService.GetCurrency(currencyCode);
-        var countryCode = context.CountryCode
-            ?? effectiveStoreSettings.DefaultShippingCountry
-            ?? "US";
+        var countryCode = !string.IsNullOrWhiteSpace(context.CountryCode)
+            ? context.CountryCode.Trim()
+            : effectiveStoreSettings.DefaultShippingCountry ?? "US";
 
         return new StorefrontDisplayContext(
             currencyInfo.Code,
@@ -636,6 +756,13 @@ public class UpsellEngine(
             {
                 exchangeRate = 1m / invoice.PricingExchangeRate.Value;
             }
+            else
+            {
+                // Fall back to store currency when no locked exchange rate exists so store prices aren't labeled with a foreign symbol
+                currencyCode = storeCurrencyCode;
+                currencyInfo = currencyService.GetCurrency(storeCurrencyCode);
+                currencySymbol = currencyInfo.Symbol;
+            }
         }
 
         var taxCountryCode = invoice.ShippingAddress?.CountryCode
@@ -662,6 +789,8 @@ public class UpsellEngine(
         Product product,
         StorefrontDisplayContext displayContext,
         bool useAbsoluteUrls,
+        string? countryCode,
+        string? regionCode,
         CancellationToken ct)
     {
         var displayPrice = await product.GetDisplayPriceAsync(displayContext, taxService, currencyService, ct);
@@ -689,8 +818,8 @@ public class UpsellEngine(
             url = BuildAbsoluteUrl(url);
         }
 
-        var variants = await BuildVariantsAsync(product, displayContext, ct);
-        var hasVariants = variants != null && variants.Count > 0 && (product.ProductRoot?.Products?.Count ?? 0) > 1;
+        var variants = await BuildVariantsAsync(product, displayContext, countryCode, regionCode, ct);
+        var hasVariants = variants is { Count: > 1 };
 
         return new UpsellProduct
         {
@@ -720,6 +849,8 @@ public class UpsellEngine(
     private async Task<List<UpsellVariant>?> BuildVariantsAsync(
         Product product,
         StorefrontDisplayContext displayContext,
+        string? countryCode,
+        string? regionCode,
         CancellationToken ct)
     {
         var rootVariants = product.ProductRoot?.Products;
@@ -729,13 +860,15 @@ public class UpsellEngine(
         }
 
         var orderedVariants = rootVariants
-            .Where(v => v.AvailableForPurchase && v.CanPurchase)
+            .Where(v => v.AvailableForPurchase &&
+                        v.CanPurchase &&
+                        HasAvailableStock(v, countryCode, regionCode))
             .OrderByDescending(v => v.Id == product.Id)
             .ThenByDescending(v => v.Default)
             .ThenBy(v => v.Name)
             .ToList();
 
-        if (orderedVariants.Count == 0)
+        if (orderedVariants.Count <= 1)
         {
             return null;
         }
@@ -796,7 +929,7 @@ public class UpsellEngine(
         }
 
         return images
-            .Select(BuildAbsoluteUrl)
+            .Select(img => Guid.TryParse(img, out _) ? img : BuildAbsoluteUrl(img))
             .Where(i => !string.IsNullOrWhiteSpace(i))
             .Select(i => i!)
             .ToList();

@@ -1,5 +1,6 @@
+using System.Globalization;
 using System.Net.Http.Json;
-using System.Text.Json.Serialization;
+using System.Text.Json;
 using Merchello.Core.AddressLookup.Providers.Models;
 using Merchello.Core.Shared.Providers;
 using Microsoft.Extensions.Logging;
@@ -12,7 +13,8 @@ public class GetAddressLookupProvider(
 {
     private const string BaseUrl = "https://api.getAddress.io";
     private const string ApiKeyField = "apiKey";
-    private readonly HttpClient _httpClient = httpClientFactory.CreateClient();
+    private const string HttpClientName = "AddressLookup";
+    private readonly HttpClient _httpClient = httpClientFactory.CreateClient(HttpClientName);
 
     public override AddressLookupProviderMetadata Metadata => new(
         Alias: "getaddress",
@@ -57,7 +59,8 @@ public class GetAddressLookupProvider(
         }
         catch (Exception ex)
         {
-            return AddressLookupSuggestionsResult.Fail(ex.Message);
+            logger.LogWarning(ex, "getAddress configuration error during autocomplete.");
+            return AddressLookupSuggestionsResult.Fail("Address lookup provider is not configured.");
         }
 
         try
@@ -65,19 +68,20 @@ public class GetAddressLookupProvider(
             var url = $"{BaseUrl}/autocomplete/{Uri.EscapeDataString(request.Query)}?api-key={Uri.EscapeDataString(apiKey)}";
             if (request.Limit.HasValue && request.Limit.Value > 0)
             {
-                url += $"&top={request.Limit.Value}";
+                url += $"&top={request.Limit.Value.ToString(CultureInfo.InvariantCulture)}";
             }
 
-            var response = await _httpClient.GetAsync(url, cancellationToken);
+            using var response = await _httpClient.GetAsync(url, cancellationToken);
             if (!response.IsSuccessStatusCode)
             {
-                return AddressLookupSuggestionsResult.Fail($"API returned {response.StatusCode}");
+                logger.LogWarning("getAddress autocomplete returned HTTP {StatusCode}.", (int)response.StatusCode);
+                return AddressLookupSuggestionsResult.Fail("Address lookup service is currently unavailable.");
             }
 
             var data = await response.Content.ReadFromJsonAsync<GetAddressAutocompleteResponse>(cancellationToken: cancellationToken);
             if (data?.Suggestions == null)
             {
-                return AddressLookupSuggestionsResult.Fail("Invalid response from provider.");
+                return AddressLookupSuggestionsResult.Fail("Invalid response from address lookup provider.");
             }
 
             var suggestions = data.Suggestions
@@ -87,10 +91,15 @@ public class GetAddressLookupProvider(
 
             return AddressLookupSuggestionsResult.Ok(suggestions);
         }
-        catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException or InvalidOperationException)
+        catch (TaskCanceledException ex) when (!cancellationToken.IsCancellationRequested)
         {
-            logger.LogWarning(ex, "getAddress autocomplete failed for query {Query}", request.Query);
-            return AddressLookupSuggestionsResult.Fail(ex.Message);
+            logger.LogWarning("getAddress autocomplete timed out ({ExceptionType}).", ex.GetType().Name);
+            return AddressLookupSuggestionsResult.Fail("Address lookup request timed out.");
+        }
+        catch (Exception ex) when (ex is HttpRequestException or JsonException or InvalidOperationException)
+        {
+            logger.LogWarning("getAddress autocomplete failed ({ExceptionType}).", ex.GetType().Name);
+            return AddressLookupSuggestionsResult.Fail("Address lookup request failed.");
         }
     }
 
@@ -110,22 +119,24 @@ public class GetAddressLookupProvider(
         }
         catch (Exception ex)
         {
-            return AddressLookupAddressResult.Fail(ex.Message);
+            logger.LogWarning(ex, "getAddress configuration error during address resolve.");
+            return AddressLookupAddressResult.Fail("Address lookup provider is not configured.");
         }
 
         try
         {
             var url = $"{BaseUrl}/get/{Uri.EscapeDataString(request.Id)}?api-key={Uri.EscapeDataString(apiKey)}";
-            var response = await _httpClient.GetAsync(url, cancellationToken);
+            using var response = await _httpClient.GetAsync(url, cancellationToken);
             if (!response.IsSuccessStatusCode)
             {
-                return AddressLookupAddressResult.Fail($"API returned {response.StatusCode}");
+                logger.LogWarning("getAddress resolve returned HTTP {StatusCode}.", (int)response.StatusCode);
+                return AddressLookupAddressResult.Fail("Address lookup service is currently unavailable.");
             }
 
             var data = await response.Content.ReadFromJsonAsync<GetAddressAddressResponse>(cancellationToken: cancellationToken);
             if (data == null)
             {
-                return AddressLookupAddressResult.Fail("Invalid response from provider.");
+                return AddressLookupAddressResult.Fail("Invalid response from address lookup provider.");
             }
 
             var formattedLines = data.FormattedAddress
@@ -156,10 +167,15 @@ public class GetAddressLookupProvider(
 
             return AddressLookupAddressResult.Ok(address);
         }
-        catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException or InvalidOperationException)
+        catch (TaskCanceledException ex) when (!cancellationToken.IsCancellationRequested)
         {
-            logger.LogWarning(ex, "getAddress resolve failed for id {Id}", request.Id);
-            return AddressLookupAddressResult.Fail(ex.Message);
+            logger.LogWarning("getAddress resolve timed out ({ExceptionType}).", ex.GetType().Name);
+            return AddressLookupAddressResult.Fail("Address lookup request timed out.");
+        }
+        catch (Exception ex) when (ex is HttpRequestException or JsonException or InvalidOperationException)
+        {
+            logger.LogWarning("getAddress resolve failed ({ExceptionType}).", ex.GetType().Name);
+            return AddressLookupAddressResult.Fail("Address lookup request failed.");
         }
     }
 
@@ -173,25 +189,32 @@ public class GetAddressLookupProvider(
         }
         catch (Exception ex)
         {
-            return AddressLookupProviderValidationResult.Invalid(ex.Message);
+            logger.LogWarning(ex, "getAddress validation failed due to missing configuration.");
+            return AddressLookupProviderValidationResult.Invalid("API key is required.");
         }
 
         try
         {
             var url = $"{BaseUrl}/autocomplete/EC1A?api-key={Uri.EscapeDataString(apiKey)}&top=1";
-            var response = await _httpClient.GetAsync(url, cancellationToken);
+            using var response = await _httpClient.GetAsync(url, cancellationToken);
 
             if (!response.IsSuccessStatusCode)
             {
-                return AddressLookupProviderValidationResult.Invalid($"API returned {response.StatusCode}");
+                logger.LogWarning("getAddress validation returned HTTP {StatusCode}.", (int)response.StatusCode);
+                return AddressLookupProviderValidationResult.Invalid($"API returned HTTP {(int)response.StatusCode} ({response.StatusCode}).");
             }
 
             return AddressLookupProviderValidationResult.Valid();
         }
-        catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException or InvalidOperationException)
+        catch (TaskCanceledException ex) when (!cancellationToken.IsCancellationRequested)
         {
-            logger.LogWarning(ex, "getAddress validation failed");
-            return AddressLookupProviderValidationResult.Invalid(ex.Message);
+            logger.LogWarning("getAddress validation timed out ({ExceptionType}).", ex.GetType().Name);
+            return AddressLookupProviderValidationResult.Invalid("Connection to getAddress API timed out.");
+        }
+        catch (Exception ex) when (ex is HttpRequestException or JsonException or InvalidOperationException)
+        {
+            logger.LogWarning("getAddress validation failed ({ExceptionType}).", ex.GetType().Name);
+            return AddressLookupProviderValidationResult.Invalid("Failed to connect to getAddress API.");
         }
     }
 

@@ -51,6 +51,7 @@ export class MerchelloEmailEditorElement extends UmbElementMixin(LitElement) {
   #modalManager?: UmbModalManagerContext;
   #notificationContext?: UmbNotificationContext;
   #isConnected = false;
+  #topicDataRequestId = 0;
 
   private _routes: UmbRoute[] = [
     { path: "tab/details", component: stubComponent },
@@ -63,6 +64,10 @@ export class MerchelloEmailEditorElement extends UmbElementMixin(LitElement) {
     this.consumeContext(UMB_WORKSPACE_CONTEXT, (context) => {
       this.#workspaceContext = context as MerchelloEmailsWorkspaceContext;
       if (!this.#workspaceContext) return;
+      this.#workspaceContext.registerEditorBridge(
+        (path, value) => this._applyAiFieldChange(path, value),
+        () => this._handleWorkspaceSubmit(),
+      );
       this._isNew = this.#workspaceContext.isNew;
       this.observe(this.#workspaceContext.email, (email) => {
         this._email = email;
@@ -99,6 +104,44 @@ export class MerchelloEmailEditorElement extends UmbElementMixin(LitElement) {
   override disconnectedCallback(): void {
     super.disconnectedCallback();
     this.#isConnected = false;
+    this.#workspaceContext?.unregisterEditorBridge();
+  }
+
+  override updated(changedProperties: Map<string, unknown>): void {
+    super.updated(changedProperties);
+    if (changedProperties.has("_formData")) {
+      this.#workspaceContext?.syncDraft(this._formData);
+    }
+  }
+
+  private _applyAiFieldChange(path: string, value: unknown): { success: boolean; error?: string } {
+    const normalized = path.trim();
+    switch (normalized) {
+      case "name":
+      case "subjectExpression":
+      case "toExpression":
+        this._formData = { ...this._formData, [normalized]: typeof value === "string" ? value : "" };
+        return { success: true };
+      case "description":
+      case "fromExpression":
+      case "ccExpression":
+      case "bccExpression":
+        this._formData = { ...this._formData, [normalized]: typeof value === "string" ? value : null };
+        return { success: true };
+      case "enabled":
+        this._formData = { ...this._formData, enabled: Boolean(value) };
+        return { success: true };
+      default:
+        return { success: false, error: `Unsupported email field "${normalized}".` };
+    }
+  }
+
+  private async _handleWorkspaceSubmit(): Promise<void> {
+    if (!this._validate()) {
+      const errors = Object.values(this._fieldErrors).filter(Boolean);
+      throw new Error(errors.join("; ") || "Email validation failed.");
+    }
+    await this._handleSave();
   }
 
   private async _loadMetadata(): Promise<void> {
@@ -132,12 +175,13 @@ export class MerchelloEmailEditorElement extends UmbElementMixin(LitElement) {
   }
 
   private async _loadTokensForTopic(topic: string): Promise<void> {
+    const requestId = ++this.#topicDataRequestId;
     this._topicDataError = null;
     const [tokensResult, attachmentsResult] = await Promise.all([
       MerchelloApi.getTopicTokens(topic),
       MerchelloApi.getTopicAttachments(topic),
     ]);
-    if (!this.#isConnected) return;
+    if (!this.#isConnected || requestId !== this.#topicDataRequestId) return;
 
     if (tokensResult.data) {
       this._availableTokens = tokensResult.data;
@@ -178,6 +222,7 @@ export class MerchelloEmailEditorElement extends UmbElementMixin(LitElement) {
     if (topic) {
       void this._loadTokensForTopic(topic);
     } else {
+      this.#topicDataRequestId++;
       this._availableTokens = [];
       this._availableAttachments = [];
       this._topicDataError = null;
@@ -271,6 +316,8 @@ export class MerchelloEmailEditorElement extends UmbElementMixin(LitElement) {
   }
 
   private async _handleSave(): Promise<void> {
+    if (this._isSaving) return;
+
     if (!this._validate()) {
       this.#notificationContext?.peek("warning", {
         data: { headline: "Validation error", message: "Please fix the errors before saving." },
@@ -297,6 +344,7 @@ export class MerchelloEmailEditorElement extends UmbElementMixin(LitElement) {
         };
 
         const { data, error } = await MerchelloApi.createEmailConfiguration(createDto);
+        if (!this.#isConnected) return;
 
         if (error) {
           this.#notificationContext?.peek("danger", {
@@ -308,6 +356,7 @@ export class MerchelloEmailEditorElement extends UmbElementMixin(LitElement) {
         if (data) {
           // Reload the full detail
           const { data: detail } = await MerchelloApi.getEmailConfiguration(data.id);
+          if (!this.#isConnected) return;
           if (detail) {
             this.#workspaceContext?.updateEmail(detail);
           }
@@ -332,6 +381,7 @@ export class MerchelloEmailEditorElement extends UmbElementMixin(LitElement) {
         };
 
         const { data, error } = await MerchelloApi.updateEmailConfiguration(this._email!.id, updateDto);
+        if (!this.#isConnected) return;
 
         if (error) {
           this.#notificationContext?.peek("danger", {
@@ -343,6 +393,7 @@ export class MerchelloEmailEditorElement extends UmbElementMixin(LitElement) {
         if (data) {
           // Reload the full detail
           const { data: detail } = await MerchelloApi.getEmailConfiguration(data.id);
+          if (!this.#isConnected) return;
           if (detail) {
             this.#workspaceContext?.updateEmail(detail);
           }
@@ -352,7 +403,9 @@ export class MerchelloEmailEditorElement extends UmbElementMixin(LitElement) {
         }
       }
     } finally {
-      this._isSaving = false;
+      if (this.#isConnected) {
+        this._isSaving = false;
+      }
     }
   }
 
@@ -365,13 +418,15 @@ export class MerchelloEmailEditorElement extends UmbElementMixin(LitElement) {
   }
 
   private async _handleSendTest(): Promise<void> {
-    if (!this._email?.id || !this._testEmailRecipient.trim()) return;
+    if (this._isSendingTest || !this._email?.id || !this._testEmailRecipient.trim()) return;
 
     this._isSendingTest = true;
 
     const { data, error } = await MerchelloApi.sendTestEmail(this._email.id, {
       recipient: this._testEmailRecipient.trim(),
     });
+
+    if (!this.#isConnected) return;
 
     this._isSendingTest = false;
 

@@ -31,8 +31,6 @@ export interface PaymentProviderDto {
   description?: string;
   supportsRefunds: boolean;
   supportsPartialRefunds: boolean;
-  /** @deprecated Use integrationType instead */
-  usesRedirectCheckout: boolean;
   /** Integration type determining how the payment UI is rendered */
   integrationType: PaymentIntegrationType;
   supportsAuthAndCapture: boolean;
@@ -345,6 +343,8 @@ export interface ProcessTestPaymentDto {
   formData?: Record<string, string>;
   /** Amount to charge */
   amount?: number;
+  /** Optional ISO 4217 currency code */
+  currencyCode?: string;
   /** Test invoice ID from the test session */
   testInvoiceId?: string;
 }
@@ -467,9 +467,17 @@ export interface PaymentLinkInfoDto {
   createdAt?: string;
   /** Username of the staff member who created the link */
   createdBy?: string;
+  /** Amount locked into the payment link (in invoice currency) */
+  amount?: number | null;
+  /** Currency code locked into the payment link */
+  currencyCode?: string | null;
   /** Whether the invoice has been paid */
   isPaid: boolean;
-  /** Whether there is an active (unpaid) payment link */
+  /** Whether the invoice is cancelled */
+  isCancelled?: boolean;
+  /** Whether current invoice balance differs from the amount locked into this link */
+  isAmountStale?: boolean;
+  /** Whether there is an active (unpaid, non-cancelled) payment link */
   hasActiveLink: boolean;
 }
 

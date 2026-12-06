@@ -1,165 +1,92 @@
 # Multi-Currency Support
 
-Merchello supports selling in multiple currencies while maintaining a single **store currency** as the source of truth for all financial records. This guide explains how currency conversion works, when rates are locked, and the critical invariants you must respect.
+Merchello sells in multiple presentment currencies while keeping a single **store currency** (`MerchelloSettings.StoreCurrencyCode`, default `"USD"`) as the financial source of truth.
 
-> **Critical invariants (from `CLAUDE.md`).** Get these wrong and baskets drift, customers get charged the wrong amount, or reporting breaks. Every change in this area must preserve them:
+> **Critical invariants:**
 >
-> - Basket amounts are stored in **store currency** and NEVER change when display currency changes. Display is calculated on the fly.
-> - Rate is stored as **presentment-to-store** (e.g. `1.25` means `1 GBP = 1.25 USD`).
-> - **Display uses multiply:** `amount * rate`.
-> - **Checkout/payment uses divide:** `amount / rate`.
-> - At invoice creation, lock `PricingExchangeRate`, `PricingExchangeRateSource` and `PricingExchangeRateTimestampUtc` for audit.
-> - Never charge from display amounts. Always use the invoice conversion path.
+> - Basket amounts stay in **store currency** and **never** mutate when display currency changes; display amounts are calculated on the fly.
+> - **Display** uses a **store → presentment** rate (`StorefrontDisplayContext.ExchangeRate`) with **multiply**: `storeAmount * displayRate`.
+> - **Checkout / invoice creation** uses a **presentment → store** rate (`Invoice.PricingExchangeRate`) with **divide**: `storeAmount / pricingRate`.
+> - At invoice creation, lock `PricingExchangeRate`, `PricingExchangeRateSource`, and `PricingExchangeRateTimestampUtc`, and persist `*InStoreCurrency` reporting equivalents.
+> - **Never** charge a customer from display amounts — always use the invoice conversion path.
 
-## Core Principle: Store Currency Is King (For the Basket)
+## Store Currency vs Presentment Currency
 
-While a customer is still browsing or shopping, all basket amounts are kept in the **store currency** (configured in `MerchelloSettings.StoreCurrencyCode`, e.g. `"USD"` or `"GBP"`). Product prices in the database are also net amounts in the store currency. When a customer switches display currency, prices are converted **for display only** -- the underlying stored amounts never change.
+Product prices in the database and all monetary totals on `Basket` are stored in **store currency**. Changing the customer's display currency updates only the `Merchello.Currency` cookie and `Basket.Currency`/`CurrencySymbol` preference — stored basket amounts never drift.
 
-```
-Store Currency: GBP
-Customer Currency: EUR
-
-Product Price (stored): 100.00 GBP
-Exchange Rate: 1.17 (1 GBP = 1.17 EUR)
-Display Price: 117.00 EUR  (100.00 * 1.17)
-```
-
-> **Note.** Once the basket is converted into an invoice at checkout, the monetary fields on the invoice (`Total`, `SubTotal`, `Tax`, `Discount`, `ShippingCost`) are written in the **customer's presentment currency**, and parallel `*InStoreCurrency` fields are written alongside them for reporting. See [Store Currency Equivalents](#store-currency-equivalents) below.
+Once a basket is converted to an `Invoice` at checkout, primary monetary fields on the `Invoice`, its `Order`s, and `LineItem`s are persisted in the customer's **presentment currency**, alongside `*InStoreCurrency` equivalents for reporting.
 
 ## Exchange Rate Direction
 
-Rates are stored as **presentment-to-store** direction:
+Display and invoice creation query `IExchangeRateCache` in **opposite directions**, which is why display multiplies and invoice creation divides:
 
-```
-Rate = 1.25 means: 1 presentment currency = 1.25 store currency
-```
+| Context | Rate Queried | Formula | Example (`USD` store, `GBP` customer, `1 GBP = 1.25 USD`) |
+|---------|--------------|---------|---------------------------------------------------------|
+| UI display (product / basket) | `GetRateAsync(store, presentment)` = `0.80` (`USD → GBP`) | `storeAmount * displayRate` | `$100.00 * 0.80 = £80.00` (with 20% VAT: `$100 * 1.20 * 0.80 = £96.00`) |
+| Invoice creation (checkout) | `GetRateQuoteAsync(presentment, store)` = `1.25` (`GBP → USD`) | `Round(storeAmount / pricingRate)` | `$120.00 / 1.25 = £96.00` |
+| Reporting (`*InStoreCurrency`) | Locked `Invoice.PricingExchangeRate` = `1.25` | `Round(presentmentAmount * pricingRate)` | `£96.00 * 1.25 = $120.00` |
 
-For example, if the store currency is USD and the customer shops in GBP with a stored rate of `1.25`:
-
-- Rate: `1.25` (1 GBP = 1.25 USD)
-- **Display** uses multiply: `amount * rate`
-- **Checkout/payment** uses divide: `amount / rate`
-
-The two directions are intentional and non-negotiable. Display and checkout use **the same stored rate** but in opposite directions because display and invoice-conversion paths have different input/output currencies. See [Architecture-Diagrams Section 5.4 and 5.5](https://github.com/YodasMyDad/Merchello/blob/main/docs/Architecture-Diagrams.md) for the full worked examples, including tax-inclusive math.
-
-> **Warning.** Never charge from display amounts. Always use the invoice conversion path with the locked rate.
+See [architecture.md (Section 4)](https://github.com/YodasMyDad/Merchello/blob/main/docs/internal/architecture.md#4-multi-currency--tax-inclusive-display) for the complete worked example and tax-inclusive math.
 
 ## Rate Locking at Invoice Creation
 
-When an invoice is created at checkout, the exchange rate is **locked** onto the invoice with three audit fields on [`Invoice.cs`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Accounting/Models/Invoice.cs#L90):
+When an invoice is created in a currency different from `StoreCurrencyCode`, `InvoiceService` queries `IExchangeRateCache.GetRateQuoteAsync(presentmentCurrency, storeCurrency, ct)` (returning an [`ExchangeRateQuote`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/ExchangeRates/Models/ExchangeRateQuote.cs)) and locks six currency/audit fields on [`Invoice.cs`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Accounting/Models/Invoice.cs#L75-L100):
 
 | Field | Description | Example |
 |-------|-------------|---------|
-| `PricingExchangeRate` | The locked rate | `1.25` |
-| `PricingExchangeRateSource` | The provider alias that produced the rate | `"frankfurter"` |
-| `PricingExchangeRateTimestampUtc` | When the rate was captured | `2026-03-15T14:30:00Z` |
+| `CurrencyCode` | Customer's presentment currency (ISO 4217) | `"GBP"` |
+| `CurrencySymbol` | Snapshot currency symbol | `"£"` |
+| `StoreCurrencyCode` | Store currency snapshot (protects reporting if settings change) | `"USD"` |
+| `PricingExchangeRate` | Locked presentment-to-store rate (`null` if same as store currency) | `1.25` |
+| `PricingExchangeRateSource` | Provider alias that supplied the rate | `"frankfurter"` |
+| `PricingExchangeRateTimestampUtc` | UTC timestamp when the rate was captured | `2026-03-15T14:30:00Z` |
 
-These fields serve two purposes:
-
-1. **Financial accuracy** -- the customer pays exactly what they saw at checkout, regardless of rate fluctuations after the order is placed.
-2. **Audit trail** -- you can always trace back to the exact rate used and where it came from (useful for reconciling refunds and disputes).
-
-The rate, timestamp and source are populated from an [`ExchangeRateQuote`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/ExchangeRates/Models/ExchangeRateQuote.cs) returned by `IExchangeRateCache.GetRateQuoteAsync()` at invoice creation time.
+All subsequent invoice edits, payments, and refunds use this locked rate so the customer pays the exact checkout amount regardless of later FX fluctuations.
 
 ## Store Currency Equivalents
 
-On the invoice, the primary monetary fields (`Total`, `SubTotal`, `Tax`, `Discount`, `ShippingCost`) are in the **customer's presentment currency**. Alongside them, Merchello writes parallel amounts in the store currency so reporting can aggregate consistently regardless of which currency the customer paid in:
+Reporting queries sum the `*InStoreCurrency` fields across `Invoice`, `Order`, and `LineItem` without historical FX lookups (see [architecture.md](https://github.com/YodasMyDad/Merchello/blob/main/docs/internal/architecture.md#multi-currency-fields-matrix)):
 
-| Presentment field | Store currency equivalent |
-|-------------------|---------------------------|
-| `SubTotal` | `SubTotalInStoreCurrency` |
-| `Tax` | `TaxInStoreCurrency` |
-| `Discount` | `DiscountInStoreCurrency` |
-| `Total` | `TotalInStoreCurrency` |
-| `ShippingCost` | `ShippingCostInStoreCurrency` |
-| `LineItem.Amount` | `LineItem.AmountInStoreCurrency` |
-| `LineItem.Cost` | `LineItem.CostInStoreCurrency` |
+| Entity | Presentment Field | Store Currency Reporting Field |
+|--------|-------------------|--------------------------------|
+| `Invoice` | `SubTotal`, `Discount`, `Tax`, `Total` | `SubTotalInStoreCurrency`, `DiscountInStoreCurrency`, `TaxInStoreCurrency`, `TotalInStoreCurrency` |
+| `Order` | `ShippingCost`, `DeliveryDateSurcharge` | `ShippingCostInStoreCurrency`, `DeliveryDateSurchargeInStoreCurrency` |
+| `LineItem` | `Amount`, `Cost`, `OriginalAmount` | `AmountInStoreCurrency`, `CostInStoreCurrency`, `OriginalAmountInStoreCurrency` |
 
-Reporting queries always use the `*InStoreCurrency` fields so totals can be summed across invoices without looking up historical exchange rates. See [Architecture-Diagrams.md Section 5.6](https://github.com/YodasMyDad/Merchello/blob/main/docs/Architecture-Diagrams.md) for the full field matrix.
+## Display vs Checkout Conversion
 
-## How Display Conversion Works
-
-When a customer browses in a non-store currency:
-
-1. `StorefrontContextService.GetDisplayContextAsync()` fetches the current exchange rate and display preferences.
-2. Product prices are converted on the fly for display using **multiply** (`amount * rate`).
-3. The basket shows totals in the customer's currency.
-4. The stored basket amounts remain in store currency.
-
-```
-Stored basket:   SubTotal = 100.00 GBP (store currency)
-Display rate:    1.17 EUR/GBP
-Displayed as:    117.00 EUR            (100 * 1.17)
-```
-
-If the rate changes between visits, the displayed price changes -- but the underlying store currency amount stays the same. The display-side extension methods (for example `basket.GetDisplayAmounts(...)` and `lineItem.GetDisplayLineItemTotal(...)`) are the only sanctioned place to apply display rates.
-
-## How Checkout Conversion Works
-
-At checkout, when the invoice is created:
-
-1. The current exchange rate quote is fetched via `IExchangeRateCache.GetRateQuoteAsync(presentmentCurrency, storeCurrency, ct)`.
-2. The rate, source and UTC timestamp are written to the invoice (`PricingExchangeRate`, `PricingExchangeRateSource`, `PricingExchangeRateTimestampUtc`).
-3. Primary amounts (`Total`, `SubTotal`, `Tax`, `Discount`, `ShippingCost`) are computed in the customer's presentment currency using **divide** (`storeAmount / rate`), then rounded per-currency via `ICurrencyService.Round(...)`.
-4. Parallel `*InStoreCurrency` fields are written for reporting.
-
-From this point forward, the locked rate is used for all calculations on this invoice, including edits, refunds and payment processing. The customer is charged from the invoice amounts, **not** from the display conversion used while they were browsing.
+- **Display path:** Use `IStorefrontContextService.GetDisplayContextAsync()` and `DisplayCurrencyExtensions` (`basket.GetDisplayAmounts(...)`, `lineItem.GetDisplayLineItemTotal(...)`, `lineItem.GetDisplayLineItemUnitPrice(...)`).
+- **Checkout / payment path:** Use `ICurrencyService.ConvertToPresentmentCurrency(storeAmount, pricingQuote.Rate, presentmentCurrency)` (which divides by `pricingQuote.Rate` and rounds per currency) and charge from the locked invoice amounts using `ICurrencyService.ToMinorUnits(...)`.
 
 ```csharp
-// WRONG - using display amounts at payment time
-var displayAmounts = basket.GetDisplayAmounts(context, currencyService);
-config.Amount = displayAmounts.Total;
+// WRONG - charging from display amounts
+var displayAmounts = basket.GetDisplayAmounts(displayContext, currencyService);
+paymentAmount = displayAmounts.Total;
 
-// CORRECT - invoice conversion path
+// CORRECT - invoice conversion path (presentment -> store rate, divide)
 var quote = await exchangeRateCache.GetRateQuoteAsync(presentmentCurrency, storeCurrency, ct);
-var total = currencyService.Round(basket.Total / quote.Rate, presentmentCurrency);
-config.Amount = total;
+var total = currencyService.ConvertToPresentmentCurrency(basket.Total, quote!.Rate, presentmentCurrency);
 ```
 
-## Currency on Invoices
+## Country → Currency Auto-Selection
 
-| Field | Description |
-|-------|-------------|
-| `CurrencyCode` | Customer's payment (presentment) currency (e.g., `"EUR"`) |
-| `CurrencySymbol` | Snapshot symbol for display (e.g., `"€"`) |
-| `StoreCurrencyCode` | Store's base currency snapshot (protects reporting if store settings change later) |
-| `PricingExchangeRate` | Locked presentment-to-store rate |
-| `PricingExchangeRateSource` | Provider alias that supplied the rate |
-| `PricingExchangeRateTimestampUtc` | When the rate was captured |
+Changing a shipping country maps the customer's display currency via `ICountryCurrencyMappingService.GetCurrencyForCountry(countryCode)` (63 built-in country-to-currency mappings, fallback `"USD"`) and persists it in the `Merchello.Currency` cookie (30-day expiry).
 
-## Country -> Currency Auto-Selection
-
-When a shipping or billing country changes, Merchello can auto-map the customer's display currency using `ICountryCurrencyMappingService.GetCurrencyForCountry(...)` (80+ built-in country-to-currency mappings). The customer's choice is then persisted in the `Merchello` currency cookie (30-day expiry). A customer can override the auto-selected currency via:
+Customers can inspect or override their display currency via [`StorefrontApiController.cs`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello/Controllers/StorefrontApiController.cs#L273-L305):
 
 ```http
-POST /api/merchello/storefront/currency
-Content-Type: application/json
-
-{
-    "currencyCode": "EUR"
-}
+GET  /api/merchello/storefront/currency
+POST /api/merchello/storefront/currency   { "currencyCode": "EUR" }
 ```
 
-The GET counterpart returns the current display currency:
+## Rounding and Formatting Rules
 
-```http
-GET /api/merchello/storefront/currency
-```
-
-Endpoints live on [`StorefrontApiController.cs:273-310`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello/Controllers/StorefrontApiController.cs#L273).
-
-## Best Practices
-
-1. **Never convert manually.** Always go through `IExchangeRateCache` for rate quotes and `IStorefrontContextService` / display extensions for UI conversion.
-2. **Don't mutate stored basket amounts when display currency changes.** Amounts in the basket are the financial source of truth until invoice creation.
-3. **Check rate freshness.** The exchange rate cache has a configurable TTL (see [Exchange Rate Providers](exchange-rate-providers.md)). Stale rates affect the customer experience, not the invoice (which is locked).
-4. **Audit rate locks.** The three `PricingExchangeRate*` fields let you reconcile any rate disputes with customers.
-5. **Report in store currency.** Always use `*InStoreCurrency` fields for financial aggregation.
-6. **Don't `.toFixed()` in the frontend.** Use `formatCurrency` / `formatNumber` from `@shared/utils/formatting.js` -- rounding rules vary by currency (e.g. JPY has zero decimal places, BHD has three).
+- Use `ICurrencyService.Round()` / `FormatAmount()` / `ToMinorUnits()` on the server — decimal places vary by currency (0 for JPY/KRW/CLP, 3 for BHD/KWD/OMR, 2 by default).
+- Never use JavaScript `.toFixed()`. Use `/App_Plugins/Merchello/js/checkout/utils/formatters.js` (or `Intl.NumberFormat`) in storefronts and `formatCurrency` / `formatNumber` from `@shared/utils/formatting.js` in backoffice TypeScript.
 
 ## Next Steps
 
-- [Exchange Rate Providers](exchange-rate-providers.md) -- how rates are fetched, cached and refreshed
-- [Creating Custom Exchange Rate Providers](../extending/creating-exchange-rate-providers.md) -- implement `IExchangeRateProvider` for a premium data source
-- [Checkout Flow](../checkout/checkout-flow.md) -- where rate locking fits in the checkout pipeline
-- [Payments Overview](../payments/payment-system-overview.md) -- how payment providers consume locked invoice amounts
+- [Exchange Rate Providers](exchange-rate-providers.md) — fetching, caching, and refreshing rates
+- [Creating Custom Exchange Rate Providers](../extending/creating-exchange-rate-providers.md) — implementing `IExchangeRateProvider`
+- [Checkout Flow](../checkout/checkout-flow.md) — where rate locking runs in checkout
+- [Payments Overview](../payments/payment-system-overview.md) — how payment providers consume locked invoice amounts

@@ -1,137 +1,66 @@
 # Tax Providers
 
-Merchello uses a pluggable provider system for tax calculation. Out of the box, you get two providers: **Manual Tax Rates** for simple setups and **Avalara AvaTax** for automated, real-time tax calculation. Only one provider can be active at a time.
+Merchello ships with two built-in `ITaxProvider` implementations—**Manual Tax Rates** (`manual`) and **Avalara AvaTax** (`avalara`)—and supports custom providers discovered by `ExtensionManager`. Only one tax provider can be active at a time.
 
 ## Provider Architecture
 
-Tax providers are discovered automatically by Merchello's `ExtensionManager` during startup. Each provider:
+`TaxProviderManager` (`ITaxProviderManager`) discovers `ITaxProvider` implementations via `ExtensionManager`, loads settings from `ProviderConfiguration`, and enforces a single active provider:
 
-1. Implements the `ITaxProvider` interface
-2. Declares metadata (alias, display name, icon, description)
-3. Defines configuration fields (API keys, settings)
-4. Calculates tax for a given order context
-5. Reports shipping tax configuration per location
+- Activating a provider automatically deactivates the previously active provider.
+- If no provider is explicitly active, `GetActiveProviderAsync()` automatically activates `manual` (or the first discovered provider).
+- Provider settings JSON is encrypted at rest via `IProviderSettingsProtector`. Fields marked `IsSensitive = true` are masked (`********`) in API responses and preserve their stored secret when submitted empty or masked.
+- Manage providers in the backoffice under **Providers > Tax** or via `/umbraco/api/v1/tax-providers` (`GET`, `GET /active`, `GET /{alias}/fields`, `PUT /{alias}/activate`, `PUT /{alias}/settings`, `POST /{alias}/test`).
 
-The `TaxProviderManager` manages provider lifecycle:
-- Discovers all registered providers
-- Loads saved configuration (encrypted at rest)
-- Maintains exactly one active provider
-- Falls back to the Manual provider if none is explicitly activated
+## Built-in: Manual Tax Provider (`manual`)
 
-Provider activation and configuration is done through the Merchello backoffice under **Settings > Tax**.
+Default provider using backoffice Tax Groups, Tax Group Rates, and Shipping Tax Overrides—no external credentials required.
 
----
+- **Line items:** resolves each taxable item's rate via `ITaxService.GetApplicableRateAsync(taxGroupId, countryCode, stateCode)` and rounds `(unitPrice * quantity) * (rate / 100)`.
+- **Shipping tax:** follows the 5-tier priority in [Shipping Tax](shipping-tax.md).
 
-## Built-in: Manual Tax Provider
+| Setting | Type | Default | Description |
+| --- | --- | --- | --- |
+| `isShippingTaxable` | Checkbox | `false` | Tax shipping globally (overridden by regional `ShippingTaxOverride` rules). |
+| `shippingTaxGroupId` | Text | *(empty)* | Tax group GUID for fixed shipping tax. Empty uses `Proportional` mode. |
 
-**Alias:** `manual`
+## Built-in: Avalara AvaTax (`avalara`)
 
-The Manual Tax Provider uses the Tax Groups and Tax Group Rates you configure in the backoffice. It is the default provider and requires no external API credentials.
+Real-time tax calculation via the Avalara AvaTax REST API (US state/county/city sales tax, Canadian GST/HST/PST, EU VAT, product-specific rules).
 
-### How it calculates
+| Setting | Type | Default | Description |
+| --- | --- | --- | --- |
+| `accountId` | Text (required) | — | Numeric Avalara Account ID. |
+| `licenseKey` | Password (required, sensitive) | — | Avalara License Key. |
+| `companyCode` | Text (required) | `DEFAULT` | Avalara company code. |
+| `environment` | Select (required) | `sandbox` | `sandbox` or `production`. |
+| `enableLogging` | Checkbox | `false` | Logs API traffic to `%TEMP%/avalara-merchello.log` (debugging only). |
+| `taxGroupMappings` | TaxGroupMapping | — | JSON map of Merchello `TaxGroupId` → Avalara tax code. |
+| `shippingTaxCode` | Text | `FR020100` | Avalara freight/shipping tax code. |
 
-For each taxable line item:
-1. Look up the applicable rate using `TaxService.GetApplicableRateAsync()` (state -> country -> default)
-2. Calculate: `taxAmount = (unitPrice * quantity) * (rate / 100)`
+**Tax code resolution & defaults:** line items resolve `taxGroupMappings[taxGroupId]` → `item.TaxCode` → `P0000000` (general tangible goods). Non-taxable items send `NT`; shipping sends `shippingTaxCode` (default `FR020100`).
 
-For shipping tax, it follows the 4-tier priority system described in [Shipping Tax](shipping-tax.md).
+**Transaction modes & shipping:**
+- Returns `ShippingTaxConfigurationResult.ProviderCalculated()`, so Avalara determines shipping taxability from the full transaction.
+- Checkout estimates (`IsEstimate = true`) submit `DocumentType.SalesOrder`; authoritative calls (`IsEstimate = false`) submit `DocumentType.SalesInvoice` using `CreateOrAdjustTransactionAsync` keyed by `ReferenceNumber` for idempotent retries and invoice edits.
 
-### Configuration options
-
-| Setting | Description |
-|---------|-------------|
-| `isShippingTaxable` | Whether shipping costs should be taxed (boolean) |
-| `shippingTaxGroupId` | Tax group for shipping tax. Empty = use proportional rate |
-
-> **Tip:** The Manual provider is ideal for businesses operating in a single country or a small number of jurisdictions. If you sell into many US states with varying tax rules, consider Avalara instead.
-
----
-
-## Built-in: Avalara AvaTax
-
-**Alias:** `avalara`
-
-Avalara AvaTax provides real-time, jurisdiction-accurate tax calculation via their API. It automatically handles:
-- US sales tax across all states, counties, and cities
-- Canadian GST/HST/PST
-- EU VAT
-- Special tax rules for specific product types
-
-### Configuration
-
-All Avalara settings are configured in the backoffice:
-
-| Setting | Description |
-|---------|-------------|
-| `accountId` | Your Avalara Account ID |
-| `licenseKey` | Your Avalara License Key (stored encrypted) |
-| `companyCode` | Company code from your Avalara account (e.g., "DEFAULT") |
-| `environment` | `sandbox` for testing, `production` for live |
-| `enableLogging` | Log all API calls for debugging |
-
-### Tax code mapping
-
-Avalara uses product-specific tax codes to determine the correct tax treatment. Merchello maps Tax Groups to Avalara tax codes through the `taxGroupMappings` configuration:
-
-```json
-{
-  "taxGroupMappings": {
-    "guid-of-standard-rate": "P0000000",
-    "guid-of-clothing": "PC040100",
-    "guid-of-food": "PF050001"
-  }
-}
-```
-
-Default tax codes used by the Avalara provider:
-- General tangible goods: `P0000000`
-- Shipping/freight: `FR020100`
-- Non-taxable: `NT`
-
-### Shipping tax with Avalara
-
-The Avalara provider returns `ProviderCalculated` for shipping tax configuration. This means Avalara determines shipping taxability from the full order context -- you don't need to configure shipping tax overrides separately.
-
-### Fallback behavior
-
-If the Avalara API fails:
-- **During checkout** (`AllowEstimate = true`): Falls back to centralized estimate using Manual provider rates
-- **During invoice editing** (`AllowEstimate = false`): Fails closed (no estimate, returns error)
-
-This ensures invoices always have accurate tax calculations, while checkout remains resilient to temporary API issues.
-
----
-
-## Single Provider Constraint
-
-Only one tax provider can be active at a time. When you activate a provider, any previously active provider is automatically deactivated. This is by design -- mixing tax calculation sources would lead to inconsistent results.
-
-Provider activation is managed through the backoffice.
-
----
+**Fallback behavior on API failure:**
+- **Checkout (`AllowEstimate = true`):** falls back to centralized Manual rates with `IsEstimated = true` and `EstimationReason = "ProviderUnavailable"`.
+- **Invoice creation / editing (`AllowEstimate = false`):** fails closed and returns an error so invoices never lock unverified tax.
 
 ## Tax Pipeline Flow
 
-Understanding the full flow helps when building or debugging providers:
+1. `CheckoutService.CalculateBasketAsync()` (or `InvoiceService` / `InvoiceEditService`) builds `TaxableLineItem` inputs.
+2. `ITaxOrchestrationService.CalculateAsync()` resolves the active provider.
+3. For `manual`, orchestration delegates to centralized calculation (`ITaxCalculationService`).
+4. For external providers, orchestration invokes `provider.CalculateOrderTaxAsync()`.
+5. On success, provider line rates and shipping tax apply authoritatively; on failure, orchestration falls back to estimates (`AllowEstimate = true`) or fails closed (`AllowEstimate = false`).
 
-1. `CheckoutService.CalculateBasketAsync()` builds `TaxableLineItem` inputs
-2. `ITaxOrchestrationService.CalculateAsync()` resolves the active provider
-3. If provider is `manual`, orchestration uses the centralized calculation path
-4. If provider is external, orchestration calls `provider.CalculateOrderTaxAsync()`
-5. On success: authoritative line tax rates and totals from the provider are applied
-6. On failure: fallback to estimate (checkout) or fail closed (invoice)
-
-`ITaxOrchestrationService` is the developer entry point for tax calculations. Do not call tax providers directly from controllers -- always go through the orchestration or checkout services.
-
-> **Warning:** Source line types sent to providers are `Product`, `Custom`, and `Addon` only. Discount line items are not sent directly to external providers.
-
----
+!!! warning
+    Never call `ITaxProvider` directly from controllers—always use `ITaxOrchestrationService` or checkout services. Only `Product`, `Custom`, and `Addon` line types are sent to external providers (`Discount` lines are excluded).
 
 ## Building a Custom Tax Provider
 
-To create your own tax provider (e.g., for TaxJar, Vertex, or a local tax authority API):
-
-### 1. Create a class that extends `TaxProviderBase`
+Extend `TaxProviderBase` in a class library referencing `Merchello.Core`. If your provider assembly is not already loaded at startup, pass it to `builder.AddMerchello(pluginAssemblies)`.
 
 ```csharp
 public class MyTaxProvider : TaxProviderBase
@@ -146,10 +75,9 @@ public class MyTaxProvider : TaxProviderBase
         SetupInstructions: "Enter your API key from mytaxservice.com"
     );
 
-    public override ValueTask<IEnumerable<ProviderConfigurationField>>
-        GetConfigurationFieldsAsync(CancellationToken ct = default)
-    {
-        return ValueTask.FromResult<IEnumerable<ProviderConfigurationField>>(
+    public override ValueTask<IEnumerable<ProviderConfigurationField>> GetConfigurationFieldsAsync(
+        CancellationToken cancellationToken = default) =>
+        ValueTask.FromResult<IEnumerable<ProviderConfigurationField>>(
         [
             new()
             {
@@ -160,11 +88,10 @@ public class MyTaxProvider : TaxProviderBase
                 IsSensitive = true
             }
         ]);
-    }
 
     public override async Task<TaxCalculationResult> CalculateOrderTaxAsync(
         TaxCalculationRequest request,
-        CancellationToken ct = default)
+        CancellationToken cancellationToken = default)
     {
         if (request.IsTaxExempt)
         {
@@ -172,40 +99,21 @@ public class MyTaxProvider : TaxProviderBase
         }
 
         var apiKey = GetRequiredConfigValue("apiKey");
-
-        // Call your tax API...
-        // Build LineTaxResult for each line item...
-
-        return TaxCalculationResult.Successful(
-            totalTax: calculatedTotal,
-            lineResults: lineResults,
-            shippingTax: shippingTaxAmount);
+        // Call external API and build LineTaxResult entries...
+        return TaxCalculationResult.Successful(totalTax, lineResults, shippingTax);
     }
 }
 ```
 
-### 2. Package and install
+### `ITaxProvider` Methods & `TaxProviderBase` Helpers
 
-Package your provider as a NuGet package that references `Merchello.Core`. When the host application calls `builder.AddMerchello()`, your provider assembly is scanned and the provider appears in the backoffice for activation.
+| Method / Helper | Purpose |
+| --- | --- |
+| `CalculateOrderTaxAsync()` | Required. Calculates line item and shipping tax for `TaxCalculationRequest`. |
+| `GetShippingTaxConfigurationAsync()` | Optional (defaults to `ProviderCalculated`). Returns shipping tax mode per location. |
+| `ValidateConfigurationAsync()` | Optional (defaults to valid). Tests credentials via `POST /tax-providers/{alias}/test`. |
+| `GetConfigurationFieldsAsync()` / `ConfigureAsync()` | Declares backoffice fields and receives saved `TaxProviderConfiguration`. |
+| `GetConfigValue` / `GetRequiredConfigValue` / `GetConfigBool` / `GetConfigInt` | Typed config accessors on `TaxProviderBase`. |
+| `GetTaxCodeForTaxGroup(taxGroupId)` / `GetShippingTaxCode()` | Reads `taxGroupMappings` JSON and `shippingTaxCode` from saved settings. |
 
-### 3. Key interfaces
-
-| Method | Purpose |
-|--------|---------|
-| `CalculateOrderTaxAsync()` | Main calculation -- receives line items, shipping, addresses |
-| `GetShippingTaxConfigurationAsync()` | Returns shipping tax mode for a location |
-| `ValidateConfigurationAsync()` | Test API credentials (shown in backoffice) |
-| `GetConfigurationFieldsAsync()` | Define settings UI for the backoffice |
-| `ConfigureAsync()` | Receive saved settings at startup |
-
-### Helper methods from `TaxProviderBase`
-
-- `GetConfigValue(key)` -- get a configuration value
-- `GetRequiredConfigValue(key)` -- get a required value (throws if missing)
-- `GetConfigBool(key, default)` -- parse boolean config
-- `GetTaxCodeForTaxGroup(taxGroupId)` -- look up provider-specific tax code mapping
-- `GetShippingTaxCode()` -- get configured shipping tax code
-
-> **Warning:** Sensitive configuration values (API keys, secrets) are automatically encrypted at rest by `IProviderSettingsProtector`. Mark sensitive fields with `IsSensitive = true` in your configuration field definitions.
-
-For more on creating tax providers, see [Creating Tax Providers](../extending/creating-tax-providers.md).
+See [Creating Tax Providers](../extending/creating-tax-providers.md) for a full implementation walkthrough.

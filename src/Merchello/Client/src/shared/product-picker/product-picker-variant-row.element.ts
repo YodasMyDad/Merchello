@@ -1,8 +1,10 @@
 import { LitElement, html, css, nothing } from "@umbraco-cms/backoffice/external/lit";
-import { customElement, property, state } from "@umbraco-cms/backoffice/external/lit";
+import { customElement, property } from "@umbraco-cms/backoffice/external/lit";
 import { UmbElementMixin } from "@umbraco-cms/backoffice/element-api";
 import type { PickerVariant } from "@shared/product-picker/product-picker.types.js";
 import { formatPrice } from "@shared/product-picker/product-picker.types.js";
+import { getCurrencyCode, getCurrencySymbol } from "@api/store-settings.js";
+import "@shared/components/product-image.element.js";
 
 /**
  * Variant row component for the product picker.
@@ -20,13 +22,13 @@ export class MerchelloProductPickerVariantRowElement extends UmbElementMixin(Lit
   selected = false;
 
   @property({ type: String })
-  currencySymbol = "£";
+  currencySymbol = "";
+
+  @property({ type: String })
+  currencyCode = "";
 
   @property({ type: Boolean })
   showImage = true;
-
-  @state()
-  private _imageFailed = false;
 
   private _handleClick(): void {
     if (!this.variant.canSelect) return;
@@ -52,19 +54,12 @@ export class MerchelloProductPickerVariantRowElement extends UmbElementMixin(Lit
   }
 
   private _renderImage() {
-    if (this.variant.imageUrl && !this._imageFailed) {
-      return html`<img
-        src="${this.variant.imageUrl}"
-        alt="${this.variant.name ?? ""}"
-        class="variant-image"
-        @error=${() => (this._imageFailed = true)}
-      />`;
-    }
-    return html`
-      <div class="variant-image placeholder">
-        <uui-icon name="icon-picture"></uui-icon>
-      </div>
-    `;
+    return html`<merchello-product-image
+      class="variant-image"
+      .mediaKey=${this.variant.imageUrl}
+      size="small"
+      alt=${this.variant.name ?? ""}
+    ></merchello-product-image>`;
   }
 
   private _renderName() {
@@ -78,7 +73,7 @@ export class MerchelloProductPickerVariantRowElement extends UmbElementMixin(Lit
   }
 
   private _renderPrice() {
-    return html`<span class="variant-price">${formatPrice(this.variant.price, this.currencySymbol)}</span>`;
+    return html`<span class="variant-price">${formatPrice(this.variant.price, this.currencySymbol || getCurrencySymbol(), this.currencyCode || getCurrencyCode())}</span>`;
   }
 
   /**
@@ -124,6 +119,7 @@ export class MerchelloProductPickerVariantRowElement extends UmbElementMixin(Lit
         <uui-checkbox
           .checked=${this.selected}
           ?disabled=${isBlocked}
+          @click=${(e: Event) => e.stopPropagation()}
           @change=${this._handleCheckboxChange}
           aria-label="Select variant"
         ></uui-checkbox>
@@ -188,20 +184,7 @@ export class MerchelloProductPickerVariantRowElement extends UmbElementMixin(Lit
     }
 
     .variant-image {
-      width: 32px;
-      height: 32px;
-      object-fit: cover;
-      border-radius: var(--uui-border-radius);
       flex-shrink: 0;
-    }
-
-    .variant-image.placeholder {
-      display: flex;
-      align-items: center;
-      justify-content: center;
-      background-color: var(--uui-color-surface-alt);
-      color: var(--uui-color-text-alt);
-      font-size: 0.75rem;
     }
 
     .variant-info {
@@ -264,8 +247,8 @@ export class MerchelloProductPickerVariantRowElement extends UmbElementMixin(Lit
     }
 
     .badge.badge-warning {
-      background-color: var(--uui-color-warning-standalone);
-      color: var(--uui-color-warning-contrast);
+      background-color: var(--merchello-color-warning-status-background, #8a6500);
+      color: #fff;
     }
 
     .badge.badge-danger {

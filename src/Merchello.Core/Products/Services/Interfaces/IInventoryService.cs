@@ -28,6 +28,13 @@ public interface IInventoryService
     Task<CrudResult<bool>> ReverseAllocationAsync(Guid productId, Guid warehouseId, int quantity, CancellationToken cancellationToken = default);
 
     /// <summary>
+    /// Reverses a stock allocation and atomically restores both Stock and ReservedStock
+    /// (e.g., when a shipment is cancelled or deleted while the order remains active for re-fulfillment).
+    /// Skips if TrackStock is false.
+    /// </summary>
+    Task<CrudResult<bool>> RestoreAllocationToReservationAsync(Guid productId, Guid warehouseId, int quantity, CancellationToken cancellationToken = default);
+
+    /// <summary>
     /// Gets available stock (Stock - ReservedStock). Returns int.MaxValue if not tracked.
     /// </summary>
     Task<int> GetAvailableStockAsync(Guid productId, Guid warehouseId, CancellationToken cancellationToken = default);

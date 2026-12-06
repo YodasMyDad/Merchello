@@ -39,16 +39,18 @@ public interface IShippingCostResolver
         string? regionCode);
 
     /// <summary>
-    /// Gets the total shipping cost including base cost and weight surcharge.
+    /// Gets the total shipping cost including base cost, weight surcharge, and postcode rules.
     /// </summary>
-    /// <param name="shippingOption">The shipping option with costs and weight tiers</param>
+    /// <param name="shippingOption">The shipping option with costs, weight tiers, and postcode rules</param>
     /// <param name="countryCode">Destination country code</param>
     /// <param name="regionCode">Optional destination state/province code</param>
     /// <param name="weightKg">Optional total weight in kilograms</param>
-    /// <returns>The total shipping cost, or null if no base cost can be resolved</returns>
+    /// <param name="postalCode">Optional destination postal/ZIP code for postcode block/surcharge evaluation</param>
+    /// <returns>The total shipping cost, or null if excluded, postcode-blocked, or no base cost can be resolved</returns>
     decimal? GetTotalShippingCost(
         ShippingOption shippingOption,
         string countryCode,
         string? regionCode,
-        decimal? weightKg = null);
+        decimal? weightKg = null,
+        string? postalCode = null);
 }

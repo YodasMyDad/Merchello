@@ -50,4 +50,10 @@ public class SaveAddressesParameters
     /// When true, performs a partial save without recalculation (capture mode).
     /// </summary>
     public bool IsPartial { get; init; }
+
+    /// <summary>
+    /// When true, keeps the basket's explicitly requested presentment currency instead of
+    /// overwriting it from the shipping country mapping (used by protocol adapters such as UCP).
+    /// </summary>
+    public bool PreserveCurrency { get; init; }
 }

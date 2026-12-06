@@ -7,6 +7,8 @@ export interface ExportModalData {}
 export interface ExportModalValue {
   /** Whether an export was successfully generated */
   exported: boolean;
+  /** Number of exported order records */
+  count?: number;
 }
 
 export const MERCHELLO_EXPORT_MODAL = new UmbModalToken<

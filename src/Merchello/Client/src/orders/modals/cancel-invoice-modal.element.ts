@@ -14,11 +14,18 @@ export class MerchelloCancelInvoiceModalElement extends UmbModalBaseElement<
   @state() private _isSaving: boolean = false;
   @state() private _errorMessage: string | null = null;
 
+  private _handleSubmit(e: Event): void {
+    e.preventDefault();
+    void this._handleConfirm();
+  }
+
   private async _handleConfirm(): Promise<void> {
+    if (this._isSaving) return;
     const invoiceId = this.data?.invoiceId;
     if (!invoiceId) return;
 
-    if (!this._reason.trim()) {
+    const trimmedReason = this._reason.trim();
+    if (!trimmedReason) {
       this._errorMessage = "Cancellation reason is required";
       return;
     }
@@ -26,7 +33,9 @@ export class MerchelloCancelInvoiceModalElement extends UmbModalBaseElement<
     this._isSaving = true;
     this._errorMessage = null;
 
-    const { data, error } = await MerchelloApi.cancelInvoice(invoiceId, this._reason);
+    const { data, error } = await MerchelloApi.cancelInvoice(invoiceId, trimmedReason);
+
+    if (!this.isConnected) return;
 
     if (error) {
       this._errorMessage = error.message;
@@ -60,40 +69,48 @@ export class MerchelloCancelInvoiceModalElement extends UmbModalBaseElement<
         <div id="main">
           ${this._errorMessage
             ? html`
-                <div class="error-message">
+                <div class="error-message" role="alert">
                   <uui-icon name="icon-alert"></uui-icon>
-                  ${this._errorMessage}
+                  <span>${this._errorMessage}</span>
                 </div>
               `
             : nothing}
 
-          <div class="warning-box">
+          <div class="warning-box" role="status">
             <uui-icon name="icon-alert"></uui-icon>
             <div>
-              <strong>Are you sure you want to cancel ${invoiceNumber}?</strong>
-              <p>This will:</p>
+              <strong>Cancel ${invoiceNumber}?</strong>
+              <p>This action will:</p>
               <ul>
                 <li>Mark the invoice as cancelled</li>
-                <li>Cancel all unfulfilled orders</li>
-                <li>Release reserved stock back to inventory</li>
+                <li>Cancel all unfulfilled orders and any Preparing shipments</li>
+                <li>Release reserved and unshipped stock back to inventory</li>
+                <li>Deactivate any active payment links</li>
               </ul>
               <p><strong>Note:</strong> Orders that are already shipped or completed will not be affected. Refunds must be processed separately.</p>
             </div>
           </div>
 
-          <div class="form-field">
-            <label for="reason">Reason for Cancellation *</label>
-            <uui-textarea
-              id="reason"
-              label="Reason for cancellation"
-              .value=${this._reason}
-              placeholder="Enter the reason for cancelling this invoice..."
-              required
-              @input=${(e: Event) => {
-                this._reason = (e.target as HTMLTextAreaElement).value;
-              }}
-            ></uui-textarea>
-          </div>
+          <uui-form>
+            <form @submit=${this._handleSubmit}>
+              <div class="form-field">
+                <uui-label for="reason" required>Reason for Cancellation</uui-label>
+                <uui-textarea
+                  id="reason"
+                  label="Reason for cancellation"
+                  .value=${this._reason}
+                  placeholder="Enter the reason for cancelling this invoice..."
+                  required
+                  @input=${(e: Event) => {
+                    this._reason = (e.target as HTMLTextAreaElement).value;
+                    if (this._errorMessage) {
+                      this._errorMessage = null;
+                    }
+                  }}
+                ></uui-textarea>
+              </div>
+            </form>
+          </uui-form>
         </div>
 
         <div slot="actions">

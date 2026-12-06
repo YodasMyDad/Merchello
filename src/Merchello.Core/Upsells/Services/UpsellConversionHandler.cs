@@ -1,6 +1,7 @@
 using System.Text.Json;
 using Merchello.Core.Notifications;
 using Merchello.Core.Notifications.Order;
+using Merchello.Core.Shared.Extensions;
 using Merchello.Core.Upsells.Models;
 using Merchello.Core.Upsells.Services.Interfaces;
 using Merchello.Core.Upsells.Services.Parameters;
@@ -20,48 +21,96 @@ public class UpsellConversionHandler(
     ILogger<UpsellConversionHandler> logger)
     : INotificationAsyncHandler<OrderCreatedNotification>
 {
+    private static readonly JsonSerializerOptions CaseInsensitiveJsonOptions = new()
+    {
+        PropertyNameCaseInsensitive = true
+    };
+
     public async Task HandleAsync(OrderCreatedNotification notification, CancellationToken ct)
     {
         try
         {
             var order = notification.Order;
-
-            // Get the basket's extended data for previously-shown upsell impressions
-            var extendedData = order.Invoice?.ExtendedData;
-            if (extendedData == null || !extendedData.TryGetValue(Constants.ExtendedDataKeys.UpsellImpressions, out var impressionsJson))
+            var lineItems = order.LineItems?.Where(li => li.ProductId.HasValue).ToList() ?? [];
+            if (lineItems.Count == 0)
                 return;
 
-            if (string.IsNullOrWhiteSpace(impressionsJson?.ToString()))
-                return;
-
-            var impressions = JsonSerializer.Deserialize<List<UpsellImpressionRecord>>(
-                impressionsJson.ToString()!,
-                new JsonSerializerOptions { PropertyNameCaseInsensitive = true });
-
-            if (impressions == null || impressions.Count == 0)
-                return;
-
-            // Get all purchased product IDs from the order
-            var purchasedProductIds = order.LineItems?
-                .Where(li => li.ProductId.HasValue)
+            var purchasedProductIds = lineItems
                 .Select(li => li.ProductId!.Value)
-                .ToHashSet() ?? [];
+                .ToHashSet();
 
-            if (purchasedProductIds.Count == 0)
+            // Load previously-shown upsell impressions from invoice ExtendedData (if present)
+            List<UpsellImpressionRecord> impressions = [];
+            var extendedData = order.Invoice?.ExtendedData;
+            if (extendedData != null &&
+                extendedData.TryGetValue(Constants.ExtendedDataKeys.UpsellImpressions, out var impressionsJson))
+            {
+                var rawImpressionsJson = impressionsJson?.UnwrapJsonElement()?.ToString();
+                if (!string.IsNullOrWhiteSpace(rawImpressionsJson))
+                {
+                    impressions = JsonSerializer.Deserialize<List<UpsellImpressionRecord>>(
+                        rawImpressionsJson,
+                        CaseInsensitiveJsonOptions) ?? [];
+                }
+            }
+
+            // Track attributed products per order so multi-surface impressions never double-count conversions/revenue
+            var attributedProductIds = new HashSet<Guid>();
+
+            // 1. Attribute auto-added upsell items directly from their line item metadata
+            foreach (var li in lineItems)
+            {
+                var productId = li.ProductId!.Value;
+                if (!li.ExtendedData.TryGetValue(Constants.ExtendedDataKeys.AutoAddedByUpsellRule, out var ruleIdObj) ||
+                    !Guid.TryParse(ruleIdObj?.UnwrapJsonElement()?.ToString(), out var autoRuleId) ||
+                    autoRuleId == Guid.Empty)
+                {
+                    continue;
+                }
+
+                if (!attributedProductIds.Add(productId))
+                {
+                    continue;
+                }
+
+                var matchingImpression = impressions
+                    .OrderByDescending(i => i.Timestamp)
+                    .FirstOrDefault(i => i.UpsellRuleId == autoRuleId);
+                var displayLocation = matchingImpression?.DisplayLocation ?? UpsellDisplayLocation.Checkout;
+
+                var revenue = lineItems
+                    .Where(item => item.ProductId == productId)
+                    .Sum(item => (item.AmountInStoreCurrency ?? item.Amount) * item.Quantity);
+
+                await analyticsService.RecordConversionAsync(new RecordUpsellConversionParameters
+                {
+                    UpsellRuleId = autoRuleId,
+                    DisplayLocation = displayLocation,
+                    ProductId = productId,
+                    Amount = revenue,
+                    InvoiceId = order.InvoiceId,
+                    CustomerId = order.Invoice?.CustomerId,
+                }, ct);
+            }
+
+            if (impressions.Count == 0)
                 return;
 
-            // Check each upsell impression for conversions
-            foreach (var impression in impressions)
+            // 2. Last-touch attribution across recorded upsell impressions (deduplicated per productId per order)
+            foreach (var impression in impressions.OrderByDescending(i => i.Timestamp))
             {
-                var convertedProductIds = impression.ProductIds
-                    .Where(pid => purchasedProductIds.Contains(pid))
-                    .ToList();
+                if (impression.UpsellRuleId == Guid.Empty || impression.ProductIds.Count == 0)
+                    continue;
 
-                foreach (var productId in convertedProductIds)
+                foreach (var productId in impression.ProductIds.Distinct())
                 {
-                    // Get the line item amount as revenue
-                    var lineItem = order.LineItems?.FirstOrDefault(li => li.ProductId == productId);
-                    var revenue = lineItem?.Amount ?? 0;
+                    if (!purchasedProductIds.Contains(productId) || !attributedProductIds.Add(productId))
+                        continue;
+
+                    // Sum total store-currency revenue across all matching line items (price * quantity)
+                    var revenue = lineItems
+                        .Where(li => li.ProductId == productId)
+                        .Sum(li => (li.AmountInStoreCurrency ?? li.Amount) * li.Quantity);
 
                     await analyticsService.RecordConversionAsync(new RecordUpsellConversionParameters
                     {
@@ -80,5 +129,4 @@ public class UpsellConversionHandler(
             logger.LogWarning(ex, "Failed to process upsell conversions for order");
         }
     }
-
 }

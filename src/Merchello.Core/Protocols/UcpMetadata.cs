@@ -1,27 +1,28 @@
 using System.Text.Json.Serialization;
-using Merchello.Core.Protocols.Models;
 using Merchello.Core.Protocols.UCP.Models;
 
 namespace Merchello.Core.Protocols;
 
 /// <summary>
-/// UCP metadata included in every response per spec requirement.
+/// UCP metadata envelope included at root of every UCP response per UCP v2026-08-25 ucp.json.
 /// </summary>
 public class UcpMetadata
 {
-    /// <summary>
-    /// Protocol version (YYYY-MM-DD format).
-    /// </summary>
+    [JsonPropertyName("version")]
     public required string Version { get; init; }
 
-    /// <summary>
-    /// Active capabilities. Per UCP spec, this is an array of {name, version} objects.
-    /// </summary>
-    public required IReadOnlyList<UcpResponseCapability> Capabilities { get; init; }
+    [JsonPropertyName("status")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? Status { get; init; } = "success";
 
-    /// <summary>
-    /// Available payment handlers for the current protocol response context.
-    /// </summary>
+    [JsonPropertyName("capabilities")]
+    public required Dictionary<string, List<UcpResponseCapability>> Capabilities { get; init; }
+
     [JsonPropertyName("payment_handlers")]
-    public IReadOnlyList<ProtocolPaymentHandler>? PaymentHandlers { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public Dictionary<string, List<UcpPaymentHandlerDeclaration>>? PaymentHandlers { get; init; }
+
+    [JsonPropertyName("map_order")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public Dictionary<string, List<string>>? MapOrder { get; init; }
 }

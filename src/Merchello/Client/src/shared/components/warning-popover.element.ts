@@ -18,7 +18,39 @@ export class MerchelloWarningPopoverElement extends UmbElementMixin(LitElement) 
    */
   @property({ type: Array }) warnings: WarningItem[] = [];
 
-  @state() private _isOpen = false;
+  @state() private _isHovered = false;
+  @state() private _isPinned = false;
+
+  private get _isOpen(): boolean {
+    return this._isHovered || this._isPinned;
+  }
+
+  override connectedCallback(): void {
+    super.connectedCallback();
+    document.addEventListener("click", this._handleOutsideClick);
+    document.addEventListener("keydown", this._handleDocumentKeyDown);
+  }
+
+  override disconnectedCallback(): void {
+    super.disconnectedCallback();
+    document.removeEventListener("click", this._handleOutsideClick);
+    document.removeEventListener("keydown", this._handleDocumentKeyDown);
+  }
+
+  private _handleOutsideClick = (e: MouseEvent): void => {
+    if (!this._isPinned) return;
+    if (!e.composedPath().includes(this)) {
+      this._isPinned = false;
+      this._isHovered = false;
+    }
+  };
+
+  private _handleDocumentKeyDown = (e: KeyboardEvent): void => {
+    if (this._isOpen && e.key === "Escape") {
+      this._isPinned = false;
+      this._isHovered = false;
+    }
+  };
 
   private _getSeverity(): "error" | "warning" | "none" {
     if (this.warnings.length === 0) return "none";
@@ -32,23 +64,33 @@ export class MerchelloWarningPopoverElement extends UmbElementMixin(LitElement) 
   }
 
   private _handleMouseEnter(): void {
-    this._isOpen = true;
+    this._isHovered = true;
   }
 
   private _handleMouseLeave(): void {
-    this._isOpen = false;
+    this._isHovered = false;
   }
 
-  private _handleClick(): void {
-    this._isOpen = !this._isOpen;
+  private _handleClick(e: Event): void {
+    e.stopPropagation();
+    this._isPinned = !this._isPinned;
+    if (!this._isPinned) {
+      this._isHovered = false;
+    }
   }
 
   private _handleKeyDown(e: KeyboardEvent): void {
-    if (e.key === "Enter" || e.key === " ") {
-      e.preventDefault();
-      this._isOpen = !this._isOpen;
-    } else if (e.key === "Escape") {
-      this._isOpen = false;
+    if (e.key === "Escape") {
+      e.stopPropagation();
+      this._isPinned = false;
+      this._isHovered = false;
+    }
+  }
+
+  private _handleBlur(e: FocusEvent): void {
+    const nextFocused = e.relatedTarget as Node | null;
+    if (!nextFocused || !this.contains(nextFocused)) {
+      this._isPinned = false;
     }
   }
 
@@ -56,7 +98,7 @@ export class MerchelloWarningPopoverElement extends UmbElementMixin(LitElement) 
     if (!this._isOpen || this.warnings.length === 0) return nothing;
 
     return html`
-      <div class="popover">
+      <div class="popover" role="tooltip" @click=${(e: Event) => e.stopPropagation()}>
         <div class="popover-arrow"></div>
         <div class="popover-content">
           <ul class="warning-list">
@@ -81,16 +123,19 @@ export class MerchelloWarningPopoverElement extends UmbElementMixin(LitElement) 
 
     return html`
       <div
-        class="warning-trigger ${severity}"
-        tabindex="0"
-        role="button"
-        aria-label="${this.warnings.length} issue${this.warnings.length > 1 ? "s" : ""}"
-        aria-expanded="${this._isOpen}"
+        class="popover-wrapper"
         @mouseenter=${this._handleMouseEnter}
-        @mouseleave=${this._handleMouseLeave}
-        @click=${this._handleClick}
-        @keydown=${this._handleKeyDown}>
-        <uui-icon name="${this._getIcon()}"></uui-icon>
+        @mouseleave=${this._handleMouseLeave}>
+        <button
+          type="button"
+          class="warning-trigger ${severity}"
+          aria-label="${this.warnings.length} issue${this.warnings.length > 1 ? "s" : ""}"
+          aria-expanded="${this._isOpen ? "true" : "false"}"
+          @click=${this._handleClick}
+          @keydown=${this._handleKeyDown}
+          @blur=${this._handleBlur}>
+          <uui-icon name="${this._getIcon()}"></uui-icon>
+        </button>
         ${this._renderPopover()}
       </div>
     `;
@@ -102,12 +147,19 @@ export class MerchelloWarningPopoverElement extends UmbElementMixin(LitElement) 
       position: relative;
     }
 
+    .popover-wrapper {
+      display: inline-flex;
+      position: relative;
+    }
+
     .warning-trigger {
       display: inline-flex;
       align-items: center;
       justify-content: center;
       width: 24px;
       height: 24px;
+      padding: 0;
+      border: 0;
       border-radius: 50%;
       cursor: pointer;
       position: relative;
@@ -129,8 +181,8 @@ export class MerchelloWarningPopoverElement extends UmbElementMixin(LitElement) 
     }
 
     .warning-trigger.warning {
-      background: var(--uui-color-warning-standalone);
-      color: var(--uui-color-warning-contrast);
+      background: var(--merchello-color-warning-status-background, #8a6500);
+      color: #fff;
     }
 
     .warning-trigger uui-icon {
@@ -194,7 +246,7 @@ export class MerchelloWarningPopoverElement extends UmbElementMixin(LitElement) 
     }
 
     .warning-item.warning uui-icon {
-      color: var(--uui-color-warning);
+      color: var(--merchello-color-warning-status-background, #8a6500);
     }
 
     .warning-item span {

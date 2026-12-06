@@ -4,6 +4,7 @@ using Merchello.Core.Payments.Models;
 using Merchello.Core.Payments.Services.Interfaces;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
+using Umbraco.Cms.Core.Security;
 
 namespace Merchello.Controllers;
 
@@ -13,7 +14,9 @@ namespace Merchello.Controllers;
 /// </summary>
 [ApiVersion("1.0")]
 [ApiExplorerSettings(GroupName = "Merchello")]
-public class PaymentLinksApiController(IPaymentLinkService paymentLinkService) : MerchelloApiControllerBase
+public class PaymentLinksApiController(
+    IPaymentLinkService paymentLinkService,
+    IBackOfficeSecurityAccessor backOfficeSecurityAccessor) : MerchelloApiControllerBase
 {
     /// <summary>
     /// Create a payment link for an invoice using the specified provider.
@@ -39,8 +42,9 @@ public class PaymentLinksApiController(IPaymentLinkService paymentLinkService) :
             return BadRequest("ProviderAlias is required.");
         }
 
-        // Get the username of the current user
-        var createdBy = User.Identity?.Name;
+        // Get the display name/username of the current backoffice user
+        var currentUser = backOfficeSecurityAccessor.BackOfficeSecurity?.CurrentUser;
+        var createdBy = currentUser?.Name ?? currentUser?.Username ?? User.Identity?.Name;
 
         var result = await paymentLinkService.CreatePaymentLinkAsync(
             request.InvoiceId,
@@ -48,15 +52,7 @@ public class PaymentLinksApiController(IPaymentLinkService paymentLinkService) :
             createdBy,
             cancellationToken);
 
-        if (!result.Success)
-        {
-            var errorMessage = result.Messages.FirstOrDefault()?.Message;
-            if (errorMessage?.Contains("not found") == true)
-            {
-                return NotFound(errorMessage);
-            }
-            return BadRequest(errorMessage ?? "Failed to create payment link.");
-        }
+        if (CrudError(result) is { } error) return error;
 
         return Ok(MapToDto(result.ResultObject!));
     }
@@ -103,15 +99,7 @@ public class PaymentLinksApiController(IPaymentLinkService paymentLinkService) :
     {
         var result = await paymentLinkService.DeactivatePaymentLinkAsync(invoiceId, cancellationToken);
 
-        if (!result.Success)
-        {
-            var errorMessage = result.Messages.FirstOrDefault()?.Message;
-            if (errorMessage?.Contains("not found") == true)
-            {
-                return NotFound(errorMessage);
-            }
-            return BadRequest(errorMessage ?? "Failed to deactivate payment link.");
-        }
+        if (CrudError(result) is { } error) return error;
 
         return Ok(new { success = true });
     }
@@ -144,7 +132,11 @@ public class PaymentLinksApiController(IPaymentLinkService paymentLinkService) :
         ProviderDisplayName = info.ProviderDisplayName,
         CreatedAt = info.CreatedAt,
         CreatedBy = info.CreatedBy,
+        Amount = info.Amount,
+        CurrencyCode = info.CurrencyCode,
         IsPaid = info.IsPaid,
+        IsCancelled = info.IsCancelled,
+        IsAmountStale = info.IsAmountStale,
         HasActiveLink = info.HasActiveLink
     };
 }

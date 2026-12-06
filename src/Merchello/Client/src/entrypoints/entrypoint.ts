@@ -120,7 +120,7 @@ export const onInit: UmbEntryPointOnInit = (_host, _extensionRegistry) => {
     setApiConfig({
       token: config?.token,
       baseUrl: config?.base ?? "",
-      credentials: config?.credentials ?? "same-origin",
+      credentials: config?.credentials ?? "include",
     });
 
     // Preload store settings for currency formatting

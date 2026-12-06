@@ -5,6 +5,7 @@ using Merchello.Core.ExchangeRates.Providers.Interfaces;
 using Merchello.Core.ExchangeRates.Services.Interfaces;
 using Merchello.Core.Notifications;
 using Merchello.Core.Notifications.Interfaces;
+using Merchello.Core.Settings.Services.Interfaces;
 using Merchello.Core.Shared.Models;
 using Merchello.Core.Shared.Services;
 using Microsoft.Extensions.DependencyInjection;
@@ -47,11 +48,22 @@ public class ExchangeRateRefreshJob(
         {
             while (await timer.WaitForNextTickAsync(stoppingToken))
             {
-                await HostedServiceRuntimeGate.ExecuteWithSqliteLockRetryAsync(
-                    () => RefreshOnceAsync(stoppingToken),
-                    logger,
-                    "exchange rate refresh",
-                    stoppingToken);
+                try
+                {
+                    await HostedServiceRuntimeGate.ExecuteWithSqliteLockRetryAsync(
+                        () => RefreshOnceAsync(stoppingToken),
+                        logger,
+                        "exchange rate refresh",
+                        stoppingToken);
+                }
+                catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
+                {
+                    break;
+                }
+                catch (Exception ex)
+                {
+                    logger.LogError(ex, "Unhandled exception during exchange rate refresh cycle. Job will continue on next tick.");
+                }
             }
         }
         catch (OperationCanceledException)
@@ -74,7 +86,13 @@ public class ExchangeRateRefreshJob(
             return;
         }
 
-        var baseCurrency = _settings.StoreCurrencyCode.ToUpperInvariant();
+        var storeSettingsService = scope.ServiceProvider.GetService<IMerchelloStoreSettingsService>();
+        var runtimeCurrency = storeSettingsService != null
+            ? (await storeSettingsService.GetRuntimeSettingsAsync(cancellationToken)).Merchello.StoreCurrencyCode
+            : null;
+        var baseCurrency = (!string.IsNullOrWhiteSpace(runtimeCurrency)
+            ? runtimeCurrency
+            : _settings.StoreCurrencyCode).Trim().ToUpperInvariant();
 
         try
         {
@@ -82,7 +100,8 @@ public class ExchangeRateRefreshJob(
             if (!result.Success || result.Rates.Count == 0)
             {
                 _consecutiveFailures++;
-                await notificationPublisher.PublishAsync(
+                await PublishNotificationSafelyAsync(
+                    notificationPublisher,
                     new ExchangeRateFetchFailedNotification(
                         active.Metadata.Alias,
                         baseCurrency,
@@ -108,7 +127,8 @@ public class ExchangeRateRefreshJob(
                     result.TimestampUtc),
                 cancellationToken);
 
-            await notificationPublisher.PublishAsync(
+            await PublishNotificationSafelyAsync(
+                notificationPublisher,
                 new ExchangeRatesRefreshedNotification(
                     active.Metadata.Alias,
                     result.BaseCurrency.ToUpperInvariant(),
@@ -133,7 +153,8 @@ public class ExchangeRateRefreshJob(
         catch (Exception ex)
         {
             _consecutiveFailures++;
-            await notificationPublisher.PublishAsync(
+            await PublishNotificationSafelyAsync(
+                notificationPublisher,
                 new ExchangeRateFetchFailedNotification(
                     active.Metadata.Alias,
                     baseCurrency,
@@ -141,6 +162,26 @@ public class ExchangeRateRefreshJob(
                     _consecutiveFailures),
                 cancellationToken);
             logger.LogWarning(ex, "Exchange rate refresh error for {ProviderAlias}", active.Metadata.Alias);
+        }
+    }
+
+    private async Task PublishNotificationSafelyAsync<TNotification>(
+        IMerchelloNotificationPublisher notificationPublisher,
+        TNotification notification,
+        CancellationToken cancellationToken)
+        where TNotification : Umbraco.Cms.Core.Notifications.INotification
+    {
+        try
+        {
+            await notificationPublisher.PublishAsync(notification, cancellationToken);
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            logger.LogWarning(ex, "Failed to publish {NotificationType} from exchange rate refresh job.", typeof(TNotification).Name);
         }
     }
 }

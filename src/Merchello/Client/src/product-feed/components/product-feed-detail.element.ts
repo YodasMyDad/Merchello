@@ -963,7 +963,7 @@ export class MerchelloProductFeedDetailElement extends UmbElementMixin(LitElemen
   }
 
   private async _handleSave(): Promise<void> {
-    if (!this._feed) return;
+    if (this._isSaving || !this._feed) return;
     if (!this._reparseArgsForSave() || !this._validate()) {
       this.#notificationContext?.peek("warning", {
         data: {
@@ -979,6 +979,7 @@ export class MerchelloProductFeedDetailElement extends UmbElementMixin(LitElemen
 
     if (this._isNew) {
       const { data, error } = await MerchelloApi.createProductFeed(request);
+      if (!this.#isConnected) return;
       this._isSaving = false;
 
       if (error || !data) {
@@ -1005,6 +1006,7 @@ export class MerchelloProductFeedDetailElement extends UmbElementMixin(LitElemen
     }
 
     const { data, error } = await MerchelloApi.updateProductFeed(this._feed.id, request);
+    if (!this.#isConnected) return;
     this._isSaving = false;
 
     if (error || !data) {
@@ -1054,8 +1056,10 @@ export class MerchelloProductFeedDetailElement extends UmbElementMixin(LitElemen
     } catch {
       return;
     }
+    if (!this.#isConnected) return;
 
     const { error } = await MerchelloApi.deleteProductFeed(this._feed.id);
+    if (!this.#isConnected) return;
     if (error) {
       this.#notificationContext?.peek("danger", {
         data: {
@@ -1084,12 +1088,12 @@ export class MerchelloProductFeedDetailElement extends UmbElementMixin(LitElemen
   }
 
   private async _handleRebuild(): Promise<void> {
-    if (!this._feed?.id || this._isNew) return;
+    if (this._isRebuilding || !this._feed?.id || this._isNew) return;
 
     this._isRebuilding = true;
     const { data, error } = await MerchelloApi.rebuildProductFeed(this._feed.id);
-    this._isRebuilding = false;
     if (!this.#isConnected) return;
+    this._isRebuilding = false;
 
     if (error || !data) {
       this.#notificationContext?.peek("danger", {
@@ -1123,12 +1127,12 @@ export class MerchelloProductFeedDetailElement extends UmbElementMixin(LitElemen
   }
 
   private async _handlePreview(): Promise<void> {
-    if (!this._feed?.id || this._isNew) return;
+    if (this._isPreviewLoading || !this._feed?.id || this._isNew) return;
 
     this._isPreviewLoading = true;
     const { data, error } = await MerchelloApi.previewProductFeed(this._feed.id);
-    this._isPreviewLoading = false;
     if (!this.#isConnected) return;
+    this._isPreviewLoading = false;
 
     if (error || !data) {
       this.#notificationContext?.peek("danger", {

@@ -1,34 +1,33 @@
 # Creating Custom Tax Providers
 
-Tax providers calculate tax for orders during checkout and when invoices are created. Merchello includes a built-in manual tax provider and an Avalara integration, but you can create your own for services like TaxJar, Vertex, or custom tax logic.
+Tax providers calculate product and shipping tax for checkout and invoices. Extend [`TaxProviderBase`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Tax/Providers/TaxProviderBase.cs), implement `Metadata` and `CalculateOrderTaxAsync()`, and optionally override `GetConfigurationFieldsAsync()`, `ValidateConfigurationAsync()`, and `GetShippingTaxConfigurationAsync()`. Only one tax provider is active at a time (selected via `ITaxProviderManager.SetActiveProviderAsync()` under **Merchello > Providers > Tax**).
 
-## Quick Overview
-
-To create a tax provider, you need to:
-
-1. Create a class that extends `TaxProviderBase`
-2. Implement `Metadata` and `CalculateOrderTaxAsync()`
-3. Optionally implement configuration validation and shipping tax configuration
-
-## Minimal Example
+## Complete Example
 
 ```csharp
-using Merchello.Core.Tax.Providers;
-using Merchello.Core.Tax.Providers.Interfaces;
-using Merchello.Core.Tax.Providers.Models;
 using Merchello.Core.Shared.Providers;
+using Merchello.Core.Shared.Services.Interfaces;
+using Merchello.Core.Tax.Providers;
+using Merchello.Core.Tax.Providers.Models;
 
-public class AcmeTaxProvider : TaxProviderBase
+public class AcmeTaxProvider(ICurrencyService currencyService) : TaxProviderBase
 {
     public override TaxProviderMetadata Metadata => new(
-        Alias: "acme-tax",
+        Alias: "acme-tax", // Unique, immutable
         DisplayName: "Acme Tax Service",
         Icon: "icon-coin",
         Description: "Real-time tax calculation via Acme",
         SupportsRealTimeCalculation: true,
         RequiresApiCredentials: true,
-        SetupInstructions: "Enter your Acme Tax API key to get started."
-    );
+        SetupInstructions: "Enter your Acme Tax API key to get started.");
+
+    public override ValueTask<IEnumerable<ProviderConfigurationField>> GetConfigurationFieldsAsync(
+        CancellationToken cancellationToken = default) => ValueTask.FromResult<IEnumerable<ProviderConfigurationField>>(
+    [
+        new() { Key = "apiKey", Label = "API Key", FieldType = ConfigurationFieldType.Password, IsRequired = true, IsSensitive = true },
+        new() { Key = "taxGroupMappings", Label = "Tax Group Mappings", FieldType = ConfigurationFieldType.TaxGroupMapping, IsRequired = false },
+        new() { Key = "shippingTaxCode", Label = "Shipping Tax Code", FieldType = ConfigurationFieldType.Text, IsRequired = false }
+    ]);
 
     public override async Task<TaxCalculationResult> CalculateOrderTaxAsync(
         TaxCalculationRequest request,
@@ -37,191 +36,97 @@ public class AcmeTaxProvider : TaxProviderBase
         if (request.IsTaxExempt)
             return TaxCalculationResult.ZeroTax(request.LineItems);
 
-        // Call your tax API
         var apiKey = GetRequiredConfigValue("apiKey");
-        // ... call external API ...
+        var country = request.ShippingAddress.CountryCode;
+        var state = request.ShippingAddress.CountyState?.RegionCode;
+        var lineResults = new List<LineTaxResult>();
 
-        var lineResults = request.LineItems.Select(li => new LineTaxResult
+        foreach (var item in request.LineItems)
         {
-            LineItemId = li.LineItemId,
-            Sku = li.Sku,
-            TaxRate = 0.08m,  // 8%
-            TaxAmount = li.Amount * 0.08m,
-            IsTaxable = li.IsTaxable
-        }).ToList();
+            if (!item.IsTaxable)
+            {
+                lineResults.Add(new LineTaxResult
+                {
+                    LineItemId = item.LineItemId,
+                    Sku = item.Sku,
+                    TaxRate = 0m,
+                    TaxAmount = 0m,
+                    IsTaxable = false
+                });
+                continue;
+            }
 
-        return TaxCalculationResult.Successful(
-            totalTax: lineResults.Sum(lr => lr.TaxAmount),
-            lineResults: lineResults,
-            shippingTax: request.ShippingAmount * 0.08m
-        );
-    }
-}
-```
+            // Map ProductRoot.TaxGroupId -> provider tax code
+            var taxCode = GetTaxCodeForTaxGroup(item.TaxGroupId) ?? item.TaxCode;
 
-## Step-by-Step Breakdown
+            // TaxRate is a 0-100 percentage (e.g. 8m for 8%), NOT a 0-1 decimal
+            var ratePercent = await LookupRatePercentAsync(apiKey, country, state, taxCode, cancellationToken);
+            var lineTotal = item.Amount * item.Quantity; // item.Amount is unit price
+            var taxAmount = currencyService.Round(lineTotal * (ratePercent / 100m), request.CurrencyCode);
 
-### Step 1: Define Metadata
-
-```csharp
-public override TaxProviderMetadata Metadata => new(
-    Alias: "my-tax",                        // Required. Unique, immutable identifier.
-    DisplayName: "My Tax Service",           // Required. Shown in backoffice.
-    Icon: "icon-coin",                       // Optional. Umbraco icon class.
-    Description: "...",                      // Optional.
-    SupportsRealTimeCalculation: true,       // Does this call an external API?
-    RequiresApiCredentials: true,            // Does it need API keys?
-    SetupInstructions: "## Setup\n...",      // Optional. Markdown.
-    IconSvg: "<svg>...</svg>"                // Optional. Custom SVG.
-);
-```
-
-### Step 2: Configuration Fields
-
-```csharp
-public override ValueTask<IEnumerable<ProviderConfigurationField>> GetConfigurationFieldsAsync(
-    CancellationToken cancellationToken = default)
-{
-    return ValueTask.FromResult<IEnumerable<ProviderConfigurationField>>(
-    [
-        new ProviderConfigurationField
-        {
-            Key = "apiKey",
-            Label = "API Key",
-            FieldType = ConfigurationFieldType.Password,
-            IsRequired = true,
-            IsSensitive = true
-        },
-        new ProviderConfigurationField
-        {
-            Key = "companyCode",
-            Label = "Company Code",
-            FieldType = ConfigurationFieldType.Text,
-            IsRequired = false,
-            Description = "Your company code for multi-entity setups"
-        },
-        new ProviderConfigurationField
-        {
-            Key = "taxGroupMappings",
-            Label = "Tax Group Mappings",
-            FieldType = ConfigurationFieldType.TaxGroupMapping,
-            IsRequired = false,
-            Description = "Map Merchello tax groups to provider-specific tax codes"
-        }
-    ]);
-}
-```
-
-> **Tip:** The `TaxGroupMapping` field type renders a special UI in the backoffice that shows all your tax groups with text inputs for entering provider-specific tax codes (e.g., Avalara tax codes).
-
-### Step 3: Access Configuration
-
-The base class provides helper methods for reading configuration values:
-
-```csharp
-// Get a string value (returns null if missing)
-var apiKey = GetConfigValue("apiKey");
-
-// Get a required value (throws InvalidOperationException if missing)
-var requiredKey = GetRequiredConfigValue("apiKey");
-
-// Get typed values with defaults
-var enabled = GetConfigBool("enabled", defaultValue: true);
-var retries = GetConfigInt("maxRetries", defaultValue: 3);
-
-// Get the mapped tax code for a Merchello TaxGroup
-var taxCode = GetTaxCodeForTaxGroup(lineItem.TaxGroupId);
-
-// Get the shipping tax code
-var shippingTaxCode = GetShippingTaxCode();
-```
-
-### Step 4: Calculate Order Tax
-
-This is the core method. It receives a `TaxCalculationRequest` with everything you need:
-
-```csharp
-public override async Task<TaxCalculationResult> CalculateOrderTaxAsync(
-    TaxCalculationRequest request,
-    CancellationToken cancellationToken = default)
-{
-    // Handle tax-exempt transactions
-    if (request.IsTaxExempt)
-        return TaxCalculationResult.ZeroTax(request.LineItems);
-
-    // Build your API request
-    // Available data:
-    //   request.ShippingAddress     - destination address (country, state, postal, etc.)
-    //   request.BillingAddress      - origin address (optional)
-    //   request.CurrencyCode        - e.g., "USD", "GBP"
-    //   request.LineItems           - products with amounts, SKUs, TaxGroupIds
-    //   request.ShippingAmount      - shipping cost to potentially tax
-    //   request.CustomerId          - for customer-specific exemptions
-    //   request.TaxExemptionNumber  - exemption certificate number
-    //   request.IsEstimate          - true for checkout preview, false for final order
-    //   request.TransactionDate     - for historical rate lookups
-    //   request.ReferenceNumber     - order reference for provider tracking
-
-    var lineResults = new List<LineTaxResult>();
-    decimal totalTax = 0;
-
-    foreach (var lineItem in request.LineItems)
-    {
-        if (!lineItem.IsTaxable)
-        {
             lineResults.Add(new LineTaxResult
             {
-                LineItemId = lineItem.LineItemId,
-                Sku = lineItem.Sku,
-                TaxRate = 0,
-                TaxAmount = 0,
-                IsTaxable = false
+                LineItemId = item.LineItemId,
+                Sku = item.Sku,
+                TaxRate = ratePercent,
+                TaxAmount = taxAmount,
+                IsTaxable = true,
+                TaxJurisdiction = string.IsNullOrWhiteSpace(state) ? country : $"{country}-{state}",
+                ExtendedData = taxCode is not null ? new() { ["taxCode"] = taxCode } : null
             });
-            continue;
         }
 
-        // Look up tax code from TaxGroup mapping
-        var taxCode = GetTaxCodeForTaxGroup(lineItem.TaxGroupId);
+        var shippingTax = request.ShippingAmount > 0
+            ? await CalculateShippingTaxAsync(apiKey, request, cancellationToken)
+            : 0m;
 
-        // Calculate tax (replace with your API call)
-        var rate = await LookUpRate(
-            request.ShippingAddress.CountryCode,
-            request.ShippingAddress.CountyState?.RegionCode,
-            taxCode,
-            cancellationToken);
-
-        var taxAmount = lineItem.Amount * rate;
-        totalTax += taxAmount;
-
-        lineResults.Add(new LineTaxResult
-        {
-            LineItemId = lineItem.LineItemId,
-            Sku = lineItem.Sku,
-            TaxRate = rate,
-            TaxAmount = taxAmount,
-            IsTaxable = true,
-            TaxCode = taxCode  // Provider-specific tax code used
-        });
+        // TotalTax includes both line item tax and shippingTax
+        return TaxCalculationResult.Successful(
+            totalTax: lineResults.Sum(r => r.TaxAmount) + shippingTax,
+            lineResults: lineResults,
+            shippingTax: shippingTax,
+            transactionId: "txn_abc123",
+            isEstimated: request.IsEstimate);
     }
-
-    // Calculate shipping tax
-    var shippingTax = request.ShippingAmount > 0
-        ? await CalculateShippingTax(request, cancellationToken)
-        : 0;
-
-    return TaxCalculationResult.Successful(
-        totalTax: totalTax + shippingTax,
-        lineResults: lineResults,
-        shippingTax: shippingTax,
-        transactionId: "txn_abc123",  // Provider's transaction ID for audit
-        isEstimated: request.IsEstimate
-    );
 }
 ```
 
-### Step 5: Validate Configuration
+## Metadata and Configuration Helpers
 
-Override to test API credentials when an admin saves settings:
+`TaxProviderMetadata` is a positional record:
+`(string Alias, string DisplayName, string? Icon, string? Description, bool SupportsRealTimeCalculation, bool RequiresApiCredentials, string? SetupInstructions = null, string? IconSvg = null)`.
+
+`TaxProviderBase` stores `TaxProviderConfiguration` in `Configuration` during `ConfigureAsync()` and exposes:
+
+| Helper | Behavior |
+|---|---|
+| `GetConfigValue(key)` | Returns `string?` (`null` if missing) |
+| `GetRequiredConfigValue(key)` | Returns `string` or throws `InvalidOperationException` |
+| `GetConfigBool(key, defaultValue = false)` | Parses boolean setting |
+| `GetConfigInt(key, defaultValue = 0)` | Parses integer setting |
+| `GetTaxCodeForTaxGroup(Guid? taxGroupId)` | Reads `"taxGroupMappings"` JSON (`Dictionary<string, string>` keyed by `taxGroupId.Value.ToString()`) |
+| `GetShippingTaxCode()` | Reads `"shippingTaxCode"` config key |
+
+Using `ConfigurationFieldType.TaxGroupMapping` renders a backoffice table mapping each Merchello `TaxGroup` to a provider-specific tax code.
+
+!!! warning "Preserve `TaxGroupId` End-to-End"
+    `TaxGroupId` (`Guid?`) flows unchanged from `ProductRoot` through `LineItem` into `TaxableLineItem.TaxGroupId`. Never mutate or re-derive it; external providers rely on the canonical mapping. Note also that `TaxableLineItem.Amount` is the **unit price** (multiply by `Quantity` for line totals) and `LineTaxResult.TaxRate` is a **0–100 percentage** (e.g. `20m` for 20%).
+
+## `TaxCalculationRequest` Fields
+
+| Property | Description |
+|---|---|
+| `ShippingAddress` *(required)* / `BillingAddress` | Destination address (and optional billing/origin address) |
+| `CurrencyCode` *(required)* | ISO currency code (e.g., `"USD"`, `"GBP"`) |
+| `LineItems` *(required)* | `List<TaxableLineItem>` (`LineItemId`, `Sku`, `Name`, unit `Amount`, `Quantity`, `TaxGroupId`, `TaxCode`, `IsTaxable`, `ExtendedData`) |
+| `ShippingAmount` | Shipping amount to tax if applicable |
+| `CustomerId`, `CustomerEmail`, `TaxExemptionNumber`, `IsTaxExempt` | Customer & exemption context |
+| `IsEstimate` | `true` (default) for checkout preview; `false` for finalized orders/invoices |
+| `TransactionDate`, `ReferenceNumber`, `ExtendedData` | Historical date, order reference, and custom metadata |
+
+## Validating Credentials
+
+Override `ValidateConfigurationAsync()` so admins can test credentials in the backoffice:
 
 ```csharp
 public override async Task<TaxProviderValidationResult> ValidateConfigurationAsync(
@@ -230,13 +135,10 @@ public override async Task<TaxProviderValidationResult> ValidateConfigurationAsy
     try
     {
         var apiKey = GetRequiredConfigValue("apiKey");
-
-        // Make a test API call
-        var testResult = await TestApiConnection(apiKey, cancellationToken);
-        if (!testResult.Success)
-            return TaxProviderValidationResult.Invalid(testResult.ErrorMessage);
-
-        return TaxProviderValidationResult.Valid();
+        var res = await TestApiConnectionAsync(apiKey, cancellationToken);
+        return res.Success
+            ? TaxProviderValidationResult.Valid()
+            : TaxProviderValidationResult.Invalid(res.ErrorMessage ?? "Connection failed");
     }
     catch (Exception ex)
     {
@@ -245,72 +147,26 @@ public override async Task<TaxProviderValidationResult> ValidateConfigurationAsy
 }
 ```
 
-### Step 6: Shipping Tax Configuration
+## Shipping Tax Configuration
 
-This method tells the tax orchestration service how shipping should be taxed for a given location:
+`ITaxProviderManager.GetShippingTaxConfigurationAsync(countryCode, stateCode)` delegates to the active provider's `GetShippingTaxConfigurationAsync()` (default in `TaxProviderBase`: `ProviderCalculated()`). Required callers are `CheckoutService.CalculateBasketAsync()`, `StorefrontContextService.GetDisplayContextAsync()`, and invoice shipping tax recalculation.
 
-```csharp
-public override Task<ShippingTaxConfigurationResult> GetShippingTaxConfigurationAsync(
-    string countryCode,
-    string? stateCode,
-    CancellationToken cancellationToken = default)
-{
-    // Return how shipping tax should be calculated for this location.
-    // Options:
+| `ShippingTaxMode` | Factory Call | Behavior |
+|---|---|---|
+| `NotTaxed` | `ShippingTaxConfigurationResult.NotTaxed()` | Shipping is not taxed (`Rate = 0m`) |
+| `FixedRate` | `ShippingTaxConfigurationResult.FixedRate(8m)` | Fixed **0–100 percentage** rate applied to shipping |
+| `Proportional` | `ShippingTaxConfigurationResult.Proportional()` | Weighted average of product tax rates via `ITaxCalculationService.CalculateProportionalShippingTax()` |
+| `ProviderCalculated` | `ShippingTaxConfigurationResult.ProviderCalculated()` | External provider computes shipping tax inside `CalculateOrderTaxAsync()` |
 
-    // Shipping is not taxed in this jurisdiction
-    // return Task.FromResult(ShippingTaxConfigurationResult.NotTaxed());
-
-    // Apply a fixed rate to shipping
-    // return Task.FromResult(ShippingTaxConfigurationResult.FixedRate(0.08m));
-
-    // Use proportional calculation (weighted average of product tax rates)
-    // return Task.FromResult(ShippingTaxConfigurationResult.Proportional());
-
-    // Provider will calculate shipping tax itself (default)
-    return Task.FromResult(ShippingTaxConfigurationResult.ProviderCalculated());
-}
-```
-
-> **Warning:** Never hardcode shipping tax rates. Always use `GetShippingTaxConfigurationAsync()` so the tax orchestration service can apply the correct method for each jurisdiction.
-
-**Shipping tax modes explained:**
-
-| Mode | When to use |
-|---|---|
-| `NotTaxed` | Jurisdiction explicitly does not tax shipping |
-| `FixedRate` | Jurisdiction has a known, fixed tax rate for shipping |
-| `Proportional` | Shipping tax is a weighted average of product tax rates (the system handles the math via `ITaxCalculationService.CalculateProportionalShippingTax()`) |
-| `ProviderCalculated` | Your provider calculates shipping tax as part of `CalculateOrderTaxAsync()` |
-
-## TaxGroup Mappings
-
-Merchello uses TaxGroups to categorize products (e.g., "Standard Rate", "Reduced Rate", "Zero Rate"). Your provider maps these to provider-specific tax codes:
-
-```csharp
-// In CalculateOrderTaxAsync, for each line item:
-var providerTaxCode = GetTaxCodeForTaxGroup(lineItem.TaxGroupId);
-// Returns the mapped code from the TaxGroupMapping config field
-// e.g., TaxGroupId "clothing" -> Avalara code "PC040100"
-```
-
-This mapping is configured by the store admin in the backoffice using the `TaxGroupMapping` field type.
-
-> **Warning:** `TaxGroupId` must flow through unchanged from `ProductRoot` into the order line items and into the tax payload you send to the provider. Do not mutate or re-derive it in the provider -- external services rely on the canonical mapping for tax-code selection.
-
-## Tax Orchestration Boundary
-
-Tax calculation is coordinated by `ITaxOrchestrationService` (which is itself invoked from `CheckoutService.CalculateBasketAsync()` and the invoice tax recalculation path). Do not call tax providers directly from controllers or views -- always go through the orchestration / checkout services. Your provider is a plug-in to that pipeline, not an entry point.
-
-## Dependency Injection
-
-> **Warning:** Use **constructor injection only**. `ExtensionManager` activates tax providers via `ActivatorUtilities.CreateInstance`; setter injection and post-construction configuration hooks are not supported. See [Extension Manager](extension-manager.md).
+!!! warning "Orchestration Boundary and DI"
+    - Never hardcode shipping tax rates or invoke `ITaxProvider` directly from controllers/views — always go through `ITaxOrchestrationService.CalculateAsync()` and `ITaxProviderManager.GetShippingTaxConfigurationAsync()`.
+    - Use **constructor injection only** (see [Extension Manager](extension-manager.md)).
 
 ## Built-in Providers for Reference
 
-| Provider | Location | Notes |
+| Provider | Source | Notes |
 |---|---|---|
-| Manual Tax | [ManualTaxProvider.cs](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Tax/Providers/BuiltIn/ManualTaxProvider.cs) | Uses manually configured rates per country/region |
-| Avalara | [AvalaraTaxProvider.cs](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Tax/Providers/BuiltIn/AvalaraTaxProvider.cs) | Real-time tax calculation via AvaTax API |
+| Manual Tax | [ManualTaxProvider.cs](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Tax/Providers/BuiltIn/ManualTaxProvider.cs) | `TaxGroup`/`TaxGroupRate` + 5-tier shipping tax resolution (`ShippingTaxOverride` → global config → proportional) |
+| Avalara | [AvalaraTaxProvider.cs](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Tax/Providers/BuiltIn/AvalaraTaxProvider.cs) | Live AvaTax calculation, `TaxGroupMapping` + `shippingTaxCode` |
 
-Base class: [TaxProviderBase.cs](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Tax/Providers/TaxProviderBase.cs). Interface: [ITaxProvider.cs](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Tax/Providers/Interfaces/ITaxProvider.cs).
+Contracts: [ITaxProvider.cs](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Tax/Providers/Interfaces/ITaxProvider.cs) · [TaxProviderBase.cs](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Tax/Providers/TaxProviderBase.cs)

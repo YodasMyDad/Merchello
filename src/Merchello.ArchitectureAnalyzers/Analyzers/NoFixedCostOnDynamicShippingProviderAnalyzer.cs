@@ -1,11 +1,9 @@
 using System;
 using System.Collections.Generic;
 using System.Collections.Immutable;
-using System.Linq;
 using Merchello.ArchitectureAnalyzers.Diagnostics;
 using Merchello.ArchitectureAnalyzers.Utilities;
 using Microsoft.CodeAnalysis;
-using Microsoft.CodeAnalysis.CSharp.Syntax;
 using Microsoft.CodeAnalysis.Diagnostics;
 using Microsoft.CodeAnalysis.Operations;
 
@@ -54,19 +52,19 @@ public sealed class NoFixedCostOnDynamicShippingProviderAnalyzer : DiagnosticAna
         }
 
         // Look for types that represent shipping option configuration
-        if (!typeName.Contains("ShippingOption", StringComparison.Ordinal))
+        if (typeName.IndexOf("ShippingOption", StringComparison.Ordinal) < 0)
         {
             return;
         }
 
-        // Check if initializer sets both Cost and a dynamic ProviderKey
+        // Check if initializer sets both FixedCost/Cost and a dynamic ProviderKey
         if (objectCreation.Initializer is null)
         {
             return;
         }
 
         string? providerKey = null;
-        var hasCost = false;
+        var hasFixedCost = false;
 
         foreach (var initializer in objectCreation.Initializer.Initializers)
         {
@@ -76,23 +74,37 @@ public sealed class NoFixedCostOnDynamicShippingProviderAnalyzer : DiagnosticAna
                 continue;
             }
 
-            if (propRef.Property.Name == "ProviderKey" && assignment.Value.ConstantValue is { HasValue: true, Value: string key })
+            var unwrappedValue = AnalyzerUtilities.UnwrapConversions(assignment.Value);
+
+            if (propRef.Property.Name == "ProviderKey"
+                && unwrappedValue.ConstantValue is { HasValue: true, Value: string key })
             {
                 providerKey = key;
             }
 
-            if (propRef.Property.Name == "Cost" && assignment.Value.ConstantValue is { HasValue: true, Value: not null })
+            if (propRef.Property.Name is "FixedCost" or "Cost"
+                && !IsNullOrDefaultValue(unwrappedValue))
             {
-                hasCost = true;
+                hasFixedCost = true;
             }
         }
 
-        if (hasCost && providerKey != null && DynamicProviderKeys.Contains(providerKey))
+        if (hasFixedCost && providerKey != null && DynamicProviderKeys.Contains(providerKey))
         {
             context.ReportDiagnostic(Diagnostic.Create(
                 DiagnosticDescriptors.NoFixedCostOnDynamicShippingProvider,
                 objectCreation.Syntax.GetLocation(),
                 providerKey));
         }
+    }
+
+    private static bool IsNullOrDefaultValue(IOperation operation)
+    {
+        if (operation is IDefaultValueOperation)
+        {
+            return true;
+        }
+
+        return operation.ConstantValue is { HasValue: true, Value: null };
     }
 }

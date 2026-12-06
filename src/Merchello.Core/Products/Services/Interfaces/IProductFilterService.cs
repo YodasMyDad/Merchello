@@ -36,4 +36,9 @@ public interface IProductFilterService
     /// Gets filters by their IDs for batch loading (used by value converters).
     /// </summary>
     Task<List<ProductFilter>> GetFiltersByIds(IEnumerable<Guid> filterIds, CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Gets product counts per filter ID using a lightweight database aggregation query.
+    /// </summary>
+    Task<Dictionary<Guid, int>> GetProductCountsForFiltersAsync(IEnumerable<Guid> filterIds, CancellationToken cancellationToken = default);
 }

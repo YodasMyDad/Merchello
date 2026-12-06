@@ -17,14 +17,18 @@ public class TaxProviderManager(
     IProviderSettingsProtector providerSettingsProtector,
     ILogger<TaxProviderManager> logger) : ITaxProviderManager, IDisposable
 {
+    private readonly IProviderSettingsProtector _settingsProtector =
+        providerSettingsProtector ?? new PassthroughProviderSettingsProtector();
     private readonly SemaphoreSlim _cacheLock = new(1, 1);
     private volatile IReadOnlyCollection<RegisteredTaxProvider>? _cachedProviders;
     private IServiceScope? _providerScope;
-    private bool _disposed;
+    private int _disposed;
 
     public async Task<IReadOnlyCollection<RegisteredTaxProvider>> GetProvidersAsync(
         CancellationToken cancellationToken = default)
     {
+        ObjectDisposedException.ThrowIf(Volatile.Read(ref _disposed) != 0, this);
+
         var cached = _cachedProviders;
         if (cached != null)
         {
@@ -34,80 +38,94 @@ public class TaxProviderManager(
         await _cacheLock.WaitAsync(cancellationToken);
         try
         {
+            ObjectDisposedException.ThrowIf(Volatile.Read(ref _disposed) != 0, this);
+
             cached = _cachedProviders;
             if (cached != null)
             {
                 return cached;
             }
 
-            _providerScope?.Dispose();
-            _providerScope = serviceScopeFactory.CreateScope();
-
-            var providerInstances = extensionManager.GetInstances<ITaxProvider>(
-                    predicate: null,
-                    useCaching: true,
-                    serviceProvider: _providerScope.ServiceProvider)
-                .Where(p => p != null)
-                .Cast<ITaxProvider>()
-                .ToList();
-
-            using var scope = efCoreScopeProvider.CreateScope();
-            var settings = await scope.ExecuteWithContextAsync(async db =>
-                await db.ProviderConfigurations
-                    .OfType<TaxProviderSetting>()
-                    .AsNoTracking()
-                    .ToListAsync(cancellationToken));
-            scope.Complete();
-
+            var newScope = serviceScopeFactory.CreateScope();
             List<RegisteredTaxProvider> registeredProviders = [];
-            HashSet<string> aliases = new(StringComparer.OrdinalIgnoreCase);
-
-            foreach (var provider in providerInstances)
+            try
             {
-                var metadata = provider.Metadata;
-                if (string.IsNullOrWhiteSpace(metadata.Alias))
-                {
-                    logger.LogWarning(
-                        "Tax provider {ProviderType} has an empty alias and will be ignored.",
-                        provider.GetType().FullName);
-                    continue;
-                }
+                var providerInstances = extensionManager.GetInstances<ITaxProvider>(
+                        predicate: null,
+                        useCaching: true,
+                        serviceProvider: newScope.ServiceProvider)
+                    .Where(p => p != null)
+                    .Cast<ITaxProvider>()
+                    .ToList();
 
-                if (!aliases.Add(metadata.Alias))
-                {
-                    logger.LogWarning(
-                        "Duplicate tax provider alias '{Alias}' detected. Provider {ProviderType} will be skipped.",
-                        metadata.Alias,
-                        provider.GetType().FullName);
-                    continue;
-                }
+                using var scope = efCoreScopeProvider.CreateScope();
+                var settings = await scope.ExecuteWithContextAsync(async db =>
+                    await db.ProviderConfigurations
+                        .OfType<TaxProviderSetting>()
+                        .AsNoTracking()
+                        .ToListAsync(cancellationToken));
+                scope.Complete();
 
-                var setting = settings.FirstOrDefault(s =>
-                    string.Equals(s.ProviderKey, metadata.Alias, StringComparison.OrdinalIgnoreCase));
+                HashSet<string> aliases = new(StringComparer.OrdinalIgnoreCase);
 
-                try
+                foreach (var provider in providerInstances)
                 {
-                    TaxProviderConfiguration? configuration = null;
-                    if (setting != null && !string.IsNullOrWhiteSpace(setting.SettingsJson))
+                    var metadata = provider.Metadata;
+                    if (string.IsNullOrWhiteSpace(metadata.Alias))
                     {
-                        var settingsJson = DecryptSettingsJson(setting.SettingsJson);
-                        configuration = new TaxProviderConfiguration(settingsJson);
+                        logger.LogWarning(
+                            "Tax provider {ProviderType} has an empty alias and will be ignored.",
+                            provider.GetType().FullName);
+                        DisposeProvider(provider, metadata.Alias);
+                        continue;
                     }
 
-                    await provider.ConfigureAsync(configuration, cancellationToken);
-                    registeredProviders.Add(new RegisteredTaxProvider(provider, setting, configuration));
-                }
-                catch (Exception ex)
-                {
-                    logger.LogError(
-                        ex,
-                        "Failed to configure tax provider '{Alias}'. Provider will be skipped.",
-                        metadata.Alias);
-                }
-            }
+                    if (!aliases.Add(metadata.Alias))
+                    {
+                        logger.LogWarning(
+                            "Duplicate tax provider alias '{Alias}' detected. Provider {ProviderType} will be skipped.",
+                            metadata.Alias,
+                            provider.GetType().FullName);
+                        DisposeProvider(provider, metadata.Alias);
+                        continue;
+                    }
 
-            _cachedProviders = registeredProviders;
-            return registeredProviders;
+                    var setting = settings.FirstOrDefault(s =>
+                        string.Equals(s.ProviderKey, metadata.Alias, StringComparison.OrdinalIgnoreCase));
+
+                    try
+                    {
+                        TaxProviderConfiguration? configuration = null;
+                        if (setting != null && !string.IsNullOrWhiteSpace(setting.SettingsJson))
+                        {
+                            var settingsJson = DecryptSettingsJson(setting.SettingsJson);
+                            configuration = new TaxProviderConfiguration(settingsJson);
+                        }
+
+                        await provider.ConfigureAsync(configuration, cancellationToken);
+                        registeredProviders.Add(new RegisteredTaxProvider(provider, setting, configuration));
+                    }
+                    catch (Exception ex)
+                    {
+                        logger.LogError(
+                            ex,
+                            "Failed to configure tax provider '{Alias}'. Provider will be skipped.",
+                            metadata.Alias);
+                        DisposeProvider(provider, metadata.Alias);
+                    }
+                }
+
+                _providerScope?.Dispose();
+                _providerScope = newScope;
+                _cachedProviders = registeredProviders;
+                return registeredProviders;
+            }
+            catch
+            {
+                DisposeProviderList(registeredProviders);
+                newScope.Dispose();
+                throw;
+            }
         }
         finally
         {
@@ -156,43 +174,60 @@ public class TaxProviderManager(
             return false;
         }
 
-        using var scope = efCoreScopeProvider.CreateScope();
-        var success = await scope.ExecuteWithContextAsync(async db =>
+        var normalizedAlias = alias.Trim().ToLowerInvariant();
+
+        async Task<bool> PersistAsync()
         {
-            var allSettings = await db.ProviderConfigurations
-                .OfType<TaxProviderSetting>()
-                .ToListAsync(cancellationToken);
-
-            foreach (var setting in allSettings.Where(s => s.IsEnabled))
+            using var scope = efCoreScopeProvider.CreateScope();
+            var saved = await scope.ExecuteWithContextAsync(async db =>
             {
-                setting.IsEnabled = false;
-                setting.UpdateDate = DateTime.UtcNow;
-            }
+                var allSettings = await db.ProviderConfigurations
+                    .OfType<TaxProviderSetting>()
+                    .ToListAsync(cancellationToken);
 
-            var target = allSettings.FirstOrDefault(s =>
-                string.Equals(s.ProviderKey, alias, StringComparison.OrdinalIgnoreCase));
-
-            if (target == null)
-            {
-                target = new TaxProviderSetting
+                foreach (var setting in allSettings.Where(s => s.IsEnabled))
                 {
-                    ProviderKey = alias,
-                    IsEnabled = true,
-                    CreateDate = DateTime.UtcNow,
-                    UpdateDate = DateTime.UtcNow
-                };
-                db.ProviderConfigurations.Add(target);
-            }
-            else
-            {
-                target.IsEnabled = true;
-                target.UpdateDate = DateTime.UtcNow;
-            }
+                    setting.IsEnabled = false;
+                    setting.UpdateDate = DateTime.UtcNow;
+                }
 
-            await db.SaveChangesAsync(cancellationToken);
-            return true;
-        });
-        scope.Complete();
+                var target = allSettings.FirstOrDefault(s =>
+                    string.Equals(s.ProviderKey, normalizedAlias, StringComparison.OrdinalIgnoreCase));
+
+                if (target == null)
+                {
+                    target = new TaxProviderSetting
+                    {
+                        ProviderKey = normalizedAlias,
+                        IsEnabled = true,
+                        CreateDate = DateTime.UtcNow,
+                        UpdateDate = DateTime.UtcNow
+                    };
+                    db.ProviderConfigurations.Add(target);
+                }
+                else
+                {
+                    target.IsEnabled = true;
+                    target.UpdateDate = DateTime.UtcNow;
+                }
+
+                await db.SaveChangesAsync(cancellationToken);
+                return true;
+            });
+            scope.Complete();
+            return saved;
+        }
+
+        bool success;
+        try
+        {
+            success = await PersistAsync();
+        }
+        catch (DbUpdateException ex)
+        {
+            logger.LogWarning(ex, "Concurrent write detected when activating tax provider '{Alias}'. Retrying.", normalizedAlias);
+            success = await PersistAsync();
+        }
 
         if (success)
         {
@@ -212,37 +247,56 @@ public class TaxProviderManager(
             return false;
         }
 
-        using var scope = efCoreScopeProvider.CreateScope();
-        var success = await scope.ExecuteWithContextAsync(async db =>
+        var normalizedAlias = alias.Trim().ToLowerInvariant();
+        var json = new TaxProviderConfiguration(settings).ToJson();
+        var protectedJson = _settingsProtector.Protect(json);
+
+        async Task<bool> PersistAsync()
         {
-            var existing = await db.ProviderConfigurations
-                .OfType<TaxProviderSetting>()
-                .FirstOrDefaultAsync(s => s.ProviderKey == alias, cancellationToken);
-
-            var json = new TaxProviderConfiguration(settings).ToJson();
-            var protectedJson = providerSettingsProtector.Protect(json);
-
-            if (existing == null)
+            using var scope = efCoreScopeProvider.CreateScope();
+            var saved = await scope.ExecuteWithContextAsync(async db =>
             {
-                db.ProviderConfigurations.Add(new TaxProviderSetting
+                var allSettings = await db.ProviderConfigurations
+                    .OfType<TaxProviderSetting>()
+                    .ToListAsync(cancellationToken);
+
+                var existing = allSettings.FirstOrDefault(s =>
+                    string.Equals(s.ProviderKey, normalizedAlias, StringComparison.OrdinalIgnoreCase));
+
+                if (existing == null)
                 {
-                    ProviderKey = alias,
-                    SettingsJson = protectedJson,
-                    IsEnabled = false,
-                    CreateDate = DateTime.UtcNow,
-                    UpdateDate = DateTime.UtcNow
-                });
-            }
-            else
-            {
-                existing.SettingsJson = protectedJson;
-                existing.UpdateDate = DateTime.UtcNow;
-            }
+                    db.ProviderConfigurations.Add(new TaxProviderSetting
+                    {
+                        ProviderKey = normalizedAlias,
+                        SettingsJson = protectedJson,
+                        IsEnabled = false,
+                        CreateDate = DateTime.UtcNow,
+                        UpdateDate = DateTime.UtcNow
+                    });
+                }
+                else
+                {
+                    existing.SettingsJson = protectedJson;
+                    existing.UpdateDate = DateTime.UtcNow;
+                }
 
-            await db.SaveChangesAsync(cancellationToken);
-            return true;
-        });
-        scope.Complete();
+                await db.SaveChangesAsync(cancellationToken);
+                return true;
+            });
+            scope.Complete();
+            return saved;
+        }
+
+        bool success;
+        try
+        {
+            success = await PersistAsync();
+        }
+        catch (DbUpdateException ex)
+        {
+            logger.LogWarning(ex, "Concurrent write detected when saving tax provider settings for '{Alias}'. Retrying.", normalizedAlias);
+            success = await PersistAsync();
+        }
 
         if (success)
         {
@@ -273,14 +327,14 @@ public class TaxProviderManager(
 
     private string DecryptSettingsJson(string settingsJson)
     {
-        if (!providerSettingsProtector.IsProtected(settingsJson))
+        if (!_settingsProtector.IsProtected(settingsJson))
         {
             return settingsJson;
         }
 
         try
         {
-            return providerSettingsProtector.Unprotect(settingsJson);
+            return _settingsProtector.Unprotect(settingsJson);
         }
         catch (Exception ex)
         {
@@ -291,15 +345,53 @@ public class TaxProviderManager(
 
     private void RefreshCache()
     {
-        DisposeProviders();
-        _providerScope?.Dispose();
-        _providerScope = null;
-        _cachedProviders = null;
+        if (Volatile.Read(ref _disposed) != 0)
+        {
+            return;
+        }
+
+        try
+        {
+            _cacheLock.Wait();
+        }
+        catch (ObjectDisposedException)
+        {
+            return;
+        }
+
+        try
+        {
+            if (Volatile.Read(ref _disposed) != 0)
+            {
+                return;
+            }
+
+            DisposeProviders();
+            _providerScope?.Dispose();
+            _providerScope = null;
+            _cachedProviders = null;
+        }
+        finally
+        {
+            try
+            {
+                _cacheLock.Release();
+            }
+            catch (ObjectDisposedException)
+            {
+                // Ignore if disposed concurrently
+            }
+        }
     }
 
     private void DisposeProviders()
     {
-        var providers = _cachedProviders;
+        var providers = Interlocked.Exchange(ref _cachedProviders, null);
+        DisposeProviderList(providers);
+    }
+
+    private void DisposeProviderList(IReadOnlyCollection<RegisteredTaxProvider>? providers)
+    {
         if (providers == null)
         {
             return;
@@ -307,36 +399,47 @@ public class TaxProviderManager(
 
         foreach (var registered in providers)
         {
-            if (registered.Provider is not IDisposable disposable)
-            {
-                continue;
-            }
+            DisposeProvider(registered.Provider, registered.Metadata.Alias);
+        }
+    }
 
-            try
-            {
-                disposable.Dispose();
-            }
-            catch (Exception ex)
-            {
-                logger.LogWarning(ex, "Error disposing tax provider {ProviderAlias}", registered.Metadata.Alias);
-            }
+    private void DisposeProvider(ITaxProvider provider, string? providerAlias)
+    {
+        if (provider is not IDisposable disposable)
+        {
+            return;
+        }
+
+        try
+        {
+            disposable.Dispose();
+        }
+        catch (Exception ex)
+        {
+            logger.LogWarning(ex, "Error disposing tax provider {ProviderAlias}", providerAlias);
         }
     }
 
     public void Dispose()
     {
-        if (_disposed)
+        if (Interlocked.Exchange(ref _disposed, 1) != 0)
         {
             return;
         }
 
-        _disposed = true;
-
-        DisposeProviders();
-        _providerScope?.Dispose();
-        _providerScope = null;
-        _cachedProviders = null;
-        _cacheLock.Dispose();
+        _cacheLock.Wait();
+        try
+        {
+            DisposeProviders();
+            _providerScope?.Dispose();
+            _providerScope = null;
+            _cachedProviders = null;
+        }
+        finally
+        {
+            _cacheLock.Release();
+            _cacheLock.Dispose();
+        }
 
         GC.SuppressFinalize(this);
     }

@@ -21,6 +21,12 @@ export class MerchelloActionSidebarModalElement extends UmbModalBaseElement<
       if (this.data.sidebarJsModule) {
         await import(/* @vite-ignore */ this.data.sidebarJsModule);
       }
+      if (!this.isConnected) return;
+
+      if (!customElements.get(this.data.elementTag)) {
+        this._loadError = `Action UI component "${this.data.elementTag}" was not registered.`;
+        return;
+      }
 
       // Create and append the custom element
       const container = this.shadowRoot?.getElementById("action-content");
@@ -44,6 +50,7 @@ export class MerchelloActionSidebarModalElement extends UmbModalBaseElement<
 
       container.appendChild(element);
     } catch (error) {
+      if (!this.isConnected) return;
       this._loadError = `Failed to load action UI: ${error instanceof Error ? error.message : String(error)}`;
     }
   }
@@ -54,16 +61,16 @@ export class MerchelloActionSidebarModalElement extends UmbModalBaseElement<
 
   override render() {
     return html`
-      <umb-body-layout headline="Action">
+      <umb-body-layout headline=${this.data?.displayName || "Action"}>
         <div id="main">
           ${this._loadError
             ? html`<uui-box>
-                <p class="error">${this._loadError}</p>
+                <p class="error" role="alert">${this._loadError}</p>
               </uui-box>`
             : html`<div id="action-content"></div>`}
         </div>
         <div slot="actions">
-          <uui-button label="Close" @click=${this._handleClose}>Close</uui-button>
+          <uui-button look="secondary" label="Close" @click=${this._handleClose}>Close</uui-button>
         </div>
       </umb-body-layout>
     `;

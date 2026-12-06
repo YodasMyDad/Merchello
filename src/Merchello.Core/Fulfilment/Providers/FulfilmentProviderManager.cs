@@ -4,6 +4,8 @@ using Merchello.Core.Fulfilment.Providers.SupplierDirect;
 using Merchello.Core.Fulfilment.Models;
 using Merchello.Core.Fulfilment.Providers.Interfaces;
 using Merchello.Core.Shared.Reflection;
+using Merchello.Core.Tax.Providers;
+using Merchello.Core.Tax.Providers.Interfaces;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
@@ -20,16 +22,21 @@ public class FulfilmentProviderManager(
     IServiceScopeFactory serviceScopeFactory,
     IEFCoreScopeProvider<MerchelloDbContext> efCoreScopeProvider,
     IOptions<FulfilmentSettings> settings,
-    ILogger<FulfilmentProviderManager> logger) : IFulfilmentProviderManager, IDisposable
+    ILogger<FulfilmentProviderManager> logger,
+    IProviderSettingsProtector? providerSettingsProtector = null) : IFulfilmentProviderManager, IDisposable
 {
     private readonly FulfilmentSettings _settings = settings.Value;
+    private readonly IProviderSettingsProtector _settingsProtector =
+        providerSettingsProtector ?? new PassthroughProviderSettingsProtector();
     private readonly SemaphoreSlim _cacheLock = new(1, 1);
     private volatile IReadOnlyCollection<RegisteredFulfilmentProvider>? _cachedProviders;
     private IServiceScope? _providerScope;
-    private bool _disposed;
+    private int _disposed;
 
     public async Task<IReadOnlyCollection<RegisteredFulfilmentProvider>> GetProvidersAsync(CancellationToken cancellationToken = default)
     {
+        ObjectDisposedException.ThrowIf(Volatile.Read(ref _disposed) != 0, this);
+
         var cached = _cachedProviders;
         if (cached != null)
         {
@@ -39,6 +46,8 @@ public class FulfilmentProviderManager(
         await _cacheLock.WaitAsync(cancellationToken);
         try
         {
+            ObjectDisposedException.ThrowIf(Volatile.Read(ref _disposed) != 0, this);
+
             cached = _cachedProviders;
             if (cached != null)
             {
@@ -46,69 +55,87 @@ public class FulfilmentProviderManager(
             }
 
             // Create a scope that lives as long as the cached providers
-            _providerScope?.Dispose();
-            _providerScope = serviceScopeFactory.CreateScope();
-
-            var providerInstances = extensionManager.GetInstances<IFulfilmentProvider>(
-                    predicate: null,
-                    useCaching: true,
-                    serviceProvider: _providerScope.ServiceProvider)
-                .Where(p => p != null)
-                .Cast<IFulfilmentProvider>()
-                .ToList();
-
-            using var scope = efCoreScopeProvider.CreateScope();
-            var configurations = await scope.ExecuteWithContextAsync(async db =>
-                await db.ProviderConfigurations
-                    .OfType<FulfilmentProviderConfiguration>()
-                    .AsNoTracking()
-                    .ToListAsync(cancellationToken));
-            scope.Complete();
-
+            var newScope = serviceScopeFactory.CreateScope();
             List<RegisteredFulfilmentProvider> registeredProviders = [];
-            HashSet<string> keys = new(StringComparer.OrdinalIgnoreCase);
-
-            foreach (var provider in providerInstances)
+            try
             {
-                var metadata = provider.Metadata;
-                if (string.IsNullOrWhiteSpace(metadata.Key))
+                var providerInstances = extensionManager.GetInstances<IFulfilmentProvider>(
+                        predicate: null,
+                        useCaching: true,
+                        serviceProvider: newScope.ServiceProvider)
+                    .Where(p => p != null)
+                    .Cast<IFulfilmentProvider>()
+                    .ToList();
+
+                using var scope = efCoreScopeProvider.CreateScope();
+                var configurations = await scope.ExecuteWithContextAsync(async db =>
+                    await db.ProviderConfigurations
+                        .OfType<FulfilmentProviderConfiguration>()
+                        .AsNoTracking()
+                        .ToListAsync(cancellationToken));
+                scope.Complete();
+
+                HashSet<string> keys = new(StringComparer.OrdinalIgnoreCase);
+
+                foreach (var provider in providerInstances)
                 {
-                    logger.LogWarning("Fulfilment provider {ProviderType} has an empty metadata key and will be ignored.", provider.GetType().FullName);
-                    continue;
+                    var metadata = provider.Metadata;
+                    if (string.IsNullOrWhiteSpace(metadata.Key))
+                    {
+                        logger.LogWarning("Fulfilment provider {ProviderType} has an empty metadata key and will be ignored.", provider.GetType().FullName);
+                        DisposeProvider(provider, metadata.Key);
+                        continue;
+                    }
+
+                    if (!keys.Add(metadata.Key))
+                    {
+                        logger.LogWarning("Duplicate fulfilment provider key '{ProviderKey}' detected. Provider {ProviderType} will be skipped.", metadata.Key, provider.GetType().FullName);
+                        DisposeProvider(provider, metadata.Key);
+                        continue;
+                    }
+
+                    if (!IsFeatureEnabled(metadata.Key))
+                    {
+                        logger.LogDebug(
+                            "Skipping fulfilment provider {ProviderKey} because its feature flag is disabled.",
+                            metadata.Key);
+                        DisposeProvider(provider, metadata.Key);
+                        continue;
+                    }
+
+                    var configuration = configurations.FirstOrDefault(cfg =>
+                        string.Equals(cfg.ProviderKey, metadata.Key, StringComparison.OrdinalIgnoreCase));
+
+                    try
+                    {
+                        if (configuration != null && !string.IsNullOrWhiteSpace(configuration.SettingsJson))
+                        {
+                            configuration.SettingsJson = UnprotectSettingsJson(configuration.SettingsJson);
+                        }
+
+                        await provider.ConfigureAsync(configuration, cancellationToken);
+                    }
+                    catch (Exception ex)
+                    {
+                        logger.LogError(ex, "Failed to configure fulfilment provider {ProviderKey}. Provider will be skipped.", metadata.Key);
+                        DisposeProvider(provider, metadata.Key);
+                        continue;
+                    }
+
+                    registeredProviders.Add(new RegisteredFulfilmentProvider(provider, configuration));
                 }
 
-                if (!keys.Add(metadata.Key))
-                {
-                    logger.LogWarning("Duplicate fulfilment provider key '{ProviderKey}' detected. Provider {ProviderType} will be skipped.", metadata.Key, provider.GetType().FullName);
-                    continue;
-                }
-
-                if (!IsFeatureEnabled(metadata.Key))
-                {
-                    logger.LogDebug(
-                        "Skipping fulfilment provider {ProviderKey} because its feature flag is disabled.",
-                        metadata.Key);
-                    continue;
-                }
-
-                var configuration = configurations.FirstOrDefault(cfg =>
-                    string.Equals(cfg.ProviderKey, metadata.Key, StringComparison.OrdinalIgnoreCase));
-
-                try
-                {
-                    await provider.ConfigureAsync(configuration, cancellationToken);
-                }
-                catch (Exception ex)
-                {
-                    logger.LogError(ex, "Failed to configure fulfilment provider {ProviderKey}. Provider will be skipped.", metadata.Key);
-                    continue;
-                }
-
-                registeredProviders.Add(new RegisteredFulfilmentProvider(provider, configuration));
+                _providerScope?.Dispose();
+                _providerScope = newScope;
+                _cachedProviders = registeredProviders;
+                return registeredProviders;
             }
-
-            _cachedProviders = registeredProviders;
-            return registeredProviders;
+            catch
+            {
+                DisposeProviderList(registeredProviders);
+                newScope.Dispose();
+                throw;
+            }
         }
         finally
         {
@@ -157,36 +184,82 @@ public class FulfilmentProviderManager(
 
     public async Task<FulfilmentProviderConfiguration> SaveConfigurationAsync(FulfilmentProviderConfiguration configuration, CancellationToken cancellationToken = default)
     {
-        using var scope = efCoreScopeProvider.CreateScope();
+        var normalizedKey = configuration.ProviderKey.Trim().ToLowerInvariant();
+        var plaintextSettings = UnprotectSettingsJson(configuration.SettingsJson);
+        var protectedSettings = ProtectSettingsJson(plaintextSettings);
 
-        var result = await scope.ExecuteWithContextAsync(async db =>
+        async Task<FulfilmentProviderConfiguration> PersistAsync()
         {
-            var existing = await db.ProviderConfigurations
-                .OfType<FulfilmentProviderConfiguration>()
-                .FirstOrDefaultAsync(c => c.Id == configuration.Id, cancellationToken);
+            using var scope = efCoreScopeProvider.CreateScope();
 
-            if (existing != null)
+            var saved = await scope.ExecuteWithContextAsync(async db =>
             {
-                existing.DisplayName = configuration.DisplayName;
-                existing.IsEnabled = configuration.IsEnabled;
-                existing.InventorySyncMode = configuration.InventorySyncMode;
-                existing.SettingsJson = configuration.SettingsJson;
-                existing.SortOrder = configuration.SortOrder;
-                existing.UpdateDate = DateTime.UtcNow;
+                var allConfigs = await db.ProviderConfigurations
+                    .OfType<FulfilmentProviderConfiguration>()
+                    .ToListAsync(cancellationToken);
+
+                var existing = allConfigs.FirstOrDefault(c => c.Id == configuration.Id)
+                    ?? allConfigs.FirstOrDefault(c =>
+                        string.Equals(c.ProviderKey, normalizedKey, StringComparison.OrdinalIgnoreCase));
+
+                if (existing != null)
+                {
+                    existing.DisplayName = configuration.DisplayName;
+                    existing.IsEnabled = configuration.IsEnabled;
+                    existing.InventorySyncMode = configuration.InventorySyncMode;
+                    existing.SettingsJson = protectedSettings;
+                    existing.SortOrder = configuration.SortOrder;
+                    existing.UpdateDate = DateTime.UtcNow;
+                    await db.SaveChangesAsync(cancellationToken);
+                    return existing;
+                }
+
+                var entityToAdd = new FulfilmentProviderConfiguration
+                {
+                    Id = configuration.Id,
+                    ProviderKey = normalizedKey,
+                    DisplayName = configuration.DisplayName,
+                    IsEnabled = configuration.IsEnabled,
+                    InventorySyncMode = configuration.InventorySyncMode,
+                    SettingsJson = protectedSettings,
+                    SortOrder = configuration.SortOrder,
+                    CreateDate = DateTime.UtcNow,
+                    UpdateDate = DateTime.UtcNow
+                };
+                db.ProviderConfigurations.Add(entityToAdd);
                 await db.SaveChangesAsync(cancellationToken);
-                return existing;
-            }
+                return entityToAdd;
+            });
 
-            configuration.CreateDate = DateTime.UtcNow;
-            configuration.UpdateDate = DateTime.UtcNow;
-            db.ProviderConfigurations.Add(configuration);
-            await db.SaveChangesAsync(cancellationToken);
-            return configuration;
-        });
+            scope.Complete();
+            return saved;
+        }
 
-        scope.Complete();
+        FulfilmentProviderConfiguration result;
+        try
+        {
+            result = await PersistAsync();
+        }
+        catch (DbUpdateException ex)
+        {
+            logger.LogWarning(ex, "Concurrent write detected when saving fulfilment provider '{ProviderKey}'. Retrying as update.", normalizedKey);
+            result = await PersistAsync();
+        }
+
         ClearCache();
-        return result;
+
+        return new FulfilmentProviderConfiguration
+        {
+            Id = result.Id,
+            ProviderKey = result.ProviderKey,
+            DisplayName = result.DisplayName,
+            IsEnabled = result.IsEnabled,
+            InventorySyncMode = result.InventorySyncMode,
+            SettingsJson = plaintextSettings,
+            SortOrder = result.SortOrder,
+            CreateDate = result.CreateDate,
+            UpdateDate = result.UpdateDate
+        };
     }
 
     public async Task<bool> SetProviderEnabledAsync(Guid configurationId, bool enabled, CancellationToken cancellationToken = default)
@@ -273,42 +346,113 @@ public class FulfilmentProviderManager(
 
     public void ClearCache()
     {
-        DisposeProviders();
-        _providerScope?.Dispose();
-        _providerScope = null;
+        if (Volatile.Read(ref _disposed) != 0) return;
+
+        try
+        {
+            _cacheLock.Wait();
+        }
+        catch (ObjectDisposedException)
+        {
+            return;
+        }
+
+        try
+        {
+            if (Volatile.Read(ref _disposed) != 0) return;
+            DisposeProviders();
+            _providerScope?.Dispose();
+            _providerScope = null;
+        }
+        finally
+        {
+            try
+            {
+                _cacheLock.Release();
+            }
+            catch (ObjectDisposedException)
+            {
+                // Ignore if disposed concurrently
+            }
+        }
+    }
+
+    private string? ProtectSettingsJson(string? settingsJson)
+    {
+        if (string.IsNullOrWhiteSpace(settingsJson))
+        {
+            return settingsJson;
+        }
+
+        return _settingsProtector.Protect(settingsJson);
+    }
+
+    private string? UnprotectSettingsJson(string? settingsJson)
+    {
+        if (string.IsNullOrWhiteSpace(settingsJson) || !_settingsProtector.IsProtected(settingsJson))
+        {
+            return settingsJson;
+        }
+
+        try
+        {
+            return _settingsProtector.Unprotect(settingsJson);
+        }
+        catch (Exception ex)
+        {
+            logger.LogError(ex, "Failed to decrypt fulfilment provider settings payload.");
+            throw;
+        }
     }
 
     private void DisposeProviders()
     {
         // Atomically exchange to prevent double-dispose if called concurrently
         var providers = Interlocked.Exchange(ref _cachedProviders, null);
+        DisposeProviderList(providers);
+    }
+
+    private void DisposeProviderList(IReadOnlyCollection<RegisteredFulfilmentProvider>? providers)
+    {
         if (providers == null) return;
 
         foreach (var registered in providers)
         {
-            if (registered.Provider is IDisposable disposable)
+            DisposeProvider(registered.Provider, registered.Metadata.Key);
+        }
+    }
+
+    private void DisposeProvider(IFulfilmentProvider provider, string? providerKey)
+    {
+        if (provider is IDisposable disposable)
+        {
+            try
             {
-                try
-                {
-                    disposable.Dispose();
-                }
-                catch (Exception ex)
-                {
-                    logger.LogWarning(ex, "Error disposing fulfilment provider {ProviderKey}", registered.Metadata.Key);
-                }
+                disposable.Dispose();
+            }
+            catch (Exception ex)
+            {
+                logger.LogWarning(ex, "Error disposing fulfilment provider {ProviderKey}", providerKey);
             }
         }
     }
 
     public void Dispose()
     {
-        if (_disposed) return;
-        _disposed = true;
+        if (Interlocked.Exchange(ref _disposed, 1) != 0) return;
 
-        DisposeProviders();
-        _providerScope?.Dispose();
-        _providerScope = null;
-        _cacheLock.Dispose();
+        _cacheLock.Wait();
+        try
+        {
+            DisposeProviders();
+            _providerScope?.Dispose();
+            _providerScope = null;
+        }
+        finally
+        {
+            _cacheLock.Release();
+            _cacheLock.Dispose();
+        }
 
         GC.SuppressFinalize(this);
     }

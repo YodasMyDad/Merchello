@@ -1,16 +1,30 @@
 # Background Jobs
 
-Merchello runs several background jobs that handle tasks like sending emails, polling fulfillment providers, refreshing exchange rates, and cleaning up old data. These jobs start automatically when your site boots and run on configurable intervals.
-
----
+Merchello registers **15 hosted `BackgroundService` workers** in [`Startup.cs`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello/Startup.cs) that start automatically with the host. All database-accessing workers gate execution through `HostedServiceRuntimeGate` — waiting for Umbraco `RuntimeLevel.Run` (plus an initial migration delay), skipping cycles during seed-data installation where applicable, and retrying transient SQLite lock contention.
 
 ## Job Inventory
 
-### Outbound Delivery
+| Job | Schedule / Interval | Config Section | Responsibility |
+| --- | --- | --- | --- |
+| `OutboundDeliveryJob` | `DeliveryIntervalSeconds` (`10s`, min `5s`) | `Merchello:Webhooks`, `Merchello:Email` | Processes pending/retrying webhooks & emails; purges expired delivery logs |
+| `FulfilmentPollingJob` | `PollingIntervalMinutes` (`15m`) | `Merchello:Fulfilment` | Polls 3PL providers for order/shipment status updates |
+| `FulfilmentRetryJob` | Fixed `1m` | `Merchello:Fulfilment` | Retries failed 3PL order submissions with configured backoff |
+| `FulfilmentCleanupJob` | Fixed `24h` | `Merchello:Fulfilment` | Purges expired `FulfilmentSyncLog` and `FulfilmentWebhookLog` rows |
+| `AbandonedCheckoutDetectionJob` | `CheckIntervalMinutes` (`15m`) | `Merchello:AbandonedCheckout` *(or `Merchello:Checkout:AbandonedCart`)* | Marks abandoned carts, triggers 3-stage recovery emails, expires old tokens |
+| `ProductFeedRefreshJob` | `RefreshIntervalHours` (`3h`) | `Merchello:ProductFeeds` | Rebuilds enabled Google Shopping product & promotion XML feeds |
+| `ProductSyncWorkerJob` | `WorkerIntervalSeconds` (`10s`) | `Merchello:ProductSync` | Processes queued CSV product import/export runs |
+| `ProductSyncCleanupJob` | Fixed `24h` | `Merchello:ProductSync` | Purges expired product sync runs and CSV artifact files |
+| `InvoiceReminderJob` | `CheckIntervalHours` (`24h`) | `Merchello:Invoices:Reminders` | Dispatches due-soon (`InvoiceReminderNotification`) and overdue (`InvoiceOverdueNotification`) alerts |
+| `ExchangeRateRefreshJob` | `RefreshIntervalMinutes` (`60m`) | `Merchello:ExchangeRates` | Refreshes currency rates from active provider; publishes refresh/failure notifications |
+| `DiscountStatusJob` | Fixed `1m` | *(none)* | Transitions discounts `Scheduled -> Active` and `Active -> Expired` |
+| `UpsellStatusJob` | Fixed `1m` status / `1h` cleanup | `Merchello:Upsells` | Transitions upsell rules `Scheduled -> Active -> Expired`; purges old `UpsellEvent` rows |
+| `EmailAttachmentCleanupJob` | Fixed `6h` | `Merchello:Email` | Deletes orphaned email attachment temp folders past retention |
+| `UcpSigningKeyRotationJob` | Fixed `24h` check | `Merchello:Protocols:Ucp` | Rotates Universal Commerce Protocol (UCP) ES256 signing keys per policy |
+| `PresenceCleanupHostedService` | Fixed `30s` (`45s` max age) | *(none)* | Sweeps stale in-memory SignalR backoffice editing-presence records and broadcasts updates |
 
-**OutboundDeliveryJob** -- Processes pending webhook and email deliveries. Handles retries for failed deliveries and cleans up old delivery logs based on retention settings.
+## Configuration Defaults
 
-Configured via `Merchello:Webhooks` and `Merchello:Email`:
+All configurable background job settings in `appsettings.json` (showing defaults):
 
 ```json
 {
@@ -24,41 +38,16 @@ Configured via `Merchello:Webhooks` and `Merchello:Email`:
     "Email": {
       "MaxRetries": 3,
       "RetryDelaysSeconds": [60, 300, 900],
-      "DeliveryRetentionDays": 30
-    }
-  }
-}
-```
-
-### Fulfillment
-
-**FulfilmentPollingJob** -- Polls 3PL providers for order status updates at a configurable interval.
-
-**FulfilmentRetryJob** -- Retries failed fulfillment submissions with exponential backoff.
-
-**FulfilmentCleanupJob** -- Cleans up old sync logs and webhook logs based on retention settings.
-
-```json
-{
-  "Merchello": {
+      "DeliveryRetentionDays": 30,
+      "AttachmentRetentionHours": 72
+    },
     "Fulfilment": {
       "PollingIntervalMinutes": 15,
       "MaxRetryAttempts": 5,
       "RetryDelaysMinutes": [5, 15, 30, 60, 120],
       "SyncLogRetentionDays": 30,
       "WebhookLogRetentionDays": 7
-    }
-  }
-}
-```
-
-### Abandoned Checkout Recovery
-
-**AbandonedCheckoutDetectionJob** -- Detects abandoned checkouts, schedules recovery emails, and expires old recovery tokens.
-
-```json
-{
-  "Merchello": {
+    },
     "AbandonedCheckout": {
       "CheckIntervalMinutes": 15,
       "AbandonmentThresholdHours": 1.0,
@@ -67,128 +56,58 @@ Configured via `Merchello:Webhooks` and `Merchello:Email`:
       "FinalEmailDelayHours": 48,
       "MaxRecoveryEmails": 3,
       "RecoveryExpiryDays": 30
-    }
-  }
-}
-```
-
-### Product Feeds
-
-**ProductFeedRefreshJob** -- Periodically rebuilds all enabled Google Shopping feeds to keep product and promotion data current.
-
-```json
-{
-  "Merchello": {
+    },
     "ProductFeeds": {
       "AutoRefreshEnabled": true,
       "RefreshIntervalHours": 3
-    }
-  }
-}
-```
-
-Set `AutoRefreshEnabled` to `false` to disable automatic feed rebuilds entirely.
-
-### Product Sync
-
-**ProductSyncWorkerJob** -- Processes product import/export operations from the sync queue.
-
-**ProductSyncCleanupJob** -- Cleans up completed and expired sync records.
-
-```json
-{
-  "Merchello": {
+    },
     "ProductSync": {
       "WorkerIntervalSeconds": 10,
       "RunRetentionDays": 90,
       "ArtifactRetentionDays": 30
-    }
-  }
-}
-```
-
-### Invoice Reminders
-
-**InvoiceReminderJob** -- Sends payment reminders before due dates and overdue notifications for unpaid invoices.
-
-```json
-{
-  "Merchello": {
-    "InvoiceReminders": {
-      "CheckIntervalHours": 24,
-      "ReminderDaysBeforeDue": 7,
-      "OverdueReminderIntervalDays": 7,
-      "MaxOverdueReminders": 3
-    }
-  }
-}
-```
-
-### Exchange Rate Refresh
-
-**ExchangeRateRefreshJob** -- Refreshes currency exchange rates from your configured provider at a regular interval.
-
-```json
-{
-  "Merchello": {
+    },
+    "Invoices": {
+      "Reminders": {
+        "CheckIntervalHours": 24,
+        "ReminderDaysBeforeDue": 7,
+        "OverdueReminderIntervalDays": 7,
+        "MaxOverdueReminders": 3
+      }
+    },
     "ExchangeRates": {
       "RefreshIntervalMinutes": 60
-    }
-  }
-}
-```
-
-### Status Management
-
-**DiscountStatusJob** -- Checks every minute for discounts whose scheduled end date has passed and transitions them from Active to Expired. Also activates scheduled discounts whose start date has arrived. This job runs on a fixed 1-minute interval and is not configurable.
-
-**UpsellStatusJob** -- Transitions upsell rules from Active to Expired when their end date passes. Also cleans up old analytics events based on the retention setting.
-
-```json
-{
-  "Merchello": {
+    },
     "Upsells": {
       "EventRetentionDays": 90
+    },
+    "Protocols": {
+      "Ucp": {
+        "SigningKeyRotationDays": 90
+      }
     }
   }
 }
 ```
 
-### Email Attachment Cleanup
+### Key Toggles & Notes
 
-**EmailAttachmentCleanupJob** -- Removes orphaned email attachment files after the retention period.
+- **Disable feed auto-refresh:** Set `Merchello:ProductFeeds:AutoRefreshEnabled` to `false`.
+- **Disable UCP key rotation:** Set `Merchello:Protocols:Ucp:SigningKeyRotationDays` to `0` (or negative).
+- **Abandoned checkout binding:** `Startup.cs` binds `Merchello:AbandonedCheckout` and also honors legacy `Merchello:Checkout:AbandonedCart`.
 
-```json
-{
-  "Merchello": {
-    "Email": {
-      "AttachmentRetentionHours": 72
-    }
-  }
-}
-```
+## Monitoring & Runtime Behavior
 
-### Signing Key Rotation
+Jobs log via the standard .NET `ILogger` pipeline:
 
-**UcpSigningKeyRotationJob** -- Rotates ES256 signing keys used for UCP (Umbraco Commerce Protocol) webhook authentication. This runs automatically and requires no configuration.
-
----
-
-## Monitoring
-
-Background jobs log their activity through the standard .NET logging pipeline. Key log messages to watch for:
-
-- **Startup**: `{JobName} started with {Interval}` -- Confirms the job is running with its configured interval.
-- **Errors**: `Error in {JobName}` -- A job iteration failed. The job will retry on the next cycle.
-- **Activity**: Job-specific messages like `Polled {Count} orders from {Provider}` or `Cleaned up {Count} delivery records`.
-
-All errors are logged at the `Error` level. Consider setting up log alerts for recurring errors from background jobs to catch issues early.
-
----
+- **Startup & shutdown (`Information`):** Confirms job start, configured interval/retention, and graceful stop.
+- **Activity (`Information` / `Debug`):** Per-cycle counts (polled orders, cleaned records, rotated keys).
+- **Failures (`Error`):** Logged per cycle without terminating the hosted service; the job retries on its next timer tick. Set up alerts on recurring `Error` logs from `Merchello.*` job categories.
 
 ## Related Topics
 
-- [Fulfillment System](../fulfilment/fulfilment-overview.md)
+- [Fulfilment System](../fulfilment/fulfilment-overview.md)
 - [Email System](../email/email-overview.md)
 - [Outbound Webhooks](../webhooks/webhooks-overview.md)
 - [Product Feeds](../product-feeds/product-feeds-overview.md)
+- [Internal Events, Jobs & Caching Reference](https://github.com/YodasMyDad/Merchello/blob/main/docs/internal/events-jobs-caching.md)
+- [Internal EF Core & HostedServiceRuntimeGate Notes](https://github.com/YodasMyDad/Merchello/blob/main/docs/internal/ef-core-and-migrations.md)

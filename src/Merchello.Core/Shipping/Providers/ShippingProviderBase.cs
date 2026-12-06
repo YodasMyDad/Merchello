@@ -170,7 +170,7 @@ public abstract class ShippingProviderBase : IShippingProvider
             return sl;
         }
 
-        var markedUpCost = sl.TotalCost * (1 + (markupPercent / 100m));
+        var markedUpCost = Math.Max(0m, sl.TotalCost * (1 + (markupPercent / 100m)));
         var roundingCurrency = !string.IsNullOrWhiteSpace(sl.CurrencyCode)
             ? sl.CurrencyCode
             : currencyCode ?? string.Empty;

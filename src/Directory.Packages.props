@@ -1,0 +1,74 @@
+<Project>
+
+  <PropertyGroup>
+    <!-- Merchello.Site is copied verbatim into Merchello.StarterSite.Template as a standalone project,
+         so it must keep explicit inline PackageReference versions. -->
+    <ManagePackageVersionsCentrally Condition="'$(MSBuildProjectName)' != 'Merchello.Site' AND '$(MSBuildProjectName)' != 'Merchello.StarterSite.Template'">true</ManagePackageVersionsCentrally>
+    <UmbracoCmsPackageVersion Condition="'$(UmbracoCmsPackageVersion)' == ''">[17.4.0, 18.0.0)</UmbracoCmsPackageVersion>
+    <UmbracoAiPackageVersion Condition="'$(UmbracoAiPackageVersion)' == ''">[17.9.0, 18.0.0)</UmbracoAiPackageVersion>
+  </PropertyGroup>
+
+  <!-- Umbraco CMS v17 (bounded major range matching Umbraco enterprise package standards; 17.4.0+ for shareUmbracoConnection) -->
+  <ItemGroup>
+    <PackageVersion Include="Umbraco.Cms.Core" Version="$(UmbracoCmsPackageVersion)" />
+    <PackageVersion Include="Umbraco.Cms.Persistence.EFCore" Version="$(UmbracoCmsPackageVersion)" />
+    <PackageVersion Include="Umbraco.Cms.Web.Website" Version="$(UmbracoCmsPackageVersion)" />
+    <PackageVersion Include="Umbraco.Cms.Web.Common" Version="$(UmbracoCmsPackageVersion)" />
+    <PackageVersion Include="Umbraco.Cms.Api.Common" Version="$(UmbracoCmsPackageVersion)" />
+    <PackageVersion Include="Umbraco.Cms.Api.Management" Version="$(UmbracoCmsPackageVersion)" />
+  </ItemGroup>
+
+  <!-- Umbraco.AI v17 (companion package Umbraco.Community.Merchello.AI) -->
+  <ItemGroup>
+    <PackageVersion Include="Umbraco.AI.Core" Version="$(UmbracoAiPackageVersion)" />
+  </ItemGroup>
+
+  <!-- Entity Framework Core & Microsoft Extensions (.NET 10) -->
+  <ItemGroup>
+    <PackageVersion Include="Microsoft.EntityFrameworkCore.Design" Version="10.0.15" />
+    <PackageVersion Include="Microsoft.EntityFrameworkCore.Sqlite" Version="10.0.15" />
+    <PackageVersion Include="Microsoft.EntityFrameworkCore.SqlServer" Version="10.0.15" />
+  </ItemGroup>
+
+  <!-- Core Libraries -->
+  <ItemGroup>
+    <PackageVersion Include="HtmlSanitizer" Version="11.0.75" />
+    <PackageVersion Include="FluentValidation" Version="12.2.0" />
+    <PackageVersion Include="Humanizer" Version="3.0.10" />
+    <!-- RFC 8941 Structured Field Values parsing for UCP-Agent headers -->
+    <PackageVersion Include="StructuredFieldValues" Version="0.8.1" />
+    <!-- PDF Generation (MIT licensed, free for commercial use; 6.5.0+ switched to AGPL-3.0-only) -->
+    <PackageVersion Include="PDFsharp" Version="6.2.4" />
+    <!-- MJML Email Template Compilation -->
+    <PackageVersion Include="Mjml.Net" Version="4.15.0" />
+  </ItemGroup>
+
+  <!-- Provider SDKs -->
+  <ItemGroup>
+    <PackageVersion Include="Avalara.AvaTax" Version="26.11.1" />
+    <PackageVersion Include="Amazon.Pay.API.SDK" Version="2.8.0" />
+    <PackageVersion Include="Braintree" Version="5.42.0" />
+    <PackageVersion Include="PayPalServerSDK" Version="2.4.0" />
+    <PackageVersion Include="Stripe.net" Version="52.4.2" />
+    <!-- FTP/SFTP for Supplier Direct fulfilment provider -->
+    <PackageVersion Include="FluentFTP" Version="55.1.0" />
+    <PackageVersion Include="SSH.NET" Version="2026.0.1" />
+  </ItemGroup>
+
+  <!-- Analyzers -->
+  <ItemGroup>
+    <PackageVersion Include="Microsoft.CodeAnalysis.Analyzers" Version="3.11.0" />
+    <PackageVersion Include="Microsoft.CodeAnalysis.CSharp" Version="5.0.0" />
+  </ItemGroup>
+
+  <!-- Testing -->
+  <ItemGroup>
+    <PackageVersion Include="Microsoft.NET.Test.Sdk" Version="18.12.0" />
+    <PackageVersion Include="xunit" Version="2.9.3" />
+    <PackageVersion Include="xunit.runner.visualstudio" Version="4.0.2" />
+    <PackageVersion Include="coverlet.collector" Version="10.1.1" />
+    <PackageVersion Include="Moq" Version="4.21.0" />
+    <PackageVersion Include="Shouldly" Version="4.3.0" />
+  </ItemGroup>
+
+</Project>

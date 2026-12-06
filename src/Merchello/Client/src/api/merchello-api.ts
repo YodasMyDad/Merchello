@@ -33,6 +33,115 @@ async function getHeaders(): Promise<HeadersInit> {
   return headers;
 }
 
+async function extractApiErrorMessage(response: Response): Promise<string> {
+  const fallback = `HTTP ${response.status}: ${response.statusText}`;
+  let rawText = '';
+  try {
+    rawText = (await response.text()).trim();
+  } catch {
+    return fallback;
+  }
+
+  if (!rawText) {
+    return fallback;
+  }
+
+  try {
+    const parsed: unknown = JSON.parse(rawText);
+    if (typeof parsed === 'string') {
+      return parsed.trim() || fallback;
+    }
+
+    if (parsed && typeof parsed === 'object') {
+      const obj = parsed as Record<string, unknown>;
+
+      if (typeof obj.errorMessage === 'string' && obj.errorMessage.trim()) {
+        return obj.errorMessage.trim();
+      }
+      if (typeof obj.error === 'string' && obj.error.trim()) {
+        return obj.error.trim();
+      }
+      if (typeof obj.message === 'string' && obj.message.trim()) {
+        return obj.message.trim();
+      }
+      if (Array.isArray(obj.messages) && obj.messages.length > 0) {
+        const extracted = obj.messages
+          .map((item) => {
+            if (typeof item === 'string') return item.trim();
+            if (item && typeof item === 'object' && typeof (item as Record<string, unknown>).message === 'string') {
+              return ((item as Record<string, unknown>).message as string).trim();
+            }
+            return '';
+          })
+          .filter(Boolean);
+        if (extracted.length > 0) {
+          return extracted.join('; ');
+        }
+      }
+      if (obj.errors && typeof obj.errors === 'object' && !Array.isArray(obj.errors)) {
+        const validationMessages: string[] = [];
+        for (const value of Object.values(obj.errors as Record<string, unknown>)) {
+          if (Array.isArray(value)) {
+            for (const entry of value) {
+              if (typeof entry === 'string' && entry.trim()) {
+                validationMessages.push(entry.trim());
+              }
+            }
+          } else if (typeof value === 'string' && value.trim()) {
+            validationMessages.push(value.trim());
+          }
+        }
+        if (validationMessages.length > 0) {
+          return validationMessages.join(' ');
+        }
+      }
+      if (Array.isArray(obj.errors) && obj.errors.length > 0) {
+        const extracted = obj.errors
+          .filter((entry): entry is string => typeof entry === 'string' && entry.trim().length > 0)
+          .map((entry) => entry.trim());
+        if (extracted.length > 0) {
+          return extracted.join('; ');
+        }
+      }
+      if (typeof obj.detail === 'string' && obj.detail.trim()) {
+        return obj.detail.trim();
+      }
+      if (typeof obj.title === 'string' && obj.title.trim()) {
+        return obj.title.trim();
+      }
+    }
+  } catch {
+    // Plain text response body
+  }
+
+  return rawText;
+}
+
+function extractFilenameFromContentDisposition(
+  contentDisposition: string | null,
+  fallback: string
+): string {
+  if (!contentDisposition) {
+    return fallback;
+  }
+
+  const rfc5987Match = contentDisposition.match(/filename\*\s*=\s*(?:UTF-8''|utf-8'')([^;\n]+)/i);
+  if (rfc5987Match?.[1]) {
+    try {
+      const decoded = decodeURIComponent(rfc5987Match[1].trim().replace(/^["']|["']$/g, ''));
+      if (decoded) {
+        return decoded;
+      }
+    } catch {
+      // Fall back to standard filename parameter
+    }
+  }
+
+  const standardMatch = contentDisposition.match(/filename\s*=\s*(?:"([^"]+)"|'([^']+)'|([^;\n]+))/i);
+  const candidate = (standardMatch?.[1] || standardMatch?.[2] || standardMatch?.[3] || '').trim();
+  return candidate || fallback;
+}
+
 async function apiGet<T>(endpoint: string): Promise<{ data?: T; error?: Error }> {
   try {
     const headers = await getHeaders();
@@ -44,7 +153,8 @@ async function apiGet<T>(endpoint: string): Promise<{ data?: T; error?: Error }>
     });
 
     if (!response.ok) {
-      return { error: new Error(`HTTP ${response.status}: ${response.statusText}`) };
+      const message = await extractApiErrorMessage(response);
+      return { error: new Error(message) };
     }
 
     // Handle both JSON and plain text responses
@@ -73,8 +183,8 @@ async function apiPost<T>(endpoint: string, body?: unknown): Promise<{ data?: T;
     });
 
     if (!response.ok) {
-      const errorText = await response.text();
-      return { error: new Error(errorText || `HTTP ${response.status}: ${response.statusText}`) };
+      const message = await extractApiErrorMessage(response);
+      return { error: new Error(message) };
     }
 
     const contentType = response.headers.get('content-type') || '';
@@ -104,8 +214,8 @@ async function apiPostMultipart<T>(endpoint: string, formData: FormData): Promis
     });
 
     if (!response.ok) {
-      const errorText = await response.text();
-      return { error: new Error(errorText || `HTTP ${response.status}: ${response.statusText}`) };
+      const message = await extractApiErrorMessage(response);
+      return { error: new Error(message) };
     }
 
     const contentType = response.headers.get('content-type') || '';
@@ -131,8 +241,8 @@ async function apiPut<T>(endpoint: string, body?: unknown): Promise<{ data?: T; 
     });
 
     if (!response.ok) {
-      const errorText = await response.text();
-      return { error: new Error(errorText || `HTTP ${response.status}: ${response.statusText}`) };
+      const message = await extractApiErrorMessage(response);
+      return { error: new Error(message) };
     }
 
     const contentType = response.headers.get('content-type') || '';
@@ -146,7 +256,7 @@ async function apiPut<T>(endpoint: string, body?: unknown): Promise<{ data?: T; 
   }
 }
 
-async function apiDelete(endpoint: string): Promise<{ error?: Error }> {
+async function apiDelete<T = void>(endpoint: string, body?: unknown): Promise<{ data?: T; error?: Error }> {
   try {
     const headers = await getHeaders();
     const baseUrl = apiConfig.baseUrl || '';
@@ -154,11 +264,18 @@ async function apiDelete(endpoint: string): Promise<{ error?: Error }> {
       method: 'DELETE',
       credentials: apiConfig.credentials,
       headers,
+      body: body !== undefined ? JSON.stringify(body) : undefined,
     });
 
     if (!response.ok) {
-      const errorText = await response.text();
-      return { error: new Error(errorText || `HTTP ${response.status}: ${response.statusText}`) };
+      const message = await extractApiErrorMessage(response);
+      return { error: new Error(message) };
+    }
+
+    const contentType = response.headers.get('content-type') || '';
+    if (contentType.includes('application/json')) {
+      const data = await response.json();
+      return { data };
     }
 
     return {};
@@ -181,6 +298,7 @@ import type {
   DashboardStatsDto,
   FulfillmentSummaryDto,
   ReleaseFulfillmentResultDto,
+  RetryFulfillmentResultDto,
   CreateShipmentDto,
   UpdateShipmentDto,
   UpdateShipmentStatusDto,
@@ -208,6 +326,7 @@ import type {
   CustomerLookupResultDto,
   OrderProductAutocompleteDto,
 } from '@orders/types/order.types.js';
+import type { OutstandingBalanceDto } from '@outstanding/types/outstanding.types.js';
 
 // Import payment provider types
 import type {
@@ -515,6 +634,13 @@ import type {
   InstallSeedDataResultDto,
   SeedDataStatusDto,
 } from '@seed-data/types/seed-data.types.js';
+import type {
+  CompleteStoreSetupDto,
+  CompleteStoreSetupResultDto,
+  CurrencyDto,
+  StoreModeValue,
+  StoreSetupStatusDto,
+} from '@setup/types/setup.types.js';
 
 // Import notifications discovery types (developer tools)
 import type { NotificationDiscoveryResultDto } from '@notifications/types/notifications.types.js';
@@ -569,6 +695,11 @@ function buildQueryString(params?: Record<string, unknown>): string {
 export interface StoreSettingsDto {
   currencyCode: string;
   currencySymbol: string;
+  defaultShippingCountry?: string | null;
+  storeMode: StoreModeValue;
+  isSimpleMode: boolean;
+  defaultWarehouseId?: string | null;
+  setupCompleted: boolean;
   invoiceNumberPrefix: string;
   lowStockThreshold: number;
   /** Default length for auto-generated discount codes. */
@@ -593,6 +724,12 @@ export interface StoreConfigurationStorePanelDto {
   displayPricesIncTax: boolean;
   showStockLevels: boolean;
   lowStockThreshold: number;
+  storeCurrencyCode: string;
+  defaultShippingCountry?: string | null;
+  isCurrencyLocked: boolean;
+  storeMode: StoreModeValue;
+  defaultWarehouseId?: string | null;
+  setupCompleted: boolean;
 }
 
 export interface StoreConfigurationInvoiceRemindersDto {
@@ -904,7 +1041,16 @@ export const MerchelloApi = {
   getStoreConfiguration: () => apiGet<StoreConfigurationDto>('settings/store-configuration'),
   saveStoreConfiguration: (configuration: StoreConfigurationDto) =>
     apiPut<StoreConfigurationDto>('settings/store-configuration', configuration),
+  switchStoreMode: (storeMode: StoreModeValue) =>
+    apiPut<StoreConfigurationDto>('settings/store-mode', { storeMode }),
+  getCurrencies: () => apiGet<CurrencyDto[]>('currencies'),
   getCountries: () => apiGet<CountryDto[]>('countries'),
+  getSetupStatus: () => apiGet<StoreSetupStatusDto>('setup/status'),
+  completeSetup: (request: CompleteStoreSetupDto) =>
+    apiPost<CompleteStoreSetupResultDto>('setup/complete', request),
+  skipSetup: () => apiPost<StoreSettingsDto>('setup/skip'),
+  setGettingStartedDismissed: (dismissed: boolean) =>
+    apiPost<boolean>('setup/getting-started', { dismissed }),
   getUcpFlowDiagnostics: () => apiGet<UcpFlowDiagnosticsDto>('ucp-test/diagnostics'),
   ucpTestManifest: (request: UcpTestManifestRequestDto) =>
     apiPost<UcpFlowStepResultDto>('ucp-test/manifest', request),
@@ -1125,6 +1271,10 @@ export const MerchelloApi = {
   releaseOrderFulfillment: (orderId: string) =>
     apiPost<ReleaseFulfillmentResultDto>(`orders/${orderId}/fulfillment/release`),
 
+  /** Retry a failed fulfilment submission for an order. */
+  retryOrderFulfillment: (orderId: string) =>
+    apiPost<RetryFulfillmentResultDto>(`orders/${orderId}/fulfillment/retry`),
+
   /** Create a shipment for an order */
   createShipment: (orderId: string, request: CreateShipmentDto) =>
     apiPost<ShipmentDetailDto>(`orders/${orderId}/shipments`, request),
@@ -1153,8 +1303,9 @@ export const MerchelloApi = {
     overdueOnly?: boolean;
     dueWithinDays?: number;
     search?: string;
+    customerId?: string;
     sortBy?: string;
-    sortDir?: string;
+    sortDirection?: string;
   }) => {
     const queryString = buildQueryString(params as Record<string, unknown>);
     return apiGet<{
@@ -1172,6 +1323,7 @@ export const MerchelloApi = {
     paymentMethod: string;
     reference?: string | null;
     dateReceived?: string | null;
+    idempotencyKey?: string | null;
   }) => apiPost<{
     successCount: number;
     messages: string[];
@@ -1180,19 +1332,7 @@ export const MerchelloApi = {
 
   /** Get outstanding balance summary for a customer */
   getCustomerOutstandingBalance: (customerId: string) =>
-    apiGet<{
-      totalOutstanding: number;
-      totalOverdue: number;
-      invoiceCount: number;
-      overdueCount: number;
-      nextDueDate: string | null;
-      currencyCode: string;
-      creditLimit: number | null;
-      creditLimitExceeded: boolean;
-      availableCredit: number | null;
-      creditUtilizationPercent: number | null;
-      creditWarningLevel: string;
-    }>(`customers/${customerId}/outstanding`),
+    apiGet<OutstandingBalanceDto>(`customers/${customerId}/outstanding`),
 
   /** Get outstanding invoices for a specific customer */
   getCustomerOutstandingInvoices: (customerId: string) =>
@@ -1206,6 +1346,9 @@ export const MerchelloApi = {
   ): Promise<{ blob?: Blob; filename?: string; error?: Error }> => {
     try {
       const headers = await getHeaders();
+      const requestHeaders = { ...(headers as Record<string, string>) };
+      delete requestHeaders['Content-Type'];
+      delete requestHeaders['content-type'];
       const baseUrl = apiConfig.baseUrl || '';
       const params = new URLSearchParams();
       if (periodStart) params.append('periodStart', periodStart);
@@ -1216,24 +1359,24 @@ export const MerchelloApi = {
       const response = await fetch(url, {
         method: 'GET',
         credentials: apiConfig.credentials,
-        headers: { ...headers, 'Content-Type': '' }, // Remove content-type for file download
+        headers: requestHeaders,
       });
 
       if (!response.ok) {
-        return { error: new Error(`HTTP ${response.status}: ${response.statusText}`) };
+        const message = await extractApiErrorMessage(response);
+        return { error: new Error(message) };
       }
 
+      const contentType = response.headers.get('content-type') || '';
       const blob = await response.blob();
-
-      // Extract filename from Content-Disposition header if available
-      const contentDisposition = response.headers.get('content-disposition');
-      let filename = 'statement.pdf';
-      if (contentDisposition) {
-        const match = contentDisposition.match(/filename[^;=\n]*=((['"]).*?\2|[^;\n]*)/);
-        if (match && match[1]) {
-          filename = match[1].replace(/['"]/g, '');
-        }
+      if (blob.size === 0 || (contentType && !contentType.includes('application/pdf') && !contentType.includes('application/octet-stream'))) {
+        return { error: new Error('Invalid statement PDF response received from server.') };
       }
+
+      const filename = extractFilenameFromContentDisposition(
+        response.headers.get('content-disposition'),
+        'statement.pdf'
+      );
 
       return { blob, filename };
     } catch (error) {
@@ -1943,7 +2086,7 @@ export const MerchelloApi = {
 
   /** Remove members from a manual segment */
   removeSegmentMembers: (segmentId: string, data: RemoveSegmentMembersDto) =>
-    apiPost<void>(`customer-segments/${segmentId}/members/remove`, data),
+    apiDelete<void>(`customer-segments/${segmentId}/members`, data),
 
   /** Preview customers matching an automated segment's criteria */
   previewSegmentMatches: (segmentId: string, page = 1, pageSize = 50) =>
@@ -2583,19 +2726,15 @@ export const MerchelloApi = {
       });
 
       if (!response.ok) {
-        return { error: new Error(`HTTP ${response.status}: ${response.statusText}`) };
+        const message = await extractApiErrorMessage(response);
+        return { error: new Error(message) };
       }
 
       const blob = await response.blob();
-
-      const contentDisposition = response.headers.get('content-disposition');
-      let filename = 'download';
-      if (contentDisposition) {
-        const match = contentDisposition.match(/filename[^;=\n]*=((['"]).*?\2|[^;\n]*)/);
-        if (match && match[1]) {
-          filename = match[1].replace(/['"]/g, '');
-        }
-      }
+      const filename = extractFilenameFromContentDisposition(
+        response.headers.get('content-disposition'),
+        'download'
+      );
 
       return { blob, filename };
     } catch (error) {

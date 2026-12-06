@@ -1,28 +1,23 @@
 # Suppliers
 
-Suppliers (vendors) represent the companies that supply your products. Each supplier owns one or more [warehouses](./warehouses.md), and warehouses in turn define the stock and shipping origins used at checkout.
+Suppliers (vendors) represent companies that own one or more [warehouses](./warehouses.md). They are optional for single-vendor stores and primarily used for drop-ship / Supplier Direct fulfilment and multi-vendor setups.
 
-Suppliers matter most for multi-vendor stores. When vendor-based order grouping is enabled, baskets are automatically split so each supplier receives only their portion of a multi-vendor order -- each group can have its own shipping options and be fulfilled independently.
+## Model & Backoffice Configuration
 
-## When to Use Suppliers
+Source: [Supplier.cs](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Suppliers/Models/Supplier.cs); admin DTOs in [SupplierDetailDto.cs](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Warehouses/Dtos/SupplierDetailDto.cs), `CreateSupplierDto`, and `UpdateSupplierDto`.
 
-- **Single-vendor stores** -- you can ignore suppliers entirely. Warehouses are all you need.
-- **Multi-vendor marketplaces / drop-ship stores** -- assign each warehouse to a supplier and enable vendor order grouping so each supplier gets its own shipment and fulfilment workflow.
+| Field | Purpose |
+| --- | --- |
+| `Name`, `Code` | Supplier display name and reference code (e.g. `MERCH-UK`). |
+| `ContactName`, `ContactEmail`, `ContactPhone` | Primary supplier contact details. |
+| `Address` | Business/contact address (not used as shipping origin — warehouses own ship-from addresses). |
+| `Warehouses` | Warehouses owned by this supplier (`Warehouse.SupplierId`). |
+| `DefaultFulfilmentProviderConfigurationId` | Default fulfilment provider for the supplier's warehouses (overridable per warehouse). |
+| `SupplierDirectProfile` (DTO) | Delivery profile for Supplier Direct (`Email`, `Ftp`, or `Sftp`, plus optional CSV formatting). |
 
-## Configuring Suppliers
+## Vendor-Based Order Grouping
 
-Suppliers are managed in the Merchello backoffice. Each supplier has:
-
-- A display name and contact details.
-- An optional address (used for supplier-side paperwork).
-- A collection of warehouses they own.
-- Optional Supplier Direct fulfilment settings (CSV/FTP/email delivery for purchase orders).
-
-See the DTO contracts in [SupplierDetailDto.cs](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Warehouses/Dtos/SupplierDetailDto.cs) and related `CreateSupplierDto` / `UpdateSupplierDto` for the full set of fields.
-
-## Vendor Order Grouping
-
-To enable vendor-based grouping, set the strategy in `appsettings.json`:
+Out of the box, Merchello ships `DefaultOrderGroupingStrategy` (`"default-warehouse"`), which groups basket items by warehouse. To split baskets by vendor/supplier instead, implement a custom `IOrderGroupingStrategy` (grouping by `Warehouse.SupplierId` or `ProductRoot.ExtendedData["VendorId"]`) and activate it in `appsettings.json`:
 
 ```json
 {
@@ -32,22 +27,21 @@ To enable vendor-based grouping, set the strategy in `appsettings.json`:
 }
 ```
 
-The vendor grouping strategy groups basket lines by the warehouse's `SupplierId`, producing one `OrderGroup` per supplier. Each group can have its own shipping options, fulfilment provider, and order lifecycle.
-
-See [Order Grouping](../shipping/order-grouping.md) for the full contract (context inputs, group outputs, metadata requirements) and how to author a custom `IOrderGroupingStrategy`.
+If no registered strategy matches the configured key or type name, `OrderGroupingStrategyResolver` logs a warning and falls back to `"default-warehouse"`. See [Order Grouping](../shipping/order-grouping.md) and [Custom Order Grouping](../extending/custom-order-grouping.md).
 
 ## Supplier Direct Fulfilment
 
-Suppliers can also act as fulfilment providers -- purchase orders are delivered to the supplier (via email or FTP CSV), the supplier ships the items, and they report back tracking numbers.
+When configured with the built-in `"supplier-direct"` fulfilment provider, Merchello transmits purchase orders directly to the supplier via **Email**, **FTP**, or **SFTP** (with optional CSV generation) and automatically creates a preparing shipment on submission (tracking numbers are entered manually — Supplier Direct does not poll or receive webhooks).
 
-The trigger policy is important: lower priority runs first, and Supplier Direct has two modes:
+Supplier Direct supports two submission trigger modes (`SupplierDirectSubmissionTrigger`):
 
-- **`OnPaid`** -- auto-submission from the payment-created flow.
-- **`ExplicitRelease`** -- staff-triggered only via `POST /orders/{orderId}/fulfillment/release` (paid-gated, Supplier Direct only).
+- **`OnPaid`** — submits automatically from the payment-created flow once the invoice is paid.
+- **`ExplicitRelease`** — held until staff explicitly release the paid order via `POST /umbraco/api/v1/orders/{orderId}/fulfillment/release` (paid-gated, Supplier Direct only).
 
-Dynamic or non-Supplier Direct providers are unaffected by this policy. See the fulfilment docs for full details.
+See [Fulfilment Overview](../fulfilment/fulfilment-overview.md) and [Supplier Direct](../fulfilment/supplier-direct.md) for full setup details.
 
 ## Next Steps
 
-- [Warehouses](./warehouses.md) -- how warehouses attach to suppliers and drive shipping origins.
-- [Order Grouping](../shipping/order-grouping.md) -- enabling vendor-based grouping and writing custom strategies.
+- [Warehouses](./warehouses.md) — linking warehouses to suppliers and fulfilment overrides
+- [Supplier Direct](../fulfilment/supplier-direct.md) — configuring Email, FTP/SFTP, and CSV profiles
+- [Order Grouping](../shipping/order-grouping.md) — default warehouse grouping and custom strategies

@@ -184,13 +184,15 @@ public partial class RichTextRenderer(
 
         try
         {
-            // Convert block data to IPublishedElement
+            // Convert block data to IPublishedElement (4-arg overload kept for Umbraco 17.4+ compatibility)
             var blockItemData = CreateBlockItemData(contentData);
+#pragma warning disable CS0618
             var contentElement = blockEditorConverter.ConvertToElement(
                 CreateMinimalOwner(),
                 blockItemData,
                 PropertyCacheLevel.None,
                 preview: false);
+#pragma warning restore CS0618
 
             if (contentElement == null)
             {
@@ -212,11 +214,13 @@ public partial class RichTextRenderer(
             {
                 settingsKey = parsedSettingsKey;
                 var settingsItemData = CreateBlockItemData(settingsData);
+#pragma warning disable CS0618
                 settingsElement = blockEditorConverter.ConvertToElement(
                     CreateMinimalOwner(),
                     settingsItemData,
                     PropertyCacheLevel.None,
                     preview: false);
+#pragma warning restore CS0618
             }
 
             // Create block item and render via partial view engine

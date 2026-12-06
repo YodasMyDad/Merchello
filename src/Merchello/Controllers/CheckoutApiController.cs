@@ -69,7 +69,8 @@ public class CheckoutApiController(
     ICustomerService? customerService = null,
     IMerchelloStoreSettingsService? storeSettingsService = null,
     IStatementService? statementService = null,
-    IMemberManager? memberManager = null) : ControllerBase
+    IMemberManager? memberManager = null,
+    ICheckoutStateService? checkoutStateService = null) : ControllerBase
 {
     private readonly MerchelloSettings _settings = merchelloSettings.Value;
     private readonly IMerchelloStoreSettingsService? _storeSettingsService = storeSettingsService;
@@ -80,7 +81,53 @@ public class CheckoutApiController(
     private static readonly TimeSpan CheckEmailRateLimitWindow = TimeSpan.FromMinutes(1);
     private const int MaxAddressLookupSuggestionsPerMinute = 30;
     private const int MaxAddressLookupResolvesPerMinute = 20;
+    private const int MaxResetTokenAttemptsPerMinute = 10;
     private static readonly TimeSpan AddressLookupRateLimitWindow = TimeSpan.FromMinutes(1);
+    private static readonly HashSet<string> DisallowedTermsViewNames = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "Singlepage",
+        "Confirmation",
+        "Postpurchase",
+        "Return",
+        "Cancel",
+        "Resetpassword",
+        "Layout",
+        "Ordersummary",
+        "Addressform",
+        "Expresscheckout",
+        "Viewimports"
+    };
+
+    /// <summary>
+    /// Get the canonical, versioned checkout state snapshot (basket, shipping groups, addresses,
+    /// payment methods, saved methods, express config, address lookup, and checkout upsells).
+    /// </summary>
+    [HttpGet("state")]
+    [ProducesResponseType<CheckoutStateDto>(StatusCodes.Status200OK)]
+    public async Task<IActionResult> GetCheckoutState(
+        [FromQuery] string? countryCode = null,
+        [FromQuery] string? regionCode = null,
+        [FromQuery] string? postalCode = null,
+        [FromQuery] bool includePaymentOptions = true,
+        [FromQuery] bool includeUpsells = true,
+        CancellationToken ct = default)
+    {
+        if (checkoutStateService == null)
+        {
+            return StatusCode(StatusCodes.Status503ServiceUnavailable, new { message = "Checkout state service is unavailable." });
+        }
+
+        var state = await checkoutStateService.GetCheckoutStateAsync(new GetCheckoutStateParameters
+        {
+            CountryCode = countryCode,
+            RegionCode = regionCode,
+            PostalCode = postalCode,
+            IncludePaymentOptions = includePaymentOptions,
+            IncludeUpsells = includeUpsells
+        }, ct);
+
+        return Ok(state);
+    }
 
     /// <summary>
     /// Get the current basket with formatted totals.
@@ -93,10 +140,13 @@ public class CheckoutApiController(
 
         if (basket == null || basket.LineItems.Count == 0)
         {
+            var storeCurrencySymbol = !string.IsNullOrWhiteSpace(currencyContext.StoreCurrencyCode)
+                ? currencyService.GetCurrency(currencyContext.StoreCurrencyCode).Symbol
+                : _settings.CurrencySymbol;
             return Ok(new CheckoutBasketDto
             {
                 IsEmpty = true,
-                CurrencySymbol = _settings.CurrencySymbol,
+                CurrencySymbol = storeCurrencySymbol,
                 DisplayCurrencyCode = currencyContext.CurrencyCode,
                 DisplayCurrencySymbol = currencyContext.CurrencySymbol,
                 ExchangeRate = currencyContext.ExchangeRate
@@ -235,7 +285,12 @@ public class CheckoutApiController(
         {
             Success = true,
             Message = "Addresses saved successfully.",
-            Basket = await checkoutDtoMapper.MapBasketToDtoWithCurrencyAsync(result.ResultObject!, ct)
+            Basket = await checkoutDtoMapper.MapBasketToDtoWithCurrencyAsync(result.ResultObject!, ct),
+            Warnings = result.Messages
+                .Where(m => m.ResultMessageType == ResultMessageType.Warning && !string.IsNullOrWhiteSpace(m.Message))
+                .Select(m => m.Message!)
+                .Distinct()
+                .ToList()
         });
     }
 
@@ -418,6 +473,15 @@ public class CheckoutApiController(
                 .FirstOrDefault(m => m.ResultMessageType == ResultMessageType.Error)?.Message
                 ?? "Failed to apply discount code.";
 
+            if (errorMessage.Contains("Too many discount code attempts", StringComparison.OrdinalIgnoreCase))
+            {
+                return StatusCode(StatusCodes.Status429TooManyRequests, new ApplyDiscountResponseDto
+                {
+                    Success = false,
+                    Message = errorMessage
+                });
+            }
+
             return BadRequest(new ApplyDiscountResponseDto
             {
                 Success = false,
@@ -425,23 +489,30 @@ public class CheckoutApiController(
             });
         }
 
-        // Update per-request cache with the updated basket (automatic discounts already refreshed in service)
+        // Persist updated basket to DB and update per-request cache
         var updatedBasket = result.ResultObject;
         if (updatedBasket != null)
         {
+            await checkoutService.SaveBasketAsync(new SaveBasketParameters { Basket = updatedBasket }, ct);
             checkoutSessionService.CacheBasket(updatedBasket);
         }
 
         logger.LogInformation("Discount code {Code} applied to basket {BasketId}", request.Code, basket.Id);
 
         var basketDto = updatedBasket != null ? checkoutDtoMapper.MapBasketToDto(updatedBasket, displayContext) : null;
+        var warnings = result.Messages
+            .Where(m => m.ResultMessageType == ResultMessageType.Warning && !string.IsNullOrWhiteSpace(m.Message))
+            .Select(m => m.Message!)
+            .Distinct()
+            .ToList();
 
         return Ok(new ApplyDiscountResponseDto
         {
             Success = true,
             Message = "Discount applied successfully.",
             Basket = basketDto,
-            DiscountDelta = Math.Abs((basketDto?.DisplayDiscount ?? 0m) - displayDiscountBefore)
+            DiscountDelta = Math.Abs((basketDto?.DisplayDiscount ?? 0m) - displayDiscountBefore),
+            Warnings = warnings
         });
     }
 
@@ -464,7 +535,11 @@ public class CheckoutApiController(
             });
         }
 
-        storefrontContext.SetShippingCountry(request.CountryCode, request.StateCode);
+        var resolvedStateCode = !string.IsNullOrWhiteSpace(request.StateCode)
+            ? request.StateCode
+            : request.RegionCode;
+
+        storefrontContext.SetShippingCountry(request.CountryCode, resolvedStateCode);
 
         var basket = await checkoutService.GetBasket(new GetBasketParameters(), ct);
         if (basket == null || basket.LineItems.Count == 0)
@@ -489,7 +564,8 @@ public class CheckoutApiController(
         {
             Basket = basket,
             CountryCode = request.CountryCode,
-            StateCode = request.StateCode,
+            StateCode = resolvedStateCode,
+            PostalCode = request.PostalCode,
             AutoSelectShipping = request.AutoSelectShipping,
             Email = await ResolveEmailAsync(request.Email),
             PreviousShippingSelections = request.PreviousShippingSelections
@@ -501,15 +577,28 @@ public class CheckoutApiController(
                 .FirstOrDefault(m => m.ResultMessageType == ResultMessageType.Error)?.Message
                 ?? "Failed to initialize checkout.";
 
-            // Include basket in error response so frontend can display item-level shipping errors
+            // Include basket (and any partial shippable groups) so frontend can display item-level shipping errors
             // The basket.Errors collection contains specific messages like "Product X cannot ship to Country Y"
             var errorResult = result.ResultObject;
+            var errorDisplayContext = await storefrontContext.GetDisplayContextAsync(ct);
+            var errorBasketDto = errorResult?.Basket != null
+                ? checkoutDtoMapper.MapBasketToDto(errorResult.Basket, errorDisplayContext)
+                : null;
+            var partialGroups = errorResult?.GroupingResult?.Groups.Count > 0 && errorResult.Basket != null
+                ? checkoutDtoMapper.MapOrderGroupsToDto(
+                    errorResult.GroupingResult,
+                    errorResult.AutoSelectedShippingOptions,
+                    errorDisplayContext,
+                    errorResult.Basket.EffectiveShippingTaxRate)
+                : [];
 
             return UnprocessableEntity(new InitializeCheckoutResponseDto
             {
                 Success = false,
                 Message = errorMessage,
-                Basket = errorResult?.Basket != null ? await checkoutDtoMapper.MapBasketToDtoWithCurrencyAsync(errorResult.Basket, ct) : null,
+                Basket = errorBasketDto,
+                ShippingGroups = partialGroups,
+                CurrencyDecimalPlaces = errorDisplayContext.DecimalPlaces,
                 Errors = result.Messages
                     .Where(m => m.ResultMessageType == ResultMessageType.Error)
                     .Select((m, i) => new { Key = $"error{i}", Value = m.Message ?? "Unknown error" })
@@ -546,9 +635,14 @@ public class CheckoutApiController(
             Basket = checkoutDtoMapper.MapBasketToDto(initResult.Basket, displayContext),
             ShippingGroups = shippingGroups,
             CombinedShippingTotal = displayCombinedShippingTotal,
-            FormattedCombinedShippingTotal = currencyConversion.Format(displayCombinedShippingTotal, displayCurrencySymbol),
+            FormattedCombinedShippingTotal = currencyConversion.Format(displayCombinedShippingTotal, displayCurrencySymbol, displayContext.DecimalPlaces),
             ShippingAutoSelected = initResult.ShippingAutoSelected,
-            CurrencyDecimalPlaces = displayContext.DecimalPlaces
+            CurrencyDecimalPlaces = displayContext.DecimalPlaces,
+            Warnings = result.Messages
+                .Where(m => m.ResultMessageType == ResultMessageType.Warning && !string.IsNullOrWhiteSpace(m.Message))
+                .Select(m => m.Message!)
+                .Distinct()
+                .ToList()
         });
     }
 
@@ -596,7 +690,8 @@ public class CheckoutApiController(
             groupingResult,
             session.SelectedShippingOptions,
             displayContext,
-            basket.EffectiveShippingTaxRate);
+            basket.EffectiveShippingTaxRate,
+            session.SelectedDeliveryDates);
 
         return Ok(new SelectShippingResponseDto
         {
@@ -709,7 +804,13 @@ public class CheckoutApiController(
                 updatedGroupingResult,
                 updatedSession.SelectedShippingOptions,
                 displayContext,
-                updatedBasket.EffectiveShippingTaxRate)
+                updatedBasket.EffectiveShippingTaxRate,
+                updatedSession.SelectedDeliveryDates),
+            Warnings = saveResult.Messages
+                .Where(m => m.ResultMessageType == ResultMessageType.Warning && !string.IsNullOrWhiteSpace(m.Message))
+                .Select(m => m.Message!)
+                .Distinct()
+                .ToList()
         });
     }
 
@@ -752,10 +853,11 @@ public class CheckoutApiController(
             });
         }
 
-        // Update per-request cache with the updated basket (automatic discounts already refreshed in service)
+        // Persist updated basket to DB and update per-request cache
         var updatedBasket = result.ResultObject;
         if (updatedBasket != null)
         {
+            await checkoutService.SaveBasketAsync(new SaveBasketParameters { Basket = updatedBasket }, ct);
             checkoutSessionService.CacheBasket(updatedBasket);
         }
 
@@ -768,14 +870,19 @@ public class CheckoutApiController(
             Success = true,
             Message = "Discount removed successfully.",
             Basket = basketDto,
-            DiscountDelta = Math.Abs((basketDto?.DisplayDiscount ?? 0m) - displayDiscountBefore)
+            DiscountDelta = Math.Abs((basketDto?.DisplayDiscount ?? 0m) - displayDiscountBefore),
+            Warnings = result.Messages
+                .Where(m => m.ResultMessageType == ResultMessageType.Warning && !string.IsNullOrWhiteSpace(m.Message))
+                .Select(m => m.Message!)
+                .Distinct()
+                .ToList()
         });
     }
 
     /// <summary>
     /// Render terms/policy content by key.
     /// For "terms" and "privacy", content is sourced from DB-backed store policies.
-    /// Other keys can map to ~/App_Plugins/Merchello/Views/Checkout/{Key}.cshtml (PascalCase).
+    /// Other keys can map to ~/Views/Checkout/{Key}.cshtml (falling back to ~/App_Plugins/Merchello/Views/Checkout/{Key}.cshtml, PascalCase).
     /// </summary>
     [HttpGet("terms/{key}")]
     public async Task<IActionResult> GetTermsContent(
@@ -830,11 +937,14 @@ public class CheckoutApiController(
         }
 
         // Legacy/custom-key fallback: render Razor view for non-policy keys.
-        // PascalCase the key
+        // Block internal checkout flow/partial views from being rendered through the terms endpoint.
         var viewName = char.ToUpperInvariant(sanitized[0]) + sanitized[1..].ToLowerInvariant();
-        var viewPath = $"~/App_Plugins/Merchello/Views/Checkout/{viewName}.cshtml";
+        if (DisallowedTermsViewNames.Contains(viewName))
+        {
+            return Ok(new { success = false, message = "No terms view found." });
+        }
 
-        var viewResult = razorViewEngine.GetView(null, viewPath, false);
+        var viewResult = razorViewEngine.FindView(ControllerContext, $"Checkout/{viewName}", isMainPage: false);
         if (viewResult.View == null)
         {
             return Ok(new { success = false, message = "No terms view found." });
@@ -960,6 +1070,21 @@ public class CheckoutApiController(
             });
         }
 
+        // Rate limit by IP and email to mitigate credential stuffing and brute-force attacks
+        var clientIp = HttpContext.Connection.RemoteIpAddress?.ToString() ?? "unknown";
+        var normalizedEmail = request.Email.Trim().ToLowerInvariant();
+        var ipRateLimit = rateLimiter.TryAcquire($"checkout-sign-in-ip:{clientIp}", 30, TimeSpan.FromMinutes(5));
+        var accountRateLimit = rateLimiter.TryAcquire($"checkout-sign-in:{clientIp}:{normalizedEmail}", 10, TimeSpan.FromMinutes(5));
+        if (!ipRateLimit.IsAllowed || !accountRateLimit.IsAllowed)
+        {
+            logger.LogWarning("Checkout sign-in rate limit exceeded for IP {ClientIp}", clientIp);
+            return StatusCode(StatusCodes.Status429TooManyRequests, new SignInResultDto
+            {
+                Success = false,
+                ErrorMessage = "Too many sign-in attempts. Please try again later."
+            });
+        }
+
         var result = await checkoutMemberService.SignInAsync(request.Email, request.Password, ct);
 
         if (result.Success)
@@ -984,6 +1109,9 @@ public class CheckoutApiController(
                             "Linked member {MemberKey} to customer {CustomerId} during sign-in",
                             result.MemberKey, customer.Id);
                     }
+
+                    // Attach or merge the current guest basket to this signed-in customer immediately
+                    await checkoutService.GetBasket(new GetBasketParameters { CustomerId = customer.Id }, ct);
                 }
                 catch (Exception ex)
                 {
@@ -1002,6 +1130,7 @@ public class CheckoutApiController(
     public async Task<IActionResult> SignOut(CancellationToken ct)
     {
         await checkoutMemberService.SignOutAsync(ct);
+        Response.Cookies.Delete(Core.Constants.Cookies.ConfirmationToken);
         logger.LogInformation("Member signed out during checkout");
         return Ok(new { success = true });
     }
@@ -1044,12 +1173,26 @@ public class CheckoutApiController(
     [HttpPost("validate-reset-token")]
     public async Task<IActionResult> ValidateResetToken([FromBody] ValidateResetTokenRequestDto request, CancellationToken ct)
     {
+        var clientIp = HttpContext.Connection.RemoteIpAddress?.ToString() ?? "unknown";
+        var rateLimitResult = rateLimiter.TryAcquire(
+            $"checkout-reset-validate:{clientIp}",
+            MaxResetTokenAttemptsPerMinute,
+            TimeSpan.FromMinutes(1));
+        if (!rateLimitResult.IsAllowed)
+        {
+            return StatusCode(StatusCodes.Status429TooManyRequests, new ValidateResetTokenResultDto
+            {
+                IsValid = false,
+                ErrorMessage = "Too many attempts. Please try again later."
+            });
+        }
+
         if (string.IsNullOrWhiteSpace(request.Email) || string.IsNullOrWhiteSpace(request.Token))
         {
             return Ok(new ValidateResetTokenResultDto
             {
                 IsValid = false,
-                ErrorMessage = "Invalid reset link."
+                ErrorMessage = "Invalid or expired reset link."
             });
         }
 
@@ -1063,6 +1206,20 @@ public class CheckoutApiController(
     [HttpPost("reset-password")]
     public async Task<IActionResult> ResetPassword([FromBody] ResetPasswordRequestDto request, CancellationToken ct)
     {
+        var clientIp = HttpContext.Connection.RemoteIpAddress?.ToString() ?? "unknown";
+        var rateLimitResult = rateLimiter.TryAcquire(
+            $"checkout-reset-password:{clientIp}",
+            MaxResetTokenAttemptsPerMinute,
+            TimeSpan.FromMinutes(1));
+        if (!rateLimitResult.IsAllowed)
+        {
+            return StatusCode(StatusCodes.Status429TooManyRequests, new ResetPasswordResultDto
+            {
+                Success = false,
+                ErrorMessage = "Too many attempts. Please try again later."
+            });
+        }
+
         if (string.IsNullOrWhiteSpace(request.Email) ||
             string.IsNullOrWhiteSpace(request.Token) ||
             string.IsNullOrWhiteSpace(request.NewPassword))
@@ -1143,6 +1300,7 @@ public class CheckoutApiController(
                 return BadRequest(new { success = false, message = "No items in basket." });
             }
 
+            var previousCurrency = basket.Currency;
             var result = await checkoutService.SaveAddressesAsync(new SaveAddressesParameters
             {
                 Basket = basket,
@@ -1158,6 +1316,13 @@ public class CheckoutApiController(
             {
                 var message = result.Messages.FirstOrDefault()?.Message ?? "Failed to capture address.";
                 return BadRequest(new { success = false, message });
+            }
+
+            if (result.ResultObject != null &&
+                !string.IsNullOrWhiteSpace(result.ResultObject.Currency) &&
+                !string.Equals(previousCurrency, result.ResultObject.Currency, StringComparison.OrdinalIgnoreCase))
+            {
+                storefrontContext.SetCurrency(result.ResultObject.Currency);
             }
 
             logger.LogDebug("Address captured for basket: {BasketId}", basket.Id);
@@ -1213,6 +1378,18 @@ public class CheckoutApiController(
         var basket = result.ResultObject;
         await checkoutService.SaveBasketAsync(new SaveBasketParameters { Basket = basket }, ct);
         EnsureBasketCookie(basket);
+        if (!string.IsNullOrWhiteSpace(basket.ShippingAddress.CountryCode))
+        {
+            storefrontContext.SetShippingCountry(
+                basket.ShippingAddress.CountryCode,
+                basket.ShippingAddress.CountyState?.RegionCode);
+        }
+
+        // Restore the recovered basket's explicit display currency (takes precedence over country default)
+        if (!string.IsNullOrWhiteSpace(basket.Currency))
+        {
+            storefrontContext.SetCurrency(basket.Currency);
+        }
 
         // Check availability of recovered items (stock may have changed since abandonment)
         var availability = await storefrontContext.GetBasketAvailabilityAsync(
@@ -1308,11 +1485,15 @@ public class CheckoutApiController(
             return Ok(new { valid = false, message = "This checkout has already been completed." });
         }
 
+        var formattedRecoveryTotal = !string.IsNullOrWhiteSpace(abandonedCheckout.CurrencyCode)
+            ? currencyService.FormatAmount(abandonedCheckout.BasketTotal, abandonedCheckout.CurrencyCode)
+            : (abandonedCheckout.CurrencySymbol ?? "") + abandonedCheckout.BasketTotal.ToString("N2");
+
         return Ok(new
         {
             valid = true,
             basketTotal = abandonedCheckout.BasketTotal,
-            formattedTotal = (abandonedCheckout.CurrencySymbol ?? "") + abandonedCheckout.BasketTotal.ToString("N2"),
+            formattedTotal = formattedRecoveryTotal,
             itemCount = abandonedCheckout.ItemCount,
             customerEmail = abandonedCheckout.Email
         });
@@ -1320,11 +1501,8 @@ public class CheckoutApiController(
 
     private void EnsureBasketCookie(Basket basket)
     {
-        if (basket.CustomerId.HasValue)
-        {
-            return;
-        }
-
+        // Always set the basket cookie during recovery so logged-out devices (e.g., mobile)
+        // can load a previously logged-in customer's recovered basket.
         Response.Cookies.Append(
             Core.Constants.Cookies.BasketId,
             basket.Id.ToString(),
@@ -1332,7 +1510,7 @@ public class CheckoutApiController(
             {
                 Expires = DateTimeOffset.UtcNow.AddDays(30),
                 HttpOnly = true,
-                Secure = true,
+                Secure = Request.IsHttps,
                 SameSite = SameSiteMode.Lax
             });
     }

@@ -1,12 +1,10 @@
 # Building Product Views
 
-Product views are Razor `.cshtml` files that render your product pages. They receive a `MerchelloProductViewModel` with all the data you need -- product details, pricing, variants, stock, images, and SEO metadata.
+Product views are Razor `.cshtml` templates in `~/Views/Products/` selected by `ProductRoot.ViewAlias`. Each view receives a `MerchelloProductViewModel`. See the starter site's [Default.cshtml](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Site/Views/Products/Default.cshtml) for a full reference implementation.
 
-The reference implementation is the starter site's [Default.cshtml](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Site/Views/Products/Default.cshtml) -- it demonstrates every pattern shown in this guide.
+## Minimal View
 
-## The Basics
-
-Product views live in `~/Views/Products/` and are selected based on the product's `ViewAlias`. The simplest starting point is `Default.cshtml`:
+Views must declare both `@model` and `@inherits` for Umbraco layout compatibility:
 
 ```html
 @model MerchelloProductViewModel
@@ -16,151 +14,77 @@ Product views live in `~/Views/Products/` and are selected based on the product'
 }
 
 <h1>@Model.ProductRoot.RootName</h1>
-<p>@Model.SelectedVariant.Sku - @Model.Price.ToString("C")</p>
+<p>@Model.SelectedVariant.Sku — @Model.Price</p>
 ```
 
-> **Note:** Your view must use `@model MerchelloProductViewModel` and `@inherits UmbracoViewPage<MerchelloProductViewModel>` for Umbraco compatibility.
+## `MerchelloProductViewModel` Reference
 
-## MerchelloProductViewModel Properties
-
-The view model gives you everything you need:
-
-### Product Identity
-
-```csharp
-Model.ProductRoot.RootName     // "Mesh Office Chair"
-Model.ProductRoot.RootUrl      // "mesh-office-chair"
-Model.ProductRoot.Description  // Rich text HTML content
-Model.ProductUrl               // "/mesh-office-chair"
-Model.SelectedVariantUrl       // "/mesh-office-chair/blue-large"
-```
-
-### Pricing
-
-```csharp
-Model.Price                    // Current selling price (decimal)
-Model.PreviousPrice            // Strike-through price if on sale (decimal?)
-Model.OnSale                   // Whether this variant is on sale (bool)
-```
-
-These are the raw net prices from the selected variant. For display with tax and currency conversion, you need the display context (see below).
-
-### Stock
-
-```csharp
-Model.TotalStock               // Total stock across all warehouses
-Model.AvailableForPurchase     // Whether the variant is purchasable
-Model.TrackStock               // Whether stock tracking is enabled
-```
-
-### Media
-
-```csharp
-Model.Images                   // Combined root + variant images (unless excluded)
-                               // Returns IReadOnlyList<string> of media keys
-```
-
-### SEO
-
-```csharp
-Model.MetaTitle                // Page title (falls back to RootName)
-Model.MetaDescription          // Meta description
-Model.CanonicalUrl             // Canonical URL for duplicate content
-```
-
-### Variants and Options
-
-```csharp
-Model.SelectedVariant          // The currently selected Product
-Model.AllVariants              // All variants for this product root
-Model.VariantOptions           // Options with IsVariant == true
-Model.AddOnOptions             // Options with IsVariant == false
-
-Model.GetVariantUrl(variant)   // URL for a specific variant
-Model.IsVariantSelected(variant) // Whether a variant is the current one
-```
-
-### Element Properties
-
-```csharp
-Model.Content                  // IPublishedContent (for element type properties)
-Model.Properties               // Element properties directly
-Model.Content.Value<T>("alias") // Type-safe property access
-```
+| Group | Members | Notes |
+|-------|---------|-------|
+| **Identity & URLs** | `ProductRoot`, `ProductUrl`, `SelectedVariantUrl` | `ProductUrl` is `/{RootUrl}`; `SelectedVariantUrl` omits variant segment for default variant |
+| **Pricing (raw net)** | `Price`, `PreviousPrice`, `OnSale` | Store-currency net values from `SelectedVariant`; convert for display below |
+| **Stock (raw)** | `TotalStock`, `AvailableForPurchase`, `TrackStock` | `TotalStock` sums `ProductWarehouses.Stock` across all warehouses (unreserved, non-location-filtered); use `GetProductAvailabilityAsync()` for storefront display |
+| **Media** | `Images` (`IReadOnlyList<string>`) | Variant `Images` + `RootImages` (unless `ExcludeRootProductImages` is `true`) |
+| **SEO** | `MetaTitle`, `MetaDescription`, `CanonicalUrl` | `MetaTitle` falls back from `PageTitle` to `RootName` |
+| **Variants & Options** | `SelectedVariant`, `AllVariants`, `VariantOptions`, `AddOnOptions`, `GetVariantUrl(v)`, `IsVariantSelected(v)` | Splits `ProductOptions` by `IsVariant` |
+| **Element Properties** | `Content` (`IPublishedContent`), `Properties` | Use `Model.Content.Value<T>("alias")` for typed access |
 
 ## Displaying Prices with Tax and Currency
 
-The raw `Model.Price` is a net price in your store currency. To display prices correctly (with tax, in the customer's currency), you need the display context.
+`Model.Price` is a net price in store currency. Combine `IStorefrontContextService`, `ITaxService`, and `ICurrencyService` for customer-facing prices ([Default.cshtml#L23](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Site/Views/Products/Default.cshtml#L23)):
 
-> **Invariant:** Stored prices never change when the customer's display currency changes. Display uses multiply (`amount * ExchangeRate`); checkout and payment use divide via the invoice conversion path. Never charge a customer using display amounts. See [Storefront Context](../storefront/storefront-context.md) and [Price Display](../storefront/price-display.md) for the rules.
-
-This pattern is lifted from [Default.cshtml:23-79](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Site/Views/Products/Default.cshtml#L23):
+> **Invariant:** Stored prices never change when display currency changes. Display multiplies (`amount * ExchangeRate`); checkout/invoice creation divides via the invoice conversion path. Never charge from display amounts. See [Storefront Context](../storefront/storefront-context.md) and [Price Display](../storefront/price-display.md).
 
 ```html
 @inject Merchello.Core.Storefront.Services.Interfaces.IStorefrontContextService StorefrontContext
 @inject Merchello.Core.Accounting.Services.Interfaces.ITaxService TaxService
 @inject Merchello.Core.Shared.Services.Interfaces.ICurrencyService CurrencyService
-@inject Microsoft.Extensions.Options.IOptions<Merchello.Core.Shared.Models.MerchelloSettings> Settings
 
 @{
-    var settings = Settings.Value;
     var displayContext = await StorefrontContext.GetDisplayContextAsync();
 
-    // Calculate tax multiplier if displaying inc. tax
     decimal taxRate = 0m;
-    if (displayContext.DisplayPricesIncTax && Model.ProductRoot.TaxGroupId is Guid taxGroupId)
+    if (displayContext.DisplayPricesIncTax && Model.ProductRoot.TaxGroupId != Guid.Empty)
     {
         taxRate = await TaxService.GetApplicableRateAsync(
-            taxGroupId,
+            Model.ProductRoot.TaxGroupId,
             displayContext.TaxCountryCode,
             displayContext.TaxRegionCode);
     }
 
-    var taxMultiplier = displayContext.DisplayPricesIncTax ? 1 + (taxRate / 100m) : 1m;
+    var taxMultiplier = displayContext.DisplayPricesIncTax ? 1m + (taxRate / 100m) : 1m;
+    var includesTax = displayContext.DisplayPricesIncTax && taxRate > 0;
 
-    // Helper to calculate display price (with tax + exchange rate + rounding)
-    decimal CalculateDisplayPrice(decimal netPrice)
-    {
-        var priceWithTax = netPrice * taxMultiplier;
-        return CurrencyService.Round(
-            priceWithTax * displayContext.ExchangeRate,
-            displayContext.CurrencyCode);
-    }
+    decimal CalculateDisplayPrice(decimal netPrice) =>
+        CurrencyService.Round(netPrice * taxMultiplier * displayContext.ExchangeRate, displayContext.CurrencyCode);
 
     var displayPrice = CalculateDisplayPrice(Model.Price);
     var priceFormat = $"N{displayContext.DecimalPlaces}";
 }
 
-<span class="price">
-    @displayContext.CurrencySymbol@displayPrice.ToString(priceFormat)
-</span>
+<span class="price">@displayContext.CurrencySymbol@displayPrice.ToString(priceFormat)</span>
 @if (Model.OnSale && Model.PreviousPrice.HasValue)
 {
     var displayPreviousPrice = CalculateDisplayPrice(Model.PreviousPrice.Value);
-    <span class="previous-price">
-        @displayContext.CurrencySymbol@displayPreviousPrice.ToString(priceFormat)
-    </span>
+    <span class="previous-price">@displayContext.CurrencySymbol@displayPreviousPrice.ToString(priceFormat)</span>
 }
 ```
 
-The display context provides:
-- `CurrencySymbol` -- the symbol for the display currency (e.g., "$", "£")
-- `CurrencyCode` -- the display currency ISO code
-- `ExchangeRate` -- rate to convert from store currency to display currency
-- `DecimalPlaces` -- number of decimal places for the display currency
-- `DisplayPricesIncTax` -- whether to include tax
-- `TaxCountryCode` / `TaxRegionCode` -- customer's tax-relevant location
+`StorefrontDisplayContext` carries 11 fields: `CurrencyCode`, `CurrencySymbol`, `DecimalPlaces`, `ExchangeRate` (store-to-presentment), `StoreCurrencyCode`, `DisplayPricesIncTax`, `TaxCountryCode`, `TaxRegionCode`, `IsShippingTaxable`, `ShippingTaxRate`, and `ShippingTaxMode` (resolved via `ITaxProviderManager.GetShippingTaxConfigurationAsync()`).
 
-## Rendering Images
+## Rendering Images and Rich Text
 
-Images are stored as Umbraco media keys. Use the `ToMedia()` extension to resolve them:
+Resolve Umbraco media GUID strings with `ToMedia()`, and TipTap JSON descriptions with `ToTipTapHtml()`:
 
 ```html
-@inject Umbraco.Cms.Core.PublishedCache.IPublishedMediaCache MediaCache
 @using Merchello.Extensions
+@using Umbraco.Cms.Core.Strings
+@inject Umbraco.Cms.Core.PublishedCache.IPublishedMediaCache MediaCache
+@inject Merchello.Services.IRichTextRenderer RichTextRenderer
 
 @{
     var images = Model.Images.ToMedia(MediaCache).ToList();
+    var elementDescription = Model.Content.Value<IHtmlEncodedString>("productDescription");
 }
 
 <div class="product-gallery">
@@ -169,41 +93,53 @@ Images are stored as Umbraco media keys. Use the `ToMedia()` extension to resolv
         <img src="@image.GetCropUrl(width: 800)" alt="@Model.ProductRoot.RootName" />
     }
 </div>
-```
 
-## Rendering Rich Text Description
-
-Product descriptions use a rich text format. Use the `IRichTextRenderer` to convert to HTML:
-
-```html
-@inject Merchello.Services.IRichTextRenderer RichTextRenderer
-@using Umbraco.Cms.Core.Strings
-
-@{
-    // Element type property description (if configured)
-    var elementDescription = Model.Content.Value<IHtmlEncodedString>("productDescription");
-
-    // Root description (stored as rich text JSON)
-    var hasRootDescription = !string.IsNullOrEmpty(Model.ProductRoot.Description);
-}
-
-@if (elementDescription != null)
-{
-    @elementDescription
-}
-@if (hasRootDescription)
+@if (elementDescription != null) { @elementDescription }
+@if (!string.IsNullOrEmpty(Model.ProductRoot.Description))
 {
     @Model.ProductRoot.Description.ToTipTapHtml(RichTextRenderer)
 }
 ```
 
-## Rendering Variant Selectors
+## Stock Availability
 
-For interactive variant selection, the starter site passes product data as JSON and uses Alpine.js. Here is the approach:
+Use `IStorefrontContextService.GetProductAvailabilityAsync()` instead of `Model.TotalStock` so availability accounts for customer shipping region, warehouse eligibility, and reserved stock:
+
+```html
+@inject Microsoft.Extensions.Options.IOptions<Merchello.Core.Shared.Models.MerchelloSettings> Settings
+@{
+    var settings = Settings.Value;
+    var availability = await StorefrontContext.GetProductAvailabilityAsync(Model.SelectedVariant, quantity: 1);
+    var inStock = availability.CanShipToLocation && availability.HasStock;
+    var isLowStock = Model.TrackStock
+        && availability.AvailableStock > 0
+        && availability.AvailableStock <= settings.LowStockThreshold;
+}
+
+@if (inStock)
+{
+    <span class="badge bg-success">In Stock</span>
+    @if (isLowStock) { <span class="text-warning">Low Stock</span> }
+    @if (availability.ShowStockLevels) { <span>@availability.AvailableStock available</span> }
+}
+else if (!availability.CanShipToLocation)
+{
+    <span class="badge bg-secondary">Not available in your region</span>
+}
+else
+{
+    <span class="badge bg-danger">Out of Stock</span>
+}
+```
+
+See [Product Availability](../storefront/product-availability.md) for location-aware stock rules.
+
+## Interactive Variant Selectors
+
+Serialize variant and option data to JSON for your frontend framework (the starter site uses Alpine.js, but React, Vue, or vanilla JS work identically):
 
 ```html
 @{
-    // Build variant config for the frontend
     var config = new
     {
         productId = Model.ProductRoot.Id.ToString(),
@@ -217,78 +153,32 @@ For interactive variant selection, the starter site passes product data as JSON 
             variantOptionsKey = v.VariantOptionsKey,
             url = Model.GetVariantUrl(v)
         }).ToList(),
-        variantOptions = Model.VariantOptions
-            .OrderBy(o => o.SortOrder)
-            .Select(o => new
+        variantOptions = Model.VariantOptions.OrderBy(o => o.SortOrder).Select(o => new
+        {
+            name = o.Name,
+            alias = o.Alias ?? o.Id.ToString(),
+            uiType = o.OptionUiAlias ?? "dropdown",
+            values = o.ProductOptionValues.Select(v => new
             {
-                name = o.Name,
-                alias = o.Alias,
-                uiType = o.OptionUiAlias ?? "dropdown",
-                values = o.ProductOptionValues.Select(v => new
-                {
-                    id = v.Id.ToString(),
-                    name = v.Name,
-                    hexValue = v.HexValue
-                }).ToList()
+                id = v.Id.ToString(),
+                name = v.Name,
+                hexValue = v.HexValue
             }).ToList()
+        }).ToList()
     };
-
     var configJson = System.Text.Json.JsonSerializer.Serialize(config);
 }
 
-<div x-data='productPage(@Html.Raw(configJson))'>
-    <!-- Your variant selectors here -->
-    <template x-for="option in config.variantOptions">
-        <!-- Render based on option.uiType -->
-    </template>
-</div>
+<div x-data='productPage(@Html.Raw(configJson))'>...</div>
 ```
 
-> **Tip:** You are not required to use Alpine.js. The starter site uses it for convenience, but you can use React, Vue, vanilla JS, or any framework you prefer. The key is getting the variant data into your frontend code.
+## SEO Meta Tags and Partials
 
-## Stock Availability
-
-For accurate stock display, use `IStorefrontContextService.GetProductAvailabilityAsync()`:
-
-```html
-@{
-    var availability = await StorefrontContext.GetProductAvailabilityAsync(
-        Model.SelectedVariant, quantity: 1);
-
-    var inStock = availability.CanShipToLocation && availability.HasStock;
-    var isLowStock = Model.TrackStock
-        && availability.AvailableStock > 0
-        && availability.AvailableStock <= settings.LowStockThreshold;
-}
-
-@if (inStock)
-{
-    <span class="badge bg-success">In Stock</span>
-    @if (isLowStock)
-    {
-        <span class="text-warning">Low Stock</span>
-    }
-    @if (availability.ShowStockLevels)
-    {
-        <span>@availability.AvailableStock available</span>
-    }
-}
-else if (!availability.CanShipToLocation)
-{
-    <span class="badge bg-secondary">Not available in your region</span>
-}
-else
-{
-    <span class="badge bg-danger">Out of Stock</span>
-}
-```
-
-## SEO Meta Tags
-
-The view model provides SEO properties. The starter site renders them in a `@section Head`:
+Render SEO metadata in `@section Head` and split complex layouts into partials ([Default.cshtml#L261](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Site/Views/Products/Default.cshtml#L261)):
 
 ```html
 @section Head {
+    <title>@Model.MetaTitle</title>
     @if (!string.IsNullOrEmpty(Model.MetaDescription))
     {
         <meta name="description" content="@Model.MetaDescription" />
@@ -297,26 +187,15 @@ The view model provides SEO properties. The starter site renders them in a `@sec
     {
         <link rel="canonical" href="@Model.CanonicalUrl" />
     }
-
     <meta property="og:title" content="@Model.MetaTitle" />
     <meta property="og:type" content="product" />
     <meta property="product:price:amount" content="@Model.Price" />
     <meta property="product:price:currency" content="@settings.StoreCurrencyCode" />
-
-    <title>@Model.MetaTitle</title>
 }
-```
 
-## Using Partials
-
-The starter site splits the product page into partials for maintainability ([Default.cshtml:261-282](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Site/Views/Products/Default.cshtml#L261)):
-
-```html
 <div class="row">
     @await Html.PartialAsync("~/Views/Products/Partials/_ProductGallery.cshtml", Model)
-    @await Html.PartialAsync(
-        "~/Views/Products/Partials/_ProductPurchasePanel.cshtml",
-        Model,
+    @await Html.PartialAsync("~/Views/Products/Partials/_ProductPurchasePanel.cshtml", Model,
         new ViewDataDictionary(ViewData)
         {
             ["Settings"] = settings,
@@ -327,20 +206,12 @@ The starter site splits the product page into partials for maintainability ([Def
 </div>
 ```
 
-You can create your own partials for any section of the product page.
+## Multiple Views
 
-## Creating Multiple Views
-
-Different products can use different views. Set the `ViewAlias` on a product root in the backoffice:
-
-- `"Default"` -> `~/Views/Products/Default.cshtml` (standard product page)
-- `"Gallery"` -> `~/Views/Products/Gallery.cshtml` (image-heavy layout)
-- `"Digital"` -> `~/Views/Products/Digital.cshtml` (digital product layout)
-
-Create additional `.cshtml` files in `~/Views/Products/` and they become available as view options.
+Add additional `.cshtml` files under `~/Views/Products/` (e.g., `Gallery.cshtml`, `Digital.cshtml`) and assign the matching `ViewAlias` per product root in the backoffice.
 
 ## Next Steps
 
-- [Product Routing](./product-routing.md) -- how the URL-to-view pipeline works
-- [Element Type Properties](./element-type-properties.md) -- adding custom properties
-- [Variants and Options](./variants-and-options.md) -- the option system
+- [Product Page Routing](./product-routing.md) -- URL-to-view pipeline
+- [Element Type Properties](./element-type-properties.md) -- custom Umbraco properties on products
+- [Variants, Options, and Add-ons](./variants-and-options.md) -- option configuration and pre-selection

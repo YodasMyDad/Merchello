@@ -3,37 +3,34 @@ using System.Text.Json.Serialization;
 namespace Merchello.Core.Protocols.UCP.Dtos;
 
 /// <summary>
-/// UCP address structure per spec.
+/// Postal address per UCP v2026-08-25 postal_address.json.
 /// </summary>
 public class UcpAddressDto
 {
-    [JsonPropertyName("given_name")]
-    public string? GivenName { get; set; }
+    [JsonPropertyName("first_name")]
+    public string? FirstName { get; set; }
 
-    [JsonPropertyName("family_name")]
-    public string? FamilyName { get; set; }
+    [JsonPropertyName("last_name")]
+    public string? LastName { get; set; }
 
-    [JsonPropertyName("organization")]
-    public string? Organization { get; set; }
+    [JsonPropertyName("street_address")]
+    public string? StreetAddress { get; set; }
 
-    [JsonPropertyName("address_line_1")]
-    public string? AddressLine1 { get; set; }
+    [JsonPropertyName("extended_address")]
+    public string? ExtendedAddress { get; set; }
 
-    [JsonPropertyName("address_line_2")]
-    public string? AddressLine2 { get; set; }
+    [JsonPropertyName("address_locality")]
+    public string? AddressLocality { get; set; }
 
-    [JsonPropertyName("locality")]
-    public string? Locality { get; set; }
-
-    [JsonPropertyName("administrative_area")]
-    public string? AdministrativeArea { get; set; }
+    [JsonPropertyName("address_region")]
+    public string? AddressRegion { get; set; }
 
     [JsonPropertyName("postal_code")]
     public string? PostalCode { get; set; }
 
-    [JsonPropertyName("country_code")]
-    public string? CountryCode { get; set; }
+    [JsonPropertyName("address_country")]
+    public string? AddressCountry { get; set; }
 
-    [JsonPropertyName("phone")]
-    public string? Phone { get; set; }
+    [JsonPropertyName("phone_number")]
+    public string? PhoneNumber { get; set; }
 }

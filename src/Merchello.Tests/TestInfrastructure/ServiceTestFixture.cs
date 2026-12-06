@@ -14,6 +14,8 @@ using Merchello.Core.Protocols.Interfaces;
 using Merchello.Core.Protocols.Models;
 using Merchello.Core.Protocols.Payments;
 using Merchello.Core.Protocols.Payments.Interfaces;
+using Merchello.Core.Protocols.Services;
+using Merchello.Core.Protocols.Services.Interfaces;
 using Merchello.Core.Protocols.Webhooks;
 using Merchello.Core.Protocols.Webhooks.Interfaces;
 using Merchello.Core.Protocols.UCP;
@@ -63,6 +65,7 @@ using Merchello.Core.Products.Models;
 using Merchello.Core.ProductFeeds.Models;
 using Merchello.Core.Products.Services;
 using Merchello.Core.Products.Services.Interfaces;
+using Merchello.Core.Settings.Models;
 using Merchello.Core.Shared.Extensions;
 using Merchello.Core.Shared.Models;
 using Merchello.Core.Shared.Services;
@@ -100,6 +103,7 @@ using Merchello.Core.Payments.Providers;
 using Merchello.Core.Payments.Providers.Interfaces;
 using Merchello.Core.Shared.RateLimiting.Interfaces;
 using Merchello.Core.Shared.RateLimiting.Models;
+using Merchello.Core.Warehouses.Dtos;
 using Merchello.Core.Warehouses.Factories;
 using Merchello.Core.Warehouses.Models;
 using Merchello.Core.Warehouses.Services;
@@ -339,6 +343,7 @@ public class ServiceTestFixture : IDisposable
         RegisterNotificationHandler<WebhookNotificationHandler>(services);
         RegisterNotificationHandler<DigitalProductPaymentHandler>(services);
         RegisterNotificationHandler<FulfilmentOrderSubmissionHandler>(services);
+        RegisterNotificationHandler<FulfilmentHoldReleaseHandler>(services);
         RegisterNotificationHandler<FulfilmentAutoShipmentHandler>(services);
         RegisterNotificationHandler<FulfilmentCancellationHandler>(services);
         RegisterNotificationHandler<AbandonedCheckoutConversionHandler>(services);
@@ -440,7 +445,7 @@ public class ServiceTestFixture : IDisposable
         // Email services (P5 tests)
         services.AddSingleton<IEmailTopicRegistry, EmailTopicRegistry>();
         services.AddSingleton<IEmailTemplateDiscoveryService, EmailTemplateDiscoveryService>();
-        services.AddSingleton<IEmailAttachmentResolver, EmailAttachmentResolver>();
+        services.AddScoped<IEmailAttachmentResolver, EmailAttachmentResolver>();
         services.AddSingleton<IEmailAttachmentStorageService, EmailAttachmentStorageService>();
         services.AddScoped<IEmailTokenResolver, EmailTokenResolver>();
         services.AddScoped<IEmailConfigurationService, EmailConfigurationService>();
@@ -532,6 +537,7 @@ public class ServiceTestFixture : IDisposable
 
         // Invoice service (uses Lazy<ICheckoutService> to break circular dependency)
         services.AddScoped<IInvoiceService, InvoiceService>();
+        services.AddScoped<IUnpaidInvoiceExpirationService, UnpaidInvoiceExpirationService>();
 
         // ============================================
         // CheckoutService Dependencies (Part B of Plan)
@@ -608,10 +614,15 @@ public class ServiceTestFixture : IDisposable
             .Returns((decimal amount, decimal rate, string _) => amount * rate);
         currencyConversionServiceMock.Setup(x => x.Format(It.IsAny<decimal>(), It.IsAny<string>()))
             .Returns((decimal amount, string symbol) => $"{symbol}{amount:N2}");
+        currencyConversionServiceMock.Setup(x => x.Format(It.IsAny<decimal>(), It.IsAny<string>(), It.IsAny<int>()))
+            .Returns((decimal amount, string symbol, int decimals) => $"{symbol}{amount.ToString($"N{decimals}", System.Globalization.CultureInfo.InvariantCulture)}");
         services.AddSingleton(currencyConversionServiceMock.Object);
 
-        // Register CheckoutService
+        // Register CheckoutService and decomposed collaborators
         // Important: This creates a proper Lazy<ICheckoutService> that resolves to the real service
+        services.AddScoped<IBasketCalculationService, BasketCalculationService>();
+        services.AddScoped<IOrderConfirmationService, OrderConfirmationService>();
+        services.AddScoped<ICheckoutProtocolStateService, CheckoutProtocolStateService>();
         services.AddScoped<ICheckoutService, CheckoutService>();
         services.AddScoped(sp => new Lazy<ICheckoutService>(() => sp.GetRequiredService<ICheckoutService>()));
         services.AddScoped<ICheckoutDiscountService, CheckoutDiscountService>();
@@ -629,7 +640,7 @@ public class ServiceTestFixture : IDisposable
             PublicBaseUrl = "https://test.example.com",
             Ucp = new UcpSettings
             {
-                Version = "2026-01-23",
+                Version = ProtocolVersions.CurrentUcpVersion,
                 AllowedAgents = ["*"],
                 SigningKeyRotationDays = 90,
                 Capabilities = new UcpCapabilitySettings
@@ -637,7 +648,9 @@ public class ServiceTestFixture : IDisposable
                     Checkout = true,
                     Order = true,
                     IdentityLinking = false,
-                    Cart = true
+                    Cart = true,
+                    CatalogSearch = true,
+                    CatalogLookup = true
                 },
                 Extensions = new UcpExtensionSettings
                 {
@@ -652,30 +665,17 @@ public class ServiceTestFixture : IDisposable
 
         // Mock ICacheService (simple pass-through for tests)
         _cacheServiceMock = new Mock<ICacheService>();
-        _cacheServiceMock
-            .Setup(x => x.GetOrCreateAsync(
-                It.IsAny<string>(),
-                It.IsAny<Func<CancellationToken, Task<object?>>>(),
-                It.IsAny<TimeSpan?>(),
-                It.IsAny<IEnumerable<string>?>(),
-                It.IsAny<CancellationToken>()))
-            .Returns((string _, Func<CancellationToken, Task<object?>> factory, TimeSpan? _, IEnumerable<string>? _, CancellationToken ct) => factory(ct));
-        _cacheServiceMock
-            .Setup(x => x.GetOrCreateAsync(
-                It.IsAny<string>(),
-                It.IsAny<Func<CancellationToken, Task<decimal>>>(),
-                It.IsAny<TimeSpan?>(),
-                It.IsAny<IEnumerable<string>?>(),
-                It.IsAny<CancellationToken>()))
-            .Returns((string _, Func<CancellationToken, Task<decimal>> factory, TimeSpan? _, IEnumerable<string>? _, CancellationToken ct) => factory(ct));
-        _cacheServiceMock
-            .Setup(x => x.RemoveByTagAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
-            .Returns(Task.CompletedTask);
+        SetupDefaultCacheService();
         services.AddSingleton(_cacheServiceMock.Object);
 
         // Protocol infrastructure
-        services.AddScoped<ISigningKeyStore, SigningKeyStore>();
+        services.AddSingleton<ISigningKeyStore, SigningKeyStore>();
         services.AddScoped<IWebhookSigner, WebhookSigner>();
+        services.AddScoped<IUcpHttpMessageSigner, UcpHttpMessageSigner>();
+        services.AddScoped<IProtocolSessionStore, ProtocolSessionStore>();
+        services.AddScoped<IUcpIdempotencyStore, UcpIdempotencyStore>();
+        services.AddScoped<IUcpOrderMapper, UcpOrderMapper>();
+        services.AddScoped<IUcpCatalogService, UcpCatalogService>();
         services.AddScoped<IPaymentHandlerExporter, PaymentHandlerExporter>();
         services.AddScoped<Merchello.Core.Protocols.Authentication.Interfaces.IAgentAuthenticator, Merchello.Core.Protocols.Authentication.UcpAgentAuthenticator>();
 
@@ -1010,6 +1010,14 @@ public class ServiceTestFixture : IDisposable
                     .Returns((Func<MerchelloDbContext, Task<List<Guid>>> func) => func(dbContext));
 
                 scopeMock
+                    .Setup(s => s.ExecuteWithContextAsync(It.IsAny<Func<MerchelloDbContext, Task<HashSet<Guid>>>>()))
+                    .Returns((Func<MerchelloDbContext, Task<HashSet<Guid>>> func) => func(dbContext));
+
+                scopeMock
+                    .Setup(s => s.ExecuteWithContextAsync(It.IsAny<Func<MerchelloDbContext, Task<Dictionary<Guid, OutstandingBalanceDto>>>>()))
+                    .Returns((Func<MerchelloDbContext, Task<Dictionary<Guid, OutstandingBalanceDto>>> func) => func(dbContext));
+
+                scopeMock
                     .Setup(s => s.ExecuteWithContextAsync(It.IsAny<Func<MerchelloDbContext, Task<PaginatedList<Guid>>>>()))
                     .Returns((Func<MerchelloDbContext, Task<PaginatedList<Guid>>> func) => func(dbContext));
 
@@ -1125,6 +1133,10 @@ public class ServiceTestFixture : IDisposable
                     .Setup(s => s.ExecuteWithContextAsync(It.IsAny<Func<MerchelloDbContext, Task<(decimal InvoiceTotal, string CurrencyCode, List<Payment> Payments)>>>()))
                     .Returns((Func<MerchelloDbContext, Task<(decimal, string, List<Payment>)>> func) => func(dbContext));
 
+                scopeMock
+                    .Setup(s => s.ExecuteWithContextAsync(It.IsAny<Func<MerchelloDbContext, Task<(bool Found, decimal InvoiceTotal, string CurrencyCode, List<Payment> Payments)>>>()))
+                    .Returns((Func<MerchelloDbContext, Task<(bool, decimal, string, List<Payment>)>> func) => func(dbContext));
+
                 // Saved payment method return types
                 scopeMock
                     .Setup(s => s.ExecuteWithContextAsync(It.IsAny<Func<MerchelloDbContext, Task<SavedPaymentMethod?>>>()))
@@ -1171,6 +1183,11 @@ public class ServiceTestFixture : IDisposable
                 scopeMock
                     .Setup(s => s.ExecuteWithContextAsync(It.IsAny<Func<MerchelloDbContext, Task<UpsellDashboardDto>>>()))
                     .Returns((Func<MerchelloDbContext, Task<UpsellDashboardDto>> func) => func(dbContext));
+
+                // Shipping option name lookup (for OrderConfirmationService / InvoiceService.GetShippingOptionNamesAsync)
+                scopeMock
+                    .Setup(s => s.ExecuteWithContextAsync(It.IsAny<Func<MerchelloDbContext, Task<Dictionary<Guid, string>>>>()))
+                    .Returns((Func<MerchelloDbContext, Task<Dictionary<Guid, string>>> func) => func(dbContext));
 
                 // Download link return types
                 scopeMock
@@ -1248,6 +1265,31 @@ public class ServiceTestFixture : IDisposable
                     .Setup(s => s.ExecuteWithContextAsync(It.IsAny<Func<MerchelloDbContext, Task<(Invoice? Invoice, Basket? Basket)>>>()))
                     .Returns((Func<MerchelloDbContext, Task<(Invoice? Invoice, Basket? Basket)>> func) => func(dbContext));
 
+                // MerchelloStore & TaxGroup return types (for MerchelloStoreSettingsService & StoreSetupService integration tests)
+                scopeMock
+                    .Setup(s => s.ExecuteWithContextAsync(It.IsAny<Func<MerchelloDbContext, Task<MerchelloStore>>>()))
+                    .Returns((Func<MerchelloDbContext, Task<MerchelloStore>> func) => func(dbContext));
+
+                scopeMock
+                    .Setup(s => s.ExecuteWithContextAsync(It.IsAny<Func<MerchelloDbContext, Task<MerchelloStore?>>>()))
+                    .Returns((Func<MerchelloDbContext, Task<MerchelloStore?>> func) => func(dbContext));
+
+                scopeMock
+                    .Setup(s => s.ExecuteWithContextAsync(It.IsAny<Func<MerchelloDbContext, Task<(MerchelloStore? Store, bool HasInvoices)>>>()))
+                    .Returns((Func<MerchelloDbContext, Task<(MerchelloStore? Store, bool HasInvoices)>> func) => func(dbContext));
+
+                scopeMock
+                    .Setup(s => s.ExecuteWithContextAsync(It.IsAny<Func<MerchelloDbContext, Task<List<TaxGroup>>>>()))
+                    .Returns((Func<MerchelloDbContext, Task<List<TaxGroup>>> func) => func(dbContext));
+
+                scopeMock
+                    .Setup(s => s.ExecuteWithContextAsync(It.IsAny<Func<MerchelloDbContext, Task<TaxGroup?>>>()))
+                    .Returns((Func<MerchelloDbContext, Task<TaxGroup?>> func) => func(dbContext));
+
+                scopeMock
+                    .Setup(s => s.ExecuteWithContextAsync(It.IsAny<Func<MerchelloDbContext, Task<List<WarehouseListDto>>>>()))
+                    .Returns((Func<MerchelloDbContext, Task<List<WarehouseListDto>>> func) => func(dbContext));
+
                 // Fulfilment service return types
                 scopeMock
                     .Setup(s => s.ExecuteWithContextAsync(It.IsAny<Func<MerchelloDbContext, Task<Core.Fulfilment.Models.FulfilmentProviderConfiguration?>>>()))
@@ -1269,7 +1311,7 @@ public class ServiceTestFixture : IDisposable
                     .Setup(s => s.ExecuteWithContextAsync(It.IsAny<Func<MerchelloDbContext, Task<PaginatedList<Core.Fulfilment.Models.FulfilmentSyncLog>>>>()))
                     .Returns((Func<MerchelloDbContext, Task<PaginatedList<Core.Fulfilment.Models.FulfilmentSyncLog>>> func) => func(dbContext));
 
-                // SigningKey service return types (for protocol tests)
+                // SigningKey & Protocol Session/Idempotency return types (for protocol tests)
                 scopeMock
                     .Setup(s => s.ExecuteWithContextAsync(It.IsAny<Func<MerchelloDbContext, Task<Core.Protocols.Webhooks.Models.SigningKey?>>>()))
                     .Returns((Func<MerchelloDbContext, Task<Core.Protocols.Webhooks.Models.SigningKey?>> func) => func(dbContext));
@@ -1277,6 +1319,30 @@ public class ServiceTestFixture : IDisposable
                 scopeMock
                     .Setup(s => s.ExecuteWithContextAsync(It.IsAny<Func<MerchelloDbContext, Task<List<Core.Protocols.Webhooks.Models.SigningKey>>>>()))
                     .Returns((Func<MerchelloDbContext, Task<List<Core.Protocols.Webhooks.Models.SigningKey>>> func) => func(dbContext));
+
+                scopeMock
+                    .Setup(s => s.ExecuteWithContextAsync(It.IsAny<Func<MerchelloDbContext, Task<ProtocolSession?>>>()))
+                    .Returns((Func<MerchelloDbContext, Task<ProtocolSession?>> func) => func(dbContext));
+
+                scopeMock
+                    .Setup(s => s.ExecuteWithContextAsync(It.IsAny<Func<MerchelloDbContext, Task<ProtocolSession>>>()))
+                    .Returns((Func<MerchelloDbContext, Task<ProtocolSession>> func) => func(dbContext));
+
+                scopeMock
+                    .Setup(s => s.ExecuteWithContextAsync(It.IsAny<Func<MerchelloDbContext, Task<List<ProtocolSession>>>>()))
+                    .Returns((Func<MerchelloDbContext, Task<List<ProtocolSession>>> func) => func(dbContext));
+
+                scopeMock
+                    .Setup(s => s.ExecuteWithContextAsync(It.IsAny<Func<MerchelloDbContext, Task<ProtocolIdempotencyRecord?>>>()))
+                    .Returns((Func<MerchelloDbContext, Task<ProtocolIdempotencyRecord?>> func) => func(dbContext));
+
+                scopeMock
+                    .Setup(s => s.ExecuteWithContextAsync(It.IsAny<Func<MerchelloDbContext, Task<Dictionary<string, HashSet<Guid>>>>>()))
+                    .Returns((Func<MerchelloDbContext, Task<Dictionary<string, HashSet<Guid>>>> func) => func(dbContext));
+
+                scopeMock
+                    .Setup(s => s.ExecuteWithContextAsync(It.IsAny<Func<MerchelloDbContext, Task<CustomerStatementDto>>>()))
+                    .Returns((Func<MerchelloDbContext, Task<CustomerStatementDto>> func) => func(dbContext));
 
                 scopeMock.Setup(s => s.Complete()).Returns(true);
                 scopeMock.Setup(s => s.Dispose()).Callback(dbContext.Dispose);
@@ -1320,6 +1386,8 @@ public class ServiceTestFixture : IDisposable
         }
 
         DbContext = CreateDbContext();
+        (_serviceProvider?.GetService<ISigningKeyStore>() as SigningKeyStore)?.ClearCache();
+        UcpAgentProfileService.ClearCachesForTesting();
     }
 
     /// <summary>
@@ -1354,6 +1422,20 @@ public class ServiceTestFixture : IDisposable
         _exchangeRateCacheMock
             .Setup(x => x.GetRateAsync(fromCurrency, toCurrency, It.IsAny<CancellationToken>()))
             .ReturnsAsync(rate);
+    }
+
+    /// <summary>
+    /// Configures an exchange rate pair to return null (unavailable) for missing-rate fallback tests.
+    /// </summary>
+    public void SetExchangeRateUnavailable(string fromCurrency, string toCurrency)
+    {
+        _exchangeRateCacheMock
+            .Setup(x => x.GetRateQuoteAsync(fromCurrency, toCurrency, It.IsAny<CancellationToken>()))
+            .ReturnsAsync((ExchangeRateQuote?)null);
+
+        _exchangeRateCacheMock
+            .Setup(x => x.GetRateAsync(fromCurrency, toCurrency, It.IsAny<CancellationToken>()))
+            .ReturnsAsync((decimal?)null);
     }
 
     /// <summary>
@@ -1407,6 +1489,18 @@ public class ServiceTestFixture : IDisposable
             .ReturnsAsync(ShippingTaxConfigurationResult.Proportional());
 
         _cacheServiceMock.Reset();
+        SetupDefaultCacheService();
+
+        // Reset HTTP message handler (clear accumulated requests)
+        var mockHandler = _serviceProvider.GetService<MockHttpMessageHandler>();
+        mockHandler?.Reset();
+
+        // Clear session state
+        _mockHttpContextAccessor.ClearSession();
+    }
+
+    private void SetupDefaultCacheService()
+    {
         _cacheServiceMock
             .Setup(x => x.GetOrCreateAsync(
                 It.IsAny<string>(),
@@ -1424,15 +1518,35 @@ public class ServiceTestFixture : IDisposable
                 It.IsAny<CancellationToken>()))
             .Returns((string _, Func<CancellationToken, Task<decimal>> factory, TimeSpan? _, IEnumerable<string>? _, CancellationToken ct) => factory(ct));
         _cacheServiceMock
+            .Setup(x => x.GetOrCreateAsync(
+                It.IsAny<string>(),
+                It.IsAny<Func<CancellationToken, Task<List<UpsellRule>>>>(),
+                It.IsAny<TimeSpan?>(),
+                It.IsAny<IEnumerable<string>?>(),
+                It.IsAny<CancellationToken>()))
+            .Returns((string _, Func<CancellationToken, Task<List<UpsellRule>>> factory, TimeSpan? _, IEnumerable<string>? _, CancellationToken ct) => factory(ct));
+        _cacheServiceMock
+            .Setup(x => x.GetOrCreateAsync(
+                It.IsAny<string>(),
+                It.IsAny<Func<CancellationToken, Task<List<Discount>>>>(),
+                It.IsAny<TimeSpan?>(),
+                It.IsAny<IEnumerable<string>?>(),
+                It.IsAny<CancellationToken>()))
+            .Returns((string _, Func<CancellationToken, Task<List<Discount>>> factory, TimeSpan? _, IEnumerable<string>? _, CancellationToken ct) => factory(ct));
+        _cacheServiceMock
+            .Setup(x => x.GetOrCreateAsync(
+                It.IsAny<string>(),
+                It.IsAny<Func<CancellationToken, Task<IReadOnlyList<string>>>>(),
+                It.IsAny<TimeSpan?>(),
+                It.IsAny<IEnumerable<string>?>(),
+                It.IsAny<CancellationToken>()))
+            .Returns((string _, Func<CancellationToken, Task<IReadOnlyList<string>>> factory, TimeSpan? _, IEnumerable<string>? _, CancellationToken ct) => factory(ct));
+        _cacheServiceMock
+            .Setup(x => x.RemoveAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
+            .Returns(Task.CompletedTask);
+        _cacheServiceMock
             .Setup(x => x.RemoveByTagAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
             .Returns(Task.CompletedTask);
-
-        // Reset HTTP message handler (clear accumulated requests)
-        var mockHandler = _serviceProvider.GetService<MockHttpMessageHandler>();
-        mockHandler?.Reset();
-
-        // Clear session state
-        _mockHttpContextAccessor.ClearSession();
     }
 
     public void Dispose()

@@ -19,4 +19,9 @@ public class RecordManualRefundParameters
     /// Reason for the refund
     /// </summary>
     public required string Reason { get; init; }
+
+    /// <summary>
+    /// Optional idempotency key to prevent duplicate manual refunds
+    /// </summary>
+    public string? IdempotencyKey { get; init; }
 }

@@ -10,7 +10,6 @@ using Merchello.Core.Webhooks.Dtos;
 using Merchello.Core.Webhooks.Models;
 using Merchello.Core.Webhooks.Services.Interfaces;
 using Merchello.Core.Webhooks.Services.Parameters;
-using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
@@ -36,8 +35,12 @@ public class WebhookService(
     };
     private const int MinTimeoutSeconds = 1;
     private const int MaxTimeoutSeconds = 300;
+    private const int InlineDeliveryTimeoutSeconds = 5;
     private const int SendingRecoveryGraceSeconds = 60;
-    private const int SqliteLockRetryAttempts = 4;
+    private const int MaxPageSize = 200;
+    private const int MaxResponseBodyLength = 10_000;
+    private const int MaxResponseHeadersLength = 4_000;
+    private const int MaxErrorMessageLength = 2_000;
 
     #region Subscriptions
 
@@ -245,12 +248,15 @@ public class WebhookService(
                 _ => query.OrderByDescending(s => s.DateCreated)
             };
 
+            var page = Math.Max(1, parameters.Page);
+            var pageSize = Math.Clamp(parameters.PageSize, 1, MaxPageSize);
+
             var items = await query
-                .Skip((parameters.Page - 1) * parameters.PageSize)
-                .Take(parameters.PageSize)
+                .Skip((page - 1) * pageSize)
+                .Take(pageSize)
                 .ToListAsync(ct);
 
-            return new PaginatedList<WebhookSubscription>(items, totalCount, parameters.Page, parameters.PageSize);
+            return new PaginatedList<WebhookSubscription>(items, totalCount, page, pageSize);
         });
         scope.Complete();
         return result;
@@ -352,16 +358,19 @@ public class WebhookService(
             {
                 db.OutboundDeliveries.Add(delivery);
 
-                // Update subscription stats
-                var sub = await db.WebhookSubscriptions.FirstAsync(s => s.Id == subscription.Id, ct);
-                var now = DateTime.UtcNow;
-                sub.LastTriggeredUtc = now;
-                sub.DateUpdated = now;
-                if (isPayloadTooLarge)
+                // Update subscription stats (subscription may have been deleted concurrently)
+                var sub = await db.WebhookSubscriptions.FirstOrDefaultAsync(s => s.Id == subscription.Id, ct);
+                if (sub != null)
                 {
-                    sub.FailureCount++;
-                    sub.LastFailureUtc = now;
-                    sub.LastErrorMessage = delivery.ErrorMessage;
+                    var now = DateTime.UtcNow;
+                    sub.LastTriggeredUtc = now;
+                    sub.DateUpdated = now;
+                    if (isPayloadTooLarge)
+                    {
+                        sub.FailureCount++;
+                        sub.LastFailureUtc = now;
+                        sub.LastErrorMessage = Truncate(delivery.ErrorMessage, MaxErrorMessageLength);
+                    }
                 }
 
                 await db.SaveChangesAsync(ct);
@@ -382,10 +391,20 @@ public class WebhookService(
                 continue;
             }
 
-            // Attempt immediate delivery - failures are logged and will be retried by OutboundDeliveryJob
+            // Attempt quick bounded immediate delivery so slow subscribers cannot block caller HTTP requests
+            // for up to 300s; timeouts or failures are retried asynchronously by OutboundDeliveryJob.
             try
             {
-                await DeliverAsync(delivery.Id, ct);
+                using var inlineCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+                inlineCts.CancelAfter(TimeSpan.FromSeconds(InlineDeliveryTimeoutSeconds));
+                await DeliverInternalAsync(delivery.Id, allowExceedMaxRetries: false, inlineCts.Token);
+            }
+            catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+            {
+                logger.LogWarning(
+                    "Immediate webhook delivery {DeliveryId} exceeded {TimeoutSeconds}s inline budget; queued for background retry",
+                    delivery.Id,
+                    InlineDeliveryTimeoutSeconds);
             }
             catch (Exception ex)
             {
@@ -396,9 +415,15 @@ public class WebhookService(
         return deliveryIds.FirstOrDefault();
     }
 
-    public async Task<OutboundDeliveryResult> DeliverAsync(Guid deliveryId, CancellationToken ct = default)
+    public Task<OutboundDeliveryResult> DeliverAsync(Guid deliveryId, CancellationToken ct = default)
+        => DeliverInternalAsync(deliveryId, allowExceedMaxRetries: false, ct);
+
+    private async Task<OutboundDeliveryResult> DeliverInternalAsync(
+        Guid deliveryId,
+        bool allowExceedMaxRetries,
+        CancellationToken ct)
     {
-        var delivery = await TryMarkDeliveryAsSendingAsync(deliveryId, ct);
+        var delivery = await TryMarkDeliveryAsSendingAsync(deliveryId, allowExceedMaxRetries, ct);
         if (delivery == null)
         {
             return new OutboundDeliveryResult
@@ -420,8 +445,25 @@ public class WebhookService(
             return missingSubscriptionResult;
         }
 
-        var result = await dispatcher.SendAsync(delivery, subscription, ct);
-        await PersistDeliveryResultAsync(delivery, result, ct);
+        OutboundDeliveryResult result;
+        try
+        {
+            result = await dispatcher.SendAsync(delivery, subscription, ct);
+        }
+        catch (Exception ex)
+        {
+            logger.LogError(ex, "Unhandled error dispatching webhook delivery {DeliveryId}", deliveryId);
+            result = new OutboundDeliveryResult
+            {
+                Success = false,
+                ErrorMessage = ex.Message
+            };
+        }
+
+        // Persist delivery result using CancellationToken.None if an inline timeout canceled dispatch,
+        // so the row never remains stranded in Sending state.
+        var persistCt = ct.IsCancellationRequested ? CancellationToken.None : ct;
+        await PersistDeliveryResultAsync(delivery, result, persistCt);
         result.DeliveryId = deliveryId;
         return result;
     }
@@ -485,12 +527,15 @@ public class WebhookService(
                 _ => query.OrderByDescending(d => d.DateCreated)
             };
 
+            var page = Math.Max(1, parameters.Page);
+            var pageSize = Math.Clamp(parameters.PageSize, 1, MaxPageSize);
+
             var items = await query
-                .Skip((parameters.Page - 1) * parameters.PageSize)
-                .Take(parameters.PageSize)
+                .Skip((page - 1) * pageSize)
+                .Take(pageSize)
                 .ToListAsync(ct);
 
-            return new PaginatedList<OutboundDelivery>(items, totalCount, parameters.Page, parameters.PageSize);
+            return new PaginatedList<OutboundDelivery>(items, totalCount, page, pageSize);
         });
         scope.Complete();
         return result;
@@ -501,13 +546,14 @@ public class WebhookService(
         int count = 10,
         CancellationToken ct = default)
     {
+        var clampedCount = Math.Clamp(count, 1, MaxPageSize);
         using var scope = efCoreScopeProvider.CreateScope();
         var deliveries = await scope.ExecuteWithContextAsync(async db =>
             await db.OutboundDeliveries
                 .AsNoTracking()
                 .Where(d => d.ConfigurationId == subscriptionId)
                 .OrderByDescending(d => d.DateCreated)
-                .Take(count)
+                .Take(clampedCount)
                 .ToListAsync(ct));
         scope.Complete();
         return deliveries;
@@ -594,29 +640,51 @@ public class WebhookService(
         });
         scope.Complete();
 
-        await DeliverAsync(deliveryId, ct);
+        await DeliverInternalAsync(deliveryId, allowExceedMaxRetries: true, ct);
     }
 
     public async Task ProcessPendingRetriesAsync(CancellationToken ct = default)
     {
         var utcNow = DateTime.UtcNow;
         var staleSendingCutoff = utcNow.AddSeconds(-(MaxTimeoutSeconds + SendingRecoveryGraceSeconds));
-        var (recoveredStaleSendingRows, pendingDeliveries) = await ExecuteWithSqliteLockRetryAsync(async () =>
+        var maxAttempts = Math.Max(1, _settings.MaxRetries);
+
+        int abandonedStaleSendingRows;
+        int recoveredStaleSendingRows;
+        List<Guid> pendingDeliveries;
+
+        using (var scope = efCoreScopeProvider.CreateScope())
         {
-            using var scope = efCoreScopeProvider.CreateScope();
-            var recoveredRows = await scope.ExecuteWithContextAsync(async db =>
+            // Abandon stale Sending deliveries that have already reached/exceeded MaxRetries
+            abandonedStaleSendingRows = await scope.ExecuteWithContextAsync(async db =>
                 await db.OutboundDeliveries
                     .Where(d => d.DeliveryType == OutboundDeliveryType.Webhook &&
                                 d.Status == OutboundDeliveryStatus.Sending &&
+                                d.AttemptNumber >= maxAttempts &&
+                                (d.DateSent == null || d.DateSent <= staleSendingCutoff))
+                    .ExecuteUpdateAsync(setters => setters
+                            .SetProperty(d => d.Status, OutboundDeliveryStatus.Abandoned)
+                            .SetProperty(d => d.DateCompleted, _ => (DateTime?)utcNow)
+                            .SetProperty(d => d.NextRetryUtc, _ => (DateTime?)null)
+                            .SetProperty(d => d.ErrorMessage, _ => "Delivery abandoned after timing out in Sending state at max retry limit."),
+                        ct));
+
+            // Only requeue stale Sending deliveries that still have retry attempts remaining
+            recoveredStaleSendingRows = await scope.ExecuteWithContextAsync(async db =>
+                await db.OutboundDeliveries
+                    .Where(d => d.DeliveryType == OutboundDeliveryType.Webhook &&
+                                d.Status == OutboundDeliveryStatus.Sending &&
+                                d.AttemptNumber < maxAttempts &&
                                 (d.DateSent == null || d.DateSent <= staleSendingCutoff))
                     .ExecuteUpdateAsync(setters => setters
                             .SetProperty(d => d.Status, OutboundDeliveryStatus.Pending)
                             .SetProperty(d => d.NextRetryUtc, _ => (DateTime?)null),
                         ct));
 
-            var pendingRows = await scope.ExecuteWithContextAsync(async db =>
+            pendingDeliveries = await scope.ExecuteWithContextAsync(async db =>
                 await db.OutboundDeliveries
                     .Where(d => d.DeliveryType == OutboundDeliveryType.Webhook &&
+                                d.AttemptNumber < maxAttempts &&
                                 (d.Status == OutboundDeliveryStatus.Pending ||
                                  (d.Status == OutboundDeliveryStatus.Retrying &&
                                   d.NextRetryUtc != null &&
@@ -626,10 +694,15 @@ public class WebhookService(
                     .Select(d => d.Id)
                     .ToListAsync(ct));
             scope.Complete();
-            return (recoveredRows, pendingRows);
-        }, ct);
+        }
 
-        var deliveryIds = pendingDeliveries ?? [];
+        if (abandonedStaleSendingRows > 0)
+        {
+            logger.LogWarning(
+                "Abandoned {Count} stale webhook deliveries stuck in Sending state at max retry limit ({MaxAttempts})",
+                abandonedStaleSendingRows,
+                maxAttempts);
+        }
 
         if (recoveredStaleSendingRows > 0)
         {
@@ -639,7 +712,7 @@ public class WebhookService(
                 MaxTimeoutSeconds + SendingRecoveryGraceSeconds);
         }
 
-        foreach (var deliveryId in deliveryIds)
+        foreach (var deliveryId in pendingDeliveries)
         {
             try
             {
@@ -775,26 +848,37 @@ public class WebhookService(
             RequestBody = requestBody,
             RequestHeaders = "{}",
             Status = OutboundDeliveryStatus.Abandoned,
-            ErrorMessage = errorMessage,
+            ErrorMessage = Truncate(errorMessage, MaxErrorMessageLength),
             AttemptNumber = 0,
             DateCreated = now,
             DateCompleted = now
         };
     }
 
-    private async Task<OutboundDelivery?> TryMarkDeliveryAsSendingAsync(Guid deliveryId, CancellationToken ct)
+    private async Task<OutboundDelivery?> TryMarkDeliveryAsSendingAsync(
+        Guid deliveryId,
+        bool allowExceedMaxRetries,
+        CancellationToken ct)
     {
         using var scope = efCoreScopeProvider.CreateScope();
         var utcNow = DateTime.UtcNow;
+        var maxAttempts = Math.Max(1, _settings.MaxRetries);
 
         var delivery = await scope.ExecuteWithContextAsync(async db =>
         {
-            var transitioned = await db.OutboundDeliveries
+            var query = db.OutboundDeliveries
                 .Where(d => d.Id == deliveryId &&
                             d.DeliveryType == OutboundDeliveryType.Webhook &&
                             (d.Status == OutboundDeliveryStatus.Pending ||
                              (d.Status == OutboundDeliveryStatus.Retrying &&
-                              (d.NextRetryUtc == null || d.NextRetryUtc <= utcNow))))
+                              (d.NextRetryUtc == null || d.NextRetryUtc <= utcNow))));
+
+            if (!allowExceedMaxRetries)
+            {
+                query = query.Where(d => d.AttemptNumber < maxAttempts);
+            }
+
+            var transitioned = await query
                 .ExecuteUpdateAsync(setters => setters
                         .SetProperty(d => d.Status, OutboundDeliveryStatus.Sending)
                         .SetProperty(
@@ -828,6 +912,7 @@ public class WebhookService(
         string errorMessage,
         CancellationToken ct)
     {
+        var truncatedError = Truncate(errorMessage, MaxErrorMessageLength);
         using var scope = efCoreScopeProvider.CreateScope();
         await scope.ExecuteWithContextAsync<bool>(async db =>
         {
@@ -841,7 +926,7 @@ public class WebhookService(
 
             var now = DateTime.UtcNow;
             delivery.Status = OutboundDeliveryStatus.Abandoned;
-            delivery.ErrorMessage = errorMessage;
+            delivery.ErrorMessage = truncatedError;
             delivery.DateCompleted = now;
             delivery.DateSent ??= now;
             await db.SaveChangesAsync(ct);
@@ -852,7 +937,7 @@ public class WebhookService(
         return new OutboundDeliveryResult
         {
             Success = false,
-            ErrorMessage = errorMessage
+            ErrorMessage = truncatedError
         };
     }
 
@@ -861,6 +946,10 @@ public class WebhookService(
         OutboundDeliveryResult result,
         CancellationToken ct)
     {
+        var truncatedBody = Truncate(result.ResponseBody, MaxResponseBodyLength);
+        var truncatedHeaders = Truncate(result.ResponseHeaders, MaxResponseHeadersLength);
+        var truncatedError = Truncate(result.ErrorMessage, MaxErrorMessageLength);
+
         using var scope = efCoreScopeProvider.CreateScope();
         await scope.ExecuteWithContextAsync<bool>(async db =>
         {
@@ -877,11 +966,9 @@ public class WebhookService(
 
             persistedDelivery.DurationMs = result.DurationMs;
             persistedDelivery.ResponseStatusCode = result.StatusCode;
-            persistedDelivery.ResponseBody = result.ResponseBody?.Length > 10000
-                ? result.ResponseBody[..10000]
-                : result.ResponseBody;
-            persistedDelivery.ResponseHeaders = result.ResponseHeaders;
-            persistedDelivery.ErrorMessage = result.ErrorMessage;
+            persistedDelivery.ResponseBody = truncatedBody;
+            persistedDelivery.ResponseHeaders = truncatedHeaders;
+            persistedDelivery.ErrorMessage = truncatedError;
 
             var now = DateTime.UtcNow;
             if (result.Success)
@@ -914,7 +1001,7 @@ public class WebhookService(
                 {
                     subscription.FailureCount++;
                     subscription.LastFailureUtc = now;
-                    subscription.LastErrorMessage = result.ErrorMessage;
+                    subscription.LastErrorMessage = truncatedError;
                     subscription.DateUpdated = now;
                 }
             }
@@ -980,54 +1067,10 @@ public class WebhookService(
         return null;
     }
 
-    private async Task<T> ExecuteWithSqliteLockRetryAsync<T>(
-        Func<Task<T>> operation,
-        CancellationToken ct)
-    {
-        for (var attempt = 1; ; attempt++)
-        {
-            ct.ThrowIfCancellationRequested();
-
-            try
-            {
-                return await operation();
-            }
-            catch (Exception ex) when (IsTransientSqliteLockException(ex) && attempt < SqliteLockRetryAttempts)
-            {
-                var delay = GetSqliteLockRetryDelay(attempt);
-                logger.LogWarning(
-                    ex,
-                    "SQLite lock contention while processing webhook retries (attempt {Attempt}/{MaxAttempts}). Retrying in {DelayMs}ms.",
-                    attempt,
-                    SqliteLockRetryAttempts,
-                    (int)delay.TotalMilliseconds);
-                await Task.Delay(delay, ct);
-            }
-        }
-    }
-
-    private static bool IsTransientSqliteLockException(Exception exception)
-    {
-        if (exception is DbUpdateException dbUpdateException &&
-            dbUpdateException.InnerException is SqliteException dbUpdateSqliteException)
-        {
-            return dbUpdateSqliteException.SqliteErrorCode is 5 or 6 ||
-                   dbUpdateSqliteException.Message.Contains("database is locked", StringComparison.OrdinalIgnoreCase) ||
-                   dbUpdateSqliteException.Message.Contains("database table is locked", StringComparison.OrdinalIgnoreCase);
-        }
-
-        if (exception is SqliteException sqliteException)
-        {
-            return sqliteException.SqliteErrorCode is 5 or 6 ||
-                   sqliteException.Message.Contains("database is locked", StringComparison.OrdinalIgnoreCase) ||
-                   sqliteException.Message.Contains("database table is locked", StringComparison.OrdinalIgnoreCase);
-        }
-
-        return exception.InnerException is not null && IsTransientSqliteLockException(exception.InnerException);
-    }
-
-    private static TimeSpan GetSqliteLockRetryDelay(int attempt)
-        => TimeSpan.FromMilliseconds(Math.Min(1200, 200 * attempt));
+    private static string? Truncate(string? value, int maxLength) =>
+        value is { Length: > 0 } && value.Length > maxLength
+            ? value[..maxLength]
+            : value;
 
     #endregion
 }

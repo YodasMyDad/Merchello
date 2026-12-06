@@ -1,3 +1,5 @@
+using System.Text.Json.Serialization;
+
 namespace Merchello.Core.Payments.Providers.PayPal.Models;
 
 /// <summary>
@@ -5,9 +7,18 @@ namespace Merchello.Core.Payments.Providers.PayPal.Models;
 /// </summary>
 internal class PayPalWebhookResource
 {
+    [JsonPropertyName("id")]
     public string? Id { get; set; }
+
+    [JsonPropertyName("status")]
     public string? Status { get; set; }
+
+    [JsonPropertyName("custom_id")]
     public string? CustomId { get; set; }
+
+    [JsonPropertyName("amount")]
     public PayPalWebhookAmount? Amount { get; set; }
+
+    [JsonPropertyName("purchase_units")]
     public List<PayPalWebhookPurchaseUnit>? PurchaseUnits { get; set; }
 }

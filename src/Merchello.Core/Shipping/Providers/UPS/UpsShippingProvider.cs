@@ -17,11 +17,13 @@ namespace Merchello.Core.Shipping.Providers.UPS;
 public class UpsShippingProvider(
     IOptions<MerchelloSettings> settings,
     IExchangeRateCache exchangeRateCache,
-    ICurrencyService currencyService) : ShippingProviderBase(currencyService), IDisposable
+    ICurrencyService currencyService,
+    IHttpClientFactory? httpClientFactory = null) : ShippingProviderBase(currencyService), IDisposable
 {
     private readonly MerchelloSettings _settings = settings.Value;
     private readonly IExchangeRateCache _exchangeRateCache = exchangeRateCache;
     private readonly ICurrencyService _currencyService = currencyService;
+    private readonly IHttpClientFactory? _httpClientFactory = httpClientFactory;
 
     private UpsApiClient? _apiClient;
     private bool _disposed;
@@ -251,13 +253,21 @@ public class UpsShippingProvider(
 
             var useSandbox = environment.Equals(Constants.ShippingProviders.Environments.Sandbox, StringComparison.OrdinalIgnoreCase);
 
-            // Create API client
-            _apiClient = new UpsApiClient(
-                clientId,
-                clientSecret,
-                accountNumber,
-                useSandbox,
-                useNegotiatedRates);
+            // Create API client using pooled named HttpClient when available
+            _apiClient = _httpClientFactory != null
+                ? new UpsApiClient(
+                    _httpClientFactory.CreateClient("UPS"),
+                    clientId,
+                    clientSecret,
+                    accountNumber,
+                    useSandbox,
+                    useNegotiatedRates)
+                : new UpsApiClient(
+                    clientId,
+                    clientSecret,
+                    accountNumber,
+                    useSandbox,
+                    useNegotiatedRates);
         }
         catch (JsonException)
         {
@@ -347,20 +357,8 @@ public class UpsShippingProvider(
 
             if (response.RateResponse?.RatedShipment != null)
             {
-                // Determine UPS response currency (from first rated shipment)
-                var firstRated = response.RateResponse.RatedShipment.FirstOrDefault();
-                var upsCurrency = firstRated?.TotalCharges?.CurrencyCode ?? "USD";
-
-                // Get exchange rate if UPS currency differs from request currency
-                decimal? upsToRequestRate = null;
-                if (!string.Equals(upsCurrency, requestCurrency, StringComparison.OrdinalIgnoreCase))
-                {
-                    upsToRequestRate = await _exchangeRateCache.GetRateAsync(upsCurrency, requestCurrency, cancellationToken);
-                    if (!upsToRequestRate.HasValue || upsToRequestRate.Value <= 0m)
-                    {
-                        errors.Add($"No exchange rate available to convert UPS rates from {upsCurrency} to {requestCurrency}.");
-                    }
-                }
+                var rateLookup = new Dictionary<string, decimal?>(StringComparer.OrdinalIgnoreCase);
+                var missingCurrencyErrors = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
                 foreach (var rated in response.RateResponse.RatedShipment)
                 {
@@ -374,18 +372,28 @@ public class UpsShippingProvider(
                     if (!decimal.TryParse(charges.MonetaryValue, NumberStyles.Number, CultureInfo.InvariantCulture, out var totalCost))
                         continue;
 
-                    var rateCurrency = charges.CurrencyCode ?? upsCurrency;
+                    var rateCurrency = charges.CurrencyCode ?? rated.TotalCharges?.CurrencyCode ?? "USD";
 
-                    // Convert to request currency if needed
-                    var displayCurrency = requestCurrency;
-                    if (upsToRequestRate.HasValue)
+                    // Convert to request currency if needed; fail closed if exchange rate is missing or invalid
+                    if (!string.Equals(rateCurrency, requestCurrency, StringComparison.OrdinalIgnoreCase))
                     {
-                        totalCost = _currencyService.Round(totalCost * upsToRequestRate.Value, requestCurrency);
-                    }
-                    else if (!string.Equals(rateCurrency, requestCurrency, StringComparison.OrdinalIgnoreCase))
-                    {
-                        // No exchange rate available - use UPS currency as-is
-                        displayCurrency = rateCurrency;
+                        if (!rateLookup.TryGetValue(rateCurrency, out var conversionRate))
+                        {
+                            conversionRate = await _exchangeRateCache.GetRateAsync(rateCurrency, requestCurrency, cancellationToken);
+                            rateLookup[rateCurrency] = conversionRate;
+                        }
+
+                        if (!conversionRate.HasValue || conversionRate.Value <= 0m)
+                        {
+                            if (missingCurrencyErrors.Add(rateCurrency))
+                            {
+                                errors.Add($"No exchange rate available to convert UPS rates from {rateCurrency} to {requestCurrency}.");
+                            }
+
+                            continue;
+                        }
+
+                        totalCost = _currencyService.Round(totalCost * conversionRate.Value, requestCurrency);
                     }
 
                     // Parse transit days
@@ -393,7 +401,7 @@ public class UpsShippingProvider(
                     DateTime? estimatedDelivery = null;
 
                     if (rated.GuaranteedDelivery?.BusinessDaysInTransit != null &&
-                        int.TryParse(rated.GuaranteedDelivery.BusinessDaysInTransit, out var days))
+                        int.TryParse(rated.GuaranteedDelivery.BusinessDaysInTransit, NumberStyles.Integer, CultureInfo.InvariantCulture, out var days))
                     {
                         transitTime = TimeSpan.FromDays(days);
                     }
@@ -403,8 +411,8 @@ public class UpsShippingProvider(
                         if (DateTime.TryParseExact(
                             rated.TimeInTransit.ServiceSummary.EstimatedArrival.Arrival.Date,
                             "yyyyMMdd",
-                            null,
-                            System.Globalization.DateTimeStyles.None,
+                            CultureInfo.InvariantCulture,
+                            DateTimeStyles.None,
                             out var arrivalDate))
                         {
                             estimatedDelivery = arrivalDate;
@@ -419,7 +427,7 @@ public class UpsShippingProvider(
                         ServiceCode = serviceCode,
                         ServiceName = serviceType?.DisplayName ?? rated.Service?.Description ?? serviceCode,
                         TotalCost = totalCost,
-                        CurrencyCode = displayCurrency,
+                        CurrencyCode = requestCurrency,
                         TransitTime = transitTime,
                         EstimatedDeliveryDate = estimatedDelivery,
                         Description = BuildTransitDescription(rated),
@@ -486,10 +494,11 @@ public class UpsShippingProvider(
         if (quote == null)
             return null;
 
-        // Build lookup for service type -> shipping option (for markup)
+        // Build lookup for service type -> shipping option (deduplicated for multi-item baskets)
         var optionsByServiceType = shippingOptions
             .Where(o => !string.IsNullOrEmpty(o.ServiceType))
-            .ToDictionary(o => o.ServiceType!, o => o, StringComparer.OrdinalIgnoreCase);
+            .GroupBy(o => o.ServiceType!, StringComparer.OrdinalIgnoreCase)
+            .ToDictionary(g => g.Key, g => g.First(), StringComparer.OrdinalIgnoreCase);
 
         // Filter to only requested service types and apply markup
         var serviceTypeSet = new HashSet<string>(serviceTypes, StringComparer.OrdinalIgnoreCase);
@@ -512,9 +521,9 @@ public class UpsShippingProvider(
             if (optionsByServiceType.TryGetValue(upsType, out var option))
             {
                 var markup = GetMarkupFromSettings(option.ProviderSettings);
-                if (markup > 0)
+                if (markup != 0m)
                 {
-                    totalCost = sl.TotalCost * (1 + markup / 100m);
+                    totalCost = Math.Max(0m, sl.TotalCost * (1m + markup / 100m));
                     totalCost = _currencyService.Round(totalCost, sl.CurrencyCode);
                 }
 
@@ -608,9 +617,9 @@ public class UpsShippingProvider(
             var markupPercent = warehouseConfig.GetMarkupForService(serviceCode);
             var totalCost = sl.TotalCost;
 
-            if (markupPercent > 0m)
+            if (markupPercent != 0m)
             {
-                totalCost = sl.TotalCost * (1 + (markupPercent / 100m));
+                totalCost = Math.Max(0m, sl.TotalCost * (1m + (markupPercent / 100m)));
                 totalCost = _currencyService.Round(totalCost, sl.CurrencyCode);
             }
 
@@ -712,16 +721,16 @@ public class UpsShippingProvider(
                 PackageWeight = new UpsPackageWeight
                 {
                     UnitOfMeasurement = new UpsUnitOfMeasurement { Code = "KGS" },
-                    Weight = p.WeightKg.ToString("F2")
+                    Weight = p.WeightKg.ToString("F2", CultureInfo.InvariantCulture)
                 },
                 Dimensions = p.LengthCm.HasValue && p.WidthCm.HasValue && p.HeightCm.HasValue
                              && p.LengthCm.Value > 0 && p.WidthCm.Value > 0 && p.HeightCm.Value > 0
                     ? new UpsDimensions
                     {
                         UnitOfMeasurement = new UpsUnitOfMeasurement { Code = "CM" },
-                        Length = Math.Ceiling(p.LengthCm.Value).ToString(),
-                        Width = Math.Ceiling(p.WidthCm.Value).ToString(),
-                        Height = Math.Ceiling(p.HeightCm.Value).ToString()
+                        Length = Math.Ceiling(p.LengthCm.Value).ToString(CultureInfo.InvariantCulture),
+                        Width = Math.Ceiling(p.WidthCm.Value).ToString(CultureInfo.InvariantCulture),
+                        Height = Math.Ceiling(p.HeightCm.Value).ToString(CultureInfo.InvariantCulture)
                     }
                     : null
             }).ToList();
@@ -743,7 +752,7 @@ public class UpsShippingProvider(
                 PackageWeight = new UpsPackageWeight
                 {
                     UnitOfMeasurement = new UpsUnitOfMeasurement { Code = "KGS" },
-                    Weight = totalWeight.ToString("F2")
+                    Weight = totalWeight.ToString("F2", CultureInfo.InvariantCulture)
                 }
             }
         ];

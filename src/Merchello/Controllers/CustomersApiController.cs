@@ -1,3 +1,4 @@
+using System.Text.RegularExpressions;
 using Asp.Versioning;
 using Merchello.Core.Accounting.Dtos;
 using Merchello.Core.Accounting.Services.Interfaces;
@@ -211,6 +212,7 @@ public class CustomersApiController(
     /// </summary>
     [HttpGet("customers/{id:guid}/statement")]
     [ProducesResponseType(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
     public async Task<IActionResult> GenerateStatement(
         Guid id,
@@ -218,6 +220,11 @@ public class CustomersApiController(
         [FromQuery] DateTime? periodEnd,
         CancellationToken ct)
     {
+        if (periodStart.HasValue && periodEnd.HasValue && periodStart.Value.Date > periodEnd.Value.Date)
+        {
+            return BadRequest("Period start date must be on or before end date.");
+        }
+
         var customer = await customerService.GetByIdAsync(id, ct);
         if (customer == null)
         {
@@ -239,10 +246,19 @@ public class CustomersApiController(
 
         var pdf = await statementService.GenerateStatementPdfAsync(parameters, ct);
 
-        var customerName = string.IsNullOrEmpty(customer.FirstName)
-            ? customer.Email
-            : $"{customer.FirstName}-{customer.LastName}";
-        var fileName = $"Statement-{customerName}-{DateTime.UtcNow:yyyy-MM-dd}.pdf";
+        var nameParts = new[] { customer.FirstName?.Trim(), customer.LastName?.Trim() }
+            .Where(p => !string.IsNullOrWhiteSpace(p))
+            .ToArray();
+        var rawCustomerName = nameParts.Length > 0
+            ? string.Join("-", nameParts)
+            : customer.Email;
+        var safeCustomerName = Regex.Replace(rawCustomerName ?? "customer", @"[^A-Za-z0-9._-]+", "-")
+            .Trim('-');
+        if (string.IsNullOrWhiteSpace(safeCustomerName))
+        {
+            safeCustomerName = "customer";
+        }
+        var fileName = $"Statement-{safeCustomerName}-{DateTime.UtcNow:yyyy-MM-dd}.pdf";
 
         return File(pdf, "application/pdf", fileName);
     }

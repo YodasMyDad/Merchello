@@ -37,6 +37,33 @@ public class ProductSyncWorkerJob(
             "ProductSyncWorkerJob started (interval: {IntervalSeconds}s)",
             Math.Max(2, _settings.WorkerIntervalSeconds));
 
+        // Recover any runs left in Running state from a prior unexpected host shutdown/crash
+        try
+        {
+            if (!seedDataInstallationState.IsInstalling)
+            {
+                using var startupScope = serviceScopeFactory.CreateScope();
+                var startupSyncService = startupScope.ServiceProvider.GetRequiredService<IProductSyncService>();
+                await HostedServiceRuntimeGate.ExecuteWithSqliteLockRetryAsync(
+                    () => startupSyncService.RecoverStaleRunsAsync(recoverAllRunning: true, stoppingToken),
+                    logger,
+                    "product sync stale-run startup recovery",
+                    stoppingToken);
+            }
+        }
+        catch (Exception ex) when (IsDatabaseNotReadyException(ex))
+        {
+            logger.LogDebug("Database not ready yet, skipping product sync startup recovery.");
+        }
+        catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
+        {
+            return;
+        }
+        catch (Exception ex)
+        {
+            logger.LogError(ex, "Error while recovering stale product sync runs on startup.");
+        }
+
         try
         {
             await Task.Delay(_initialDelay, stoppingToken);

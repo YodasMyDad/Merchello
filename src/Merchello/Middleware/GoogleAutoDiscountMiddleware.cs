@@ -180,15 +180,44 @@ public class GoogleAutoDiscountMiddleware(
 
     private static string BuildUrlWithoutPv2(HttpRequest request)
     {
-        var query = request.Query
-            .Where(q => !string.Equals(q.Key, "pv2", StringComparison.OrdinalIgnoreCase))
-            .ToList();
+        var rawPath = $"{request.PathBase.Value}{request.Path.Value}";
+        var safePath = IsSafeLocalPath(rawPath) ? rawPath : "/";
 
-        var queryString = query.Count > 0
-            ? "?" + string.Join("&", query.Select(q => $"{Uri.EscapeDataString(q.Key)}={Uri.EscapeDataString(q.Value.ToString()!)}"))
+        var pairs = new List<KeyValuePair<string, string?>>();
+        foreach (var (key, values) in request.Query)
+        {
+            if (string.Equals(key, "pv2", StringComparison.OrdinalIgnoreCase))
+            {
+                continue;
+            }
+
+            foreach (var value in values)
+            {
+                pairs.Add(new KeyValuePair<string, string?>(key, value));
+            }
+        }
+
+        var queryString = pairs.Count > 0
+            ? QueryString.Create(pairs).Value ?? string.Empty
             : string.Empty;
 
-        return $"{request.PathBase}{request.Path}{queryString}";
+        return $"{safePath}{queryString}";
+    }
+
+    private static bool IsSafeLocalPath(string? path)
+    {
+        if (string.IsNullOrEmpty(path) || path[0] != '/')
+        {
+            return false;
+        }
+
+        // Reject protocol-relative redirects (//evil.com, /\evil.com) and control characters
+        if (path.Length > 1 && (path[1] == '/' || path[1] == '\\'))
+        {
+            return false;
+        }
+
+        return path.IndexOfAny(['\r', '\n']) < 0;
     }
 
     private static DateTime Min(DateTime a, DateTime b) => a < b ? a : b;

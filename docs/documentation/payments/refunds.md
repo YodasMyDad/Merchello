@@ -1,140 +1,87 @@
 # Refunds
 
-Merchello supports processing refunds through payment providers, recording manual (externally-processed) refunds, and previewing refund calculations before committing. All refund operations live on [`IPaymentService`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Payments/Services/Interfaces/IPaymentService.cs).
+[`IPaymentService`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Payments/Services/Interfaces/IPaymentService.cs) handles gateway refunds, manual (externally processed) refund recording, and refund previews.
 
 ## Refund Types
 
-### Provider refund
-
-A refund processed through the payment gateway (Stripe, PayPal, Braintree, WorldPay). The provider reverses the charge and Merchello records a `Refund` / `PartialRefund` payment row linked to the original payment via `ParentPaymentId`.
-
-### Manual refund
-
-A refund recorded in Merchello when the money was returned outside the system (refunded directly in the Stripe dashboard, cash refund in-store, bank transfer reversal). No gateway call is made — just the accounting record.
-
----
+- **Provider refund:** Calls the gateway (`Stripe`, `PayPal`, `Braintree`, `WorldPay`) to reverse the charge and records a child `Payment` linked via `ParentPaymentId`.
+- **Manual refund:** Records an accounting-only refund row when money was returned externally (provider dashboard, cash in-store, bank reversal) with no gateway call.
 
 ## Processing a Provider Refund
 
-All refund parameters live on [`ProcessRefundParameters`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Payments/Services/Parameters/ProcessRefundParameters.cs). `Reason` is **required**.
-
-```csharp
-var result = await paymentService.ProcessRefundAsync(
-    new ProcessRefundParameters
-    {
-        PaymentId      = originalPaymentId,
-        Amount         = 25.00m,              // null or 0 = full refundable amount
-        Reason         = "Customer return",   // required
-        IdempotencyKey = "refund-order-123"   // optional; dedupes retries
-    },
-    cancellationToken);
-```
-
-The flow:
-
-1. `IPaymentService` looks up the original payment and its provider.
-2. Calls `provider.RefundPaymentAsync()`, which reverses the charge at the gateway.
-3. Creates a child `Payment` record with `ParentPaymentId = originalPaymentId` and `PaymentType = Refund` (or `PartialRefund`). Amounts are stored as positive values; the status calculator subtracts them from `TotalPaid`.
-4. Recomputes invoice status via `CalculatePaymentStatus` (the single source of truth).
-5. Fires `PaymentRefundedNotification`, which in turn dispatches the `payment.refunded` / `invoice.refunded` email + webhook topics.
-
-### Full Refunds
-
-When `Amount` is null, the full payment amount is refunded:
+Use [`ProcessRefundParameters`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Payments/Services/Parameters/ProcessRefundParameters.cs) (`Reason` is required):
 
 ```csharp
 var result = await paymentService.ProcessRefundAsync(
     new ProcessRefundParameters
     {
         PaymentId = originalPaymentId,
-        Amount = null,  // Full refund
-        Reason = "Order cancelled"
+        Amount = 25.00m,                      // null = full remaining refundable amount (0 fails validation)
+        Reason = "Customer return",           // required
+        IdempotencyKey = "refund-order-123"   // optional; prevents duplicate refunds on retry
     },
-    cancellationToken);
+    ct);
 ```
 
-### Partial Refunds
+Processing flow:
 
-Specify an amount less than the original payment for a partial refund:
+1. Load the original payment (rejects refunding a refund or amounts exceeding the remaining refundable balance).
+2. Publish cancelable `PaymentRefundingNotification`.
+3. Resolve the provider (`requireEnabled: false` — disabled providers can still refund existing payments) and verify `Metadata.SupportsRefunds` / `SupportsPartialRefunds`.
+4. Call `provider.RefundPaymentAsync()`.
+5. Persist a child `Payment` with `ParentPaymentId = originalPaymentId`, `PaymentType = Refund` or `PartialRefund`, and **negative** `Amount` / `AmountInStoreCurrency` (`-refundAmount`). `CalculatePaymentStatus` sums `Math.Abs(Amount)` into positive `TotalRefunded`.
+6. Publish `PaymentRefundedNotification` (dispatches email topics `payment.refunded` and `invoice.refunded`, and webhook topic `invoice.refunded`).
 
-```csharp
-var result = await paymentService.ProcessRefundAsync(
-    new ProcessRefundParameters
-    {
-        PaymentId = originalPaymentId,
-        Amount = 15.00m,  // Partial refund
-        Reason = "One item returned"
-    },
-    cancellationToken);
-```
-
-You can issue multiple partial refunds against the same payment, as long as the total doesn't exceed the original payment amount.
-
-> **Note:** Not all providers support partial refunds. Check `Metadata.SupportsPartialRefunds` on the provider.
-
----
+Multiple partial refunds are supported against the same payment up to the original payment amount when `Metadata.SupportsPartialRefunds` is `true`. Pass `Amount = null` for a full refund of the remaining refundable balance.
 
 ## Preview Before Refunding
 
-Before processing a refund, preview the calculation so staff see exactly what will happen:
+Preview refundable balances and provider capabilities before committing:
 
 ```csharp
 var preview = await paymentService.PreviewRefundAsync(
     new PreviewRefundParameters
     {
-        PaymentId  = originalPaymentId,
-        Amount     = 25.00m,   // exact amount, OR...
-        Percentage = null       // ...0-100 percentage of refundable amount (takes precedence if provided)
+        PaymentId = originalPaymentId,
+        Amount = 25.00m,     // exact amount, or...
+        Percentage = null    // ...0-100 of refundable amount (takes precedence over Amount)
     },
-    cancellationToken);
+    ct);
 ```
 
-The preview returns a [`RefundPreviewDto`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Payments/Dtos/RefundPreviewDto.cs):
+Returns `CrudResult<`[`RefundPreviewDto`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Payments/Dtos/RefundPreviewDto.cs)`>` (if both `Amount` and `Percentage` are `null`, defaults to full refundable amount; rounded via `ICurrencyService` and clamped to `RefundableAmount`):
 
 | Property | Description |
 |----------|-------------|
-| `PaymentId` | The payment being previewed |
-| `RefundableAmount` | Maximum still refundable (original amount minus prior refunds) |
-| `RequestedAmount` | Amount that will be refunded based on `Amount`/`Percentage` |
-| `CurrencyCode` | ISO currency code |
-| `SupportsRefund` | Whether the provider can refund at all |
-| `SupportsPartialRefund` | Whether the provider supports partial refunds |
-| `ProviderAlias` | The provider that will handle the refund |
-| `FormattedRefundableAmount` / `FormattedRequestedAmount` | Pre-formatted display strings |
-
-> **Tip:** Always show a preview to staff before processing refunds — it prevents accidental over-refunding and surfaces provider capability issues up front.
-
----
+| `PaymentId`, `ProviderAlias`, `CurrencyCode` | Target payment, provider alias, and ISO currency code |
+| `RefundableAmount`, `RequestedAmount` | Max still refundable (original minus prior refunds) and calculated refund amount |
+| `FormattedRefundableAmount`, `FormattedRequestedAmount` | Currency-formatted display strings |
+| `SupportsRefund`, `SupportsPartialRefund` | Provider capability flags |
 
 ## Recording a Manual Refund
 
-When a refund was processed outside Merchello (directly in the provider dashboard, cash in-store, etc.), record it for accounting via [`RecordManualRefundParameters`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Payments/Services/Parameters/RecordManualRefundParameters.cs). Note that this is keyed off the **original payment** — not the invoice:
+Record externally processed refunds via [`RecordManualRefundParameters`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Payments/Services/Parameters/RecordManualRefundParameters.cs) (keyed off the original **payment**, not the invoice):
 
 ```csharp
 var result = await paymentService.RecordManualRefundAsync(
     new RecordManualRefundParameters
     {
-        PaymentId = originalPaymentId,           // required
-        Amount    = 50.00m,                      // required, positive
-        Reason    = "Refunded via Stripe Dashboard" // required
+        PaymentId = originalPaymentId,              // required
+        Amount = 50.00m,                            // required, must be > 0
+        Reason = "Refunded via Stripe Dashboard"    // required
     },
-    cancellationToken);
+    ct);
 ```
 
-No gateway call is made — the refund row is created and invoice status recalculated.
-
----
+Creates the negative refund row and publishes `PaymentRefundedNotification` without calling the gateway.
 
 ## Backoffice API
 
-All backoffice refund operations go through the single [`PaymentsApiController`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello/Controllers/PaymentsApiController.cs) endpoint. Manual refunds share the same URL and are selected via `isManualRefund: true` in the body.
+Exposed by [`PaymentsApiController`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello/Controllers/PaymentsApiController.cs):
 
-### Process Refund (provider or manual)
+### Process Refund (Provider or Manual)
 
-```http
-POST /umbraco/api/v1/payments/{paymentId}/refund
-Content-Type: application/json
-```
+`POST /umbraco/api/v1/payments/{paymentId}/refund`
 
 ```json
 {
@@ -144,16 +91,13 @@ Content-Type: application/json
 }
 ```
 
-- `amount` — `null` or `0` refunds the full remaining refundable amount.
-- `reason` — **required**, max 1000 chars.
-- `isManualRefund` — set `true` to record without calling the provider (e.g. refund already issued in the Stripe dashboard).
+- `amount` — omit or pass `null` for a full remaining refund (`0` only resolves to full refund when `isManualRefund: true`; for provider refunds, `0` returns `400 Bad Request`).
+- `reason` — required, max 1000 chars.
+- `isManualRefund` — set `true` to record without calling the provider.
 
 ### Preview Refund
 
-```http
-POST /umbraco/api/v1/payments/{paymentId}/preview-refund
-Content-Type: application/json
-```
+`POST /umbraco/api/v1/payments/{paymentId}/preview-refund`
 
 ```json
 {
@@ -162,65 +106,51 @@ Content-Type: application/json
 }
 ```
 
-Returns `RefundPreviewDto`. `percentage` (0–100) takes precedence over `amount` if both are supplied.
-
----
+Returns `RefundPreviewDto`. `percentage` (0–100) takes precedence over `amount`.
 
 ## Payment Status After Refunds
 
-After a refund, the invoice's payment status is recalculated:
+Status is always derived by `IPaymentService.CalculatePaymentStatus()`:
 
 | Scenario | Resulting Status |
-|----------|-----------------|
-| Full refund of full payment | `Refunded` |
-| Partial refund | `PartiallyRefunded` |
-| Multiple partial refunds totaling the full amount | `Refunded` |
-| Refund on a partially-paid invoice | Depends on remaining balance |
-
-The status is always calculated by `IPaymentService.CalculatePaymentStatus()` -- the single source of truth.
-
----
+|----------|------------------|
+| Full refund of paid amount (`NetPayment <= 0`) | `Refunded` |
+| Partial refund (`TotalRefunded > 0` and `0 < NetPayment < TotalPaid`) | `PartiallyRefunded` |
+| Multiple partial refunds totaling full paid amount | `Refunded` |
+| Refund on a partially-paid invoice | `PartiallyRefunded` if `NetPayment > 0`, else `Refunded` |
 
 ## Provider Refund Support
 
-Capabilities come from each provider's `PaymentProviderMetadata.SupportsRefunds` / `SupportsPartialRefunds` flags. Always check `RefundPreviewDto.SupportsRefund` / `SupportsPartialRefund` before offering the action to staff — if a provider is disabled or incapable, fall back to a manual refund.
+Disabled providers can still refund existing payments; fall back to a manual refund only when the provider is uninstalled, `manual`, or `SupportsRefunds == false`.
 
-| Provider | Full refund | Partial refund | Notes |
+| Provider | Full Refund | Partial Refund | Notes |
 |----------|-------------|----------------|-------|
-| Stripe | Yes | Yes | Via Stripe Refunds API |
-| PayPal | Yes | Yes | Via PayPal Payments V2 API |
-| Braintree | Yes | Yes | Via Braintree Transaction API |
-| WorldPay | Yes | Yes | Via Access Worldpay API |
-| Amazon Pay | No | No | Refund via Amazon Pay Dashboard, then record manually |
+| Stripe | Yes | Yes | Stripe Refunds API |
+| PayPal | Yes | Yes | PayPal Payments V2 API |
+| Braintree | Yes | Yes | Braintree Transaction API |
+| WorldPay | Yes | Yes | Access Worldpay API |
+| Amazon Pay | No | No | Refund in Amazon Pay Dashboard, then record manually |
 | Manual | Yes | Yes | Recording only (no gateway call) |
-
----
 
 ## Error Handling
 
-Refund operations return `CrudResult<Payment>`. Check `result.Success` before assuming the refund went through:
+Refund methods return `CrudResult<Payment>`:
 
 ```csharp
 var result = await paymentService.ProcessRefundAsync(parameters, ct);
-
 if (!result.Success)
 {
-    // Check error messages
     var errors = result.Messages
         .Where(m => m.ResultMessageType == ResultMessageType.Error);
-
-    // Common errors:
-    // - "Payment not found"
-    // - "Refund amount exceeds original payment"
-    // - "Provider does not support refunds"
-    // - Provider-specific errors (insufficient funds, etc.)
+    // Common errors: payment not found, amount exceeds refundable, provider lacks refund support, gateway error
 }
 ```
 
-> **Warning:** If the provider refund succeeds but the Merchello record fails to save (rare but possible), the refund still happened at the provider. Use `RecordManualRefundAsync` / the `isManualRefund` flag to reconcile the accounting records without double-refunding.
+!!! warning "Reconciling failed local saves"
+    If the gateway refund succeeds but saving the Merchello record fails, reconcile with `RecordManualRefundAsync` (or `isManualRefund: true`) rather than retrying the provider refund.
 
 ## Related
 
-- [Payment System Overview](payment-system-overview.md) — payment status, idempotency, and the `IPaymentService` surface
-- [Payment Providers](payment-providers.md) — per-provider refund support
-- [Orders Overview](../orders/orders-overview.md) — how refunds appear on invoices and in customer statements
+- [Payment System Overview](payment-system-overview.md) — payment status, idempotency, and `IPaymentService`
+- [Built-in Payment Providers](payment-providers.md) — per-provider refund support
+- [Orders Overview](../orders/orders-overview.md) — how refunds appear on invoices and statements

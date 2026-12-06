@@ -65,14 +65,24 @@ export class MerchelloEligibilityRuleBuilderElement extends UmbElementMixin(LitE
 
   private _handleRemoveRule(index: number): void {
     this.rules = this.rules.filter((_, i) => i !== index);
-    if (this._editingRule?.index === index) {
-      this._editingRule = undefined;
+    if (this._editingRule) {
+      if (this._editingRule.index === index) {
+        this._editingRule = undefined;
+      } else if (this._editingRule.index > index) {
+        this._editingRule = {
+          index: this._editingRule.index - 1,
+          rule: this._editingRule.rule,
+        };
+      }
     }
     this._dispatchChange();
   }
 
   private _handleUpdateRule(index: number, updates: Partial<DiscountEligibilityRuleEdit>): void {
     this.rules = this.rules.map((rule, i) => (i === index ? { ...rule, ...updates } : rule));
+    if (this._editingRule?.index === index) {
+      this._editingRule = { index, rule: this.rules[index] };
+    }
     this._dispatchChange();
   }
 
@@ -81,7 +91,33 @@ export class MerchelloEligibilityRuleBuilderElement extends UmbElementMixin(LitE
     this._handleUpdateRule(index, {
       eligibilityType,
       eligibilityIds: eligibilityType === DiscountEligibilityType.AllCustomers ? null : [],
-      eligibilityNames: null,
+      eligibilityNames: eligibilityType === DiscountEligibilityType.AllCustomers ? null : [],
+    });
+  }
+
+  private _appendEligibility(
+    index: number,
+    rule: DiscountEligibilityRuleEdit,
+    pickedIds: string[],
+    pickedNames: string[],
+  ): void {
+    const existingIds = rule.eligibilityIds ?? [];
+    const existingNames = existingIds.map((id, i) => rule.eligibilityNames?.[i] ?? id);
+    const seen = new Set(existingIds);
+    const nextIds = [...existingIds];
+    const nextNames = [...existingNames];
+
+    pickedIds.forEach((id, i) => {
+      if (!seen.has(id)) {
+        seen.add(id);
+        nextIds.push(id);
+        nextNames.push(pickedNames[i] ?? id);
+      }
+    });
+
+    this._handleUpdateRule(index, {
+      eligibilityIds: nextIds,
+      eligibilityNames: nextNames,
     });
   }
 
@@ -113,21 +149,21 @@ export class MerchelloEligibilityRuleBuilderElement extends UmbElementMixin(LitE
     });
 
     const result = await modal.onSubmit().catch(() => undefined);
+    if (!this.isConnected) return;
     if (result?.selectedCustomerIds?.length) {
-      // Fetch customer names for display
-      const names: string[] = [];
-      for (const customerId of result.selectedCustomerIds) {
-        const { data } = await MerchelloApi.getCustomer(customerId);
-        if (data) {
-          const name = [data.firstName, data.lastName].filter(Boolean).join(" ") || data.email;
-          names.push(name);
-        }
-      }
+      // Fetch customer names in parallel with guaranteed 1:1 fallback so IDs and names never drift
+      const names = await Promise.all(
+        result.selectedCustomerIds.map(async (customerId) => {
+          const { data } = await MerchelloApi.getCustomer(customerId);
+          if (data) {
+            return [data.firstName, data.lastName].filter(Boolean).join(" ") || data.email || customerId;
+          }
+          return "Unknown Customer";
+        }),
+      );
+      if (!this.isConnected) return;
 
-      this._handleUpdateRule(index, {
-        eligibilityIds: [...(rule.eligibilityIds ?? []), ...result.selectedCustomerIds],
-        eligibilityNames: [...(rule.eligibilityNames ?? []), ...names],
-      });
+      this._appendEligibility(index, rule, result.selectedCustomerIds, names);
     }
   }
 
@@ -142,21 +178,24 @@ export class MerchelloEligibilityRuleBuilderElement extends UmbElementMixin(LitE
     });
 
     const result = await modal.onSubmit().catch(() => undefined);
+    if (!this.isConnected) return;
     if (result?.selectedIds?.length) {
-      this._handleUpdateRule(index, {
-        eligibilityIds: [...(rule.eligibilityIds ?? []), ...result.selectedIds],
-        eligibilityNames: [...(rule.eligibilityNames ?? []), ...result.selectedNames],
-      });
+      this._appendEligibility(index, rule, result.selectedIds, result.selectedNames ?? []);
     }
   }
 
-  private _removeEligibilityItem(index: number, rule: DiscountEligibilityRuleEdit, itemIndex: number): void {
-    const newIds = rule.eligibilityIds?.filter((_, i) => i !== itemIndex) ?? [];
-    const newNames = rule.eligibilityNames?.filter((_, i) => i !== itemIndex) ?? [];
+  private _removeEligibilityItemById(index: number, rule: DiscountEligibilityRuleEdit, idToRemove: string): void {
+    const existingIds = rule.eligibilityIds ?? [];
+    const existingNames = existingIds.map((id, i) => rule.eligibilityNames?.[i] ?? id);
+    const removeIdx = existingIds.indexOf(idToRemove);
+    if (removeIdx === -1) return;
+
+    const newIds = existingIds.filter((_, i) => i !== removeIdx);
+    const newNames = existingNames.filter((_, i) => i !== removeIdx);
 
     this._handleUpdateRule(index, {
-      eligibilityIds: newIds.length > 0 ? newIds : [],
-      eligibilityNames: newNames.length > 0 ? newNames : [],
+      eligibilityIds: newIds,
+      eligibilityNames: newNames,
     });
   }
 
@@ -228,28 +267,29 @@ export class MerchelloEligibilityRuleBuilderElement extends UmbElementMixin(LitE
                 ${rule.eligibilityType !== DiscountEligibilityType.AllCustomers
                   ? html`
                       <div class="selection-area">
-                        <uui-button look="secondary" label="Select items" @click=${() => this._openPicker(index, rule)}>
+                        <uui-button look="secondary" label=${this._getPickerButtonLabel(rule.eligibilityType)} @click=${() => this._openPicker(index, rule)}>
                           <uui-icon name="icon-search"></uui-icon>
                           ${this._getPickerButtonLabel(rule.eligibilityType)}
                         </uui-button>
                         ${hasSelection
                           ? html`
                               <uui-ref-list>
-                                ${rule.eligibilityNames?.map(
-                                  (name, itemIndex) => html`
+                                ${(rule.eligibilityIds ?? []).map((id, itemIndex) => {
+                                  const name = rule.eligibilityNames?.[itemIndex] ?? id;
+                                  return html`
                                     <uui-ref-node name=${name}>
                                       <uui-icon slot="icon" name=${this._getTypeIcon(rule.eligibilityType)}></uui-icon>
                                       <uui-action-bar slot="actions">
                                         <uui-button
-                                          label="Remove"
+                                          label="Remove ${name}"
                                           @click=${(e: Event) => {
                                             e.stopPropagation();
-                                            this._removeEligibilityItem(index, rule, itemIndex);
-                                          }}></uui-button>
+                                            this._removeEligibilityItemById(index, rule, id);
+                                          }}>Remove</uui-button>
                                       </uui-action-bar>
                                     </uui-ref-node>
-                                  `
-                                )}
+                                  `;
+                                })}
                               </uui-ref-list>
                             `
                           : html`<small class="no-selection">No items selected</small>`}
@@ -279,12 +319,25 @@ export class MerchelloEligibilityRuleBuilderElement extends UmbElementMixin(LitE
   }
 
   override render() {
+    const hasEveryoneAndRestricted =
+      this.rules.some((r) => r.eligibilityType === DiscountEligibilityType.AllCustomers) &&
+      this.rules.some((r) => r.eligibilityType !== DiscountEligibilityType.AllCustomers);
+
     return html`
       <div class="eligibility-rule-builder">
         <div class="builder-header">
           <span class="builder-title">Customer Eligibility</span>
-          <span class="builder-description">Define who can use this discount</span>
+          <span class="builder-description">Define who can use this discount (customers matching any rule are eligible)</span>
         </div>
+
+        ${hasEveryoneAndRestricted
+          ? html`
+              <div class="info-message warning-message" role="alert">
+                <uui-icon name="icon-alert"></uui-icon>
+                <span>An "Everyone" rule overrides more specific customer or segment restrictions. Remove the "Everyone" rule to restrict access.</span>
+              </div>
+            `
+          : nothing}
 
         ${this.rules.length === 0
           ? html`
@@ -431,6 +484,15 @@ export class MerchelloEligibilityRuleBuilderElement extends UmbElementMixin(LitE
 
     .info-message uui-icon {
       color: var(--uui-color-current);
+    }
+
+    .warning-message {
+      border: 1px solid var(--uui-color-warning);
+      color: var(--uui-color-text);
+    }
+
+    .warning-message uui-icon {
+      color: var(--uui-color-warning-standalone);
     }
 
     uui-form-layout-item {

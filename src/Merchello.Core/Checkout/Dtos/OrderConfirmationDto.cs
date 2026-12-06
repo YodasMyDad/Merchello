@@ -1,5 +1,6 @@
 namespace Merchello.Core.Checkout.Dtos;
 
+using Merchello.Core.DigitalProducts.Dtos;
 using Merchello.Core.Locality.Dtos;
 
 /// <summary>
@@ -224,6 +225,16 @@ public class OrderConfirmationDto
     public string? PaymentMethod { get; set; }
 
     /// <summary>
+    /// Whether the order contains digital products.
+    /// </summary>
+    public bool HasDigitalProducts { get; set; }
+
+    /// <summary>
+    /// Instant download links for digital products on paid, active orders.
+    /// </summary>
+    public List<DownloadLinkDto> DownloadLinks { get; set; } = [];
+
+    /// <summary>
     /// Whether the order has been cancelled.
     /// </summary>
     public bool IsCancelled { get; set; }
@@ -237,5 +248,10 @@ public class OrderConfirmationDto
     /// Whether the order has been fully refunded.
     /// </summary>
     public bool IsRefunded { get; set; }
+
+    /// <summary>
+    /// Discount codes applied to this order (used for analytics purchase events).
+    /// </summary>
+    public List<string> AppliedDiscountCodes { get; set; } = [];
 }
 

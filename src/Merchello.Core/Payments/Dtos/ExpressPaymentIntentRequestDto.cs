@@ -24,4 +24,24 @@ public class ExpressPaymentIntentRequestDto
     /// Optional currency override (otherwise uses basket currency).
     /// </summary>
     public string? Currency { get; set; }
+
+    /// <summary>
+    /// Optional selected shipping option key from express wallet shipping selection.
+    /// </summary>
+    public string? SelectedShippingKey { get; set; }
+
+    /// <summary>
+    /// Optional shipping country code from express wallet address.
+    /// </summary>
+    public string? CountryCode { get; set; }
+
+    /// <summary>
+    /// Optional shipping region/state code from express wallet address.
+    /// </summary>
+    public string? RegionCode { get; set; }
+
+    /// <summary>
+    /// Optional shipping postal code from express wallet address.
+    /// </summary>
+    public string? PostalCode { get; set; }
 }

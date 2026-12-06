@@ -6,10 +6,14 @@ import type {
   OrderColumnKey,
   OrderClickEventDetail,
   OrderSelectionChangeEventDetail,
+  OrderSortBy,
+  OrderSortDir,
+  OrderSortChangeEventDetail,
 } from "@orders/types/order.types.js";
 import { ORDER_COLUMN_LABELS, DEFAULT_ORDER_COLUMNS } from "@orders/types/order.types.js";
 import {
   formatCurrency,
+  formatDateTime,
   formatRelativeDate,
   formatItemCount,
 } from "@shared/utils/formatting.js";
@@ -17,7 +21,31 @@ import { getOrderDetailHref } from "@shared/utils/navigation.js";
 import { badgeStyles } from "@shared/styles/badge.styles.js";
 
 // Re-export event types for backwards compatibility
-export type { OrderClickEventDetail, OrderSelectionChangeEventDetail } from "@orders/types/order.types.js";
+export type {
+  OrderClickEventDetail,
+  OrderSelectionChangeEventDetail,
+  OrderSortBy,
+  OrderSortDir,
+  OrderSortChangeEventDetail,
+} from "@orders/types/order.types.js";
+
+const SORTABLE_COLUMN_MAP: Partial<Record<OrderColumnKey, OrderSortBy>> = {
+  invoiceNumber: "invoiceNumber",
+  date: "date",
+  customer: "customer",
+  total: "total",
+};
+
+const INTERACTIVE_TAGS = new Set([
+  "A",
+  "BUTTON",
+  "UUI-BUTTON",
+  "INPUT",
+  "UUI-CHECKBOX",
+  "SELECT",
+  "UUI-SELECT",
+  "MERCHELLO-WARNING-POPOVER",
+]);
 
 /**
  * Reusable order table component with configurable columns.
@@ -67,6 +95,24 @@ export class MerchelloOrderTableElement extends UmbElementMixin(LitElement) {
   clickable = true;
 
   /**
+   * Enable clickable sortable column headers for backend-supported sort fields.
+   */
+  @property({ type: Boolean })
+  sortable = false;
+
+  /**
+   * Active sort column.
+   */
+  @property({ type: String })
+  sortBy: OrderSortBy = "date";
+
+  /**
+   * Active sort direction.
+   */
+  @property({ type: String })
+  sortDir: OrderSortDir = "desc";
+
+  /**
    * Ensure invoiceNumber is always in columns and 'select' column is added if selectable.
    */
   private _getEffectiveColumns(): OrderColumnKey[] {
@@ -95,7 +141,7 @@ export class MerchelloOrderTableElement extends UmbElementMixin(LitElement) {
     e.stopPropagation();
     const checked = (e.target as HTMLInputElement).checked;
     const newSelection = checked
-      ? [...this.selectedIds, id]
+      ? Array.from(new Set([...this.selectedIds, id]))
       : this.selectedIds.filter((selectedId) => selectedId !== id);
     this._dispatchSelectionChange(newSelection);
   }
@@ -104,6 +150,30 @@ export class MerchelloOrderTableElement extends UmbElementMixin(LitElement) {
     const detail: OrderSelectionChangeEventDetail = { selectedIds };
     this.dispatchEvent(
       new CustomEvent("selection-change", {
+        detail,
+        bubbles: true,
+        composed: true,
+      })
+    );
+  }
+
+  private _handleSortClick(columnSortKey: OrderSortBy): void {
+    const nextDir: OrderSortDir =
+      this.sortBy === columnSortKey
+        ? this.sortDir === "asc"
+          ? "desc"
+          : "asc"
+        : columnSortKey === "date" || columnSortKey === "total"
+          ? "desc"
+          : "asc";
+
+    const detail: OrderSortChangeEventDetail = {
+      sortBy: columnSortKey,
+      sortDir: nextDir,
+    };
+
+    this.dispatchEvent(
+      new CustomEvent("sort-change", {
         detail,
         bubbles: true,
         composed: true,
@@ -122,9 +192,35 @@ export class MerchelloOrderTableElement extends UmbElementMixin(LitElement) {
     return anchor !== undefined;
   }
 
+  private _isInteractiveElement(e: Event): boolean {
+    if (this._isAnchorClick(e)) return true;
+    return e
+      .composedPath()
+      .some((node) => node instanceof HTMLElement && INTERACTIVE_TAGS.has(node.tagName));
+  }
+
+  private _handleOrderLinkClick(e: MouseEvent, order: OrderListItemDto): void {
+    // Allow browser default for modified / middle clicks (open in new tab, etc.)
+    if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) {
+      return;
+    }
+
+    const detail: OrderClickEventDetail = { orderId: order.id, order };
+    const linkEvent = new CustomEvent("order-link-click", {
+      detail,
+      bubbles: true,
+      composed: true,
+      cancelable: true,
+    });
+    this.dispatchEvent(linkEvent);
+    if (linkEvent.defaultPrevented) {
+      e.preventDefault();
+    }
+  }
+
   private _handleRowClick(e: Event, order: OrderListItemDto): void {
     if (!this.clickable) return;
-    if (this._isAnchorClick(e)) return;
+    if (this._isInteractiveElement(e)) return;
 
     const detail: OrderClickEventDetail = { orderId: order.id, order };
     this.dispatchEvent(
@@ -139,22 +235,52 @@ export class MerchelloOrderTableElement extends UmbElementMixin(LitElement) {
   private _handleRowKeydown(e: KeyboardEvent, order: OrderListItemDto): void {
     if (!this.clickable) return;
     if (e.key !== "Enter" && e.key !== " ") return;
+    if (this._isInteractiveElement(e)) return;
     e.preventDefault();
     this._handleRowClick(e, order);
   }
 
   private _renderHeaderCell(column: OrderColumnKey): unknown {
     if (column === "select") {
+      const allSelected =
+        this.orders.length > 0 && this.orders.every((o) => this.selectedIds.includes(o.id));
+      const someSelected =
+        !allSelected && this.orders.some((o) => this.selectedIds.includes(o.id));
+
       return html`
-        <uui-table-head-cell class="checkbox-col">
+        <uui-table-head-cell class="checkbox-col" @click=${(e: Event) => e.stopPropagation()}>
           <uui-checkbox
             aria-label="Select all orders"
             @change=${this._handleSelectAll}
-            ?checked=${this.selectedIds.length === this.orders.length && this.orders.length > 0}
+            ?checked=${allSelected}
+            .indeterminate=${someSelected}
           ></uui-checkbox>
         </uui-table-head-cell>
       `;
     }
+
+    const sortKey = this.sortable ? SORTABLE_COLUMN_MAP[column] : undefined;
+    if (sortKey) {
+      const isActive = this.sortBy === sortKey;
+      const ariaSort = isActive ? (this.sortDir === "asc" ? "ascending" : "descending") : "none";
+      return html`
+        <uui-table-head-cell aria-sort=${ariaSort}>
+          <button
+            type="button"
+            class="sort-header-btn ${isActive ? "active" : ""}"
+            aria-label="Sort by ${ORDER_COLUMN_LABELS[column]}"
+            @click=${() => this._handleSortClick(sortKey)}
+          >
+            <span>${ORDER_COLUMN_LABELS[column]}</span>
+            <uui-icon
+              class="sort-icon ${isActive ? this.sortDir : "inactive"}"
+              name="icon-arrow-down"
+            ></uui-icon>
+          </button>
+        </uui-table-head-cell>
+      `;
+    }
+
     return html`<uui-table-head-cell>${ORDER_COLUMN_LABELS[column]}</uui-table-head-cell>`;
   }
 
@@ -162,7 +288,7 @@ export class MerchelloOrderTableElement extends UmbElementMixin(LitElement) {
     switch (column) {
       case "select":
         return html`
-          <uui-table-cell class="checkbox-col">
+          <uui-table-cell class="checkbox-col" @click=${(e: Event) => e.stopPropagation()}>
             <uui-checkbox
               aria-label="Select order ${order.invoiceNumber || order.id}"
               ?checked=${this.selectedIds.includes(order.id)}
@@ -175,7 +301,10 @@ export class MerchelloOrderTableElement extends UmbElementMixin(LitElement) {
       case "invoiceNumber":
         return html`
           <uui-table-cell class="order-number ${order.isCancelled ? 'cancelled' : ''}">
-            <a href=${getOrderDetailHref(order.id)}>
+            <a
+              href=${getOrderDetailHref(order.id)}
+              @click=${(e: MouseEvent) => this._handleOrderLinkClick(e, order)}
+            >
               ${order.invoiceNumber || order.id.substring(0, 8)}
             </a>
             ${order.isCancelled ? html`<span class="badge cancelled">Cancelled</span>` : nothing}
@@ -195,10 +324,14 @@ export class MerchelloOrderTableElement extends UmbElementMixin(LitElement) {
         `;
 
       case "date":
-        return html`<uui-table-cell>${formatRelativeDate(order.dateCreated)}</uui-table-cell>`;
+        return html`
+          <uui-table-cell title=${formatDateTime(order.dateCreated)}>
+            ${formatRelativeDate(order.dateCreated)}
+          </uui-table-cell>
+        `;
 
       case "customer":
-        return html`<uui-table-cell>${order.customerName}</uui-table-cell>`;
+        return html`<uui-table-cell>${order.customerName || "Guest"}</uui-table-cell>`;
 
       case "channel":
         return html`<uui-table-cell>${order.channel}</uui-table-cell>`;
@@ -206,10 +339,19 @@ export class MerchelloOrderTableElement extends UmbElementMixin(LitElement) {
       case "total":
         return html`
           <uui-table-cell>
-            ${formatCurrency(order.totalInStoreCurrency ?? order.total, order.storeCurrencyCode, order.storeCurrencySymbol)}
-            ${order.isMultiCurrency
-              ? html`<span class="currency-indicator">${order.currencyCode}</span>`
-              : nothing}
+            <div class="total-cell">
+              <div class="total-primary">
+                ${formatCurrency(order.total, order.currencyCode, order.currencySymbol)}
+                ${order.isMultiCurrency
+                  ? html`<span class="currency-indicator">${order.currencyCode}</span>`
+                  : nothing}
+              </div>
+              ${order.isMultiCurrency && order.totalInStoreCurrency != null
+                ? html`<div class="total-store-equivalent">
+                    ≈ ${formatCurrency(order.totalInStoreCurrency, order.storeCurrencyCode, order.storeCurrencySymbol)}
+                  </div>`
+                : nothing}
+            </div>
           </uui-table-cell>
         `;
 
@@ -244,7 +386,7 @@ export class MerchelloOrderTableElement extends UmbElementMixin(LitElement) {
     return html`
       <uui-table-row
         class=${this.clickable ? "clickable" : ""}
-        tabindex=${this.clickable ? "0" : "-1"}
+        tabindex=${this.clickable ? "0" : nothing}
         @click=${(e: Event) => this._handleRowClick(e, order)}
         @keydown=${(e: KeyboardEvent) => this._handleRowKeydown(e, order)}
       >
@@ -308,6 +450,50 @@ export class MerchelloOrderTableElement extends UmbElementMixin(LitElement) {
         width: 40px;
       }
 
+      .sort-header-btn {
+        display: inline-flex;
+        align-items: center;
+        gap: var(--uui-size-space-1);
+        border: 0;
+        background: transparent;
+        padding: 0;
+        font: inherit;
+        font-weight: inherit;
+        color: inherit;
+        cursor: pointer;
+      }
+
+      .sort-header-btn:hover {
+        color: var(--uui-color-interactive);
+      }
+
+      .sort-header-btn:focus-visible {
+        outline: 2px solid var(--uui-color-interactive);
+        outline-offset: 2px;
+        border-radius: 2px;
+      }
+
+      .sort-header-btn.active {
+        color: var(--uui-color-interactive);
+      }
+
+      .sort-icon {
+        font-size: 0.75rem;
+        transition: transform 0.15s ease, opacity 0.15s ease;
+      }
+
+      .sort-icon.inactive {
+        opacity: 0.3;
+      }
+
+      .sort-header-btn:hover .sort-icon.inactive {
+        opacity: 0.7;
+      }
+
+      .sort-icon.asc {
+        transform: rotate(180deg);
+      }
+
       .order-number {
         display: flex;
         align-items: center;
@@ -335,6 +521,22 @@ export class MerchelloOrderTableElement extends UmbElementMixin(LitElement) {
         border: 1px solid var(--uui-color-border);
         border-radius: 999px;
         font-size: 0.7rem;
+        color: var(--uui-color-text-alt);
+      }
+
+      .total-cell {
+        display: flex;
+        flex-direction: column;
+        gap: 2px;
+      }
+
+      .total-primary {
+        display: flex;
+        align-items: center;
+      }
+
+      .total-store-equivalent {
+        font-size: 0.75rem;
         color: var(--uui-color-text-alt);
       }
     `,

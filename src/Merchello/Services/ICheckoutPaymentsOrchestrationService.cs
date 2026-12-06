@@ -44,6 +44,10 @@ public interface ICheckoutPaymentsOrchestrationService
 
     Task<ExpressCheckoutConfigDto> BuildExpressConfigFromBasketAsync(Basket basket, CancellationToken ct = default);
 
+    Task<CheckoutApiResult> QuoteExpressCheckoutAsync(
+        ExpressQuoteRequestDto request,
+        CancellationToken ct = default);
+
     Task<CheckoutApiResult> CreateExpressPaymentIntentAsync(
         ExpressPaymentIntentRequestDto request,
         CancellationToken ct = default);

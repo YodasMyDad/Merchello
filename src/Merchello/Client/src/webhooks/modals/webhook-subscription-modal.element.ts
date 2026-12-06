@@ -30,6 +30,7 @@ export class MerchelloWebhookSubscriptionModalElement extends UmbModalBaseElemen
   @state() private _isActive = true;
   @state() private _secret = "";
   @state() private _showSecret = false;
+  @state() private _isRegenerating = false;
   @state() private _isSaving = false;
   @state() private _isPinging = false;
   @state() private _pingResult: { success: boolean; message: string } | null = null;
@@ -60,6 +61,7 @@ export class MerchelloWebhookSubscriptionModalElement extends UmbModalBaseElemen
       this._topic = sub.topic;
       this._targetUrl = sub.targetUrl;
       this._authType = sub.authType;
+      this._authHeaderName = sub.authHeaderName ?? "";
       this._timeoutSeconds = sub.timeoutSeconds;
       this._isActive = sub.isActive;
       this._secret = sub.secret ?? "";
@@ -132,6 +134,7 @@ export class MerchelloWebhookSubscriptionModalElement extends UmbModalBaseElemen
     this._pingResult = null;
 
     const { data, error } = await MerchelloApi.pingWebhookUrl(this._targetUrl.trim());
+    if (!this.isConnected) return;
 
     this._isPinging = false;
 
@@ -148,7 +151,7 @@ export class MerchelloWebhookSubscriptionModalElement extends UmbModalBaseElemen
   }
 
   private async _handleRegenerateSecret(): Promise<void> {
-    if (!this._isEditMode || !this.data?.subscription?.id) return;
+    if (this._isRegenerating || !this._isEditMode || !this.data?.subscription?.id) return;
 
     if (!this.#modalManager) {
       this._errors = {
@@ -172,21 +175,31 @@ export class MerchelloWebhookSubscriptionModalElement extends UmbModalBaseElemen
     } catch {
       return;
     }
+    if (!this.isConnected) return;
 
-    const { data, error } = await MerchelloApi.regenerateWebhookSecret(this.data.subscription.id);
+    this._isRegenerating = true;
+    try {
+      const { data, error } = await MerchelloApi.regenerateWebhookSecret(this.data.subscription.id);
+      if (!this.isConnected) return;
 
-    if (error) {
-      this._errors = { ...this._errors, general: error.message };
-      return;
-    }
+      if (error) {
+        this._errors = { ...this._errors, general: error.message };
+        return;
+      }
 
-    if (data?.secret) {
-      this._secret = data.secret;
-      this._showSecret = true;
+      if (data?.secret) {
+        this._secret = data.secret;
+        this._showSecret = true;
+      }
+    } finally {
+      if (this.isConnected) {
+        this._isRegenerating = false;
+      }
     }
   }
 
   private async _handleCopySecret(): Promise<void> {
+    if (!this._secret) return;
     try {
       if (!navigator.clipboard?.writeText) {
         throw new Error("Clipboard unavailable");
@@ -233,6 +246,7 @@ export class MerchelloWebhookSubscriptionModalElement extends UmbModalBaseElemen
       }
 
       const { error } = await MerchelloApi.updateWebhookSubscription(subscriptionId, updateData);
+      if (!this.isConnected) return;
 
       this._isSaving = false;
 
@@ -262,6 +276,7 @@ export class MerchelloWebhookSubscriptionModalElement extends UmbModalBaseElemen
     }
 
     const { error } = await MerchelloApi.createWebhookSubscription(createData);
+    if (!this.isConnected) return;
 
     this._isSaving = false;
 
@@ -318,13 +333,15 @@ export class MerchelloWebhookSubscriptionModalElement extends UmbModalBaseElemen
         `;
       }
 
+      const hasSecret = this._secret.length > 0;
       return html`
         <uui-form-layout-item>
           <uui-label slot="label">HMAC Secret</uui-label>
           <div class="inline-input-actions">
             <uui-input
-              type=${this._showSecret ? "text" : "password"}
+              type=${hasSecret && this._showSecret ? "text" : "password"}
               .value=${this._secret}
+              placeholder="•••••••••••••••• (regenerate to reveal)"
               readonly
               label="HMAC secret">
             </uui-input>
@@ -333,6 +350,7 @@ export class MerchelloWebhookSubscriptionModalElement extends UmbModalBaseElemen
               look="secondary"
               compact
               label=${this._showSecret ? "Hide" : "Show"}
+              ?disabled=${!hasSecret}
               @click=${() => (this._showSecret = !this._showSecret)}>
               <uui-icon name=${this._showSecret ? "icon-eye" : "icon-eye-slash"}></uui-icon>
             </uui-button>
@@ -341,6 +359,7 @@ export class MerchelloWebhookSubscriptionModalElement extends UmbModalBaseElemen
               look="secondary"
               compact
               label="Copy"
+              ?disabled=${!hasSecret}
               @click=${this._handleCopySecret}>
               <uui-icon name="icon-documents"></uui-icon>
             </uui-button>
@@ -349,11 +368,16 @@ export class MerchelloWebhookSubscriptionModalElement extends UmbModalBaseElemen
               look="secondary"
               compact
               label="Regenerate"
+              ?disabled=${this._isRegenerating}
               @click=${this._handleRegenerateSecret}>
               <uui-icon name="icon-refresh"></uui-icon>
             </uui-button>
           </div>
-          <span class="hint">Regenerating immediately invalidates the current secret.</span>
+          <span class="hint">
+            ${hasSecret
+              ? "Copy this secret now — it will not be shown again once you close this dialog."
+              : "Existing secrets are hidden for security. Regenerating immediately invalidates the current secret."}
+          </span>
         </uui-form-layout-item>
       `;
     }

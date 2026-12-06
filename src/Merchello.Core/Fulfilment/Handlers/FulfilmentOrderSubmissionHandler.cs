@@ -33,28 +33,39 @@ public class FulfilmentOrderSubmissionHandler(
             return;
         }
 
-        var paymentStatus = await paymentService.GetInvoicePaymentStatusAsync(payment.InvoiceId, ct);
-        if (paymentStatus != InvoicePaymentStatus.Paid)
+        try
         {
-            logger.LogDebug(
-                "Skipping fulfilment auto-submission for invoice {InvoiceId}. Current payment status: {Status}.",
+            var paymentStatus = await paymentService.GetInvoicePaymentStatusAsync(payment.InvoiceId, ct);
+            if (paymentStatus != InvoicePaymentStatus.Paid)
+            {
+                logger.LogDebug(
+                    "Skipping fulfilment auto-submission for invoice {InvoiceId}. Current payment status: {Status}.",
+                    payment.InvoiceId,
+                    paymentStatus);
+                return;
+            }
+
+            var invoice = await invoiceService.GetInvoiceAsync(payment.InvoiceId, ct);
+            if (invoice?.Orders == null || invoice.Orders.Count == 0)
+            {
+                logger.LogDebug(
+                    "Skipping fulfilment auto-submission for invoice {InvoiceId}. No orders found.",
+                    payment.InvoiceId);
+                return;
+            }
+
+            foreach (var order in invoice.Orders)
+            {
+                await SubmitOrderAsync(order, ct);
+            }
+        }
+        catch (Exception ex)
+        {
+            // Side-effect handler: never rethrow and break payment processing
+            logger.LogError(ex,
+                "Error checking invoice {InvoiceId} for automatic fulfilment submission after payment {PaymentId}.",
                 payment.InvoiceId,
-                paymentStatus);
-            return;
-        }
-
-        var invoice = await invoiceService.GetInvoiceAsync(payment.InvoiceId, ct);
-        if (invoice?.Orders == null || invoice.Orders.Count == 0)
-        {
-            logger.LogDebug(
-                "Skipping fulfilment auto-submission for invoice {InvoiceId}. No orders found.",
-                payment.InvoiceId);
-            return;
-        }
-
-        foreach (var order in invoice.Orders)
-        {
-            await SubmitOrderAsync(order, ct);
+                payment.Id);
         }
     }
 

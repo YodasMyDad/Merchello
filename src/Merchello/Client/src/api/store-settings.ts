@@ -1,14 +1,25 @@
-import { MerchelloApi, type StoreSettingsDto } from '@api/merchello-api.js';
+import { UmbContextConsumer } from "@umbraco-cms/backoffice/context-api";
+import { UMB_ACTION_EVENT_CONTEXT } from "@umbraco-cms/backoffice/action";
+import { UmbRequestReloadChildrenOfEntityEvent } from "@umbraco-cms/backoffice/entity-action";
+import { MerchelloApi, type StoreSettingsDto } from "@api/merchello-api.js";
+import type { StoreModeValue } from "@setup/types/setup.types.js";
+import { MERCHELLO_ROOT_ENTITY_TYPE } from "@tree/types/tree.types.js";
 
-// Cached settings - loaded once on first access
+type StoreSettingsListener = (settings: StoreSettingsDto) => void;
+
 let cachedSettings: StoreSettingsDto | null = null;
 let loadingPromise: Promise<StoreSettingsDto> | null = null;
+const listeners = new Set<StoreSettingsListener>();
 
-// Default settings for fallback
 const defaultSettings: StoreSettingsDto = {
-  currencyCode: 'GBP',
-  currencySymbol: '£',
-  invoiceNumberPrefix: 'INV-',
+  currencyCode: "USD",
+  currencySymbol: "$",
+  defaultShippingCountry: "US",
+  storeMode: "simple",
+  isSimpleMode: true,
+  defaultWarehouseId: null,
+  setupCompleted: false,
+  invoiceNumberPrefix: "INV-",
   lowStockThreshold: 10,
   discountCodeLength: 8,
   defaultDiscountPriority: 1000,
@@ -16,50 +27,141 @@ const defaultSettings: StoreSettingsDto = {
   refundQuickAmountPercentages: [50],
 };
 
+function notifyListeners(settings: StoreSettingsDto): void {
+  listeners.forEach((listener) => {
+    try {
+      listener(settings);
+    } catch {
+      // Keep other subscribers unaffected if one throws.
+    }
+  });
+}
+
+function normalizeSettings(raw: Partial<StoreSettingsDto> | null | undefined): StoreSettingsDto {
+  if (!raw) {
+    return { ...defaultSettings };
+  }
+
+  const storeMode: StoreModeValue = raw.storeMode === "advanced" ? "advanced" : "simple";
+  return {
+    ...defaultSettings,
+    ...raw,
+    storeMode,
+    isSimpleMode: raw.isSimpleMode ?? storeMode === "simple",
+  };
+}
+
 /**
- * Get store settings (cached after first load)
+ * Get store settings (cached after first load; pass forceRefresh=true to bypass cache).
  */
-export async function getStoreSettings(): Promise<StoreSettingsDto> {
-  if (cachedSettings) {
+export async function getStoreSettings(forceRefresh = false): Promise<StoreSettingsDto> {
+  if (cachedSettings && !forceRefresh) {
     return cachedSettings;
   }
 
-  if (loadingPromise) {
+  if (loadingPromise && !forceRefresh) {
     return loadingPromise;
   }
 
   loadingPromise = (async () => {
-    const { data, error } = await MerchelloApi.getSettings();
-    if (error || !data) {
-      // Settings unavailable - use defaults silently
-      cachedSettings = defaultSettings;
-    } else {
-      cachedSettings = data;
+    try {
+      const { data, error } = await MerchelloApi.getSettings();
+      if (error || !data) {
+        return cachedSettings ?? { ...defaultSettings };
+      }
+      cachedSettings = normalizeSettings(data);
+      notifyListeners(cachedSettings);
+      return cachedSettings;
+    } finally {
+      loadingPromise = null;
     }
-    loadingPromise = null;
-    return cachedSettings;
   })();
 
   return loadingPromise;
 }
 
 /**
- * Get currency symbol synchronously (returns default if not yet loaded)
+ * Forces a fresh fetch of store settings from the API and notifies all subscribers.
  */
+export async function refreshStoreSettings(): Promise<StoreSettingsDto> {
+  return getStoreSettings(true);
+}
+
+/**
+ * Immediately applies a known StoreSettingsDto snapshot and notifies subscribers.
+ */
+export function applyStoreSettings(settings: Partial<StoreSettingsDto>): StoreSettingsDto {
+  const merged = normalizeSettings({ ...(cachedSettings ?? defaultSettings), ...settings });
+  cachedSettings = merged;
+  notifyListeners(merged);
+  return merged;
+}
+
+/**
+ * Subscribes to store settings updates. Returns an unsubscribe callback.
+ */
+export function subscribeStoreSettings(listener: StoreSettingsListener): () => void {
+  listeners.add(listener);
+  if (cachedSettings) {
+    listener(cachedSettings);
+  }
+  return () => {
+    listeners.delete(listener);
+  };
+}
+
+/**
+ * Triggers a live reload of the Merchello sidebar tree root items after store mode changes.
+ */
+export function requestMerchelloTreeReload(host: Element): void {
+  let dispatched = false;
+  const consumer = new UmbContextConsumer(host, UMB_ACTION_EVENT_CONTEXT, (actionEventContext) => {
+    if (dispatched || !actionEventContext) return;
+    dispatched = true;
+    actionEventContext.dispatchEvent(
+      new UmbRequestReloadChildrenOfEntityEvent({
+        entityType: MERCHELLO_ROOT_ENTITY_TYPE,
+        unique: null,
+      }),
+    );
+    queueMicrotask(() => consumer.destroy());
+  });
+  consumer.request();
+}
+
 export function getCurrencySymbol(): string {
   return cachedSettings?.currencySymbol ?? defaultSettings.currencySymbol;
 }
 
-/**
- * Get currency code synchronously (returns default if not yet loaded)
- */
 export function getCurrencyCode(): string {
   return cachedSettings?.currencyCode ?? defaultSettings.currencyCode;
 }
 
-/**
- * Preload settings (call this early in app initialization)
- */
+export function getStoreMode(): StoreModeValue {
+  return cachedSettings?.storeMode ?? defaultSettings.storeMode;
+}
+
+export function isSimpleMode(): boolean {
+  return getStoreMode() === "simple";
+}
+
+export function getDefaultWarehouseId(): string | null {
+  return cachedSettings?.defaultWarehouseId ?? null;
+}
+
+export function isSetupCompleted(): boolean {
+  return cachedSettings?.setupCompleted ?? false;
+}
+
 export function preloadSettings(): void {
-  getStoreSettings();
+  void getStoreSettings();
+}
+
+/**
+ * Resets in-memory settings cache (primarily for unit tests).
+ */
+export function resetStoreSettingsCache(): void {
+  cachedSettings = null;
+  loadingPromise = null;
+  listeners.clear();
 }

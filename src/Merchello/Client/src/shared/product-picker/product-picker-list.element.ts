@@ -1,8 +1,10 @@
 import { LitElement, html, css, nothing } from "@umbraco-cms/backoffice/external/lit";
-import { customElement, property, state } from "@umbraco-cms/backoffice/external/lit";
+import { customElement, property } from "@umbraco-cms/backoffice/external/lit";
 import { UmbElementMixin } from "@umbraco-cms/backoffice/element-api";
 import type { PickerProductRoot, PickerVariant } from "@shared/product-picker/product-picker.types.js";
 import { formatPriceRange } from "@shared/product-picker/product-picker.types.js";
+import { getCurrencyCode, getCurrencySymbol } from "@api/store-settings.js";
+import "@shared/components/product-image.element.js";
 import "@shared/product-picker/product-picker-variant-row.element.js";
 
 /**
@@ -21,7 +23,10 @@ export class MerchelloProductPickerListElement extends UmbElementMixin(LitElemen
   selectedIds: string[] = [];
 
   @property({ type: String })
-  currencySymbol = "£";
+  currencySymbol = "";
+
+  @property({ type: String })
+  currencyCode = "";
 
   @property({ type: Boolean })
   showImages = true;
@@ -38,9 +43,6 @@ export class MerchelloProductPickerListElement extends UmbElementMixin(LitElemen
    */
   @property({ type: Array })
   selectedRootIds: string[] = [];
-
-  @state()
-  private _failedImages: Set<string> = new Set();
 
   private _handleRootClick(root: PickerProductRoot): void {
     // In selectRoots mode, clicking the row selects/deselects the root
@@ -79,28 +81,22 @@ export class MerchelloProductPickerListElement extends UmbElementMixin(LitElemen
     );
   }
 
-  private _handleImageError(imageUrl: string) {
-    this._failedImages = new Set([...this._failedImages, imageUrl]);
-  }
-
   private _renderProductImage(imageUrl: string | null, name: string) {
-    if (imageUrl && !this._failedImages.has(imageUrl)) {
-      return html`<img
-        src="${imageUrl}"
-        alt="${name}"
-        class="product-image"
-        @error=${() => this._handleImageError(imageUrl)}
-      />`;
-    }
-    return html`
-      <div class="product-image placeholder">
-        <uui-icon name="icon-picture"></uui-icon>
-      </div>
-    `;
+    return html`<merchello-product-image
+      class="product-image"
+      .mediaKey=${imageUrl}
+      size="medium"
+      alt=${name}
+    ></merchello-product-image>`;
   }
 
   private _renderPriceRange(root: PickerProductRoot) {
-    return formatPriceRange(root.minPrice, root.maxPrice, this.currencySymbol);
+    return formatPriceRange(
+      root.minPrice,
+      root.maxPrice,
+      this.currencySymbol || getCurrencySymbol(),
+      this.currencyCode || getCurrencyCode()
+    );
   }
 
   /**
@@ -168,7 +164,8 @@ export class MerchelloProductPickerListElement extends UmbElementMixin(LitElemen
                     <merchello-product-picker-variant-row
                       .variant=${variant}
                       .selected=${this.selectedIds.includes(variant.id)}
-                      .currencySymbol=${this.currencySymbol}
+                      .currencySymbol=${this.currencySymbol || getCurrencySymbol()}
+                      .currencyCode=${this.currencyCode || getCurrencyCode()}
                       .showImage=${this.showImages}
                       @select=${() => this._handleVariantSelect(variant)}
                     ></merchello-product-picker-variant-row>
@@ -261,19 +258,7 @@ export class MerchelloProductPickerListElement extends UmbElementMixin(LitElemen
     }
 
     .product-image {
-      width: 40px;
-      height: 40px;
-      object-fit: cover;
-      border-radius: var(--uui-border-radius);
       flex-shrink: 0;
-    }
-
-    .product-image.placeholder {
-      display: flex;
-      align-items: center;
-      justify-content: center;
-      background-color: var(--uui-color-surface-alt);
-      color: var(--uui-color-text-alt);
     }
 
     .product-info {
@@ -322,8 +307,8 @@ export class MerchelloProductPickerListElement extends UmbElementMixin(LitElemen
     }
 
     .badge.badge-warning {
-      background-color: var(--uui-color-warning-standalone);
-      color: var(--uui-color-warning-contrast);
+      background-color: var(--merchello-color-warning-status-background, #8a6500);
+      color: #fff;
     }
 
     .badge.badge-danger {

@@ -157,6 +157,21 @@ public interface IPaymentProvider
         decimal? amount = null,
         CancellationToken cancellationToken = default);
 
+    /// <summary>
+    /// Capture an authorized payment with explicit currency context (required by providers like WorldPay for partial captures).
+    /// </summary>
+    /// <param name="transactionId">The transaction ID to capture.</param>
+    /// <param name="amount">Optional amount to capture (for partial capture).</param>
+    /// <param name="currencyCode">ISO 4217 currency code of the authorized payment.</param>
+    /// <param name="cancellationToken">Cancellation token.</param>
+    /// <returns>Result of the capture operation.</returns>
+    Task<PaymentCaptureResult> CapturePaymentAsync(
+        string transactionId,
+        decimal? amount,
+        string? currencyCode,
+        CancellationToken cancellationToken = default)
+        => CapturePaymentAsync(transactionId, amount, cancellationToken);
+
     // =====================================================
     // Refunds
     // =====================================================

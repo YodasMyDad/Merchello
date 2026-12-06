@@ -1,81 +1,49 @@
 # Order Grouping Strategies
 
-When a customer checks out, Merchello needs to figure out *how* to split their basket into separate orders. If you have multiple warehouses, or products from different vendors, a single basket might result in two or three separate shipments. That is what the **order grouping strategy** does -- it takes a basket and produces one or more **OrderGroups**, each of which becomes its own order.
+Order grouping strategies determine how a customer's basket is split into one or more **OrderGroups** at checkout — each group becomes its own order and shipment plan (e.g., separate warehouses or separate vendors).
 
 ## How It Works
 
-During checkout, [`IShippingService.GetShippingOptionsForBasket()`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Shipping/Services/Interfaces/IShippingService.cs) is called. Internally this builds an `OrderGroupingContext` and passes it to the active [`IOrderGroupingStrategy`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Checkout/Strategies/Interfaces/IOrderGroupingStrategy.cs). The strategy returns an `OrderGroupingResult` containing the groups, available shipping options per group, and any errors.
+During checkout, [`IShippingService.GetShippingOptionsForBasket()`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Shipping/Services/Interfaces/IShippingService.cs) preloads products and warehouses into an `OrderGroupingContext` and delegates to the active [`IOrderGroupingStrategy`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Checkout/Strategies/Interfaces/IOrderGroupingStrategy.cs), which returns an `OrderGroupingResult`.
 
-> **Invariant (CLAUDE.md):** `GetShippingOptionsForBasket()` is the basket-level entry point -- it uses the active grouping strategy internally. Do not call grouping strategies from controllers.
-
-```
-Basket --> OrderGroupingContext --> IOrderGroupingStrategy --> OrderGroupingResult
-                                                                  |
-                                                           List<OrderGroup>
-```
+!!! important "Always enter through IShippingService"
+    `IShippingService.GetShippingOptionsForBasket()` is the basket-level entry point and resolves the active strategy internally. Never call grouping strategies directly from controllers.
 
 Each `OrderGroup` contains:
 
-- **GroupId** -- a deterministic GUID based on warehouse + shipping options (stable across requests)
-- **GroupName** -- display name shown to the customer (e.g., "Shipment from London")
-- **WarehouseId** -- the warehouse fulfilling this group
-- **LineItems** -- the basket items allocated to this group
-- **AvailableShippingOptions** -- flat-rate and dynamic carrier options available
-- **SelectedShippingOptionId** -- the customer's chosen shipping method (if selected)
-- **Metadata** -- extensible dictionary for custom data (vendor ID, etc.)
+| Property | Type | Description |
+| -------- | ---- | ----------- |
+| `GroupId` | `Guid` | Deterministic ID stable across requests (default: MD5 of `warehouseId` + sorted option IDs) |
+| `GroupName` | `string` | Customer-facing label (e.g., `"Shipment from London"`) |
+| `WarehouseId` | `Guid?` | Fulfilling warehouse (`null` allowed for non-warehouse/vendor strategies) |
+| `LineItems` | `List<ShippingLineItem>` | Basket items and allocated quantities assigned to this group |
+| `AvailableShippingOptions` | `List<ShippingOptionInfo>` | Flat-rate and dynamic shipping options for this group |
+| `SelectedShippingOptionId` | `string?` | Selected `SelectionKey` (`so:{guid}` or `dyn:{provider}:{serviceCode}`) |
+| `Metadata` | `Dictionary<string, object>` | Extensible strategy metadata (e.g., `VendorId`) |
 
-## The Default Strategy: Warehouse Grouping
+## Default Strategy: Warehouse Grouping
 
-Out of the box, Merchello uses [`DefaultOrderGroupingStrategy`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Checkout/Strategies/DefaultOrderGroupingStrategy.cs) (key: `"default-warehouse"`). It groups items by warehouse based on stock availability and shipping region.
+[`DefaultOrderGroupingStrategy`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Checkout/Strategies/DefaultOrderGroupingStrategy.cs) (key: `"default-warehouse"`) groups shippable items by warehouse:
 
-### What it does step by step
+1. **Validates destination:** Fails fast if `ShippingAddress.CountryCode` is empty.
+2. **Skips digital items:** Line items with `ProductRoot.IsDigitalProduct = true` are excluded.
+3. **Selects warehouse:** Calls `IWarehouseService.SelectWarehouseForProduct()` using priority: `ProductRootWarehouse.PriorityOrder` → service region eligibility → stock (`Stock - Reserved >= quantity`).
+4. **Splits multi-warehouse stock:** If no single warehouse can cover the quantity, allocates across warehouses with proportional line amounts: `(lineItem.Amount / lineItem.Quantity) * allocatedQuantity`.
+5. **Groups items:** Combines items sharing the same warehouse and compatible shipping options (or per-line-item `LineItemShippingSelections` during order editing).
+6. **Applies flat-rate weight pricing:** Recalculates flat-rate option costs from each group's combined package weight so weight tiers apply accurately.
+7. **Fetches dynamic rates:** Queries `IShippingQuoteService.GetQuotesForWarehouseAsync()` sequentially per group — skipped for any group containing a product with `ProductRoot.AllowExternalCarrierShipping = false`.
+8. **Publishes notifications:** Fires cancelable `OrderGroupingModifyingNotification` and read-only `OrderGroupingNotification`.
 
-1. **Validates** the shipping address has a country code (fails fast if missing).
-2. **Iterates** each basket line item that has a `ProductId`.
-3. **Skips** digital products (they don't need shipping groups).
-4. **Selects a warehouse** using `WarehouseService.SelectWarehouseForProduct()`, which follows this priority:
-   - `ProductRootWarehouse` priority settings
-   - Service region eligibility for the shipping address
-   - Stock availability (`Stock - Reserved >= quantity`)
-5. **Handles multi-warehouse splits** -- if no single warehouse has enough stock, the item is split across multiple warehouses with proportional amounts.
-6. **Groups items** by warehouse + compatible shipping options.
-7. **Resolves flat-rate costs** using grouped package weights (so weight tiers apply correctly).
-8. **Fetches dynamic carrier rates** (FedEx, UPS, etc.) for each group.
-9. **Publishes notifications** so handlers can modify or observe the result.
+## Selection Keys
 
-### Multi-warehouse fulfillment
+Customer selections use a stable key contract parsed into `Order.ShippingProviderKey`, `Order.ShippingServiceCode`, and `Order.ShippingServiceName`:
 
-If a customer orders 10 units of a product but Warehouse A only has 6 in stock and Warehouse B has 4, the strategy splits the line item across two groups:
+- **Flat-rate:** `so:{shippingOptionGuid}` (e.g., `so:a1b2c3d4-...`)
+- **Dynamic:** `dyn:{provider}:{serviceCode}` (e.g., `dyn:fedex:FEDEX_GROUND`)
 
-```
-Group 1 (Warehouse A): 6 units, proportional amount
-Group 2 (Warehouse B): 4 units, proportional amount
-```
+## Configuring a Strategy
 
-The proportional amount is calculated as: `(lineItem.Amount / lineItem.Quantity) * allocatedQuantity`.
-
-## Shipping Selection Keys
-
-When a customer selects a shipping method, the selection is stored as a **selection key** with a stable contract:
-
-| Type | Format | Example |
-|------|--------|---------|
-| Flat-rate | `so:{shippingOptionGuid}` | `so:a1b2c3d4-...` |
-| Dynamic carrier | `dyn:{provider}:{serviceCode}` | `dyn:fedex:FEDEX_GROUND` |
-
-These keys are parsed into order fields (`ShippingProviderKey`, `ShippingServiceCode`, `ShippingServiceName`) when the order is created.
-
-## Digital Products
-
-Products where `ProductRoot.IsDigitalProduct = true` are automatically excluded from order grouping. They don't need warehouse assignment or shipping options.
-
-## External Carrier Restrictions
-
-If `ProductRoot.AllowExternalCarrierShipping = false`, dynamic carrier options (FedEx, UPS, etc.) are blocked for groups containing that product. Only flat-rate shipping options will appear.
-
-## Configuring a Different Strategy
-
-You can swap the grouping strategy via configuration:
+Configure the active strategy in `appsettings.json` by metadata **key** or fully qualified type name (`OrderGroupingStrategyResolver` matches key first, then `FullName` / `AssemblyQualifiedName`, falling back to `"default-warehouse"`):
 
 ```json
 {
@@ -85,14 +53,9 @@ You can swap the grouping strategy via configuration:
 }
 ```
 
-The resolver matches by strategy **key** first, then by fully qualified type name.
-
 ## Building a Custom Strategy
 
-To create your own grouping strategy:
-
-1. Implement `IOrderGroupingStrategy`.
-2. Register it with DI (Merchello's `ExtensionManager` discovers implementations automatically).
+Implement `IOrderGroupingStrategy`. `ExtensionManager` automatically discovers implementations and injects constructor dependencies — no manual DI registration is needed (for external assemblies not yet loaded at startup, pass them to `AddMerchello(pluginAssemblies)`).
 
 ```csharp
 public class VendorGroupingStrategy : IOrderGroupingStrategy
@@ -102,17 +65,13 @@ public class VendorGroupingStrategy : IOrderGroupingStrategy
         DisplayName: "Vendor Grouping",
         Description: "Groups order items by vendor/supplier.");
 
-    public async Task<OrderGroupingResult> GroupItemsAsync(
+    public Task<OrderGroupingResult> GroupItemsAsync(
         OrderGroupingContext context,
-        CancellationToken cancellationToken = default)
+        CancellationToken ct = default)
     {
-        // Validate country code is present
         if (string.IsNullOrWhiteSpace(context.ShippingAddress.CountryCode))
-        {
-            return OrderGroupingResult.Fail("Country required");
-        }
+            return Task.FromResult(OrderGroupingResult.Fail("Country required"));
 
-        // Group by vendor ID from product root extended data
         var groups = new List<OrderGroup>();
 
         foreach (var lineItem in context.Basket.LineItems.Where(li => li.ProductId.HasValue))
@@ -121,9 +80,8 @@ public class VendorGroupingStrategy : IOrderGroupingStrategy
                 continue;
 
             var vendorId = product.ProductRoot?.ExtendedData
-                .GetValueOrDefault("VendorId")?.ToString() ?? "default";
+                .GetValueOrDefault("VendorId")?.UnwrapJsonElement()?.ToString() ?? "default";
 
-            // Find or create group for this vendor
             var group = groups.FirstOrDefault(g =>
                 g.Metadata.GetValueOrDefault("VendorId")?.ToString() == vendorId);
 
@@ -131,9 +89,9 @@ public class VendorGroupingStrategy : IOrderGroupingStrategy
             {
                 group = new OrderGroup
                 {
-                    GroupId = Guid.NewGuid(),
+                    GroupId = new Guid(MD5.HashData(Encoding.UTF8.GetBytes($"vendor|{vendorId}"))),
                     GroupName = $"Vendor: {vendorId}",
-                    Metadata = new() { ["VendorId"] = vendorId }
+                    Metadata = new() { ["GroupingType"] = "vendor", ["VendorId"] = vendorId }
                 };
                 groups.Add(group);
             }
@@ -148,42 +106,39 @@ public class VendorGroupingStrategy : IOrderGroupingStrategy
             });
         }
 
-        return new OrderGroupingResult
+        return Task.FromResult(new OrderGroupingResult
         {
             Groups = groups,
             SubTotal = context.Basket.SubTotal,
             Tax = context.Basket.Tax,
             Total = context.Basket.Total
-        };
+        });
     }
 }
 ```
 
-## The OrderGroupingContext
+!!! tip "ExtendedData values and GroupId stability"
+    Always call `.UnwrapJsonElement()` before `.ToString()` or `Convert.*` when reading `Dictionary<string, object>` values such as `ExtendedData`, and generate deterministic `GroupId` values (e.g., hashed from the grouping key) so selections persist across checkout requests.
 
-Your strategy receives an `OrderGroupingContext` with everything you need:
+## OrderGroupingContext Reference
 
 | Property | Description |
-|----------|-------------|
-| `Basket` | The basket with line items to group |
-| `BillingAddress` | Customer's billing address |
-| `ShippingAddress` | Customer's shipping address |
-| `CustomerId` | Logged-in customer ID (if any) |
-| `CustomerEmail` | Customer's email |
-| `Products` | Dictionary of products keyed by ProductId (preloaded, no N+1) |
-| `Warehouses` | Dictionary of warehouses keyed by WarehouseId (preloaded) |
-| `SelectedShippingOptions` | Previously selected shipping per group |
-| `LineItemShippingSelections` | Per-line-item shipping selections (order edit flow) |
-| `ExtendedData` | Custom data for your strategy |
+| -------- | ----------- |
+| `Basket` | Basket with line items to group |
+| `BillingAddress` / `ShippingAddress` | Customer addresses |
+| `CustomerId` / `CustomerEmail` | Authenticated customer details (if available) |
+| `Products` | Preloaded `IReadOnlyDictionary<Guid, Product>` keyed by `ProductId` (avoids N+1) |
+| `Warehouses` | Preloaded `IReadOnlyDictionary<Guid, Warehouse>` keyed by `WarehouseId` |
+| `SelectedShippingOptions` | Existing selections keyed by `GroupId` (`SelectionKey` values) |
+| `LineItemShippingSelections` | Per-line-item `(WarehouseId, SelectionKey)` overrides (order edit flow) |
+| `ExtendedData` | Custom context dictionary |
 
 ## Notifications
 
-The default strategy publishes two notifications you can hook into:
+`ShippingService.GetShippingOptionsForBasket()` (and `DefaultOrderGroupingStrategy`) publish two notifications for every grouping pass:
 
-- **`OrderGroupingModifyingNotification`** -- cancelable; handlers can modify the result or cancel grouping entirely.
-- **`OrderGroupingNotification`** -- read-only; fired after grouping completes for observation/logging.
-
-> **Tip:** Use `OrderGroupingModifyingNotification` to add surcharges, modify group names, or enforce business rules before the customer sees shipping options.
+- **`OrderGroupingModifyingNotification`** (cancelable) — modify groups, add surcharges, rename groups, or cancel grouping before options reach checkout.
+- **`OrderGroupingNotification`** (read-only) — post-grouping observation and logging.
 
 ## Related Topics
 

@@ -11,6 +11,7 @@ using Merchello.Core.Payments.Models;
 using Merchello.Core.ProductFeeds.Models;
 using Merchello.Core.ProductSync.Models;
 using Merchello.Core.Products.Models;
+using Merchello.Core.Protocols.Models;
 using Merchello.Core.Protocols.Webhooks.Models;
 using Merchello.Core.Shared.Providers;
 using Merchello.Core.Shipping.Models;
@@ -115,8 +116,10 @@ public class MerchelloDbContext : DbContext
     // Digital Products DbSets
     public DbSet<DownloadLink> DownloadLinks => Set<DownloadLink>();
 
-    // Protocol Signing Keys DbSets
+    // Protocol Signing Keys & Durable Protocol State DbSets
     public DbSet<SigningKey> SigningKeys => Set<SigningKey>();
+    public DbSet<ProtocolSession> ProtocolSessions => Set<ProtocolSession>();
+    public DbSet<ProtocolIdempotencyRecord> ProtocolIdempotencyRecords => Set<ProtocolIdempotencyRecord>();
 
     // Audit Trail DbSets
     public DbSet<AuditTrailEntry> AuditTrailEntries => Set<AuditTrailEntry>();
@@ -147,6 +150,33 @@ public class MerchelloDbContext : DbContext
     {
         base.OnModelCreating(modelBuilder);
         modelBuilder.ApplyConfigurationsFromAssembly(Assembly.GetExecutingAssembly());
+    }
+
+    public override int SaveChanges(bool acceptAllChangesOnSuccess)
+    {
+        UpdateProductWarehouseRowVersions();
+        return base.SaveChanges(acceptAllChangesOnSuccess);
+    }
+
+    public override Task<int> SaveChangesAsync(bool acceptAllChangesOnSuccess, CancellationToken cancellationToken = default)
+    {
+        UpdateProductWarehouseRowVersions();
+        return base.SaveChangesAsync(acceptAllChangesOnSuccess, cancellationToken);
+    }
+
+    private void UpdateProductWarehouseRowVersions()
+    {
+        foreach (var entry in ChangeTracker.Entries<ProductWarehouse>())
+        {
+            if (entry.State == EntityState.Modified)
+            {
+                entry.Entity.RowVersion = Guid.NewGuid().ToByteArray();
+            }
+            else if (entry.State == EntityState.Added && entry.Entity.RowVersion is not { Length: > 0 })
+            {
+                entry.Entity.RowVersion = Guid.NewGuid().ToByteArray();
+            }
+        }
     }
 
     private static DbContextOptions<MerchelloDbContext> ConfigureOptions(DbContextOptions<MerchelloDbContext> options)

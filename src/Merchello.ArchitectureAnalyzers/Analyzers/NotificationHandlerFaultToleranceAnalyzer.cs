@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Collections.Immutable;
 using System.Linq;
 using Merchello.ArchitectureAnalyzers.Diagnostics;
@@ -13,26 +14,6 @@ namespace Merchello.ArchitectureAnalyzers.Analyzers;
 [DiagnosticAnalyzer(LanguageNames.CSharp)]
 public sealed class NotificationHandlerFaultToleranceAnalyzer : DiagnosticAnalyzer
 {
-    // Cancelable notification base types — handlers for these are allowed to throw/not catch
-    private static readonly string[] CancelableNotificationSuffixes =
-    [
-        "CreatingNotification",
-        "SavingNotification",
-        "DeletingNotification",
-        "CancellingNotification",
-        "ClearingNotification",
-        "ChangingNotification",
-        "AddingNotification",
-        "RemovingNotification",
-        "ModifyingNotification",
-        "ReservingNotification",
-        "ReleasingNotification",
-        "AllocatingNotification",
-        "SubmittingNotification",
-        "RefundingNotification",
-        "ApplyingNotification"
-    ];
-
     // Notification types that are system-level (startup/migration) where throwing is appropriate
     private static readonly string[] SystemNotificationTypes =
     [
@@ -68,27 +49,19 @@ public sealed class NotificationHandlerFaultToleranceAnalyzer : DiagnosticAnalyz
             return;
         }
 
-        // Check if this class implements INotificationAsyncHandler<T>
-        var handlerInterface = classSymbol.AllInterfaces
-            .FirstOrDefault(i => i.Name == "INotificationAsyncHandler" && i.IsGenericType && i.TypeArguments.Length == 1);
+        // Collect all implemented INotificationAsyncHandler<T> interfaces
+        var handlerInterfaces = classSymbol.AllInterfaces
+            .Where(i => i.Name == "INotificationAsyncHandler" && i.IsGenericType && i.TypeArguments.Length == 1)
+            .ToList();
 
-        if (handlerInterface is null)
+        if (handlerInterfaces.Count == 0)
         {
             return;
         }
 
-        // Check if the notification type is cancelable (before-event) — skip those
-        var notificationType = handlerInterface.TypeArguments[0];
-        if (IsCancelableNotification(notificationType))
-        {
-            return;
-        }
-
-        // Skip system/startup notification handlers where throwing is appropriate
-        if (IsSystemNotification(notificationType))
-        {
-            return;
-        }
+        var cancelableInterface = AnalyzerUtilities.GetType(
+            context.Compilation,
+            "Umbraco.Cms.Core.Notifications.ICancelableNotification");
 
         // Find all HandleAsync methods (a handler may implement multiple INotificationAsyncHandler<T>)
         var handleAsyncMethods = classDecl.Members
@@ -108,14 +81,35 @@ public sealed class NotificationHandlerFaultToleranceAnalyzer : DiagnosticAnalyz
                 continue;
             }
 
-            // Check if the method body itself has try/catch
-            if (handleAsyncMethod.Body is not null && HasTryCatchWrappingBody(handleAsyncMethod.Body))
+            var methodSymbol = context.SemanticModel.GetDeclaredSymbol(handleAsyncMethod, context.CancellationToken);
+            if (methodSymbol is null || methodSymbol.Parameters.Length == 0)
             {
                 continue;
             }
 
-            // Check if the method delegates to private methods that have try/catch
-            if (DelegatesToFaultTolerantMethod(handleAsyncMethod, classDecl))
+            var notificationType = methodSymbol.Parameters[0].Type;
+            var matchesImplementedInterface = handlerInterfaces.Any(i =>
+                SymbolEqualityComparer.Default.Equals(i.TypeArguments[0], notificationType));
+
+            if (!matchesImplementedInterface)
+            {
+                continue;
+            }
+
+            // Skip cancelable (before-event) notifications — handlers for these are allowed to throw/cancel
+            if (IsCancelableNotification(notificationType, cancelableInterface))
+            {
+                continue;
+            }
+
+            // Skip system/startup notification handlers where throwing is appropriate
+            if (IsSystemNotification(notificationType))
+            {
+                continue;
+            }
+
+            var visited = new HashSet<MethodDeclarationSyntax> { handleAsyncMethod };
+            if (IsMethodFaultTolerant(handleAsyncMethod, classDecl, visited))
             {
                 continue;
             }
@@ -127,11 +121,28 @@ public sealed class NotificationHandlerFaultToleranceAnalyzer : DiagnosticAnalyz
         }
     }
 
-    private static bool IsCancelableNotification(ITypeSymbol notificationType)
+    private static bool IsCancelableNotification(ITypeSymbol notificationType, INamedTypeSymbol? cancelableInterface)
     {
-        var typeName = notificationType.Name;
-        return CancelableNotificationSuffixes.Any(suffix =>
-            typeName.EndsWith(suffix, StringComparison.Ordinal));
+        if (cancelableInterface is not null
+            && AnalyzerUtilities.InheritsFromOrEquals(notificationType, cancelableInterface))
+        {
+            return true;
+        }
+
+        if (notificationType is INamedTypeSymbol namedType)
+        {
+            if (namedType.Name == "ICancelableNotification")
+            {
+                return true;
+            }
+
+            if (namedType.AllInterfaces.Any(i => i.Name == "ICancelableNotification"))
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     private static bool IsSystemNotification(ITypeSymbol notificationType)
@@ -140,52 +151,252 @@ public sealed class NotificationHandlerFaultToleranceAnalyzer : DiagnosticAnalyz
         return SystemNotificationTypes.Contains(typeName, StringComparer.Ordinal);
     }
 
-    private static bool HasTryCatchWrappingBody(BlockSyntax body)
+    private static bool IsMethodFaultTolerant(
+        MethodDeclarationSyntax method,
+        ClassDeclarationSyntax classDecl,
+        HashSet<MethodDeclarationSyntax> visitedMethods)
     {
-        foreach (var statement in body.Statements)
+        if (method.ExpressionBody is not null)
         {
-            if (statement is TryStatementSyntax trySyntax && trySyntax.Catches.Count > 0)
+            var expr = method.ExpressionBody.Expression;
+            if (IsCompletedTaskExpression(expr))
             {
                 return true;
             }
+
+            return IsFaultTolerantHelperExpression(expr, classDecl, method, visitedMethods);
+        }
+
+        if (method.Body is null)
+        {
+            return false;
+        }
+
+        var containsFaultTolerance = false;
+        if (!AreAllStatementsFaultTolerant(method.Body.Statements, classDecl, method, visitedMethods, ref containsFaultTolerance))
+        {
+            return false;
+        }
+
+        if (containsFaultTolerance)
+        {
+            return true;
+        }
+
+        // Allow trivial no-op methods (e.g., empty body or `return Task.CompletedTask;`)
+        return !method.Body.DescendantNodes().OfType<InvocationExpressionSyntax>().Any()
+            && !method.Body.DescendantNodes().OfType<AwaitExpressionSyntax>().Any();
+    }
+
+    private static bool AreAllStatementsFaultTolerant(
+        SyntaxList<StatementSyntax> statements,
+        ClassDeclarationSyntax classDecl,
+        MethodDeclarationSyntax currentMethod,
+        HashSet<MethodDeclarationSyntax> visitedMethods,
+        ref bool containsFaultTolerance)
+    {
+        foreach (var statement in statements)
+        {
+            if (!IsStatementFaultTolerant(statement, classDecl, currentMethod, visitedMethods, ref containsFaultTolerance))
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    private static bool IsStatementFaultTolerant(
+        StatementSyntax statement,
+        ClassDeclarationSyntax classDecl,
+        MethodDeclarationSyntax currentMethod,
+        HashSet<MethodDeclarationSyntax> visitedMethods,
+        ref bool containsFaultTolerance)
+    {
+        switch (statement)
+        {
+            case TryStatementSyntax trySyntax:
+                if (trySyntax.Catches.Count > 0)
+                {
+                    containsFaultTolerance = true;
+                    return true;
+                }
+
+                return AreAllStatementsFaultTolerant(
+                    trySyntax.Block.Statements,
+                    classDecl,
+                    currentMethod,
+                    visitedMethods,
+                    ref containsFaultTolerance);
+
+            case BlockSyntax blockSyntax:
+                return AreAllStatementsFaultTolerant(
+                    blockSyntax.Statements,
+                    classDecl,
+                    currentMethod,
+                    visitedMethods,
+                    ref containsFaultTolerance);
+
+            case IfStatementSyntax ifSyntax:
+                if (ContainsAwait(ifSyntax.Condition))
+                {
+                    return false;
+                }
+
+                if (!IsSimpleEarlyReturnBranch(ifSyntax.Statement)
+                    && !IsStatementFaultTolerant(ifSyntax.Statement, classDecl, currentMethod, visitedMethods, ref containsFaultTolerance))
+                {
+                    return false;
+                }
+
+                if (ifSyntax.Else is not null
+                    && !IsSimpleEarlyReturnBranch(ifSyntax.Else.Statement)
+                    && !IsStatementFaultTolerant(ifSyntax.Else.Statement, classDecl, currentMethod, visitedMethods, ref containsFaultTolerance))
+                {
+                    return false;
+                }
+
+                return true;
+
+            case LocalDeclarationStatementSyntax localDecl:
+                if (!localDecl.UsingKeyword.IsKind(SyntaxKind.None))
+                {
+                    return false;
+                }
+
+                return !ContainsAwait(localDecl);
+
+            case ReturnStatementSyntax returnSyntax:
+                if (returnSyntax.Expression is null || IsCompletedTaskExpression(returnSyntax.Expression))
+                {
+                    return true;
+                }
+
+                if (IsFaultTolerantHelperExpression(returnSyntax.Expression, classDecl, currentMethod, visitedMethods))
+                {
+                    containsFaultTolerance = true;
+                    return true;
+                }
+
+                return !ContainsAwait(returnSyntax.Expression);
+
+            case ExpressionStatementSyntax exprStmt:
+                if (IsFaultTolerantHelperExpression(exprStmt.Expression, classDecl, currentMethod, visitedMethods))
+                {
+                    containsFaultTolerance = true;
+                    return true;
+                }
+
+                if (exprStmt.Expression is AssignmentExpressionSyntax && !ContainsAwait(exprStmt.Expression))
+                {
+                    return true;
+                }
+
+                return false;
+
+            case EmptyStatementSyntax:
+                return true;
+
+            default:
+                return false;
+        }
+    }
+
+    private static bool IsSimpleEarlyReturnBranch(StatementSyntax statement)
+    {
+        if (statement is ReturnStatementSyntax ret)
+        {
+            return ret.Expression is null || (!ContainsAwait(ret.Expression) && IsCompletedTaskExpression(ret.Expression));
+        }
+
+        if (statement is BlockSyntax block && block.Statements.Count > 0)
+        {
+            for (var i = 0; i < block.Statements.Count - 1; i++)
+            {
+                if (block.Statements[i] is LocalDeclarationStatementSyntax localDecl
+                    && localDecl.UsingKeyword.IsKind(SyntaxKind.None)
+                    && !ContainsAwait(localDecl))
+                {
+                    continue;
+                }
+
+                if (block.Statements[i] is ExpressionStatementSyntax exprStmt
+                    && exprStmt.Expression is AssignmentExpressionSyntax
+                    && !ContainsAwait(exprStmt.Expression))
+                {
+                    continue;
+                }
+
+                return false;
+            }
+
+            return IsSimpleEarlyReturnBranch(block.Statements[block.Statements.Count - 1]);
         }
 
         return false;
     }
 
-    private static bool DelegatesToFaultTolerantMethod(MethodDeclarationSyntax handleAsync, ClassDeclarationSyntax classDecl)
+    private static bool IsFaultTolerantHelperExpression(
+        ExpressionSyntax expression,
+        ClassDeclarationSyntax classDecl,
+        MethodDeclarationSyntax currentMethod,
+        HashSet<MethodDeclarationSyntax> visitedMethods)
     {
-        // Find method invocations within HandleAsync
-        var invocations = (handleAsync.Body?.DescendantNodes() ?? handleAsync.ExpressionBody?.DescendantNodes() ?? [])
-            .OfType<InvocationExpressionSyntax>()
+        var inner = expression is AwaitExpressionSyntax awaitExpr ? awaitExpr.Expression : expression;
+        if (inner is not InvocationExpressionSyntax invocation)
+        {
+            return false;
+        }
+
+        var methodName = invocation.Expression switch
+        {
+            IdentifierNameSyntax id => id.Identifier.Text,
+            MemberAccessExpressionSyntax { Expression: ThisExpressionSyntax } member => member.Name.Identifier.Text,
+            _ => null
+        };
+
+        if (methodName is null)
+        {
+            return false;
+        }
+
+        var argCount = invocation.ArgumentList.Arguments.Count;
+        var candidateMethods = classDecl.Members
+            .OfType<MethodDeclarationSyntax>()
+            .Where(m => m.Identifier.Text == methodName && m != currentMethod)
             .ToList();
 
-        foreach (var invocation in invocations)
+        foreach (var targetMethod in candidateMethods)
         {
-            // Get the method name being called
-            var methodName = invocation.Expression switch
-            {
-                IdentifierNameSyntax id => id.Identifier.Text,
-                MemberAccessExpressionSyntax member => member.Name.Identifier.Text,
-                _ => null
-            };
-
-            if (methodName is null)
+            if (targetMethod.ParameterList.Parameters.Count < argCount)
             {
                 continue;
             }
 
-            // Check if this is a private/internal method on the same class that has try/catch
-            var targetMethod = classDecl.Members
-                .OfType<MethodDeclarationSyntax>()
-                .FirstOrDefault(m => m.Identifier.Text == methodName && m != handleAsync);
-
-            if (targetMethod?.Body is not null && HasTryCatchWrappingBody(targetMethod.Body))
+            if (!visitedMethods.Add(targetMethod))
             {
-                return true;
+                continue;
+            }
+
+            try
+            {
+                if (IsMethodFaultTolerant(targetMethod, classDecl, visitedMethods))
+                {
+                    return true;
+                }
+            }
+            finally
+            {
+                visitedMethods.Remove(targetMethod);
             }
         }
 
         return false;
     }
+
+    private static bool IsCompletedTaskExpression(ExpressionSyntax expression)
+        => expression is MemberAccessExpressionSyntax { Name.Identifier.Text: "CompletedTask" };
+
+    private static bool ContainsAwait(SyntaxNode node)
+        => node.DescendantNodesAndSelf().OfType<AwaitExpressionSyntax>().Any();
 }

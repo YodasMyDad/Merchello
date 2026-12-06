@@ -12,7 +12,8 @@ public class CheckoutRecoveryConvertedNotification(
     string? customerEmail,
     decimal orderTotal,
     DateTime originalAbandonmentDate,
-    DateTime recoveredDate) : MerchelloNotification
+    DateTime recoveredDate,
+    string? currencyCode = null) : MerchelloNotification
 {
     /// <summary>
     /// The ID of the abandoned checkout record.
@@ -33,6 +34,11 @@ public class CheckoutRecoveryConvertedNotification(
     /// The final order total.
     /// </summary>
     public decimal OrderTotal { get; } = orderTotal;
+
+    /// <summary>
+    /// The ISO 4217 currency code of <see cref="OrderTotal"/>.
+    /// </summary>
+    public string? CurrencyCode { get; } = currencyCode;
 
     /// <summary>
     /// When the checkout was originally abandoned.

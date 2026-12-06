@@ -4,6 +4,7 @@ using Merchello.Core.Checkout.Services.Parameters;
 using Merchello.Core.ProductFeeds.Dtos;
 using Merchello.Core.Products.Services.Interfaces;
 using Merchello.Core.Products.Services.Parameters;
+using Merchello.Core.Settings.Services.Interfaces;
 using Merchello.Core.Shared.Dtos;
 using Merchello.Core.Shared.Models;
 using Merchello.Core.Shared.Services.Interfaces;
@@ -36,9 +37,22 @@ public class StorefrontApiController(
     ILocationsService locationsService,
     ICurrencyService currencyService,
     IStorefrontDtoMapper storefrontDtoMapper,
-    IOptions<MerchelloSettings> settings) : ControllerBase
+    IOptions<MerchelloSettings> settings,
+    IMerchelloStoreSettingsService? storeSettingsService = null) : ControllerBase
 {
     private readonly MerchelloSettings _settings = settings.Value;
+    private readonly IMerchelloStoreSettingsService? _storeSettingsService = storeSettingsService;
+
+    private async Task<string> GetStoreCurrencySymbolAsync(CancellationToken ct)
+    {
+        if (_storeSettingsService == null)
+        {
+            return _settings.CurrencySymbol;
+        }
+
+        var runtime = await _storeSettingsService.GetRuntimeSettingsAsync(ct);
+        return runtime.Merchello.CurrencySymbol;
+    }
 
     /// <summary>
     /// Add item to basket
@@ -61,7 +75,7 @@ public class StorefrontApiController(
                     false,
                     result.ErrorMessage ?? "Failed to add item to basket",
                     null,
-                    _settings.CurrencySymbol));
+                    await GetStoreCurrencySymbolAsync(ct)));
         }
 
         // Apply Google auto discount if active (from middleware cookie) and token matches this product
@@ -71,14 +85,31 @@ public class StorefrontApiController(
             && googleDiscount.CheckoutExpiryUtc > DateTime.UtcNow
             && string.Equals(googleDiscount.OfferId, result.ProductLineItem.ProductId?.ToString(), StringComparison.OrdinalIgnoreCase))
         {
-            await checkoutDiscountService.ApplyGoogleAutoDiscountAsync(new ApplyGoogleAutoDiscountParameters
+            var location = await storefrontContext.GetShippingLocationAsync(ct);
+            var countryCode = !string.IsNullOrWhiteSpace(result.Basket.ShippingAddress?.CountryCode)
+                ? result.Basket.ShippingAddress.CountryCode
+                : location?.CountryCode;
+
+            var discountResult = await checkoutDiscountService.ApplyGoogleAutoDiscountAsync(new ApplyGoogleAutoDiscountParameters
             {
                 Basket = result.Basket,
                 LinkedSku = result.ProductLineItem.Sku,
+                ParentLineItemId = result.ProductLineItem.Id,
                 DiscountPercentage = googleDiscount.DiscountPercentage,
+                DiscountedPrice = googleDiscount.DiscountedPrice > 0 ? googleDiscount.DiscountedPrice : null,
+                CurrencyCode = googleDiscount.CurrencyCode,
                 DiscountCode = googleDiscount.DiscountCode,
-                OfferId = googleDiscount.OfferId
+                OfferId = googleDiscount.OfferId,
+                CountryCode = countryCode
             }, ct);
+
+            if (discountResult.Success && discountResult.ResultObject != null)
+            {
+                result = AddProductWithAddonsResult.Successful(
+                    discountResult.ResultObject,
+                    result.ProductLineItem,
+                    result.AddonLineItems);
+            }
         }
 
         return Ok(
@@ -86,7 +117,7 @@ public class StorefrontApiController(
                 true,
                 "Added to basket",
                 result.Basket,
-                _settings.CurrencySymbol));
+                await GetStoreCurrencySymbolAsync(ct)));
     }
 
     /// <summary>
@@ -104,7 +135,7 @@ public class StorefrontApiController(
 
         if (!includeAvailability || basket == null || basket.LineItems.Count == 0)
         {
-            return Ok(storefrontDtoMapper.MapBasket(basket, displayContext, _settings.CurrencySymbol));
+            return Ok(storefrontDtoMapper.MapBasket(basket, displayContext, await GetStoreCurrencySymbolAsync(ct)));
         }
 
         var availability = await storefrontContext.GetBasketAvailabilityAsync(
@@ -113,7 +144,7 @@ public class StorefrontApiController(
             regionCode,
             ct);
 
-        return Ok(storefrontDtoMapper.MapBasket(basket, displayContext, _settings.CurrencySymbol, availability));
+        return Ok(storefrontDtoMapper.MapBasket(basket, displayContext, await GetStoreCurrencySymbolAsync(ct), availability));
     }
 
     /// <summary>
@@ -123,7 +154,7 @@ public class StorefrontApiController(
     public async Task<IActionResult> GetBasketCount(CancellationToken ct)
     {
         var basket = await checkoutService.GetBasket(new GetBasketParameters(), ct);
-        return Ok(storefrontDtoMapper.MapBasketCount(basket, _settings.CurrencySymbol));
+        return Ok(storefrontDtoMapper.MapBasketCount(basket, await GetStoreCurrencySymbolAsync(ct)));
     }
 
     /// <summary>
@@ -140,7 +171,7 @@ public class StorefrontApiController(
                 true,
                 "Quantity updated",
                 basket,
-                _settings.CurrencySymbol));
+                await GetStoreCurrencySymbolAsync(ct)));
     }
 
     /// <summary>
@@ -157,7 +188,7 @@ public class StorefrontApiController(
                 true,
                 "Item removed",
                 basket,
-                _settings.CurrencySymbol));
+                await GetStoreCurrencySymbolAsync(ct)));
     }
 
     /// <summary>
@@ -177,7 +208,7 @@ public class StorefrontApiController(
                 true,
                 "Basket cleared",
                 null,
-                _settings.CurrencySymbol));
+                await GetStoreCurrencySymbolAsync(ct)));
     }
 
 
@@ -212,7 +243,7 @@ public class StorefrontApiController(
             location,
             currency,
             basket,
-            _settings.CurrencySymbol));
+            await GetStoreCurrencySymbolAsync(ct)));
     }
 
     /// <summary>
@@ -248,11 +279,21 @@ public class StorefrontApiController(
             return BadRequest(new { message = "Invalid country code" });
         }
 
-        // This sets the currency cookie automatically based on country-to-currency mapping
+        // This sets the country cookie and tentative currency cookie based on country-to-currency mapping
         storefrontContext.SetShippingCountry(request.CountryCode, request.RegionCode);
 
-        // Get the new currency that was set
-        var currency = await storefrontContext.GetCurrencyAsync(ct);
+        // Resolve effective currency with exchange-rate validation (falls back to store currency if rate unavailable)
+        var currencyContext = await storefrontContext.GetCurrencyContextAsync(ct);
+        var tentativeCurrency = await storefrontContext.GetCurrencyAsync(ct);
+        if (!string.Equals(currencyContext.CurrencyCode, tentativeCurrency.CurrencyCode, StringComparison.OrdinalIgnoreCase))
+        {
+            storefrontContext.SetCurrency(currencyContext.CurrencyCode);
+        }
+
+        var currency = new StorefrontCurrency(
+            currencyContext.CurrencyCode,
+            currencyContext.CurrencySymbol,
+            currencyContext.DecimalPlaces);
 
         // Convert basket to new currency (if basket exists and has items)
         var conversionResult = await checkoutService.ConvertBasketCurrencyAsync(
@@ -283,9 +324,17 @@ public class StorefrontApiController(
     [HttpPost("currency")]
     public async Task<IActionResult> SetCurrency([FromBody] SetCurrencyDto request, CancellationToken ct)
     {
+        var normalizedCurrencyCode = request.CurrencyCode?.Trim().ToUpperInvariant();
+        if (string.IsNullOrEmpty(normalizedCurrencyCode) ||
+            normalizedCurrencyCode.Length != 3 ||
+            !normalizedCurrencyCode.All(char.IsAsciiLetter))
+        {
+            return BadRequest(new { message = "Invalid currency code. Must be a 3-letter ISO currency code." });
+        }
+
         // Convert basket to new currency (if basket exists and has items)
         var conversionResult = await checkoutService.ConvertBasketCurrencyAsync(
-            new ConvertBasketCurrencyParameters { NewCurrencyCode = request.CurrencyCode },
+            new ConvertBasketCurrencyParameters { NewCurrencyCode = normalizedCurrencyCode },
             ct);
 
         if (!conversionResult.Success)
@@ -294,9 +343,9 @@ public class StorefrontApiController(
         }
 
         // Set the currency cookie for future requests
-        storefrontContext.SetCurrency(request.CurrencyCode);
+        storefrontContext.SetCurrency(normalizedCurrencyCode);
 
-        var currencyInfo = currencyService.GetCurrency(request.CurrencyCode);
+        var currencyInfo = currencyService.GetCurrency(normalizedCurrencyCode);
 
         return Ok(storefrontDtoMapper.MapCurrency(new StorefrontCurrency(
             currencyInfo.Code,
@@ -332,6 +381,8 @@ public class StorefrontApiController(
             ProductId = productId,
             IncludeProductRoot = true,
             IncludeProductWarehouses = true,
+            IncludeProductRootWarehouses = true,
+            IncludeShippingRestrictions = true,
             NoTracking = true
         }, ct);
 
@@ -414,7 +465,7 @@ public class StorefrontApiController(
             result,
             basket,
             displayContext,
-            _settings.CurrencySymbol));
+            await GetStoreCurrencySymbolAsync(ct)));
     }
 
     #endregion

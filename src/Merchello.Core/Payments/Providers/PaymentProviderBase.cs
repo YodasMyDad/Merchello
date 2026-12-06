@@ -99,6 +99,14 @@ public abstract class PaymentProviderBase : IPaymentProvider
     }
 
     /// <inheritdoc />
+    public virtual Task<PaymentCaptureResult> CapturePaymentAsync(
+        string transactionId,
+        decimal? amount,
+        string? currencyCode,
+        CancellationToken cancellationToken = default)
+        => CapturePaymentAsync(transactionId, amount, cancellationToken);
+
+    /// <inheritdoc />
     public virtual Task<RefundResult> RefundPaymentAsync(
         RefundRequest request,
         CancellationToken cancellationToken = default)

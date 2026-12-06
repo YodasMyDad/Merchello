@@ -1,0 +1,213 @@
+using Merchello.Composers;
+using Merchello.Core.Accounting.Handlers;
+using Merchello.Core.Checkout.Handlers;
+using Merchello.Core.Data;
+using Merchello.Core.Data.Handlers;
+using Merchello.Core.Email.Handlers;
+using Merchello.Core.Fulfilment.Handlers;
+using Merchello.Core.Notifications.BasketNotifications;
+using Merchello.Core.Notifications.CheckoutNotifications;
+using Merchello.Core.Notifications.CustomerNotifications;
+using Merchello.Core.Notifications.DiscountNotifications;
+using Merchello.Core.Notifications.Handlers;
+using Merchello.Core.Notifications.Inventory;
+using Merchello.Core.Notifications.Invoice;
+using Merchello.Core.Notifications.Order;
+using Merchello.Core.Notifications.Payment;
+using Merchello.Core.Notifications.Product;
+using Merchello.Core.Notifications.Shipment;
+using Merchello.Core.Payments.Handlers;
+using Merchello.Core.Protocols.UCP.Handlers;
+using Merchello.Core.Shared.Models;
+using Merchello.Core.Upsells.Services;
+using Merchello.Core.Webhooks.Handlers;
+using Merchello.Routing;
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
+using Umbraco.Cms.Core.DependencyInjection;
+using Umbraco.Cms.Core.Notifications;
+using Umbraco.Cms.Core.Routing;
+
+namespace Merchello.DependencyInjection;
+
+internal static partial class MerchelloBuilderExtensions
+{
+    internal static IUmbracoBuilder AddMerchelloNotificationsAndRouting(this IUmbracoBuilder builder)
+    {
+        // =====================================================
+        // Invoice Timeline Handlers
+        // =====================================================
+        builder.AddNotificationAsyncHandler<OrderStatusChangedNotification, InvoiceTimelineHandler>();
+        builder.AddNotificationAsyncHandler<ShipmentCreatedNotification, InvoiceTimelineHandler>();
+        builder.AddNotificationAsyncHandler<PaymentCreatedNotification, InvoiceTimelineHandler>();
+        builder.AddNotificationAsyncHandler<PaymentRefundedNotification, InvoiceTimelineHandler>();
+
+        // =====================================================
+        // Webhook Handlers
+        // =====================================================
+        // Orders
+        builder.AddNotificationAsyncHandler<OrderCreatedNotification, WebhookNotificationHandler>();
+        builder.AddNotificationAsyncHandler<OrderSavedNotification, WebhookNotificationHandler>();
+        builder.AddNotificationAsyncHandler<OrderStatusChangedNotification, WebhookNotificationHandler>();
+        // Invoices
+        builder.AddNotificationAsyncHandler<InvoiceSavedNotification, WebhookNotificationHandler>();
+        builder.AddNotificationAsyncHandler<InvoiceDeletedNotification, WebhookNotificationHandler>();
+        builder.AddNotificationAsyncHandler<InvoiceCancelledNotification, WebhookNotificationHandler>();
+        // Payments
+        builder.AddNotificationAsyncHandler<PaymentCreatedNotification, WebhookNotificationHandler>();
+        builder.AddNotificationAsyncHandler<PaymentRefundedNotification, WebhookNotificationHandler>();
+        builder.AddNotificationAsyncHandler<PaymentCreatedNotification, AbandonedCheckoutConversionHandler>();
+        // Products
+        builder.AddNotificationAsyncHandler<ProductCreatedNotification, WebhookNotificationHandler>();
+        builder.AddNotificationAsyncHandler<ProductSavedNotification, WebhookNotificationHandler>();
+        builder.AddNotificationAsyncHandler<ProductDeletedNotification, WebhookNotificationHandler>();
+        // Customers
+        builder.AddNotificationAsyncHandler<CustomerCreatedNotification, WebhookNotificationHandler>();
+        builder.AddNotificationAsyncHandler<CustomerSavedNotification, WebhookNotificationHandler>();
+        builder.AddNotificationAsyncHandler<CustomerDeletedNotification, WebhookNotificationHandler>();
+        // Shipments
+        builder.AddNotificationAsyncHandler<ShipmentCreatedNotification, WebhookNotificationHandler>();
+        builder.AddNotificationAsyncHandler<ShipmentSavedNotification, WebhookNotificationHandler>();
+        // Discounts
+        builder.AddNotificationAsyncHandler<DiscountCreatedNotification, WebhookNotificationHandler>();
+        builder.AddNotificationAsyncHandler<DiscountSavedNotification, WebhookNotificationHandler>();
+        builder.AddNotificationAsyncHandler<DiscountDeletedNotification, WebhookNotificationHandler>();
+        // Inventory
+        builder.AddNotificationAsyncHandler<StockAdjustedNotification, WebhookNotificationHandler>();
+        builder.AddNotificationAsyncHandler<LowStockNotification, WebhookNotificationHandler>();
+        builder.AddNotificationAsyncHandler<StockReservedNotification, WebhookNotificationHandler>();
+        builder.AddNotificationAsyncHandler<StockAllocatedNotification, WebhookNotificationHandler>();
+        // Baskets
+        builder.AddNotificationAsyncHandler<BasketCreatedNotification, WebhookNotificationHandler>();
+        builder.AddNotificationAsyncHandler<BasketItemAddedNotification, WebhookNotificationHandler>();
+        builder.AddNotificationAsyncHandler<BasketItemRemovedNotification, WebhookNotificationHandler>();
+        builder.AddNotificationAsyncHandler<BasketItemQuantityChangedNotification, WebhookNotificationHandler>();
+        builder.AddNotificationAsyncHandler<BasketClearedNotification, WebhookNotificationHandler>();
+        // Checkout
+        builder.AddNotificationAsyncHandler<CheckoutAbandonedNotification, WebhookNotificationHandler>();
+        builder.AddNotificationAsyncHandler<CheckoutAbandonedFirstNotification, WebhookNotificationHandler>();
+        builder.AddNotificationAsyncHandler<CheckoutAbandonedReminderNotification, WebhookNotificationHandler>();
+        builder.AddNotificationAsyncHandler<CheckoutAbandonedFinalNotification, WebhookNotificationHandler>();
+        builder.AddNotificationAsyncHandler<CheckoutRecoveredNotification, WebhookNotificationHandler>();
+        builder.AddNotificationAsyncHandler<CheckoutRecoveryConvertedNotification, WebhookNotificationHandler>();
+        // Digital Products
+        builder.AddNotificationAsyncHandler<Core.DigitalProducts.Notifications.DigitalProductDeliveredNotification, WebhookNotificationHandler>();
+        // Fulfilment
+        builder.AddNotificationAsyncHandler<Core.Fulfilment.Notifications.FulfilmentSubmittedNotification, WebhookNotificationHandler>();
+        builder.AddNotificationAsyncHandler<Core.Fulfilment.Notifications.FulfilmentSubmissionFailedNotification, WebhookNotificationHandler>();
+        builder.AddNotificationAsyncHandler<Core.Fulfilment.Notifications.FulfilmentInventoryUpdatedNotification, WebhookNotificationHandler>();
+        builder.AddNotificationAsyncHandler<Core.Fulfilment.Notifications.FulfilmentProductSyncedNotification, WebhookNotificationHandler>();
+
+        // =====================================================
+        // Payment Link Lifecycle Handlers
+        // =====================================================
+        builder.AddNotificationAsyncHandler<InvoiceCancelledNotification, PaymentLinkLifecycleHandler>();
+        builder.AddNotificationAsyncHandler<PaymentCreatedNotification, PaymentLinkLifecycleHandler>();
+
+        // =====================================================
+        // Digital Product Handlers
+        // =====================================================
+        builder.AddNotificationAsyncHandler<PaymentCreatedNotification, Core.DigitalProducts.Handlers.DigitalProductPaymentHandler>();
+
+        // =====================================================
+        // Fulfilment Handlers
+        // =====================================================
+        builder.AddNotificationAsyncHandler<PaymentCreatedNotification, FulfilmentOrderSubmissionHandler>();
+        builder.AddNotificationAsyncHandler<OrderStatusChangedNotification, FulfilmentHoldReleaseHandler>();
+        builder.AddNotificationAsyncHandler<OrderStatusChangedNotification, FulfilmentCancellationHandler>();
+        builder.AddNotificationAsyncHandler<Core.Fulfilment.Notifications.FulfilmentSubmittedNotification, Core.Fulfilment.Handlers.FulfilmentAutoShipmentHandler>();
+        builder.AddNotificationAsyncHandler<Core.Fulfilment.Notifications.FulfilmentSubmittedNotification, Core.Fulfilment.Handlers.FulfilmentTimelineHandler>();
+        builder.AddNotificationAsyncHandler<Core.Fulfilment.Notifications.FulfilmentSubmissionAttemptFailedNotification, Core.Fulfilment.Handlers.FulfilmentTimelineHandler>();
+        builder.AddNotificationAsyncHandler<Core.Fulfilment.Notifications.FulfilmentSubmissionFailedNotification, Core.Fulfilment.Handlers.FulfilmentTimelineHandler>();
+
+        // =====================================================
+        // UCP Protocol Handlers
+        // =====================================================
+        builder.AddNotificationAsyncHandler<OrderStatusChangedNotification, UcpOrderWebhookHandler>();
+        builder.AddNotificationAsyncHandler<ShipmentCreatedNotification, UcpOrderWebhookHandler>();
+        builder.AddNotificationAsyncHandler<ShipmentSavedNotification, UcpOrderWebhookHandler>();
+        builder.AddNotificationAsyncHandler<ShipmentStatusChangedNotification, UcpOrderWebhookHandler>();
+        builder.AddNotificationAsyncHandler<PaymentRefundedNotification, UcpOrderWebhookHandler>();
+
+        // =====================================================
+        // Email Handlers
+        // =====================================================
+        // Orders
+        builder.AddNotificationAsyncHandler<OrderCreatedNotification, EmailNotificationHandler>();
+        builder.AddNotificationAsyncHandler<OrderStatusChangedNotification, EmailNotificationHandler>();
+        builder.AddNotificationAsyncHandler<InvoiceCancelledNotification, EmailNotificationHandler>();
+        // Payments
+        builder.AddNotificationAsyncHandler<PaymentCreatedNotification, EmailNotificationHandler>();
+        builder.AddNotificationAsyncHandler<PaymentRefundedNotification, EmailNotificationHandler>();
+        // Customers
+        builder.AddNotificationAsyncHandler<CustomerCreatedNotification, EmailNotificationHandler>();
+        builder.AddNotificationAsyncHandler<CustomerSavedNotification, EmailNotificationHandler>();
+        builder.AddNotificationAsyncHandler<CustomerPasswordResetRequestedNotification, EmailNotificationHandler>();
+        // Shipments
+        builder.AddNotificationAsyncHandler<ShipmentCreatedNotification, EmailNotificationHandler>();
+        builder.AddNotificationAsyncHandler<ShipmentSavedNotification, EmailNotificationHandler>();
+        builder.AddNotificationAsyncHandler<ShipmentStatusChangedNotification, EmailNotificationHandler>();
+        // Invoices
+        builder.AddNotificationAsyncHandler<InvoiceSavedNotification, EmailNotificationHandler>();
+        builder.AddNotificationAsyncHandler<InvoiceDeletedNotification, EmailNotificationHandler>();
+        builder.AddNotificationAsyncHandler<InvoiceReminderNotification, EmailNotificationHandler>();
+        builder.AddNotificationAsyncHandler<InvoiceOverdueNotification, EmailNotificationHandler>();
+        // Inventory
+        builder.AddNotificationAsyncHandler<LowStockNotification, EmailNotificationHandler>();
+        // Checkout
+        builder.AddNotificationAsyncHandler<CheckoutAbandonedNotification, EmailNotificationHandler>();
+        builder.AddNotificationAsyncHandler<CheckoutAbandonedFirstNotification, EmailNotificationHandler>();
+        builder.AddNotificationAsyncHandler<CheckoutAbandonedReminderNotification, EmailNotificationHandler>();
+        builder.AddNotificationAsyncHandler<CheckoutAbandonedFinalNotification, EmailNotificationHandler>();
+        builder.AddNotificationAsyncHandler<CheckoutRecoveredNotification, EmailNotificationHandler>();
+        builder.AddNotificationAsyncHandler<CheckoutRecoveryConvertedNotification, EmailNotificationHandler>();
+        // Digital Products
+        builder.AddNotificationAsyncHandler<Core.DigitalProducts.Notifications.DigitalProductDeliveredNotification, EmailNotificationHandler>();
+        // Fulfilment
+        builder.AddNotificationAsyncHandler<Core.Fulfilment.Notifications.SupplierOrderNotification, EmailNotificationHandler>();
+
+        // =====================================================
+        // Upsell Handlers
+        // =====================================================
+        builder.AddNotificationAsyncHandler<OrderCreatedNotification, UpsellEmailEnrichmentHandler>();
+        builder.AddNotificationAsyncHandler<InvoiceSavedNotification, UpsellEmailEnrichmentHandler>();
+        builder.AddNotificationAsyncHandler<PaymentCreatedNotification, UpsellEmailEnrichmentHandler>();
+        builder.AddNotificationAsyncHandler<OrderCreatedNotification, UpsellConversionHandler>();
+        builder.AddNotificationAsyncHandler<PaymentCreatedNotification, PaymentPostPurchaseHandler>();
+        builder.AddNotificationAsyncHandler<BasketItemAddedNotification, AutoAddUpsellHandler>();
+        builder.AddNotificationAsyncHandler<BasketItemQuantityChangedNotification, AutoAddUpsellHandler>();
+        builder.AddNotificationAsyncHandler<BasketItemRemovedNotification, AutoAddUpsellHandler>();
+        builder.AddNotificationAsyncHandler<BasketItemRemovedNotification, AutoAddRemovalTracker>();
+
+        // =====================================================
+        // Startup Handlers
+        // =====================================================
+        builder.AddNotificationAsyncHandler<UmbracoApplicationStartedNotification, RunMerchMigration>();
+        builder.AddNotificationAsyncHandler<UmbracoApplicationStartedNotification, EnsureBuiltInPaymentProvidersHandler>();
+        builder.AddNotificationAsyncHandler<UmbracoApplicationStartedNotification, EnsureAdminSectionAccessHandler>();
+        builder.Services.AddSingleton<MerchelloDataTypeInitializer>();
+        builder.AddNotificationAsyncHandler<UmbracoApplicationStartedNotification, InitializeMerchelloDataTypesHandler>();
+
+        // =====================================================
+        // Content Finders
+        // =====================================================
+        var merchelloSettings = new MerchelloSettings();
+        builder.Config.GetSection("Merchello").Bind(merchelloSettings);
+
+        if (merchelloSettings.EnableProductRendering)
+        {
+            builder.ContentFinders().InsertAfter<ContentFinderByUrlNew, ProductContentFinder>();
+
+            if (merchelloSettings.EnableCheckout)
+            {
+                builder.ContentFinders().InsertAfter<ProductContentFinder, CheckoutContentFinder>();
+            }
+        }
+        else if (merchelloSettings.EnableCheckout)
+        {
+            builder.ContentFinders().InsertAfter<ContentFinderByUrlNew, CheckoutContentFinder>();
+        }
+
+        return builder;
+    }
+}

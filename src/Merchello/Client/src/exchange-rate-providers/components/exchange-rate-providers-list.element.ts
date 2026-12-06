@@ -7,6 +7,7 @@ import type { UmbModalManagerContext } from "@umbraco-cms/backoffice/modal";
 import type { UmbNotificationContext } from "@umbraco-cms/backoffice/notification";
 import { MerchelloApi } from "@api/merchello-api.js";
 import { getStoreSettings } from "@api/store-settings.js";
+import { formatNumber } from "@shared/utils/formatting.js";
 import type { ExchangeRateProviderDto, ExchangeRateSnapshotDto } from '@exchange-rate-providers/types/exchange-rate-providers.types.js';
 import { MERCHELLO_EXCHANGE_RATE_PROVIDER_CONFIG_MODAL } from "@exchange-rate-providers/modals/exchange-rate-provider-config-modal.token.js";
 import { MERCHELLO_TEST_EXCHANGE_RATE_PROVIDER_MODAL } from "@exchange-rate-providers/modals/test-provider-modal.token.js";
@@ -20,6 +21,8 @@ export class MerchelloExchangeRateProvidersListElement extends UmbElementMixin(L
   @state() private _isRefreshing = false;
   @state() private _errorMessage: string | null = null;
   @state() private _storeCurrency = "USD";
+  @state() private _ratesFilter = "";
+  @state() private _showAllRates = false;
 
   #modalManager?: UmbModalManagerContext;
   #notificationContext?: UmbNotificationContext;
@@ -228,6 +231,79 @@ export class MerchelloExchangeRateProvidersListElement extends UmbElementMixin(L
     `;
   }
 
+  private _renderRatesSnapshotBox(): unknown {
+    const rates = this._snapshot?.rates;
+    if (!rates || Object.keys(rates).length === 0) {
+      return nothing;
+    }
+
+    const baseCurrency = this._snapshot?.baseCurrency ?? this._storeCurrency;
+    const filter = this._ratesFilter.trim().toUpperCase();
+    const entries = Object.entries(rates)
+      .filter(([code]) => !filter || code.toUpperCase().includes(filter))
+      .sort(([a], [b]) => a.localeCompare(b));
+    const visibleEntries = this._showAllRates || filter ? entries : entries.slice(0, 12);
+
+    return html`
+      <uui-box headline="Cached Exchange Rates">
+        <div class="rates-toolbar">
+          <p class="section-description" style="margin:0;">
+            Rates are relative to store base currency <strong>${baseCurrency}</strong>
+            (display multiplies by store&rarr;target; invoicing locks target&rarr;store).
+          </p>
+          <uui-input
+            type="search"
+            label="Filter currencies"
+            placeholder="Filter currency (e.g. EUR, GBP, JPY)..."
+            .value=${this._ratesFilter}
+            @input=${(e: Event) => {
+              this._ratesFilter = (e.target as HTMLInputElement).value;
+            }}
+          >
+            <uui-icon name="icon-search" slot="prepend"></uui-icon>
+          </uui-input>
+        </div>
+
+        ${entries.length === 0
+          ? html`<p class="section-description">No cached rates match "${this._ratesFilter}".</p>`
+          : html`
+              <uui-table class="rates-table">
+                <uui-table-head>
+                  <uui-table-head-cell>Currency</uui-table-head-cell>
+                  <uui-table-head-cell>1 ${baseCurrency} = (Display)</uui-table-head-cell>
+                  <uui-table-head-cell>1 Target = (Invoice Lock)</uui-table-head-cell>
+                </uui-table-head>
+                ${visibleEntries.map(
+                  ([code, rate]) => html`
+                    <uui-table-row>
+                      <uui-table-cell><strong>${code}</strong></uui-table-cell>
+                      <uui-table-cell>${formatNumber(rate, 6)} ${code}</uui-table-cell>
+                      <uui-table-cell>${rate > 0 ? `${formatNumber(1 / rate, 6)} ${baseCurrency}` : "—"}</uui-table-cell>
+                    </uui-table-row>
+                  `
+                )}
+              </uui-table>
+              ${!filter && entries.length > 12
+                ? html`
+                    <div class="rates-footer">
+                      <uui-button
+                        look="secondary"
+                        compact
+                        label=${this._showAllRates ? "Show fewer rates" : `Show all ${entries.length} rates`}
+                        @click=${() => {
+                          this._showAllRates = !this._showAllRates;
+                        }}
+                      >
+                        ${this._showAllRates ? "Show fewer rates" : `Show all ${entries.length} rates`}
+                      </uui-button>
+                    </div>
+                  `
+                : nothing}
+            `}
+      </uui-box>
+    `;
+  }
+
   private _renderProvider(provider: ExchangeRateProviderDto): unknown {
     return html`
       <div class="provider-card ${provider.isActive ? 'active' : ''}">
@@ -320,6 +396,8 @@ export class MerchelloExchangeRateProvidersListElement extends UmbElementMixin(L
       <umb-body-layout header-fit-height main-no-padding>
         <div class="content layout-container">
           ${this._renderStatusBox()}
+
+          ${this._renderRatesSnapshotBox()}
 
           <uui-box headline="Available Providers">
             <p class="section-description">
@@ -596,6 +674,25 @@ export class MerchelloExchangeRateProvidersListElement extends UmbElementMixin(L
 
     .active-badge uui-icon {
       font-size: 0.875rem;
+    }
+
+    .rates-toolbar {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: var(--uui-size-space-3);
+      margin-bottom: var(--uui-size-space-3);
+    }
+
+    .rates-table {
+      width: 100%;
+    }
+
+    .rates-footer {
+      margin-top: var(--uui-size-space-3);
+      display: flex;
+      justify-content: center;
     }
 
   `,

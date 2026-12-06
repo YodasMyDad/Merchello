@@ -52,11 +52,17 @@ public class DiscountDbMapping : IEntityTypeConfiguration<Discount>
         builder.Property(x => x.Value)
             .HasPrecision(18, 4);
 
-        // Scheduling
+        // Scheduling (normalize UTC Kind on read so JSON always serializes with 'Z')
         builder.Property(x => x.StartsAt)
+            .HasConversion(
+                v => v.Kind == DateTimeKind.Utc ? v : DateTime.SpecifyKind(v, DateTimeKind.Utc),
+                v => DateTime.SpecifyKind(v, DateTimeKind.Utc))
             .IsRequired();
 
-        builder.Property(x => x.EndsAt);
+        builder.Property(x => x.EndsAt)
+            .HasConversion(
+                v => v.HasValue ? (v.Value.Kind == DateTimeKind.Utc ? v : DateTime.SpecifyKind(v.Value, DateTimeKind.Utc)) : (DateTime?)null,
+                v => v.HasValue ? DateTime.SpecifyKind(v.Value, DateTimeKind.Utc) : (DateTime?)null);
 
         builder.HasIndex(x => new { x.StartsAt, x.EndsAt });
 
@@ -83,9 +89,15 @@ public class DiscountDbMapping : IEntityTypeConfiguration<Discount>
         // Priority
         builder.Property(x => x.Priority);
 
-        // Audit
-        builder.Property(x => x.DateCreated);
-        builder.Property(x => x.DateUpdated);
+        // Audit (normalize UTC Kind on read)
+        builder.Property(x => x.DateCreated)
+            .HasConversion(
+                v => v.Kind == DateTimeKind.Utc ? v : DateTime.SpecifyKind(v, DateTimeKind.Utc),
+                v => DateTime.SpecifyKind(v, DateTimeKind.Utc));
+        builder.Property(x => x.DateUpdated)
+            .HasConversion(
+                v => v.Kind == DateTimeKind.Utc ? v : DateTime.SpecifyKind(v, DateTimeKind.Utc),
+                v => DateTime.SpecifyKind(v, DateTimeKind.Utc));
         builder.Property(x => x.CreatedBy);
 
         // JSON columns

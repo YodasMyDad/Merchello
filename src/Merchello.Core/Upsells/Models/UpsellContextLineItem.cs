@@ -12,6 +12,8 @@ public class UpsellContextLineItem
     public List<Guid> CollectionIds { get; set; } = [];
     public List<Guid> ProductFilterIds { get; set; } = [];
     public Guid? SupplierId { get; set; }
+    public List<Guid> SupplierIds { get; set; } = [];
+    public bool IsAddon { get; set; }
     public string Sku { get; set; } = string.Empty;
     public int Quantity { get; set; }
     public decimal UnitPrice { get; set; }

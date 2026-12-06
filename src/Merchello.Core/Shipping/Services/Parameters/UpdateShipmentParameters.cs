@@ -26,7 +26,12 @@ public class UpdateShipmentParameters
     public string? TrackingUrl { get; set; }
 
     /// <summary>
-    /// Actual delivery date (null = don't update)
+    /// Actual delivery date (null = don't update unless ClearActualDeliveryDate is true)
     /// </summary>
     public DateTime? ActualDeliveryDate { get; set; }
+
+    /// <summary>
+    /// When true, clears ActualDeliveryDate and reverts a Delivered shipment back to Shipped.
+    /// </summary>
+    public bool ClearActualDeliveryDate { get; set; }
 }

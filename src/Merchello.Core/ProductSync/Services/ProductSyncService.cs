@@ -88,17 +88,33 @@ public class ProductSyncService(
             csvStream.Seek(0, SeekOrigin.Begin);
         }
 
-        var document = await csvMapper.ParseAsync(csvStream, request.Profile, cancellationToken);
+        Stream readStream = csvStream.CanSeek
+            ? csvStream
+            : new BoundedCsvReadStream(csvStream, _settings.MaxCsvBytes, fileName);
+
+        ProductSyncCsvDocument document;
+        try
+        {
+            document = await csvMapper.ParseAsync(readStream, request.Profile, cancellationToken);
+        }
+        finally
+        {
+            if (!ReferenceEquals(readStream, csvStream))
+            {
+                await readStream.DisposeAsync();
+            }
+        }
+
         var validation = await importValidator.ValidateAsync(document, request.Profile, maxIssues, cancellationToken);
 
         var issueDtos = validation.Issues.Select(MapIssue).ToList();
         return new ProductImportValidationDto
         {
-            IsValid = !issueDtos.Any(x => x.Severity == ProductSyncIssueSeverity.Error),
+            IsValid = validation.TotalErrorCount == 0,
             RowCount = validation.RowCount,
             DistinctHandleCount = validation.DistinctHandleCount,
-            WarningCount = issueDtos.Count(x => x.Severity == ProductSyncIssueSeverity.Warning),
-            ErrorCount = issueDtos.Count(x => x.Severity == ProductSyncIssueSeverity.Error),
+            WarningCount = validation.TotalWarningCount,
+            ErrorCount = validation.TotalErrorCount,
             Issues = issueDtos
         };
     }
@@ -115,6 +131,8 @@ public class ProductSyncService(
         request ??= new StartProductImportDto();
 
         EnsureCsvSize(csvStream, fileName);
+
+        await RecoverStaleRunsAsync(recoverAllRunning: false, cancellationToken);
 
         using (var scope = efCoreScopeProvider.CreateScope())
         {
@@ -133,79 +151,102 @@ public class ProductSyncService(
             }
         }
 
-        if (csvStream.CanSeek)
+        MemoryStream? bufferedStream = null;
+        var workingStream = csvStream;
+        if (!csvStream.CanSeek)
         {
-            csvStream.Seek(0, SeekOrigin.Begin);
+            bufferedStream = await BufferStreamWithLimitAsync(csvStream, _settings.MaxCsvBytes, fileName, cancellationToken);
+            workingStream = bufferedStream;
         }
 
-        var validation = await ValidateImportAsync(
-            csvStream,
-            fileName,
-            new ValidateProductImportDto
-            {
-                Profile = request.Profile,
-                MaxIssues = request.MaxIssues
-            },
-            cancellationToken);
-
-        if (!validation.IsValid)
+        try
         {
-            result.AddErrorMessage("Validation failed. Fix CSV errors before starting import.");
-            return result;
-        }
+            workingStream.Seek(0, SeekOrigin.Begin);
 
-        if (csvStream.CanSeek)
-        {
-            csvStream.Seek(0, SeekOrigin.Begin);
-        }
-
-        var (inputFileName, inputFilePath) = await artifactService.SaveImportArtifactAsync(
-            fileName,
-            csvStream,
-            cancellationToken);
-
-        var run = runFactory.CreateImportRun(
-            request.Profile,
-            requestedByUserId,
-            requestedByUserName,
-            inputFileName,
-            inputFilePath,
-            new ProductSyncImportRunOptions
-            {
-                ContinueOnImageFailure = request.ContinueOnImageFailure
-            });
-
-        using (var scope = efCoreScopeProvider.CreateScope())
-        {
-            var queued = await scope.ExecuteWithContextAsync(async db =>
-            {
-                var hasActiveImport = await db.ProductSyncRuns
-                    .AnyAsync(
-                        x => x.Direction == ProductSyncDirection.Import &&
-                             (x.Status == ProductSyncRunStatus.Queued || x.Status == ProductSyncRunStatus.Running),
-                        cancellationToken);
-
-                if (hasActiveImport)
+            var validation = await ValidateImportAsync(
+                workingStream,
+                fileName,
+                new ValidateProductImportDto
                 {
-                    return false;
-                }
+                    Profile = request.Profile,
+                    MaxIssues = request.MaxIssues
+                },
+                cancellationToken);
 
-                db.ProductSyncRuns.Add(run);
-                await db.SaveChangesAsync(cancellationToken);
-                return true;
-            });
+            if (!validation.IsValid)
+            {
+                result.AddErrorMessage("Validation failed. Fix CSV errors before starting import.");
+                return result;
+            }
+
+            workingStream.Seek(0, SeekOrigin.Begin);
+
+            var (inputFileName, inputFilePath) = await artifactService.SaveImportArtifactAsync(
+                fileName,
+                workingStream,
+                cancellationToken);
+
+            var run = runFactory.CreateImportRun(
+                request.Profile,
+                requestedByUserId,
+                requestedByUserName,
+                inputFileName,
+                inputFilePath,
+                new ProductSyncImportRunOptions
+                {
+                    ContinueOnImageFailure = request.ContinueOnImageFailure
+                });
+
+            var queued = false;
+            try
+            {
+                using var scope = efCoreScopeProvider.CreateScope();
+                queued = await scope.ExecuteWithContextAsync(async db =>
+                {
+                    var hasActiveImport = await db.ProductSyncRuns
+                        .AnyAsync(
+                            x => x.Direction == ProductSyncDirection.Import &&
+                                 (x.Status == ProductSyncRunStatus.Queued || x.Status == ProductSyncRunStatus.Running),
+                            cancellationToken);
+
+                    if (hasActiveImport)
+                    {
+                        return false;
+                    }
+
+                    db.ProductSyncRuns.Add(run);
+                    await db.SaveChangesAsync(cancellationToken);
+                    return true;
+                });
+
+                if (queued)
+                {
+                    scope.Complete();
+                }
+            }
+            catch
+            {
+                await artifactService.DeleteIfExistsAsync(inputFilePath, CancellationToken.None);
+                throw;
+            }
 
             if (!queued)
             {
+                await artifactService.DeleteIfExistsAsync(inputFilePath, CancellationToken.None);
                 result.AddErrorMessage("An import is already queued or running.");
                 return result;
             }
 
-            scope.Complete();
+            result.ResultObject = MapRun(run);
+            return result;
         }
-
-        result.ResultObject = MapRun(run);
-        return result;
+        finally
+        {
+            if (bufferedStream != null)
+            {
+                await bufferedStream.DisposeAsync();
+            }
+        }
     }
 
     public async Task<CrudResult<ProductSyncRunDto>> StartExportAsync(
@@ -380,6 +421,8 @@ public class ProductSyncService(
 
     public async Task<bool> TryProcessNextQueuedRunAsync(CancellationToken cancellationToken = default)
     {
+        await RecoverStaleRunsAsync(recoverAllRunning: false, cancellationToken);
+
         Guid? claimedRunId;
         using (var scope = efCoreScopeProvider.CreateScope())
         {
@@ -478,6 +521,33 @@ public class ProductSyncService(
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
+            logger.LogWarning("Product sync run {RunId} was cancelled during shutdown; transitioning to Failed.", run.Id);
+            var issue = issueFactory.Create(
+                run.Id,
+                ProductSyncIssueSeverity.Error,
+                ProductSyncStage.System,
+                "run_cancelled",
+                "Product sync run was interrupted by host shutdown.");
+
+            try
+            {
+                await CompleteRunAsync(
+                    run.Id,
+                    success: false,
+                    errorMessage: "Product sync run was interrupted by host shutdown.",
+                    itemsProcessed: 0,
+                    itemsSucceeded: 0,
+                    itemsFailed: 1,
+                    [issue],
+                    outputFileName: null,
+                    outputFilePath: null,
+                    CancellationToken.None);
+            }
+            catch (Exception completeEx)
+            {
+                logger.LogError(completeEx, "Failed to persist cancelled state for interrupted product sync run {RunId}.", run.Id);
+            }
+
             throw;
         }
         catch (Exception ex)
@@ -500,10 +570,74 @@ public class ProductSyncService(
                 [issue],
                 outputFileName: null,
                 outputFilePath: null,
-                cancellationToken);
+                CancellationToken.None);
         }
 
         return true;
+    }
+
+    public async Task<int> RecoverStaleRunsAsync(
+        bool recoverAllRunning = false,
+        CancellationToken cancellationToken = default)
+    {
+        var now = DateTime.UtcNow;
+        var staleCutoffUtc = now.AddMinutes(-Math.Max(15, _settings.StaleRunTimeoutMinutes));
+
+        var recoveredCount = 0;
+        using var scope = efCoreScopeProvider.CreateScope();
+        await scope.ExecuteWithContextAsync<bool>(async db =>
+        {
+            var runningRuns = await db.ProductSyncRuns
+                .Where(x => x.Status == ProductSyncRunStatus.Running)
+                .ToListAsync(cancellationToken);
+
+            var staleRuns = recoverAllRunning
+                ? runningRuns
+                : runningRuns
+                    .Where(x => (x.StartedAtUtc ?? x.DateCreatedUtc) < staleCutoffUtc)
+                    .ToList();
+
+            if (staleRuns.Count == 0)
+            {
+                return false;
+            }
+
+            var code = recoverAllRunning ? "run_interrupted" : "run_timed_out";
+            var message = recoverAllRunning
+                ? "Product sync run was interrupted by an unexpected host restart and marked failed."
+                : "Product sync run exceeded the maximum runtime lease and was marked failed.";
+
+            foreach (var staleRun in staleRuns)
+            {
+                staleRun.Status = ProductSyncRunStatus.Failed;
+                staleRun.CompletedAtUtc = now;
+                staleRun.ErrorMessage = message;
+                staleRun.ErrorCount = Math.Max(1, staleRun.ErrorCount);
+                staleRun.ItemsFailed = Math.Max(1, staleRun.ItemsFailed);
+
+                db.ProductSyncIssues.Add(issueFactory.Create(
+                    staleRun.Id,
+                    ProductSyncIssueSeverity.Error,
+                    ProductSyncStage.System,
+                    code,
+                    message));
+            }
+
+            await db.SaveChangesAsync(cancellationToken);
+            recoveredCount = staleRuns.Count;
+            return true;
+        });
+        scope.Complete();
+
+        if (recoveredCount > 0)
+        {
+            logger.LogWarning(
+                "Recovered {RecoveredCount} stale running product sync run(s) (recoverAllRunning={RecoverAll}).",
+                recoveredCount,
+                recoverAllRunning);
+        }
+
+        return recoveredCount;
     }
 
     public async Task CleanupRunsAsync(CancellationToken cancellationToken = default)
@@ -632,7 +766,7 @@ public class ProductSyncService(
                 x.Sku,
                 x.Field)));
 
-            if (validation.Issues.Any(x => x.Severity == ProductSyncIssueSeverity.Error))
+            if (validation.TotalErrorCount > 0)
             {
                 return (false, "Import blocked by validation errors.", 0, 0, validation.RowCount, issues);
             }
@@ -643,10 +777,18 @@ public class ProductSyncService(
                 .ToList();
 
             var productTypes = await productTypeService.GetProductTypes(cancellationToken);
-            var productTypeByName = productTypes.ToDictionary(x => x.Name ?? string.Empty, StringComparer.OrdinalIgnoreCase);
+            var productTypeByName = productTypes
+                .Where(x => !string.IsNullOrWhiteSpace(x.Name))
+                .GroupBy(x => x.Name!, StringComparer.OrdinalIgnoreCase)
+                .ToDictionary(g => g.Key, g => g.First(), StringComparer.OrdinalIgnoreCase);
 
             var taxGroups = await taxService.GetTaxGroups(cancellationToken);
-            var taxGroupByName = taxGroups.ToDictionary(x => x.Name ?? string.Empty, StringComparer.OrdinalIgnoreCase);
+            var taxGroupByName = taxGroups
+                .Where(x => !string.IsNullOrWhiteSpace(x.Name))
+                .GroupBy(x => x.Name!, StringComparer.OrdinalIgnoreCase)
+                .ToDictionary(g => g.Key, g => g.First(), StringComparer.OrdinalIgnoreCase);
+
+            var mediaFolderCache = new Dictionary<MediaFolderKey, int>();
 
             foreach (var handleRows in rowsByHandle)
             {
@@ -664,6 +806,7 @@ public class ProductSyncService(
                         importOptions,
                         productTypeByName,
                         taxGroupByName,
+                        mediaFolderCache,
                         issues,
                         cancellationToken);
 
@@ -705,6 +848,7 @@ public class ProductSyncService(
         ProductSyncImportRunOptions importOptions,
         Dictionary<string, ProductType> productTypeByName,
         Dictionary<string, TaxGroup> taxGroupByName,
+        Dictionary<MediaFolderKey, int> mediaFolderCache,
         List<ProductSyncIssue> issues,
         CancellationToken cancellationToken)
     {
@@ -815,68 +959,76 @@ public class ProductSyncService(
         var variantImageByRowNumber = new Dictionary<int, List<Guid>>();
         var imageCache = new Dictionary<string, Guid?>(StringComparer.OrdinalIgnoreCase);
 
-        var productMediaFolderId = global::Umbraco.Cms.Core.Constants.System.Root;
-        if (!string.IsNullOrWhiteSpace(_settings.MediaImportRootFolderName))
+        var rootImageUrls = rows
+            .Select(x => Normalize(x[ShopifyCsvSchema.ImageSrc]))
+            .Where(x => !string.IsNullOrWhiteSpace(x))
+            .Cast<string>()
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToList();
+
+        var variantImageEntries = rows
+            .Select(x => (RowNumber: x.RowNumber, Url: Normalize(x[ShopifyCsvSchema.VariantImage])))
+            .Where(x => !string.IsNullOrWhiteSpace(x.Url))
+            .ToList();
+
+        if (rootImageUrls.Count > 0 || variantImageEntries.Count > 0)
         {
-            var rootFolderId = GetOrCreateMediaFolder(_settings.MediaImportRootFolderName, global::Umbraco.Cms.Core.Constants.System.Root);
-            productMediaFolderId = GetOrCreateMediaFolder(handle, rootFolderId);
-        }
-
-        foreach (var imageUrl in rows
-                     .Select(x => Normalize(x[ShopifyCsvSchema.ImageSrc]))
-                     .Where(x => !string.IsNullOrWhiteSpace(x))
-                     .Cast<string>()
-                     .Distinct(StringComparer.OrdinalIgnoreCase))
-        {
-            var mediaKey = await ImportImageAsync(
-                run.Id,
-                handle,
-                null,
-                ShopifyCsvSchema.ImageSrc,
-                imageUrl,
-                productMediaFolderId,
-                importOptions.ContinueOnImageFailure,
-                issues,
-                imageCache,
-                cancellationToken);
-
-            if (mediaKey.HasValue)
+            var productMediaFolderId = global::Umbraco.Cms.Core.Constants.System.Root;
+            if (!string.IsNullOrWhiteSpace(_settings.MediaImportRootFolderName))
             {
-                rootImages.Add(mediaKey.Value);
-            }
-            else if (!importOptions.ContinueOnImageFailure)
-            {
-                return false;
-            }
-        }
-
-        foreach (var row in rows)
-        {
-            var variantImageUrl = Normalize(row[ShopifyCsvSchema.VariantImage]);
-            if (string.IsNullOrWhiteSpace(variantImageUrl))
-            {
-                continue;
+                var rootFolderId = GetOrCreateMediaFolder(
+                    _settings.MediaImportRootFolderName,
+                    global::Umbraco.Cms.Core.Constants.System.Root,
+                    mediaFolderCache);
+                productMediaFolderId = GetOrCreateMediaFolder(handle, rootFolderId, mediaFolderCache);
             }
 
-            var mediaKey = await ImportImageAsync(
-                run.Id,
-                handle,
-                row.RowNumber,
-                ShopifyCsvSchema.VariantImage,
-                variantImageUrl!,
-                productMediaFolderId,
-                importOptions.ContinueOnImageFailure,
-                issues,
-                imageCache,
-                cancellationToken);
+            foreach (var imageUrl in rootImageUrls)
+            {
+                var mediaKey = await ImportImageAsync(
+                    run.Id,
+                    handle,
+                    null,
+                    ShopifyCsvSchema.ImageSrc,
+                    imageUrl,
+                    productMediaFolderId,
+                    importOptions.ContinueOnImageFailure,
+                    issues,
+                    imageCache,
+                    cancellationToken);
 
-            if (mediaKey.HasValue)
-            {
-                variantImageByRowNumber[row.RowNumber] = [mediaKey.Value];
+                if (mediaKey.HasValue)
+                {
+                    rootImages.Add(mediaKey.Value);
+                }
+                else if (!importOptions.ContinueOnImageFailure)
+                {
+                    return false;
+                }
             }
-            else if (!importOptions.ContinueOnImageFailure)
+
+            foreach (var (rowNumber, variantImageUrl) in variantImageEntries)
             {
-                return false;
+                var mediaKey = await ImportImageAsync(
+                    run.Id,
+                    handle,
+                    rowNumber,
+                    ShopifyCsvSchema.VariantImage,
+                    variantImageUrl!,
+                    productMediaFolderId,
+                    importOptions.ContinueOnImageFailure,
+                    issues,
+                    imageCache,
+                    cancellationToken);
+
+                if (mediaKey.HasValue)
+                {
+                    variantImageByRowNumber[rowNumber] = [mediaKey.Value];
+                }
+                else if (!importOptions.ContinueOnImageFailure)
+                {
+                    return false;
+                }
             }
         }
 
@@ -930,6 +1082,23 @@ public class ProductSyncService(
             productRootId = existingRoot.Id;
         }
 
+        var variantOptions = BuildVariantOptions(rows, optionTypeMap);
+        List<SaveProductOptionDto> addonOptions;
+        if (run.Profile == ProductSyncProfile.ShopifyStrict)
+        {
+            addonOptions = MapExistingAddonOptions(existingRoot);
+        }
+        else
+        {
+            var (addonSuccess, parsedAddons) = ParseExtendedAddonOptions(run.Id, handle, rows, issues);
+            if (!addonSuccess)
+            {
+                return false;
+            }
+
+            addonOptions = parsedAddons;
+        }
+
         var updateRootResult = await productService.UpdateProductRoot(
             productRootId,
             new UpdateProductRootDto
@@ -937,7 +1106,7 @@ public class ProductSyncService(
                 RootName = safeTitle,
                 RootUrl = handle,
                 Description = ToTipTapJson(bodyHtml),
-                RootImages = rootImages,
+                RootImages = rootImages.Count > 0 ? rootImages : null,
                 ShoppingFeedBrand = vendor,
                 ProductTypeId = productType.Id,
                 TaxGroupId = taxGroup.Id
@@ -957,11 +1126,6 @@ public class ProductSyncService(
                 handle: handle));
             return false;
         }
-
-        var variantOptions = BuildVariantOptions(rows, optionTypeMap);
-        var addonOptions = run.Profile == ProductSyncProfile.ShopifyStrict
-            ? MapExistingAddonOptions(existingRoot)
-            : ParseExtendedAddonOptions(run.Id, handle, rows, issues);
 
         var optionsToSave = variantOptions
             .Concat(addonOptions)
@@ -1094,7 +1258,7 @@ public class ProductSyncService(
         return rowFailures == 0;
     }
 
-    private List<SaveProductOptionDto> ParseExtendedAddonOptions(
+    private (bool Success, List<SaveProductOptionDto> Options) ParseExtendedAddonOptions(
         Guid runId,
         string handle,
         List<ProductSyncCsvRow> rows,
@@ -1106,11 +1270,25 @@ public class ProductSyncService(
 
         if (string.IsNullOrWhiteSpace(addonJson))
         {
-            return [];
+            return (true, []);
         }
 
         try
         {
+            using var document = JsonDocument.Parse(addonJson);
+            if (document.RootElement.ValueKind != JsonValueKind.Array)
+            {
+                issues.Add(issueFactory.Create(
+                    runId,
+                    ProductSyncIssueSeverity.Error,
+                    ProductSyncStage.Mapping,
+                    "invalid_addon_options_json",
+                    "Merchello:AddonOptionsJson must be a JSON array.",
+                    handle: handle,
+                    field: ShopifyCsvSchema.ExtendedAddonOptionsJson));
+                return (false, []);
+            }
+
             var parsed = JsonSerializer.Deserialize<List<SaveProductOptionDto>>(addonJson, JsonOptions) ?? [];
             foreach (var option in parsed)
             {
@@ -1122,7 +1300,7 @@ public class ProductSyncService(
                 }
             }
 
-            return parsed;
+            return (true, parsed);
         }
         catch (Exception)
         {
@@ -1134,7 +1312,7 @@ public class ProductSyncService(
                 "Merchello:AddonOptionsJson could not be parsed.",
                 handle: handle,
                 field: ShopifyCsvSchema.ExtendedAddonOptionsJson));
-            return [];
+            return (false, []);
         }
     }
 
@@ -1205,6 +1383,8 @@ public class ProductSyncService(
         }
 
         var rows = new List<ProductSyncCsvRow>();
+        var exportImageCache = new Dictionary<string, string?>(StringComparer.OrdinalIgnoreCase);
+        var nextRowNumber = 2;
         var itemsProcessed = 0;
         var itemsSucceeded = 0;
         var itemsFailed = 0;
@@ -1223,7 +1403,6 @@ public class ProductSyncService(
 
                 if (variants.Count == 0)
                 {
-                    itemsFailed++;
                     issues.Add(issueFactory.Create(
                         run.Id,
                         ProductSyncIssueSeverity.Warning,
@@ -1252,18 +1431,27 @@ public class ProductSyncService(
                 }
 
                 var exportOptions = variantOptions.Take(3).ToList();
-                var optionTypeMap = exportOptions.ToDictionary(
-                    x => x.Name ?? string.Empty,
-                    x => x.OptionTypeAlias ?? InferOptionTypeAlias(x.Name),
-                    StringComparer.OrdinalIgnoreCase);
+                var optionTypeMap = exportOptions
+                    .Where(x => !string.IsNullOrWhiteSpace(x.Name))
+                    .GroupBy(x => x.Name!, StringComparer.OrdinalIgnoreCase)
+                    .ToDictionary(
+                        g => g.Key,
+                        g => g.First().OptionTypeAlias ?? InferOptionTypeAlias(g.Key),
+                        StringComparer.OrdinalIgnoreCase);
+
+                var handle = Normalize(root.RootUrl) ?? string.Empty;
+                var rootImageUrls = root.RootImages
+                    .Select(img => ResolveImageReference(img, exportImageCache))
+                    .Where(url => !string.IsNullOrWhiteSpace(url))
+                    .Cast<string>()
+                    .ToList();
 
                 for (var variantIndex = 0; variantIndex < variants.Count; variantIndex++)
                 {
                     var variant = variants[variantIndex];
                     var values = new Dictionary<string, string?>(StringComparer.OrdinalIgnoreCase);
-                    var row = new ProductSyncCsvRow(variantIndex + 2, values);
+                    var row = new ProductSyncCsvRow(nextRowNumber++, values);
 
-                    var handle = Normalize(root.RootUrl) ?? string.Empty;
                     row[ShopifyCsvSchema.Handle] = handle;
                     row[ShopifyCsvSchema.Title] = root.RootName;
                     row[ShopifyCsvSchema.BodyHtml] = ExtractTipTapMarkup(root.Description);
@@ -1283,9 +1471,17 @@ public class ProductSyncService(
                     row[ShopifyCsvSchema.VariantTaxCode] = root.TaxGroup?.Name;
                     row[ShopifyCsvSchema.CostPerItem] = FormatDecimal(variant.CostOfGoods);
 
-                    var rootImage = root.RootImages.FirstOrDefault();
-                    row[ShopifyCsvSchema.ImageSrc] = variantIndex == 0 ? ResolveImageReference(rootImage) : null;
-                    row[ShopifyCsvSchema.VariantImage] = ResolveImageReference(variant.Images.FirstOrDefault());
+                    if (variantIndex == 0 && rootImageUrls.Count > 0)
+                    {
+                        row[ShopifyCsvSchema.ImageSrc] = rootImageUrls[0];
+                        row[ShopifyCsvSchema.ImagePosition] = "1";
+                    }
+                    else
+                    {
+                        row[ShopifyCsvSchema.ImageSrc] = null;
+                    }
+
+                    row[ShopifyCsvSchema.VariantImage] = ResolveImageReference(variant.Images.FirstOrDefault(), exportImageCache);
 
                     var variantOptionValueIds = ParseVariantOptionsKey(variant.VariantOptionsKey);
                     for (var optionIndex = 0; optionIndex < exportOptions.Count; optionIndex++)
@@ -1314,6 +1510,17 @@ public class ProductSyncService(
                     }
 
                     rows.Add(row);
+                }
+
+                // Emit secondary root gallery images as Shopify image continuation rows
+                for (var imageIndex = 1; imageIndex < rootImageUrls.Count; imageIndex++)
+                {
+                    var continuationValues = new Dictionary<string, string?>(StringComparer.OrdinalIgnoreCase);
+                    var continuationRow = new ProductSyncCsvRow(nextRowNumber++, continuationValues);
+                    continuationRow[ShopifyCsvSchema.Handle] = handle;
+                    continuationRow[ShopifyCsvSchema.ImageSrc] = rootImageUrls[imageIndex];
+                    continuationRow[ShopifyCsvSchema.ImagePosition] = (imageIndex + 1).ToString(CultureInfo.InvariantCulture);
+                    rows.Add(continuationRow);
                 }
 
                 itemsSucceeded++;
@@ -1487,11 +1694,22 @@ public class ProductSyncService(
             return [];
         }
 
+        var normalizedSkus = skus
+            .Select(x => x.Trim().ToLowerInvariant())
+            .Where(x => !string.IsNullOrWhiteSpace(x))
+            .Distinct(StringComparer.Ordinal)
+            .ToList();
+
+        if (normalizedSkus.Count == 0)
+        {
+            return [];
+        }
+
         using var scope = efCoreScopeProvider.CreateScope();
         var result = await scope.ExecuteWithContextAsync(async db =>
             await db.Products
                 .AsNoTracking()
-                .Where(x => x.Sku != null && skus.Contains(x.Sku))
+                .Where(x => x.Sku != null && normalizedSkus.Contains(x.Sku.ToLower()))
                 .Select(x => x.ProductRootId)
                 .Distinct()
                 .ToListAsync(cancellationToken));
@@ -1866,9 +2084,18 @@ public class ProductSyncService(
         return variant;
     }
 
-    private int GetOrCreateMediaFolder(string name, int parentId)
+    private int GetOrCreateMediaFolder(
+        string name,
+        int parentId,
+        Dictionary<MediaFolderKey, int> folderCache)
     {
         var normalizedName = Normalize(name) ?? "Imported";
+        var cacheKey = new MediaFolderKey(parentId, normalizedName.ToLowerInvariant());
+        if (folderCache.TryGetValue(cacheKey, out var cachedId))
+        {
+            return cachedId;
+        }
+
         const int pageSize = 500;
         long total;
         var pageIndex = 0L;
@@ -1883,14 +2110,19 @@ public class ProductSyncService(
 
             if (existing != null)
             {
+                folderCache[cacheKey] = existing.Id;
                 return existing.Id;
             }
 
             pageIndex++;
         } while (pageIndex * pageSize < total);
 
-        return mediaService.CreateMediaWithIdentity(normalizedName, parentId, FolderMediaTypeAlias).Id;
+        var createdId = mediaService.CreateMediaWithIdentity(normalizedName, parentId, FolderMediaTypeAlias).Id;
+        folderCache[cacheKey] = createdId;
+        return createdId;
     }
+
+    private readonly record struct MediaFolderKey(int ParentId, string NormalizedName);
 
     private async Task<Guid?> ImportImageAsync(
         Guid runId,
@@ -2257,7 +2489,9 @@ public class ProductSyncService(
         scope.Complete();
     }
 
-    private string? ResolveImageReference(string? imageReference)
+    private string? ResolveImageReference(
+        string? imageReference,
+        Dictionary<string, string?> exportImageCache)
     {
         if (string.IsNullOrWhiteSpace(imageReference))
         {
@@ -2265,6 +2499,18 @@ public class ProductSyncService(
         }
 
         var value = imageReference.Trim();
+        if (exportImageCache.TryGetValue(value, out var cachedUrl))
+        {
+            return cachedUrl;
+        }
+
+        var resolved = ResolveImageReferenceCore(value);
+        exportImageCache[value] = resolved;
+        return resolved;
+    }
+
+    private string? ResolveImageReferenceCore(string value)
+    {
         if (value.StartsWith("http://", StringComparison.OrdinalIgnoreCase) ||
             value.StartsWith("https://", StringComparison.OrdinalIgnoreCase))
         {
@@ -2567,6 +2813,103 @@ public class ProductSyncService(
 
         throw new InvalidOperationException(
             $"CSV '{fileName}' exceeded the maximum allowed size of {_settings.MaxCsvBytes} bytes.");
+    }
+
+    private static async Task<MemoryStream> BufferStreamWithLimitAsync(
+        Stream source,
+        int maxBytes,
+        string fileName,
+        CancellationToken cancellationToken)
+    {
+        var memory = new MemoryStream();
+        try
+        {
+            var buffer = new byte[81920];
+            long totalRead = 0;
+
+            while (true)
+            {
+                var read = await source.ReadAsync(buffer.AsMemory(0, buffer.Length), cancellationToken);
+                if (read == 0)
+                {
+                    break;
+                }
+
+                totalRead += read;
+                if (totalRead > maxBytes)
+                {
+                    throw new InvalidOperationException(
+                        $"CSV '{fileName}' exceeded the maximum allowed size of {maxBytes} bytes.");
+                }
+
+                await memory.WriteAsync(buffer.AsMemory(0, read), cancellationToken);
+            }
+
+            memory.Position = 0;
+            return memory;
+        }
+        catch
+        {
+            await memory.DisposeAsync();
+            throw;
+        }
+    }
+
+    private sealed class BoundedCsvReadStream(Stream inner, int maxBytes, string fileName) : Stream
+    {
+        private long _totalBytesRead;
+
+        public override bool CanRead => inner.CanRead;
+        public override bool CanSeek => inner.CanSeek;
+        public override bool CanWrite => false;
+        public override long Length => inner.Length;
+        public override long Position
+        {
+            get => inner.Position;
+            set => inner.Position = value;
+        }
+
+        public override void Flush() => inner.Flush();
+
+        public override int Read(byte[] buffer, int offset, int count)
+        {
+            var read = inner.Read(buffer, offset, count);
+            AccountBytes(read);
+            return read;
+        }
+
+        public override async ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default)
+        {
+            var read = await inner.ReadAsync(buffer, cancellationToken);
+            AccountBytes(read);
+            return read;
+        }
+
+        public override async Task<int> ReadAsync(byte[] buffer, int offset, int count, CancellationToken cancellationToken)
+        {
+            var read = await inner.ReadAsync(buffer.AsMemory(offset, count), cancellationToken);
+            AccountBytes(read);
+            return read;
+        }
+
+        public override long Seek(long offset, SeekOrigin origin) => inner.Seek(offset, origin);
+        public override void SetLength(long value) => throw new NotSupportedException();
+        public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+
+        private void AccountBytes(int bytesRead)
+        {
+            if (bytesRead <= 0)
+            {
+                return;
+            }
+
+            _totalBytesRead += bytesRead;
+            if (_totalBytesRead > maxBytes)
+            {
+                throw new InvalidOperationException(
+                    $"CSV '{fileName}' exceeded the maximum allowed size of {maxBytes} bytes.");
+            }
+        }
     }
 
     private static ProductSyncRunDto MapRun(ProductSyncRun run)

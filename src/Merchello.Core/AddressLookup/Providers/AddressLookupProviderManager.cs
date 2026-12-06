@@ -3,6 +3,8 @@ using Merchello.Core.AddressLookup.Providers.Interfaces;
 using Merchello.Core.AddressLookup.Providers.Models;
 using Merchello.Core.Data;
 using Merchello.Core.Shared.Reflection;
+using Merchello.Core.Tax.Providers;
+using Merchello.Core.Tax.Providers.Interfaces;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
@@ -14,16 +16,21 @@ public class AddressLookupProviderManager(
     ExtensionManager extensionManager,
     IServiceScopeFactory serviceScopeFactory,
     IEFCoreScopeProvider<MerchelloDbContext> efCoreScopeProvider,
-    ILogger<AddressLookupProviderManager> logger) : IAddressLookupProviderManager, IDisposable
+    ILogger<AddressLookupProviderManager> logger,
+    IProviderSettingsProtector? providerSettingsProtector = null) : IAddressLookupProviderManager, IDisposable
 {
+    private readonly IProviderSettingsProtector _settingsProtector =
+        providerSettingsProtector ?? new PassthroughProviderSettingsProtector();
     private readonly SemaphoreSlim _cacheLock = new(1, 1);
     private volatile IReadOnlyCollection<RegisteredAddressLookupProvider>? _cachedProviders;
     private IServiceScope? _providerScope;
-    private bool _disposed;
+    private int _disposed;
 
     public async Task<IReadOnlyCollection<RegisteredAddressLookupProvider>> GetProvidersAsync(
         CancellationToken cancellationToken = default)
     {
+        ObjectDisposedException.ThrowIf(Volatile.Read(ref _disposed) != 0, this);
+
         var cached = _cachedProviders;
         if (cached != null)
         {
@@ -33,80 +40,96 @@ public class AddressLookupProviderManager(
         await _cacheLock.WaitAsync(cancellationToken);
         try
         {
+            ObjectDisposedException.ThrowIf(Volatile.Read(ref _disposed) != 0, this);
+
             cached = _cachedProviders;
             if (cached != null)
             {
                 return cached;
             }
 
-            _providerScope?.Dispose();
-            _providerScope = serviceScopeFactory.CreateScope();
-
-            var providerInstances = extensionManager.GetInstances<IAddressLookupProvider>(
-                    predicate: null,
-                    useCaching: true,
-                    serviceProvider: _providerScope.ServiceProvider)
-                .Where(p => p != null)
-                .Cast<IAddressLookupProvider>()
-                .ToList();
-
-            using var scope = efCoreScopeProvider.CreateScope();
-            var settings = await scope.ExecuteWithContextAsync(async db =>
-                await db.ProviderConfigurations
-                    .OfType<AddressLookupProviderSetting>()
-                    .AsNoTracking()
-                    .ToListAsync(cancellationToken));
-            scope.Complete();
-
+            var newScope = serviceScopeFactory.CreateScope();
             List<RegisteredAddressLookupProvider> registeredProviders = [];
-            HashSet<string> aliases = new(StringComparer.OrdinalIgnoreCase);
-
-            foreach (var provider in providerInstances)
+            try
             {
-                var metadata = provider.Metadata;
-                if (string.IsNullOrWhiteSpace(metadata.Alias))
-                {
-                    logger.LogWarning(
-                        "Address lookup provider {ProviderType} has an empty alias and will be ignored.",
-                        provider.GetType().FullName);
-                    continue;
-                }
+                var providerInstances = extensionManager.GetInstances<IAddressLookupProvider>(
+                        predicate: null,
+                        useCaching: true,
+                        serviceProvider: newScope.ServiceProvider)
+                    .Where(p => p != null)
+                    .Cast<IAddressLookupProvider>()
+                    .ToList();
 
-                if (!aliases.Add(metadata.Alias))
-                {
-                    logger.LogWarning(
-                        "Duplicate address lookup provider alias '{Alias}' detected. Provider {ProviderType} will be skipped.",
-                        metadata.Alias, provider.GetType().FullName);
-                    continue;
-                }
+                using var scope = efCoreScopeProvider.CreateScope();
+                var settings = await scope.ExecuteWithContextAsync(async db =>
+                    await db.ProviderConfigurations
+                        .OfType<AddressLookupProviderSetting>()
+                        .AsNoTracking()
+                        .ToListAsync(cancellationToken));
+                scope.Complete();
 
-                var setting = settings.FirstOrDefault(s =>
-                    string.Equals(s.ProviderKey, metadata.Alias, StringComparison.OrdinalIgnoreCase));
+                HashSet<string> aliases = new(StringComparer.OrdinalIgnoreCase);
 
-                try
+                foreach (var provider in providerInstances)
                 {
-                    AddressLookupProviderConfiguration? configuration = null;
-                    if (setting != null && !string.IsNullOrWhiteSpace(setting.SettingsJson))
+                    var metadata = provider.Metadata;
+                    if (string.IsNullOrWhiteSpace(metadata.Alias))
                     {
-                        configuration = new AddressLookupProviderConfiguration(setting.SettingsJson);
+                        logger.LogWarning(
+                            "Address lookup provider {ProviderType} has an empty alias and will be ignored.",
+                            provider.GetType().FullName);
+                        DisposeProvider(provider, metadata.Alias);
+                        continue;
                     }
 
-                    await provider.ConfigureAsync(configuration, cancellationToken);
-                }
-                catch (Exception ex)
-                {
-                    logger.LogError(
-                        ex,
-                        "Failed to configure address lookup provider '{Alias}'. Provider will be skipped.",
-                        metadata.Alias);
-                    continue;
+                    if (!aliases.Add(metadata.Alias))
+                    {
+                        logger.LogWarning(
+                            "Duplicate address lookup provider alias '{Alias}' detected. Provider {ProviderType} will be skipped.",
+                            metadata.Alias, provider.GetType().FullName);
+                        DisposeProvider(provider, metadata.Alias);
+                        continue;
+                    }
+
+                    var setting = settings.FirstOrDefault(s =>
+                        string.Equals(s.ProviderKey, metadata.Alias, StringComparison.OrdinalIgnoreCase));
+
+                    try
+                    {
+                        AddressLookupProviderConfiguration? configuration = null;
+                        if (setting != null && !string.IsNullOrWhiteSpace(setting.SettingsJson))
+                        {
+                            var decryptedJson = UnprotectSettingsJson(setting.SettingsJson);
+                            setting.SettingsJson = decryptedJson;
+                            configuration = new AddressLookupProviderConfiguration(decryptedJson);
+                        }
+
+                        await provider.ConfigureAsync(configuration, cancellationToken);
+                    }
+                    catch (Exception ex)
+                    {
+                        logger.LogError(
+                            ex,
+                            "Failed to configure address lookup provider '{Alias}'. Provider will be skipped.",
+                            metadata.Alias);
+                        DisposeProvider(provider, metadata.Alias);
+                        continue;
+                    }
+
+                    registeredProviders.Add(new RegisteredAddressLookupProvider(provider, setting));
                 }
 
-                registeredProviders.Add(new RegisteredAddressLookupProvider(provider, setting));
+                _providerScope?.Dispose();
+                _providerScope = newScope;
+                _cachedProviders = registeredProviders;
+                return registeredProviders;
             }
-
-            _cachedProviders = registeredProviders;
-            return registeredProviders;
+            catch
+            {
+                DisposeProviderList(registeredProviders);
+                newScope.Dispose();
+                throw;
+            }
         }
         finally
         {
@@ -130,43 +153,60 @@ public class AddressLookupProviderManager(
             return false;
         }
 
-        using var scope = efCoreScopeProvider.CreateScope();
-        var success = await scope.ExecuteWithContextAsync(async db =>
+        var normalizedAlias = alias.Trim().ToLowerInvariant();
+
+        async Task<bool> PersistAsync()
         {
-            var allSettings = await db.ProviderConfigurations
-                .OfType<AddressLookupProviderSetting>()
-                .ToListAsync(cancellationToken);
-
-            foreach (var setting in allSettings.Where(s => s.IsEnabled))
+            using var scope = efCoreScopeProvider.CreateScope();
+            var saved = await scope.ExecuteWithContextAsync(async db =>
             {
-                setting.IsEnabled = false;
-                setting.UpdateDate = DateTime.UtcNow;
-            }
+                var allSettings = await db.ProviderConfigurations
+                    .OfType<AddressLookupProviderSetting>()
+                    .ToListAsync(cancellationToken);
 
-            var target = allSettings.FirstOrDefault(s =>
-                string.Equals(s.ProviderKey, alias, StringComparison.OrdinalIgnoreCase));
-
-            if (target == null)
-            {
-                target = new AddressLookupProviderSetting
+                foreach (var setting in allSettings.Where(s => s.IsEnabled))
                 {
-                    ProviderKey = alias,
-                    IsEnabled = true,
-                    CreateDate = DateTime.UtcNow,
-                    UpdateDate = DateTime.UtcNow
-                };
-                db.ProviderConfigurations.Add(target);
-            }
-            else
-            {
-                target.IsEnabled = true;
-                target.UpdateDate = DateTime.UtcNow;
-            }
+                    setting.IsEnabled = false;
+                    setting.UpdateDate = DateTime.UtcNow;
+                }
 
-            await db.SaveChangesAsync(cancellationToken);
-            return true;
-        });
-        scope.Complete();
+                var target = allSettings.FirstOrDefault(s =>
+                    string.Equals(s.ProviderKey, normalizedAlias, StringComparison.OrdinalIgnoreCase));
+
+                if (target == null)
+                {
+                    target = new AddressLookupProviderSetting
+                    {
+                        ProviderKey = normalizedAlias,
+                        IsEnabled = true,
+                        CreateDate = DateTime.UtcNow,
+                        UpdateDate = DateTime.UtcNow
+                    };
+                    db.ProviderConfigurations.Add(target);
+                }
+                else
+                {
+                    target.IsEnabled = true;
+                    target.UpdateDate = DateTime.UtcNow;
+                }
+
+                await db.SaveChangesAsync(cancellationToken);
+                return true;
+            });
+            scope.Complete();
+            return saved;
+        }
+
+        bool success;
+        try
+        {
+            success = await PersistAsync();
+        }
+        catch (DbUpdateException ex)
+        {
+            logger.LogWarning(ex, "Concurrent write detected when activating address lookup provider '{Alias}'. Retrying.", normalizedAlias);
+            success = await PersistAsync();
+        }
 
         if (success)
         {
@@ -221,36 +261,56 @@ public class AddressLookupProviderManager(
             return false;
         }
 
-        using var scope = efCoreScopeProvider.CreateScope();
-        var success = await scope.ExecuteWithContextAsync(async db =>
+        var normalizedAlias = alias.Trim().ToLowerInvariant();
+        var json = new AddressLookupProviderConfiguration(settings).ToJson();
+        var protectedJson = ProtectSettingsJson(json);
+
+        async Task<bool> PersistAsync()
         {
-            var existing = await db.ProviderConfigurations
-                .OfType<AddressLookupProviderSetting>()
-                .FirstOrDefaultAsync(s => s.ProviderKey == alias, cancellationToken);
-
-            var json = new AddressLookupProviderConfiguration(settings).ToJson();
-
-            if (existing == null)
+            using var scope = efCoreScopeProvider.CreateScope();
+            var saved = await scope.ExecuteWithContextAsync(async db =>
             {
-                db.ProviderConfigurations.Add(new AddressLookupProviderSetting
+                var allSettings = await db.ProviderConfigurations
+                    .OfType<AddressLookupProviderSetting>()
+                    .ToListAsync(cancellationToken);
+
+                var existing = allSettings.FirstOrDefault(s =>
+                    string.Equals(s.ProviderKey, normalizedAlias, StringComparison.OrdinalIgnoreCase));
+
+                if (existing == null)
                 {
-                    ProviderKey = alias,
-                    SettingsJson = json,
-                    IsEnabled = false,
-                    CreateDate = DateTime.UtcNow,
-                    UpdateDate = DateTime.UtcNow
-                });
-            }
-            else
-            {
-                existing.SettingsJson = json;
-                existing.UpdateDate = DateTime.UtcNow;
-            }
+                    db.ProviderConfigurations.Add(new AddressLookupProviderSetting
+                    {
+                        ProviderKey = normalizedAlias,
+                        SettingsJson = protectedJson,
+                        IsEnabled = false,
+                        CreateDate = DateTime.UtcNow,
+                        UpdateDate = DateTime.UtcNow
+                    });
+                }
+                else
+                {
+                    existing.SettingsJson = protectedJson;
+                    existing.UpdateDate = DateTime.UtcNow;
+                }
 
-            await db.SaveChangesAsync(cancellationToken);
-            return true;
-        });
-        scope.Complete();
+                await db.SaveChangesAsync(cancellationToken);
+                return true;
+            });
+            scope.Complete();
+            return saved;
+        }
+
+        bool success;
+        try
+        {
+            success = await PersistAsync();
+        }
+        catch (DbUpdateException ex)
+        {
+            logger.LogWarning(ex, "Concurrent write detected when saving address lookup provider settings for '{Alias}'. Retrying.", normalizedAlias);
+            success = await PersistAsync();
+        }
 
         if (success)
         {
@@ -260,45 +320,116 @@ public class AddressLookupProviderManager(
         return success;
     }
 
+    private string ProtectSettingsJson(string settingsJson)
+    {
+        if (string.IsNullOrWhiteSpace(settingsJson))
+        {
+            return settingsJson;
+        }
+
+        return _settingsProtector.Protect(settingsJson);
+    }
+
+    private string UnprotectSettingsJson(string settingsJson)
+    {
+        if (string.IsNullOrWhiteSpace(settingsJson) || !_settingsProtector.IsProtected(settingsJson))
+        {
+            return settingsJson;
+        }
+
+        try
+        {
+            return _settingsProtector.Unprotect(settingsJson);
+        }
+        catch (Exception ex)
+        {
+            logger.LogError(ex, "Failed to decrypt address lookup provider settings payload.");
+            throw;
+        }
+    }
+
     private void RefreshCache()
     {
-        DisposeProviders();
-        _providerScope?.Dispose();
-        _providerScope = null;
-        _cachedProviders = null;
+        if (Volatile.Read(ref _disposed) != 0) return;
+
+        try
+        {
+            _cacheLock.Wait();
+        }
+        catch (ObjectDisposedException)
+        {
+            return;
+        }
+
+        try
+        {
+            if (Volatile.Read(ref _disposed) != 0) return;
+            DisposeProviders();
+            _providerScope?.Dispose();
+            _providerScope = null;
+            _cachedProviders = null;
+        }
+        finally
+        {
+            try
+            {
+                _cacheLock.Release();
+            }
+            catch (ObjectDisposedException)
+            {
+                // Ignore if disposed concurrently
+            }
+        }
     }
 
     private void DisposeProviders()
     {
-        var providers = _cachedProviders;
+        var providers = Interlocked.Exchange(ref _cachedProviders, null);
+        DisposeProviderList(providers);
+    }
+
+    private void DisposeProviderList(IReadOnlyCollection<RegisteredAddressLookupProvider>? providers)
+    {
         if (providers == null) return;
 
         foreach (var registered in providers)
         {
-            if (registered.Provider is IDisposable disposable)
+            DisposeProvider(registered.Provider, registered.Metadata.Alias);
+        }
+    }
+
+    private void DisposeProvider(IAddressLookupProvider provider, string? providerAlias)
+    {
+        if (provider is IDisposable disposable)
+        {
+            try
             {
-                try
-                {
-                    disposable.Dispose();
-                }
-                catch (Exception ex)
-                {
-                    logger.LogWarning(ex, "Error disposing address lookup provider {ProviderAlias}", registered.Metadata.Alias);
-                }
+                disposable.Dispose();
+            }
+            catch (Exception ex)
+            {
+                logger.LogWarning(ex, "Error disposing address lookup provider {ProviderAlias}", providerAlias);
             }
         }
     }
 
     public void Dispose()
     {
-        if (_disposed) return;
-        _disposed = true;
+        if (Interlocked.Exchange(ref _disposed, 1) != 0) return;
 
-        DisposeProviders();
-        _providerScope?.Dispose();
-        _providerScope = null;
-        _cachedProviders = null;
-        _cacheLock.Dispose();
+        _cacheLock.Wait();
+        try
+        {
+            DisposeProviders();
+            _providerScope?.Dispose();
+            _providerScope = null;
+            _cachedProviders = null;
+        }
+        finally
+        {
+            _cacheLock.Release();
+            _cacheLock.Dispose();
+        }
 
         GC.SuppressFinalize(this);
     }

@@ -1,47 +1,41 @@
 # Actions System
 
-The Merchello actions system lets you add custom buttons to backoffice pages. Actions appear in an "Actions" dropdown on invoice detail, order cards, product pages, customer modals, and more. When no actions are registered for a page, the dropdown is hidden automatically.
+The actions system adds custom items to the backoffice **Actions** dropdown on invoices, orders, products, variants, customers, warehouses, and suppliers. When no actions match a page's category, the dropdown hides automatically.
 
-This is one of the primary extension points for third-party NuGet packages that want to add functionality to the Merchello backoffice.
-
-> **Tip:** The `src/Merchello.ActionExamples/` project in the repo is a complete working example with 14 action classes (CSV downloads + sidebar panels for every category) and a full TypeScript/Vite build pipeline. It's the best place to start if you learn by example.
+!!! tip "Working Example"
+    `src/Merchello.ActionExamples/` is a complete Razor Class Library (RCL) with 14 action classes (Sidebar + Download for all 7 categories) and a TypeScript/Vite build pipeline.
 
 ## How It Works
 
-1. You create a class that implements `IMerchelloAction`
-2. Merchello discovers it automatically at startup via `ExtensionManager`
-3. Your action appears in the appropriate dropdown based on its category
-4. When the user clicks it, Merchello executes it based on its behavior type
+1. Implement `IMerchelloAction` in your project or NuGet package.
+2. `ActionResolver` (singleton `IActionResolver`) discovers implementations via `ExtensionManager` using a dedicated DI scope (`ActivatorUtilities.CreateInstance`) and caches them. Duplicate `Key` values (case-insensitive) log a warning and keep only the first instance.
+3. Actions appear in the matching category's dropdown sorted by `SortOrder` (ascending).
 
-That is the entire setup. No configuration files, no manifest registrations -- just implement the interface and ensure your assembly is referenced.
+External plugin assemblies not yet loaded at startup must be passed to `AddMerchello(pluginAssemblies)`.
 
-## Categories
+## Categories & Behaviors
 
-Each action targets a specific backoffice page via `ActionCategory`:
+### `ActionCategory`
 
-| Category | Where it appears | Available entity IDs |
-|---|---|---|
-| `Invoice` | Invoice detail page header | `InvoiceId` |
-| `Order` | Per-fulfilment order card (next to the Fulfill button) | `InvoiceId`, `OrderId` |
-| `ProductRoot` | Product detail page header | `ProductRootId` |
-| `Product` | Variant detail page header | `ProductRootId`, `ProductId` |
+| Category | Location | Populated IDs |
+| --- | --- | --- |
+| `Invoice` | Invoice detail header | `InvoiceId` |
+| `Order` | Per-fulfilment order card | `InvoiceId`, `OrderId` |
+| `ProductRoot` | Product detail header | `ProductRootId` |
+| `Product` | Variant detail header | `ProductRootId`, `ProductId` |
 | `Customer` | Customer edit modal | `CustomerId` |
-| `Warehouse` | Warehouse detail page header | `WarehouseId` |
+| `Warehouse` | Warehouse detail header | `WarehouseId` |
 | `Supplier` | Supplier edit modal | `SupplierId` |
 
-## Behaviors
+### `ActionBehavior`
 
-`ActionBehavior` controls what happens when the user clicks your action:
+| Behavior | Execution |
+| --- | --- |
+| `ServerSide` | Calls `ExecuteAsync` on the server and shows a backoffice success/error notification. |
+| `Download` | Calls `ExecuteAsync` and triggers a browser file download from the returned `FileBytes`. |
+| `Sidebar` | Dynamically imports `SidebarJsModule` (if set) and mounts `SidebarElementTag` in an Umbraco sidebar modal. |
 
-| Behavior | What happens |
-|---|---|
-| `ServerSide` | Calls your `ExecuteAsync` method on the server and shows a success/error notification in the backoffice. |
-| `Download` | Calls your `ExecuteAsync` method, then triggers a browser file download with the bytes you return. |
-| `Sidebar` | Opens a sidebar modal containing your custom Lit/JS web component. No server execution needed. |
-
-## The IMerchelloAction Interface
-
-Every action implements this interface:
+## Core Contracts
 
 ```csharp
 public interface IMerchelloAction
@@ -51,26 +45,22 @@ public interface IMerchelloAction
 }
 ```
 
-### ActionMetadata
-
-Describes your action's appearance and behavior:
+### `ActionMetadata`
 
 | Property | Type | Required | Description |
-|---|---|---|---|
-| `Key` | `string` | Yes | Unique identifier, e.g., `"my-company.export-csv"` |
-| `DisplayName` | `string` | Yes | Label shown in the dropdown |
-| `Category` | `ActionCategory` | Yes | Which page the action appears on |
-| `Behavior` | `ActionBehavior` | Yes | How the action executes |
-| `Icon` | `string?` | No | Umbraco icon class, e.g., `"icon-document"` |
+| --- | --- | --- | --- |
+| `Key` | `string` | Yes | Unique key (e.g., `"my-company.export-csv"`) |
+| `DisplayName` | `string` | Yes | Dropdown label |
+| `Category` | `ActionCategory` | Yes | Target backoffice page |
+| `Behavior` | `ActionBehavior` | Yes | `ServerSide`, `Download`, or `Sidebar` |
+| `Icon` | `string?` | No | Umbraco icon class (e.g., `"icon-document"`) |
 | `Description` | `string?` | No | Tooltip text |
-| `SortOrder` | `int` | No | Order in dropdown (default `1000`; lower = higher) |
-| `SidebarJsModule` | `string?` | No | JS module path for Sidebar behavior |
-| `SidebarElementTag` | `string?` | No | Custom element tag for Sidebar behavior |
+| `SortOrder` | `int` | No | Dropdown order (default `1000`, lower = first) |
+| `SidebarJsModule` | `string?` | No | ES module URL for `Sidebar` actions |
+| `SidebarElementTag` | `string?` | No | Custom element tag for `Sidebar` actions |
 | `SidebarSize` | `string` | No | Modal size: `"small"`, `"medium"` (default), `"large"` |
 
-### ActionContext
-
-Passed to `ExecuteAsync` with the relevant entity IDs and optional free-form data:
+### `ActionContext` & `ActionResult`
 
 ```csharp
 public record ActionContext
@@ -87,32 +77,13 @@ public record ActionContext
 }
 ```
 
-### ActionResult
-
-Return from `ExecuteAsync` to indicate success, failure, or a file download:
-
-```csharp
-// Success with message
-return ActionResult.Ok("Invoice marked as reviewed.");
-
-// Failure with message
-return ActionResult.Fail("Invoice not found.");
-
-// File download
-return new ActionResult
-{
-    Success = true,
-    FileBytes = pdfBytes,
-    FileName = "invoice-1001.pdf",
-    ContentType = "application/pdf"
-};
-```
+Return `ActionResult.Ok("Done.")`, `ActionResult.Fail("Reason.")`, or `new ActionResult { Success = true, FileBytes = bytes, FileName = "export.csv", ContentType = "text/csv" }`.
 
 ## Examples
 
 ### Server-Side Action
 
-A simple action that marks an invoice as reviewed:
+Actions support standard constructor injection:
 
 ```csharp
 public class MarkInvoiceReviewedAction(IInvoiceService invoiceService) : IMerchelloAction
@@ -124,7 +95,6 @@ public class MarkInvoiceReviewedAction(IInvoiceService invoiceService) : IMerche
         Category = ActionCategory.Invoice,
         Behavior = ActionBehavior.ServerSide,
         Icon = "icon-check",
-        Description = "Marks this invoice as reviewed.",
         SortOrder = 100
     };
 
@@ -135,21 +105,21 @@ public class MarkInvoiceReviewedAction(IInvoiceService invoiceService) : IMerche
         if (context.InvoiceId is not { } invoiceId)
             return ActionResult.Fail("No invoice ID provided.");
 
-        var invoice = await invoiceService.GetAsync(invoiceId, cancellationToken);
-        if (invoice == null)
-            return ActionResult.Fail("Invoice not found.");
+        var result = await invoiceService.AddNoteAsync(new AddInvoiceNoteParameters
+        {
+            InvoiceId = invoiceId,
+            Text = "Marked as reviewed",
+            VisibleToCustomer = false
+        }, cancellationToken);
 
-        invoice.ExtendedData["ReviewedAt"] = DateTime.UtcNow.ToString("O");
-        await invoiceService.SaveAsync(invoice, cancellationToken);
-
-        return ActionResult.Ok("Invoice marked as reviewed.");
+        return result.Success
+            ? ActionResult.Ok("Invoice marked as reviewed.")
+            : ActionResult.Fail(result.Messages.FirstOrDefault()?.Message ?? "Failed to update invoice.");
     }
 }
 ```
 
 ### Download Action
-
-An action that exports an invoice as CSV:
 
 ```csharp
 public class ExportInvoiceCsvAction(IInvoiceService invoiceService) : IMerchelloAction
@@ -171,14 +141,14 @@ public class ExportInvoiceCsvAction(IInvoiceService invoiceService) : IMerchello
         if (context.InvoiceId is not { } invoiceId)
             return ActionResult.Fail("No invoice ID provided.");
 
-        var invoice = await invoiceService.GetDetailAsync(invoiceId, cancellationToken);
+        var invoice = await invoiceService.GetInvoiceAsync(invoiceId, cancellationToken);
         if (invoice == null)
             return ActionResult.Fail("Invoice not found.");
 
         var csv = new StringBuilder();
-        csv.AppendLine("SKU,Name,Quantity,UnitPrice,Total");
-        foreach (var line in invoice.LineItems)
-            csv.AppendLine($"{line.Sku},{line.Name},{line.Quantity},{line.UnitPrice},{line.Total}");
+        csv.AppendLine("SKU,Name,Quantity,UnitPrice,LineTotal");
+        foreach (var line in (invoice.Orders ?? []).SelectMany(o => o.LineItems ?? []))
+            csv.AppendLine($"{line.Sku},{line.Name},{line.Quantity},{line.Amount},{line.Amount * line.Quantity}");
 
         return new ActionResult
         {
@@ -193,9 +163,7 @@ public class ExportInvoiceCsvAction(IInvoiceService invoiceService) : IMerchello
 
 ### Sidebar Action
 
-A sidebar action opens a modal with your own web component. This requires both a C# class and a JavaScript custom element.
-
-**C# side:**
+**C# action class:**
 
 ```csharp
 public class CustomerNotesAction : IMerchelloAction
@@ -212,223 +180,122 @@ public class CustomerNotesAction : IMerchelloAction
         SidebarSize = "medium"
     };
 
-    public Task<ActionResult> ExecuteAsync(
-        ActionContext context,
-        CancellationToken cancellationToken = default)
-    {
-        // Sidebar actions handle logic in the UI -- just return Ok
-        return Task.FromResult(ActionResult.Ok());
-    }
+    public Task<ActionResult> ExecuteAsync(ActionContext context, CancellationToken ct = default)
+        => Task.FromResult(ActionResult.Ok());
 }
 ```
 
-**TypeScript side** (in your Razor Class Library's `Client/src/` folder, bundled with Vite):
+!!! important "RCL Static Asset Path & Auth Context"
+    - Set `SidebarJsModule` to `/_content/{AssemblyName}/...` (not `/App_Plugins/...`) so dynamic `import()` resolves the RCL asset URL served by ASP.NET Core.
+    - Extend `UmbElementMixin(LitElement)` and import from `@umbraco-cms/backoffice/external/lit` (not `"lit"` directly). Consume `UMB_AUTH_CONTEXT` to attach the Bearer token on API calls.
 
-> **Important:** Sidebar panels must extend `UmbElementMixin(LitElement)` (not plain `LitElement`) to access Umbraco's auth context for authenticated API calls. Import from `@umbraco-cms/backoffice/external/lit`, not from `"lit"` directly. See `src/Merchello.ActionExamples/` for the full build setup.
+**TypeScript sidebar panel:**
 
 ```typescript
-import { LitElement, html, css } from "@umbraco-cms/backoffice/external/lit";
-import { customElement, property, state } from "@umbraco-cms/backoffice/external/lit";
+import { LitElement, html, customElement, property, state } from "@umbraco-cms/backoffice/external/lit";
 import { UmbElementMixin } from "@umbraco-cms/backoffice/element-api";
 import { UMB_AUTH_CONTEXT } from "@umbraco-cms/backoffice/auth";
 
 @customElement("my-customer-notes-panel")
 export class MyCustomerNotesPanel extends UmbElementMixin(LitElement) {
-    @property({ type: String }) invoiceId = "";
-    @property({ type: String }) actionKey = "";
-    @property({ attribute: false }) closeModal: (() => void) | null = null;
+  @property({ type: String }) invoiceId = "";
+  @property({ type: String }) actionKey = "";
+  @property({ attribute: false }) closeModal: (() => void) | null = null;
 
-    @state() private _notes = "";
-    @state() private _loading = true;
+  @state() private _notes = "";
+  @state() private _loading = true;
 
-    // Auth token function from Umbraco's auth context
-    #tokenFn?: () => Promise<string | undefined>;
-    #baseUrl = "";
+  #tokenFn?: () => Promise<string | undefined>;
+  #baseUrl = "";
 
-    constructor() {
-        super();
-        // Consume Umbraco's auth context to get the Bearer token for API calls
-        this.consumeContext(UMB_AUTH_CONTEXT, (authContext) => {
-            if (!authContext) return;
-            const config = authContext.getOpenApiConfiguration();
-            this.#tokenFn = config.token;
-            this.#baseUrl = config.base ?? "";
-            this._loadNotes();
-        });
-    }
+  constructor() {
+    super();
+    this.consumeContext(UMB_AUTH_CONTEXT, (authContext) => {
+      if (!authContext) return;
+      const config = authContext.getOpenApiConfiguration();
+      this.#tokenFn = config.token;
+      this.#baseUrl = config.base ?? "";
+      this._loadNotes();
+    });
+  }
 
-    private async _getHeaders(): Promise<Record<string, string>> {
-        const headers: Record<string, string> = { "Content-Type": "application/json" };
-        if (this.#tokenFn) {
-            const token = await this.#tokenFn();
-            if (token) headers["Authorization"] = `Bearer ${token}`;
-        }
-        return headers;
-    }
+  private async _getHeaders(): Promise<Record<string, string>> {
+    const headers: Record<string, string> = { "Content-Type": "application/json" };
+    const token = await this.#tokenFn?.();
+    if (token) headers["Authorization"] = `Bearer ${token}`;
+    return headers;
+  }
 
-    private async _loadNotes(): Promise<void> {
-        const headers = await this._getHeaders();
-        const res = await fetch(`${this.#baseUrl}/api/my-notes/${this.invoiceId}`, {
-            credentials: "same-origin",
-            headers,
-        });
-        if (res.ok) this._notes = await res.text();
-        this._loading = false;
-    }
+  private async _loadNotes(): Promise<void> {
+    const res = await fetch(`${this.#baseUrl}/api/my-notes/${this.invoiceId}`, {
+      credentials: "same-origin",
+      headers: await this._getHeaders(),
+    });
+    if (res.ok) this._notes = await res.text();
+    this._loading = false;
+  }
 
-    private async _handleSave(): Promise<void> {
-        const headers = await this._getHeaders();
-        await fetch(`${this.#baseUrl}/api/my-notes/${this.invoiceId}`, {
-            method: "POST",
-            credentials: "same-origin",
-            headers,
-            body: JSON.stringify({ notes: this._notes }),
-        });
-        this.closeModal?.();
-    }
+  private async _handleSave(): Promise<void> {
+    await fetch(`${this.#baseUrl}/api/my-notes/${this.invoiceId}`, {
+      method: "POST",
+      credentials: "same-origin",
+      headers: await this._getHeaders(),
+      body: JSON.stringify({ notes: this._notes }),
+    });
+    this.closeModal?.();
+  }
 
-    render() {
-        if (this._loading) return html`<uui-loader></uui-loader>`;
-
-        return html`
-            <uui-box headline="Customer Notes">
-                <uui-textarea label="Notes" .value=${this._notes}
-                    @change=${(e: Event) => (this._notes = (e.target as HTMLTextAreaElement).value)}>
-                </uui-textarea>
-                <uui-button look="primary" label="Save"
-                    @click=${this._handleSave}>Save</uui-button>
-            </uui-box>
-        `;
-    }
+  override render() {
+    if (this._loading) return html`<uui-loader></uui-loader>`;
+    return html`
+      <uui-box headline="Customer Notes">
+        <uui-textarea label="Notes" .value=${this._notes}
+          @change=${(e: Event) => (this._notes = (e.target as HTMLTextAreaElement).value)}>
+        </uui-textarea>
+        <uui-button look="primary" label="Save" @click=${this._handleSave}>Save</uui-button>
+      </uui-box>
+    `;
+  }
 }
 ```
 
-The sidebar modal automatically sets these properties on your element:
+**Properties injected onto sidebar elements by `merchello-action-sidebar-modal`:**
 
-| Property | Type | Description |
-|---|---|---|
-| `invoiceId` | `string` | Set when category is Invoice or Order |
-| `orderId` | `string` | Set when category is Order |
-| `productRootId` | `string` | Set when category is ProductRoot or Product |
-| `productId` | `string` | Set when category is Product |
-| `customerId` | `string` | Set when category is Customer |
-| `warehouseId` | `string` | Set when category is Warehouse |
-| `supplierId` | `string` | Set when category is Supplier |
-| `actionKey` | `string` | Always set -- the action's unique key |
-| `closeModal` | `() => void` | Call this to close the sidebar modal |
+`invoiceId`, `orderId`, `productRootId`, `productId`, `customerId`, `warehouseId`, `supplierId` (matching the category), plus `actionKey` (`string`) and `closeModal` (`() => void`).
 
-## Dependency Injection
+## Project Setup & Working Example
 
-Action classes support constructor injection. Any service registered in the DI container can be injected:
+- **ServerSide / Download only:** Create a .NET class library referencing `Umbraco.Community.Merchello.Core`, implement `IMerchelloAction`, and reference it from your Umbraco web project.
+- **Sidebar actions:** Use a Razor Class Library (`Microsoft.NET.Sdk.Razor`) with Vite bundling TypeScript panels into `wwwroot/` (externalizing `/^@umbraco/`) and serving them from `/_content/{AssemblyName}/`.
 
-```csharp
-public class MyAction(IInvoiceService invoiceService, ILogger<MyAction> logger) : IMerchelloAction
-{
-    // invoiceService and logger are injected automatically
-}
+`src/Merchello.ActionExamples/` ships 14 working actions (`{Category}DialogOpenAction` + `{Category}CsvDownloadAction` for `Invoice`, `Order`, `ProductRoot`, `Product`, `Customer`, `Supplier`, and `Warehouse`):
+
+```bash
+cd src/Merchello.ActionExamples/Client && npm ci && npm run build
+cd .. && dotnet build
 ```
 
-Actions are resolved via `ExtensionManager` using `ActivatorUtilities.CreateInstance`, so standard DI rules apply.
-
-## Project Setup
-
-### Class Library (ServerSide / Download)
-
-1. Create a .NET class library targeting the same framework as your Umbraco site
-2. Add a package reference to `Umbraco.Community.Merchello.Core`
-3. Implement `IMerchelloAction`
-4. Reference the class library from your Umbraco web project
-
-### Razor Class Library (Sidebar)
-
-1. Create a Razor Class Library (RCL) project
-2. Add a package reference to `Umbraco.Community.Merchello.Core`
-3. Implement `IMerchelloAction` with `Behavior = ActionBehavior.Sidebar`
-4. Place your JS custom element in `wwwroot/`
-5. Set `SidebarJsModule` to `"/_content/YourAssemblyName/your-element.js"`
-6. Reference the RCL from your Umbraco web project
-
-ASP.NET automatically serves RCL static files from `/_content/{AssemblyName}/`.
+Bundle output: `/_content/Merchello.ActionExamples/merchello-action-examples.js` (with Umbraco manifest in `Client/public/App_Plugins/Merchello.ActionExamples/umbraco-package.json`).
 
 ## API Endpoints
 
-These are used internally by the frontend dropdown. You do not need to call them directly, but they are documented for reference:
+Used internally by the backoffice dropdown (`ActionsApiController`):
 
 | Method | Endpoint | Description |
-|---|---|---|
+| --- | --- | --- |
 | `GET` | `/umbraco/api/v1/actions?category={category}` | List actions for a category |
-| `POST` | `/umbraco/api/v1/actions/execute` | Execute a ServerSide action |
-| `POST` | `/umbraco/api/v1/actions/download` | Execute a Download action and return the file |
-
-## How Discovery Works
-
-The `ActionResolver` uses `ExtensionManager` to scan loaded assemblies for `IMerchelloAction` implementations at startup. Actions are cached after first resolution. Duplicate keys are detected and logged as warnings -- only the first instance of each key is used.
-
-## Working Example: `Merchello.ActionExamples`
-
-The repo includes a complete example project at `src/Merchello.ActionExamples/` that demonstrates every action type. It's a Razor Class Library (RCL) that doubles as an Umbraco backoffice package -- reference it from your site and the actions appear automatically.
-
-### What's included
-
-| Action | Category | Behavior | What it demonstrates |
-| --- | --- | --- | --- |
-| `InvoiceDialogOpenAction` | Invoice | Sidebar | Fetching invoice data, displaying line items and totals |
-| `InvoiceCsvDownloadAction` | Invoice | Download | Returning CSV file bytes for browser download |
-| `OrderDialogOpenAction` | Order | Sidebar | Finding a specific fulfilment order within invoice data |
-| `OrderCsvDownloadAction` | Order | Download | Download action scoped to an order |
-| `ProductRootDialogOpenAction` | ProductRoot | Sidebar | Displaying product options and variant summary |
-| `ProductRootCsvDownloadAction` | ProductRoot | Download | Download action on product pages |
-| `ProductDialogOpenAction` | Product | Sidebar | Finding a specific variant and showing details |
-| `ProductCsvDownloadAction` | Product | Download | Download action on variant pages |
-| `CustomerDialogOpenAction` | Customer | Sidebar | Customer sidebar panel |
-| `CustomerCsvDownloadAction` | Customer | Download | Customer CSV export |
-| `SupplierDialogOpenAction` | Supplier | Sidebar | Supplier sidebar panel |
-| `SupplierCsvDownloadAction` | Supplier | Download | Supplier CSV export |
-| `WarehouseDialogOpenAction` | Warehouse | Sidebar | Warehouse sidebar panel |
-| `WarehouseCsvDownloadAction` | Warehouse | Download | Warehouse CSV export |
-
-### Building the example
-
-```bash
-# Install frontend dependencies and build
-cd src/Merchello.ActionExamples/Client
-npm install
-npm run build
-
-# Build the .NET project
-cd ..
-dotnet build
-```
-
-The frontend build outputs to `wwwroot/`. ASP.NET serves RCL static assets at `/_content/Merchello.ActionExamples/`, so the sidebar JS bundle URL is `/_content/Merchello.ActionExamples/merchello-action-examples.js`.
-
-### Project structure
-
-```text
-Merchello.ActionExamples/
-  Actions/                          # C# action classes (auto-discovered)
-  Client/                           # Frontend source (TypeScript + Vite)
-    src/
-      index.ts                      # Bundle entry point
-      panels/                       # Sidebar panel web components
-    public/
-      App_Plugins/.../umbraco-package.json  # Umbraco package manifest
-    package.json / tsconfig.json / vite.config.ts
-  wwwroot/                          # Build output
-  Merchello.ActionExamples.csproj   # Razor Class Library
-```
-
-> **Tip:** Use this project as a template for your own action packages. Copy the structure, rename the assembly, and replace the action classes with your own.
+| `POST` | `/umbraco/api/v1/actions/execute` | Execute a `ServerSide` action |
+| `POST` | `/umbraco/api/v1/actions/download` | Execute a `Download` action and stream file bytes |
 
 ## Key Files
 
 | File | Description |
-|---|---|
-| `Merchello.Core/Actions/Interfaces/IMerchelloAction.cs` | The interface you implement |
-| `Merchello.Core/Actions/Models/ActionMetadata.cs` | Action metadata record |
-| `Merchello.Core/Actions/Models/ActionContext.cs` | Execution context with entity IDs |
-| `Merchello.Core/Actions/Models/ActionResult.cs` | Execution result with static helpers |
-| `Merchello.Core/Actions/Models/ActionCategory.cs` | Category enum |
-| `Merchello.Core/Actions/Models/ActionBehavior.cs` | Behavior enum |
-| `Merchello.Core/Actions/ActionResolver.cs` | Discovery and caching |
-| `Merchello/Controllers/ActionsApiController.cs` | API endpoints |
+| --- | --- |
+| `src/Merchello.Core/Actions/Interfaces/IMerchelloAction.cs` | Action contract |
+| `src/Merchello.Core/Actions/Models/ActionMetadata.cs` | Metadata record |
+| `src/Merchello.Core/Actions/Models/ActionContext.cs` | Execution context |
+| `src/Merchello.Core/Actions/Models/ActionResult.cs` | Result record + `Ok`/`Fail` helpers |
+| `src/Merchello.Core/Actions/Models/ActionCategory.cs` / `ActionBehavior.cs` | Category and behavior enums |
+| `src/Merchello.Core/Actions/ActionResolver.cs` | Discovery, deduplication, and caching |
+| `src/Merchello/Controllers/ActionsApiController.cs` | Backoffice API endpoints |
+| `src/Merchello/Client/src/shared/modals/action-sidebar-modal.element.ts` | Sidebar modal loader |

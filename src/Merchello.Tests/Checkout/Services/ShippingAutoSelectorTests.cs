@@ -448,7 +448,7 @@ public class ShippingAutoSelectorTests
     }
 
     [Fact]
-    public void ValidatePreviousSelections_DynamicProvider_SameProviderDifferentService_Keeps()
+    public void ValidatePreviousSelections_DynamicProvider_SameProviderDifferentService_Excludes()
     {
         var groupId = Guid.NewGuid();
         var groups = new[]
@@ -459,15 +459,14 @@ public class ShippingAutoSelectorTests
         };
         var previous = new Dictionary<string, string>
         {
-            // Previous selection used a service code that's no longer listed, but provider still available
+            // Previous selection used a service code that is no longer returned by the carrier
             [groupId.ToString()] = "dyn:fedex:HOME_DELIVERY"
         };
 
         var result = ShippingAutoSelector.ValidatePreviousSelections(groups, previous);
 
-        // Should keep it because fedex provider is still available
-        result.Count.ShouldBe(1);
-        result[groupId].ShouldBe("dyn:fedex:HOME_DELIVERY");
+        // Must exclude unavailable dynamic service code so auto-selector picks a valid priced option
+        result.ShouldBeEmpty();
     }
 
     [Fact]

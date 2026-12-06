@@ -1,3 +1,4 @@
+using System.Globalization;
 using Merchello.Core.Accounting.Models;
 using Merchello.Core.Accounting.Services.Interfaces;
 using Merchello.Core.Accounting.Services.Parameters;
@@ -6,6 +7,8 @@ using Merchello.Core.Notifications.Interfaces;
 using Merchello.Core.Notifications.Invoice;
 using Merchello.Core.Payments.Models;
 using Merchello.Core.Payments.Services.Interfaces;
+using Merchello.Core.Payments.Services.Parameters;
+using Merchello.Core.Shared.Extensions;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
 using Umbraco.Cms.Persistence.EFCore.Scoping;
@@ -33,24 +36,38 @@ public class InvoiceReminderService(
         var now = DateTime.UtcNow;
         var reminderCutoff = now.AddDays(settings.ReminderDaysBeforeDue);
 
-        // Get unpaid invoices with due dates
-        using var scope = efCoreScopeProvider.CreateScope();
-        var invoicesNeedingAttention = await scope.ExecuteWithContextAsync(async db =>
-            await db.Invoices
-                .Include(i => i.Payments)
-                .Where(i => !i.IsCancelled && i.DueDate != null && i.DueDate <= reminderCutoff)
-                .ToListAsync(cancellationToken));
+        // Phase 1 (read scope): Load active unpaid candidate invoices outside notification publishing
+        List<Invoice> invoicesNeedingAttention;
+        using (var scope = efCoreScopeProvider.CreateScope())
+        {
+            invoicesNeedingAttention = await scope.ExecuteWithContextAsync(async db =>
+                await db.Invoices
+                    .AsNoTracking()
+                    .Include(i => i.Payments)
+                    .Where(i => !i.IsDeleted && !i.IsCancelled && i.DueDate != null && i.DueDate <= reminderCutoff)
+                    .ToListAsync(cancellationToken));
+            scope.Complete();
+        }
 
         var remindersSent = 0;
         var overdueRemindersSent = 0;
 
         foreach (var invoice in invoicesNeedingAttention)
         {
-            // Check payment status
-            var paymentStatus = await paymentService.GetInvoicePaymentStatusAsync(invoice.Id, cancellationToken);
-            if (paymentStatus == InvoicePaymentStatus.Paid)
+            // Compute payment status synchronously from already-loaded payments (no N+1 query / nested scope)
+            var paymentStatus = paymentService.CalculatePaymentStatus(new CalculatePaymentStatusParameters
             {
-                continue; // Already paid, skip
+                Payments = invoice.Payments ?? [],
+                InvoiceTotal = invoice.Total,
+                CurrencyCode = invoice.CurrencyCode
+            });
+
+            // Skip paid, refunded, and settled partially-refunded invoices
+            if (paymentStatus.Status is InvoicePaymentStatus.Paid or InvoicePaymentStatus.Refunded ||
+                (paymentStatus.Status == InvoicePaymentStatus.PartiallyRefunded && paymentStatus.TotalPaid >= invoice.Total) ||
+                paymentStatus.BalanceDue <= 0m)
+            {
+                continue;
             }
 
             var dueDate = invoice.DueDate!.Value;
@@ -58,22 +75,20 @@ public class InvoiceReminderService(
 
             if (isOverdue)
             {
-                var sent = await TrySendOverdueReminderAsync(scope, invoice, dueDate, now, settings, cancellationToken);
+                var sent = await TrySendOverdueReminderAsync(invoice, dueDate, now, settings, cancellationToken);
                 if (sent) overdueRemindersSent++;
             }
             else
             {
-                var sent = await TrySendDueSoonReminderAsync(scope, invoice, dueDate, now, cancellationToken);
+                var sent = await TrySendDueSoonReminderAsync(invoice, dueDate, now, cancellationToken);
                 if (sent) remindersSent++;
             }
         }
 
-        scope.Complete();
         return new InvoiceReminderResult(remindersSent, overdueRemindersSent);
     }
 
     private async Task<bool> TrySendDueSoonReminderAsync(
-        IEfCoreScope<MerchelloDbContext> scope,
         Invoice invoice,
         DateTime dueDate,
         DateTime now,
@@ -81,7 +96,7 @@ public class InvoiceReminderService(
     {
         // Check if we already sent a reminder for this invoice
         if (invoice.ExtendedData.TryGetValue(LastReminderSentKey, out var lastSentValue) &&
-            DateTime.TryParse(lastSentValue?.ToString(), out _))
+            TryParseUtcDateTime(lastSentValue, out _))
         {
             // Don't send another reminder if we already sent one
             return false;
@@ -89,18 +104,31 @@ public class InvoiceReminderService(
 
         var daysUntilDue = (int)Math.Ceiling((dueDate - now).TotalDays);
 
-        // Publish notification
+        // Publish notification outside DB scope
         await notificationPublisher.PublishAsync(
             new InvoiceReminderNotification(invoice, daysUntilDue),
             cancellationToken);
 
-        // Track that we sent a reminder
-        invoice.ExtendedData[LastReminderSentKey] = now.ToString("O");
-        await scope.ExecuteWithContextAsync<bool>(async db =>
+        // Persist reminder tracking in a short write scope
+        var sentTimestamp = now.ToString("O", CultureInfo.InvariantCulture);
+        invoice.ExtendedData[LastReminderSentKey] = sentTimestamp;
+
+        using (var writeScope = efCoreScopeProvider.CreateScope())
         {
-            await db.SaveChangesAsync(cancellationToken);
-            return true;
-        });
+            await writeScope.ExecuteWithContextAsync<bool>(async db =>
+            {
+                var trackedInvoice = await db.Invoices.FirstOrDefaultAsync(i => i.Id == invoice.Id, cancellationToken);
+                if (trackedInvoice == null)
+                {
+                    return false;
+                }
+
+                trackedInvoice.ExtendedData[LastReminderSentKey] = sentTimestamp;
+                await db.SaveChangesAsync(cancellationToken);
+                return true;
+            });
+            writeScope.Complete();
+        }
 
         logger.LogDebug("Sent due-soon reminder for invoice {InvoiceNumber} (due in {Days} days)",
             invoice.InvoiceNumber, daysUntilDue);
@@ -109,7 +137,6 @@ public class InvoiceReminderService(
     }
 
     private async Task<bool> TrySendOverdueReminderAsync(
-        IEfCoreScope<MerchelloDbContext> scope,
         Invoice invoice,
         DateTime dueDate,
         DateTime now,
@@ -119,7 +146,7 @@ public class InvoiceReminderService(
         // Get current overdue reminder count
         var overdueCount = 0;
         if (invoice.ExtendedData.TryGetValue(OverdueReminderCountKey, out var countValue) &&
-            int.TryParse(countValue?.ToString(), out var parsedCount))
+            int.TryParse(countValue.UnwrapJsonElement()?.ToString(), NumberStyles.Integer, CultureInfo.InvariantCulture, out var parsedCount))
         {
             overdueCount = parsedCount;
         }
@@ -130,9 +157,9 @@ public class InvoiceReminderService(
             return false;
         }
 
-        // Check if enough time has passed since last overdue reminder
+        // Check if enough time has passed since last overdue reminder (parse ISO-8601 UTC safely)
         if (invoice.ExtendedData.TryGetValue(LastOverdueReminderSentKey, out var lastOverdueValue) &&
-            DateTime.TryParse(lastOverdueValue?.ToString(), out var lastOverdueSent))
+            TryParseUtcDateTime(lastOverdueValue, out var lastOverdueSent))
         {
             var daysSinceLastReminder = (now - lastOverdueSent).TotalDays;
             if (daysSinceLastReminder < settings.OverdueReminderIntervalDays)
@@ -144,23 +171,54 @@ public class InvoiceReminderService(
         var daysOverdue = (int)Math.Floor((now - dueDate).TotalDays);
         var reminderNumber = overdueCount + 1;
 
-        // Publish notification
+        // Publish notification outside DB scope
         await notificationPublisher.PublishAsync(
             new InvoiceOverdueNotification(invoice, daysOverdue, reminderNumber),
             cancellationToken);
 
-        // Track that we sent an overdue reminder
-        invoice.ExtendedData[OverdueReminderCountKey] = reminderNumber.ToString();
-        invoice.ExtendedData[LastOverdueReminderSentKey] = now.ToString("O");
-        await scope.ExecuteWithContextAsync<bool>(async db =>
+        // Persist overdue reminder tracking in a short write scope
+        var reminderNumberStr = reminderNumber.ToString(CultureInfo.InvariantCulture);
+        var sentTimestamp = now.ToString("O", CultureInfo.InvariantCulture);
+        invoice.ExtendedData[OverdueReminderCountKey] = reminderNumberStr;
+        invoice.ExtendedData[LastOverdueReminderSentKey] = sentTimestamp;
+
+        using (var writeScope = efCoreScopeProvider.CreateScope())
         {
-            await db.SaveChangesAsync(cancellationToken);
-            return true;
-        });
+            await writeScope.ExecuteWithContextAsync<bool>(async db =>
+            {
+                var trackedInvoice = await db.Invoices.FirstOrDefaultAsync(i => i.Id == invoice.Id, cancellationToken);
+                if (trackedInvoice == null)
+                {
+                    return false;
+                }
+
+                trackedInvoice.ExtendedData[OverdueReminderCountKey] = reminderNumberStr;
+                trackedInvoice.ExtendedData[LastOverdueReminderSentKey] = sentTimestamp;
+                await db.SaveChangesAsync(cancellationToken);
+                return true;
+            });
+            writeScope.Complete();
+        }
 
         logger.LogDebug("Sent overdue reminder #{ReminderNumber} for invoice {InvoiceNumber} ({Days} days overdue)",
             reminderNumber, invoice.InvoiceNumber, daysOverdue);
 
         return true;
+    }
+
+    private static bool TryParseUtcDateTime(object? value, out DateTime utcDateTime)
+    {
+        var raw = value.UnwrapJsonElement()?.ToString();
+        if (string.IsNullOrWhiteSpace(raw))
+        {
+            utcDateTime = default;
+            return false;
+        }
+
+        return DateTime.TryParse(
+            raw,
+            CultureInfo.InvariantCulture,
+            DateTimeStyles.RoundtripKind | DateTimeStyles.AdjustToUniversal,
+            out utcDateTime);
     }
 }

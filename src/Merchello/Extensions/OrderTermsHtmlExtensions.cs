@@ -12,8 +12,8 @@ public static partial class OrderTermsHtmlExtensions
     private static partial Regex LinkTokenPattern();
 
     /// <summary>
-    /// Converts {key:Label} tokens in text into clickable anchor tags with Alpine click handlers.
-    /// Example: "{terms:Terms &amp; Conditions}" becomes an anchor that calls openTermsModal('terms').
+    /// Converts {key:Label} tokens in text into clickable anchor tags with semantic data-terms-key attributes.
+    /// Example: "{terms:Terms &amp; Conditions}" becomes an anchor with data-terms-key="terms".
     /// </summary>
     public static IHtmlContent RenderOrderTermsText(string? text)
     {
@@ -26,7 +26,7 @@ public static partial class OrderTermsHtmlExtensions
         {
             var key = match.Groups[1].Value;
             var label = match.Groups[2].Value;
-            return $"<a href=\"#\" @click.prevent.stop=\"openTermsModal('{key}')\" class=\"text-accent underline hover:no-underline\">{label}</a>";
+            return $"<a href=\"#\" data-terms-key=\"{key}\" class=\"text-accent underline hover:no-underline\">{label}</a>";
         });
 
         return new HtmlString(html);

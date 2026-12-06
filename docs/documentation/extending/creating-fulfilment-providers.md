@@ -1,37 +1,28 @@
 # Creating Custom Fulfilment Providers
 
-Fulfilment providers connect Merchello to third-party logistics (3PL) services like ShipBob, ShipMonk, or your own warehouse management system. They handle the physical side of getting products to customers: submitting orders, tracking shipments, syncing inventory, and receiving status updates.
+Fulfilment providers connect Merchello to 3PLs and warehouse systems for post-order execution: submitting orders, cancelling, receiving shipment/status updates, and syncing products and inventory. Extend [`FulfilmentProviderBase`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Fulfilment/Providers/FulfilmentProviderBase.cs) and implement `Metadata` plus the operations your 3PL supports.
 
-## Fulfilment vs Shipping
-
-Before you start, understand the distinction:
-
-- **Shipping providers** determine customer-facing rates and delivery options during checkout
-- **Fulfilment providers** handle what happens after an order is placed: sending it to a warehouse, tracking its progress, and syncing inventory
-
-These are intentionally separate concerns. Don't mix carrier quoting logic into fulfilment providers.
-
-## Quick Overview
-
-To create a fulfilment provider, you need to:
-
-1. Create a class that extends `FulfilmentProviderBase`
-2. Implement `Metadata` and at least `SubmitOrderAsync()`
-3. Optionally implement webhooks, polling, product sync, and inventory sync
+!!! note "Fulfilment vs Shipping"
+    [Shipping providers](creating-shipping-providers.md) quote checkout rates; fulfilment providers submit orders and track shipments after checkout. Never mix carrier quoting into fulfilment providers.
 
 ## Minimal Example
 
 ```csharp
+using System.Net.Http.Json;
+using System.Text.Json;
 using Merchello.Core.Fulfilment.Models;
 using Merchello.Core.Fulfilment.Providers;
-using Merchello.Core.Fulfilment.Providers.Interfaces;
 using Merchello.Core.Shared.Providers;
 
-public class AcmeFulfilmentProvider : FulfilmentProviderBase
+public class AcmeFulfilmentProvider(IHttpClientFactory httpClientFactory) : FulfilmentProviderBase
 {
+    private readonly HttpClient _httpClient = httpClientFactory.CreateClient();
+    private string? _apiKey;
+    private string? _webhookSecret;
+
     public override FulfilmentProviderMetadata Metadata => new()
     {
-        Key = "acme-wms",                    // Unique, immutable identifier
+        Key = "acme-wms", // Unique, immutable
         DisplayName = "Acme WMS",
         Description = "Fulfilment via Acme Warehouse Management System",
         Icon = "icon-box",
@@ -41,329 +32,237 @@ public class AcmeFulfilmentProvider : FulfilmentProviderBase
         SupportsPolling = true,
         SupportsProductSync = false,
         SupportsInventorySync = true,
-        CreatesShipmentOnSubmission = true,   // Auto-create shipment after submission
-        ApiStyle = FulfilmentApiStyle.Rest
+        CreatesShipmentOnSubmission = true, // Auto-creates Preparing shipment on submit
+        ApiStyle = FulfilmentApiStyle.Rest  // Rest, GraphQL, or Sftp
     };
+
+    public override ValueTask<IEnumerable<ProviderConfigurationField>> GetConfigurationFieldsAsync(
+        CancellationToken cancellationToken = default) => ValueTask.FromResult<IEnumerable<ProviderConfigurationField>>(
+    [
+        new() { Key = "apiKey", Label = "API Key", FieldType = ConfigurationFieldType.Password, IsRequired = true, IsSensitive = true },
+        new() { Key = "webhookSecret", Label = "Webhook Secret", FieldType = ConfigurationFieldType.Password, IsRequired = false, IsSensitive = true }
+    ]);
+
+    public override async ValueTask ConfigureAsync(
+        FulfilmentProviderConfiguration? configuration,
+        CancellationToken cancellationToken = default)
+    {
+        await base.ConfigureAsync(configuration, cancellationToken);
+        var settings = string.IsNullOrWhiteSpace(configuration?.SettingsJson)
+            ? null
+            : JsonSerializer.Deserialize<Dictionary<string, string>>(configuration.SettingsJson);
+        _apiKey = settings?.GetValueOrDefault("apiKey");
+        _webhookSecret = settings?.GetValueOrDefault("webhookSecret");
+    }
 
     public override async Task<FulfilmentOrderResult> SubmitOrderAsync(
         FulfilmentOrderRequest request,
         CancellationToken cancellationToken = default)
     {
-        // Submit the order to your 3PL
-        var result = await CallWmsApi(request, cancellationToken);
-
-        return FulfilmentOrderResult.Succeeded(
-            providerReference: result.OrderId,
-            message: "Order submitted to Acme WMS"
-        );
-    }
-}
-```
-
-## Step-by-Step Breakdown
-
-### Step 1: Define Metadata
-
-The metadata tells Merchello what your provider can do:
-
-```csharp
-public override FulfilmentProviderMetadata Metadata => new()
-{
-    Key = "my-3pl",                        // Required. Unique, immutable.
-    DisplayName = "My 3PL",               // Required. Shown in backoffice.
-    Description = "...",                   // Optional.
-    Icon = "icon-box",                     // Optional. Umbraco icon class.
-    IconSvg = "<svg>...</svg>",            // Optional. Takes precedence over Icon.
-    SetupInstructions = "## Setup\n...",   // Optional. Markdown.
-
-    // Capability flags -- only set true for features you actually implement
-    SupportsOrderSubmission = true,        // Can submit orders to the 3PL
-    SupportsOrderCancellation = true,      // Can cancel submitted orders
-    SupportsWebhooks = true,               // Can receive webhook status updates
-    SupportsPolling = false,               // Can poll for status updates
-    SupportsProductSync = true,            // Can sync product catalog to 3PL
-    SupportsInventorySync = true,          // Can read inventory levels from 3PL
-
-    // When true, Merchello auto-creates a "Preparing" shipment after successful submission.
-    // Set false if your provider sends shipment data via webhooks (like ShipBob).
-    CreatesShipmentOnSubmission = false,
-
-    ApiStyle = FulfilmentApiStyle.Rest     // Rest, GraphQL, or Sftp
-};
-```
-
-### Step 2: Configuration Fields
-
-```csharp
-public override ValueTask<IEnumerable<ProviderConfigurationField>> GetConfigurationFieldsAsync(
-    CancellationToken cancellationToken = default)
-{
-    return ValueTask.FromResult<IEnumerable<ProviderConfigurationField>>(
-    [
-        new ProviderConfigurationField
+        try
         {
-            Key = "apiKey",
-            Label = "API Key",
-            FieldType = ConfigurationFieldType.Password,
-            IsRequired = true,
-            IsSensitive = true
-        },
-        new ProviderConfigurationField
-        {
-            Key = "warehouseId",
-            Label = "Warehouse ID",
-            FieldType = ConfigurationFieldType.Text,
-            IsRequired = true,
-            Description = "Your 3PL warehouse/facility identifier"
-        },
-        new ProviderConfigurationField
-        {
-            Key = "environment",
-            Label = "Environment",
-            FieldType = ConfigurationFieldType.Select,
-            DefaultValue = "sandbox",
-            Options =
-            [
-                new SelectOption { Value = "sandbox", Label = "Sandbox" },
-                new SelectOption { Value = "production", Label = "Production" }
-            ]
+            var response = await _httpClient.PostAsJsonAsync("https://api.acme-wms.com/orders", MapToApiOrder(request), cancellationToken);
+            if (!response.IsSuccessStatusCode)
+                return FulfilmentOrderResult.Failed($"3PL rejected order: {await response.Content.ReadAsStringAsync(cancellationToken)}");
+
+            var created = await response.Content.ReadFromJsonAsync<ApiOrderResponse>(cancellationToken);
+            return FulfilmentOrderResult.Succeeded(created!.ExternalOrderId);
         }
-    ]);
-}
-```
-
-### Step 3: Test Connection
-
-Let admins verify their credentials work:
-
-```csharp
-public override async Task<FulfilmentConnectionTestResult> TestConnectionAsync(
-    CancellationToken cancellationToken = default)
-{
-    try
-    {
-        var apiKey = Configuration?.GetValue("apiKey");
-        if (string.IsNullOrEmpty(apiKey))
-            return FulfilmentConnectionTestResult.Failed("API key is required");
-
-        // Make a lightweight API call to verify credentials
-        var response = await _httpClient.GetAsync("/api/ping", cancellationToken);
-        if (!response.IsSuccessStatusCode)
-            return FulfilmentConnectionTestResult.Failed($"API returned {response.StatusCode}");
-
-        return FulfilmentConnectionTestResult.Succeeded("Connected successfully");
-    }
-    catch (Exception ex)
-    {
-        return FulfilmentConnectionTestResult.Failed(ex.Message);
-    }
-}
-```
-
-### Step 4: Submit Orders
-
-This is the core method. It sends an order to your 3PL:
-
-```csharp
-public override async Task<FulfilmentOrderResult> SubmitOrderAsync(
-    FulfilmentOrderRequest request,
-    CancellationToken cancellationToken = default)
-{
-    // Available data:
-    //   request.OrderId           - Merchello order ID
-    //   request.OrderNumber       - Human-readable order number
-    //   request.LineItems         - Products with SKU, name, quantity
-    //   request.ShippingAddress   - Delivery address
-    //   request.ShippingMethod    - Selected shipping method details
-    //   request.CustomerEmail     - Customer email
-    //   request.ExtendedData      - Any additional context
-
-    try
-    {
-        var apiOrder = MapToApiOrder(request);
-        var response = await _httpClient.PostAsJsonAsync("/api/orders", apiOrder, cancellationToken);
-
-        if (!response.IsSuccessStatusCode)
+        catch (Exception ex)
         {
-            var error = await response.Content.ReadAsStringAsync(cancellationToken);
-            return FulfilmentOrderResult.Failed($"3PL rejected order: {error}");
+            return FulfilmentOrderResult.Failed($"Failed to submit order: {ex.Message}");
         }
-
-        var result = await response.Content.ReadFromJsonAsync<ApiOrderResponse>(cancellationToken);
-
-        return FulfilmentOrderResult.Succeeded(
-            providerReference: result!.ExternalOrderId,
-            message: "Order submitted successfully"
-        );
-    }
-    catch (Exception ex)
-    {
-        return FulfilmentOrderResult.Failed($"Failed to submit order: {ex.Message}");
     }
 }
 ```
 
-### Step 5: Cancel Orders
+`FulfilmentProviderConfiguration` inherits `ProviderConfiguration` (with `SettingsJson` and `InventorySyncMode`: `Full` or `Delta`); deserialize `configuration.SettingsJson` in `ConfigureAsync()`.
+
+## Metadata Flags and Order Request
+
+### `FulfilmentProviderMetadata`
+
+| Property | Purpose |
+|---|---|
+| `Key` *(required)* / `DisplayName` *(required)* | Immutable key (also used in webhook route) and backoffice name |
+| `Icon` / `IconSvg` / `Description` / `SetupInstructions` | UI branding (`IconSvg` overrides `Icon`) and Markdown instructions |
+| `SupportsOrderSubmission`, `SupportsOrderCancellation` | Order lifecycle capabilities (only enable what you implement) |
+| `SupportsWebhooks`, `SupportsPolling` | Inbound update mechanisms (`FulfilmentPollingJob` polls when `SupportsPolling = true`) |
+| `SupportsProductSync`, `SupportsInventorySync` | Catalog push and stock pull capabilities |
+| `CreatesShipmentOnSubmission` | `true` auto-creates a `Preparing` shipment via `FulfilmentAutoShipmentHandler`; set `false` when shipments arrive via webhooks (e.g., ShipBob) |
+| `ApiStyle` | `FulfilmentApiStyle.Rest` (default), `GraphQL`, or `Sftp` |
+
+### `FulfilmentOrderRequest` Properties
+
+`OrderId`, `OrderNumber`, `LineItems` (`IReadOnlyList<FulfilmentLineItem>`), `ShippingAddress` (`FulfilmentAddress`), `BillingAddress`, `CustomerEmail`, `CustomerPhone`, `ShippingServiceCode`, `RequestedDeliveryDate`, `InternalNotes`, `ExtendedData`.
+
+## Implementing Optional Operations
+
+### Connection Test & Order Cancellation
 
 ```csharp
-public override async Task<FulfilmentCancelResult> CancelOrderAsync(
-    string providerReference,
-    CancellationToken cancellationToken = default)
+public override async Task<FulfilmentConnectionTestResult> TestConnectionAsync(CancellationToken ct = default)
 {
-    var response = await _httpClient.DeleteAsync(
-        $"/api/orders/{providerReference}", cancellationToken);
+    if (string.IsNullOrEmpty(_apiKey))
+        return FulfilmentConnectionTestResult.Failed("API key is required");
 
-    if (!response.IsSuccessStatusCode)
-        return FulfilmentCancelResult.Failed("3PL could not cancel the order");
+    var res = await _httpClient.GetAsync("https://api.acme-wms.com/ping", ct);
+    return res.IsSuccessStatusCode
+        ? FulfilmentConnectionTestResult.Succeeded(accountName: "Acme Production", providerVersion: "v2")
+        : FulfilmentConnectionTestResult.Failed($"API returned {res.StatusCode}");
+}
 
-    return FulfilmentCancelResult.Succeeded();
+public override async Task<FulfilmentCancelResult> CancelOrderAsync(string providerReference, CancellationToken ct = default)
+{
+    var res = await _httpClient.DeleteAsync($"https://api.acme-wms.com/orders/{providerReference}", ct);
+    return res.IsSuccessStatusCode
+        ? FulfilmentCancelResult.Succeeded()
+        : FulfilmentCancelResult.Failed("3PL could not cancel the order");
 }
 ```
 
-### Step 6: Webhooks
+### Webhooks
 
-If your 3PL sends status updates via webhooks:
+Inbound webhooks arrive at `POST /umbraco/merchello/webhooks/fulfilment/{providerKey}` ([`FulfilmentWebhookController.cs`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello/Controllers/FulfilmentWebhookController.cs)). The controller enables request buffering, calls `ValidateWebhookAsync()`, enforces atomic deduplication via `IFulfilmentService.TryLogWebhookAsync()` (using `webhook-id`, `X-Webhook-Id`, `X-Shiphero-Message-ID`, `X-Request-Id`, or a SHA-256 payload hash), and then calls `ProcessWebhookAsync()`.
 
 ```csharp
-public override async Task<bool> ValidateWebhookAsync(
-    HttpRequest request,
-    CancellationToken cancellationToken = default)
+public override async Task<bool> ValidateWebhookAsync(HttpRequest request, CancellationToken ct = default)
 {
-    // Verify the webhook signature
+    request.Body.Position = 0;
+    using var reader = new StreamReader(request.Body, leaveOpen: true);
+    var body = await reader.ReadToEndAsync(ct);
+    request.Body.Position = 0;
+
     var signature = request.Headers["X-Webhook-Signature"].FirstOrDefault();
-    var secret = Configuration?.GetValue("webhookSecret");
-
-    // Read and verify the payload
-    request.Body.Position = 0;
-    var body = await new StreamReader(request.Body).ReadToEndAsync(cancellationToken);
-    return VerifyHmac(body, signature, secret);
+    return VerifyHmac(body, signature, _webhookSecret);
 }
 
-public override async Task<FulfilmentWebhookResult> ProcessWebhookAsync(
-    HttpRequest request,
-    CancellationToken cancellationToken = default)
+public override async Task<FulfilmentWebhookResult> ProcessWebhookAsync(HttpRequest request, CancellationToken ct = default)
 {
     request.Body.Position = 0;
-    var payload = await request.Body.ReadFromJsonAsync<WebhookPayload>(cancellationToken);
+    var payload = await request.Body.ReadFromJsonAsync<WebhookPayload>(ct);
+    if (payload is null)
+        return new FulfilmentWebhookResult { Success = false, ErrorMessage = "Invalid payload" };
 
     return new FulfilmentWebhookResult
     {
         Success = true,
-        ProviderReference = payload.OrderId,
-        Status = MapStatus(payload.EventType),
-        TrackingNumber = payload.TrackingNumber,
-        TrackingUrl = payload.TrackingUrl,
-        CarrierName = payload.Carrier
+        EventType = payload.EventType,
+        StatusUpdates =
+        [
+            new FulfilmentStatusUpdate
+            {
+                ProviderReference = payload.OrderId,
+                ProviderStatus = payload.Status,
+                MappedStatus = MapOrderStatus(payload.Status)
+            }
+        ],
+        ShipmentUpdates = payload.Shipment is null ? [] :
+        [
+            new FulfilmentShipmentUpdate
+            {
+                ProviderReference = payload.OrderId,
+                ProviderShipmentId = payload.Shipment.Id,
+                TrackingNumber = payload.Shipment.TrackingNumber,
+                TrackingUrl = payload.Shipment.TrackingUrl,
+                Carrier = payload.Shipment.Carrier,
+                ShippedDate = payload.Shipment.ShippedAt
+            }
+        ]
     };
 }
 ```
 
-### Step 7: Status Polling
+Optionally override `GetWebhookEventTemplatesAsync()` and `GenerateTestWebhookPayloadAsync()` to enable backoffice webhook simulation.
 
-If your 3PL doesn't support webhooks, you can poll for updates:
+### Status Polling, Product Sync, and Inventory Sync
 
 ```csharp
 public override async Task<IReadOnlyList<FulfilmentStatusUpdate>> PollOrderStatusAsync(
-    IEnumerable<string> providerReferences,
-    CancellationToken cancellationToken = default)
+    IEnumerable<string> providerReferences, CancellationToken ct = default)
 {
     var updates = new List<FulfilmentStatusUpdate>();
-
     foreach (var reference in providerReferences)
     {
-        var response = await _httpClient.GetAsync($"/api/orders/{reference}", cancellationToken);
-        if (!response.IsSuccessStatusCode) continue;
+        var order = await _httpClient.GetFromJsonAsync<ApiOrder>($"https://api.acme-wms.com/orders/{reference}", ct);
+        if (order is null) continue;
 
-        var order = await response.Content.ReadFromJsonAsync<ApiOrder>(cancellationToken);
         updates.Add(new FulfilmentStatusUpdate
         {
             ProviderReference = reference,
-            Status = MapStatus(order.Status),
-            TrackingNumber = order.TrackingNumber,
-            UpdatedAt = order.UpdatedAt
+            ProviderStatus = order.Status,
+            MappedStatus = MapOrderStatus(order.Status),
+            StatusDate = order.UpdatedAt
         });
     }
-
     return updates;
 }
-```
 
-### Step 8: Product Sync
-
-Sync your product catalog to the 3PL:
-
-```csharp
 public override async Task<FulfilmentSyncResult> SyncProductsAsync(
-    IEnumerable<FulfilmentProduct> products,
-    CancellationToken cancellationToken = default)
+    IEnumerable<FulfilmentProduct> products, CancellationToken ct = default)
 {
-    var syncedCount = 0;
+    int processed = 0, succeeded = 0, failed = 0;
     var errors = new List<string>();
 
     foreach (var product in products)
     {
+        processed++;
         try
         {
-            await _httpClient.PutAsJsonAsync(
-                $"/api/products/{product.Sku}", product, cancellationToken);
-            syncedCount++;
+            var res = await _httpClient.PutAsJsonAsync($"https://api.acme-wms.com/products/{product.Sku}", product, ct);
+            res.EnsureSuccessStatusCode();
+            succeeded++;
         }
         catch (Exception ex)
         {
+            failed++;
             errors.Add($"Failed to sync {product.Sku}: {ex.Message}");
         }
     }
 
     return new FulfilmentSyncResult
     {
-        Success = errors.Count == 0,
-        SyncedCount = syncedCount,
+        Success = failed == 0,
+        ItemsProcessed = processed,
+        ItemsSucceeded = succeeded,
+        ItemsFailed = failed,
         Errors = errors
     };
 }
-```
 
-### Step 9: Inventory Sync
-
-Read stock levels from the 3PL:
-
-```csharp
-public override async Task<IReadOnlyList<FulfilmentInventoryLevel>> GetInventoryLevelsAsync(
-    CancellationToken cancellationToken = default)
+public override async Task<IReadOnlyList<FulfilmentInventoryLevel>> GetInventoryLevelsAsync(CancellationToken ct = default)
 {
-    var response = await _httpClient.GetAsync("/api/inventory", cancellationToken);
-    var inventory = await response.Content.ReadFromJsonAsync<List<ApiInventoryItem>>(cancellationToken);
-
-    return inventory!.Select(item => new FulfilmentInventoryLevel
+    var items = await _httpClient.GetFromJsonAsync<List<ApiInventoryItem>>("https://api.acme-wms.com/inventory", ct) ?? [];
+    return items.Select(i => new FulfilmentInventoryLevel
     {
-        Sku = item.Sku,
-        AvailableQuantity = item.Available,
-        ReservedQuantity = item.Reserved,
-        WarehouseId = item.LocationId
+        Sku = i.Sku,
+        WarehouseCode = i.WarehouseCode,
+        AvailableQuantity = i.Available,
+        ReservedQuantity = i.Reserved,
+        IncomingQuantity = i.Incoming,
+        LastUpdated = DateTime.UtcNow
     }).ToList();
 }
 ```
 
-## Submission Trigger Policies
+## Submission Trigger Policies & DI
 
-How orders get submitted to fulfilment providers is controlled by trigger policies. The values are defined on the Supplier Direct-style enum ([SupplierDirectSubmissionTrigger.cs](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Fulfilment/Providers/SupplierDirect/SupplierDirectSubmissionTrigger.cs)):
+[`SupplierDirectSubmissionTrigger`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Fulfilment/Providers/SupplierDirect/SupplierDirectSubmissionTrigger.cs) controls Supplier Direct release behavior:
 
 | Policy | Behavior |
 |---|---|
-| `OnPaid` | Auto-submitted from the payment-created flow when the invoice is fully paid |
-| `ExplicitRelease` | Staff must manually release via `POST /orders/{orderId}/fulfillment/release` (paid-gated) |
+| `OnPaid` | Auto-submitted from the payment-created flow once the invoice is paid |
+| `ExplicitRelease` | Staff manually release paid orders via `POST /umbraco/api/v1/orders/{orderId}/fulfillment/release` |
 
-> **Note:** `ExplicitRelease` is a Supplier Direct-style policy. Dynamic / non-Supplier-Direct providers (for example ShipBob) are unaffected and follow their own submission lifecycle -- typically driven by `OnPaid` or by the provider's own webhook-triggered flow. Do not repurpose `ExplicitRelease` for arbitrary providers.
+`ExplicitRelease` is Supplier Direct-specific — dynamic 3PL providers (like ShipBob) follow `OnPaid` submission (with `FulfilmentRetryJob` retries) and webhook/polling status updates.
 
-## Dependency Injection
-
-> **Warning:** Use **constructor injection only**. `ExtensionManager` activates fulfilment providers via `ActivatorUtilities.CreateInstance`; setter injection and post-construction configuration hooks are not supported. See [Extension Manager](extension-manager.md).
+Use **constructor injection only** (see [Extension Manager](extension-manager.md)). Configure providers under **Merchello > Providers > Fulfilment**.
 
 ## Built-in Providers for Reference
 
-| Provider | Location | Notes |
+| Provider | Source | Notes |
 |---|---|---|
-| ShipBob | [ShipBobFulfilmentProvider.cs](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Fulfilment/Providers/ShipBob/ShipBobFulfilmentProvider.cs) | Full REST API integration with webhooks |
-| Supplier Direct | [SupplierDirectFulfilmentProvider.cs](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Fulfilment/Providers/SupplierDirect/SupplierDirectFulfilmentProvider.cs) | CSV/FTP-based submission; supports `OnPaid` and `ExplicitRelease` triggers |
+| ShipBob | [ShipBobFulfilmentProvider.cs](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Fulfilment/Providers/ShipBob/ShipBobFulfilmentProvider.cs) | Full REST API with webhooks, polling, product sync, and inventory sync |
+| Supplier Direct | [SupplierDirectFulfilmentProvider.cs](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Fulfilment/Providers/SupplierDirect/SupplierDirectFulfilmentProvider.cs) | Email and FTP/SFTP CSV submission; supports `OnPaid` and `ExplicitRelease` |
 
-Base class: [FulfilmentProviderBase.cs](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Fulfilment/Providers/FulfilmentProviderBase.cs). Metadata: [FulfilmentProviderMetadata.cs](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Fulfilment/Providers/FulfilmentProviderMetadata.cs). Interface: [IFulfilmentProvider.cs](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Fulfilment/Providers/Interfaces/IFulfilmentProvider.cs).
+Contracts: [IFulfilmentProvider.cs](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Fulfilment/Providers/Interfaces/IFulfilmentProvider.cs) · [FulfilmentProviderBase.cs](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Fulfilment/Providers/FulfilmentProviderBase.cs) · [FulfilmentProviderMetadata.cs](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Fulfilment/Providers/FulfilmentProviderMetadata.cs)

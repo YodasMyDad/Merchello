@@ -3,17 +3,10 @@ using System.Text.Json.Serialization;
 namespace Merchello.Core.Protocols.UCP.Dtos;
 
 /// <summary>
-/// UCP fulfillment request.
+/// Fulfillment request payload per UCP v2026-08-25 fulfillment.json.
 /// </summary>
 public class UcpFulfillmentRequestDto
 {
     [JsonPropertyName("methods")]
     public List<UcpFulfillmentMethodRequestDto>? Methods { get; set; }
-
-    /// <summary>
-    /// Convenience property to access groups from the first shipping method.
-    /// Used by the adapter for simplified group selection handling.
-    /// </summary>
-    [JsonPropertyName("groups")]
-    public List<UcpFulfillmentGroupSelectionDto>? Groups { get; set; }
 }

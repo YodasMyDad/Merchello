@@ -23,53 +23,64 @@ public class UcpManifestContractTests : IClassFixture<ServiceTestFixture>
     }
 
     [Fact]
-    public async Task Manifest_UsesTargetVersionAndAbsoluteHttpsEndpoint()
+    public async Task Manifest_UsesV20260825VersionAndMapServicesWithAbsoluteHttpsEndpoint()
     {
         var manifest = await _adapter.GenerateManifestAsync() as UcpManifest;
 
         manifest.ShouldNotBeNull();
-        manifest!.Ucp.Version.ShouldBe("2026-01-23");
-        manifest.Ucp.Services.Shopping.Rest.Endpoint.ShouldNotBeNullOrWhiteSpace();
+        manifest!.Ucp.Version.ShouldBe(ProtocolVersions.CurrentUcpVersion);
+        manifest.Ucp.Services.ContainsKey(UcpServiceNames.Shopping).ShouldBeTrue();
 
-        Uri.TryCreate(manifest.Ucp.Services.Shopping.Rest.Endpoint, UriKind.Absolute, out var endpointUri).ShouldBeTrue();
+        var restBinding = manifest.Ucp.Services[UcpServiceNames.Shopping]
+            .FirstOrDefault(s => s.Transport == "rest");
+        restBinding.ShouldNotBeNull();
+        restBinding!.Endpoint.ShouldNotBeNullOrWhiteSpace();
+
+        Uri.TryCreate(restBinding.Endpoint, UriKind.Absolute, out var endpointUri).ShouldBeTrue();
         endpointUri!.Scheme.ShouldBe(Uri.UriSchemeHttps);
     }
 
     [Fact]
-    public async Task Manifest_UsesCanonicalCapabilitySpecAndSchemaUrls()
+    public async Task Manifest_UsesCanonicalCapabilityMapWithSpecAndSchemaUrls()
     {
         var manifest = await _adapter.GenerateManifestAsync() as UcpManifest;
 
         manifest.ShouldNotBeNull();
         manifest!.Ucp.Capabilities.ShouldNotBeEmpty();
 
-        foreach (var capability in manifest.Ucp.Capabilities)
+        foreach (var (_, declarations) in manifest.Ucp.Capabilities)
         {
-            capability.Spec.ShouldNotBeNullOrWhiteSpace();
-            capability.Schema.ShouldNotBeNullOrWhiteSpace();
-            capability.Spec.ShouldSatisfyAllConditions(
-                () => capability.Spec.ShouldStartWith("https://ucp.dev/"),
-                () => capability.Spec.ShouldContain("/specification/"));
-            capability.Schema.ShouldStartWith("https://ucp.dev/schemas/");
+            declarations.ShouldNotBeEmpty();
+            foreach (var capability in declarations)
+            {
+                capability.Version.ShouldBe(ProtocolVersions.CurrentUcpVersion);
+                capability.Spec.ShouldNotBeNullOrWhiteSpace();
+                capability.Schema.ShouldNotBeNullOrWhiteSpace();
+                capability.Spec.ShouldStartWith("https://ucp.dev/");
+                capability.Schema.ShouldStartWith("https://ucp.dev/");
+                capability.Schema.ShouldContain("/schemas/");
+            }
         }
     }
 
     [Fact]
-    public async Task Manifest_SigningKeys_IncludeUseAndAlgJwkFields()
+    public async Task Manifest_Keys_IncludeUseAlgAndVerifyKeyOps()
     {
-        // Ensure a signing key exists (ResetDatabase clears the key store)
         var keyStore = _fixture.GetService<ISigningKeyStore>();
         await keyStore.RotateKeysAsync();
 
         var manifest = await _adapter.GenerateManifestAsync() as UcpManifest;
 
         manifest.ShouldNotBeNull();
-        manifest!.SigningKeys.ShouldNotBeEmpty();
+        manifest!.Keys.ShouldNotBeEmpty();
 
-        foreach (var key in manifest.SigningKeys)
+        foreach (var key in manifest.Keys)
         {
             key.Use.ShouldBe("sig");
             key.Alg.ShouldBe("ES256");
+            key.KeyOps.ShouldNotBeNull();
+            key.KeyOps!.ShouldContain("verify");
+            key.HasPrivateKeyMaterial().ShouldBeFalse();
         }
     }
 }

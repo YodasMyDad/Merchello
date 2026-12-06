@@ -25,9 +25,26 @@ public class BuyXGetYCalculator(ICurrencyService currencyService) : IBuyXGetYCal
             return DiscountCalculationResult.Failed("Buy X Get Y configuration is missing.");
         }
 
+        // Guard against invalid/zero trigger or get quantity (prevents division by zero)
+        if (config.BuyTriggerValue <= 0 || config.GetQuantity <= 0)
+        {
+            return result;
+        }
+
+        // Exclude add-on line items from BOGO Buy and Get pools so cheap add-ons
+        // cannot qualify as "Buy X" items to discount higher-priced parent products.
+        var eligibleItems = context.LineItems.Where(li => !li.IsAddon).ToList();
+        if (eligibleItems.Count == 0)
+        {
+            return result;
+        }
+
+        // Preserve any exclusion rules configured on the discount itself.
+        var exclusionRules = discount.TargetRules.Where(r => r.IsExclusion).ToList();
+
         // Step 1: Get qualifying "Buy" items
-        var buyTargetRules = CreateTargetRulesFromConfig(config.BuyTargetType, config.GetBuyTargetIdsList());
-        var buyItems = DiscountTargetMatcher.GetMatchingLineItems(context.LineItems, buyTargetRules);
+        var buyTargetRules = CreateTargetRulesFromConfig(config.BuyTargetType, config.GetBuyTargetIdsList(), exclusionRules);
+        var buyItems = DiscountTargetMatcher.GetMatchingLineItems(eligibleItems, buyTargetRules);
 
         if (buyItems.Count == 0)
         {
@@ -35,8 +52,8 @@ public class BuyXGetYCalculator(ICurrencyService currencyService) : IBuyXGetYCal
         }
 
         // Step 2: Get qualifying "Get" items
-        var getTargetRules = CreateTargetRulesFromConfig(config.GetTargetType, config.GetGetTargetIdsList());
-        var getItems = DiscountTargetMatcher.GetMatchingLineItems(context.LineItems, getTargetRules);
+        var getTargetRules = CreateTargetRulesFromConfig(config.GetTargetType, config.GetGetTargetIdsList(), exclusionRules);
+        var getItems = DiscountTargetMatcher.GetMatchingLineItems(eligibleItems, getTargetRules);
 
         if (getItems.Count == 0)
         {
@@ -45,49 +62,10 @@ public class BuyXGetYCalculator(ICurrencyService currencyService) : IBuyXGetYCal
 
         // Step 3: Check for overlap between buy and get items
         var buyItemIds = buyItems.Select(b => b.LineItemId).ToHashSet();
+        var getItemIds = getItems.Select(g => g.LineItemId).ToHashSet();
         var hasOverlap = getItems.Any(g => buyItemIds.Contains(g.LineItemId));
 
-        // Step 4: Calculate triggers earned, accounting for overlap
-        var triggersEarned = CalculateTriggersEarned(buyItems, getItems, config, hasOverlap);
-        if (triggersEarned <= 0)
-        {
-            return result; // Not enough to trigger the discount
-        }
-
-        // Step 5: Calculate how many items can be discounted
-        var maxDiscountableQuantity = triggersEarned * config.GetQuantity;
-
-        // Apply per-order usage limit if set
-        if (discount.PerOrderUsageLimit.HasValue)
-        {
-            maxDiscountableQuantity = Math.Min(maxDiscountableQuantity,
-                discount.PerOrderUsageLimit.Value * config.GetQuantity);
-        }
-
-        // Step 6: Get available get items, handling overlap with selection method in mind
-        var availableGetItems = GetAvailableGetItems(buyItems, getItems, config, triggersEarned, hasOverlap);
-        if (availableGetItems.Count == 0)
-        {
-            return result; // All get items were used for buy qualification
-        }
-
-        // Step 7: Sort items by selection method and apply discount
-        var sortedGetItems = SortBySelectionMethod(availableGetItems, config.SelectionMethod);
-        var discountedItems = ApplyDiscount(sortedGetItems, maxDiscountableQuantity, config, context.CurrencyCode);
-
-        result.DiscountedLineItems = discountedItems;
-        result.ProductDiscountAmount = discountedItems.Sum(i => i.TotalDiscount);
-        result.TotalDiscountAmount = result.ProductDiscountAmount;
-
-        return result;
-    }
-
-    private int CalculateTriggersEarned(
-        List<DiscountContextLineItem> buyItems,
-        List<DiscountContextLineItem> getItems,
-        DiscountBuyXGetYConfig config,
-        bool hasOverlap)
-    {
+        // Step 4: Calculate raw triggers earned before overlap reservation
         var rawTriggers = config.BuyTriggerType switch
         {
             BuyXTriggerType.MinimumQuantity =>
@@ -97,174 +75,246 @@ public class BuyXGetYCalculator(ICurrencyService currencyService) : IBuyXGetYCal
             _ => 0
         };
 
-        if (!hasOverlap || config.BuyTriggerType != BuyXTriggerType.MinimumQuantity)
+        if (discount.PerOrderUsageLimit.HasValue)
         {
-            return rawTriggers;
+            rawTriggers = Math.Min(rawTriggers, Math.Max(0, discount.PerOrderUsageLimit.Value));
         }
 
-        // When items overlap and using quantity trigger, limit triggers based on available items for "get"
-        // Only count items with price > 0 as valid "get" candidates (zero-price items provide no discount benefit)
-        var buyItemIds = buyItems.Select(b => b.LineItemId).ToHashSet();
-        var overlappingGetItems = getItems.Where(g => buyItemIds.Contains(g.LineItemId)).ToList();
-        var nonOverlappingGetItems = getItems.Where(g => !buyItemIds.Contains(g.LineItemId)).ToList();
-
-        var overlappingQty = overlappingGetItems.Sum(i => i.Quantity);
-        var overlappingDiscountableQty = overlappingGetItems.Where(i => i.UnitPrice > 0).Sum(i => i.Quantity);
-        var nonOverlappingDiscountableQty = nonOverlappingGetItems.Where(i => i.UnitPrice > 0).Sum(i => i.Quantity);
-
-        // For overlapping items: we need buyTriggerValue for buy, the rest can be used for get
-        // We need at least 1 discountable item left after buy qualification
-        var buyQtyPerTrigger = (int)config.BuyTriggerValue;
-
-        // Calculate max triggers possible from overlapping items
-        // Total overlapping items must cover: (triggers * buyQty) for buy, plus at least 1 for get per trigger
-        // Note: we don't require full getQuantity, just need at least 1 item to give away
-        var maxTriggersFromOverlapTotal = 0;
-        if (overlappingQty > buyQtyPerTrigger)
+        if (rawTriggers <= 0)
         {
-            // Items available after minimum buy for 1 trigger
-            var itemsAfterOneBuy = overlappingQty - buyQtyPerTrigger;
-            var discountableAfterOneBuy = Math.Min(itemsAfterOneBuy, overlappingDiscountableQty);
+            return result;
+        }
 
-            if (discountableAfterOneBuy > 0)
+        // Step 5 & 6: Determine optimal triggers and available get items, accounting for overlap
+        List<DiscountContextLineItem> availableGetItems;
+        int maxDiscountableQuantity;
+
+        if (!hasOverlap)
+        {
+            availableGetItems = getItems.ToList();
+            maxDiscountableQuantity = rawTriggers * config.GetQuantity;
+        }
+        else
+        {
+            var resolved = ResolveOverlappingGetItems(
+                buyItems,
+                getItems,
+                buyItemIds,
+                getItemIds,
+                config,
+                rawTriggers);
+
+            if (resolved.AvailableGetItems.Count == 0 || resolved.MaxDiscountableQuantity <= 0)
             {
-                // We can do at least 1 deal, figure out how many more
-                // Each additional trigger needs buyQtyPerTrigger more items
-                // Use simple calculation: how many complete deals can we make?
-                var itemsPerMinimalDeal = buyQtyPerTrigger + 1; // Minimum: buy qty + at least 1 for get
-                maxTriggersFromOverlapTotal = overlappingQty / itemsPerMinimalDeal;
+                return result; // All get items were required for buy qualification
+            }
 
-                // But also limited by discountable items available for get
-                // After using (maxTriggers * buyQty) for buy, need discountable items left
-                for (var t = maxTriggersFromOverlapTotal; t >= 1; t--)
-                {
-                    var buyNeeded = t * buyQtyPerTrigger;
-                    var leftForGet = overlappingQty - buyNeeded;
-                    var discountableForGet = Math.Min(leftForGet, overlappingDiscountableQty);
-                    if (discountableForGet > 0 && buyNeeded <= overlappingQty)
-                    {
-                        maxTriggersFromOverlapTotal = t;
-                        break;
-                    }
-                    maxTriggersFromOverlapTotal = t - 1;
-                }
+            availableGetItems = resolved.AvailableGetItems;
+            maxDiscountableQuantity = resolved.MaxDiscountableQuantity;
+        }
+
+        // Step 7: Sort items by selection method and apply discount
+        var sortedGetItems = SortBySelectionMethod(availableGetItems, config.SelectionMethod);
+        var discountedItems = ApplyDiscount(
+            sortedGetItems,
+            maxDiscountableQuantity,
+            discount,
+            config,
+            context.CurrencyCode);
+
+        result.DiscountedLineItems = discountedItems;
+        result.ProductDiscountAmount = discountedItems.Sum(i => i.TotalDiscount);
+        result.TotalDiscountAmount = result.ProductDiscountAmount;
+
+        return result;
+    }
+
+    private static (List<DiscountContextLineItem> AvailableGetItems, int MaxDiscountableQuantity) ResolveOverlappingGetItems(
+        List<DiscountContextLineItem> buyItems,
+        List<DiscountContextLineItem> getItems,
+        HashSet<Guid> buyItemIds,
+        HashSet<Guid> getItemIds,
+        DiscountBuyXGetYConfig config,
+        int maxTriggers)
+    {
+        var nonOverlappingBuyItems = buyItems.Where(b => !getItemIds.Contains(b.LineItemId)).ToList();
+        var nonOverlappingGetItems = getItems.Where(g => !buyItemIds.Contains(g.LineItemId)).ToList();
+        var overlappingItems = getItems.Where(g => buyItemIds.Contains(g.LineItemId)).ToList();
+
+        // Sort overlapping items in buy-consumption order:
+        // Consume zero-price items first for quantity triggers (useless for Get),
+        // then consume opposite of selection preference so best Get items remain available.
+        var sortedOverlapping = config.SelectionMethod == BuyXGetYSelectionMethod.Cheapest
+            ? overlappingItems
+                .OrderBy(i => i.UnitPrice <= 0 ? 0 : 1)
+                .ThenByDescending(i => i.UnitPrice)
+                .ToList()
+            : overlappingItems
+                .OrderBy(i => i.UnitPrice <= 0 ? 0 : 1)
+                .ThenBy(i => i.UnitPrice)
+                .ToList();
+
+        var bestEffectiveGetQty = 0;
+        var bestMaxDiscountableQty = 0;
+        List<DiscountContextLineItem> bestAvailable = [];
+
+        // Search trigger counts 1..maxTriggers to find the deal count that maximizes discountable get items
+        // (properly handles GetQuantity > 1, partial deals, and MinimumPurchaseAmount spend reservation).
+        for (var triggers = 1; triggers <= maxTriggers; triggers++)
+        {
+            var available = ReserveBuyItemsAndCollectGetItems(
+                nonOverlappingBuyItems,
+                nonOverlappingGetItems,
+                sortedOverlapping,
+                config,
+                triggers);
+
+            if (available == null)
+            {
+                break;
+            }
+
+            var discountableQty = available.Where(i => i.UnitPrice > 0).Sum(i => i.Quantity);
+            if (discountableQty == 0)
+            {
+                // More triggers only consume more buy items and can never increase remaining get items
+                break;
+            }
+
+            var triggerCap = triggers * config.GetQuantity;
+            var effectiveGetQty = Math.Min(triggerCap, discountableQty);
+
+            if (effectiveGetQty > bestEffectiveGetQty)
+            {
+                bestEffectiveGetQty = effectiveGetQty;
+                bestMaxDiscountableQty = triggerCap;
+                bestAvailable = available;
             }
         }
 
-        // Non-overlapping discountable get items allow additional triggers if we have extra buy capacity
-        var extraTriggersFromBuy = Math.Max(0, rawTriggers - maxTriggersFromOverlapTotal);
-        var additionalFromNonOverlapping = nonOverlappingDiscountableQty > 0 ? extraTriggersFromBuy : 0;
-
-        var totalPossibleDeals = maxTriggersFromOverlapTotal + additionalFromNonOverlapping;
-
-        return Math.Min(rawTriggers, Math.Max(totalPossibleDeals, maxTriggersFromOverlapTotal > 0 ? maxTriggersFromOverlapTotal : 0));
+        return (bestAvailable, bestMaxDiscountableQty);
     }
 
-    private List<DiscountTargetRule> CreateTargetRulesFromConfig(DiscountTargetType targetType, List<Guid> targetIds)
+    private static List<DiscountContextLineItem>? ReserveBuyItemsAndCollectGetItems(
+        List<DiscountContextLineItem> nonOverlappingBuyItems,
+        List<DiscountContextLineItem> nonOverlappingGetItems,
+        List<DiscountContextLineItem> sortedOverlapping,
+        DiscountBuyXGetYConfig config,
+        int triggers)
     {
-        if (targetType == DiscountTargetType.AllProducts)
+        List<DiscountContextLineItem> adjustedGetItems = [.. nonOverlappingGetItems];
+
+        if (config.BuyTriggerType == BuyXTriggerType.MinimumQuantity)
         {
-            return [];
+            var buyQtyNeeded = (int)Math.Ceiling(triggers * config.BuyTriggerValue);
+            var nonOverlapBuyQty = nonOverlappingBuyItems.Sum(i => i.Quantity);
+            var remainingBuyQty = Math.Max(0, buyQtyNeeded - nonOverlapBuyQty);
+
+            foreach (var item in sortedOverlapping)
+            {
+                if (remainingBuyQty <= 0)
+                {
+                    adjustedGetItems.Add(item);
+                    continue;
+                }
+
+                var quantityUsedForBuy = Math.Min(item.Quantity, remainingBuyQty);
+                remainingBuyQty -= quantityUsedForBuy;
+
+                var remainingQuantity = item.Quantity - quantityUsedForBuy;
+                if (remainingQuantity > 0)
+                {
+                    adjustedGetItems.Add(CloneWithQuantity(item, remainingQuantity));
+                }
+            }
+
+            return remainingBuyQty > 0 ? null : adjustedGetItems;
         }
 
-        return
-        [
-            new DiscountTargetRule
+        if (config.BuyTriggerType == BuyXTriggerType.MinimumPurchaseAmount)
+        {
+            var buyAmountNeeded = triggers * config.BuyTriggerValue;
+            var nonOverlapBuyAmount = nonOverlappingBuyItems.Sum(i => i.LineTotal);
+            var remainingBuyAmount = Math.Max(0m, buyAmountNeeded - nonOverlapBuyAmount);
+
+            foreach (var item in sortedOverlapping)
+            {
+                if (remainingBuyAmount <= 0m)
+                {
+                    adjustedGetItems.Add(item);
+                    continue;
+                }
+
+                if (item.UnitPrice <= 0m)
+                {
+                    // Zero-priced items contribute $0 toward spend requirement
+                    adjustedGetItems.Add(item);
+                    continue;
+                }
+
+                var unitsNeeded = (int)Math.Ceiling(remainingBuyAmount / item.UnitPrice);
+                var quantityUsedForBuy = Math.Min(item.Quantity, unitsNeeded);
+                remainingBuyAmount = Math.Max(0m, remainingBuyAmount - (quantityUsedForBuy * item.UnitPrice));
+
+                var remainingQuantity = item.Quantity - quantityUsedForBuy;
+                if (remainingQuantity > 0)
+                {
+                    adjustedGetItems.Add(CloneWithQuantity(item, remainingQuantity));
+                }
+            }
+
+            return remainingBuyAmount > 0m ? null : adjustedGetItems;
+        }
+
+        return null;
+    }
+
+    private static DiscountContextLineItem CloneWithQuantity(DiscountContextLineItem item, int remainingQuantity) =>
+        new()
+        {
+            LineItemId = item.LineItemId,
+            ProductId = item.ProductId,
+            ProductRootId = item.ProductRootId,
+            CollectionIds = item.CollectionIds,
+            ProductFilterIds = item.ProductFilterIds,
+            ProductTypeId = item.ProductTypeId,
+            SupplierId = item.SupplierId,
+            WarehouseId = item.WarehouseId,
+            Sku = item.Sku,
+            Quantity = remainingQuantity,
+            UnitPrice = item.UnitPrice,
+            LineTotal = remainingQuantity * item.UnitPrice,
+            IsTaxable = item.IsTaxable,
+            TaxRate = item.TaxRate,
+            IsAddon = item.IsAddon,
+            ParentLineItemId = item.ParentLineItemId
+        };
+
+    private static List<DiscountTargetRule> CreateTargetRulesFromConfig(
+        DiscountTargetType targetType,
+        List<Guid> targetIds,
+        List<DiscountTargetRule> exclusionRules)
+    {
+        List<DiscountTargetRule> rules = [];
+        if (targetType != DiscountTargetType.AllProducts)
+        {
+            rules.Add(new DiscountTargetRule
             {
                 TargetType = targetType,
                 TargetIds = System.Text.Json.JsonSerializer.Serialize(targetIds),
                 IsExclusion = false
-            }
-        ];
+            });
+        }
+
+        if (exclusionRules.Count > 0)
+        {
+            rules.AddRange(exclusionRules);
+        }
+
+        return rules;
     }
 
-    private List<DiscountContextLineItem> GetAvailableGetItems(
-        List<DiscountContextLineItem> buyItems,
-        List<DiscountContextLineItem> getItems,
-        DiscountBuyXGetYConfig config,
-        int triggersEarned,
-        bool hasOverlap)
-    {
-        if (!hasOverlap)
-        {
-            // No overlap, return all get items
-            return getItems.ToList();
-        }
-
-        var buyItemIds = buyItems.Select(b => b.LineItemId).ToHashSet();
-        var nonOverlappingItems = getItems.Where(g => !buyItemIds.Contains(g.LineItemId)).ToList();
-        var overlappingItems = getItems.Where(g => buyItemIds.Contains(g.LineItemId)).ToList();
-
-        // Calculate how many items need to be reserved for buy qualification
-        var buyQuantityNeeded = 0;
-        if (config.BuyTriggerType == BuyXTriggerType.MinimumQuantity)
-        {
-            buyQuantityNeeded = (int)(triggersEarned * config.BuyTriggerValue);
-        }
-
-        // Sort overlapping items to determine which to consume for "buy" first (leaving the rest for "get")
-        // Key insight: Zero-price items provide no discount benefit for "get", so consume them for buy first.
-        // If selecting cheapest for discount: consume zero-price first, then expensive; reserve cheap non-zero for get
-        // If selecting most expensive for discount: consume zero-price first, then cheap; reserve expensive for get
-        List<DiscountContextLineItem> sortedOverlapping;
-        if (config.SelectionMethod == BuyXGetYSelectionMethod.Cheapest)
-        {
-            // Consume for buy: zero-price first (useless for get), then expensive (reserve cheap non-zero for get)
-            sortedOverlapping = overlappingItems
-                .OrderBy(i => i.UnitPrice == 0 ? 0 : 1)  // Zero-price items first (consume for buy)
-                .ThenByDescending(i => i.UnitPrice)       // Among non-zero, consume expensive first (save cheap for get)
-                .ToList();
-        }
-        else
-        {
-            // Consume for buy: zero-price first, then cheap; save expensive for get
-            sortedOverlapping = overlappingItems
-                .OrderBy(i => i.UnitPrice == 0 ? 0 : 1)  // Zero-price items first (consume for buy)
-                .ThenBy(i => i.UnitPrice)                 // Among non-zero, consume cheap first (save expensive for get)
-                .ToList();
-        }
-
-        List<DiscountContextLineItem> adjustedGetItems = [];
-        adjustedGetItems.AddRange(nonOverlappingItems);
-
-        var remainingBuyQuantity = buyQuantityNeeded;
-        foreach (var item in sortedOverlapping)
-        {
-            if (remainingBuyQuantity <= 0)
-            {
-                // No more buy needed, all remaining items available for get
-                adjustedGetItems.Add(item);
-                continue;
-            }
-
-            var quantityUsedForBuy = Math.Min(item.Quantity, remainingBuyQuantity);
-            remainingBuyQuantity -= quantityUsedForBuy;
-
-            var remainingQuantity = item.Quantity - quantityUsedForBuy;
-            if (remainingQuantity > 0)
-            {
-                adjustedGetItems.Add(new DiscountContextLineItem
-                {
-                    LineItemId = item.LineItemId,
-                    ProductId = item.ProductId,
-                    ProductRootId = item.ProductRootId,
-                    CollectionIds = item.CollectionIds,
-                    ProductFilterIds = item.ProductFilterIds,
-                    ProductTypeId = item.ProductTypeId,
-                    SupplierId = item.SupplierId,
-                    WarehouseId = item.WarehouseId,
-                    Sku = item.Sku,
-                    Quantity = remainingQuantity,
-                    UnitPrice = item.UnitPrice,
-                    LineTotal = remainingQuantity * item.UnitPrice
-                });
-            }
-        }
-
-        return adjustedGetItems;
-    }
-
-    private List<DiscountContextLineItem> SortBySelectionMethod(
+    private static List<DiscountContextLineItem> SortBySelectionMethod(
         List<DiscountContextLineItem> items,
         BuyXGetYSelectionMethod method)
     {
@@ -279,6 +329,7 @@ public class BuyXGetYCalculator(ICurrencyService currencyService) : IBuyXGetYCal
     private List<DiscountedLineItem> ApplyDiscount(
         List<DiscountContextLineItem> sortedItems,
         int maxDiscountableQuantity,
+        Discount discount,
         DiscountBuyXGetYConfig config,
         string currencyCode)
     {
@@ -301,23 +352,53 @@ public class BuyXGetYCalculator(ICurrencyService currencyService) : IBuyXGetYCal
             var quantityToDiscount = Math.Min(item.Quantity, remainingQuantityToDiscount);
             remainingQuantityToDiscount -= quantityToDiscount;
 
-            // Calculate discount per unit based on value type
             decimal discountPerUnit;
-            if (config.GetValueType == DiscountValueType.Percentage)
+            decimal totalDiscount;
+            if (discount.ApplyAfterTax)
             {
-                discountPerUnit = currencyService.Round(item.UnitPrice * (config.GetValue / 100m), currencyCode);
+                var taxMultiplier = item.IsTaxable && item.TaxRate > 0
+                    ? 1m + (item.TaxRate / 100m)
+                    : 1m;
+                var unitPriceIncludingTax = currencyService.Round(item.UnitPrice * taxMultiplier, currencyCode);
+
+                var discountPerUnitIncludingTax = config.GetValueType switch
+                {
+                    DiscountValueType.Percentage =>
+                        currencyService.Round(unitPriceIncludingTax * (config.GetValue / 100m), currencyCode),
+                    DiscountValueType.FixedAmount =>
+                        Math.Min(config.GetValue, unitPriceIncludingTax),
+                    _ => unitPriceIncludingTax
+                };
+
+                var totalDiscountIncludingTax = discountPerUnitIncludingTax * quantityToDiscount;
+                var lineCap = currencyService.Round(item.UnitPrice * quantityToDiscount, currencyCode);
+                totalDiscount = Math.Clamp(
+                    currencyService.Round(totalDiscountIncludingTax / taxMultiplier, currencyCode),
+                    0m,
+                    lineCap);
+                discountPerUnit = quantityToDiscount > 0
+                    ? Math.Clamp(currencyService.Round(totalDiscount / quantityToDiscount, currencyCode), 0m, item.UnitPrice)
+                    : 0m;
+            }
+            else if (config.GetValueType == DiscountValueType.Percentage)
+            {
+                discountPerUnit = Math.Clamp(
+                    currencyService.Round(item.UnitPrice * (config.GetValue / 100m), currencyCode),
+                    0m,
+                    item.UnitPrice);
+                totalDiscount = currencyService.Round(discountPerUnit * quantityToDiscount, currencyCode);
             }
             else if (config.GetValueType == DiscountValueType.FixedAmount)
             {
                 // Fixed amount cannot exceed item price
-                discountPerUnit = Math.Min(config.GetValue, item.UnitPrice);
+                discountPerUnit = Math.Clamp(config.GetValue, 0m, item.UnitPrice);
+                totalDiscount = currencyService.Round(discountPerUnit * quantityToDiscount, currencyCode);
             }
             else // Free
             {
                 discountPerUnit = item.UnitPrice;
+                totalDiscount = currencyService.Round(discountPerUnit * quantityToDiscount, currencyCode);
             }
-
-            var totalDiscount = currencyService.Round(discountPerUnit * quantityToDiscount, currencyCode);
 
             discountedItems.Add(new DiscountedLineItem
             {
@@ -327,7 +408,7 @@ public class BuyXGetYCalculator(ICurrencyService currencyService) : IBuyXGetYCal
                 DiscountPerUnit = discountPerUnit,
                 TotalDiscount = totalDiscount,
                 OriginalUnitPrice = item.UnitPrice,
-                DiscountedUnitPrice = item.UnitPrice - discountPerUnit
+                DiscountedUnitPrice = Math.Max(0m, item.UnitPrice - discountPerUnit)
             });
         }
 

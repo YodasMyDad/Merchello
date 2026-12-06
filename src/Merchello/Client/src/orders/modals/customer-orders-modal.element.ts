@@ -2,10 +2,12 @@ import { html, css, nothing } from "@umbraco-cms/backoffice/external/lit";
 import { customElement, state } from "@umbraco-cms/backoffice/external/lit";
 import { UmbModalBaseElement } from "@umbraco-cms/backoffice/modal";
 import { UMB_MODAL_MANAGER_CONTEXT, type UmbModalManagerContext } from "@umbraco-cms/backoffice/modal";
+import { UMB_NOTIFICATION_CONTEXT, type UmbNotificationContext } from "@umbraco-cms/backoffice/notification";
 import { MerchelloApi } from "@api/merchello-api.js";
 import { getCurrencyCode } from "@api/store-settings.js";
 import type { OrderListItemDto } from "@orders/types/order.types.js";
 import { COMPACT_ORDER_COLUMNS } from "@orders/types/order.types.js";
+import type { OutstandingBalanceDto } from "@outstanding/types/outstanding.types.js";
 import "@orders/components/order-table.element.js";
 import type { OrderClickEventDetail } from "@orders/components/order-table.element.js";
 import "@shared/components/merchello-empty-state.element.js";
@@ -19,36 +21,27 @@ import type {
 import { MERCHELLO_GENERATE_STATEMENT_MODAL } from "@orders/modals/generate-statement-modal.token.js";
 import { modalLayoutStyles } from "@shared/styles/modal-layout.styles.js";
 
-interface OutstandingBalance {
-  totalOutstanding: number;
-  totalOverdue: number;
-  invoiceCount: number;
-  overdueCount: number;
-  nextDueDate: string | null;
-  currencyCode: string;
-  creditLimit: number | null;
-  creditLimitExceeded: boolean;
-  availableCredit: number | null;
-  creditUtilizationPercent: number | null;
-}
-
 @customElement("merchello-customer-orders-modal")
 export class MerchelloCustomerOrdersModalElement extends UmbModalBaseElement<
   CustomerOrdersModalData,
   CustomerOrdersModalValue
 > {
   #modalManager?: UmbModalManagerContext;
+  #notificationContext?: UmbNotificationContext;
 
   constructor() {
     super();
     this.consumeContext(UMB_MODAL_MANAGER_CONTEXT, (context) => {
       this.#modalManager = context;
     });
+    this.consumeContext(UMB_NOTIFICATION_CONTEXT, (context) => {
+      this.#notificationContext = context;
+    });
   }
 
   @state() private _orders: OrderListItemDto[] = [];
   @state() private _segments: CustomerSegmentBadgeDto[] = [];
-  @state() private _outstandingBalance: OutstandingBalance | null = null;
+  @state() private _outstandingBalance: OutstandingBalanceDto | null = null;
   @state() private _isLoading = true;
   @state() private _errorMessage: string | null = null;
 
@@ -80,6 +73,8 @@ export class MerchelloCustomerOrdersModalElement extends UmbModalBaseElement<
         : Promise.resolve({ data: null, error: null }),
     ]);
 
+    if (!this.isConnected) return;
+
     if (ordersResult.error) {
       this._errorMessage = ordersResult.error.message;
       this._isLoading = false;
@@ -104,6 +99,11 @@ export class MerchelloCustomerOrdersModalElement extends UmbModalBaseElement<
     navigateToOrderDetail(e.detail.orderId);
   }
 
+  private _handleOrderLinkClick(e: CustomEvent<OrderClickEventDetail>): void {
+    e.preventDefault();
+    this._handleOrderClick(e);
+  }
+
   private _handleClose(): void {
     this.value = { navigatedToOrder: false };
     this.modalContext?.reject();
@@ -112,7 +112,10 @@ export class MerchelloCustomerOrdersModalElement extends UmbModalBaseElement<
   private _handleViewOutstanding(): void {
     this.value = { navigatedToOrder: false };
     this.modalContext?.submit();
-    navigateToOutstandingList();
+    navigateToOutstandingList({
+      customerId: this.data?.customerId,
+      accountCustomersOnly: false,
+    });
   }
 
   private async _handleGenerateStatement(): Promise<void> {
@@ -127,7 +130,17 @@ export class MerchelloCustomerOrdersModalElement extends UmbModalBaseElement<
       },
     });
 
-    await modalContext?.onSubmit();
+    const result = await modalContext?.onSubmit().catch(() => undefined);
+    if (!this.isConnected) return;
+
+    if (result?.downloaded) {
+      this.#notificationContext?.peek("positive", {
+        data: {
+          headline: "Statement generated",
+          message: `PDF statement downloaded for ${this.data?.customerName ?? "customer"}.`,
+        },
+      });
+    }
   }
 
   private _renderLoadingState(): unknown {
@@ -136,9 +149,16 @@ export class MerchelloCustomerOrdersModalElement extends UmbModalBaseElement<
 
   private _renderErrorState(): unknown {
     return html`
-      <div class="error-message">
+      <div class="error-message" role="alert">
         <uui-icon name="icon-alert"></uui-icon>
-        ${this._errorMessage}
+        <span>${this._errorMessage}</span>
+        ${this.data?.email
+          ? html`
+              <uui-button look="secondary" compact label="Retry" @click=${this._loadData}>
+                Retry
+              </uui-button>
+            `
+          : nothing}
       </div>
     `;
   }
@@ -159,6 +179,7 @@ export class MerchelloCustomerOrdersModalElement extends UmbModalBaseElement<
         .orders=${this._orders}
         .columns=${COMPACT_ORDER_COLUMNS}
         @order-click=${this._handleOrderClick}
+        @order-link-click=${this._handleOrderLinkClick}
       ></merchello-order-table>
     `;
   }
@@ -246,7 +267,8 @@ export class MerchelloCustomerOrdersModalElement extends UmbModalBaseElement<
           ${balance.invoiceCount > 0
             ? html`
                 <uui-button
-                  look="placeholder"
+                  look="secondary"
+                  label="View Outstanding Invoices"
                   class="account-summary__action"
                   @click=${this._handleViewOutstanding}
                 >
@@ -256,7 +278,8 @@ export class MerchelloCustomerOrdersModalElement extends UmbModalBaseElement<
               `
             : nothing}
           <uui-button
-            look="outline"
+            look="secondary"
+            label="Generate Statement"
             class="account-summary__action"
             @click=${this._handleGenerateStatement}
           >
@@ -336,6 +359,10 @@ export class MerchelloCustomerOrdersModalElement extends UmbModalBaseElement<
       background: var(--uui-color-danger-standalone);
       color: var(--uui-color-danger-contrast);
       border-radius: var(--uui-border-radius);
+    }
+
+    .error-message span {
+      flex: 1;
     }
 
     [slot="actions"] {
@@ -418,7 +445,7 @@ export class MerchelloCustomerOrdersModalElement extends UmbModalBaseElement<
     }
 
     .account-summary__header uui-icon {
-      color: var(--uui-color-warning);
+      color: var(--merchello-color-warning-status-background, #8a6500);
     }
 
     .account-summary__stats {
@@ -447,7 +474,7 @@ export class MerchelloCustomerOrdersModalElement extends UmbModalBaseElement<
     }
 
     .account-stat__value.has-overdue {
-      color: var(--uui-color-warning);
+      color: var(--merchello-color-warning-status-background, #8a6500);
     }
 
     .account-stat__value--danger {

@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Security.Cryptography;
 using System.Text;
 using Merchello.Core.Accounting.Extensions;
@@ -8,6 +9,7 @@ using Merchello.Core.Locality.Models;
 using Merchello.Core.Products.Models;
 using Merchello.Core.Products.Extensions;
 using Merchello.Core.Caching.Services.Interfaces;
+using Merchello.Core.Settings.Services.Interfaces;
 using Merchello.Core.Shipping.Models;
 using Merchello.Core.Shipping.Extensions;
 using Merchello.Core.Shipping.Providers;
@@ -32,11 +34,41 @@ public class ShippingQuoteService(
     ICacheService cacheService,
     IOptions<MerchelloSettings> settings,
     ICurrencyService currencyService,
-    ILogger<ShippingQuoteService> logger) : IShippingQuoteService
+    ILogger<ShippingQuoteService> logger,
+    IMerchelloStoreSettingsService? storeSettingsService = null) : IShippingQuoteService
 {
     private static readonly TimeSpan _quoteCacheTtl = TimeSpan.FromMinutes(10);
     private readonly MerchelloSettings _settings = settings.Value;
     private readonly ICurrencyService _currencyService = currencyService;
+    private readonly IMerchelloStoreSettingsService? _storeSettingsService = storeSettingsService;
+
+    private async Task<string> GetStoreCurrencyCodeAsync(CancellationToken ct)
+    {
+        if (_storeSettingsService == null)
+        {
+            return _settings.StoreCurrencyCode;
+        }
+
+        var runtime = await _storeSettingsService.GetRuntimeSettingsAsync(ct);
+        return runtime.Merchello.StoreCurrencyCode;
+    }
+
+    private string GetStoreCurrencyCodeSync()
+    {
+        if (_storeSettingsService == null)
+        {
+            return _settings.StoreCurrencyCode;
+        }
+
+        try
+        {
+            return _storeSettingsService.GetRuntimeSettings().Merchello.StoreCurrencyCode;
+        }
+        catch
+        {
+            return _settings.StoreCurrencyCode;
+        }
+    }
 
     public async Task<IReadOnlyCollection<ShippingRateQuote>> GetQuotesAsync(
         Basket basket,
@@ -57,7 +89,10 @@ public class ShippingQuoteService(
         }
 
         // Build cache key from basket contents and destination
-        var cacheKey = BuildCacheKey(basket, countryCode, regionCode);
+        var effectiveCurrency = !string.IsNullOrWhiteSpace(request.CurrencyCode)
+            ? request.CurrencyCode
+            : await GetStoreCurrencyCodeAsync(cancellationToken);
+        var cacheKey = BuildCacheKey(basket, countryCode, regionCode, effectiveCurrency);
 
         var quotes = await cacheService.GetOrCreateAsync(
             cacheKey,
@@ -217,7 +252,7 @@ public class ShippingQuoteService(
         return $"{Constants.CacheKeys.ShippingQuotePrefix}wh:{warehouseId}:{destination}:{currency}:{packagesHash}";
     }
 
-    private string BuildCacheKey(Basket basket, string countryCode, string? regionCode)
+    private string BuildCacheKey(Basket basket, string countryCode, string? regionCode, string? currencyCode)
     {
         // Create a deterministic key based on basket contents and destination
         var productIds = string.Join("-", basket.LineItems
@@ -235,7 +270,13 @@ public class ShippingQuoteService(
             ? countryCode
             : $"{countryCode}-{regionCode}";
 
-        var currency = _settings.StoreCurrencyCode;
+        var postalCode = basket.ShippingAddress?.PostalCode?.Trim().ToUpperInvariant();
+        if (!string.IsNullOrEmpty(postalCode))
+        {
+            destination = $"{destination}-{postalCode}";
+        }
+
+        var currency = string.IsNullOrWhiteSpace(currencyCode) ? _settings.StoreCurrencyCode : currencyCode;
 
         // Hash the product and addon IDs to keep key under HybridCache's 1024 char limit
         var contentHash = Convert.ToHexString(
@@ -251,17 +292,18 @@ public class ShippingQuoteService(
         IReadOnlyCollection<RegisteredShippingProvider> providers = await providerRegistry.GetEnabledProvidersAsync(cancellationToken);
         List<ShippingRateQuote> quotes = [];
 
-        // Collect all shipping options from all items in the request
+        // Collect all unique shipping options from all items in the request
         var allOptions = request.Items
             .Where(i => i.ProductSnapshot?.ShippingOptions != null)
             .SelectMany(i => i.ProductSnapshot!.ShippingOptions)
             .Where(o => o.CanShipToDestination)
+            .DistinctBy(o => o.Id)
             .ToList();
 
-        // Group shipping options by provider key
+        // Group shipping options by provider key (case-insensitive)
         var optionsByProvider = allOptions
-            .GroupBy(o => o.ProviderKey)
-            .ToDictionary(g => g.Key, g => g.ToList());
+            .GroupBy(o => o.ProviderKey, StringComparer.OrdinalIgnoreCase)
+            .ToDictionary(g => g.Key, g => g.ToList(), StringComparer.OrdinalIgnoreCase);
 
         foreach (var provider in providers)
         {
@@ -282,7 +324,7 @@ public class ShippingQuoteService(
                     var serviceTypes = providerOptions
                         .Where(o => !string.IsNullOrEmpty(o.ServiceType))
                         .Select(o => o.ServiceType!)
-                        .Distinct()
+                        .Distinct(StringComparer.OrdinalIgnoreCase)
                         .ToList();
 
                     if (serviceTypes.Count > 0)
@@ -386,12 +428,14 @@ public class ShippingQuoteService(
             }
 
             var markup = config.GetMarkupForService(sl.ServiceCode);
-            if (markup > 0m)
+            if (markup != 0m)
             {
-                var markedUpCost = sl.TotalCost * (1 + (markup / 100m));
+                var markedUpCost = Math.Max(0m, sl.TotalCost * (1m + (markup / 100m)));
                 var roundingCurrency = !string.IsNullOrWhiteSpace(sl.CurrencyCode)
                     ? sl.CurrencyCode
-                    : request.CurrencyCode ?? _settings.StoreCurrencyCode;
+                    : !string.IsNullOrWhiteSpace(request.CurrencyCode)
+                        ? request.CurrencyCode
+                        : GetStoreCurrencyCodeSync();
                 filteredLevels.Add(new ShippingServiceLevel
                 {
                     ServiceCode = sl.ServiceCode,
@@ -449,9 +493,13 @@ public class ShippingQuoteService(
         {
             return (new ShippingQuoteRequest
             {
+                BasketId = basket.Id,
                 CountryCode = countryCode,
                 RegionCode = regionCode,
-                CurrencyCode = _settings.StoreCurrencyCode,
+                PostalCode = basket.ShippingAddress?.PostalCode,
+                City = basket.ShippingAddress?.TownCity,
+                DestinationAddress = basket.ShippingAddress,
+                CurrencyCode = await GetStoreCurrencyCodeAsync(cancellationToken),
                 Items = Array.Empty<ShippingQuoteItem>(),
                 Packages = Array.Empty<ShipmentPackage>()
             }, errors);
@@ -538,7 +586,10 @@ public class ShippingQuoteService(
             BasketId = basket.Id,
             CountryCode = countryCode,
             RegionCode = regionCode,
-            CurrencyCode = _settings.StoreCurrencyCode,
+            PostalCode = basket.ShippingAddress?.PostalCode,
+            City = basket.ShippingAddress?.TownCity,
+            DestinationAddress = basket.ShippingAddress,
+            CurrencyCode = await GetStoreCurrencyCodeAsync(cancellationToken),
             ItemsSubtotal = subtotal,
             Items = items,
             Packages = packages
@@ -708,7 +759,7 @@ public class ShippingQuoteService(
     {
         if (!extendedData.TryGetValue(key, out var value))
             return 0m;
-        try { return Convert.ToDecimal(value.UnwrapJsonElement()); }
+        try { return Convert.ToDecimal(value.UnwrapJsonElement(), CultureInfo.InvariantCulture); }
         catch { return 0m; }
     }
 

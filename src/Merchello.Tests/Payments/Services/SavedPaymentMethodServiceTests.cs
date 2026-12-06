@@ -381,7 +381,7 @@ public class SavedPaymentMethodServiceTests : IClassFixture<ServiceTestFixture>
 
         var dataBuilder = _fixture.CreateDataBuilder();
         var customer = dataBuilder.CreateCustomer();
-        var invoice = dataBuilder.CreateInvoice(total: 42m);
+        var invoice = dataBuilder.CreateInvoice(total: 42m, customer: customer);
         var method = dataBuilder.CreateSavedPaymentMethod(customer, providerAlias: providerAlias);
         await dataBuilder.SaveChangesAsync();
         _fixture.DbContext.ChangeTracker.Clear();
@@ -445,7 +445,7 @@ public class SavedPaymentMethodServiceTests : IClassFixture<ServiceTestFixture>
 
         var dataBuilder = _fixture.CreateDataBuilder();
         var customer = dataBuilder.CreateCustomer();
-        var invoice = dataBuilder.CreateInvoice(total: 42m);
+        var invoice = dataBuilder.CreateInvoice(total: 42m, customer: customer);
         var method = dataBuilder.CreateSavedPaymentMethod(customer, providerAlias: providerAlias);
         await dataBuilder.SaveChangesAsync();
         _fixture.DbContext.ChangeTracker.Clear();
@@ -493,6 +493,7 @@ public class SavedPaymentMethodServiceTests : IClassFixture<ServiceTestFixture>
         });
 
         // Assert
+        result.Success.ShouldBeFalse();
         result.ResultObject.ShouldNotBeNull();
         result.ResultObject.Success.ShouldBeFalse();
         idempotencyMock.Verify(x => x.CachePaymentResult(It.IsAny<string>(), It.IsAny<PaymentResult>()), Times.Never);

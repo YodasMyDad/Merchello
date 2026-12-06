@@ -1,62 +1,59 @@
 # Warehouses
 
-Warehouses represent physical locations where products are stored and shipped from. They are configured in the Merchello backoffice and define shipping origins, service regions (which countries/states they can ship to), and per-variant stock levels.
-
-Warehouses drive two storefront behaviours: they determine which shipping options are available for the customer's location, and they control product availability based on reachable stock.
+Warehouses represent physical storage and dispatch locations. They define shipping origins, eligible delivery regions, per-variant inventory, and optional per-warehouse fulfilment/shipping overrides.
 
 ## The Warehouse Model
 
 Source: [Warehouse.cs](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Warehouses/Models/Warehouse.cs)
 
-A warehouse has an origin address (used as the shipping "ship-from"), a collection of service regions, and a `SupplierId` in multi-vendor setups.
-
-Key fields:
-
-- `Name` -- internal label.
-- `Address` -- owned `Address` type used as the shipping origin (see [Countries and Regions](./countries-and-regions.md)).
-- `ServiceRegions` -- the list of countries/regions this warehouse will ship to.
-- `SupplierId` -- optional link to a [supplier](./suppliers.md) for vendor-based order grouping.
+| Property | Purpose |
+| --- | --- |
+| `Name`, `Code` | Internal label and reference code (e.g. `UK-FC-01`). |
+| `Address` | Owned `Address` used as the shipping "ship-from" origin. |
+| `ServiceRegions` | JSON-stored list of `WarehouseServiceRegion` entries defining where the warehouse ships. |
+| `ShippingOptions` | Flat-rate shipping options attached to this warehouse. |
+| `ProviderConfigs` | JSON-stored `WarehouseProviderConfig` list (markups, days overrides, service exclusions for dynamic carriers). |
+| `SupplierId` | Optional owning [supplier](./suppliers.md). |
+| `FulfilmentProviderConfigurationId` | Optional fulfilment provider override (overrides the supplier's default). |
 
 ## Service Regions
 
-A warehouse can ship to any number of countries and regions. Each entry is a `WarehouseServiceRegion`:
+Source: [WarehouseServiceRegion.cs](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Warehouses/Models/WarehouseServiceRegion.cs)
 
 ```csharp
 public class WarehouseServiceRegion
 {
-    public string CountryCode { get; set; }   // "US", "GB", or "*" for all countries
-    public string? RegionCode { get; set; }   // "CA", "ENG", or null for the whole country
-    public bool IsExcluded { get; set; }      // true = explicitly cannot ship here
+    public string CountryCode { get; set; } = null!; // "US", "GB", or "*" for all countries
+    public string? RegionCode { get; set; }          // ISO 3166-2 suffix (e.g. "CA", "NIR") or null
+    public bool IsExcluded { get; set; }             // true = explicitly cannot ship here
 }
 ```
 
-Source: [WarehouseServiceRegion.cs](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Warehouses/Models/WarehouseServiceRegion.cs)
+Resolution rules in `Warehouse.CanServeRegion(countryCode, regionCode)`:
 
-Country codes use ISO 3166-1 alpha-2 (e.g. `"GB"`) and region codes use the ISO 3166-2 suffix (e.g. `"CA"`, not `"US-CA"`). Use `"*"` as a wildcard country to service everywhere with optional exclusions.
+- **Empty `ServiceRegions`:** serves everywhere.
+- **Specificity:** region-specific rules override country-level rules (e.g. `("GB", null, false)` + `("GB", "NIR", true)` serves Great Britain while excluding Northern Ireland).
+- **Wildcard:** combine `CountryCode = "*"` with `IsExcluded = true` entries to express "ship everywhere except X".
 
-> **Tip:** Regions are optional. Leave `RegionCode` null to service an entire country. Combine an include-all entry (`CountryCode = "*"`) with per-region exclusions (`IsExcluded = true`) to express "ship everywhere except X".
+## Warehouse Selection Priority (Invariant)
 
-## Warehouse Selection (Invariant)
+`WarehouseService.SelectWarehouseForProduct()` ([WarehouseService.cs](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Warehouses/Services/WarehouseService.cs#L35), [SelectWarehouseForProductParameters.cs](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Warehouses/Services/Parameters/SelectWarehouseForProductParameters.cs)) evaluates candidate warehouses in strict order:
 
-When multiple warehouses can fulfil an order, Merchello picks one using a strict priority order. This is the rule enforced in `WarehouseService.SelectWarehouseForProduct()` and must be preserved by any custom grouping strategy:
+1. **`ProductRootWarehouse.PriorityOrder`** — ascending priority of warehouses linked to the product root.
+2. **Service region eligibility** — `warehouse.CanServeRegion(countryCode, regionCode)` must be `true`.
+3. **Stock availability** — passes immediately when `TrackStock == false`; otherwise requires `Stock - ReservedStock >= quantity`.
 
-1. **`ProductRootWarehouse.Priority`** -- warehouses linked to the product root, ordered by priority.
-2. **Service region eligibility** -- the warehouse must be able to ship to the customer's country/region.
-3. **Stock availability** -- `Stock - ReservedStock >= requested quantity` at the selected warehouse.
+If no single eligible warehouse can fulfil the full quantity, Phase 2 allocates across multiple eligible warehouses with available stock (split proportionally in `DefaultOrderGroupingStrategy`). Custom `IOrderGroupingStrategy` implementations should preserve this priority order.
 
-Source: [WarehouseService.cs:35](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Warehouses/Services/WarehouseService.cs#L35), selection parameters in [SelectWarehouseForProductParameters.cs](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Warehouses/Services/Parameters/SelectWarehouseForProductParameters.cs).
+## Storefront & Checkout Impact
 
-See [Inventory and Stock](../products/inventory-and-stock.md) for the full stock lifecycle and [Products Overview](../products/products-overview.md) for how `ProductRootWarehouse` priority is set.
-
-## How Warehouses Drive the Storefront
-
-- **Product availability** -- `IStorefrontContextService.GetProductAvailabilityAsync()` only counts stock from warehouses whose service regions include the customer's location.
-- **Shipping options** -- the order grouping strategy picks a warehouse per line item, and shipping providers quote from that warehouse's origin address.
-- **Multi-vendor** -- when [vendor grouping](../shipping/order-grouping.md) is enabled, orders are split by the warehouse's `SupplierId`.
+- **Availability:** `IStorefrontContextService.GetProductAvailabilityAsync()` counts stock only from warehouses serving the customer's shipping location.
+- **Shipping quotes:** `DefaultOrderGroupingStrategy` groups items by warehouse + compatible shipping options and quotes live carriers from each warehouse's origin `Address`.
+- **Multi-vendor setups:** link warehouses to a `SupplierId` for supplier-scoped fulfilment defaults or custom vendor-based [order grouping](../shipping/order-grouping.md).
 
 ## Next Steps
 
-- [Product Availability](../storefront/product-availability.md) -- how stock and service regions affect what customers can buy.
-- [Inventory and Stock](../products/inventory-and-stock.md) -- the Reserve/Allocate/Release/Reverse lifecycle.
-- [Shipping Overview](../shipping/shipping-overview.md) -- how warehouse configuration drives shipping quotes.
-- [Suppliers](./suppliers.md) -- how warehouses relate to vendors in multi-supplier setups.
+- [Product Availability](../storefront/product-availability.md) — location-aware stock checks
+- [Inventory and Stock](../products/inventory-and-stock.md) — Reserve, Allocate, Release, Reverse lifecycle
+- [Shipping Overview](../shipping/shipping-overview.md) — flat-rate and live-rate shipping
+- [Suppliers](./suppliers.md) — supplier defaults and Supplier Direct fulfilment

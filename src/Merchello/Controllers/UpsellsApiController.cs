@@ -40,8 +40,8 @@ public class UpsellsApiController(
             Status = status,
             SearchTerm = search,
             DisplayLocation = displayLocation,
-            Page = page,
-            PageSize = pageSize,
+            Page = Math.Max(1, page),
+            PageSize = Math.Clamp(pageSize, 1, 200),
             OrderBy = orderBy,
             Descending = descending
         };
@@ -82,13 +82,8 @@ public class UpsellsApiController(
         var parameters = MapToCreateParameters(dto);
         var result = await upsellService.CreateAsync(parameters, ct);
 
-        if (!result.Success)
-        {
-            var errors = result.Messages
-                .Where(m => m.ResultMessageType == ResultMessageType.Error)
-                .Select(m => m.Message);
-            return BadRequest(new { errors });
-        }
+        if (CrudErrors(result) is { } error)
+            return error;
 
         var rule = await upsellService.GetByIdAsync(result.ResultObject!.Id, ct);
         var detailDto = await MapToDetailDtoAsync(rule!, ct);
@@ -105,13 +100,8 @@ public class UpsellsApiController(
         var parameters = MapToUpdateParameters(dto);
         var result = await upsellService.UpdateAsync(id, parameters, ct);
 
-        if (!result.Success)
-        {
-            var errors = result.Messages
-                .Where(m => m.ResultMessageType == ResultMessageType.Error)
-                .Select(m => m.Message);
-            return BadRequest(new { errors });
-        }
+        if (CrudErrors(result) is { } error)
+            return error;
 
         var rule = await upsellService.GetByIdAsync(id, ct);
         var detailDto = await MapToDetailDtoAsync(rule!, ct);
@@ -126,13 +116,8 @@ public class UpsellsApiController(
     {
         var result = await upsellService.DeleteAsync(id, ct);
 
-        if (!result.Success)
-        {
-            var errors = result.Messages
-                .Where(m => m.ResultMessageType == ResultMessageType.Error)
-                .Select(m => m.Message);
-            return BadRequest(new { errors });
-        }
+        if (CrudErrors(result) is { } error)
+            return error;
 
         return NoContent();
     }
@@ -149,13 +134,8 @@ public class UpsellsApiController(
     {
         var result = await upsellService.ActivateAsync(id, ct);
 
-        if (!result.Success)
-        {
-            var errors = result.Messages
-                .Where(m => m.ResultMessageType == ResultMessageType.Error)
-                .Select(m => m.Message);
-            return BadRequest(new { errors });
-        }
+        if (CrudErrors(result) is { } error)
+            return error;
 
         var rule = await upsellService.GetByIdAsync(id, ct);
         var detailDto = await MapToDetailDtoAsync(rule!, ct);
@@ -170,13 +150,8 @@ public class UpsellsApiController(
     {
         var result = await upsellService.DeactivateAsync(id, ct);
 
-        if (!result.Success)
-        {
-            var errors = result.Messages
-                .Where(m => m.ResultMessageType == ResultMessageType.Error)
-                .Select(m => m.Message);
-            return BadRequest(new { errors });
-        }
+        if (CrudErrors(result) is { } error)
+            return error;
 
         var rule = await upsellService.GetByIdAsync(id, ct);
         var detailDto = await MapToDetailDtoAsync(rule!, ct);
@@ -238,7 +213,7 @@ public class UpsellsApiController(
             {
                 StartDate = startDate,
                 EndDate = endDate,
-                TopN = topN
+                TopN = topN.HasValue ? Math.Clamp(topN.Value, 1, 100) : null
             }, ct);
     }
 
@@ -496,12 +471,10 @@ public class UpsellsApiController(
         if (ruleIds.Count == 0)
             return new Dictionary<Guid, EventSummary>();
 
-        var summaries = await analyticsService.GetSummaryAsync(new UpsellReportParameters { TopN = 100 }, ct);
+        var summaries = await analyticsService.GetSummariesByRuleIdsAsync(ruleIds, ct);
 
-        return summaries
-            .Where(s => ruleIds.Contains(s.Id))
-            .ToDictionary(
-                s => s.Id,
-                s => new EventSummary(s.Impressions, s.Clicks, s.Conversions, s.Revenue));
+        return summaries.ToDictionary(
+            kvp => kvp.Key,
+            kvp => new EventSummary(kvp.Value.Impressions, kvp.Value.Clicks, kvp.Value.Conversions, kvp.Value.Revenue));
     }
 }

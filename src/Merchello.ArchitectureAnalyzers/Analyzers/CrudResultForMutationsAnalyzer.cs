@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Collections.Immutable;
+using System.Linq;
 using Merchello.ArchitectureAnalyzers.Diagnostics;
 using Merchello.ArchitectureAnalyzers.Utilities;
 using Microsoft.CodeAnalysis;
@@ -70,7 +71,7 @@ public sealed class CrudResultForMutationsAnalyzer : DiagnosticAnalyzer
 
         context.ReportDiagnostic(Diagnostic.Create(
             DiagnosticDescriptors.CrudResultForMutations,
-            method.Locations[0],
+            method.Locations.FirstOrDefault() ?? Location.None,
             method.ToDisplayString()));
     }
 

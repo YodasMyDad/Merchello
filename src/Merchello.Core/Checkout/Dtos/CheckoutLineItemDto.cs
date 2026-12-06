@@ -8,6 +8,7 @@ namespace Merchello.Core.Checkout.Dtos;
 public class CheckoutLineItemDto
 {
     public Guid Id { get; set; }
+    public Guid? ProductId { get; set; }
     public string Sku { get; set; } = "";
 
     /// <summary>
@@ -50,4 +51,19 @@ public class CheckoutLineItemDto
     public string? DependantLineItemSku { get; set; }
     public string? ParentLineItemId { get; set; }
     public string? ImageUrl { get; set; }
+
+    /// <summary>
+    /// True when this discount line item represents a FreeShipping discount.
+    /// </summary>
+    public bool IsShippingDiscount { get; set; }
+
+    /// <summary>
+    /// True when this line item was automatically added by an upsell rule (e.g., package protection).
+    /// </summary>
+    public bool IsAutoAdded { get; set; }
+
+    /// <summary>
+    /// The upsell rule ID that auto-added this item, if applicable.
+    /// </summary>
+    public Guid? AutoAddedByUpsellRuleId { get; set; }
 }

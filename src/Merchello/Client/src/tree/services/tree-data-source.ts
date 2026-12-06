@@ -5,6 +5,7 @@ import type {
   UmbTreeRootItemsRequestArgs,
 } from "@umbraco-cms/backoffice/tree";
 import { UmbControllerBase } from "@umbraco-cms/backoffice/class-api";
+import { getStoreSettings } from "@api/store-settings.js";
 import type { MerchelloTreeItemModel } from '@tree/types/tree.types.js';
 import {
   MERCHELLO_ROOT_ENTITY_TYPE,
@@ -22,6 +23,7 @@ import {
   MERCHELLO_DISCOUNTS_ENTITY_TYPE,
   MERCHELLO_SUPPLIERS_ENTITY_TYPE,
   MERCHELLO_WAREHOUSES_ENTITY_TYPE,
+  MERCHELLO_SHIPPING_ENTITY_TYPE,
   MERCHELLO_EMAILS_ENTITY_TYPE,
   MERCHELLO_PROVIDERS_ENTITY_TYPE,
   MERCHELLO_WEBHOOKS_ENTITY_TYPE,
@@ -41,6 +43,45 @@ const PRODUCTS_ANCESTORS: MerchelloTreeItemModel["ancestors"] = [
 
 export class MerchelloTreeDataSource extends UmbControllerBase implements UmbTreeDataSource<MerchelloTreeItemModel> {
   async getRootItems(_args: UmbTreeRootItemsRequestArgs) {
+    const settings = await getStoreSettings();
+    const simpleMode = settings.isSimpleMode;
+
+    const logisticsItems: Array<MerchelloTreeItemModel> = simpleMode
+      ? [
+          {
+            entityType: MERCHELLO_SHIPPING_ENTITY_TYPE,
+            unique: "shipping",
+            name: "Shipping",
+            hasChildren: false,
+            isFolder: false,
+            icon: "icon-truck",
+            parent: { unique: null, entityType: MERCHELLO_ROOT_ENTITY_TYPE },
+            ancestors: [],
+          },
+        ]
+      : [
+          {
+            entityType: MERCHELLO_SUPPLIERS_ENTITY_TYPE,
+            unique: "suppliers",
+            name: "Suppliers",
+            hasChildren: false,
+            isFolder: false,
+            icon: "icon-truck",
+            parent: { unique: null, entityType: MERCHELLO_ROOT_ENTITY_TYPE },
+            ancestors: [],
+          },
+          {
+            entityType: MERCHELLO_WAREHOUSES_ENTITY_TYPE,
+            unique: "warehouses",
+            name: "Warehouses",
+            hasChildren: false,
+            isFolder: false,
+            icon: "icon-store",
+            parent: { unique: null, entityType: MERCHELLO_ROOT_ENTITY_TYPE },
+            ancestors: [],
+          },
+        ];
+
     const rootItems: Array<MerchelloTreeItemModel> = [
       {
         entityType: MERCHELLO_ORDERS_ENTITY_TYPE,
@@ -132,26 +173,7 @@ export class MerchelloTreeDataSource extends UmbControllerBase implements UmbTre
         parent: { unique: null, entityType: MERCHELLO_ROOT_ENTITY_TYPE },
         ancestors: [],
       },
-      {
-        entityType: MERCHELLO_SUPPLIERS_ENTITY_TYPE,
-        unique: "suppliers",
-        name: "Suppliers",
-        hasChildren: false,
-        isFolder: false,
-        icon: "icon-truck",
-        parent: { unique: null, entityType: MERCHELLO_ROOT_ENTITY_TYPE },
-        ancestors: [],
-      },
-      {
-        entityType: MERCHELLO_WAREHOUSES_ENTITY_TYPE,
-        unique: "warehouses",
-        name: "Warehouses",
-        hasChildren: false,
-        isFolder: false,
-        icon: "icon-store",
-        parent: { unique: null, entityType: MERCHELLO_ROOT_ENTITY_TYPE },
-        ancestors: [],
-      },
+      ...logisticsItems,
       {
         entityType: MERCHELLO_EMAILS_ENTITY_TYPE,
         unique: "emails",

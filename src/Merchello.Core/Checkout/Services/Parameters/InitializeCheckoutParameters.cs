@@ -23,6 +23,11 @@ public class InitializeCheckoutParameters
     public string? StateCode { get; init; }
 
     /// <summary>
+    /// Shipping postal/ZIP code (optional) for postcode rule evaluation and live carrier rates.
+    /// </summary>
+    public string? PostalCode { get; init; }
+
+    /// <summary>
     /// Whether to auto-select a shipping option for each group using the configured strategy.
     /// </summary>
     public bool AutoSelectShipping { get; init; } = true;

@@ -1,0 +1,189 @@
+using Merchello.Core.Accounting.Handlers.Interfaces;
+using Merchello.Core.Accounting.Models;
+using Merchello.Core.Accounting.Services.Interfaces;
+using Merchello.Core.Data;
+using Merchello.Core.Products.Services.Interfaces;
+using Merchello.Core.Shared.Extensions;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Logging;
+using Umbraco.Cms.Persistence.EFCore.Scoping;
+
+namespace Merchello.Core.Accounting.Services;
+
+/// <summary>
+/// Cancels stale unpaid pre-payment checkout ghost invoices and releases their reserved stock.
+/// </summary>
+public class UnpaidInvoiceExpirationService(
+    IEFCoreScopeProvider<MerchelloDbContext> efCoreScopeProvider,
+    IInventoryService inventoryService,
+    IOrderStatusHandler statusHandler,
+    ILogger<UnpaidInvoiceExpirationService> logger) : IUnpaidInvoiceExpirationService
+{
+    private const int BatchSize = 100;
+    private const string NotificationsPublishedKey = "NotificationsPublished";
+    private const string ExpirationReason = "Expired unpaid checkout invoice";
+
+    /// <inheritdoc />
+    public async Task<int> ExpireUnpaidCheckoutInvoicesAsync(
+        TimeSpan maxAge,
+        CancellationToken cancellationToken = default)
+    {
+        if (maxAge <= TimeSpan.Zero)
+        {
+            return 0;
+        }
+
+        var now = DateTime.UtcNow;
+        var cutoffUtc = now - maxAge;
+
+        using var scope = efCoreScopeProvider.CreateScope();
+        var expiredCount = await scope.ExecuteWithContextAsync(async db =>
+        {
+            var candidates = await db.Invoices
+                .Include(i => i.Payments)
+                .Include(i => i.Orders!)
+                    .ThenInclude(o => o.LineItems)
+                .Where(i => i.BasketId != null &&
+                            !i.IsDeleted &&
+                            !i.IsCancelled &&
+                            i.DateCreated < cutoffUtc &&
+                            (i.PurchaseOrder == null || i.PurchaseOrder == "") &&
+                            !i.Payments!.Any())
+                .OrderBy(i => i.DateCreated)
+                .Take(BatchSize)
+                .ToListAsync(cancellationToken);
+
+            if (candidates.Count == 0)
+            {
+                return 0;
+            }
+
+            var cancelledCount = 0;
+
+            foreach (var invoice in candidates)
+            {
+                // Defense in depth: never touch confirmed invoices whose deferred notifications were already published
+                // (e.g. Purchase Orders or accepted offline/redirect orders).
+                if (invoice.ExtendedData.ContainsKey(NotificationsPublishedKey))
+                {
+                    continue;
+                }
+
+                // Defense in depth: double check payments collection and PO number in memory
+                if (invoice.Payments is { Count: > 0 } || !string.IsNullOrWhiteSpace(invoice.PurchaseOrder))
+                {
+                    continue;
+                }
+
+                var activeOrders = (invoice.Orders ?? [])
+                    .Where(o => o.Status != OrderStatus.Cancelled)
+                    .ToList();
+
+                if (activeOrders.Any(o => o.Status is OrderStatus.Shipped or OrderStatus.PartiallyShipped or OrderStatus.Completed))
+                {
+                    logger.LogWarning(
+                        "Skipping expiration for unpaid invoice {InvoiceId}: contains shipped/partially shipped/completed orders.",
+                        invoice.Id);
+                    continue;
+                }
+
+                var canCancelAll = true;
+                foreach (var order in activeOrders)
+                {
+                    if (!await statusHandler.CanTransitionAsync(order, OrderStatus.Cancelled, cancellationToken))
+                    {
+                        logger.LogWarning(
+                            "Skipping expiration for unpaid invoice {InvoiceId}: order {OrderId} cannot transition to Cancelled.",
+                            invoice.Id,
+                            order.Id);
+                        canCancelAll = false;
+                        break;
+                    }
+                }
+
+                if (!canCancelAll)
+                {
+                    continue;
+                }
+
+                foreach (var order in activeOrders)
+                {
+                    foreach (var lineItem in (order.LineItems ?? []).Where(li => li.ProductId.HasValue && !IsDigitalLineItem(li)))
+                    {
+                        var releaseResult = await inventoryService.ReleaseReservationAsync(
+                            lineItem.ProductId!.Value,
+                            order.WarehouseId,
+                            lineItem.Quantity,
+                            cancellationToken);
+
+                        if (!releaseResult.ResultObject)
+                        {
+                            logger.LogWarning(
+                                "Failed to release reservation while expiring unpaid invoice {InvoiceId}, order {OrderId}, line item {LineItemId}.",
+                                invoice.Id,
+                                order.Id,
+                                lineItem.Id);
+                        }
+                    }
+
+                    var oldStatus = order.Status;
+                    await statusHandler.OnStatusChangingAsync(order, oldStatus, OrderStatus.Cancelled, cancellationToken);
+                    order.Status = OrderStatus.Cancelled;
+                    order.CancellationReason = ExpirationReason;
+                    order.DateUpdated = now;
+                    await statusHandler.OnStatusChangedAsync(order, oldStatus, OrderStatus.Cancelled, cancellationToken);
+                }
+
+                invoice.IsCancelled = true;
+                invoice.DateCancelled = now;
+                invoice.CancellationReason = ExpirationReason;
+                invoice.CancelledBy = "System";
+                invoice.DateUpdated = now;
+                invoice.Notes.Add(new InvoiceNote
+                {
+                    DateCreated = now,
+                    Author = "System",
+                    VisibleToCustomer = false,
+                    Description = $"Automatically cancelled unpaid checkout invoice after {Math.Round(maxAge.TotalHours, 1):0.#} hour(s) without payment."
+                });
+
+                cancelledCount++;
+            }
+
+            if (cancelledCount > 0)
+            {
+                await db.SaveChangesAsync(cancellationToken);
+            }
+
+            return cancelledCount;
+        });
+
+        scope.Complete();
+
+        if (expiredCount > 0)
+        {
+            logger.LogInformation(
+                "Expired {Count} stale unpaid checkout invoice(s) older than {MaxAgeHours:0.#} hour(s) and released reserved inventory.",
+                expiredCount,
+                maxAge.TotalHours);
+        }
+
+        return expiredCount;
+    }
+
+    private static bool IsDigitalLineItem(LineItem lineItem)
+    {
+        if (!lineItem.ExtendedData.TryGetValue("IsDigital", out var value))
+        {
+            return false;
+        }
+
+        var unwrapped = value.UnwrapJsonElement();
+        return unwrapped switch
+        {
+            bool b => b,
+            string s => bool.TryParse(s, out var parsed) && parsed,
+            _ => false
+        };
+    }
+}

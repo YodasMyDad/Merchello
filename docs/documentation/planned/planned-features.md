@@ -1,307 +1,73 @@
 # Planned Features
 
-Merchello includes database tables and entity models for several features that are not yet fully implemented. These are scaffolded and ready for development but do not yet have service layers, API endpoints, or backoffice UI.
+Merchello scaffolds **10 EF Core tables and domain models** in [`MerchelloDbContext`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Data/Context/MerchelloDbContext.cs) for roadmap features that do not yet have service layers, API controllers, or backoffice UI. Design specs live in [`docs/future/`](https://github.com/YodasMyDad/Merchello/tree/main/docs/future).
 
-This page documents what exists, what the intended functionality is, and what you should know if you are planning to contribute to or extend these features.
-
-> **Note:** These features have database tables created via EF Core migrations. The models are mapped and registered in `MerchelloDbContext`. What is missing is the service layer, API controllers, and backoffice UI.
-
----
+!!! note "Current status"
+    All entities below have EF Core mappings and migrations (SQLite + SQL Server), but no runtime services, API endpoints, or UI yet.
 
 ## Gift Cards
 
-**Status:** Database tables and models exist. No services, API, or UI.
+Digital, physical, and store-credit gift cards with balance tracking and transaction history.
 
-Gift cards support both digital and physical card types, with balance tracking and a full transaction history.
-
-### Models
-
-**GiftCard** -- the main entity:
-
-| Property | Type | Description |
-|---|---|---|
-| `Code` | `string` | Unique gift card code |
-| `Pin` | `string?` | Optional PIN for additional security |
-| `CardType` | `GiftCardType` | Digital, Physical, or StoreCredit |
-| `InitialBalance` | `decimal` | Original loaded amount |
-| `CurrentBalance` | `decimal` | Remaining balance |
-| `CurrencyCode` | `string` | Currency of the balance |
-| `Status` | `GiftCardStatus` | Current status |
-| `IsReloadable` | `bool` | Whether additional funds can be added |
-| `PurchasedByCustomerId` | `Guid?` | Who bought it |
-| `IssuedToCustomerId` | `Guid?` | Who it was issued to |
-| `RecipientEmail` | `string?` | Email for digital delivery |
-| `RecipientName` | `string?` | Recipient name |
-| `PersonalMessage` | `string?` | Gift message |
-| `SourceInvoiceId` | `Guid?` | Invoice from which the card was purchased |
-| `ActivationDate` | `DateTime?` | When the card becomes usable |
-| `ExpirationDate` | `DateTime?` | When the card expires |
-| `PhysicalCardNumber` | `string?` | For physical cards |
-| `BatchNumber` | `string?` | For bulk card generation |
-
-**GiftCardStatus:**
-
-| Value | Meaning |
-|---|---|
-| `Inactive` | Created but not yet activated |
-| `Active` | Ready to use |
-| `Depleted` | Balance is zero |
-| `Expired` | Past expiration date |
-| `Suspended` | Temporarily disabled (e.g., suspected fraud) |
-| `Cancelled` | Permanently disabled |
-
-**GiftCardType:**
-
-| Value | Description |
-|---|---|
-| `Digital` | Delivered via email with a code |
-| `Physical` | A physical card with printed code |
-| `StoreCredit` | Store credit issued as a gift card (e.g., for returns) |
-
-**GiftCardTransaction** -- tracks all balance changes:
-
-| Property | Type | Description |
-|---|---|---|
-| `TransactionType` | `GiftCardTransactionType` | What happened |
-| `Amount` | `decimal` | Transaction amount |
-| `BalanceAfter` | `decimal` | Balance after this transaction |
-| `InvoiceId` | `Guid?` | Related invoice (for redemption) |
-| `PaymentId` | `Guid?` | Related payment |
-| `ReturnId` | `Guid?` | Related return (for refund-to-card) |
-| `Description` | `string?` | Human-readable description |
-| `PerformedBy` | `string?` | Who performed the action |
-
-**GiftCardTransactionType:**
-
-`Activation`, `Redemption`, `Reload`, `Refund`, `Adjustment`, `Expiration`, `Transfer`, `Cancellation`
-
-### Intended Functionality
-
-- Purchase gift cards as products during checkout
-- Email digital gift cards to recipients
-- Redeem gift cards as a payment method
-- Reload cards with additional funds
-- Issue store credit as gift cards (e.g., for returns)
-- Manage gift cards in the backoffice (balance lookup, adjustment, suspension)
-
----
+- **`GiftCard`** (`DbSet<GiftCard>`): `Code`, `Pin?`, `CardType`, `InitialBalance`, `CurrentBalance`, `CurrencyCode`, `Status`, `IsReloadable`, `PurchasedByCustomerId?`, `IssuedToCustomerId?`, `RecipientEmail?`, `RecipientName?`, `PersonalMessage?`, `SourceInvoiceId?`, `SourceLineItemId?`, `ActivationDate?`, `ExpirationDate?`, `PhysicalCardNumber?`, `BatchNumber?`, `ExtendedData`.
+- **`GiftCardTransaction`** (`DbSet<GiftCardTransaction>`): `GiftCardId`, `TransactionType`, `Amount`, `BalanceAfter`, `InvoiceId?`, `PaymentId?`, `ReturnId?`, `Description?`, `TransactionReference?`, `PerformedBy?`, `DateCreated`.
+- **Enums:**
+  - `GiftCardStatus`: `Inactive (0)`, `Active (10)`, `Depleted (20)`, `Expired (30)`, `Suspended (40)`, `Cancelled (50)`
+  - `GiftCardType`: `Digital (1)`, `Physical (2)`, `StoreCredit (3)`
+  - `GiftCardTransactionType`: `Activation (1)`, `Redemption (2)`, `Reload (3)`, `Refund (4)`, `Adjustment (5)`, `Expiration (6)`, `Transfer (7)`, `Cancellation (8)`
+- **Planned capabilities:** Purchase as products, email delivery, checkout redemption, reloads, return-to-store-credit issuance, and backoffice balance/suspension management.
 
 ## Subscriptions
 
-**Status:** Database tables and models exist. No services, API, or UI.
+Recurring billing linked to payment providers and Merchello invoices.
 
-Subscriptions link recurring billing to payment providers (Stripe, Braintree, etc.) and track billing cycles.
-
-### Models
-
-**Subscription** -- the main entity:
-
-| Property | Type | Description |
-|---|---|---|
-| `CustomerId` | `Guid` | The subscribing customer |
-| `ProductId` | `Guid` | The subscription product |
-| `PlanName` | `string` | Display name of the plan |
-| `PaymentProviderAlias` | `string` | Which payment provider handles billing |
-| `ProviderSubscriptionId` | `string` | Provider's subscription ID |
-| `ProviderCustomerId` | `string?` | Provider's customer ID |
-| `ProviderPlanId` | `string?` | Provider's plan ID |
-| `Status` | `SubscriptionStatus` | Current status |
-| `BillingInterval` | `BillingInterval` | How often billing occurs |
-| `BillingIntervalCount` | `int` | Number of intervals between billings |
-| `Amount` | `decimal` | Billing amount per cycle |
-| `CurrencyCode` | `string` | Currency |
-| `Quantity` | `int` | Quantity of the subscription product |
-| `HasTrial` | `bool` | Whether a trial period applies |
-| `TrialEndsAt` | `DateTime?` | When the trial ends |
-| `CurrentPeriodStart` | `DateTime?` | Start of current billing period |
-| `CurrentPeriodEnd` | `DateTime?` | End of current billing period |
-| `NextBillingDate` | `DateTime?` | Next charge date |
-| `IsPaused` | `bool` | Whether the subscription is paused |
-| `PausedAt` | `DateTime?` | When pausing started |
-| `ResumeAt` | `DateTime?` | When to automatically resume |
-
-**SubscriptionStatus:**
-
-| Value | Meaning |
-|---|---|
-| `Trialing` | In free trial period |
-| `Active` | Actively billing |
-| `PastDue` | Payment failed, grace period |
-| `Paused` | Temporarily paused |
-| `Cancelled` | Cancelled but may still be active until period end |
-| `Ended` | Fully terminated |
-| `Unpaid` | Payment failed and grace period expired |
-
-**BillingInterval:**
-
-`Daily` (1), `Weekly` (7), `Monthly` (30), `Yearly` (365)
-
-**SubscriptionInvoice** -- links subscription billing cycles to Merchello invoices:
-
-| Property | Type | Description |
-|---|---|---|
-| `SubscriptionId` | `Guid` | The subscription |
-| `InvoiceId` | `Guid` | The Merchello invoice |
-| `PeriodStart` | `DateTime` | Billing period start |
-| `PeriodEnd` | `DateTime` | Billing period end |
-| `ProviderInvoiceId` | `string?` | Provider's invoice ID |
-
-### Intended Functionality
-
-- Create subscription products in the catalogue
-- Sync subscription lifecycle with payment providers
-- Track billing history via SubscriptionInvoice records
-- Handle trial periods, pauses, and cancellations
-- Webhook-driven status updates from payment providers
-
----
+- **`Subscription`** (`DbSet<Subscription>`): `CustomerId`, `ProductId`, `PlanName`, `PaymentProviderAlias`, `ProviderSubscriptionId`, `ProviderCustomerId?`, `ProviderPlanId?`, `Status`, `BillingInterval`, `BillingIntervalCount`, `Amount`, `CurrencyCode`, `AmountInStoreCurrency?`, `Quantity`, `HasTrial`, `TrialEndsAt?`, `CurrentPeriodStart?`, `CurrentPeriodEnd?`, `NextBillingDate?`, `CancelledAt?`, `EndedAt?`, `CancellationReason?`, `IsPaused`, `PausedAt?`, `ResumeAt?`, `ExtendedData`.
+- **`SubscriptionInvoice`** (`DbSet<SubscriptionInvoice>`): `SubscriptionId`, `InvoiceId`, `PeriodStart`, `PeriodEnd`, `ProviderInvoiceId?`, `DateCreated`.
+- **Enums:**
+  - `SubscriptionStatus`: `Trialing (10)`, `Active (20)`, `PastDue (30)`, `Paused (40)`, `Cancelled (50)`, `Ended (60)`, `Unpaid (70)`
+  - `BillingInterval`: `Daily (1)`, `Weekly (7)`, `Monthly (30)`, `Yearly (365)`
+- **Planned capabilities:** Subscription catalog products, provider lifecycle sync, trial/pause/cancel handling, webhook-driven renewal invoices.
 
 ## Returns / RMA
 
-**Status:** Database tables and models exist. No services, API, or UI.
+Line-item returns workflow with condition grading, restocking, and refund/exchange/store-credit resolution.
 
-A full returns management workflow with line-item tracking, condition assessment, and restocking.
-
-### Models
-
-**Return** -- the main entity:
-
-| Property | Type | Description |
-|---|---|---|
-| `InvoiceId` | `Guid` | The original invoice |
-| `OrderId` | `Guid?` | The specific order being returned |
-| `CustomerId` | `Guid` | The customer requesting the return |
-| `RmaNumber` | `string` | Unique RMA tracking number |
-| `Status` | `ReturnStatus` | Current workflow status |
-| `ReturnType` | `ReturnType` | How the customer wants to be made whole |
-| `CustomerNotes` | `string` | Customer's reason description |
-| `StaffNotes` | `string?` | Internal staff notes |
-| `ApprovedBy` | `string?` | Who approved the return |
-| `RejectionReason` | `string?` | Why it was rejected |
-| `TrackingNumber` | `string?` | Return shipment tracking |
-| `Carrier` | `string?` | Return shipment carrier |
-| `RefundAmount` | `decimal` | Amount to refund |
-| `RestockingFee` | `decimal` | Restocking fee deducted |
-| `RefundPaymentId` | `Guid?` | The refund payment record |
-| `GiftCardId` | `Guid?` | Gift card if refunded as store credit |
-
-**ReturnStatus** -- the workflow stages:
-
-`Requested` -> `Pending` -> `Approved` / `Rejected` -> `InTransit` -> `Received` -> `Processing` -> `Completed` / `Cancelled`
-
-**ReturnType:**
-
-| Value | Description |
-|---|---|
-| `Refund` | Refund to original payment method |
-| `Exchange` | Exchange for a different product |
-| `StoreCredit` | Issue store credit (gift card) |
-
-**ReturnLineItem** -- individual items being returned:
-
-| Property | Type | Description |
-|---|---|---|
-| `OriginalLineItemId` | `Guid` | References the original order line item |
-| `QuantityRequested` | `int` | How many the customer wants to return |
-| `QuantityReceived` | `int` | How many were actually received |
-| `QuantityRestocked` | `int` | How many were returned to inventory |
-| `Condition` | `ReturnLineItemCondition` | Condition assessment |
-| `ShouldRestock` | `bool` | Whether to put items back in stock |
-| `ReturnReasonId` | `Guid` | Why it is being returned |
-
-**ReturnLineItemCondition:**
-
-`Unknown`, `New`, `LikeNew`, `Used`, `Damaged`, `Defective`
-
-**ReturnReason** -- configurable return reasons:
-
-| Property | Type | Description |
-|---|---|---|
-| `Name` | `string` | Reason name (e.g., "Wrong size") |
-| `Description` | `string?` | Optional explanation |
-| `RequiresCustomerComment` | `bool` | Whether a comment is required when selecting this reason |
-| `IsActive` | `bool` | Whether this reason is currently available |
-| `SortOrder` | `int` | Display order |
-
-### Intended Functionality
-
-- Customer-initiated return requests via storefront portal
-- Staff approval/rejection workflow in backoffice
-- Return shipment tracking
-- Condition assessment on receipt
-- Automatic restocking of returned inventory
-- Refund processing (original payment, store credit, or exchange)
-- Configurable return reasons and restocking fees
-
----
+- **`Return`** (`DbSet<Return>`): `InvoiceId`, `OrderId?`, `CustomerId`, `RmaNumber`, `Status`, `ReturnType`, `CustomerNotes`, `StaffNotes?`, `ApprovedBy?`, `RejectionReason?`, `TrackingNumber?`, `Carrier?`, `RefundAmount`, `RestockingFee`, `CurrencyCode`, `RefundAmountInStoreCurrency?`, `RefundPaymentId?`, `GiftCardId?`, `DateRequested`, `DateApproved?`, `DateRejected?`, `DateReceived?`, `DateCompleted?`, `ExtendedData`.
+- **`ReturnLineItem`** (`DbSet<ReturnLineItem>`): `ReturnId`, `OriginalLineItemId`, `ProductId?`, `WarehouseId?`, `Sku?`, `Name?`, `QuantityRequested`, `QuantityReceived`, `QuantityRestocked`, `UnitPrice`, `RefundAmount`, `ReturnReasonId`, `CustomerComments?`, `Condition`, `ShouldRestock`.
+- **`ReturnReason`** (`DbSet<ReturnReason>`): `Name`, `Description?`, `RequiresCustomerComment`, `IsActive`, `SortOrder`.
+- **Enums:**
+  - `ReturnStatus`: `Requested (10)` -> `Pending (20)` -> `Approved (30)` / `Rejected (40)` -> `InTransit (50)` -> `Received (60)` -> `Processing (70)` -> `Completed (80)` / `Cancelled (90)`
+  - `ReturnType`: `Refund (1)`, `Exchange (2)`, `StoreCredit (3)`
+  - `ReturnLineItemCondition`: `Unknown (0)`, `New (1)`, `LikeNew (2)`, `Used (3)`, `Damaged (4)`, `Defective (5)`
+- **Planned capabilities:** Storefront RMA requests, staff approval/rejection, return tracking, receipt condition inspection, inventory restocking, and restocking fees.
 
 ## Product Search
 
-**Status:** Database table and model exist. No services, API, or UI.
+Pluggable external search provider settings (e.g., Algolia, Elasticsearch, Meilisearch).
 
-A pluggable product search provider system for integrating with external search services (e.g., Algolia, Elasticsearch, Meilisearch).
-
-### Model
-
-**SearchProviderSetting:**
-
-| Property | Type | Description |
-|---|---|---|
-| `ProviderKey` | `string` | Unique key identifying the search provider |
-| `IsActive` | `bool` | Whether this provider is currently active |
-| `SettingsJson` | `string?` | Provider-specific configuration as JSON |
-
-### Intended Functionality
-
-- Pluggable search provider system via `ExtensionManager`
-- Provider-specific settings stored as JSON
-- Only one active provider at a time
-- Index product data to external search services
-- Query external search for storefront product search/filtering
-
----
+- **`SearchProviderSetting`** (`DbSet<SearchProviderSetting>`): `ProviderKey`, `IsActive`, `SettingsJson?`, `DateCreated`, `DateUpdated`.
+- **Planned capabilities:** Single active external search provider, product indexing pipeline, and storefront search/facet delegation. *(Note: `ExtensionManager` does not yet include a search provider interface among its 12 currently discovered plugin types.)*
 
 ## Audit Trail
 
-**Status:** Database table exists. The model and mapping are in place.
+Entity-level compliance and change history log.
 
-An audit trail for tracking all significant actions in the system.
+- **`AuditTrailEntry`** (`DbSet<AuditTrailEntry>`): `EntityType`, `EntityId`, `EntityReference?`, `Action`, `ActionDescription?`, `FieldName?`, `OldValue?`, `NewValue?`, `ChangesJson?`, `UserId?`, `UserName?`, `UserEmail?`, `IpAddress?`, `UserAgent?`, `DateCreated`, `CorrelationId?`, `Source?`, `ParentEntityId?`, `ParentEntityType?`, `ExtendedData`.
+- **`AuditAction` enum:** Lifecycle (`Created`, `Updated`, `Deleted`), Status (`StatusChanged`, `Activated`, `Deactivated`, `Cancelled`, `Completed`), Financial (`PaymentReceived`, `PaymentRefunded`, `PriceChanged`, `DiscountApplied`, `DiscountRemoved`), Inventory (`StockReserved`, `StockAllocated`, `StockReleased`, `StockAdjusted`), Fulfillment (`ShipmentCreated`, `ShipmentUpdated`, `Shipped`, `Delivered`), Access (`Viewed`, `Exported`, `AccessGranted`, `AccessRevoked`), `Custom`.
+- **Planned capabilities:** Notification-driven audit recording and searchable backoffice audit log filtered by entity, user, and date range.
 
-### What Exists
+## Customer Portal & Saved Addresses
 
-The `AuditTrailEntry` entity and its `DbSet` are registered in `MerchelloDbContext`. The audit trail is designed to capture who performed what action, when, and on which entity.
+Storefront self-service portal for signed-in customers covering order history, RMA requests, saved addresses, subscriptions, gift card balances, and digital downloads.
 
-### Intended Functionality
-
-- Automatic audit logging for all create/update/delete operations
-- Searchable audit history in the backoffice
-- Filterable by entity type, user, and date range
-- Useful for compliance and debugging
-
----
-
-## Customer Portal
-
-The customer portal is a planned storefront feature that would give logged-in customers access to:
-
-- Order history and order detail
-- Return requests (using the RMA system above)
-- Saved addresses management
-- Subscription management
-- Gift card balances
-- Download links for digital purchases
-
-The building blocks for this are already in place (customer addresses, download links, etc.), but the portal views and controllers have not been built yet.
-
----
+- **`CustomerAddress`** (`DbSet<CustomerAddress>` — scaffolded, no service/API yet): `CustomerId`, `Label?`, `AddressType` (`Billing = 1`, `Shipping = 2`, `Both = 3`), `IsDefault`, `Name?`, `Company?`, `AddressOne?`, `AddressTwo?`, `TownCity?`, `CountyState?`, `CountyStateCode?`, `PostalCode?`, `Country?`, `CountryCode?`, `Phone?`.
+- **Already implemented building blocks:** Digital downloads (`IDigitalProductService`, `/api/merchello/downloads/*`) and vaulted saved payment methods (`/api/merchello/storefront/payment-methods`).
 
 ## Contributing
 
-If you are interested in implementing any of these features, the database schema and models are already defined. The next steps would typically be:
+To implement a planned feature, review its spec in [`docs/future/`](https://github.com/YodasMyDad/Merchello/tree/main/docs/future) and follow [`AGENTS.md`](https://github.com/YodasMyDad/Merchello/blob/main/AGENTS.md):
 
-1. Create a service class with `IEFCoreScopeProvider<MerchelloDbContext>` for data access
-2. Create a factory class for entity creation
-3. Create DTOs for the API layer
-4. Create an API controller
-5. Create backoffice UI components (TypeScript/Lit)
-6. Create storefront views/controllers where applicable
+1. Add a singleton [factory](../advanced/factories.md) and scoped service using `IEFCoreScopeProvider<MerchelloDbContext>`, RORO parameter models, and [`CrudResult<T>`](../advanced/crud-result-pattern.md).
+2. Register the factory, service, and any notifications/jobs in `Startup.cs` (and add a plugin interface to [`ExtensionManager`](../extending/extension-manager.md) if pluggable).
+3. Add DTOs and a thin controller inheriting `MerchelloApiControllerBase` (`/umbraco/api/v1/...`).
+4. Add backoffice UI components (TypeScript/Lit) and storefront views/controllers where applicable, backed by xUnit/Shouldly integration tests.

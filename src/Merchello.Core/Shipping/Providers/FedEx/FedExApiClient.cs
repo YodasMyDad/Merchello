@@ -1,6 +1,9 @@
+using System.Collections.Concurrent;
 using System.Net;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
+using System.Security.Cryptography;
+using System.Text;
 using System.Text.Json;
 using Merchello.Core.Shipping.Providers.FedEx.Models;
 
@@ -14,6 +17,11 @@ public class FedExApiClient : IDisposable
     private const string ProductionBaseUrl = "https://api.fedex.com";
     private const string SandboxBaseUrl = "https://apis-sandbox.fedex.com";
 
+    private sealed record CachedToken(string AccessToken, DateTime ExpiryUtc);
+
+    private static readonly ConcurrentDictionary<string, CachedToken> SharedTokenCache = new(StringComparer.Ordinal);
+    private static readonly ConcurrentDictionary<string, SemaphoreSlim> SharedTokenLocks = new(StringComparer.Ordinal);
+
     private readonly HttpClient _httpClient;
     private readonly bool _ownsHttpClient;
     private readonly string _clientId;
@@ -23,10 +31,7 @@ public class FedExApiClient : IDisposable
     private readonly string? _childKey;
     private readonly string? _childSecret;
     private readonly bool _useSandbox;
-
-    private string? _accessToken;
-    private DateTime _tokenExpiry = DateTime.MinValue;
-    private readonly SemaphoreSlim _tokenLock = new(1, 1);
+    private readonly string _tokenCacheKey;
 
     /// <summary>
     /// Creates a new FedEx API client.
@@ -54,6 +59,7 @@ public class FedExApiClient : IDisposable
         _childKey = childKey;
         _childSecret = childSecret;
         _useSandbox = useSandbox;
+        _tokenCacheKey = ComputeTokenCacheKey(BaseUrl, clientId, clientSecret, grantType, childKey, childSecret);
 
         // Create our own HttpClient with automatic decompression enabled
         // FedEx API returns gzip-compressed responses
@@ -96,6 +102,7 @@ public class FedExApiClient : IDisposable
         _childKey = childKey;
         _childSecret = childSecret;
         _useSandbox = useSandbox;
+        _tokenCacheKey = ComputeTokenCacheKey(BaseUrl, clientId, clientSecret, grantType, childKey, childSecret);
     }
 
     private string BaseUrl => _useSandbox ? SandboxBaseUrl : ProductionBaseUrl;
@@ -110,15 +117,15 @@ public class FedExApiClient : IDisposable
         FedExRateRequest request,
         CancellationToken cancellationToken = default)
     {
-        await EnsureAuthenticatedAsync(cancellationToken);
+        var accessToken = await GetAccessTokenAsync(cancellationToken);
 
         var url = $"{BaseUrl}/rate/v1/rates/quotes";
 
         using var httpRequest = new HttpRequestMessage(HttpMethod.Post, url);
-        httpRequest.Headers.Authorization = new AuthenticationHeaderValue("Bearer", _accessToken);
+        httpRequest.Headers.Authorization = new AuthenticationHeaderValue("Bearer", accessToken);
         httpRequest.Content = JsonContent.Create(request, options: JsonOptions);
 
-        var response = await _httpClient.SendAsync(httpRequest, cancellationToken);
+        using var response = await _httpClient.SendAsync(httpRequest, cancellationToken);
         var content = await response.Content.ReadAsStringAsync(cancellationToken);
 
         if (!response.IsSuccessStatusCode)
@@ -156,37 +163,42 @@ public class FedExApiClient : IDisposable
     }
 
     /// <summary>
-    /// Ensures we have a valid access token.
+    /// Ensures we have a valid access token using thread-safe shared caching.
     /// </summary>
-    private async Task EnsureAuthenticatedAsync(CancellationToken cancellationToken)
+    private async Task<string> GetAccessTokenAsync(CancellationToken cancellationToken)
     {
-        // Check if we have a valid token (with 5 minute buffer)
-        if (_accessToken != null && DateTime.UtcNow.AddMinutes(5) < _tokenExpiry)
+        // Fast path: read immutable snapshot from thread-safe cache
+        if (SharedTokenCache.TryGetValue(_tokenCacheKey, out var cached) &&
+            DateTime.UtcNow.AddMinutes(5) < cached.ExpiryUtc)
         {
-            return;
+            return cached.AccessToken;
         }
 
-        await _tokenLock.WaitAsync(cancellationToken);
+        var tokenLock = SharedTokenLocks.GetOrAdd(_tokenCacheKey, static _ => new SemaphoreSlim(1, 1));
+        await tokenLock.WaitAsync(cancellationToken);
         try
         {
             // Double-check after acquiring lock
-            if (_accessToken != null && DateTime.UtcNow.AddMinutes(5) < _tokenExpiry)
+            if (SharedTokenCache.TryGetValue(_tokenCacheKey, out cached) &&
+                DateTime.UtcNow.AddMinutes(5) < cached.ExpiryUtc)
             {
-                return;
+                return cached.AccessToken;
             }
 
-            await RefreshTokenAsync(cancellationToken);
+            var refreshed = await RefreshTokenAsync(cancellationToken);
+            SharedTokenCache[_tokenCacheKey] = refreshed;
+            return refreshed.AccessToken;
         }
         finally
         {
-            _tokenLock.Release();
+            tokenLock.Release();
         }
     }
 
     /// <summary>
     /// Refreshes the OAuth access token.
     /// </summary>
-    private async Task RefreshTokenAsync(CancellationToken cancellationToken)
+    private async Task<CachedToken> RefreshTokenAsync(CancellationToken cancellationToken)
     {
         var url = $"{BaseUrl}/oauth/token";
 
@@ -215,7 +227,7 @@ public class FedExApiClient : IDisposable
         request.Content = new FormUrlEncodedContent(formData);
         request.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("application/json"));
 
-        var response = await _httpClient.SendAsync(request, cancellationToken);
+        using var response = await _httpClient.SendAsync(request, cancellationToken);
         var content = await response.Content.ReadAsStringAsync(cancellationToken);
 
         if (!response.IsSuccessStatusCode)
@@ -230,8 +242,20 @@ public class FedExApiClient : IDisposable
             throw new HttpRequestException("FedEx authentication failed: No access token received");
         }
 
-        _accessToken = authResponse.AccessToken;
-        _tokenExpiry = DateTime.UtcNow.AddSeconds(authResponse.ExpiresIn);
+        var expiryUtc = DateTime.UtcNow.AddSeconds(Math.Max(0, authResponse.ExpiresIn));
+        return new CachedToken(authResponse.AccessToken, expiryUtc);
+    }
+
+    private static string ComputeTokenCacheKey(
+        string baseUrl,
+        string clientId,
+        string clientSecret,
+        string grantType,
+        string? childKey,
+        string? childSecret)
+    {
+        var raw = $"{baseUrl}|{clientId}|{clientSecret}|{grantType}|{childKey ?? string.Empty}|{childSecret ?? string.Empty}";
+        return Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(raw)));
     }
 
     /// <summary>
@@ -282,7 +306,6 @@ public class FedExApiClient : IDisposable
 
         if (disposing)
         {
-            _tokenLock.Dispose();
             if (_ownsHttpClient)
             {
                 _httpClient.Dispose();

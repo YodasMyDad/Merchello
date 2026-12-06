@@ -2,8 +2,16 @@ import { UmbModalToken } from "@umbraco-cms/backoffice/modal";
 import type { AddCustomItemDto, TaxGroupDto } from "@orders/types/order.types.js";
 
 export interface AddCustomItemModalData {
-  /** Currency symbol for display */
+  /** Currency symbol for display (invoice currency) */
   currencySymbol: string;
+  /** Invoice ISO 4217 currency code */
+  currencyCode?: string;
+  /** Store ISO 4217 currency code (for catalog/shipping display and FX conversion) */
+  storeCurrencyCode?: string;
+  /** Store currency symbol */
+  storeCurrencySymbol?: string;
+  /** Locked presentment-to-store exchange rate on multi-currency invoices (1 invoice = rate store) */
+  pricingExchangeRate?: number | null;
   /** Available tax groups for selection */
   taxGroups: TaxGroupDto[];
   /** Shipping destination for filtering shipping options */

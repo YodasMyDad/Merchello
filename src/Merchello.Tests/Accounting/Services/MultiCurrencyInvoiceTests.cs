@@ -514,6 +514,164 @@ public class MultiCurrencyInvoiceTests : IClassFixture<ServiceTestFixture>
         invoice.TotalInStoreCurrency.Value.ShouldBeGreaterThan(invoice.SubTotalInStoreCurrency!.Value);
     }
 
+    [Fact]
+    public async Task CreateOrderFromBasketAsync_WithPercentageDiscountAndForeignCurrency_DoesNotDividePercentageByRate()
+    {
+        // Arrange - USD store, GBP customer, rate 1.25 (1 GBP = 1.25 USD)
+        // Product $100 USD -> £80 GBP; 10% discount must be -£8 GBP (not -£6.40 GBP from dividing 10 by 1.25)
+        _fixture.SetExchangeRate("GBP", "USD", 1.25m);
+
+        var dataBuilder = _fixture.CreateDataBuilder();
+        var warehouse = dataBuilder.CreateWarehouse("UK Warehouse", "GB");
+        var shippingOption = dataBuilder.CreateShippingOption("Standard", warehouse, fixedCost: 12.50m);
+        shippingOption.ShippingCosts.Add(new Core.Shipping.Models.ShippingCost { CountryCode = "GB", Cost = 12.50m });
+        warehouse.ServiceRegions.Add(new WarehouseServiceRegion { CountryCode = "GB", IsExcluded = false });
+        warehouse.ShippingOptions.Add(shippingOption);
+
+        var taxGroup = dataBuilder.CreateTaxGroup("Zero VAT", 0m);
+        var productRoot = dataBuilder.CreateProductRoot("Discounted Product", taxGroup);
+        var product = dataBuilder.CreateProduct("Variant", productRoot, price: 100.00m);
+        product.Sku = "DISC-PCT-1";
+
+        dataBuilder.AddWarehouseToProductRoot(productRoot, warehouse);
+        dataBuilder.CreateProductWarehouse(product, warehouse, stock: 50);
+
+        await dataBuilder.SaveChangesAsync();
+        _fixture.DbContext.ChangeTracker.Clear();
+
+        var basket = CreateBasket("GBP", (product, 1));
+        var discountLineItem = new LineItem
+        {
+            Id = Guid.NewGuid(),
+            Sku = "GAD-10",
+            Name = "10% Auto Discount",
+            LineItemType = LineItemType.Discount,
+            Quantity = 1,
+            Amount = -10m, // Percentage value stored as negative percentage in legacy/auto-discount flow
+            DependantLineItemSku = product.Sku,
+            ExtendedData = new Dictionary<string, object>
+            {
+                [Core.Constants.ExtendedDataKeys.DiscountValueType] = nameof(Core.Accounting.Models.DiscountValueType.Percentage),
+                [Core.Constants.ExtendedDataKeys.DiscountValue] = 10m
+            }
+        };
+        basket.LineItems.Add(discountLineItem);
+
+        var billingAddress = CreateAddress("GB", "pct@example.com");
+        var shippingAddress = CreateAddress("GB", "pct@example.com");
+
+        var shippingResult = await _shippingService.GetShippingOptionsForBasket(
+            new GetShippingOptionsParameters
+            {
+                Basket = basket,
+                ShippingAddress = shippingAddress
+            });
+
+        var group = shippingResult.WarehouseGroups.First();
+        var selectedOption = group.AvailableShippingOptions.First();
+        var checkoutSession = new CheckoutSession
+        {
+            BasketId = basket.Id,
+            BillingAddress = billingAddress,
+            ShippingAddress = shippingAddress,
+            SelectedShippingOptions = new Dictionary<Guid, string>
+            {
+                [group.GroupId] = SelectionKeyExtensions.ForShippingOption(selectedOption.ShippingOptionId)
+            }
+        };
+
+        // Act
+        var result = await _invoiceService.CreateOrderFromBasketAsync(basket, checkoutSession);
+        result.Success.ShouldBeTrue();
+        var invoice = result.ResultObject!;
+
+        // Assert
+        invoice.CurrencyCode.ShouldBe("GBP");
+        var order = invoice.Orders!.Single();
+        var productItem = order.LineItems!.Single(li => li.LineItemType == LineItemType.Product);
+        var discountItem = order.LineItems!.Single(li => li.LineItemType == LineItemType.Discount);
+
+        productItem.Amount.ShouldBe(80.00m);
+        discountItem.Amount.ShouldBe(-8.00m);
+        discountItem.AmountInStoreCurrency.ShouldBe(-10.00m);
+        invoice.Discount.ShouldBe(8.00m);
+        invoice.DiscountInStoreCurrency.ShouldBe(10.00m);
+    }
+
+    [Fact]
+    public async Task GetUnpaidInvoiceForBasketAsync_WhenBasketCurrencyChanges_ReturnsNull()
+    {
+        // Arrange - create unpaid GBP invoice for a persisted basket
+        _fixture.SetExchangeRate("GBP", "USD", 1.25m);
+        _fixture.SetExchangeRate("EUR", "USD", 1.08m);
+
+        var dataBuilder = _fixture.CreateDataBuilder();
+        var warehouse = dataBuilder.CreateWarehouse("EU Warehouse", "GB");
+        var shippingOption = dataBuilder.CreateShippingOption("Standard", warehouse, fixedCost: 10.00m);
+        shippingOption.ShippingCosts.Add(new Core.Shipping.Models.ShippingCost { CountryCode = "GB", Cost = 10.00m });
+        warehouse.ServiceRegions.Add(new WarehouseServiceRegion { CountryCode = "GB", IsExcluded = false });
+        warehouse.ShippingOptions.Add(shippingOption);
+
+        var taxGroup = dataBuilder.CreateTaxGroup("Zero VAT", 0m);
+        var productRoot = dataBuilder.CreateProductRoot("Currency Switch Item", taxGroup);
+        var product = dataBuilder.CreateProduct("Variant", productRoot, price: 100.00m);
+        product.Sku = "CURR-SW-1";
+
+        dataBuilder.AddWarehouseToProductRoot(productRoot, warehouse);
+        dataBuilder.CreateProductWarehouse(product, warehouse, stock: 50);
+
+        await dataBuilder.SaveChangesAsync();
+        _fixture.DbContext.ChangeTracker.Clear();
+
+        var basket = CreateBasket("GBP", (product, 1));
+        var billingAddress = CreateAddress("GB", "switch@example.com");
+        var shippingAddress = CreateAddress("GB", "switch@example.com");
+        basket.BillingAddress = billingAddress;
+        basket.ShippingAddress = shippingAddress;
+
+        _fixture.DbContext.Baskets.Add(basket);
+        await _fixture.DbContext.SaveChangesAsync();
+        _fixture.DbContext.ChangeTracker.Clear();
+
+        var shippingResult = await _shippingService.GetShippingOptionsForBasket(
+            new GetShippingOptionsParameters
+            {
+                Basket = basket,
+                ShippingAddress = shippingAddress
+            });
+        var group = shippingResult.WarehouseGroups.First();
+        var selectedOption = group.AvailableShippingOptions.First();
+        var checkoutSession = new CheckoutSession
+        {
+            BasketId = basket.Id,
+            BillingAddress = billingAddress,
+            ShippingAddress = shippingAddress,
+            SelectedShippingOptions = new Dictionary<Guid, string>
+            {
+                [group.GroupId] = SelectionKeyExtensions.ForShippingOption(selectedOption.ShippingOptionId)
+            }
+        };
+
+        var createResult = await _invoiceService.CreateOrderFromBasketAsync(basket, checkoutSession);
+        createResult.Success.ShouldBeTrue();
+
+        // While basket is still GBP, unpaid invoice should be reusable
+        var matchedInvoice = await _invoiceService.GetUnpaidInvoiceForBasketAsync(basket.Id);
+        matchedInvoice.ShouldNotBeNull();
+        matchedInvoice!.CurrencyCode.ShouldBe("GBP");
+
+        // Act - switch basket currency to EUR
+        var dbBasket = await _fixture.DbContext.Baskets.FindAsync(basket.Id);
+        dbBasket!.Currency = "EUR";
+        dbBasket.CurrencySymbol = "€";
+        await _fixture.DbContext.SaveChangesAsync();
+        _fixture.DbContext.ChangeTracker.Clear();
+
+        // Assert - unpaid GBP invoice MUST NOT be reused for EUR basket
+        var afterSwitch = await _invoiceService.GetUnpaidInvoiceForBasketAsync(basket.Id);
+        afterSwitch.ShouldBeNull();
+    }
+
     private Basket CreateBasket(string currencyCode, params (Product Product, int Quantity)[] items)
     {
         var builder = _fixture.CreateDataBuilder();

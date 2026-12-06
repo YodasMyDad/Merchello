@@ -1,3 +1,4 @@
+using System.Globalization;
 using Merchello.Core.Accounting.Models;
 using Merchello.Core.Customers.Services.Interfaces;
 using Merchello.Core.Discounts.Models;
@@ -24,17 +25,10 @@ public class DiscountEngine(
     {
         List<ApplicableDiscount> applicableDiscounts = [];
 
-        // Get all active automatic discounts
-        var queryParams = new Parameters.DiscountQueryParameters
-        {
-            Status = DiscountStatus.Active,
-            Method = DiscountMethod.Automatic,
-            PageSize = 100 // Get all active automatic discounts
-        };
+        // Get all active automatic discounts without artificial page-size truncation
+        var discounts = await discountService.GetActiveAutomaticDiscountsAsync(ct);
 
-        var discounts = await discountService.QueryAsync(queryParams, ct);
-
-        foreach (var discount in discounts.Items)
+        foreach (var discount in discounts)
         {
             // Check if discount is applicable
             var validationResult = await ValidateDiscountAsync(discount, context, ct);
@@ -56,8 +50,12 @@ public class DiscountEngine(
             }
         }
 
-        // Sort by priority (lower number = higher priority)
-        return applicableDiscounts.OrderBy(d => d.Discount.Priority).ToList();
+        // Sort by priority (lower number = higher priority), with deterministic tie-breaking
+        return applicableDiscounts
+            .OrderBy(d => d.Discount.Priority)
+            .ThenBy(d => d.Discount.DateCreated)
+            .ThenBy(d => d.Discount.Id)
+            .ToList();
     }
 
     /// <inheritdoc />
@@ -122,19 +120,133 @@ public class DiscountEngine(
         // Filter and sort by combination rules (FilterCombinableDiscounts handles sorting)
         var validDiscounts = FilterCombinableDiscounts(discounts);
 
-        // Track running subtotal for sequential percentage discount calculation
-        // This ensures each discount is calculated on the adjusted subtotal, not the original
-        var runningSubTotal = context.SubTotal;
+        // Track running subtotal, remaining shipping total, and remaining line totals without mutating caller's context
+        var runningSubTotal = Math.Max(0m, context.SubTotal);
+        var remainingShippingTotal = Math.Max(0m, context.ShippingTotal);
+        var originalLineById = context.LineItems.ToDictionary(li => li.LineItemId);
+        var remainingLineTotals = context.LineItems.ToDictionary(
+            li => li.LineItemId,
+            li => Math.Max(0m, li.LineTotal));
 
         foreach (var discount in validDiscounts)
         {
-            // Update context with running subtotal for accurate sequential calculations
-            context.SubTotal = runningSubTotal;
+            var workingContext = CreateWorkingContext(
+                context,
+                runningSubTotal,
+                remainingShippingTotal,
+                remainingLineTotals,
+                discount.Category);
 
-            var calculationResult = await CalculateAsync(discount, context, ct);
+            var calculationResult = await CalculateAsync(discount, workingContext, ct);
             if (!calculationResult.Success || calculationResult.TotalDiscountAmount <= 0)
             {
                 continue;
+            }
+
+            decimal appliedDiscountAmount;
+
+            if (discount.Category is DiscountCategory.AmountOffProducts or DiscountCategory.BuyXGetY)
+            {
+                appliedDiscountAmount = 0m;
+
+                foreach (var item in calculationResult.DiscountedLineItems)
+                {
+                    if (!originalLineById.TryGetValue(item.LineItemId, out var originalLine))
+                    {
+                        continue;
+                    }
+
+                    var remainingForLine = remainingLineTotals.GetValueOrDefault(item.LineItemId, 0m);
+                    if (remainingForLine <= 0m)
+                    {
+                        continue;
+                    }
+
+                    var cappedItemDiscount = currencyService.Round(
+                        Math.Min(Math.Max(0m, item.TotalDiscount), remainingForLine),
+                        context.CurrencyCode);
+
+                    if (cappedItemDiscount <= 0m)
+                    {
+                        continue;
+                    }
+
+                    remainingLineTotals[item.LineItemId] = Math.Max(0m, remainingForLine - cappedItemDiscount);
+                    appliedDiscountAmount += cappedItemDiscount;
+
+                    if (allDiscountedItems.TryGetValue(item.LineItemId, out var existing))
+                    {
+                        var maxAllowedForLine = Math.Max(0m, originalLine.LineTotal);
+                        existing.TotalDiscount = Math.Min(maxAllowedForLine, existing.TotalDiscount + cappedItemDiscount);
+                        existing.DiscountedQuantity = Math.Min(
+                            Math.Max(1, originalLine.Quantity),
+                            Math.Max(existing.DiscountedQuantity, item.DiscountedQuantity));
+                        existing.DiscountPerUnit = existing.DiscountedQuantity > 0
+                            ? currencyService.Round(existing.TotalDiscount / existing.DiscountedQuantity, context.CurrencyCode)
+                            : 0m;
+                        existing.DiscountedUnitPrice = Math.Max(0m, existing.OriginalUnitPrice - existing.DiscountPerUnit);
+                    }
+                    else
+                    {
+                        var discountedQty = Math.Min(Math.Max(1, originalLine.Quantity), Math.Max(1, item.DiscountedQuantity));
+                        var discountPerUnit = currencyService.Round(cappedItemDiscount / discountedQty, context.CurrencyCode);
+                        allDiscountedItems[item.LineItemId] = new DiscountedLineItem
+                        {
+                            LineItemId = item.LineItemId,
+                            ProductId = item.ProductId,
+                            DiscountedQuantity = discountedQty,
+                            DiscountPerUnit = discountPerUnit,
+                            TotalDiscount = cappedItemDiscount,
+                            OriginalUnitPrice = originalLine.UnitPrice,
+                            DiscountedUnitPrice = Math.Max(0m, originalLine.UnitPrice - discountPerUnit)
+                        };
+                    }
+                }
+
+                appliedDiscountAmount = currencyService.Round(appliedDiscountAmount, context.CurrencyCode);
+                if (appliedDiscountAmount <= 0m)
+                {
+                    continue;
+                }
+
+                runningSubTotal = Math.Max(0m, runningSubTotal - appliedDiscountAmount);
+            }
+            else if (discount.Category == DiscountCategory.AmountOffOrder)
+            {
+                appliedDiscountAmount = currencyService.Round(
+                    Math.Min(Math.Max(0m, calculationResult.OrderDiscountAmount), runningSubTotal),
+                    context.CurrencyCode);
+
+                if (appliedDiscountAmount <= 0m)
+                {
+                    continue;
+                }
+
+                runningSubTotal = Math.Max(0m, runningSubTotal - appliedDiscountAmount);
+            }
+            else if (discount.Category == DiscountCategory.FreeShipping)
+            {
+                appliedDiscountAmount = currencyService.Round(
+                    Math.Min(Math.Max(0m, calculationResult.ShippingDiscountAmount), remainingShippingTotal),
+                    context.CurrencyCode);
+
+                if (appliedDiscountAmount <= 0m)
+                {
+                    continue;
+                }
+
+                remainingShippingTotal = Math.Max(0m, remainingShippingTotal - appliedDiscountAmount);
+            }
+            else
+            {
+                appliedDiscountAmount = currencyService.Round(
+                    Math.Max(0m, calculationResult.TotalDiscountAmount),
+                    context.CurrencyCode);
+
+                if (appliedDiscountAmount <= 0m)
+                {
+                    continue;
+                }
             }
 
             result.AppliedDiscounts.Add(new AppliedDiscountInfo
@@ -143,41 +255,76 @@ public class DiscountEngine(
                 Name = discount.Name,
                 Code = discount.Code,
                 Category = discount.Category,
-                DiscountAmount = calculationResult.TotalDiscountAmount
+                DiscountAmount = appliedDiscountAmount
             });
 
-            result.TotalDiscountAmount += calculationResult.TotalDiscountAmount;
-
-            // Adjust running subtotal for next discount calculation
-            // Order discounts reduce the subtotal for subsequent percentage calculations
-            if (discount.Category == DiscountCategory.AmountOffOrder)
-            {
-                runningSubTotal = Math.Max(0, runningSubTotal - calculationResult.OrderDiscountAmount);
-            }
-            else if (discount.Category is DiscountCategory.AmountOffProducts or DiscountCategory.BuyXGetY)
-            {
-                runningSubTotal = Math.Max(0, runningSubTotal - calculationResult.ProductDiscountAmount);
-            }
-
-            // Merge discounted line items
-            foreach (var item in calculationResult.DiscountedLineItems)
-            {
-                if (allDiscountedItems.TryGetValue(item.LineItemId, out var existing))
-                {
-                    // Accumulate discounts on the same line item
-                    existing.TotalDiscount += item.TotalDiscount;
-                    existing.DiscountedUnitPrice = existing.OriginalUnitPrice -
-                        (existing.TotalDiscount / Math.Max(existing.DiscountedQuantity, 1));
-                }
-                else
-                {
-                    allDiscountedItems[item.LineItemId] = item;
-                }
-            }
+            result.TotalDiscountAmount += appliedDiscountAmount;
         }
 
         result.DiscountedLineItems = allDiscountedItems.Values.ToList();
         return result;
+    }
+
+    private DiscountContext CreateWorkingContext(
+        DiscountContext source,
+        decimal runningSubTotal,
+        decimal remainingShippingTotal,
+        Dictionary<Guid, decimal> remainingLineTotals,
+        DiscountCategory category)
+    {
+        var remainingLineSum = remainingLineTotals.Values.Sum();
+        var orderScale = category == DiscountCategory.AmountOffOrder &&
+                         remainingLineSum > 0m &&
+                         runningSubTotal < remainingLineSum
+            ? runningSubTotal / remainingLineSum
+            : 1m;
+
+        var workingItems = source.LineItems.Select(li =>
+        {
+            var baseRemaining = remainingLineTotals.GetValueOrDefault(li.LineItemId, Math.Max(0m, li.LineTotal));
+            var effectiveLineTotal = orderScale < 1m
+                ? currencyService.Round(baseRemaining * orderScale, source.CurrencyCode)
+                : baseRemaining;
+            var effectiveUnitPrice = li.Quantity > 0
+                ? effectiveLineTotal / li.Quantity
+                : 0m;
+
+            return new DiscountContextLineItem
+            {
+                LineItemId = li.LineItemId,
+                ProductId = li.ProductId,
+                ProductRootId = li.ProductRootId,
+                CollectionIds = li.CollectionIds,
+                ProductFilterIds = li.ProductFilterIds,
+                ProductTypeId = li.ProductTypeId,
+                SupplierId = li.SupplierId,
+                WarehouseId = li.WarehouseId,
+                Sku = li.Sku,
+                Quantity = li.Quantity,
+                UnitPrice = effectiveUnitPrice,
+                LineTotal = effectiveLineTotal,
+                IsTaxable = li.IsTaxable,
+                TaxRate = li.TaxRate,
+                IsAddon = li.IsAddon,
+                ParentLineItemId = li.ParentLineItemId
+            };
+        }).ToList();
+
+        return new DiscountContext
+        {
+            CustomerId = source.CustomerId,
+            CustomerEmail = source.CustomerEmail,
+            LineItems = workingItems,
+            SubTotal = runningSubTotal,
+            ShippingTotal = remainingShippingTotal,
+            CurrencyCode = source.CurrencyCode,
+            ShippingAddress = source.ShippingAddress,
+            SelectedShippingOptionId = source.SelectedShippingOptionId,
+            SelectedShippingOptionIds = source.SelectedShippingOptionIds,
+            CustomerSegmentIds = source.CustomerSegmentIds,
+            BasketId = source.BasketId,
+            AppliedDiscountIds = source.AppliedDiscountIds
+        };
     }
 
     /// <inheritdoc />
@@ -206,10 +353,11 @@ public class DiscountEngine(
         return canDiscount1CombineWithDiscount2 && canDiscount2CombineWithDiscount1;
     }
 
-    private async Task<DiscountValidationResult> ValidateDiscountAsync(
+    /// <inheritdoc />
+    public async Task<DiscountValidationResult> ValidateDiscountAsync(
         Discount discount,
         DiscountContext context,
-        CancellationToken ct)
+        CancellationToken ct = default)
     {
         // Check status
         if (discount.Status != DiscountStatus.Active)
@@ -238,7 +386,9 @@ public class DiscountEngine(
         // Check total usage limit
         if (discount.TotalUsageLimit.HasValue)
         {
-            var usageCount = await discountService.GetUsageCountAsync(discount.Id, ct);
+            var usageCount = context.BasketId.HasValue
+                ? await discountService.GetUsageCountExcludingUnpaidBasketAsync(discount.Id, context.BasketId.Value, ct)
+                : await discountService.GetUsageCountAsync(discount.Id, ct);
             if (usageCount >= discount.TotalUsageLimit.Value)
             {
                 return DiscountValidationResult.Invalid(
@@ -247,16 +397,63 @@ public class DiscountEngine(
             }
         }
 
-        // Check per-customer usage limit
-        if (discount.PerCustomerUsageLimit.HasValue && context.CustomerId.HasValue)
+        // Check per-customer usage limit (fail closed for anonymous guests without email/customer ID)
+        if (discount.PerCustomerUsageLimit.HasValue)
         {
-            var customerUsageCount = await discountService.GetCustomerUsageCountAsync(
-                discount.Id, context.CustomerId.Value, ct);
-            if (customerUsageCount >= discount.PerCustomerUsageLimit.Value)
+            var resolvedEmail = !string.IsNullOrWhiteSpace(context.CustomerEmail)
+                ? context.CustomerEmail
+                : context.ShippingAddress?.Email;
+
+            if (context.CustomerId.HasValue)
             {
-                return DiscountValidationResult.Invalid(
-                    DiscountValidationErrorCode.CustomerUsageLimitReached,
-                    "You have reached the usage limit for this discount.");
+                var customerUsageCount = context.BasketId.HasValue
+                    ? await discountService.GetCustomerUsageCountExcludingUnpaidBasketAsync(
+                        discount.Id, context.CustomerId.Value, context.BasketId.Value, ct)
+                    : await discountService.GetCustomerUsageCountAsync(
+                        discount.Id, context.CustomerId.Value, ct);
+                if (customerUsageCount >= discount.PerCustomerUsageLimit.Value)
+                {
+                    return DiscountValidationResult.Invalid(
+                        DiscountValidationErrorCode.CustomerUsageLimitReached,
+                        "You have reached the usage limit for this discount.");
+                }
+
+                // Also check guest usage by email so a customer who redeemed as a guest cannot bypass the limit
+                if (!string.IsNullOrWhiteSpace(resolvedEmail))
+                {
+                    var emailUsageCount = context.BasketId.HasValue
+                        ? await discountService.GetCustomerUsageCountByEmailExcludingUnpaidBasketAsync(
+                            discount.Id, resolvedEmail, context.BasketId.Value, ct)
+                        : await discountService.GetCustomerUsageCountByEmailAsync(
+                            discount.Id, resolvedEmail, ct);
+                    if (emailUsageCount >= discount.PerCustomerUsageLimit.Value)
+                    {
+                        return DiscountValidationResult.Invalid(
+                            DiscountValidationErrorCode.CustomerUsageLimitReached,
+                            "You have reached the usage limit for this discount.");
+                    }
+                }
+            }
+            else
+            {
+                if (string.IsNullOrWhiteSpace(resolvedEmail))
+                {
+                    return DiscountValidationResult.Invalid(
+                        DiscountValidationErrorCode.CustomerNotEligible,
+                        "Please sign in or provide your email address to use this discount.");
+                }
+
+                var guestUsageCount = context.BasketId.HasValue
+                    ? await discountService.GetCustomerUsageCountByEmailExcludingUnpaidBasketAsync(
+                        discount.Id, resolvedEmail, context.BasketId.Value, ct)
+                    : await discountService.GetCustomerUsageCountByEmailAsync(
+                        discount.Id, resolvedEmail, ct);
+                if (guestUsageCount >= discount.PerCustomerUsageLimit.Value)
+                {
+                    return DiscountValidationResult.Invalid(
+                        DiscountValidationErrorCode.CustomerUsageLimitReached,
+                        "You have reached the usage limit for this discount.");
+                }
             }
         }
 
@@ -278,9 +475,9 @@ public class DiscountEngine(
             var requirementMessage = discount.RequirementType switch
             {
                 DiscountRequirementType.MinimumPurchaseAmount =>
-                    $"Minimum purchase of {discount.RequirementValue:C} required.",
+                    $"Minimum purchase of {currencyService.FormatAmount(discount.RequirementValue ?? 0m, context.CurrencyCode)} required.",
                 DiscountRequirementType.MinimumQuantity =>
-                    $"Minimum quantity of {discount.RequirementValue:N0} items required.",
+                    $"Minimum quantity of {(discount.RequirementValue ?? 0m).ToString("N0", CultureInfo.InvariantCulture)} items required.",
                 _ => "Minimum requirements not met."
             };
 
@@ -381,7 +578,7 @@ public class DiscountEngine(
             DiscountRequirementType.MinimumPurchaseAmount =>
                 matchingItems.Sum(i => i.LineTotal) >= (discount.RequirementValue ?? 0),
             DiscountRequirementType.MinimumQuantity =>
-                matchingItems.Sum(i => i.Quantity) >= (discount.RequirementValue ?? 0),
+                matchingItems.Where(i => !i.IsAddon).Sum(i => i.Quantity) >= (discount.RequirementValue ?? 0),
             _ => true
         };
     }
@@ -404,7 +601,19 @@ public class DiscountEngine(
 
         foreach (var item in matchingItems)
         {
+            // Do not apply FixedAmount per-unit product discounts onto add-on lines (prevents double-dipping per product)
+            if (item.IsAddon && discount.ValueType == Accounting.Models.DiscountValueType.FixedAmount)
+            {
+                continue;
+            }
+
+            if (item.UnitPrice <= 0m || item.Quantity <= 0)
+            {
+                continue;
+            }
+
             decimal discountPerUnit;
+            decimal totalDiscount;
             if (discount.ApplyAfterTax)
             {
                 var taxMultiplier = GetTaxMultiplier(item);
@@ -419,23 +628,31 @@ public class DiscountEngine(
                     _ => unitPriceIncludingTax
                 };
 
-                discountPerUnit = currencyService.Round(discountPerUnitIncludingTax / taxMultiplier, context.CurrencyCode);
-                discountPerUnit = Math.Min(discountPerUnit, item.UnitPrice);
+                var totalDiscountIncludingTax = discountPerUnitIncludingTax * item.Quantity;
+                var lineCap = currencyService.Round(item.UnitPrice * item.Quantity, context.CurrencyCode);
+                totalDiscount = Math.Clamp(
+                    currencyService.Round(totalDiscountIncludingTax / taxMultiplier, context.CurrencyCode),
+                    0m,
+                    lineCap);
+                discountPerUnit = item.Quantity > 0
+                    ? Math.Clamp(currencyService.Round(totalDiscount / item.Quantity, context.CurrencyCode), 0m, item.UnitPrice)
+                    : 0m;
             }
             else if (discount.ValueType == Accounting.Models.DiscountValueType.Percentage)
             {
                 discountPerUnit = currencyService.Round(item.UnitPrice * (discount.Value / 100m), context.CurrencyCode);
+                totalDiscount = currencyService.Round(discountPerUnit * item.Quantity, context.CurrencyCode);
             }
             else if (discount.ValueType == Accounting.Models.DiscountValueType.FixedAmount)
             {
                 discountPerUnit = Math.Min(discount.Value, item.UnitPrice);
+                totalDiscount = currencyService.Round(discountPerUnit * item.Quantity, context.CurrencyCode);
             }
             else // Free
             {
                 discountPerUnit = item.UnitPrice;
+                totalDiscount = currencyService.Round(discountPerUnit * item.Quantity, context.CurrencyCode);
             }
-
-            var totalDiscount = currencyService.Round(discountPerUnit * item.Quantity, context.CurrencyCode);
 
             result.DiscountedLineItems.Add(new DiscountedLineItem
             {
@@ -538,26 +755,29 @@ public class DiscountEngine(
             return result;
         }
 
-        // Check country scope
-        if (config.CountryScope != FreeShippingCountryScope.AllCountries && context.ShippingAddress != null)
+        // Check country scope (fail closed for SelectedCountries when shipping country is missing)
+        if (config.CountryScope != FreeShippingCountryScope.AllCountries)
         {
             var countryCodes = config.GetCountryCodesList();
-            var addressCountry = context.ShippingAddress.CountryCode ?? string.Empty;
+            var addressCountry = context.ShippingAddress?.CountryCode;
 
             if (config.CountryScope == FreeShippingCountryScope.SelectedCountries &&
-                !countryCodes.Contains(addressCountry, StringComparer.OrdinalIgnoreCase))
+                (string.IsNullOrWhiteSpace(addressCountry) ||
+                 !countryCodes.Contains(addressCountry, StringComparer.OrdinalIgnoreCase)))
             {
-                return result; // Country not eligible
+                return result; // Country missing or not eligible
             }
 
             if (config.CountryScope == FreeShippingCountryScope.ExcludedCountries &&
-                countryCodes.Contains(addressCountry, StringComparer.OrdinalIgnoreCase))
+                (string.IsNullOrWhiteSpace(addressCountry) ||
+                 countryCodes.Contains(addressCountry, StringComparer.OrdinalIgnoreCase)))
             {
-                return result; // Country excluded
+                return result; // Country missing (fail closed) or excluded
             }
         }
 
-        // Check if selected shipping options are allowed (all selected groups must be allowed).
+        // Check if selected shipping options are allowed (all selected groups must be allowed;
+        // fail closed when allowed options are configured and no matching flat-rate option is selected).
         var allowedOptions = config.GetAllowedShippingOptionIdsList();
         if (allowedOptions.Count > 0)
         {
@@ -567,13 +787,15 @@ public class DiscountEngine(
                     ? [context.SelectedShippingOptionId.Value]
                     : [];
 
-            if (selectedOptionIds.Count > 0)
+            if (selectedOptionIds.Count == 0)
             {
-                var allowedSet = allowedOptions.ToHashSet();
-                if (selectedOptionIds.Any(selectedId => !allowedSet.Contains(selectedId)))
-                {
-                    return result;
-                }
+                return result;
+            }
+
+            var allowedSet = allowedOptions.ToHashSet();
+            if (selectedOptionIds.Any(selectedId => !allowedSet.Contains(selectedId)))
+            {
+                return result;
             }
         }
 
@@ -606,8 +828,12 @@ public class DiscountEngine(
             return discounts;
         }
 
-        // Sort by priority (lower number = higher priority)
-        var sortedDiscounts = discounts.OrderBy(d => d.Priority).ToList();
+        // Sort by priority (lower number = higher priority), with deterministic tie-breaking
+        var sortedDiscounts = discounts
+            .OrderBy(d => d.Priority)
+            .ThenBy(d => d.DateCreated)
+            .ThenBy(d => d.Id)
+            .ToList();
 
         List<Discount> result = [];
         foreach (var discount in sortedDiscounts)

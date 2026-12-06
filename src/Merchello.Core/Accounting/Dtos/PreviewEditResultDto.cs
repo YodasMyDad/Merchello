@@ -44,6 +44,21 @@ public class PreviewEditResultDto
     public decimal? TotalInStoreCurrency { get; set; }
 
     /// <summary>
+    /// Net amount already paid on this invoice
+    /// </summary>
+    public decimal AmountPaid { get; set; }
+
+    /// <summary>
+    /// Projected remaining balance due after applying the proposed edit
+    /// </summary>
+    public decimal BalanceDue { get; set; }
+
+    /// <summary>
+    /// Projected overpayment / refund needed after applying the proposed edit
+    /// </summary>
+    public decimal CreditDue { get; set; }
+
+    /// <summary>
     /// Per-line-item calculated totals for display
     /// </summary>
     public List<LineItemPreviewDto> LineItems { get; set; } = [];

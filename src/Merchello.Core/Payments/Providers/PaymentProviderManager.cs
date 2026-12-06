@@ -7,6 +7,7 @@ using Merchello.Core.Shared.Models;
 using Merchello.Core.Shared.Models.Enums;
 using Merchello.Core.Shared.Providers;
 using Merchello.Core.Shared.Reflection;
+using Merchello.Core.Tax.Providers.Interfaces;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
@@ -21,7 +22,8 @@ public class PaymentProviderManager(
     ExtensionManager extensionManager,
     IServiceScopeFactory serviceScopeFactory,
     IEFCoreScopeProvider<MerchelloDbContext> efCoreScopeProvider,
-    ILogger<PaymentProviderManager> logger) : IPaymentProviderManager, IDisposable
+    ILogger<PaymentProviderManager> logger,
+    IProviderSettingsProtector? providerSettingsProtector = null) : IPaymentProviderManager, IDisposable
 {
     private readonly SemaphoreSlim _cacheLock = new(1, 1);
     private volatile IReadOnlyCollection<RegisteredPaymentProvider>? _cachedProviders;
@@ -104,7 +106,9 @@ public class PaymentProviderManager(
                     PaymentProviderConfiguration? configuration = null;
                     if (setting != null)
                     {
-                        configuration = new PaymentProviderConfiguration(setting.Configuration, setting.IsTestMode);
+                        var unprotectedJson = UnprotectSettingsJson(setting.Configuration, metadata.Alias);
+                        setting.Configuration = unprotectedJson;
+                        configuration = new PaymentProviderConfiguration(unprotectedJson, setting.IsTestMode);
                     }
 
                     await provider.ConfigureAsync(configuration, cancellationToken);
@@ -183,6 +187,12 @@ public class PaymentProviderManager(
                 .OrderBy(s => s.SortOrder)
                 .ToListAsync(cancellationToken));
         scope.Complete();
+
+        foreach (var setting in settings)
+        {
+            setting.Configuration = TryUnprotectSettingsJson(setting.Configuration, setting.ProviderAlias);
+        }
+
         return settings;
     }
 
@@ -198,6 +208,12 @@ public class PaymentProviderManager(
                 .AsNoTracking()
                 .FirstOrDefaultAsync(s => s.Id == id, cancellationToken));
         scope.Complete();
+
+        if (setting != null)
+        {
+            setting.Configuration = TryUnprotectSettingsJson(setting.Configuration, setting.ProviderAlias);
+        }
+
         return setting;
     }
 
@@ -223,6 +239,9 @@ public class PaymentProviderManager(
             return result;
         }
 
+        var plaintextConfiguration = setting.Configuration;
+        var protectedConfiguration = ProtectSettingsJson(plaintextConfiguration);
+
         using var scope = efCoreScopeProvider.CreateScope();
         await scope.ExecuteWithContextAsync<bool>(async db =>
         {
@@ -237,7 +256,7 @@ public class PaymentProviderManager(
                 existing.IsEnabled = setting.IsEnabled;
                 existing.IsTestMode = setting.IsTestMode;
                 existing.IsVaultingEnabled = setting.IsVaultingEnabled;
-                existing.Configuration = setting.Configuration;
+                existing.Configuration = protectedConfiguration;
                 existing.SortOrder = setting.SortOrder;
                 existing.DateUpdated = DateTime.UtcNow;
             }
@@ -258,7 +277,8 @@ public class PaymentProviderManager(
                     return false;
                 }
 
-                // Create new
+                // Create new with encrypted SettingsJson
+                setting.Configuration = protectedConfiguration;
                 setting.DateCreated = DateTime.UtcNow;
                 setting.DateUpdated = DateTime.UtcNow;
                 db.ProviderConfigurations.Add(setting);
@@ -269,6 +289,12 @@ public class PaymentProviderManager(
             return true;
         });
         scope.Complete();
+
+        // Restore unprotected JSON on the detached return value so callers (e.g. controllers) can mask fields
+        if (result.ResultObject != null)
+        {
+            result.ResultObject.Configuration = plaintextConfiguration;
+        }
 
         // Refresh cache so provider gets reconfigured
         RefreshCache();
@@ -446,10 +472,70 @@ public class PaymentProviderManager(
     /// <inheritdoc />
     public void RefreshCache()
     {
-        DisposeProviders();
-        _providerScope?.Dispose();
-        _providerScope = null;
-        _cachedProviders = null;
+        if (_disposed)
+        {
+            return;
+        }
+
+        _cacheLock.Wait();
+        try
+        {
+            DisposeProviders();
+            _providerScope?.Dispose();
+            _providerScope = null;
+            _cachedProviders = null;
+        }
+        finally
+        {
+            _cacheLock.Release();
+        }
+    }
+
+    private string? ProtectSettingsJson(string? settingsJson)
+    {
+        if (string.IsNullOrWhiteSpace(settingsJson) || providerSettingsProtector == null)
+        {
+            return settingsJson;
+        }
+
+        return providerSettingsProtector.IsProtected(settingsJson)
+            ? settingsJson
+            : providerSettingsProtector.Protect(settingsJson);
+    }
+
+    private string? UnprotectSettingsJson(string? settingsJson, string providerAlias)
+    {
+        if (string.IsNullOrWhiteSpace(settingsJson) || providerSettingsProtector == null)
+        {
+            return settingsJson;
+        }
+
+        if (!providerSettingsProtector.IsProtected(settingsJson))
+        {
+            return settingsJson;
+        }
+
+        try
+        {
+            return providerSettingsProtector.Unprotect(settingsJson);
+        }
+        catch (Exception ex)
+        {
+            logger.LogError(ex, "Failed to decrypt payment provider settings payload for '{Alias}'.", providerAlias);
+            throw;
+        }
+    }
+
+    private string? TryUnprotectSettingsJson(string? settingsJson, string providerAlias)
+    {
+        try
+        {
+            return UnprotectSettingsJson(settingsJson, providerAlias);
+        }
+        catch
+        {
+            return null;
+        }
     }
 
     // =====================================================

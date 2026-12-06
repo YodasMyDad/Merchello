@@ -39,4 +39,9 @@ public class InitializeCheckoutResponseDto
     /// Number of decimal places for the display currency (e.g., 2 for GBP, 0 for JPY, 3 for BHD).
     /// </summary>
     public int CurrencyDecimalPlaces { get; set; } = 2;
+
+    /// <summary>
+    /// User-facing warnings (e.g., discount codes invalidated after destination/shipping update).
+    /// </summary>
+    public List<string> Warnings { get; set; } = [];
 }

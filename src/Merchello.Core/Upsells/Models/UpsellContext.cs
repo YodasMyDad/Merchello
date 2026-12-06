@@ -49,4 +49,16 @@ public class UpsellContext
     /// When null, the engine falls back to store currency and default settings.
     /// </summary>
     public StorefrontDisplayContext? DisplayContext { get; set; }
+
+    /// <summary>
+    /// Optional checkout mode filter applied before global MaxSuggestionsPerLocation capping
+    /// so rules for one mode (e.g., PostPurchase vs Confirmation) never starve another.
+    /// </summary>
+    public CheckoutUpsellMode? CheckoutModeFilter { get; set; }
+
+    /// <summary>
+    /// When true, evaluates only AutoAddToBasket rules regardless of DisplayLocation
+    /// and before global MaxSuggestionsPerLocation capping.
+    /// </summary>
+    public bool AutoAddOnly { get; set; }
 }

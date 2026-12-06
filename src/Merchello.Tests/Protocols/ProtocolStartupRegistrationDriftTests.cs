@@ -1,4 +1,5 @@
 using System.Text.RegularExpressions;
+using Merchello.Tests.TestInfrastructure;
 using Shouldly;
 using Xunit;
 
@@ -9,8 +10,7 @@ public class ProtocolStartupRegistrationDriftTests
     [Fact]
     public void Startup_ShouldRegisterUcpSigningKeyRotationJob()
     {
-        var startupFilePath = ResolveStartupPath();
-        var startupText = File.ReadAllText(startupFilePath);
+        var startupText = StartupSourceReader.ReadAllRegistrationSources();
 
         var hostedServiceRegistrationPattern = new Regex(
             @"AddHostedService<\s*UcpSigningKeyRotationJob\s*>",
@@ -18,22 +18,5 @@ public class ProtocolStartupRegistrationDriftTests
 
         hostedServiceRegistrationPattern.IsMatch(startupText).ShouldBeTrue(
             "Startup must register UcpSigningKeyRotationJob so SigningKeyRotationDays is enforced at runtime.");
-    }
-
-    private static string ResolveStartupPath()
-    {
-        var current = new DirectoryInfo(AppContext.BaseDirectory);
-        while (current != null)
-        {
-            var startupPath = Path.Combine(current.FullName, "src", "Merchello", "Startup.cs");
-            if (File.Exists(startupPath))
-            {
-                return startupPath;
-            }
-
-            current = current.Parent;
-        }
-
-        throw new FileNotFoundException("Unable to locate src/Merchello/Startup.cs from test base directory.");
     }
 }

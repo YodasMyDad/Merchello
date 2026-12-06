@@ -26,6 +26,11 @@ public class ExpressPaymentIntentResponseDto
     public string? PaymentIntentId { get; set; }
 
     /// <summary>
+    /// The provider order ID (e.g., PayPal Order ID) for order-based express providers.
+    /// </summary>
+    public string? OrderId { get; set; }
+
+    /// <summary>
     /// Correlation ID for error tracking and support troubleshooting.
     /// Populated when Success is false.
     /// </summary>

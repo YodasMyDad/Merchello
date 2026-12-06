@@ -1,0 +1,337 @@
+import type {
+  PaymentSessionResultDto,
+  ProcessPaymentResultDto,
+} from "../types/checkout.types.js";
+import type {
+  IMerchelloPaymentAdapter,
+  PaymentSubmitOptions,
+  PaymentTokenizeResult,
+} from "../types/payment-adapter.types.js";
+import {
+  type StripeSdkClient,
+  type StripeSdkElement,
+  type StripeSdkElements,
+  fetchWithTimeout,
+  getCustomerContext,
+  getVaultSettings,
+  renderAdapterError,
+} from "./_shared.js";
+
+let stripeInstance: StripeSdkClient | null = null;
+let stripePublishableKey: string | null = null;
+let elementsInstance: StripeSdkElements | null = null;
+let paymentElement: StripeSdkElement | null = null;
+let currentSession: PaymentSessionResultDto | null = null;
+let currentContainer: HTMLElement | null = null;
+
+function waitForMountableElement(element: HTMLElement, timeoutMs = 5000): Promise<void> {
+  return new Promise<void>((resolve, reject) => {
+    const start = Date.now();
+    const check = (): void => {
+      if (element.isConnected) {
+        const rect = element.getBoundingClientRect();
+        const style = window.getComputedStyle(element);
+        if (style.display !== "none" && style.visibility !== "hidden" && rect.width > 0) {
+          resolve();
+          return;
+        }
+      }
+      if (Date.now() - start > timeoutMs) {
+        reject(new Error("Stripe mount target is not visible."));
+        return;
+      }
+      requestAnimationFrame(check);
+    };
+    requestAnimationFrame(check);
+  });
+}
+
+function waitForPaymentElementReady(element: StripeSdkElement, timeoutMs = 6000): Promise<void> {
+  return new Promise<void>((resolve, reject) => {
+    let settled = false;
+    const timeoutId = window.setTimeout(() => {
+      if (settled) return;
+      settled = true;
+      reject(new Error("Stripe Payment Element did not become ready in time."));
+    }, timeoutMs);
+
+    element.on("ready", () => {
+      if (settled) return;
+      settled = true;
+      window.clearTimeout(timeoutId);
+      resolve();
+    });
+
+    element.on("loaderror", (event) => {
+      if (settled) return;
+      settled = true;
+      window.clearTimeout(timeoutId);
+      const errObj = event?.error as { message?: string } | undefined;
+      reject(new Error(errObj?.message || "Stripe Payment Element failed to load."));
+    });
+  });
+}
+
+function setErrorText(message: string): void {
+  const el = currentContainer?.querySelector<HTMLElement>("#stripe-payment-errors");
+  if (!el) return;
+  el.textContent = message;
+  el.classList.toggle("hidden", !message);
+}
+
+function buildReturnUrl(invoiceId: string, options: PaymentSubmitOptions): string {
+  const sdkConfig = (currentSession?.sdkConfiguration ?? {}) as { returnUrl?: string };
+  const base = options.returnUrl || sdkConfig.returnUrl || `${window.location.origin}/checkout/return`;
+  try {
+    const url = new URL(base, window.location.origin);
+    if (invoiceId && !url.searchParams.has("invoiceId")) {
+      url.searchParams.set("invoiceId", invoiceId);
+    }
+    if (!url.searchParams.has("provider")) {
+      url.searchParams.set("provider", currentSession?.providerAlias || "stripe");
+    }
+    return url.toString();
+  } catch {
+    return base;
+  }
+}
+
+function buildBillingDetails(options: PaymentSubmitOptions): Record<string, unknown> | undefined {
+  const ctx = getCustomerContext();
+  const billing = options.billingAddress ?? ctx?.billingAddress;
+  const email = options.email ?? ctx?.email;
+
+  if (!billing && !email) {
+    return undefined;
+  }
+
+  const details: Record<string, unknown> = {};
+  if (billing?.name) details.name = billing.name;
+  if (email) details.email = email;
+  if (billing?.phone) details.phone = billing.phone;
+  if (billing?.line1 || billing?.countryCode) {
+    details.address = {
+      line1: billing.line1 || "",
+      line2: billing.line2 || "",
+      city: billing.city || "",
+      state: billing.region || "",
+      postal_code: billing.postalCode || "",
+      country: billing.countryCode || "",
+    };
+  }
+  return Object.keys(details).length > 0 ? details : undefined;
+}
+
+const stripePaymentAdapter: IMerchelloPaymentAdapter = {
+  async render(container: HTMLElement, session: PaymentSessionResultDto): Promise<void> {
+    try {
+      currentSession = session;
+      currentContainer = container;
+      const sdkConfig = (session.sdkConfiguration ?? {}) as {
+        publishableKey?: string;
+        clientSecret?: string;
+      };
+
+      if (!sdkConfig.publishableKey) {
+        throw new Error("Stripe publishable key not provided.");
+      }
+
+      if (!stripeInstance || stripePublishableKey !== sdkConfig.publishableKey) {
+        if (!window.Stripe) {
+          throw new Error("Stripe.js not loaded.");
+        }
+        stripeInstance = window.Stripe(sdkConfig.publishableKey);
+        stripePublishableKey = sdkConfig.publishableKey;
+      }
+
+      const clientSecret = session.clientSecret || sdkConfig.clientSecret;
+      if (!clientSecret) {
+        throw new Error("Stripe client secret not provided.");
+      }
+
+      container.replaceChildren();
+      const wrapper = document.createElement("div");
+      wrapper.className = "stripe-payment-wrapper";
+
+      const mountTarget = document.createElement("div");
+      mountTarget.id = "stripe-payment-element";
+      mountTarget.className = "mb-3";
+
+      const errorsEl = document.createElement("div");
+      errorsEl.id = "stripe-payment-errors";
+      errorsEl.className = "text-red-600 text-sm mt-2 hidden";
+      errorsEl.setAttribute("role", "alert");
+
+      wrapper.appendChild(mountTarget);
+      wrapper.appendChild(errorsEl);
+      container.appendChild(wrapper);
+
+      elementsInstance = stripeInstance.elements({
+        clientSecret,
+        appearance: {
+          theme: "stripe",
+          variables: {
+            borderRadius: "8px",
+            fontFamily: "system-ui, -apple-system, sans-serif",
+          },
+        },
+      });
+
+      await waitForMountableElement(mountTarget, 5000);
+
+      let lastError: unknown = null;
+      for (let attempt = 0; attempt < 2; attempt++) {
+        paymentElement = elementsInstance.create("payment", { layout: "tabs" });
+        const readyPromise = waitForPaymentElementReady(paymentElement, 6000);
+        paymentElement.mount(mountTarget);
+        try {
+          await readyPromise;
+          lastError = null;
+          break;
+        } catch (mountErr) {
+          lastError = mountErr;
+          try {
+            paymentElement.destroy();
+          } catch {
+            // Ignore cleanup errors
+          }
+          paymentElement = null;
+          await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+          await waitForMountableElement(mountTarget, 2000);
+        }
+      }
+
+      if (lastError) {
+        throw lastError;
+      }
+
+      paymentElement?.on("change", (event) => {
+        const errObj = event.error as { message?: string } | undefined;
+        setErrorText(errObj?.message ?? "");
+      });
+    } catch (error) {
+      const message = error instanceof Error ? error.message : "Failed to initialize Stripe.";
+      renderAdapterError(container, message);
+      throw error;
+    }
+  },
+
+  async tokenize(): Promise<PaymentTokenizeResult> {
+    if (!stripeInstance?.confirmPayment || !elementsInstance) {
+      const msg = "Stripe not initialized.";
+      return { success: false, error: msg, errorMessage: msg };
+    }
+    setErrorText("");
+    try {
+      const { error, paymentIntent } = await stripeInstance.confirmPayment({
+        elements: elementsInstance,
+        confirmParams: { return_url: buildReturnUrl("", {}) },
+        redirect: "if_required",
+      });
+      if (error) {
+        const msg = error.message || "Payment validation failed.";
+        setErrorText(msg);
+        return { success: false, error: msg, errorMessage: msg, errorCode: error.code };
+      }
+      if (paymentIntent) {
+        return {
+          success: true,
+          nonce: paymentIntent.id,
+          paymentIntentId: paymentIntent.id,
+          status: paymentIntent.status,
+        };
+      }
+      return { success: false, error: "Unexpected payment state.", errorMessage: "Unexpected payment state." };
+    } catch (error) {
+      const msg = error instanceof Error ? error.message : "Payment validation failed.";
+      setErrorText(msg);
+      return { success: false, error: msg, errorMessage: msg };
+    }
+  },
+
+  async submit(invoiceId: string, options: PaymentSubmitOptions = {}): Promise<ProcessPaymentResultDto> {
+    if (!stripeInstance?.confirmPayment || !elementsInstance) {
+      const msg = "Stripe not initialized.";
+      return { success: false, error: msg, errorMessage: msg };
+    }
+    setErrorText("");
+
+    try {
+      const billingDetails = buildBillingDetails(options);
+      const confirmParams: Record<string, unknown> = {
+        return_url: buildReturnUrl(invoiceId, options),
+      };
+      if (billingDetails) {
+        confirmParams.payment_method_data = { billing_details: billingDetails };
+      }
+
+      const { error, paymentIntent } = await stripeInstance.confirmPayment({
+        elements: elementsInstance,
+        confirmParams,
+        redirect: "if_required",
+      });
+
+      if (error) {
+        const msg = error.message || "Card payment failed.";
+        setErrorText(msg);
+        return { success: false, error: msg, errorMessage: msg };
+      }
+
+      if (paymentIntent) {
+        const vault = getVaultSettings();
+        const response = await fetchWithTimeout("/api/merchello/checkout/process-payment", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            invoiceId,
+            providerAlias: currentSession?.providerAlias || "stripe",
+            methodAlias: currentSession?.methodAlias || "cards",
+            paymentMethodToken: paymentIntent.id,
+            transactionId: paymentIntent.id,
+            savePaymentMethod: options.savePaymentMethod ?? vault.savePaymentMethod,
+            setAsDefaultMethod: options.setAsDefaultMethod ?? vault.setAsDefaultMethod,
+          }),
+        });
+
+        const result = (await response.json()) as ProcessPaymentResultDto;
+        if (!result.success && paymentIntent.status === "processing") {
+          return {
+            success: true,
+            status: "pending",
+            invoiceId,
+            redirectUrl: `/checkout/return?invoiceId=${encodeURIComponent(invoiceId)}&provider=stripe`,
+          };
+        }
+        return result;
+      }
+
+      const unexpected = "Unexpected payment state.";
+      return { success: false, error: unexpected, errorMessage: unexpected };
+    } catch (error) {
+      const msg = error instanceof Error ? error.message : "Payment failed. Please try again.";
+      setErrorText(msg);
+      return { success: false, error: msg, errorMessage: msg };
+    }
+  },
+
+  teardown(): void {
+    if (paymentElement) {
+      try {
+        paymentElement.destroy();
+      } catch {
+        // Ignore cleanup errors
+      }
+      paymentElement = null;
+    }
+    elementsInstance = null;
+    currentSession = null;
+    currentContainer = null;
+  },
+};
+
+window.MerchelloPaymentAdapters = window.MerchelloPaymentAdapters || {};
+window.MerchelloPaymentAdapters["stripe:cards-elements"] = stripePaymentAdapter;
+window.MerchelloPaymentAdapters["stripe:cards"] = stripePaymentAdapter;
+window.MerchelloPaymentAdapters["stripe"] = window.MerchelloPaymentAdapters["stripe"] || stripePaymentAdapter;
+
+export default stripePaymentAdapter;

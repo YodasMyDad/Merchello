@@ -17,6 +17,9 @@ public class CurrencyConversionServiceTests
         _currencyServiceMock
             .Setup(s => s.Round(It.IsAny<decimal>(), It.IsAny<string>()))
             .Returns((decimal amount, string _) => Math.Round(amount, 2));
+        _currencyServiceMock
+            .Setup(s => s.FormatWithSymbol(It.IsAny<decimal>(), It.IsAny<string>(), It.IsAny<int>()))
+            .Returns((decimal amount, string symbol, int decimalPlaces) => $"{symbol}{amount.ToString($"N{decimalPlaces}")}");
 
         _service = new CurrencyConversionService(_currencyServiceMock.Object);
     }

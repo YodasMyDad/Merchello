@@ -5,6 +5,21 @@ import type { DiscountPerformanceDto } from "@discounts/types/discount.types.js"
 import type { DateRange, DateRangePreset } from "@analytics/types/analytics.types.js";
 import { MerchelloApi } from "@api/merchello-api.js";
 import { formatCurrency, formatNumber } from "@shared/utils/formatting.js";
+import { getCurrencyCode, getCurrencySymbol, subscribeStoreSettings } from "@api/store-settings.js";
+
+function parseLocalDateOnly(value: string): Date {
+  const datePart = value.split("T")[0];
+  const [y, m, d] = datePart.split("-").map(Number);
+  if (Number.isFinite(y) && Number.isFinite(m) && Number.isFinite(d)) {
+    return new Date(y, m - 1, d);
+  }
+  return new Date(value);
+}
+
+function normalizeUtcIsoString(isoString: string): string {
+  const trimmed = isoString.trim();
+  return /Z$|[+-]\d{2}:\d{2}$/i.test(trimmed) ? trimmed : `${trimmed}Z`;
+}
 
 @customElement("merchello-discount-performance")
 export class MerchelloDiscountPerformanceElement extends UmbElementMixin(LitElement) {
@@ -18,12 +33,25 @@ export class MerchelloDiscountPerformanceElement extends UmbElementMixin(LitElem
   @state() private _showCustomPicker = false;
   @state() private _customStartDate = "";
   @state() private _customEndDate = "";
+  @state() private _currencyCode = getCurrencyCode();
+  @state() private _currencySymbol = getCurrencySymbol();
+
+  #loadRequestId = 0;
+  #unsubscribeSettings?: () => void;
 
   override connectedCallback(): void {
     super.connectedCallback();
-    if (this.discountId) {
-      this._loadPerformance();
-    }
+    this.#unsubscribeSettings = subscribeStoreSettings((settings) => {
+      this._currencyCode = settings.currencyCode;
+      this._currencySymbol = settings.currencySymbol;
+    });
+  }
+
+  override disconnectedCallback(): void {
+    super.disconnectedCallback();
+    this.#loadRequestId++;
+    this.#unsubscribeSettings?.();
+    this.#unsubscribeSettings = undefined;
   }
 
   override updated(changedProperties: Map<string, unknown>): void {
@@ -33,6 +61,8 @@ export class MerchelloDiscountPerformanceElement extends UmbElementMixin(LitElem
   }
 
   private async _loadPerformance(): Promise<void> {
+    if (!this.discountId) return;
+    const requestId = ++this.#loadRequestId;
     this._isLoading = true;
     this._error = undefined;
 
@@ -41,6 +71,8 @@ export class MerchelloDiscountPerformanceElement extends UmbElementMixin(LitElem
       this._dateRange.startDate.toISOString(),
       this._dateRange.endDate.toISOString()
     );
+
+    if (!this.isConnected || requestId !== this.#loadRequestId) return;
 
     this._isLoading = false;
 
@@ -53,36 +85,33 @@ export class MerchelloDiscountPerformanceElement extends UmbElementMixin(LitElem
   }
 
   private _getDefaultDateRange(): DateRange {
-    const end = new Date();
-    const start = new Date();
-    start.setDate(start.getDate() - 30);
-    return { startDate: start, endDate: end };
+    return this._getPresetDateRange("last30days");
   }
 
   private _getPresetDateRange(preset: DateRangePreset): DateRange {
-    const end = new Date();
-    const start = new Date();
+    const now = new Date();
+    const end = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 23, 59, 59, 999);
+    const start = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 0, 0, 0, 0);
 
     switch (preset) {
       case "today":
         break;
       case "last7days":
-        start.setDate(start.getDate() - 7);
+        start.setDate(start.getDate() - 6);
         break;
       case "last30days":
-        start.setDate(start.getDate() - 30);
+        start.setDate(start.getDate() - 29);
         break;
       case "thisMonth":
         start.setDate(1);
         break;
       case "lastMonth": {
-        start.setMonth(start.getMonth() - 1);
-        start.setDate(1);
-        const lastDayOfLastMonth = new Date(end.getFullYear(), end.getMonth(), 0);
-        return { startDate: start, endDate: lastDayOfLastMonth };
+        const lastMonthStart = new Date(now.getFullYear(), now.getMonth() - 1, 1, 0, 0, 0, 0);
+        const lastMonthEnd = new Date(now.getFullYear(), now.getMonth(), 0, 23, 59, 59, 999);
+        return { startDate: lastMonthStart, endDate: lastMonthEnd };
       }
       default:
-        start.setDate(start.getDate() - 30);
+        start.setDate(start.getDate() - 29);
     }
 
     return { startDate: start, endDate: end };
@@ -92,10 +121,18 @@ export class MerchelloDiscountPerformanceElement extends UmbElementMixin(LitElem
     this._activePreset = preset;
     this._showCustomPicker = preset === "custom";
 
-    if (preset !== "custom") {
-      this._dateRange = this._getPresetDateRange(preset);
-      this._loadPerformance();
+    if (preset === "custom") {
+      if (!this._customStartDate) {
+        this._customStartDate = this._formatDateForInput(this._dateRange.startDate);
+      }
+      if (!this._customEndDate) {
+        this._customEndDate = this._formatDateForInput(this._dateRange.endDate);
+      }
+      return;
     }
+
+    this._dateRange = this._getPresetDateRange(preset);
+    this._loadPerformance();
   }
 
   private _handleCustomStartChange(e: Event): void {
@@ -112,10 +149,10 @@ export class MerchelloDiscountPerformanceElement extends UmbElementMixin(LitElem
 
   private _tryApplyCustomRange(): void {
     if (this._customStartDate && this._customEndDate) {
-      const startDate = new Date(this._customStartDate);
-      const endDate = new Date(this._customEndDate);
+      const startDate = new Date(`${this._customStartDate}T00:00:00`);
+      const endDate = new Date(`${this._customEndDate}T23:59:59.999`);
 
-      if (startDate <= endDate) {
+      if (!Number.isNaN(startDate.getTime()) && !Number.isNaN(endDate.getTime()) && startDate <= endDate) {
         this._dateRange = { startDate, endDate };
         this._loadPerformance();
       }
@@ -123,16 +160,21 @@ export class MerchelloDiscountPerformanceElement extends UmbElementMixin(LitElem
   }
 
   private _formatDateForInput(date: Date): string {
-    return date.toISOString().split("T")[0];
+    const y = date.getFullYear();
+    const m = String(date.getMonth() + 1).padStart(2, "0");
+    const d = String(date.getDate()).padStart(2, "0");
+    return `${y}-${m}-${d}`;
   }
 
   private _formatCurrency(amount: number): string {
-    return formatCurrency(amount);
+    return formatCurrency(amount, this._currencyCode, this._currencySymbol);
   }
 
   private _formatDate(isoString: string | null | undefined): string {
     if (!isoString) return "Never";
-    return new Date(isoString).toLocaleDateString(undefined, {
+    const date = new Date(normalizeUtcIsoString(isoString));
+    if (Number.isNaN(date.getTime())) return "Never";
+    return date.toLocaleDateString(undefined, {
       year: "numeric",
       month: "short",
       day: "numeric",
@@ -163,9 +205,9 @@ export class MerchelloDiscountPerformanceElement extends UmbElementMixin(LitElem
   private _renderEmptyState(): unknown {
     return html`
       <div class="empty-state">
-        <uui-icon name="icon-chart-line"></uui-icon>
-        <h3>No usage data yet</h3>
-        <p>This discount hasn't been used yet. Performance metrics will appear here once customers start using it.</p>
+        <uui-icon name="icon-chart-curve"></uui-icon>
+        <h3>No usage data for this period</h3>
+        <p>No redemptions were recorded in the selected date range. Try a wider date range or check back after customers use this discount.</p>
       </div>
     `;
   }
@@ -201,16 +243,82 @@ export class MerchelloDiscountPerformanceElement extends UmbElementMixin(LitElem
       <div class="chart-container">
         <div class="chart">
           ${this._performance.usageByDate.map((day) => {
-            const height = maxCount > 0 ? (day.usageCount / maxCount) * 100 : 0;
-            const date = new Date(day.date);
+            const height = maxCount > 0 ? Math.max(4, (day.usageCount / maxCount) * 100) : 0;
+            const date = parseLocalDateOnly(day.date);
             return html`
               <div class="chart-bar-container" title="${date.toLocaleDateString()}: ${day.usageCount} uses">
-                <div class="chart-bar" style="height: ${height}%"></div>
+                <div class="chart-bar-track">
+                  <div class="chart-bar" style="height: ${height}%"></div>
+                </div>
                 <span class="chart-label">${date.getDate()}</span>
               </div>
             `;
           })}
         </div>
+      </div>
+    `;
+  }
+
+  private _renderDateRangeSelector(): unknown {
+    return html`
+      <div class="date-range-selector">
+        <div class="preset-buttons">
+          <uui-button
+            look=${this._activePreset === "today" ? "primary" : "secondary"}
+            compact
+            @click=${() => this._handlePresetClick("today")}
+            label="Today">
+            Today
+          </uui-button>
+          <uui-button
+            look=${this._activePreset === "last7days" ? "primary" : "secondary"}
+            compact
+            @click=${() => this._handlePresetClick("last7days")}
+            label="Last 7 days">
+            Last 7 days
+          </uui-button>
+          <uui-button
+            look=${this._activePreset === "last30days" ? "primary" : "secondary"}
+            compact
+            @click=${() => this._handlePresetClick("last30days")}
+            label="Last 30 days">
+            Last 30 days
+          </uui-button>
+          <uui-button
+            look=${this._activePreset === "thisMonth" ? "primary" : "secondary"}
+            compact
+            @click=${() => this._handlePresetClick("thisMonth")}
+            label="This month">
+            This month
+          </uui-button>
+          <uui-button
+            look=${this._activePreset === "custom" ? "primary" : "secondary"}
+            compact
+            @click=${() => this._handlePresetClick("custom")}
+            label="Custom">
+            Custom
+          </uui-button>
+        </div>
+
+        ${this._showCustomPicker
+          ? html`
+              <div class="custom-picker">
+                <uui-input
+                  type="date"
+                  .value=${this._customStartDate || this._formatDateForInput(this._dateRange.startDate)}
+                  @change=${this._handleCustomStartChange}
+                  label="Start date">
+                </uui-input>
+                <span class="date-separator">to</span>
+                <uui-input
+                  type="date"
+                  .value=${this._customEndDate || this._formatDateForInput(this._dateRange.endDate)}
+                  @change=${this._handleCustomEndChange}
+                  label="End date">
+                </uui-input>
+              </div>
+            `
+          : nothing}
       </div>
     `;
   }
@@ -225,71 +333,18 @@ export class MerchelloDiscountPerformanceElement extends UmbElementMixin(LitElem
     }
 
     if (!this._performance || this._performance.totalUsageCount === 0) {
-      return this._renderEmptyState();
+      return html`
+        <div class="performance-container">
+          ${this._renderDateRangeSelector()}
+          ${this._renderEmptyState()}
+        </div>
+      `;
     }
 
     return html`
       <div class="performance-container">
         <!-- Date Range Selector -->
-        <div class="date-range-selector">
-          <div class="preset-buttons">
-            <uui-button
-              look=${this._activePreset === "today" ? "primary" : "secondary"}
-              compact
-              @click=${() => this._handlePresetClick("today")}
-              label="Today">
-              Today
-            </uui-button>
-            <uui-button
-              look=${this._activePreset === "last7days" ? "primary" : "secondary"}
-              compact
-              @click=${() => this._handlePresetClick("last7days")}
-              label="Last 7 days">
-              Last 7 days
-            </uui-button>
-            <uui-button
-              look=${this._activePreset === "last30days" ? "primary" : "secondary"}
-              compact
-              @click=${() => this._handlePresetClick("last30days")}
-              label="Last 30 days">
-              Last 30 days
-            </uui-button>
-            <uui-button
-              look=${this._activePreset === "thisMonth" ? "primary" : "secondary"}
-              compact
-              @click=${() => this._handlePresetClick("thisMonth")}
-              label="This month">
-              This month
-            </uui-button>
-            <uui-button
-              look=${this._activePreset === "custom" ? "primary" : "secondary"}
-              compact
-              @click=${() => this._handlePresetClick("custom")}
-              label="Custom">
-              Custom
-            </uui-button>
-          </div>
-
-          ${this._showCustomPicker
-            ? html`
-                <div class="custom-picker">
-                  <uui-input
-                    type="date"
-                    .value=${this._customStartDate || this._formatDateForInput(this._dateRange.startDate)}
-                    @change=${this._handleCustomStartChange}
-                    label="Start date">
-                  </uui-input>
-                  <span class="date-separator">to</span>
-                  <uui-input
-                    type="date"
-                    .value=${this._customEndDate || this._formatDateForInput(this._dateRange.endDate)}
-                    @change=${this._handleCustomEndChange}
-                    label="End date">
-                  </uui-input>
-                </div>
-              `
-            : nothing}
-        </div>
+        ${this._renderDateRangeSelector()}
 
         <!-- Key Metrics -->
         <div class="metrics-grid">
@@ -532,8 +587,14 @@ export class MerchelloDiscountPerformanceElement extends UmbElementMixin(LitElem
       max-width: 30px;
     }
 
-    .chart-bar {
+    .chart-bar-track {
       flex: 1;
+      width: 100%;
+      display: flex;
+      align-items: flex-end;
+    }
+
+    .chart-bar {
       width: 100%;
       background: var(--uui-color-positive);
       border-radius: var(--uui-border-radius) var(--uui-border-radius) 0 0;

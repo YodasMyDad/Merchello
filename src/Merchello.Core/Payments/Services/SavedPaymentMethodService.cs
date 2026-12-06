@@ -235,9 +235,7 @@ public class SavedPaymentMethodService(
 
         // Publish creating notification
         var creatingNotification = new SavedPaymentMethodCreatingNotification(savedMethod);
-        await notificationPublisher.PublishAsync(creatingNotification, cancellationToken);
-
-        if (creatingNotification.Cancel)
+        if (await notificationPublisher.PublishCancelableAsync(creatingNotification, cancellationToken))
         {
             result.AddErrorMessage(creatingNotification.CancelReason ?? "Operation cancelled.");
             return result;
@@ -341,9 +339,7 @@ public class SavedPaymentMethodService(
 
         // Publish deleting notification
         var deletingNotification = new SavedPaymentMethodDeletingNotification(savedMethod);
-        await notificationPublisher.PublishAsync(deletingNotification, cancellationToken);
-
-        if (deletingNotification.Cancel)
+        if (await notificationPublisher.PublishCancelableAsync(deletingNotification, cancellationToken))
         {
             result.AddErrorMessage(deletingNotification.CancelReason ?? "Operation cancelled.");
             return result;
@@ -450,6 +446,12 @@ public class SavedPaymentMethodService(
             return result;
         }
 
+        if (savedMethod.CustomerId != invoice.CustomerId)
+        {
+            result.AddErrorMessage("Saved payment method does not belong to the invoice customer.");
+            return result;
+        }
+
         var amount = parameters.Amount ?? invoice.Total;
         if (amount <= 0)
         {
@@ -499,19 +501,25 @@ public class SavedPaymentMethodService(
             var paymentResult = await registeredProvider.Provider.ChargeVaultedMethodAsync(
                 chargeRequest, cancellationToken);
 
+            result.ResultObject = paymentResult;
+
             if (paymentResult.Success)
             {
                 // Update last used date
                 await UpdateLastUsedAsync(savedMethod.Id, cancellationToken);
             }
-            else if (!string.IsNullOrEmpty(parameters.IdempotencyKey))
+            else
             {
-                // Failed charges are not durably recorded, so release the in-flight marker
-                // to allow a retry with the same key.
-                idempotencyService.ClearProcessingMarker(parameters.IdempotencyKey);
+                if (!string.IsNullOrEmpty(parameters.IdempotencyKey))
+                {
+                    // Failed charges are not durably recorded, so release the in-flight marker
+                    // to allow a retry with the same key.
+                    idempotencyService.ClearProcessingMarker(parameters.IdempotencyKey);
+                }
+
+                result.AddErrorMessage(paymentResult.ErrorMessage ?? "Payment failed.");
             }
 
-            result.ResultObject = paymentResult;
             return result;
         }
         catch (Exception ex)

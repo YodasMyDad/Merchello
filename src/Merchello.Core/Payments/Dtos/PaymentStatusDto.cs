@@ -76,4 +76,9 @@ public class PaymentStatusDto
     /// Calculated by backend to avoid frontend logic duplication.
     /// </summary>
     public string BalanceStatusLabel { get; set; } = string.Empty;
+
+    /// <summary>
+    /// Whether the invoice is cancelled.
+    /// </summary>
+    public bool IsCancelled { get; set; }
 }

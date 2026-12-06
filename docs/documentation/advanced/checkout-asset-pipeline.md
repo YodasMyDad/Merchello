@@ -1,194 +1,133 @@
 # Checkout Frontend Asset Pipeline
 
-The Merchello checkout runs on the storefront (your public-facing website), not in the Umbraco backoffice. It uses plain JavaScript with Alpine.js and is served from stable, predictable URLs. This page explains how the checkout JS and static assets are built, where they live, and how they get to the browser.
+Merchello uses two separate frontend pipelines with different build and serving strategies:
 
-## Architecture at a Glance
+| System | Technology | Output URL | Purpose |
+| --- | --- | --- | --- |
+| **Backoffice UI** | TypeScript, Lit, Vite | `/App_Plugins/Merchello/merchello.js` (+ hashed lazy chunks) | Umbraco admin panel |
+| **Checkout runtime** | Plain ES-module JS, Alpine.js, Tailwind CSS | `/App_Plugins/Merchello/js/checkout/*` and `/App_Plugins/Merchello/css/checkout.css` (stable URLs) | Storefront checkout pages |
 
-There are **two separate frontend systems** in Merchello:
-
-| System | Technology | Served from | Purpose |
-|---|---|---|---|
-| **Backoffice UI** | TypeScript, Lit, Vite (bundled) | `/App_Plugins/Merchello/merchello.js` (hashed) | Umbraco admin panel |
-| **Checkout runtime** | Plain JavaScript, Alpine.js | `/App_Plugins/Merchello/js/checkout/*` (stable URLs) | Customer-facing checkout pages |
-
-> **Warning:** These two systems have different build and serving strategies. Do not point checkout views at hashed bundle filenames, and do not try to import backoffice Lit components into checkout pages.
+!!! warning
+    Never reference hashed backoffice chunk filenames from checkout views, and never edit files under `src/Merchello/wwwroot/App_Plugins/Merchello/` directly — Vite clears `outDir` on every build.
 
 ## Directory Structure
 
-```
-src/Merchello/Client/
-  public/                          <-- Source of truth for checkout assets
-    js/checkout/
-      index.js                     <-- Main checkout entry point
-      payment.js                   <-- Payment form rendering
-      confirmation.js              <-- Order confirmation page
-      analytics.js                 <-- Checkout analytics/tracking
-      adapters/
-        adapter-interface.js       <-- Base adapter contract
-        stripe-payment-adapter.js  <-- Stripe card elements
-        stripe-express-adapter.js  <-- Stripe express checkout (Apple/Google Pay)
-        braintree-payment-adapter.js
-        braintree-express-adapter.js
-        braintree-local-payment-adapter.js
-        paypal-unified-adapter.js
-        worldpay-payment-adapter.js
-        worldpay-express-adapter.js
-      components/
-        checkout-address-form.js   <-- Address form Alpine component
-        checkout-payment.js        <-- Payment step Alpine component
-        checkout-shipping.js       <-- Shipping selection Alpine component
-        express-checkout.js        <-- Express checkout button component
-        order-summary.js           <-- Cart/order summary component
-        single-page-checkout.js    <-- Single-page checkout orchestrator
-      services/                    <-- Internal service modules
-      stores/                      <-- Alpine stores
-    img/
-      merchello.png                <-- Merchello logo
-      merchello-tag.png            <-- Merchello tag image
-
-  src/                             <-- Source of truth for backoffice UI
-    bundle.manifests.ts            <-- Backoffice entry point
-    ...                            <-- TypeScript/Lit components
-
-  vite.config.ts                   <-- Vite build configuration
-
-src/Merchello/wwwroot/
-  App_Plugins/Merchello/           <-- Build output (DO NOT edit directly)
-    js/checkout/...                <-- Copied from Client/public/js/checkout/
-    img/...                        <-- Copied from Client/public/img/
-    merchello.js                   <-- Bundled backoffice JS (hashed)
+```text
+src/Merchello/
+  Styles/
+    checkout.css                     # Tailwind CSS input
+    tailwind.config.js
+  Client/
+    public/                          # Copied verbatim into wwwroot/App_Plugins/Merchello/
+      umbraco-package.json
+      img/
+        merchello.png
+        merchello-tag.png
+      js/checkout/
+        index.js                     # Main checkout ES module entry point
+        payment.js                   # Payment form rendering & flow
+        confirmation.js              # Order confirmation page
+        post-purchase.js             # Post-purchase upsell page
+        analytics.js                 # Checkout analytics
+        single-page-analytics.js     # Single-page checkout analytics
+        adapters/
+          adapter-interface.js       # Shared adapter contract
+          stripe-payment-adapter.js
+          stripe-card-elements-adapter.js
+          stripe-express-adapter.js
+          braintree-payment-adapter.js
+          braintree-express-adapter.js
+          braintree-local-payment-adapter.js
+          paypal-unified-adapter.js
+          worldpay-payment-adapter.js
+          worldpay-express-adapter.js
+        components/                  # Alpine.js components (address, shipping, payment, express, summary, single-page)
+        services/                    # api.js, error-boundary.js, logger.js, validation.js
+        stores/                      # checkout.store.js
+        utils/                       # announcer.js, debounce.js, formatters.js, payment-errors.js, regions.js, security.js
+    src/                             # Backoffice TypeScript/Lit source (entry: bundle.manifests.ts)
+    vite.config.ts
+  wwwroot/App_Plugins/Merchello/     # Generated build output (DO NOT edit)
 ```
 
-## How Assets Get Built
+## Build Pipeline
 
-The Vite configuration in `Client/vite.config.ts` does two things:
+Running `npm run build` inside `src/Merchello/Client` executes three scripts (`package.json`):
 
-1. **Bundles the backoffice UI** from `src/bundle.manifests.ts` into a hashed JS file.
-2. **Copies the `public/` directory** contents into the build output at `wwwroot/App_Plugins/Merchello/`.
-
-The relevant Vite config:
+1. `npm run test:run` — Vitest unit/component tests.
+2. `npm run build:backoffice` (`tsc && vite build`) — bundles `src/bundle.manifests.ts` into `merchello.js` + hashed chunks, externalizes `/^@umbraco/`, clears `../wwwroot/App_Plugins/Merchello` (`emptyOutDir: true`), and copies `Client/public/` verbatim (`publicDir: "public"`).
+3. `npm run build:checkout` — compiles `Styles/checkout.css` via Tailwind CSS into `../wwwroot/App_Plugins/Merchello/css/checkout.css`.
 
 ```typescript
+// src/Merchello/Client/vite.config.ts (excerpt)
 export default defineConfig({
-  // Copy checkout JS and images from public/ into the build output
   publicDir: "public",
-
   build: {
-    lib: {
-      entry: "src/bundle.manifests.ts",
-      formats: ["es"],
-      fileName: "merchello",
-    },
+    lib: { entry: "src/bundle.manifests.ts", formats: ["es"], fileName: "merchello" },
     outDir: "../wwwroot/App_Plugins/Merchello",
     emptyOutDir: true,
+    sourcemap: true,
+    rollupOptions: { external: [/^@umbraco/] },
   },
 });
 ```
 
-Because `publicDir: "public"` is set, Vite copies everything in `Client/public/` directly into the output directory. The checkout JS files are **not bundled or hashed** -- they are copied as-is, preserving their file names and directory structure.
+Because `Client/public/` is copied verbatim, checkout scripts and images keep stable, unhashed URLs:
 
-## Stable URLs
+- `/App_Plugins/Merchello/js/checkout/index.js` (and `payment.js`, `confirmation.js`, `post-purchase.js`, `analytics.js`)
+- `/App_Plugins/Merchello/js/checkout/adapters/{provider}-adapter.js`
+- `/App_Plugins/Merchello/css/checkout.css`
+- `/App_Plugins/Merchello/img/merchello.png`
 
-Checkout script URLs are stable and must not change. Your checkout views reference these paths:
+## Checkout Entry Point (`index.js`)
 
-```
-/App_Plugins/Merchello/js/checkout/index.js
-/App_Plugins/Merchello/js/checkout/payment.js
-/App_Plugins/Merchello/js/checkout/confirmation.js
-/App_Plugins/Merchello/js/checkout/analytics.js
-```
-
-Payment adapter URLs follow the pattern:
-
-```
-/App_Plugins/Merchello/js/checkout/adapters/stripe-payment-adapter.js
-/App_Plugins/Merchello/js/checkout/adapters/paypal-unified-adapter.js
-```
-
-Image URLs:
-
-```
-/App_Plugins/Merchello/img/merchello.png
-```
-
-> **Warning:** If checkout JS or image paths return 404, verify the files exist in `Client/public/` first, then rebuild the frontend assets.
-
-## The Checkout Entry Point
-
-The checkout `index.js` is the main entry point. It:
-
-1. Installs a global error boundary for checkout error handling
-2. Sets up the checkout logger (`window.MerchelloLogger`)
-3. Imports Alpine.js and the collapse plugin as ES modules
-4. Registers all checkout Alpine components and stores
-5. Reads initial checkout data from the DOM (`#checkout-initial-data`)
-6. Starts Alpine.js after all components are registered
+The checkout Razor layout (`_Layout.cshtml`) declares an ES `<script type="importmap">` for `alpinejs` and `@alpinejs/collapse`, loads `/App_Plugins/Merchello/css/checkout.css`, and loads `/App_Plugins/Merchello/js/checkout/index.js` as a module. The view embeds initial state in a JSON `<script>` tag read via `element.textContent`:
 
 ```html
-<!-- In your checkout Razor view -->
-<div id="checkout-initial-data" data-checkout='@Json.Serialize(checkoutModel)'></div>
+<script id="checkout-initial-data" type="application/json">
+    @Html.Raw(JsonSerializer.Serialize(checkoutInitialData))
+</script>
 <script type="module" src="/App_Plugins/Merchello/js/checkout/index.js"></script>
 ```
 
-## Payment Adapters
+On load, `index.js`:
 
-Payment adapters follow a common interface defined in `adapter-interface.js`. Each payment provider has its own adapter file that handles:
+1. Installs the global error boundary and exposes `window.MerchelloLogger`.
+2. Imports Alpine.js + `@alpinejs/collapse` and registers the collapse plugin.
+3. Parses `#checkout-initial-data` from `textContent` and initializes the Alpine `checkout` store.
+4. Registers all checkout Alpine components before `Alpine.start()` to prevent race conditions.
+5. Fires `loadGoogleAutoDiscount()` (non-blocking) and calls `Alpine.start()`.
 
-- Rendering the payment form UI
-- Tokenizing card details
-- Handling express checkout flows (Apple Pay, Google Pay)
-- Communicating with payment provider client-side SDKs
+## Payment Adapters & Static Assets
 
-The checkout system dynamically loads the appropriate adapter based on the configured payment provider. Adapters are plain JS files -- not bundled -- so they can load payment provider SDKs independently.
+- **Payment adapters** implement the contract in `adapters/adapter-interface.js` (form rendering, card tokenization, express checkout, and provider SDK integration). They are loaded dynamically at runtime as unbundled ES modules so provider SDKs load independently.
+- **Images & logos** live in `Client/public/img/` and are referenced at `/App_Plugins/Merchello/img/<file>`.
 
-## Plugin Logo and Image Assets
+### Making Changes
 
-Plugin logos and images live in `Client/public/img/`. These are used by:
-
-- Payment provider configuration screens
-- Checkout UI branding
-- Provider adapter display elements
-
-The source of truth is always `Client/public/img/`. Do not place images directly in `wwwroot/` -- they will be overwritten on the next build.
-
-## Making Changes
-
-### Editing checkout JavaScript
-
-1. Edit files in `src/Merchello/Client/public/js/checkout/`
-2. Rebuild the frontend: `cd src/Merchello/Client && npm run build`
-3. The files are copied to `wwwroot/App_Plugins/Merchello/js/checkout/`
-4. Refresh your checkout page
-
-### Adding a new payment adapter
-
-1. Create `src/Merchello/Client/public/js/checkout/adapters/my-provider-adapter.js`
-2. Implement the adapter interface from `adapter-interface.js`
-3. Rebuild the frontend
-4. Configure the payment provider to reference the adapter path
-
-### Adding images
-
-1. Place the image in `src/Merchello/Client/public/img/`
-2. Rebuild the frontend
-3. Reference it at `/App_Plugins/Merchello/img/your-image.png`
+1. Edit or add checkout JS under `src/Merchello/Client/public/js/checkout/`, images under `Client/public/img/`, or checkout styles in `src/Merchello/Styles/checkout.css`.
+2. Rebuild from `src/Merchello/Client`:
+   ```bash
+   npm run build
+   ```
+3. Verify the updated files appear in `src/Merchello/wwwroot/App_Plugins/Merchello/` and refresh the page.
 
 ## Troubleshooting
 
-| Problem | Check |
-|---|---|
-| Checkout JS returns 404 | Verify files exist in `Client/public/js/checkout/`, then rebuild |
-| Images return 404 | Verify files exist in `Client/public/img/`, then rebuild |
-| Changes not appearing | Make sure you ran `npm run build` in the `Client/` directory |
-| Backoffice changes not appearing | Make sure you ran `npm run build` (backoffice is also built by Vite) |
-| Old files persisting | The build uses `emptyOutDir: true`, so the output directory is cleared on each build |
+| Symptom | Cause / Fix |
+| --- | --- |
+| Checkout JS or image returns `404` | Verify the source file exists in `Client/public/`, then run `npm run build`. |
+| Checkout CSS missing or stale | Run `npm run build` (or `npm run build:checkout`) in `src/Merchello/Client`. |
+| JS/TS edits not reflected | Rebuild from `src/Merchello/Client` (`emptyOutDir: true` refreshes the full output directory). |
 
 ## Key Files
 
 | File | Purpose |
-|---|---|
-| `Client/public/js/checkout/index.js` | Checkout entry point |
-| `Client/public/js/checkout/adapters/` | Payment provider adapters |
-| `Client/public/img/` | Plugin logos and images |
-| `Client/vite.config.ts` | Vite build configuration |
-| `Client/src/bundle.manifests.ts` | Backoffice UI entry point |
+| --- | --- |
+| `src/Merchello/Client/vite.config.ts` | Vite build & `publicDir` configuration |
+| `src/Merchello/Client/package.json` | Build scripts (`build`, `build:backoffice`, `build:checkout`) |
+| `src/Merchello/Client/public/js/checkout/index.js` | Checkout ES module entry point |
+| `src/Merchello/Client/public/js/checkout/adapters/` | Payment provider adapters |
+| `src/Merchello/Client/public/img/` | Plugin logos and static images |
+| `src/Merchello/Styles/checkout.css` | Tailwind CSS input for checkout |
+| `src/Merchello/Client/src/bundle.manifests.ts` | Backoffice UI entry point |

@@ -1,7 +1,10 @@
-import { css, html } from "@umbraco-cms/backoffice/external/lit";
+import { css, html, keyed } from "@umbraco-cms/backoffice/external/lit";
 import { customElement, state } from "@umbraco-cms/backoffice/external/lit";
-import { UmbModalBaseElement } from "@umbraco-cms/backoffice/modal";
+import { UmbModalBaseElement, UMB_MODAL_MANAGER_CONTEXT, UMB_CONFIRM_MODAL } from "@umbraco-cms/backoffice/modal";
+import type { UmbModalManagerContext } from "@umbraco-cms/backoffice/modal";
 import { modalLayoutStyles } from "@shared/styles/modal-layout.styles.js";
+import { getCurrencyCode, getCurrencySymbol, getStoreSettings, subscribeStoreSettings } from "@api/store-settings.js";
+import { formatCurrency } from "@shared/utils/formatting.js";
 import type {
   UpsellDisplayStylesDto,
   UpsellElementStyleDto,
@@ -29,6 +32,7 @@ interface ElementDefinition {
 const SURFACE_DEFINITIONS: SurfaceDefinition[] = [
   { key: "checkoutInline", label: "Checkout Inline", description: "Collapsed/expandable inline checkout offers." },
   { key: "checkoutInterstitial", label: "Checkout Interstitial", description: "Interstitial offer step before checkout form." },
+  { key: "orderBump", label: "Order Bump", description: "Compact toggleable order bump shown during checkout." },
   { key: "postPurchase", label: "Post-Purchase", description: "Offer page shown after payment before confirmation." },
   { key: "basket", label: "Basket", description: "Basket/cart recommendation surfaces." },
   { key: "productPage", label: "Product Page", description: "Recommendations shown on product detail pages." },
@@ -60,6 +64,30 @@ const BORDER_STYLE_OPTIONS = [
   { value: "double", label: "Double" },
 ];
 
+const ALLOWED_BORDER_STYLES = new Set(["none", "solid", "dashed", "dotted", "double"]);
+const SAFE_COLOR_REGEX =
+  /^(?:#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{4}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})|rgba?\(\s*\d{1,3}(?:%|\b)(?:\s*,\s*|\s+)\d{1,3}(?:%|\b)(?:\s*,\s*|\s+)\d{1,3}(?:%|\b)(?:\s*(?:,|\/)\s*(?:0|1|0?\.\d+|\d{1,3}%))?\s*\)|hsla?\(\s*\d{1,3}(?:deg|rad|grad|turn)?(?:\s*,\s*|\s+)\d{1,3}%(?:\s*,\s*|\s+)\d{1,3}%(?:\s*(?:,|\/)\s*(?:0|1|0?\.\d+|\d{1,3}%))?\s*\)|transparent|[a-zA-Z]{3,24})$/;
+
+const MAX_BORDER_WIDTH = 12;
+const MAX_BORDER_RADIUS = 64;
+
+function clampNumber(value: number | undefined, min: number, max: number): number | undefined {
+  if (value == null || !Number.isFinite(value)) return undefined;
+  return Math.min(max, Math.max(min, Math.round(value)));
+}
+
+function sanitizeColor(value?: string): string | undefined {
+  const trimmed = value?.trim();
+  if (!trimmed) return undefined;
+  return SAFE_COLOR_REGEX.test(trimmed) ? trimmed : undefined;
+}
+
+function sanitizeBorderStyle(value?: string): string | undefined {
+  const trimmed = value?.trim().toLowerCase();
+  if (!trimmed) return undefined;
+  return ALLOWED_BORDER_STYLES.has(trimmed) ? trimmed : undefined;
+}
+
 @customElement("merchello-upsell-style-modal")
 export class MerchelloUpsellStyleModalElement extends UmbModalBaseElement<
   UpsellStyleModalData,
@@ -68,10 +96,37 @@ export class MerchelloUpsellStyleModalElement extends UmbModalBaseElement<
   @state() private _styles: UpsellDisplayStylesDto = {};
   @state() private _activeSurface: UpsellSurfaceKey = "checkoutInline";
   @state() private _previewAddedState = false;
+  @state() private _currencyCode = getCurrencyCode();
+  @state() private _currencySymbol = getCurrencySymbol();
+
+  #modalManager?: UmbModalManagerContext;
+  #unsubscribeStoreSettings?: () => void;
+
+  constructor() {
+    super();
+    this.consumeContext(UMB_MODAL_MANAGER_CONTEXT, (context) => {
+      this.#modalManager = context;
+    });
+  }
 
   override connectedCallback(): void {
     super.connectedCallback();
     this._styles = this._cloneStyles(this.data?.styles);
+    this.#unsubscribeStoreSettings = subscribeStoreSettings((settings) => {
+      this._currencyCode = settings.currencyCode;
+      this._currencySymbol = settings.currencySymbol;
+    });
+    void getStoreSettings().then((settings) => {
+      if (!this.isConnected) return;
+      this._currencyCode = settings.currencyCode;
+      this._currencySymbol = settings.currencySymbol;
+    });
+  }
+
+  override disconnectedCallback(): void {
+    super.disconnectedCallback();
+    this.#unsubscribeStoreSettings?.();
+    this.#unsubscribeStoreSettings = undefined;
   }
 
   private _cloneStyles(styles?: UpsellDisplayStylesDto): UpsellDisplayStylesDto {
@@ -119,7 +174,7 @@ export class MerchelloUpsellStyleModalElement extends UmbModalBaseElement<
   private _handleColorChange(
     surfaceKey: UpsellSurfaceKey,
     elementKey: UpsellElementKey,
-    field: keyof UpsellElementStyleDto,
+    field: "textColor" | "backgroundColor" | "borderColor",
     event: Event
   ): void {
     const target = event.target as HTMLInputElement;
@@ -139,7 +194,7 @@ export class MerchelloUpsellStyleModalElement extends UmbModalBaseElement<
     const value = target.value?.trim() ?? "";
     this._setElementStyle(surfaceKey, elementKey, (style) => ({
       ...style,
-      borderStyle: value || undefined,
+      borderStyle: sanitizeBorderStyle(value),
     }));
   }
 
@@ -160,13 +215,16 @@ export class MerchelloUpsellStyleModalElement extends UmbModalBaseElement<
     }
 
     const parsedValue = Number(rawValue);
-    if (!Number.isFinite(parsedValue) || parsedValue < 0) {
+    if (!Number.isFinite(parsedValue)) {
       return;
     }
 
+    const max = field === "borderWidth" ? MAX_BORDER_WIDTH : MAX_BORDER_RADIUS;
+    const clamped = clampNumber(parsedValue, 0, max);
+
     this._setElementStyle(surfaceKey, elementKey, (style) => ({
       ...style,
-      [field]: Math.round(parsedValue),
+      [field]: clamped,
     }));
   }
 
@@ -180,13 +238,34 @@ export class MerchelloUpsellStyleModalElement extends UmbModalBaseElement<
     this._styles = nextStyles;
   }
 
-  private _resetAllStyles(): void {
+  private async _resetAllStyles(): Promise<void> {
+    if (this._isDisplayStylesEmpty(this._styles)) {
+      return;
+    }
+
+    if (this.#modalManager) {
+      const confirmModal = this.#modalManager.open(this, UMB_CONFIRM_MODAL, {
+        data: {
+          headline: "Reset All Styles",
+          content: "Reset style overrides across all surfaces back to storefront defaults?",
+          confirmLabel: "Reset All",
+          color: "danger",
+        },
+      });
+      try {
+        await confirmModal.onSubmit();
+      } catch {
+        return;
+      }
+      if (!this.isConnected) return;
+    }
+
     this._styles = {};
     this._previewAddedState = false;
   }
 
   private _handleCancel(): void {
-    this.modalContext?.reject();
+    this._rejectModal();
   }
 
   private _handleSave(): void {
@@ -194,7 +273,7 @@ export class MerchelloUpsellStyleModalElement extends UmbModalBaseElement<
     this.value = {
       styles: normalized ?? undefined,
     };
-    this.modalContext?.submit();
+    this._submitModal();
   }
 
   private _normalizeStyles(styles: UpsellDisplayStylesDto): UpsellDisplayStylesDto | undefined {
@@ -210,12 +289,12 @@ export class MerchelloUpsellStyleModalElement extends UmbModalBaseElement<
         if (!sourceElement) continue;
 
         const nextElement: UpsellElementStyleDto = {
-          textColor: sourceElement.textColor?.trim() || undefined,
-          backgroundColor: sourceElement.backgroundColor?.trim() || undefined,
-          borderColor: sourceElement.borderColor?.trim() || undefined,
-          borderStyle: sourceElement.borderStyle?.trim() || undefined,
-          borderWidth: sourceElement.borderWidth,
-          borderRadius: sourceElement.borderRadius,
+          textColor: sanitizeColor(sourceElement.textColor),
+          backgroundColor: sanitizeColor(sourceElement.backgroundColor),
+          borderColor: sanitizeColor(sourceElement.borderColor),
+          borderStyle: sanitizeBorderStyle(sourceElement.borderStyle),
+          borderWidth: clampNumber(sourceElement.borderWidth, 0, MAX_BORDER_WIDTH),
+          borderRadius: clampNumber(sourceElement.borderRadius, 0, MAX_BORDER_RADIUS),
         };
 
         if (this._isElementStyleEmpty(nextElement)) continue;
@@ -250,30 +329,44 @@ export class MerchelloUpsellStyleModalElement extends UmbModalBaseElement<
     if (!style) return "";
 
     const styles: string[] = [];
-    if (style.textColor) styles.push(`color: ${style.textColor}`);
-    if (style.backgroundColor) styles.push(`background-color: ${style.backgroundColor}`);
-    if (style.borderColor) styles.push(`border-color: ${style.borderColor}`);
-    if (style.borderStyle) styles.push(`border-style: ${style.borderStyle}`);
-    if (style.borderWidth != null) styles.push(`border-width: ${style.borderWidth}px`);
-    if (style.borderRadius != null) styles.push(`border-radius: ${style.borderRadius}px`);
+    const textColor = sanitizeColor(style.textColor);
+    const backgroundColor = sanitizeColor(style.backgroundColor);
+    const borderColor = sanitizeColor(style.borderColor);
+    const borderStyle = sanitizeBorderStyle(style.borderStyle);
+    const borderWidth = clampNumber(style.borderWidth, 0, MAX_BORDER_WIDTH);
+    const borderRadius = clampNumber(style.borderRadius, 0, MAX_BORDER_RADIUS);
+
+    if (textColor) styles.push(`color: ${textColor}`);
+    if (backgroundColor) styles.push(`background-color: ${backgroundColor}`);
+    if (borderColor) styles.push(`border-color: ${borderColor}`);
+    if (borderStyle) styles.push(`border-style: ${borderStyle}`);
+    if (borderWidth != null) styles.push(`border-width: ${borderWidth}px`);
+    if (borderRadius != null) styles.push(`border-radius: ${borderRadius}px`);
     return styles.join("; ");
   }
 
   private _renderColorPicker(
     surfaceKey: UpsellSurfaceKey,
     elementKey: UpsellElementKey,
-    field: keyof UpsellElementStyleDto,
+    field: "textColor" | "backgroundColor" | "borderColor",
     label: string,
     value?: string
   ): unknown {
     return html`
       <div class="field-row">
         <label>${label}</label>
-        <uui-color-picker
-          label=${label}
-          .value=${value ?? ""}
-          @change=${(e: Event) => this._handleColorChange(surfaceKey, elementKey, field, e)}
-        ></uui-color-picker>
+        ${keyed(
+          `${surfaceKey}:${elementKey}:${field}`,
+          html`
+            <uui-color-picker
+              format="hex"
+              .noFormatToggle=${true}
+              label=${label}
+              .value=${value ?? ""}
+              @change=${(e: Event) => this._handleColorChange(surfaceKey, elementKey, field, e)}
+            ></uui-color-picker>
+          `
+        )}
       </div>
     `;
   }
@@ -295,7 +388,7 @@ export class MerchelloUpsellStyleModalElement extends UmbModalBaseElement<
             <div class="field-row">
               <label>Border style</label>
               <uui-select
-                label="Border style"
+                label=${`${element.label} border style`}
                 .options=${BORDER_STYLE_OPTIONS.map((opt) => ({
                   name: opt.label,
                   value: opt.value,
@@ -306,24 +399,24 @@ export class MerchelloUpsellStyleModalElement extends UmbModalBaseElement<
             </div>
 
             <div class="field-row">
-              <label>Border width (px)</label>
+              <label>Border width (0-${MAX_BORDER_WIDTH}px)</label>
               <uui-input
                 type="number"
                 min="0"
-                max="12"
-                label="Border width"
+                max=${String(MAX_BORDER_WIDTH)}
+                label=${`${element.label} border width`}
                 .value=${style.borderWidth != null ? String(style.borderWidth) : ""}
                 @input=${(e: Event) => this._handleNumberChange(surfaceKey, element.key, "borderWidth", e)}
               ></uui-input>
             </div>
 
             <div class="field-row">
-              <label>Border radius (px)</label>
+              <label>Border radius (0-${MAX_BORDER_RADIUS}px)</label>
               <uui-input
                 type="number"
                 min="0"
-                max="64"
-                label="Border radius"
+                max=${String(MAX_BORDER_RADIUS)}
+                label=${`${element.label} border radius`}
                 .value=${style.borderRadius != null ? String(style.borderRadius) : ""}
                 @input=${(e: Event) => this._handleNumberChange(surfaceKey, element.key, "borderRadius", e)}
               ></uui-input>
@@ -366,6 +459,8 @@ export class MerchelloUpsellStyleModalElement extends UmbModalBaseElement<
   }
 
   private _renderPreviewProductCard(surfaceStyle: UpsellSurfaceStyleDto): unknown {
+    const previewPrice = formatCurrency(29.99, this._currencyCode, this._currencySymbol);
+
     return html`
       <div class="preview-card" style=${this._toInlineStyle(surfaceStyle.productCard)}>
         <div class="preview-image"></div>
@@ -375,22 +470,22 @@ export class MerchelloUpsellStyleModalElement extends UmbModalBaseElement<
             Soft support with hotel-grade comfort.
           </div>
           <div class="preview-price-row">
-            <span class="preview-price" style=${this._toInlineStyle(surfaceStyle.productPrice)}>$29.99</span>
+            <span class="preview-price" style=${this._toInlineStyle(surfaceStyle.productPrice)}>${previewPrice}</span>
             <span class="preview-badge" style=${this._toInlineStyle(surfaceStyle.badge)}>Top seller</span>
           </div>
 
           <div class="preview-variant-wrap">
-            <select class="preview-select" style=${this._toInlineStyle(surfaceStyle.variantSelector)}>
+            <select aria-label="Preview variant" class="preview-select" style=${this._toInlineStyle(surfaceStyle.variantSelector)}>
               <option>Standard</option>
               <option>King</option>
             </select>
           </div>
 
           <div class="preview-buttons">
-            <button class="preview-primary" style=${this._toInlineStyle(surfaceStyle.button)}>
+            <button type="button" class="preview-primary" style=${this._toInlineStyle(surfaceStyle.button)}>
               ${this._previewAddedState ? "Added" : "Add to Order"}
             </button>
-            <button class="preview-secondary" style=${this._toInlineStyle(surfaceStyle.secondaryButton)}>No Thanks</button>
+            <button type="button" class="preview-secondary" style=${this._toInlineStyle(surfaceStyle.secondaryButton)}>No Thanks</button>
           </div>
 
           <p class="preview-status" style=${this._toInlineStyle(surfaceStyle.statusText)}>
@@ -415,6 +510,7 @@ export class MerchelloUpsellStyleModalElement extends UmbModalBaseElement<
 
   override render() {
     const activeSurfaceDefinition = SURFACE_DEFINITIONS.find((x) => x.key === this._activeSurface);
+    const hasAnyStyles = !this._isDisplayStylesEmpty(this._styles);
 
     return html`
       <umb-body-layout headline="Upsell Style Customization">
@@ -443,7 +539,13 @@ export class MerchelloUpsellStyleModalElement extends UmbModalBaseElement<
                 >
                   Clear Surface
                 </uui-button>
-                <uui-button look="secondary" label="Reset all styles" @click=${this._resetAllStyles}>
+                <uui-button
+                  look="secondary"
+                  color="danger"
+                  label="Reset all styles"
+                  ?disabled=${!hasAnyStyles}
+                  @click=${this._resetAllStyles}
+                >
                   Reset All
                 </uui-button>
               </div>

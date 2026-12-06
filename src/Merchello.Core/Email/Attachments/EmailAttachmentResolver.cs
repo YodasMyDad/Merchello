@@ -4,33 +4,31 @@ using Merchello.Core.Email.Interfaces;
 using Merchello.Core.Email.Services.Interfaces;
 using Merchello.Core.Notifications.Base;
 using Merchello.Core.Shared.Reflection;
-using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 
 namespace Merchello.Core.Email.Attachments;
 
 /// <summary>
-/// Service that resolves and executes attachment generators.
-/// Discovers attachments via ExtensionManager and validates aliases at registration.
+/// Scoped service that resolves and executes attachment generators.
+/// Discovers attachments via ExtensionManager using the current DI scope and validates aliases at registration.
 /// </summary>
 public class EmailAttachmentResolver : IEmailAttachmentResolver, IDisposable
 {
     private static readonly Regex AliasPattern = new(@"^[a-z][a-z0-9]*(-[a-z0-9]+)*$", RegexOptions.Compiled);
 
-    private readonly Dictionary<string, IEmailAttachment> _attachmentsByAlias = new();
+    private readonly Dictionary<string, IEmailAttachment> _attachmentsByAlias = new(StringComparer.Ordinal);
     private readonly Dictionary<Type, List<IEmailAttachment>> _attachmentsByNotificationType = new();
-    private readonly Dictionary<string, List<EmailAttachmentInfo>> _attachmentInfoByTopic = new();
+    private readonly Dictionary<string, List<EmailAttachmentInfo>> _attachmentInfoByTopic = new(StringComparer.OrdinalIgnoreCase);
     private readonly List<EmailAttachmentInfo> _allAttachmentInfo = [];
     private readonly IEmailTopicRegistry _topicRegistry;
     private readonly EmailSettings _settings;
     private readonly ILogger<EmailAttachmentResolver> _logger;
-    private readonly IServiceScope _attachmentScope;
     private bool _disposed;
 
     public EmailAttachmentResolver(
         ExtensionManager extensionManager,
-        IServiceScopeFactory serviceScopeFactory,
+        IServiceProvider serviceProvider,
         IEmailTopicRegistry topicRegistry,
         IOptions<EmailSettings> emailSettings,
         ILogger<EmailAttachmentResolver> logger)
@@ -39,31 +37,37 @@ public class EmailAttachmentResolver : IEmailAttachmentResolver, IDisposable
         _settings = emailSettings.Value;
         _logger = logger;
 
-        // Create a scope that lives as long as this resolver (singleton lifetime)
-        _attachmentScope = serviceScopeFactory.CreateScope();
-
-        // Discover all IEmailAttachment implementations via ExtensionManager
+        // Discover all IEmailAttachment implementations using the current scoped IServiceProvider.
+        // useCaching: false prevents caching scoped instances into ExtensionManager's singleton cache.
         var attachments = extensionManager.GetInstances<IEmailAttachment>(
             predicate: null,
-            useCaching: true,
-            serviceProvider: _attachmentScope.ServiceProvider);
+            useCaching: false,
+            serviceProvider: serviceProvider);
 
-        foreach (var attachment in attachments)
+        try
         {
-            if (attachment == null) continue;
+            foreach (var attachment in attachments)
+            {
+                if (attachment == null) continue;
 
-            try
-            {
-                ValidateAndRegisterAttachment(attachment);
-            }
-            catch (Exception ex)
-            {
-                _logger.LogError(ex, "Failed to register attachment {AttachmentType}", attachment.GetType().Name);
-                throw;
+                try
+                {
+                    ValidateAndRegisterAttachment(attachment);
+                }
+                catch (Exception ex)
+                {
+                    _logger.LogError(ex, "Failed to register attachment {AttachmentType}", attachment.GetType().Name);
+                    throw;
+                }
             }
         }
+        catch
+        {
+            DisposeAttachments();
+            throw;
+        }
 
-        _logger.LogInformation("Registered {Count} email attachment types", _attachmentsByAlias.Count);
+        _logger.LogDebug("Registered {Count} email attachment types", _attachmentsByAlias.Count);
     }
 
     private void ValidateAndRegisterAttachment(IEmailAttachment attachment)
@@ -88,27 +92,54 @@ public class EmailAttachmentResolver : IEmailAttachmentResolver, IDisposable
                 $"Duplicate attachment alias '{attachment.Alias}' - aliases must be globally unique");
         }
 
-        // Find the topic for this notification type
-        var topic = FindTopicForNotificationType(attachment.NotificationType);
-        if (topic == null)
+        // Find ALL topics sharing this notification type (e.g., payment.created and invoice.paid)
+        var topics = FindTopicsForNotificationType(attachment.NotificationType);
+        if (topics.Count == 0)
         {
             _logger.LogWarning(
                 "Attachment {Alias} registered for notification type {NotificationType} which has no associated email topic",
                 attachment.Alias, attachment.NotificationType.Name);
-            topic = attachment.NotificationType.Name; // Use type name as fallback
+            topics.Add(attachment.NotificationType.Name);
         }
 
-        // Register the attachment
+        // Register the attachment instance
         _attachmentsByAlias[attachment.Alias] = attachment;
 
-        if (!_attachmentsByNotificationType.ContainsKey(attachment.NotificationType))
+        if (!_attachmentsByNotificationType.TryGetValue(attachment.NotificationType, out var byType))
         {
-            _attachmentsByNotificationType[attachment.NotificationType] = [];
+            byType = [];
+            _attachmentsByNotificationType[attachment.NotificationType] = byType;
         }
-        _attachmentsByNotificationType[attachment.NotificationType].Add(attachment);
+        byType.Add(attachment);
 
-        // Create info record
-        var info = new EmailAttachmentInfo
+        // Register primary info in _allAttachmentInfo (one per unique alias)
+        var primaryTopic = topics[0];
+        var primaryInfo = CreateAttachmentInfo(attachment, primaryTopic);
+        _allAttachmentInfo.Add(primaryInfo);
+
+        // Map attachment info to ALL topics sharing this NotificationType
+        foreach (var topic in topics)
+        {
+            if (!_attachmentInfoByTopic.TryGetValue(topic, out var topicInfos))
+            {
+                topicInfos = [];
+                _attachmentInfoByTopic[topic] = topicInfos;
+            }
+
+            var topicInfo = string.Equals(topic, primaryTopic, StringComparison.OrdinalIgnoreCase)
+                ? primaryInfo
+                : CreateAttachmentInfo(attachment, topic);
+
+            topicInfos.Add(topicInfo);
+
+            _logger.LogDebug(
+                "Registered attachment {Alias} ({DisplayName}) for topic {Topic}",
+                attachment.Alias, attachment.DisplayName, topic);
+        }
+    }
+
+    private static EmailAttachmentInfo CreateAttachmentInfo(IEmailAttachment attachment, string topic) =>
+        new()
         {
             Alias = attachment.Alias,
             DisplayName = attachment.DisplayName,
@@ -119,30 +150,13 @@ public class EmailAttachmentResolver : IEmailAttachmentResolver, IDisposable
             Topic = topic
         };
 
-        _allAttachmentInfo.Add(info);
-
-        if (!_attachmentInfoByTopic.ContainsKey(topic))
-        {
-            _attachmentInfoByTopic[topic] = [];
-        }
-        _attachmentInfoByTopic[topic].Add(info);
-
-        _logger.LogDebug(
-            "Registered attachment {Alias} ({DisplayName}) for topic {Topic}",
-            attachment.Alias, attachment.DisplayName, topic);
-    }
-
-    private string? FindTopicForNotificationType(Type notificationType)
+    private List<string> FindTopicsForNotificationType(Type notificationType)
     {
-        // Search through all topics to find one that matches this notification type
-        foreach (var topic in _topicRegistry.GetAllTopics())
-        {
-            if (topic.NotificationType == notificationType)
-            {
-                return topic.Topic;
-            }
-        }
-        return null;
+        return _topicRegistry.GetAllTopics()
+            .Where(t => t.NotificationType == notificationType)
+            .Select(t => t.Topic)
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToList();
     }
 
     public IReadOnlyList<EmailAttachmentInfo> GetAllAttachments()
@@ -291,7 +305,13 @@ public class EmailAttachmentResolver : IEmailAttachmentResolver, IDisposable
         if (_disposed) return;
         _disposed = true;
 
-        // Dispose any attachments that implement IDisposable
+        DisposeAttachments();
+
+        GC.SuppressFinalize(this);
+    }
+
+    private void DisposeAttachments()
+    {
         foreach (var attachment in _attachmentsByAlias.Values)
         {
             if (attachment is IDisposable disposable)
@@ -306,9 +326,5 @@ public class EmailAttachmentResolver : IEmailAttachmentResolver, IDisposable
                 }
             }
         }
-
-        _attachmentScope.Dispose();
-
-        GC.SuppressFinalize(this);
     }
 }

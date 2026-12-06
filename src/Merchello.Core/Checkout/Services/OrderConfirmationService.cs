@@ -1,0 +1,388 @@
+using System.Globalization;
+using Merchello.Core.Accounting.Extensions;
+using Merchello.Core.Accounting.Models;
+using Merchello.Core.Accounting.Services.Interfaces;
+using Merchello.Core.Checkout.Dtos;
+using Merchello.Core.Checkout.Extensions;
+using Merchello.Core.Checkout.Services.Interfaces;
+using Merchello.Core.DigitalProducts.Dtos;
+using Merchello.Core.DigitalProducts.Services.Interfaces;
+using Merchello.Core.Locality.Dtos;
+using Merchello.Core.Locality.Services.Interfaces;
+using Merchello.Core.Payments.Models;
+using Merchello.Core.Payments.Services.Interfaces;
+using Merchello.Core.Payments.Services.Parameters;
+using Merchello.Core.Settings.Services.Interfaces;
+using Merchello.Core.Shared.Extensions;
+using Merchello.Core.Shared.Models;
+using Merchello.Core.Shared.Services.Interfaces;
+using Microsoft.Extensions.Options;
+
+namespace Merchello.Core.Checkout.Services;
+
+/// <summary>
+/// Builds order confirmation DTOs including line items, shipment summaries, payment status,
+/// and instant digital download links for paid invoices.
+/// </summary>
+public class OrderConfirmationService(
+    IInvoiceService invoiceService,
+    ILocalityCatalog localityCatalog,
+    ICurrencyService currencyService,
+    IOptions<MerchelloSettings> settings,
+    IPaymentService? paymentService = null,
+    IDigitalProductService? digitalProductService = null,
+    IMerchelloStoreSettingsService? storeSettingsService = null) : IOrderConfirmationService
+{
+    private readonly MerchelloSettings _settings = settings.Value;
+
+    /// <inheritdoc />
+    public async Task<OrderConfirmationDto?> GetOrderConfirmationAsync(
+        Guid invoiceId,
+        CancellationToken cancellationToken = default)
+    {
+        var invoice = await invoiceService.GetInvoiceAsync(invoiceId, cancellationToken);
+        if (invoice == null)
+        {
+            return null;
+        }
+
+        var effectiveSettings = await GetEffectiveSettingsAsync(cancellationToken);
+        var currencyCode = invoice.CurrencyCode ?? effectiveSettings.StoreCurrencyCode;
+        var currencySymbol = invoice.CurrencySymbol ?? effectiveSettings.CurrencySymbol;
+
+        List<CheckoutLineItemDto> lineItems = [];
+        List<string> appliedDiscountCodes = [];
+        HashSet<string> seenDiscountCodes = new(StringComparer.OrdinalIgnoreCase);
+        Dictionary<Guid, string> lineItemProductNames = [];
+        decimal totalShipping = 0;
+        var hasDigitalLineItems = false;
+
+        if (invoice.Orders != null)
+        {
+            foreach (var order in invoice.Orders)
+            {
+                totalShipping += order.ShippingCost;
+
+                if (order.LineItems == null) continue;
+
+                foreach (var li in order.LineItems.Where(l =>
+                    l.LineItemType == LineItemType.Product ||
+                    l.LineItemType == LineItemType.Custom ||
+                    l.LineItemType == LineItemType.Addon ||
+                    l.LineItemType == LineItemType.Discount))
+                {
+                    if (IsDigitalLineItem(li))
+                    {
+                        hasDigitalLineItems = true;
+                    }
+
+                    lineItemProductNames[li.Id] = li.GetProductRootName() ?? li.Name ?? string.Empty;
+
+                    var lineTotal = li.Quantity * li.Amount;
+                    var imageUrl = li.ExtendedData?.GetValueOrDefault("ImageUrl").UnwrapJsonElement()?.ToString();
+                    var productRootName = li.GetProductRootName();
+                    var selectedOptions = li.GetSelectedOptions()
+                        .Select(o => new SelectedOptionDto
+                        {
+                            OptionName = o.OptionName,
+                            ValueName = o.ValueName
+                        }).ToList();
+
+                    if (li.LineItemType == LineItemType.Discount &&
+                        li.ExtendedData != null &&
+                        li.ExtendedData.TryGetValue(Constants.ExtendedDataKeys.DiscountCode, out var discountCodeObj))
+                    {
+                        var discountCode = discountCodeObj.UnwrapJsonElement()?.ToString()?.Trim();
+                        if (!string.IsNullOrEmpty(discountCode) && seenDiscountCodes.Add(discountCode))
+                        {
+                            appliedDiscountCodes.Add(discountCode);
+                        }
+                    }
+
+                    lineItems.Add(new CheckoutLineItemDto
+                    {
+                        Id = li.Id,
+                        ProductId = li.ProductId,
+                        Sku = li.Sku ?? "",
+                        Name = li.Name ?? "",
+                        ProductRootName = productRootName,
+                        SelectedOptions = selectedOptions,
+                        Quantity = li.Quantity,
+                        UnitPrice = li.Amount,
+                        LineTotal = lineTotal,
+                        FormattedUnitPrice = currencyService.FormatAmount(li.Amount, currencyCode),
+                        FormattedLineTotal = currencyService.FormatAmount(lineTotal, currencyCode),
+                        DisplayUnitPrice = li.Amount,
+                        DisplayLineTotal = lineTotal,
+                        FormattedDisplayUnitPrice = currencyService.FormatAmount(li.Amount, currencyCode),
+                        FormattedDisplayLineTotal = currencyService.FormatAmount(lineTotal, currencyCode),
+                        DisplayUnitPriceWithAddons = li.Amount,
+                        DisplayLineTotalWithAddons = lineTotal,
+                        FormattedDisplayUnitPriceWithAddons = currencyService.FormatAmount(li.Amount, currencyCode),
+                        FormattedDisplayLineTotalWithAddons = currencyService.FormatAmount(lineTotal, currencyCode),
+                        TaxRate = li.TaxRate,
+                        IsTaxable = li.IsTaxable,
+                        LineItemType = li.LineItemType,
+                        DependantLineItemSku = li.DependantLineItemSku,
+                        ParentLineItemId = li.GetParentLineItemId()?.ToString(),
+                        ImageUrl = imageUrl,
+                        IsShippingDiscount = li.IsShippingDiscount()
+                    });
+                }
+            }
+        }
+
+        foreach (var lineItem in lineItems)
+        {
+            var displayUnitPriceWithAddons = lineItem.GetDisplayLineItemUnitPriceWithAddons(lineItems);
+            var displayLineTotalWithAddons = lineItem.GetDisplayLineItemTotalWithAddons(lineItems);
+            lineItem.DisplayUnitPriceWithAddons = displayUnitPriceWithAddons;
+            lineItem.DisplayLineTotalWithAddons = displayLineTotalWithAddons;
+            lineItem.FormattedDisplayUnitPriceWithAddons = currencyService.FormatAmount(displayUnitPriceWithAddons, currencyCode);
+            lineItem.FormattedDisplayLineTotalWithAddons = currencyService.FormatAmount(displayLineTotalWithAddons, currencyCode);
+        }
+
+        var shippingOptionIds = invoice.Orders?
+            .Where(o => o.ShippingOptionId != Guid.Empty)
+            .Select(o => o.ShippingOptionId)
+            .Distinct()
+            .ToList() ?? [];
+
+        var shippingOptionNames = shippingOptionIds.Count > 0
+            ? (await invoiceService.GetShippingOptionNamesAsync(shippingOptionIds, cancellationToken)) ?? new Dictionary<Guid, string>()
+            : new Dictionary<Guid, string>();
+
+        List<ShipmentSummaryDto> shipments = [];
+        if (invoice.Orders != null)
+        {
+            foreach (var order in invoice.Orders)
+            {
+                var methodName = !string.IsNullOrWhiteSpace(order.ShippingServiceName)
+                    ? order.ShippingServiceName
+                    : shippingOptionNames.TryGetValue(order.ShippingOptionId, out var name)
+                        ? name
+                        : "Shipping";
+
+                shipments.Add(new ShipmentSummaryDto
+                {
+                    ShippingMethodName = methodName,
+                    Cost = order.ShippingCost,
+                    FormattedCost = currencyService.FormatAmount(order.ShippingCost, currencyCode)
+                });
+            }
+        }
+
+        string? paymentMethod = null;
+        if (invoice.Payments != null)
+        {
+            var successfulPayment = invoice.Payments.FirstOrDefault(p => p.PaymentSuccess);
+            if (successfulPayment != null)
+            {
+                paymentMethod = successfulPayment.PaymentMethod ?? successfulPayment.PaymentProviderAlias;
+            }
+        }
+
+        var isTaxEstimated = false;
+        if (invoice.ExtendedData.TryGetValue(Constants.ExtendedDataKeys.TaxIsEstimated, out var isTaxEstimatedValue))
+        {
+            var rawEstimated = isTaxEstimatedValue.UnwrapJsonElement();
+            if (rawEstimated is bool estimatedBool)
+            {
+                isTaxEstimated = estimatedBool;
+            }
+            else if (!string.IsNullOrWhiteSpace(rawEstimated?.ToString()) &&
+                     bool.TryParse(rawEstimated.ToString(), out var parsedEstimated))
+            {
+                isTaxEstimated = parsedEstimated;
+            }
+        }
+
+        var taxEstimationReason = invoice.ExtendedData.TryGetValue(Constants.ExtendedDataKeys.TaxEstimationReason, out var reasonValue)
+            ? reasonValue.UnwrapJsonElement()?.ToString()
+            : null;
+
+        var paymentStatus = ResolvePaymentStatus(invoice, currencyCode);
+        var isRefunded = paymentStatus == InvoicePaymentStatus.Refunded;
+
+        // Populate instant digital download links only for active, fully paid invoices
+        List<DownloadLinkDto> downloadLinks = [];
+        if (digitalProductService != null &&
+            !invoice.IsDeleted &&
+            !invoice.IsCancelled &&
+            paymentStatus == InvoicePaymentStatus.Paid)
+        {
+            var links = await digitalProductService.GetInvoiceDownloadsAsync(invoice.Id, cancellationToken);
+            if (links.Count > 0)
+            {
+                var now = DateTime.UtcNow;
+                downloadLinks = links.Select(link => new DownloadLinkDto
+                {
+                    Id = link.Id,
+                    FileName = link.FileName,
+                    DownloadUrl = link.DownloadUrl,
+                    ExpiresUtc = link.ExpiresUtc,
+                    ProductName = lineItemProductNames.TryGetValue(link.LineItemId, out var productName)
+                        ? productName
+                        : string.Empty,
+                    MaxDownloads = link.MaxDownloads,
+                    DownloadCount = link.DownloadCount,
+                    RemainingDownloads = link.RemainingDownloads,
+                    LastDownloadUtc = link.LastDownloadUtc,
+                    IsExpired = link.ExpiresUtc.HasValue && link.ExpiresUtc < now,
+                    IsDownloadLimitReached = link.MaxDownloads.HasValue && link.DownloadCount >= link.MaxDownloads
+                }).ToList();
+            }
+        }
+
+        return new OrderConfirmationDto
+        {
+            InvoiceId = invoice.Id,
+            InvoiceNumber = invoice.InvoiceNumber,
+            OrderDate = invoice.DateCreated,
+            CustomerEmail = invoice.BillingAddress.Email ?? "",
+            BillingAddress = await MapAddressAsync(invoice.BillingAddress),
+            ShippingAddress = await MapAddressAsync(invoice.ShippingAddress),
+            LineItems = lineItems,
+
+            SubTotal = invoice.SubTotal,
+            FormattedSubTotal = currencyService.FormatAmount(invoice.SubTotal, currencyCode),
+            Discount = invoice.Discount,
+            FormattedDiscount = currencyService.FormatAmount(invoice.Discount, currencyCode),
+            Shipping = totalShipping,
+            FormattedShipping = currencyService.FormatAmount(totalShipping, currencyCode),
+            Tax = invoice.Tax,
+            IsTaxEstimated = isTaxEstimated,
+            TaxEstimationReason = taxEstimationReason,
+            FormattedTax = currencyService.FormatAmount(invoice.Tax, currencyCode),
+            Total = invoice.Total,
+            FormattedTotal = currencyService.FormatAmount(invoice.Total, currencyCode),
+            CurrencySymbol = currencySymbol,
+
+            DisplayCurrencyCode = currencyCode,
+            DisplayCurrencySymbol = currencySymbol,
+            ExchangeRate = 1m,
+            DisplaySubTotal = invoice.SubTotal,
+            FormattedDisplaySubTotal = currencyService.FormatAmount(invoice.SubTotal, currencyCode),
+            DisplayDiscount = invoice.Discount,
+            FormattedDisplayDiscount = currencyService.FormatAmount(invoice.Discount, currencyCode),
+            DisplayShipping = totalShipping,
+            FormattedDisplayShipping = currencyService.FormatAmount(totalShipping, currencyCode),
+            DisplayTax = invoice.Tax,
+            FormattedDisplayTax = currencyService.FormatAmount(invoice.Tax, currencyCode),
+            DisplayTotal = invoice.Total,
+            FormattedDisplayTotal = currencyService.FormatAmount(invoice.Total, currencyCode),
+
+            Shipments = shipments,
+            PaymentMethod = paymentMethod,
+            HasDigitalProducts = hasDigitalLineItems || downloadLinks.Count > 0,
+            DownloadLinks = downloadLinks,
+
+            EffectiveShippingTaxRate = invoice.ExtendedData.TryGetValue(
+                Constants.ExtendedDataKeys.EffectiveShippingTaxRate, out var rateValue)
+                ? Convert.ToDecimal(rateValue.UnwrapJsonElement(), CultureInfo.InvariantCulture)
+                : null,
+
+            IsCancelled = invoice.IsCancelled,
+            CancellationReason = invoice.CancellationReason,
+            IsRefunded = isRefunded,
+            AppliedDiscountCodes = appliedDiscountCodes
+        };
+    }
+
+    private async Task<MerchelloSettings> GetEffectiveSettingsAsync(CancellationToken ct)
+    {
+        if (storeSettingsService == null)
+        {
+            return _settings;
+        }
+
+        var runtime = await storeSettingsService.GetRuntimeSettingsAsync(ct);
+        return runtime.Merchello;
+    }
+
+    private InvoicePaymentStatus ResolvePaymentStatus(Invoice invoice, string currencyCode)
+    {
+        if (paymentService != null)
+        {
+            var paymentDetails = paymentService.CalculatePaymentStatus(new CalculatePaymentStatusParameters
+            {
+                Payments = invoice.Payments ?? [],
+                InvoiceTotal = invoice.Total,
+                CurrencyCode = currencyCode
+            });
+            return paymentDetails.Status;
+        }
+
+        if (invoice.Total <= 0m)
+        {
+            return invoice.Payments?.Any(p => p.PaymentSuccess) == true
+                ? InvoicePaymentStatus.Paid
+                : InvoicePaymentStatus.Unpaid;
+        }
+
+        var totalRefunded = invoice.Payments?
+            .Where(p => p.PaymentSuccess &&
+                        p.PaymentType is PaymentType.Refund or PaymentType.PartialRefund)
+            .Sum(p => Math.Abs(p.Amount)) ?? 0m;
+
+        if (totalRefunded >= invoice.Total)
+        {
+            return InvoicePaymentStatus.Refunded;
+        }
+
+        var totalPaid = invoice.Payments?
+            .Where(p => p.PaymentSuccess && p.PaymentType == PaymentType.Payment)
+            .Sum(p => p.Amount) ?? 0m;
+
+        var netPaid = totalPaid - totalRefunded;
+        if (netPaid >= invoice.Total)
+        {
+            return InvoicePaymentStatus.Paid;
+        }
+
+        return netPaid > 0m ? InvoicePaymentStatus.PartiallyPaid : InvoicePaymentStatus.Unpaid;
+    }
+
+    private static bool IsDigitalLineItem(LineItem li)
+    {
+        if (!li.ExtendedData.TryGetValue("IsDigital", out var value))
+        {
+            return false;
+        }
+
+        var unwrapped = value.UnwrapJsonElement();
+        return unwrapped switch
+        {
+            bool b => b,
+            string s => bool.TryParse(s, out var parsed) && parsed,
+            _ => false
+        };
+    }
+
+    private async Task<AddressDto> MapAddressAsync(Locality.Models.Address address)
+    {
+        var countryName = address.Country;
+        if (string.IsNullOrEmpty(countryName) && !string.IsNullOrEmpty(address.CountryCode))
+        {
+            countryName = await localityCatalog.TryGetCountryNameAsync(address.CountryCode);
+        }
+
+        return new AddressDto
+        {
+            Name = address.Name,
+            Company = address.Company,
+            AddressOne = address.AddressOne,
+            AddressTwo = address.AddressTwo,
+            TownCity = address.TownCity,
+            CountyState = string.IsNullOrWhiteSpace(address.CountyState.Name)
+                ? address.CountyState.RegionCode
+                : address.CountyState.Name,
+            RegionCode = address.CountyState.RegionCode,
+            PostalCode = address.PostalCode,
+            Country = countryName,
+            CountryCode = address.CountryCode,
+            Email = address.Email,
+            Phone = address.Phone
+        };
+    }
+}

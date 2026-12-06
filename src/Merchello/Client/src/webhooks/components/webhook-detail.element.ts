@@ -10,7 +10,7 @@ import type {
   OutboundDeliveryDto,
   OutboundDeliveryQueryParams,
 } from "@webhooks/types/webhooks.types.js";
-import { OutboundDeliveryStatus } from "@webhooks/types/webhooks.types.js";
+import { OutboundDeliveryStatus, WebhookAuthType } from "@webhooks/types/webhooks.types.js";
 import type { PaginationState, PageChangeEventDetail } from "@shared/types/pagination.types.js";
 import { MerchelloApi } from "@api/merchello-api.js";
 import { getStoreSettings } from "@api/store-settings.js";
@@ -39,6 +39,8 @@ export class MerchelloWebhookDetailElement extends UmbElementMixin(LitElement) {
   @state() private _totalPages = 0;
   @state() private _activeTab: DeliveryFilterTab = "all";
   @state() private _showSecret = false;
+  @state() private _revealedSecret: string | null = null;
+  @state() private _isRegenerating = false;
   @state() private _workspaceIsLoading = false;
   @state() private _workspaceError: string | null = null;
 
@@ -46,6 +48,7 @@ export class MerchelloWebhookDetailElement extends UmbElementMixin(LitElement) {
   #notificationContext?: UmbNotificationContext;
   #modalManager?: UmbModalManagerContext;
   #isConnected = false;
+  #loadDeliveriesRequestId = 0;
 
   constructor() {
     super();
@@ -53,7 +56,12 @@ export class MerchelloWebhookDetailElement extends UmbElementMixin(LitElement) {
       this.#workspaceContext = context as MerchelloWebhooksWorkspaceContext;
       if (!this.#workspaceContext) return;
       this.observe(this.#workspaceContext.subscription, (subscription) => {
+        const previousId = this._subscription?.id;
         this._subscription = subscription ?? null;
+        if (subscription?.id !== previousId) {
+          this._revealedSecret = null;
+          this._showSecret = false;
+        }
         if (subscription) {
           this._loadDeliveries();
         } else {
@@ -105,6 +113,7 @@ export class MerchelloWebhookDetailElement extends UmbElementMixin(LitElement) {
   private async _loadDeliveries(): Promise<void> {
     if (!this._subscription) return;
 
+    const requestId = ++this.#loadDeliveriesRequestId;
     this._isLoadingDeliveries = true;
     this._errorMessage = null;
 
@@ -119,7 +128,7 @@ export class MerchelloWebhookDetailElement extends UmbElementMixin(LitElement) {
 
     const { data, error } = await MerchelloApi.getWebhookDeliveries(this._subscription.id, params);
 
-    if (!this.#isConnected) return;
+    if (!this.#isConnected || requestId !== this.#loadDeliveriesRequestId) return;
 
     if (error) {
       this._errorMessage = error.message;
@@ -165,6 +174,7 @@ export class MerchelloWebhookDetailElement extends UmbElementMixin(LitElement) {
 
     // Load topics for the modal
     const { data: categories } = await MerchelloApi.getWebhookTopicsByCategory();
+    if (!this.#isConnected) return;
 
     const modal = this.#modalManager.open(this, MERCHELLO_WEBHOOK_SUBSCRIPTION_MODAL, {
       data: {
@@ -174,6 +184,7 @@ export class MerchelloWebhookDetailElement extends UmbElementMixin(LitElement) {
     });
 
     const result = await modal.onSubmit().catch(() => undefined);
+    if (!this.#isConnected) return;
     if (result?.saved) {
       this.#workspaceContext?.reloadSubscription();
     }
@@ -225,6 +236,7 @@ export class MerchelloWebhookDetailElement extends UmbElementMixin(LitElement) {
     if (!this.#isConnected) return;
 
     const { error } = await MerchelloApi.deleteWebhookSubscription(this._subscription.id);
+    if (!this.#isConnected) return;
 
     if (error) {
       this.#notificationContext?.peek("danger", {
@@ -240,10 +252,13 @@ export class MerchelloWebhookDetailElement extends UmbElementMixin(LitElement) {
   }
 
   private _toggleSecretVisibility(): void {
+    const activeSecret = this._revealedSecret ?? this._subscription?.secret ?? "";
+    if (!activeSecret) return;
     this._showSecret = !this._showSecret;
   }
 
   private async _copySecret(secret: string): Promise<void> {
+    if (!secret) return;
     try {
       await navigator.clipboard.writeText(secret);
       this.#notificationContext?.peek("positive", {
@@ -253,6 +268,64 @@ export class MerchelloWebhookDetailElement extends UmbElementMixin(LitElement) {
       this.#notificationContext?.peek("warning", {
         data: { headline: "Copy failed", message: "Clipboard access is unavailable in this browser context." },
       });
+    }
+  }
+
+  private async _handleRegenerateSecret(): Promise<void> {
+    if (this._isRegenerating || !this._subscription) return;
+
+    if (!this.#modalManager) {
+      this.#notificationContext?.peek("warning", {
+        data: {
+          headline: "Action unavailable",
+          message: "Secret regeneration confirmation is not available right now. Refresh and try again.",
+        },
+      });
+      return;
+    }
+
+    const modalContext = this.#modalManager.open(this, UMB_CONFIRM_MODAL, {
+      data: {
+        headline: "Regenerate secret",
+        content: "Generate a new HMAC secret and invalidate the current one.",
+        confirmLabel: "Regenerate",
+        color: "warning",
+      },
+    });
+
+    try {
+      await modalContext.onSubmit();
+    } catch {
+      return;
+    }
+    if (!this.#isConnected || !this._subscription) return;
+
+    this._isRegenerating = true;
+    try {
+      const { data, error } = await MerchelloApi.regenerateWebhookSecret(this._subscription.id);
+      if (!this.#isConnected) return;
+
+      if (error) {
+        this.#notificationContext?.peek("danger", {
+          data: { headline: "Regenerate failed", message: error.message },
+        });
+        return;
+      }
+
+      if (data?.secret) {
+        this._revealedSecret = data.secret;
+        this._showSecret = true;
+        this.#notificationContext?.peek("positive", {
+          data: {
+            headline: "Secret regenerated",
+            message: "Copy the new HMAC secret now — it will not be shown again.",
+          },
+        });
+      }
+    } finally {
+      if (this.#isConnected) {
+        this._isRegenerating = false;
+      }
     }
   }
 
@@ -359,29 +432,43 @@ export class MerchelloWebhookDetailElement extends UmbElementMixin(LitElement) {
               <span class="info-label">Created</span>
               <span class="info-value">${formatRelativeDate(sub.dateCreated)}</span>
             </div>
-            ${sub.secret
-              ? html`
-                  <div class="info-item secret-item">
-                    <span class="info-label">HMAC Secret</span>
-                    <div class="secret-value">
-                      <code>${this._showSecret ? sub.secret : "****************"}</code>
-                      <uui-button
-                        look="secondary"
-                        compact
-                        label=${this._showSecret ? "Hide" : "Show"}
-                        @click=${this._toggleSecretVisibility}>
-                        <uui-icon name=${this._showSecret ? "icon-eye" : "icon-eye-slash"}></uui-icon>
-                      </uui-button>
-                      <uui-button
-                        look="secondary"
-                        compact
-                        label="Copy"
-                        @click=${() => this._copySecret(sub.secret ?? "")}>
-                        <uui-icon name="icon-documents"></uui-icon>
-                      </uui-button>
+            ${sub.authType === WebhookAuthType.HmacSha256 || sub.authType === WebhookAuthType.HmacSha512 || sub.secret
+              ? (() => {
+                  const activeSecret = this._revealedSecret ?? sub.secret ?? "";
+                  const hasSecret = activeSecret.length > 0;
+                  return html`
+                    <div class="info-item secret-item">
+                      <span class="info-label">HMAC Secret</span>
+                      <div class="secret-value">
+                        <code>${hasSecret && this._showSecret ? activeSecret : "••••••••••••••••"}</code>
+                        <uui-button
+                          look="secondary"
+                          compact
+                          label=${this._showSecret ? "Hide" : "Show"}
+                          ?disabled=${!hasSecret}
+                          @click=${this._toggleSecretVisibility}>
+                          <uui-icon name=${this._showSecret ? "icon-eye" : "icon-eye-slash"}></uui-icon>
+                        </uui-button>
+                        <uui-button
+                          look="secondary"
+                          compact
+                          label="Copy"
+                          ?disabled=${!hasSecret}
+                          @click=${() => this._copySecret(activeSecret)}>
+                          <uui-icon name="icon-documents"></uui-icon>
+                        </uui-button>
+                        <uui-button
+                          look="secondary"
+                          compact
+                          label="Regenerate"
+                          ?disabled=${this._isRegenerating}
+                          @click=${this._handleRegenerateSecret}>
+                          <uui-icon name="icon-refresh"></uui-icon>
+                        </uui-button>
+                      </div>
                     </div>
-                  </div>
-                `
+                  `;
+                })()
               : nothing}
           </div>
         </uui-box>

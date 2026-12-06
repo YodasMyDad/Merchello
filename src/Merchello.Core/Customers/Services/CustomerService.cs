@@ -1,3 +1,4 @@
+using System.Text.Json;
 using Merchello.Core.Customers.Dtos;
 using Merchello.Core.Customers.Factories;
 using Merchello.Core.Customers.Models;
@@ -7,8 +8,8 @@ using Merchello.Core.Data;
 using Merchello.Core.Locality.Dtos;
 using Merchello.Core.Locality.Models;
 using Merchello.Core.Notifications;
-using Merchello.Core.Notifications.Interfaces;
 using Merchello.Core.Notifications.CustomerNotifications;
+using Merchello.Core.Notifications.Interfaces;
 using Merchello.Core.Shared.Extensions;
 using Merchello.Core.Shared.Models;
 using Merchello.Core.Shared.Models.Enums;
@@ -27,6 +28,8 @@ public class CustomerService(
     IMerchelloNotificationPublisher notificationPublisher,
     ILogger<CustomerService> logger) : ICustomerService
 {
+    private const int SqlInClauseChunkSize = 500;
+
     /// <inheritdoc />
     public async Task<Customer?> GetByIdAsync(Guid customerId, CancellationToken ct = default)
     {
@@ -54,7 +57,9 @@ public class CustomerService(
                 return null;
             }
 
-            var orderCount = await db.Invoices.CountAsync(i => i.CustomerId == customer.Id, ct);
+            var orderCount = await db.Invoices.CountAsync(
+                i => i.CustomerId == customer.Id && !i.IsDeleted && !i.IsCancelled,
+                ct);
 
             return MapToCustomerListItemDto(customer, orderCount);
         });
@@ -110,7 +115,8 @@ public class CustomerService(
             {
                 // Check uniqueness inside the scope for better concurrency handling
                 // The unique index on Email will catch any race conditions
-                var normalizedEmail = parameters.Email.Trim().ToLowerInvariant();
+                var normalizedEmail = newCustomer.Email.Trim().ToLowerInvariant();
+                newCustomer.Email = normalizedEmail;
                 var existing = await db.Customers
                     .FirstOrDefaultAsync(c => c.Email == normalizedEmail, ct);
 
@@ -127,7 +133,8 @@ public class CustomerService(
 
             if (customer == null)
             {
-                // Uniqueness check failed inside scope
+                // Uniqueness check failed inside scope; no writes were made, so complete cleanly
+                scope.Complete();
                 return result;
             }
 
@@ -160,6 +167,14 @@ public class CustomerService(
                message.Contains("IX_", StringComparison.OrdinalIgnoreCase);
     }
 
+    private static bool IsForeignKeyViolation(DbUpdateException ex)
+    {
+        var message = ex.InnerException?.Message ?? ex.Message;
+        return message.Contains("FOREIGN KEY", StringComparison.OrdinalIgnoreCase) ||
+               message.Contains("REFERENCE constraint", StringComparison.OrdinalIgnoreCase) ||
+               message.Contains("FK_", StringComparison.OrdinalIgnoreCase);
+    }
+
     /// <inheritdoc />
     public async Task<Customer> GetOrCreateByEmailAsync(
         GetOrCreateCustomerParameters parameters,
@@ -167,55 +182,85 @@ public class CustomerService(
     {
         var normalizedEmail = parameters.Email.Trim().ToLowerInvariant();
 
-        using var scope = efCoreScopeProvider.CreateScope();
-        var customer = await scope.ExecuteWithContextAsync(async db =>
+        try
         {
-            // Try to find existing customer
-            var existing = await db.Customers
-                .FirstOrDefaultAsync(c => c.Email == normalizedEmail, ct);
-
-            if (existing != null)
+            using var scope = efCoreScopeProvider.CreateScope();
+            var customer = await scope.ExecuteWithContextAsync(async db =>
             {
-                var updated = false;
+                // Try to find existing customer
+                var existing = await db.Customers
+                    .FirstOrDefaultAsync(c => c.Email == normalizedEmail, ct);
 
-                // Update name if we have newer info from billing address and current is empty
-                if (parameters.BillingAddress != null && string.IsNullOrEmpty(existing.FirstName) && !string.IsNullOrEmpty(parameters.BillingAddress.Name))
+                if (existing != null)
                 {
-                    var parts = parameters.BillingAddress.Name.Trim().Split(' ', 2);
-                    existing.FirstName = parts.Length > 0 ? parts[0] : null;
-                    existing.LastName = parts.Length > 1 ? parts[1] : null;
-                    updated = true;
+                    await ApplyGetOrCreateUpdatesAsync(db, existing, parameters, ct);
+                    return existing;
                 }
 
-                // Ratchet up marketing preference: only upgrade from false to true, never downgrade
-                if (parameters.AcceptsMarketing && !existing.AcceptsMarketing)
-                {
-                    existing.AcceptsMarketing = true;
-                    updated = true;
-                    logger.LogInformation("Customer {CustomerId} opted in to marketing", existing.Id);
-                }
+                // Create new customer
+                var newCustomer = customerFactory.CreateFromEmail(normalizedEmail, parameters.BillingAddress, parameters.AcceptsMarketing);
+                db.Customers.Add(newCustomer);
+                await db.SaveChangesAsync(ct);
 
-                if (updated)
-                {
-                    existing.DateUpdated = DateTime.UtcNow;
-                    await db.SaveChangesAsync(ct);
-                }
+                logger.LogInformation("Auto-created customer {CustomerId} for email {Email}, AcceptsMarketing={AcceptsMarketing}",
+                    newCustomer.Id, normalizedEmail, parameters.AcceptsMarketing);
+                return newCustomer;
+            });
 
-                return existing;
-            }
+            scope.Complete();
+            return customer;
+        }
+        catch (DbUpdateException ex) when (IsUniqueConstraintViolation(ex))
+        {
+            // Concurrent request created the customer for the same email; re-fetch in a fresh scope
+            logger.LogWarning(ex, "Concurrent customer auto-creation detected for email {Email}; re-fetching existing customer", normalizedEmail);
 
-            // Create new customer
-            var newCustomer = customerFactory.CreateFromEmail(normalizedEmail, parameters.BillingAddress, parameters.AcceptsMarketing);
-            db.Customers.Add(newCustomer);
+            using var retryScope = efCoreScopeProvider.CreateScope();
+            var existing = await retryScope.ExecuteWithContextAsync(async db =>
+            {
+                var customer = await db.Customers
+                    .FirstOrDefaultAsync(c => c.Email == normalizedEmail, ct)
+                    ?? throw new InvalidOperationException($"Customer with email '{normalizedEmail}' could not be retrieved after concurrent creation.");
+
+                await ApplyGetOrCreateUpdatesAsync(db, customer, parameters, ct);
+                return customer;
+            });
+
+            retryScope.Complete();
+            return existing;
+        }
+    }
+
+    private async Task ApplyGetOrCreateUpdatesAsync(
+        MerchelloDbContext db,
+        Customer existing,
+        GetOrCreateCustomerParameters parameters,
+        CancellationToken ct)
+    {
+        var updated = false;
+
+        // Update name if we have newer info from billing address and current is empty
+        if (parameters.BillingAddress != null && string.IsNullOrEmpty(existing.FirstName) && !string.IsNullOrEmpty(parameters.BillingAddress.Name))
+        {
+            var parts = parameters.BillingAddress.Name.Trim().Split(' ', 2);
+            existing.FirstName = parts.Length > 0 ? parts[0] : null;
+            existing.LastName = parts.Length > 1 ? parts[1] : null;
+            updated = true;
+        }
+
+        // Ratchet up marketing preference: only upgrade from false to true, never downgrade
+        if (parameters.AcceptsMarketing && !existing.AcceptsMarketing)
+        {
+            existing.AcceptsMarketing = true;
+            updated = true;
+            logger.LogInformation("Customer {CustomerId} opted in to marketing", existing.Id);
+        }
+
+        if (updated)
+        {
+            existing.DateUpdated = DateTime.UtcNow;
             await db.SaveChangesAsync(ct);
-
-            logger.LogInformation("Auto-created customer {CustomerId} for email {Email}, AcceptsMarketing={AcceptsMarketing}",
-                newCustomer.Id, normalizedEmail, parameters.AcceptsMarketing);
-            return newCustomer;
-        });
-
-        scope.Complete();
-        return customer;
+        }
     }
 
     /// <inheritdoc />
@@ -228,7 +273,7 @@ public class CustomerService(
         using (var readScope = efCoreScopeProvider.CreateScope())
         {
             existing = await readScope.ExecuteWithContextAsync(async db =>
-                await db.Customers.FirstOrDefaultAsync(c => c.Id == parameters.Id, ct));
+                await db.Customers.AsNoTracking().FirstOrDefaultAsync(c => c.Id == parameters.Id, ct));
             readScope.Complete();
         }
 
@@ -236,6 +281,58 @@ public class CustomerService(
         {
             result.AddErrorMessage("Customer not found");
             return result;
+        }
+
+        // Apply requested updates onto the candidate customer before publishing "Before" notification
+        // so handlers inspect the proposed state and their modifications are preserved when saving.
+        if (!string.IsNullOrWhiteSpace(parameters.Email))
+        {
+            existing.Email = parameters.Email.Trim().ToLowerInvariant();
+        }
+
+        if (parameters.FirstName != null) existing.FirstName = parameters.FirstName;
+        if (parameters.LastName != null) existing.LastName = parameters.LastName;
+        if (parameters.IsFlagged.HasValue) existing.IsFlagged = parameters.IsFlagged.Value;
+        if (parameters.AcceptsMarketing.HasValue) existing.AcceptsMarketing = parameters.AcceptsMarketing.Value;
+
+        if (parameters.ClearMemberKey)
+        {
+            existing.MemberKey = null;
+        }
+        else if (parameters.MemberKey.HasValue)
+        {
+            existing.MemberKey = parameters.MemberKey;
+        }
+
+        if (parameters.HasAccountTerms.HasValue) existing.HasAccountTerms = parameters.HasAccountTerms.Value;
+
+        if (parameters.ClearPaymentTermsDays)
+        {
+            existing.PaymentTermsDays = null;
+        }
+        else if (parameters.PaymentTermsDays.HasValue)
+        {
+            existing.PaymentTermsDays = parameters.PaymentTermsDays;
+        }
+
+        if (parameters.ClearCreditLimit)
+        {
+            existing.CreditLimit = null;
+        }
+        else if (parameters.CreditLimit.HasValue)
+        {
+            existing.CreditLimit = parameters.CreditLimit;
+        }
+
+        if (parameters.Tags != null)
+        {
+            var newTags = parameters.Tags
+                .Select(t => t.Trim())
+                .Where(t => !string.IsNullOrEmpty(t))
+                .Distinct(StringComparer.OrdinalIgnoreCase)
+                .ToList();
+
+            existing.SetTags(newTags);
         }
 
         // Publish "Before" notification - handlers can modify or cancel
@@ -246,86 +343,64 @@ public class CustomerService(
             return result;
         }
 
-        using var scope = efCoreScopeProvider.CreateScope();
-        var customer = await scope.ExecuteWithContextAsync(async db =>
+        if (string.IsNullOrWhiteSpace(existing.Email))
         {
-            var toUpdate = await db.Customers.FirstOrDefaultAsync(c => c.Id == parameters.Id, ct);
-            if (toUpdate == null) return null;
+            result.AddErrorMessage("Customer email is required");
+            return result;
+        }
 
-            // Handle email update with uniqueness check
-            if (!string.IsNullOrWhiteSpace(parameters.Email))
+        existing.Email = existing.Email.Trim().ToLowerInvariant();
+
+        Customer? customer;
+        try
+        {
+            using var scope = efCoreScopeProvider.CreateScope();
+            customer = await scope.ExecuteWithContextAsync(async db =>
             {
-                var normalizedEmail = parameters.Email.Trim().ToLowerInvariant();
-                if (normalizedEmail != toUpdate.Email)
+                var toUpdate = await db.Customers.FirstOrDefaultAsync(c => c.Id == parameters.Id, ct);
+                if (toUpdate == null)
                 {
-                    // Check if email is already used by another customer
+                    result.AddErrorMessage("Customer not found");
+                    return null;
+                }
+
+                // Handle email update with uniqueness check
+                if (existing.Email != toUpdate.Email)
+                {
                     var emailExists = await db.Customers.AnyAsync(
-                        c => c.Email == normalizedEmail && c.Id != parameters.Id, ct);
+                        c => c.Email == existing.Email && c.Id != parameters.Id, ct);
                     if (emailExists)
                     {
-                        result.AddErrorMessage($"A customer with email '{parameters.Email}' already exists");
+                        result.AddErrorMessage($"A customer with email '{existing.Email}' already exists");
                         return null;
                     }
-                    toUpdate.Email = normalizedEmail;
+                    toUpdate.Email = existing.Email;
                 }
-            }
 
-            // Update fields if provided
-            if (parameters.FirstName != null) toUpdate.FirstName = parameters.FirstName;
-            if (parameters.LastName != null) toUpdate.LastName = parameters.LastName;
-            if (parameters.IsFlagged.HasValue) toUpdate.IsFlagged = parameters.IsFlagged.Value;
-            if (parameters.AcceptsMarketing.HasValue) toUpdate.AcceptsMarketing = parameters.AcceptsMarketing.Value;
+                // Copy all finalized fields (including any CustomerSavingNotification handler edits and tags)
+                toUpdate.FirstName = existing.FirstName;
+                toUpdate.LastName = existing.LastName;
+                toUpdate.IsFlagged = existing.IsFlagged;
+                toUpdate.AcceptsMarketing = existing.AcceptsMarketing;
+                toUpdate.MemberKey = existing.MemberKey;
+                toUpdate.HasAccountTerms = existing.HasAccountTerms;
+                toUpdate.PaymentTermsDays = existing.PaymentTermsDays;
+                toUpdate.CreditLimit = existing.CreditLimit;
+                toUpdate.TagsJson = existing.TagsJson;
+                toUpdate.DateUpdated = DateTime.UtcNow;
 
-            // Handle MemberKey: can set to a value or clear it
-            if (parameters.ClearMemberKey)
-            {
-                toUpdate.MemberKey = null;
-            }
-            else if (parameters.MemberKey.HasValue)
-            {
-                toUpdate.MemberKey = parameters.MemberKey;
-            }
+                await db.SaveChangesAsync(ct);
+                return toUpdate;
+            });
 
-            // Handle account terms fields
-            if (parameters.HasAccountTerms.HasValue) toUpdate.HasAccountTerms = parameters.HasAccountTerms.Value;
-
-            if (parameters.ClearPaymentTermsDays)
-            {
-                toUpdate.PaymentTermsDays = null;
-            }
-            else if (parameters.PaymentTermsDays.HasValue)
-            {
-                toUpdate.PaymentTermsDays = parameters.PaymentTermsDays;
-            }
-
-            if (parameters.ClearCreditLimit)
-            {
-                toUpdate.CreditLimit = null;
-            }
-            else if (parameters.CreditLimit.HasValue)
-            {
-                toUpdate.CreditLimit = parameters.CreditLimit;
-            }
-
-            toUpdate.DateUpdated = DateTime.UtcNow;
-            await db.SaveChangesAsync(ct);
-
-            // Handle tags if provided
-            if (parameters.Tags != null)
-            {
-                var newTags = parameters.Tags
-                    .Select(t => t.Trim())
-                    .Where(t => !string.IsNullOrEmpty(t))
-                    .Distinct(StringComparer.OrdinalIgnoreCase)
-                    .ToList();
-
-                toUpdate.SetTags(newTags);
-            }
-
-            return toUpdate;
-        });
-
-        scope.Complete();
+            scope.Complete();
+        }
+        catch (DbUpdateException ex) when (IsUniqueConstraintViolation(ex))
+        {
+            logger.LogWarning(ex, "Concurrent customer email update detected for customer {CustomerId}", parameters.Id);
+            result.AddErrorMessage($"A customer with email '{existing.Email}' already exists");
+            return result;
+        }
 
         if (customer != null)
         {
@@ -344,18 +419,34 @@ public class CustomerService(
     {
         var result = new CrudResult<bool>();
 
-        // First, fetch the customer to validate and publish notification
+        // First, fetch the customer and check for linked invoices
         Customer? customer;
+        bool hasInvoices;
         using (var readScope = efCoreScopeProvider.CreateScope())
         {
-            customer = await readScope.ExecuteWithContextAsync(async db =>
-                await db.Customers.FirstOrDefaultAsync(c => c.Id == customerId, ct));
+            (customer, hasInvoices) = await readScope.ExecuteWithContextAsync(async db =>
+            {
+                var found = await db.Customers.AsNoTracking().FirstOrDefaultAsync(c => c.Id == customerId, ct);
+                if (found == null)
+                {
+                    return ((Customer?)null, false);
+                }
+
+                var linked = await db.Invoices.AnyAsync(i => i.CustomerId == customerId, ct);
+                return (found, linked);
+            });
             readScope.Complete();
         }
 
         if (customer == null)
         {
             result.AddErrorMessage("Customer not found");
+            return result;
+        }
+
+        if (hasInvoices)
+        {
+            result.AddErrorMessage("Cannot delete customer because they have existing invoices");
             return result;
         }
 
@@ -370,18 +461,34 @@ public class CustomerService(
         // Capture customer for after-notification (before deletion)
         var deletedCustomer = customer;
 
-        using var scope = efCoreScopeProvider.CreateScope();
-        var deleted = await scope.ExecuteWithContextAsync(async db =>
+        bool deleted;
+        try
         {
-            var toDelete = await db.Customers.FirstOrDefaultAsync(c => c.Id == customerId, ct);
-            if (toDelete == null) return false;
+            using var scope = efCoreScopeProvider.CreateScope();
+            deleted = await scope.ExecuteWithContextAsync(async db =>
+            {
+                var toDelete = await db.Customers.FirstOrDefaultAsync(c => c.Id == customerId, ct);
+                if (toDelete == null) return false;
 
-            db.Customers.Remove(toDelete);
-            await db.SaveChangesAsync(ct);
-            return true;
-        });
+                if (await db.Invoices.AnyAsync(i => i.CustomerId == customerId, ct))
+                {
+                    result.AddErrorMessage("Cannot delete customer because they have existing invoices");
+                    return false;
+                }
 
-        scope.Complete();
+                db.Customers.Remove(toDelete);
+                await db.SaveChangesAsync(ct);
+                return true;
+            });
+
+            scope.Complete();
+        }
+        catch (DbUpdateException ex) when (IsForeignKeyViolation(ex))
+        {
+            logger.LogWarning(ex, "Cannot delete customer {CustomerId} due to foreign key constraint", customerId);
+            result.AddErrorMessage("Cannot delete customer because they have existing invoices or related records");
+            return result;
+        }
 
         if (deleted)
         {
@@ -393,7 +500,7 @@ public class CustomerService(
 
             logger.LogInformation("Deleted customer {CustomerId} with email {Email}", customerId, deletedCustomer.Email);
         }
-        else
+        else if (result.Success)
         {
             result.AddErrorMessage("Failed to delete customer");
         }
@@ -456,11 +563,14 @@ public class CustomerService(
                 .ToListAsync(ct);
 
             var customerIds = customers.Select(c => c.Id).ToList();
-            var orderCounts = await db.Invoices
-                .Where(i => customerIds.Contains(i.CustomerId))
-                .GroupBy(i => i.CustomerId)
-                .Select(g => new { g.Key, Count = g.Count() })
-                .ToDictionaryAsync(x => x.Key, x => x.Count, ct);
+            var orderCounts = customerIds.Count > 0
+                ? await db.Invoices
+                    .AsNoTracking()
+                    .Where(i => customerIds.Contains(i.CustomerId) && !i.IsDeleted && !i.IsCancelled)
+                    .GroupBy(i => i.CustomerId)
+                    .Select(g => new { g.Key, Count = g.Count() })
+                    .ToDictionaryAsync(x => x.Key, x => x.Count, ct)
+                : [];
 
             var items = customers
                 .Select(c => MapToCustomerListItemDto(c, orderCounts.GetValueOrDefault(c.Id, 0)))
@@ -506,12 +616,23 @@ public class CustomerService(
         if (customerIds.Count == 0)
             return [];
 
+        var distinctIds = customerIds.Distinct().ToList();
         using var scope = efCoreScopeProvider.CreateScope();
         var result = await scope.ExecuteWithContextAsync(async db =>
-            await db.Customers
-                .AsNoTracking()
-                .Where(c => customerIds.Contains(c.Id))
-                .ToListAsync(ct));
+        {
+            List<Customer> customers = [];
+            foreach (var chunk in distinctIds.Chunk(SqlInClauseChunkSize))
+            {
+                var chunkIds = chunk.ToList();
+                var batch = await db.Customers
+                    .AsNoTracking()
+                    .Where(c => chunkIds.Contains(c.Id))
+                    .ToListAsync(ct);
+                customers.AddRange(batch);
+            }
+
+            return customers;
+        });
         scope.Complete();
         return result;
     }
@@ -522,19 +643,34 @@ public class CustomerService(
         if (customerIds.Count == 0)
             return [];
 
+        var distinctIds = customerIds.Distinct().ToList();
         using var scope = efCoreScopeProvider.CreateScope();
         var result = await scope.ExecuteWithContextAsync(async db =>
         {
-            var customers = await db.Customers
-                .AsNoTracking()
-                .Where(c => customerIds.Contains(c.Id))
-                .ToListAsync(ct);
+            List<Customer> customers = [];
+            Dictionary<Guid, int> orderCounts = [];
 
-            var orderCounts = await db.Invoices
-                .Where(i => customerIds.Contains(i.CustomerId))
-                .GroupBy(i => i.CustomerId)
-                .Select(g => new { g.Key, Count = g.Count() })
-                .ToDictionaryAsync(x => x.Key, x => x.Count, ct);
+            foreach (var chunk in distinctIds.Chunk(SqlInClauseChunkSize))
+            {
+                var chunkIds = chunk.ToList();
+                var batchCustomers = await db.Customers
+                    .AsNoTracking()
+                    .Where(c => chunkIds.Contains(c.Id))
+                    .ToListAsync(ct);
+                customers.AddRange(batchCustomers);
+
+                var batchCounts = await db.Invoices
+                    .AsNoTracking()
+                    .Where(i => chunkIds.Contains(i.CustomerId) && !i.IsDeleted && !i.IsCancelled)
+                    .GroupBy(i => i.CustomerId)
+                    .Select(g => new { g.Key, Count = g.Count() })
+                    .ToListAsync(ct);
+
+                foreach (var entry in batchCounts)
+                {
+                    orderCounts[entry.Key] = entry.Count;
+                }
+            }
 
             return customers
                 .Select(c => MapToCustomerListItemDto(c, orderCounts.GetValueOrDefault(c.Id, 0)))
@@ -590,12 +726,35 @@ public class CustomerService(
         using var scope = efCoreScopeProvider.CreateScope();
         var result = await scope.ExecuteWithContextAsync(async db =>
         {
-            var customers = await db.Customers.AsNoTracking().ToListAsync(ct);
-            return customers
-                .SelectMany(c => c.Tags)
-                .Distinct(StringComparer.OrdinalIgnoreCase)
-                .OrderBy(t => t)
-                .ToList();
+            var rawTagColumns = await db.Customers
+                .AsNoTracking()
+                .Where(c => c.TagsJson != null && c.TagsJson != "")
+                .Select(c => c.TagsJson!)
+                .ToListAsync(ct);
+
+            var uniqueTags = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (var tagsJson in rawTagColumns)
+            {
+                try
+                {
+                    var parsed = JsonSerializer.Deserialize<List<string>>(tagsJson);
+                    if (parsed == null) continue;
+
+                    foreach (var tag in parsed)
+                    {
+                        if (!string.IsNullOrWhiteSpace(tag))
+                        {
+                            uniqueTags.Add(tag);
+                        }
+                    }
+                }
+                catch (JsonException)
+                {
+                    // Skip malformed tag JSON
+                }
+            }
+
+            return uniqueTags.OrderBy(t => t, StringComparer.OrdinalIgnoreCase).ToList();
         });
         scope.Complete();
         return result;
@@ -613,27 +772,48 @@ public class CustomerService(
             return [];
         }
 
+        if (limit < 1)
+        {
+            return [];
+        }
+
         using var scope = efCoreScopeProvider.CreateScope();
         var result = await scope.ExecuteWithContextAsync(async db =>
         {
-            var searchEmail = email?.Trim().ToLower();
-            var searchName = name?.Trim().ToLower();
+            var searchEmail = email?.Trim().ToLowerInvariant();
+            var searchName = name?.Trim().ToLowerInvariant();
             List<CustomerLookupResultDto> customers = [];
             var seenEmails = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
             // First, search registered Customers table for best matches
             var customerQuery = db.Customers.AsNoTracking();
 
-            if (!string.IsNullOrEmpty(searchEmail))
-            {
-                customerQuery = customerQuery.Where(c => c.Email.ToLower().Contains(searchEmail));
-            }
+            var isUnifiedSearch = !string.IsNullOrEmpty(searchEmail) &&
+                                  !string.IsNullOrEmpty(searchName) &&
+                                  string.Equals(searchEmail, searchName, StringComparison.Ordinal);
 
-            if (!string.IsNullOrEmpty(searchName))
+            if (isUnifiedSearch)
             {
                 customerQuery = customerQuery.Where(c =>
-                    (c.FirstName != null && c.FirstName.ToLower().Contains(searchName)) ||
-                    (c.LastName != null && c.LastName.ToLower().Contains(searchName)));
+                    c.Email.ToLower().Contains(searchEmail!) ||
+                    (c.FirstName != null && c.FirstName.ToLower().Contains(searchName!)) ||
+                    (c.LastName != null && c.LastName.ToLower().Contains(searchName!)) ||
+                    (((c.FirstName ?? "") + " " + (c.LastName ?? "")).ToLower().Contains(searchName!)));
+            }
+            else
+            {
+                if (!string.IsNullOrEmpty(searchEmail))
+                {
+                    customerQuery = customerQuery.Where(c => c.Email.ToLower().Contains(searchEmail));
+                }
+
+                if (!string.IsNullOrEmpty(searchName))
+                {
+                    customerQuery = customerQuery.Where(c =>
+                        (c.FirstName != null && c.FirstName.ToLower().Contains(searchName)) ||
+                        (c.LastName != null && c.LastName.ToLower().Contains(searchName)) ||
+                        (((c.FirstName ?? "") + " " + (c.LastName ?? "")).ToLower().Contains(searchName)));
+                }
             }
 
             var registeredCustomers = await customerQuery
@@ -641,20 +821,35 @@ public class CustomerService(
                 .Take(limit)
                 .ToListAsync(ct);
 
+            // Batch fetch invoices for all matched registered customers (avoids N+1 queries)
+            var registeredIds = registeredCustomers.Select(c => c.Id).Distinct().ToList();
+            var invoicesByCustomer = new Dictionary<Guid, List<Accounting.Models.Invoice>>();
+
+            if (registeredIds.Count > 0)
+            {
+                foreach (var chunk in registeredIds.Chunk(SqlInClauseChunkSize))
+                {
+                    var chunkIds = chunk.ToList();
+                    var batchInvoices = await db.Invoices
+                        .AsNoTracking()
+                        .Where(i => chunkIds.Contains(i.CustomerId) && !i.IsDeleted)
+                        .OrderByDescending(i => i.DateCreated)
+                        .ToListAsync(ct);
+
+                    foreach (var group in batchInvoices.GroupBy(i => i.CustomerId))
+                    {
+                        invoicesByCustomer[group.Key] = group.Take(10).ToList();
+                    }
+                }
+            }
+
             // Add registered customers first
             foreach (var customer in registeredCustomers)
             {
                 if (!seenEmails.Add(customer.Email))
                     continue;
 
-                // Get past addresses from invoices for this customer
-                var customerInvoices = await db.Invoices
-                    .AsNoTracking()
-                    .Where(i => i.CustomerId == customer.Id && !i.IsDeleted)
-                    .OrderByDescending(i => i.DateCreated)
-                    .Take(10)
-                    .ToListAsync(ct);
-
+                var customerInvoices = invoicesByCustomer.GetValueOrDefault(customer.Id) ?? [];
                 var mostRecentInvoice = customerInvoices.FirstOrDefault();
 
                 var dto = new CustomerLookupResultDto
@@ -677,6 +872,14 @@ public class CustomerService(
                 {
                     dto.BillingAddress = MapAddressToDto(mostRecentInvoice.BillingAddress);
                 }
+                else
+                {
+                    dto.BillingAddress = new AddressDto
+                    {
+                        Name = string.IsNullOrWhiteSpace(dto.Name) ? null : dto.Name,
+                        Email = customer.Email
+                    };
+                }
 
                 customers.Add(dto);
             }
@@ -690,16 +893,25 @@ public class CustomerService(
                     .Where(i => !i.IsDeleted);
 
                 // Apply search filters for invoice-based search
-                if (!string.IsNullOrEmpty(searchEmail))
+                if (isUnifiedSearch)
                 {
-                    query = query.Where(i => i.BillingAddress.Email != null &&
-                        i.BillingAddress.Email.ToLower().Contains(searchEmail));
+                    query = query.Where(i =>
+                        (i.BillingAddress.Email != null && i.BillingAddress.Email.ToLower().Contains(searchEmail!)) ||
+                        (i.BillingAddress.Name != null && i.BillingAddress.Name.ToLower().Contains(searchName!)));
                 }
-
-                if (!string.IsNullOrEmpty(searchName))
+                else
                 {
-                    query = query.Where(i => i.BillingAddress.Name != null &&
-                        i.BillingAddress.Name.ToLower().Contains(searchName));
+                    if (!string.IsNullOrEmpty(searchEmail))
+                    {
+                        query = query.Where(i => i.BillingAddress.Email != null &&
+                            i.BillingAddress.Email.ToLower().Contains(searchEmail));
+                    }
+
+                    if (!string.IsNullOrEmpty(searchName))
+                    {
+                        query = query.Where(i => i.BillingAddress.Name != null &&
+                            i.BillingAddress.Name.ToLower().Contains(searchName));
+                    }
                 }
 
                 // Get matching invoices, ordered by most recent
@@ -714,7 +926,7 @@ public class CustomerService(
                 var customerGroups = invoices
                     .Where(i => !string.IsNullOrWhiteSpace(i.BillingAddress.Email) &&
                                 !seenEmails.Contains(i.BillingAddress.Email!))
-                    .GroupBy(i => i.BillingAddress.Email!.ToLower())
+                    .GroupBy(i => i.BillingAddress.Email!.ToLowerInvariant())
                     .Take(remainingLimit);
 
                 foreach (var group in customerGroups)
@@ -753,7 +965,7 @@ public class CustomerService(
 
     private static string NormalizeAddressKey(Address address)
     {
-        var key = $"{address.AddressOne?.Trim().ToLower()}|{address.TownCity?.Trim().ToLower()}|{address.PostalCode?.Trim().ToLower()}|{address.CountryCode?.Trim().ToLower()}";
+        var key = $"{address.AddressOne?.Trim().ToLowerInvariant()}|{address.TownCity?.Trim().ToLowerInvariant()}|{address.PostalCode?.Trim().ToLowerInvariant()}|{address.CountryCode?.Trim().ToLowerInvariant()}";
         return key;
     }
 

@@ -1,0 +1,245 @@
+import type {
+  ExpressQuoteRequestDto,
+  ExpressQuoteResponseDto,
+} from "../types/checkout.types.js";
+import type {
+  ExpressCustomerAddress,
+  ExpressCustomerData,
+  ExpressHostApi,
+  PaymentCustomerContext,
+  VaultSettings,
+} from "../types/payment-adapter.types.js";
+import {
+  formatFixedSdkAmount,
+  getCurrencyDecimalPlaces,
+  getPayPalDecimalPlaces,
+  toMinorUnits,
+  toStripeMinorUnits,
+} from "../utils/formatting.js";
+import { loadScript, waitForGlobal } from "../utils/script-loader.js";
+import { safeRedirect } from "../utils/security.js";
+
+export {
+  formatFixedSdkAmount,
+  getCurrencyDecimalPlaces,
+  getPayPalDecimalPlaces,
+  toMinorUnits,
+  toStripeMinorUnits,
+  loadScript,
+  waitForGlobal,
+};
+
+export interface StripeSdkElement {
+  on(event: string, handler: (evt: Record<string, unknown>) => void): void;
+  mount(selectorOrElement: string | HTMLElement): void;
+  destroy(): void;
+}
+
+export interface StripeSdkElements {
+  create(type: string, options?: Record<string, unknown>): StripeSdkElement;
+  submit?(): Promise<{ error?: { message?: string } }>;
+  update?(options: Record<string, unknown>): void;
+}
+
+export interface StripeSdkClient {
+  elements(options?: Record<string, unknown>): StripeSdkElements;
+  confirmPayment?(options: Record<string, unknown>): Promise<{
+    error?: { message?: string; code?: string };
+    paymentIntent?: { id: string; status: string };
+  }>;
+  confirmCardPayment?(
+    clientSecret: string,
+    data?: Record<string, unknown>,
+    options?: Record<string, unknown>,
+  ): Promise<{
+    error?: { message?: string; code?: string };
+    paymentIntent?: { id: string; status: string };
+  }>;
+}
+
+declare global {
+  interface Window {
+    Stripe?: (publishableKey: string) => StripeSdkClient;
+  }
+}
+
+export interface ApplePayContactLike {
+  emailAddress?: string;
+  givenName?: string;
+  familyName?: string;
+  phoneNumber?: string;
+  // Standard flat ApplePayPaymentContact properties
+  addressLines?: string[];
+  locality?: string;
+  administrativeArea?: string;
+  postalCode?: string;
+  countryCode?: string;
+  // Legacy nested shape (fallback only)
+  postalAddress?: {
+    street?: string;
+    addressLines?: string[];
+    city?: string;
+    locality?: string;
+    state?: string;
+    administrativeArea?: string;
+    postalCode?: string;
+    countryCode?: string;
+  };
+}
+
+export interface ApplePayPaymentLike {
+  token: { paymentData: unknown };
+  billingContact?: ApplePayContactLike;
+  shippingContact?: ApplePayContactLike;
+}
+
+export function extractApplePayAddress(contact?: ApplePayContactLike): ExpressCustomerAddress | null {
+  if (!contact) {
+    return null;
+  }
+
+  // Standard flat ApplePayPaymentContact fields (Apple Pay JS spec)
+  if (
+    (Array.isArray(contact.addressLines) && contact.addressLines.length > 0) ||
+    contact.locality ||
+    contact.postalCode ||
+    contact.countryCode
+  ) {
+    return {
+      line1: contact.addressLines?.[0] ?? "",
+      line2: contact.addressLines?.slice(1).join(" ") ?? "",
+      city: contact.locality ?? "",
+      region: contact.administrativeArea ?? "",
+      postalCode: contact.postalCode ?? "",
+      countryCode: (contact.countryCode ?? "").toUpperCase(),
+    };
+  }
+
+  // Legacy nested postalAddress fallback
+  const nested = contact.postalAddress;
+  if (!nested) {
+    return null;
+  }
+  const lines = Array.isArray(nested.addressLines)
+    ? nested.addressLines
+    : (nested.street ?? "").split("\n");
+
+  return {
+    line1: lines[0] ?? "",
+    line2: lines.slice(1).join(" "),
+    city: nested.locality ?? nested.city ?? "",
+    region: nested.administrativeArea ?? nested.state ?? "",
+    postalCode: nested.postalCode ?? "",
+    countryCode: (nested.countryCode ?? "").toUpperCase(),
+  };
+}
+
+export function extractApplePayCustomerData(payment: ApplePayPaymentLike): ExpressCustomerData {
+  const shipping = payment.shippingContact;
+  const billing = payment.billingContact;
+  const fullName =
+    [shipping?.givenName, shipping?.familyName].filter(Boolean).join(" ") ||
+    [billing?.givenName, billing?.familyName].filter(Boolean).join(" ");
+
+  return {
+    email: shipping?.emailAddress ?? billing?.emailAddress ?? "",
+    fullName,
+    phone: shipping?.phoneNumber ?? billing?.phoneNumber ?? "",
+    shippingAddress: extractApplePayAddress(shipping),
+    billingAddress: extractApplePayAddress(billing),
+  };
+}
+
+export async function requestExpressQuote(
+  request: ExpressQuoteRequestDto,
+  checkout?: ExpressHostApi,
+): Promise<ExpressQuoteResponseDto> {
+  if (checkout && typeof checkout.quoteExpressCheckout === "function") {
+    return checkout.quoteExpressCheckout(request);
+  }
+
+  const response = await fetch("/api/merchello/checkout/express/quote", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(request),
+  });
+
+  if (!response.ok) {
+    const errorData = (await response.json().catch(() => null)) as { errorMessage?: string; message?: string } | null;
+    return {
+      success: false,
+      isShippable: false,
+      errorMessage: errorData?.errorMessage || errorData?.message || "Unable to calculate shipping for this address.",
+      errorCode: "QUOTE_FAILED",
+      currencyCode: "USD",
+      decimalPlaces: 2,
+      subTotal: 0,
+      discount: 0,
+      tax: 0,
+      shipping: 0,
+      total: 0,
+      totalMinorUnits: 0,
+      selectedShippingOptions: {},
+      shippingOptions: [],
+    };
+  }
+
+  return (await response.json()) as ExpressQuoteResponseDto;
+}
+
+export function getVaultSettings(): VaultSettings {
+  return (
+    window.MerchelloPayment?.getVaultSettings?.() ?? {
+      savePaymentMethod: false,
+      setAsDefaultMethod: false,
+    }
+  );
+}
+
+export function getCustomerContext(): PaymentCustomerContext | null {
+  return window.MerchelloPayment?.getCustomerContext?.() ?? null;
+}
+
+export function safeAdapterRedirect(url: string): void {
+  if (window.MerchelloPayment?.safeRedirect) {
+    window.MerchelloPayment.safeRedirect(url, { allowExternal: true });
+    return;
+  }
+  safeRedirect(url, { allowExternal: true });
+}
+
+export async function fetchWithTimeout(
+  url: string,
+  options: RequestInit = {},
+  timeoutMs = 30000,
+): Promise<Response> {
+  if (window.MerchelloPayment?.fetchWithTimeout) {
+    return window.MerchelloPayment.fetchWithTimeout(url, options, timeoutMs);
+  }
+  const controller = new AbortController();
+  const id = window.setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    return await fetch(url, { ...options, signal: controller.signal });
+  } finally {
+    window.clearTimeout(id);
+  }
+}
+
+export function renderAdapterError(container: HTMLElement, message: string): void {
+  container.replaceChildren();
+  const wrapper = document.createElement("div");
+  wrapper.className = "text-red-700 text-sm p-4 bg-red-50 border border-red-200 rounded-lg";
+  wrapper.setAttribute("role", "alert");
+
+  const title = document.createElement("p");
+  title.className = "font-medium";
+  title.textContent = "Payment Setup Error";
+
+  const body = document.createElement("p");
+  body.className = "mt-1";
+  body.textContent = message;
+
+  wrapper.appendChild(title);
+  wrapper.appendChild(body);
+  container.appendChild(wrapper);
+}

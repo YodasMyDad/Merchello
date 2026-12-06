@@ -46,6 +46,10 @@ public class UnpublishedProductsHealthCheck(
 
     public async Task<HealthCheckDetailPage> GetDetailPageAsync(int page, int pageSize, CancellationToken ct = default)
     {
+        page = Math.Max(1, page);
+        pageSize = Math.Clamp(pageSize, 1, 200);
+        var skipLong = (long)(page - 1) * pageSize;
+
         using var scope = efCoreScopeProvider.CreateScope();
         var (items, totalCount) = await scope.ExecuteWithContextAsync(async db =>
         {
@@ -54,12 +58,17 @@ public class UnpublishedProductsHealthCheck(
                 .Include(p => p.ProductRoot)
                 .Where(p => !p.AvailableForPurchase || !p.CanPurchase)
                 .OrderBy(p => p.ProductRoot!.RootName)
-                .ThenBy(p => p.Name);
+                .ThenBy(p => p.Name)
+                .ThenBy(p => p.Id);
 
             var total = await query.CountAsync(ct);
+            if (skipLong >= total)
+            {
+                return (new List<HealthCheckDetailItem>(), total);
+            }
 
             var results = await query
-                .Skip((page - 1) * pageSize)
+                .Skip((int)skipLong)
                 .Take(pageSize)
                 .Select(p => new
                 {

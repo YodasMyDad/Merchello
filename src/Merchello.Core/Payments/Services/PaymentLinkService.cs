@@ -1,3 +1,4 @@
+using System.Globalization;
 using Merchello.Core.Accounting.Models;
 using Merchello.Core.Data;
 using Merchello.Core.Payments.Models;
@@ -29,6 +30,8 @@ public class PaymentLinkService(
     private const string KeyPaymentLinkProviderDisplayName = "PaymentLink:ProviderDisplayName";
     private const string KeyPaymentLinkCreatedAt = "PaymentLink:CreatedAt";
     private const string KeyPaymentLinkCreatedBy = "PaymentLink:CreatedBy";
+    private const string KeyPaymentLinkAmount = "PaymentLink:Amount";
+    private const string KeyPaymentLinkCurrency = "PaymentLink:Currency";
 
     /// <inheritdoc />
     public async Task<CrudResult<PaymentLinkInfo>> CreatePaymentLinkAsync(
@@ -54,12 +57,16 @@ public class PaymentLinkService(
             return crudResult;
         }
 
-        using var scope = efCoreScopeProvider.CreateScope();
-
-        // Get the invoice
-        var invoice = await scope.ExecuteWithContextAsync(async db =>
-            await db.Invoices
-                .FirstOrDefaultAsync(x => x.Id == invoiceId && !x.IsDeleted && !x.IsCancelled, cancellationToken));
+        // Load the invoice in a short-lived read scope before external provider calls
+        Invoice? invoice;
+        using (var readScope = efCoreScopeProvider.CreateScope())
+        {
+            invoice = await readScope.ExecuteWithContextAsync(async db =>
+                await db.Invoices
+                    .AsNoTracking()
+                    .FirstOrDefaultAsync(x => x.Id == invoiceId && !x.IsDeleted && !x.IsCancelled, cancellationToken));
+            readScope.Complete();
+        }
 
         if (invoice is null)
         {
@@ -76,9 +83,9 @@ public class PaymentLinkService(
             CurrencyCode = invoice.CurrencyCode
         });
 
-        if (paymentDetails.Status == InvoicePaymentStatus.Paid)
+        if (paymentDetails.Status is InvoicePaymentStatus.Paid or InvoicePaymentStatus.Refunded)
         {
-            crudResult.AddErrorMessage("Cannot create payment link for an already paid invoice.");
+            crudResult.AddErrorMessage("Cannot create payment link for an already paid or refunded invoice.");
             return crudResult;
         }
 
@@ -88,33 +95,21 @@ public class PaymentLinkService(
             return crudResult;
         }
 
-        // Check if there's an existing active payment link
-        if (invoice.ExtendedData.TryGetValue(KeyPaymentLinkUrl, out var existingUrl) &&
-            existingUrl is string existingUrlStr && !string.IsNullOrEmpty(existingUrlStr))
-        {
-            // Deactivate the existing link first
-            var existingProviderId = invoice.ExtendedData.TryGetValue(KeyPaymentLinkProviderId, out var pid)
-                ? pid?.ToString()
-                : null;
-            var existingProviderAlias = invoice.ExtendedData.TryGetValue(KeyPaymentLinkProviderAlias, out var pa)
-                ? pa?.ToString()
-                : null;
-
-            if (!string.IsNullOrEmpty(existingProviderId) && !string.IsNullOrEmpty(existingProviderAlias))
-            {
-                var existingProvider = await providerManager.GetProviderAsync(existingProviderAlias, requireEnabled: false, cancellationToken);
-                if (existingProvider is not null)
-                {
-                    await existingProvider.Provider.DeactivatePaymentLinkAsync(existingProviderId, cancellationToken);
-                }
-            }
-        }
+        // Capture any existing active payment link so we only deactivate it AFTER the replacement succeeds
+        var existingUrl = GetExtendedDataString(invoice.ExtendedData, KeyPaymentLinkUrl);
+        var existingProviderId = !string.IsNullOrEmpty(existingUrl)
+            ? GetExtendedDataString(invoice.ExtendedData, KeyPaymentLinkProviderId)
+            : null;
+        var existingProviderAlias = !string.IsNullOrEmpty(existingUrl)
+            ? GetExtendedDataString(invoice.ExtendedData, KeyPaymentLinkProviderAlias)
+            : null;
 
         // Build the payment link request
+        var linkAmount = paymentDetails.BalanceDue;
         var request = new PaymentLinkRequest
         {
             InvoiceId = invoiceId,
-            Amount = paymentDetails.BalanceDue,
+            Amount = linkAmount,
             Currency = invoice.CurrencyCode,
             CustomerEmail = invoice.BillingAddress.Email,
             CustomerName = invoice.BillingAddress.Name,
@@ -126,7 +121,7 @@ public class PaymentLinkService(
             }
         };
 
-        // Call the provider to create the payment link
+        // Call the provider to create the payment link outside any DB scope
         var result = await registeredProvider.Provider.CreatePaymentLinkAsync(request, cancellationToken);
 
         if (!result.Success)
@@ -138,27 +133,70 @@ public class PaymentLinkService(
             return crudResult;
         }
 
-        // Store the payment link data in ExtendedData
+        // Store the payment link data in ExtendedData inside a short write scope
         var now = DateTime.UtcNow;
-        invoice.ExtendedData[KeyPaymentLinkUrl] = result.PaymentUrl!;
-        invoice.ExtendedData[KeyPaymentLinkProviderId] = result.ProviderLinkId!;
-        invoice.ExtendedData[KeyPaymentLinkProviderAlias] = providerAlias;
-        invoice.ExtendedData[KeyPaymentLinkProviderDisplayName] = registeredProvider.DisplayName;
-        invoice.ExtendedData[KeyPaymentLinkCreatedAt] = now.ToString("O");
-        if (!string.IsNullOrEmpty(createdBy))
+        bool saved;
+        using (var writeScope = efCoreScopeProvider.CreateScope())
         {
-            invoice.ExtendedData[KeyPaymentLinkCreatedBy] = createdBy;
+            saved = await writeScope.ExecuteWithContextAsync(async db =>
+            {
+                var trackedInvoice = await db.Invoices
+                    .FirstOrDefaultAsync(x => x.Id == invoiceId && !x.IsDeleted && !x.IsCancelled, cancellationToken);
+
+                if (trackedInvoice is null)
+                {
+                    return false;
+                }
+
+                trackedInvoice.ExtendedData[KeyPaymentLinkUrl] = result.PaymentUrl!;
+                trackedInvoice.ExtendedData[KeyPaymentLinkProviderId] = result.ProviderLinkId!;
+                trackedInvoice.ExtendedData[KeyPaymentLinkProviderAlias] = providerAlias;
+                trackedInvoice.ExtendedData[KeyPaymentLinkProviderDisplayName] = registeredProvider.DisplayName;
+                trackedInvoice.ExtendedData[KeyPaymentLinkCreatedAt] = now.ToString("O");
+                trackedInvoice.ExtendedData[KeyPaymentLinkAmount] = linkAmount.ToString(CultureInfo.InvariantCulture);
+                trackedInvoice.ExtendedData[KeyPaymentLinkCurrency] = invoice.CurrencyCode;
+                if (!string.IsNullOrEmpty(createdBy))
+                {
+                    trackedInvoice.ExtendedData[KeyPaymentLinkCreatedBy] = createdBy;
+                }
+                else
+                {
+                    trackedInvoice.ExtendedData.Remove(KeyPaymentLinkCreatedBy);
+                }
+
+                trackedInvoice.DateUpdated = now;
+                await db.SaveChangesAsync(cancellationToken);
+                return true;
+            });
+            writeScope.Complete();
         }
 
-        invoice.DateUpdated = now;
-
-        await scope.ExecuteWithContextAsync<bool>(async db =>
+        if (!saved)
         {
-            db.Invoices.Update(invoice);
-            await db.SaveChangesAsync(cancellationToken);
-            return true;
-        });
-        scope.Complete();
+            crudResult.AddErrorMessage("Invoice not found, deleted, or cancelled.");
+            return crudResult;
+        }
+
+        // Now that the replacement link is safely created and persisted, deactivate the old link best-effort
+        if (!string.IsNullOrEmpty(existingProviderId) && !string.IsNullOrEmpty(existingProviderAlias) &&
+            !string.Equals(existingProviderId, result.ProviderLinkId, StringComparison.Ordinal))
+        {
+            try
+            {
+                var existingProvider = await providerManager.GetProviderAsync(existingProviderAlias, requireEnabled: false, cancellationToken);
+                if (existingProvider is not null)
+                {
+                    await existingProvider.Provider.DeactivatePaymentLinkAsync(existingProviderId, cancellationToken);
+                }
+            }
+            catch (Exception ex)
+            {
+                logger.LogWarning(
+                    ex,
+                    "Failed to deactivate superseded payment link {LinkId} for invoice {InvoiceId}",
+                    existingProviderId, invoiceId);
+            }
+        }
 
         logger.LogInformation(
             "Created payment link for invoice {InvoiceId} with provider {Provider}",
@@ -172,7 +210,11 @@ public class PaymentLinkService(
             ProviderDisplayName = registeredProvider.DisplayName,
             CreatedAt = now,
             CreatedBy = createdBy,
-            IsPaid = false
+            Amount = linkAmount,
+            CurrencyCode = invoice.CurrencyCode,
+            IsPaid = false,
+            IsCancelled = false,
+            IsAmountStale = false
         };
 
         return crudResult;
@@ -183,50 +225,75 @@ public class PaymentLinkService(
         Guid invoiceId,
         CancellationToken cancellationToken = default)
     {
-        using var scope = efCoreScopeProvider.CreateScope();
-
-        var invoice = await scope.ExecuteWithContextAsync(async db =>
-            await db.Invoices
-                .AsNoTracking()
-                .FirstOrDefaultAsync(x => x.Id == invoiceId && !x.IsDeleted, cancellationToken));
+        Invoice? invoice;
+        using (var scope = efCoreScopeProvider.CreateScope())
+        {
+            invoice = await scope.ExecuteWithContextAsync(async db =>
+                await db.Invoices
+                    .AsNoTracking()
+                    .FirstOrDefaultAsync(x => x.Id == invoiceId && !x.IsDeleted, cancellationToken));
+            scope.Complete();
+        }
 
         if (invoice is null)
         {
             return null;
         }
 
-        // Check if there's a payment link stored
-        if (!invoice.ExtendedData.TryGetValue(KeyPaymentLinkUrl, out var urlObj) ||
-            urlObj is not string paymentUrl || string.IsNullOrEmpty(paymentUrl))
+        // Compute payment status & balance due using the single source of truth
+        var payments = await paymentService.GetPaymentsForInvoiceAsync(invoiceId, cancellationToken);
+        var paymentDetails = paymentService.CalculatePaymentStatus(new CalculatePaymentStatusParameters
         {
+            Payments = payments,
+            InvoiceTotal = invoice.Total,
+            CurrencyCode = invoice.CurrencyCode
+        });
+
+        var isPaid = paymentDetails.Status == InvoicePaymentStatus.Paid || paymentDetails.BalanceDue <= 0m;
+        var isRefunded = paymentDetails.Status is InvoicePaymentStatus.Refunded or InvoicePaymentStatus.PartiallyRefunded;
+
+        // Check if there's a payment link stored
+        var paymentUrl = GetExtendedDataString(invoice.ExtendedData, KeyPaymentLinkUrl);
+        if (string.IsNullOrEmpty(paymentUrl) || isRefunded)
+        {
+            if (isPaid || invoice.IsCancelled || isRefunded)
+            {
+                return new PaymentLinkInfo
+                {
+                    IsPaid = isPaid,
+                    IsCancelled = invoice.IsCancelled
+                };
+            }
+
             return null;
         }
 
-        // Get payment status
-        var paymentStatus = await paymentService.GetInvoicePaymentStatusAsync(invoiceId, cancellationToken);
-
         // Extract stored values
-        var providerLinkId = invoice.ExtendedData.TryGetValue(KeyPaymentLinkProviderId, out var pid)
-            ? pid?.ToString()
-            : null;
-        var providerAlias = invoice.ExtendedData.TryGetValue(KeyPaymentLinkProviderAlias, out var pa)
-            ? pa?.ToString()
-            : null;
-        var providerDisplayName = invoice.ExtendedData.TryGetValue(KeyPaymentLinkProviderDisplayName, out var pdn)
-            ? pdn?.ToString()
-            : null;
-        var createdAtStr = invoice.ExtendedData.TryGetValue(KeyPaymentLinkCreatedAt, out var ca)
-            ? ca?.ToString()
-            : null;
-        var createdBy = invoice.ExtendedData.TryGetValue(KeyPaymentLinkCreatedBy, out var cb)
-            ? cb?.ToString()
-            : null;
+        var providerLinkId = GetExtendedDataString(invoice.ExtendedData, KeyPaymentLinkProviderId);
+        var providerAlias = GetExtendedDataString(invoice.ExtendedData, KeyPaymentLinkProviderAlias);
+        var providerDisplayName = GetExtendedDataString(invoice.ExtendedData, KeyPaymentLinkProviderDisplayName);
+        var createdAtStr = GetExtendedDataString(invoice.ExtendedData, KeyPaymentLinkCreatedAt);
+        var createdBy = GetExtendedDataString(invoice.ExtendedData, KeyPaymentLinkCreatedBy);
+        var amountStr = GetExtendedDataString(invoice.ExtendedData, KeyPaymentLinkAmount);
+        var currencyCode = GetExtendedDataString(invoice.ExtendedData, KeyPaymentLinkCurrency) ?? invoice.CurrencyCode;
 
         DateTime? createdAt = null;
-        if (!string.IsNullOrEmpty(createdAtStr) && DateTime.TryParse(createdAtStr, out var parsed))
+        if (!string.IsNullOrEmpty(createdAtStr) &&
+            DateTime.TryParse(createdAtStr, CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out var parsed))
         {
             createdAt = parsed;
         }
+
+        decimal? linkAmount = null;
+        if (!string.IsNullOrEmpty(amountStr) &&
+            decimal.TryParse(amountStr, NumberStyles.Number, CultureInfo.InvariantCulture, out var parsedAmount))
+        {
+            linkAmount = parsedAmount;
+        }
+
+        var isAmountStale = !isPaid && !invoice.IsCancelled &&
+                            linkAmount.HasValue &&
+                            linkAmount.Value != paymentDetails.BalanceDue;
 
         return new PaymentLinkInfo
         {
@@ -236,7 +303,11 @@ public class PaymentLinkService(
             ProviderDisplayName = providerDisplayName,
             CreatedAt = createdAt,
             CreatedBy = createdBy,
-            IsPaid = paymentStatus == InvoicePaymentStatus.Paid
+            Amount = linkAmount,
+            CurrencyCode = currencyCode,
+            IsPaid = isPaid,
+            IsCancelled = invoice.IsCancelled,
+            IsAmountStale = isAmountStale
         };
     }
 
@@ -247,11 +318,15 @@ public class PaymentLinkService(
     {
         var crudResult = new CrudResult<bool>();
 
-        using var scope = efCoreScopeProvider.CreateScope();
-
-        var invoice = await scope.ExecuteWithContextAsync(async db =>
-            await db.Invoices
-                .FirstOrDefaultAsync(x => x.Id == invoiceId && !x.IsDeleted, cancellationToken));
+        Invoice? invoice;
+        using (var readScope = efCoreScopeProvider.CreateScope())
+        {
+            invoice = await readScope.ExecuteWithContextAsync(async db =>
+                await db.Invoices
+                    .AsNoTracking()
+                    .FirstOrDefaultAsync(x => x.Id == invoiceId && !x.IsDeleted, cancellationToken));
+            readScope.Complete();
+        }
 
         if (invoice is null)
         {
@@ -260,18 +335,16 @@ public class PaymentLinkService(
         }
 
         // Check if there's a payment link to deactivate
-        if (!invoice.ExtendedData.TryGetValue(KeyPaymentLinkProviderId, out var pidObj) ||
-            pidObj is not string providerLinkId || string.IsNullOrEmpty(providerLinkId))
+        var providerLinkId = GetExtendedDataString(invoice.ExtendedData, KeyPaymentLinkProviderId);
+        if (string.IsNullOrEmpty(providerLinkId))
         {
             crudResult.AddErrorMessage("No active payment link found.");
             return crudResult;
         }
 
-        var providerAlias = invoice.ExtendedData.TryGetValue(KeyPaymentLinkProviderAlias, out var pa)
-            ? pa?.ToString()
-            : null;
+        var providerAlias = GetExtendedDataString(invoice.ExtendedData, KeyPaymentLinkProviderAlias);
 
-        // Call the provider to deactivate
+        // Call the provider to deactivate outside any DB scope
         if (!string.IsNullOrEmpty(providerAlias))
         {
             var provider = await providerManager.GetProviderAsync(providerAlias, requireEnabled: false, cancellationToken);
@@ -288,22 +361,34 @@ public class PaymentLinkService(
             }
         }
 
-        // Clear the payment link data
-        invoice.ExtendedData.Remove(KeyPaymentLinkUrl);
-        invoice.ExtendedData.Remove(KeyPaymentLinkProviderId);
-        invoice.ExtendedData.Remove(KeyPaymentLinkProviderAlias);
-        invoice.ExtendedData.Remove(KeyPaymentLinkProviderDisplayName);
-        invoice.ExtendedData.Remove(KeyPaymentLinkCreatedAt);
-        invoice.ExtendedData.Remove(KeyPaymentLinkCreatedBy);
-        invoice.DateUpdated = DateTime.UtcNow;
-
-        await scope.ExecuteWithContextAsync<bool>(async db =>
+        // Clear the payment link data in a short write scope
+        using (var writeScope = efCoreScopeProvider.CreateScope())
         {
-            db.Invoices.Update(invoice);
-            await db.SaveChangesAsync(cancellationToken);
-            return true;
-        });
-        scope.Complete();
+            await writeScope.ExecuteWithContextAsync<bool>(async db =>
+            {
+                var trackedInvoice = await db.Invoices
+                    .FirstOrDefaultAsync(x => x.Id == invoiceId && !x.IsDeleted, cancellationToken);
+
+                if (trackedInvoice is null)
+                {
+                    return false;
+                }
+
+                trackedInvoice.ExtendedData.Remove(KeyPaymentLinkUrl);
+                trackedInvoice.ExtendedData.Remove(KeyPaymentLinkProviderId);
+                trackedInvoice.ExtendedData.Remove(KeyPaymentLinkProviderAlias);
+                trackedInvoice.ExtendedData.Remove(KeyPaymentLinkProviderDisplayName);
+                trackedInvoice.ExtendedData.Remove(KeyPaymentLinkCreatedAt);
+                trackedInvoice.ExtendedData.Remove(KeyPaymentLinkCreatedBy);
+                trackedInvoice.ExtendedData.Remove(KeyPaymentLinkAmount);
+                trackedInvoice.ExtendedData.Remove(KeyPaymentLinkCurrency);
+                trackedInvoice.DateUpdated = DateTime.UtcNow;
+
+                await db.SaveChangesAsync(cancellationToken);
+                return true;
+            });
+            writeScope.Complete();
+        }
 
         logger.LogInformation("Deactivated payment link for invoice {InvoiceId}", invoiceId);
 
@@ -326,5 +411,15 @@ public class PaymentLinkService(
                 IconHtml = p.Metadata.IconHtml
             })
             .ToList();
+    }
+
+    private static string? GetExtendedDataString(Dictionary<string, object> extendedData, string key)
+    {
+        if (!extendedData.TryGetValue(key, out var rawValue))
+        {
+            return null;
+        }
+
+        return rawValue.UnwrapJsonElement() as string;
     }
 }

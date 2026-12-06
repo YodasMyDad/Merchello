@@ -24,4 +24,19 @@ public class PreviewCustomItemTaxRequestDto
     /// Total add-on price adjustment per unit.
     /// </summary>
     public decimal AddonsTotal { get; set; }
+
+    /// <summary>
+    /// Optional ISO 4217 currency code for rounding (defaults to store currency).
+    /// </summary>
+    public string? CurrencyCode { get; set; }
+
+    /// <summary>
+    /// Optional destination ISO country code for geographic tax rate lookup.
+    /// </summary>
+    public string? ShippingCountryCode { get; set; }
+
+    /// <summary>
+    /// Optional destination region/state code for geographic tax rate lookup.
+    /// </summary>
+    public string? ShippingRegionCode { get; set; }
 }

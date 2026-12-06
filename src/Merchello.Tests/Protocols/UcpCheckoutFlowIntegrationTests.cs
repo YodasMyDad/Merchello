@@ -13,9 +13,7 @@ using Xunit;
 namespace Merchello.Tests.Protocols;
 
 /// <summary>
-/// End-to-end integration tests for UCP checkout flows.
-/// These tests exercise the complete checkout lifecycle from session creation
-/// through to order completion, verifying real-world workflows.
+/// End-to-end integration tests for UCP v2026-08-25 checkout flows.
 /// </summary>
 [Collection("Integration Tests")]
 public class UcpCheckoutFlowIntegrationTests : IClassFixture<ServiceTestFixture>
@@ -33,16 +31,12 @@ public class UcpCheckoutFlowIntegrationTests : IClassFixture<ServiceTestFixture>
         _checkoutService = fixture.GetService<ICheckoutService>();
     }
 
-    #region Full Checkout Flow Tests
-
     [Fact]
-    public async Task FullCheckoutFlow_CreateUpdateGet_MaintainsSessionState()
+    public async Task FullCheckoutFlow_CreateUpdateGet_MaintainsStatelessSessionState()
     {
-        // Arrange - Create test product
         var product = await CreateTestProduct();
         var agentIdentity = CreateTestAgentIdentity();
 
-        // Act - Step 1: Create session with line items
         var createRequest = new UcpCreateSessionRequestDto
         {
             Currency = "USD",
@@ -50,12 +44,7 @@ public class UcpCheckoutFlowIntegrationTests : IClassFixture<ServiceTestFixture>
             [
                 new UcpLineItemRequestDto
                 {
-                    Item = new UcpItemInfoDto
-                    {
-                        Id = product.Id.ToString(),
-                        Title = product.Name,
-                        Price = 2500 // $25.00 in minor units
-                    },
+                    Item = new UcpItemInfoDto { Id = product.Id.ToString(), Title = product.Name, Price = 2500 },
                     Quantity = 2
                 }
             ]
@@ -67,34 +56,26 @@ public class UcpCheckoutFlowIntegrationTests : IClassFixture<ServiceTestFixture>
         var sessionId = ExtractSessionId(createResponse.Data);
         sessionId.ShouldNotBeNullOrEmpty("Session ID should be extracted from response");
 
-        // Act - Step 2: Get session to verify state
+        _fixture.MockHttpContext.ClearSession();
         var getResponse1 = await _adapter.GetSessionAsync(sessionId, agentIdentity);
         getResponse1.Success.ShouldBeTrue("Get session after create should succeed");
 
-        // Act - Step 3: Update session with buyer info
         var updateRequest = new UcpUpdateSessionRequestDto
         {
             Buyer = new UcpBuyerInfoDto
             {
-                Email = "checkout-flow-test@example.com",
-                BillingAddress = new UcpAddressDto
-                {
-                    GivenName = "John",
-                    FamilyName = "Doe",
-                    AddressLine1 = "123 Main Street",
-                    Locality = "New York",
-                    AdministrativeArea = "NY",
-                    PostalCode = "10001",
-                    CountryCode = "US"
-                },
-                ShippingSameAsBilling = true
-            }
+                FirstName = "John",
+                LastName = "Doe",
+                Email = "checkout-flow-test@example.com"
+            },
+            Fulfillment = BuildShippingFulfillment("John", "Doe", "123 Main Street", "New York", "NY", "10001", "US")
         };
 
+        _fixture.MockHttpContext.ClearSession();
         var updateResponse = await _adapter.UpdateSessionAsync(sessionId, updateRequest, agentIdentity);
         updateResponse.Success.ShouldBeTrue("Update session with buyer info should succeed");
 
-        // Act - Step 4: Get session to verify buyer info was saved
+        _fixture.MockHttpContext.ClearSession();
         var getResponse2 = await _adapter.GetSessionAsync(sessionId, agentIdentity);
         getResponse2.Success.ShouldBeTrue("Get session after update should succeed");
         getResponse2.Data.ShouldNotBeNull();
@@ -103,12 +84,10 @@ public class UcpCheckoutFlowIntegrationTests : IClassFixture<ServiceTestFixture>
     [Fact]
     public async Task FullCheckoutFlow_WithMultipleProducts_CalculatesTotalsCorrectly()
     {
-        // Arrange - Create multiple test products
         var product1 = await CreateTestProduct("Product 1", 10.00m);
         var product2 = await CreateTestProduct("Product 2", 25.50m);
         var agentIdentity = CreateTestAgentIdentity();
 
-        // Act - Create session with multiple products
         var createRequest = new UcpCreateSessionRequestDto
         {
             Currency = "USD",
@@ -129,23 +108,16 @@ public class UcpCheckoutFlowIntegrationTests : IClassFixture<ServiceTestFixture>
 
         var response = await _adapter.CreateSessionAsync(createRequest, agentIdentity);
 
-        // Assert
         response.Success.ShouldBeTrue();
         var sessionId = ExtractSessionId(response.Data);
 
-        // Verify session state contains all line items
         var getResponse = await _adapter.GetSessionAsync(sessionId, agentIdentity);
         getResponse.Success.ShouldBeTrue();
     }
 
-    #endregion
-
-    #region Session Status Tests
-
     [Fact]
     public async Task SessionStatus_NewSessionWithoutBuyerInfo_ReturnsIncomplete()
     {
-        // Arrange
         var product = await CreateTestProduct();
         var agentIdentity = CreateTestAgentIdentity();
 
@@ -162,21 +134,17 @@ public class UcpCheckoutFlowIntegrationTests : IClassFixture<ServiceTestFixture>
             ]
         };
 
-        // Act
         var response = await _adapter.CreateSessionAsync(request, agentIdentity);
 
-        // Assert
         response.Success.ShouldBeTrue();
         var sessionState = ExtractSessionState(response.Data);
         sessionState.ShouldNotBeNull();
-        // New sessions without buyer info should be incomplete
         sessionState.Status.ShouldBe(ProtocolSessionStatuses.Incomplete);
     }
 
     [Fact]
     public async Task SessionStatus_WithCompleteBuyerInfo_TransitionsToReadyForComplete()
     {
-        // Arrange
         var product = await CreateTestProduct();
         var agentIdentity = CreateTestAgentIdentity();
 
@@ -193,41 +161,26 @@ public class UcpCheckoutFlowIntegrationTests : IClassFixture<ServiceTestFixture>
             ],
             Buyer = new UcpBuyerInfoDto
             {
-                Email = "ready-for-complete@example.com",
-                BillingAddress = new UcpAddressDto
-                {
-                    GivenName = "Jane",
-                    FamilyName = "Doe",
-                    AddressLine1 = "456 Oak Avenue",
-                    Locality = "London",
-                    PostalCode = "SW1A 1AA",
-                    CountryCode = "GB"
-                },
-                ShippingSameAsBilling = true
-            }
+                FirstName = "Jane",
+                LastName = "Doe",
+                Email = "ready-for-complete@example.com"
+            },
+            Fulfillment = BuildShippingFulfillment("Jane", "Doe", "456 Oak Avenue", "London", null, "SW1A 1AA", "GB")
         };
 
-        // Act
         var response = await _adapter.CreateSessionAsync(createRequest, agentIdentity);
 
-        // Assert
         response.Success.ShouldBeTrue();
         var sessionState = ExtractSessionState(response.Data);
         sessionState.ShouldNotBeNull();
-        // Sessions with complete buyer info should be ready for complete
         (sessionState.Status == ProtocolSessionStatuses.ReadyForComplete ||
          sessionState.Status == ProtocolSessionStatuses.Incomplete).ShouldBeTrue(
             $"Expected ready_for_complete or incomplete, got {sessionState.Status}");
     }
 
-    #endregion
-
-    #region CompleteSession Tests
-
     [Fact]
     public async Task CompleteSessionAsync_WithoutReadyStatus_ReturnsError()
     {
-        // Arrange - Create session without complete buyer info
         var product = await CreateTestProduct();
         var agentIdentity = CreateTestAgentIdentity();
 
@@ -242,36 +195,26 @@ public class UcpCheckoutFlowIntegrationTests : IClassFixture<ServiceTestFixture>
                     Quantity = 1
                 }
             ]
-            // No buyer info - session won't be ready for complete
         };
 
         var createResponse = await _adapter.CreateSessionAsync(createRequest, agentIdentity);
         var sessionId = ExtractSessionId(createResponse.Data);
 
-        // Act - Attempt to complete session that isn't ready
-        var completeRequest = new UcpCompleteSessionRequestDto
-        {
-            PaymentHandlerId = "test-provider:card"
-        };
-
+        var completeRequest = BuildCompleteRequest("test-provider:card");
         var completeResponse = await _adapter.CompleteSessionAsync(sessionId, completeRequest, agentIdentity);
 
-        // Assert - Should fail because session is not ready
         completeResponse.Success.ShouldBeFalse("Complete should fail when session is not ready");
     }
 
     [Fact]
     public async Task CompleteSessionAsync_WithInvalidSessionId_ReturnsNotFound()
     {
-        // Arrange
         var invalidSessionId = Guid.NewGuid().ToString();
         var agentIdentity = CreateTestAgentIdentity();
-        var completeRequest = new UcpCompleteSessionRequestDto { PaymentHandlerId = "test:card" };
+        var completeRequest = BuildCompleteRequest("test:card");
 
-        // Act
         var response = await _adapter.CompleteSessionAsync(invalidSessionId, completeRequest, agentIdentity);
 
-        // Assert
         response.Success.ShouldBeFalse();
         response.Error?.Code.ShouldBe("not_found");
     }
@@ -279,22 +222,18 @@ public class UcpCheckoutFlowIntegrationTests : IClassFixture<ServiceTestFixture>
     [Fact]
     public async Task CompleteSessionAsync_WithMalformedSessionId_ReturnsBadRequest()
     {
-        // Arrange
         var malformedSessionId = "not-a-valid-guid";
         var agentIdentity = CreateTestAgentIdentity();
-        var completeRequest = new UcpCompleteSessionRequestDto { PaymentHandlerId = "test:card" };
+        var completeRequest = BuildCompleteRequest("test:card");
 
-        // Act
         var response = await _adapter.CompleteSessionAsync(malformedSessionId, completeRequest, agentIdentity);
 
-        // Assert
         response.Success.ShouldBeFalse();
     }
 
     [Fact]
-    public async Task CompleteSessionAsync_WithMissingPaymentHandler_ReturnsError()
+    public async Task CompleteSessionAsync_WithMissingPaymentInstrument_ReturnsError()
     {
-        // Arrange - Create session with buyer info
         var product = await CreateTestProduct();
         var agentIdentity = CreateTestAgentIdentity();
 
@@ -311,40 +250,25 @@ public class UcpCheckoutFlowIntegrationTests : IClassFixture<ServiceTestFixture>
             ],
             Buyer = new UcpBuyerInfoDto
             {
-                Email = "missing-handler@example.com",
-                BillingAddress = new UcpAddressDto
-                {
-                    GivenName = "Test",
-                    FamilyName = "User",
-                    AddressLine1 = "123 Test St",
-                    Locality = "London",
-                    PostalCode = "SW1A 1AA",
-                    CountryCode = "GB"
-                },
-                ShippingSameAsBilling = true
-            }
+                FirstName = "Test",
+                LastName = "User",
+                Email = "missing-handler@example.com"
+            },
+            Fulfillment = BuildShippingFulfillment("Test", "User", "123 Test St", "London", null, "SW1A 1AA", "GB")
         };
 
         var createResponse = await _adapter.CreateSessionAsync(createRequest, agentIdentity);
         var sessionId = ExtractSessionId(createResponse.Data);
 
-        // Act - Complete with null/missing payment handler ID
-        var completeRequest = new UcpCompleteSessionRequestDto { PaymentHandlerId = null! };
-
+        var completeRequest = new UcpCompleteSessionRequestDto { Payment = null };
         var response = await _adapter.CompleteSessionAsync(sessionId, completeRequest, agentIdentity);
 
-        // Assert - Should fail due to missing payment handler
         response.Success.ShouldBeFalse();
     }
 
-    #endregion
-
-    #region Session Cancellation Tests
-
     [Fact]
-    public async Task CancelSessionAsync_RemovesSessionCompletely()
+    public async Task CancelSessionAsync_TransitionsToTerminalCanceledSnapshot()
     {
-        // Arrange
         var product = await CreateTestProduct();
         var agentIdentity = CreateTestAgentIdentity();
 
@@ -364,22 +288,20 @@ public class UcpCheckoutFlowIntegrationTests : IClassFixture<ServiceTestFixture>
         var createResponse = await _adapter.CreateSessionAsync(createRequest, agentIdentity);
         var sessionId = ExtractSessionId(createResponse.Data);
 
-        // Act
         var cancelResponse = await _adapter.CancelSessionAsync(sessionId, agentIdentity);
 
-        // Assert
         cancelResponse.Success.ShouldBeTrue();
+        ExtractSessionState(cancelResponse.Data)?.Status.ShouldBe(ProtocolSessionStatuses.Canceled);
 
-        // Verify session no longer exists
+        // Per UCP v2026-08-25: terminal canceled checkout remains readable via GET
         var getResponse = await _adapter.GetSessionAsync(sessionId, agentIdentity);
-        getResponse.Success.ShouldBeFalse();
-        getResponse.Error?.Code.ShouldBe("not_found");
+        getResponse.Success.ShouldBeTrue();
+        ExtractSessionState(getResponse.Data)?.Status.ShouldBe(ProtocolSessionStatuses.Canceled);
     }
 
     [Fact]
-    public async Task CancelSessionAsync_IdemptotentForAlreadyCancelledSession()
+    public async Task CancelSessionAsync_Twice_ReturnsConflict()
     {
-        // Arrange
         var product = await CreateTestProduct();
         var agentIdentity = CreateTestAgentIdentity();
 
@@ -399,23 +321,16 @@ public class UcpCheckoutFlowIntegrationTests : IClassFixture<ServiceTestFixture>
         var createResponse = await _adapter.CreateSessionAsync(createRequest, agentIdentity);
         var sessionId = ExtractSessionId(createResponse.Data);
 
-        // Act - Cancel twice
         await _adapter.CancelSessionAsync(sessionId, agentIdentity);
         var secondCancelResponse = await _adapter.CancelSessionAsync(sessionId, agentIdentity);
 
-        // Assert - Second cancel should return not_found
         secondCancelResponse.Success.ShouldBeFalse();
-        secondCancelResponse.Error?.Code.ShouldBe("not_found");
+        secondCancelResponse.StatusCode.ShouldBe(409);
     }
-
-    #endregion
-
-    #region Error Handling Tests
 
     [Fact]
     public async Task CreateSessionAsync_WithInvalidProductId_HandlesGracefully()
     {
-        // Arrange
         var agentIdentity = CreateTestAgentIdentity();
         var nonExistentProductId = Guid.NewGuid();
 
@@ -432,17 +347,14 @@ public class UcpCheckoutFlowIntegrationTests : IClassFixture<ServiceTestFixture>
             ]
         };
 
-        // Act
         var response = await _adapter.CreateSessionAsync(request, agentIdentity);
 
-        // Assert - Session is created but line item is silently skipped (as per implementation)
         response.Success.ShouldBeTrue();
     }
 
     [Fact]
     public async Task CreateSessionAsync_WithMalformedProductId_HandlesGracefully()
     {
-        // Arrange
         var agentIdentity = CreateTestAgentIdentity();
 
         var request = new UcpCreateSessionRequestDto
@@ -458,17 +370,14 @@ public class UcpCheckoutFlowIntegrationTests : IClassFixture<ServiceTestFixture>
             ]
         };
 
-        // Act
         var response = await _adapter.CreateSessionAsync(request, agentIdentity);
 
-        // Assert - Session is created but line item is silently skipped
         response.Success.ShouldBeTrue();
     }
 
     [Fact]
-    public async Task UpdateSessionAsync_WithInvalidEmail_StillSavesOtherFields()
+    public async Task UpdateSessionAsync_WithEmptyEmail_StillSavesOtherFields()
     {
-        // Arrange
         var product = await CreateTestProduct();
         var agentIdentity = CreateTestAgentIdentity();
 
@@ -488,38 +397,20 @@ public class UcpCheckoutFlowIntegrationTests : IClassFixture<ServiceTestFixture>
         var createResponse = await _adapter.CreateSessionAsync(createRequest, agentIdentity);
         var sessionId = ExtractSessionId(createResponse.Data);
 
-        // Act - Update with potentially invalid email but valid address
         var updateRequest = new UcpUpdateSessionRequestDto
         {
-            Buyer = new UcpBuyerInfoDto
-            {
-                Email = "", // Empty email
-                BillingAddress = new UcpAddressDto
-                {
-                    GivenName = "Test",
-                    FamilyName = "User",
-                    AddressLine1 = "123 Test St",
-                    Locality = "London",
-                    PostalCode = "SW1A 1AA",
-                    CountryCode = "GB"
-                }
-            }
+            Buyer = new UcpBuyerInfoDto { Email = "" },
+            Fulfillment = BuildShippingFulfillment("Test", "User", "123 Test St", "London", null, "SW1A 1AA", "GB")
         };
 
         var response = await _adapter.UpdateSessionAsync(sessionId, updateRequest, agentIdentity);
 
-        // Assert - Should still succeed
         response.Success.ShouldBeTrue();
     }
-
-    #endregion
-
-    #region Session State Tests
 
     [Fact]
     public async Task GetSessionAsync_ReturnsConsistentTotals()
     {
-        // Arrange
         var product = await CreateTestProduct("Priced Product", 19.99m);
         var agentIdentity = CreateTestAgentIdentity();
 
@@ -539,10 +430,8 @@ public class UcpCheckoutFlowIntegrationTests : IClassFixture<ServiceTestFixture>
         var createResponse = await _adapter.CreateSessionAsync(createRequest, agentIdentity);
         var sessionId = ExtractSessionId(createResponse.Data);
 
-        // Act
         var response = await _adapter.GetSessionAsync(sessionId, agentIdentity);
 
-        // Assert
         response.Success.ShouldBeTrue();
         var sessionState = ExtractSessionState(response.Data);
         sessionState.ShouldNotBeNull();
@@ -550,9 +439,8 @@ public class UcpCheckoutFlowIntegrationTests : IClassFixture<ServiceTestFixture>
     }
 
     [Fact]
-    public async Task SessionWithBuyerInfo_ContainsAddresses()
+    public async Task SessionWithBuyerAndBillingAndShippingAddresses_Succeeds()
     {
-        // Arrange
         var product = await CreateTestProduct();
         var agentIdentity = CreateTestAgentIdentity();
 
@@ -569,41 +457,89 @@ public class UcpCheckoutFlowIntegrationTests : IClassFixture<ServiceTestFixture>
             ],
             Buyer = new UcpBuyerInfoDto
             {
-                Email = "address-test@example.com",
-                BillingAddress = new UcpAddressDto
-                {
-                    GivenName = "John",
-                    FamilyName = "Doe",
-                    AddressLine1 = "123 Main St",
-                    Locality = "London",
-                    PostalCode = "SW1A 1AA",
-                    CountryCode = "GB"
-                },
-                ShippingAddress = new UcpAddressDto
-                {
-                    GivenName = "Jane",
-                    FamilyName = "Doe",
-                    AddressLine1 = "456 Other St",
-                    Locality = "Manchester",
-                    PostalCode = "M1 1AA",
-                    CountryCode = "GB"
-                },
-                ShippingSameAsBilling = false
+                FirstName = "John",
+                LastName = "Doe",
+                Email = "address-test@example.com"
+            },
+            Fulfillment = BuildShippingFulfillment("Jane", "Doe", "456 Other St", "Manchester", null, "M1 1AA", "GB"),
+            Payment = new UcpPaymentRequestDto
+            {
+                Instruments =
+                [
+                    new UcpPaymentInstrumentDto
+                    {
+                        Id = "instr_billing",
+                        HandlerId = "manual:manual",
+                        Type = "form",
+                        BillingAddress = new UcpAddressDto
+                        {
+                            FirstName = "John",
+                            LastName = "Doe",
+                            StreetAddress = "123 Main St",
+                            AddressLocality = "London",
+                            PostalCode = "SW1A 1AA",
+                            AddressCountry = "GB"
+                        }
+                    }
+                ]
             }
         };
 
-        // Act
         var response = await _adapter.CreateSessionAsync(createRequest, agentIdentity);
 
-        // Assert
         response.Success.ShouldBeTrue();
-        var sessionState = ExtractSessionState(response.Data);
-        sessionState.ShouldNotBeNull();
+        ExtractSessionState(response.Data).ShouldNotBeNull();
     }
 
-    #endregion
+    private static UcpFulfillmentRequestDto BuildShippingFulfillment(
+        string firstName,
+        string lastName,
+        string streetAddress,
+        string locality,
+        string? region,
+        string postalCode,
+        string countryCode) => new()
+    {
+        Methods =
+        [
+            new UcpFulfillmentMethodRequestDto
+            {
+                Type = "shipping",
+                Destinations =
+                [
+                    new UcpFulfillmentDestinationDto
+                    {
+                        Id = "dest_1",
+                        FirstName = firstName,
+                        LastName = lastName,
+                        StreetAddress = streetAddress,
+                        AddressLocality = locality,
+                        AddressRegion = region,
+                        PostalCode = postalCode,
+                        AddressCountry = countryCode
+                    }
+                ],
+                SelectedDestinationId = "dest_1"
+            }
+        ]
+    };
 
-    #region Helper Methods
+    private static UcpCompleteSessionRequestDto BuildCompleteRequest(string handlerId) => new()
+    {
+        Payment = new UcpPaymentRequestDto
+        {
+            Instruments =
+            [
+                new UcpPaymentInstrumentDto
+                {
+                    Id = "instr_1",
+                    HandlerId = handlerId,
+                    Type = "token",
+                    Credential = new UcpPaymentCredentialDto { Type = "token", Token = "tok_test" }
+                }
+            ]
+        }
+    };
 
     private async Task<Product> CreateTestProduct(string name = "Test Product", decimal price = 25.00m)
     {
@@ -615,7 +551,6 @@ public class UcpCheckoutFlowIntegrationTests : IClassFixture<ServiceTestFixture>
         var productRoot = dataBuilder.CreateProductRoot(name, taxGroup, productType);
         var product = dataBuilder.CreateProduct($"SKU-{Guid.NewGuid():N}"[..12], productRoot, price);
 
-        // Associate warehouse with product for shipping
         dataBuilder.AddWarehouseToProductRoot(productRoot, warehouse);
         dataBuilder.CreateShippingOption("Standard Delivery", warehouse, 5.00m, 3);
 
@@ -632,11 +567,8 @@ public class UcpCheckoutFlowIntegrationTests : IClassFixture<ServiceTestFixture>
             AgentId = $"test-agent-{Guid.NewGuid():N}",
             Protocol = ProtocolAliases.Ucp,
             ProfileUri = "https://test-agent.example.com/profile",
-            Capabilities =
-            [
-                UcpCapabilityNames.Checkout,
-                UcpCapabilityNames.Order
-            ]
+            ProtocolVersion = ProtocolVersions.CurrentUcpVersion,
+            Capabilities = [UcpCapabilityNames.Checkout, UcpCapabilityNames.Order, UcpExtensionNames.Fulfillment]
         };
     }
 
@@ -658,8 +590,4 @@ public class UcpCheckoutFlowIntegrationTests : IClassFixture<ServiceTestFixture>
             Totals = root.TryGetProperty("totals", out var totalsEl) ? totalsEl.Clone() : (object?)null
         };
     }
-
-    private static object? ExtractSessionData(object? responseData) => responseData;
-
-    #endregion
 }

@@ -61,6 +61,12 @@ public class OrderGroupingContext
     public Dictionary<Guid, (Guid WarehouseId, string SelectionKey)> LineItemShippingSelections { get; init; } = [];
 
     /// <summary>
+    /// Optional reservations held by this basket's own prior unpaid checkout invoices that will be
+    /// superseded on order creation, keyed by (ProductId, WarehouseId).
+    /// </summary>
+    public IReadOnlyDictionary<(Guid ProductId, Guid WarehouseId), int>? ReleasableReservations { get; init; }
+
+    /// <summary>
     /// Extended data for custom strategy implementations.
     /// Can be used to pass additional context-specific data.
     /// </summary>

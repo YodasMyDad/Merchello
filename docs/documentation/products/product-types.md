@@ -1,108 +1,64 @@
 # Product Types
 
-Product types let you categorise your products into logical groups like "Clothing", "Electronics", or "Gift Cards". They are simple labels with an auto-generated URL-friendly alias, useful for filtering and organisation in the backoffice and on the storefront.
+Product types classify `ProductRoot` entities into logical groups such as `"Clothing"`, `"Electronics"`, or `"Gift Cards"`.
 
-## How It Works
+## Model
 
-Each product type has three properties:
+`ProductType` has three scalar properties plus a `Products` navigation collection:
 
-- **Id** -- a unique GUID.
-- **Name** -- the display name (e.g. "Clothing").
-- **Alias** -- auto-generated URL slug from the name (e.g. "clothing"). This is created using `SlugHelper` and must be unique.
+| Property | Description |
+|----------|-------------|
+| `Id` (`Guid`) | Unique identifier |
+| `Name` (`string?`) | Display name (e.g., `"Clothing"`) |
+| `Alias` (`string?`) | Unique URL-friendly slug auto-generated via `SlugHelper` (e.g., `"clothing"`) |
 
-Product types are assigned to product roots. You can query products by product type using `ProductQueryParameters`.
+## Service API (`IProductTypeService`)
 
-## Service API
-
-All product type management is through `IProductTypeService`.
-
-### Create a Product Type
-
-```csharp
-var result = await productTypeService.CreateProductType("Clothing", cancellationToken);
-
-if (result.Success)
-{
-    var productType = result.ResultObject;
-    // productType.Name  = "Clothing"
-    // productType.Alias = "clothing"  (auto-generated)
-}
-```
-
-The alias is auto-generated from the name. If a product type with the same alias already exists, the operation returns an error.
-
-### Update a Product Type
+| Method | Behavior |
+|--------|----------|
+| `CreateProductType(name, ct)` | Generates a unique slug alias; returns an error if the alias already exists |
+| `UpdateProductType(id, name, ct)` | Updates `Name` and regenerates `Alias`; rejects conflicting aliases |
+| `DeleteProductType(id, ct)` | Deletes only if unassigned; otherwise returns an error citing assigned product count |
+| `GetProductTypes(ct)` | Returns all `ProductType` records ordered alphabetically by `Name` |
+| `GetProductTypesByIds(ids, ct)` | Batch-loads product types by ID (used by value converters) |
 
 ```csharp
-var result = await productTypeService.UpdateProductType(
-    productTypeId,
-    "Apparel",  // new name
-    cancellationToken);
+// Create (auto-generates Alias = "clothing")
+var createResult = await productTypeService.CreateProductType("Clothing", cancellationToken);
 
-// Alias is regenerated: "apparel"
+// Update (regenerates Alias = "apparel")
+var updateResult = await productTypeService.UpdateProductType(productTypeId, "Apparel", cancellationToken);
+
+// Delete (fails if assigned to any ProductRoot)
+var deleteResult = await productTypeService.DeleteProductType(productTypeId, cancellationToken);
+// Error example: "Cannot delete product type 'Clothing' because it is assigned to 3 product(s)"
+
+// List and batch load
+var allTypes = await productTypeService.GetProductTypes(cancellationToken);
+var selectedTypes = await productTypeService.GetProductTypesByIds([typeId1, typeId2], cancellationToken);
 ```
 
-When you update the name, the alias is regenerated. The service checks that the new alias does not conflict with another existing product type.
-
-### Delete a Product Type
-
-```csharp
-var result = await productTypeService.DeleteProductType(productTypeId, cancellationToken);
-
-if (!result.Success)
-{
-    // "Cannot delete product type 'Clothing' because it is assigned to 3 product(s)"
-}
-```
-
-> **Warning:** You cannot delete a product type that is currently assigned to any products. Unassign it from all products first.
-
-### List All Product Types
-
-```csharp
-var types = await productTypeService.GetProductTypes(cancellationToken);
-// Returns List<ProductType> ordered by Name
-```
-
-### Get Product Types by IDs
-
-For batch loading (e.g. in value converters):
-
-```csharp
-var types = await productTypeService.GetProductTypesByIds(
-    [typeId1, typeId2],
-    cancellationToken);
-```
+> **Warning:** You cannot delete a product type that is assigned to any `ProductRoot`. Reassign those products first.
 
 ## Querying Products by Type
 
-Use `ProductQueryParameters` to filter products by product type:
+Filter by `ProductTypeKey` or `ProductTypeKeys` in `ProductQueryParameters`:
 
 ```csharp
-// By product type GUID
-var parameters = new ProductQueryParameters
+var singleType = await productService.QueryProducts(new ProductQueryParameters
 {
     ProductTypeKey = productTypeId
-};
+});
 
-// By multiple type GUIDs
-var parameters = new ProductQueryParameters
+var multipleTypes = await productService.QueryProducts(new ProductQueryParameters
 {
     ProductTypeKeys = [typeId1, typeId2]
-};
-
-// By alias string
-var parameters = new ProductQueryParameters
-{
-    ProductTypeAlias = "clothing"
-};
-
-var products = await productService.QueryProducts(parameters);
+});
 ```
 
-## Key Points
+> **Note:** Although `ProductQueryParameters` defines a `ProductTypeAlias` property, `IProductService.QueryProducts()` currently evaluates only `ProductTypeKey` and `ProductTypeKeys`. To filter starting from an alias, look up the matching ID from `IProductTypeService.GetProductTypes()` first.
 
-- Product types are simple name/alias pairs -- they do not carry additional configuration.
-- Aliases are auto-generated from names and must be unique across all product types.
-- You cannot delete a product type that is in use by products.
-- Product types are returned sorted alphabetically by name.
+## Next Steps
+
+- [Products Overview](./products-overview.md) -- assigning `ProductTypeId` when creating products
+- [Product Collections](./collections-and-categories.md) -- grouping products across multiple categories

@@ -1,3 +1,4 @@
+using Merchello.Core.Caching.Services.Interfaces;
 using Merchello.Core.Data;
 using Merchello.Core.Shared.Extensions;
 using Merchello.Core.Shared.Models;
@@ -9,7 +10,8 @@ using Umbraco.Cms.Persistence.EFCore.Scoping;
 namespace Merchello.Core.Shipping.Services;
 
 public class WarehouseProviderConfigService(
-    IEFCoreScopeProvider<MerchelloDbContext> efCoreScopeProvider) : IWarehouseProviderConfigService
+    IEFCoreScopeProvider<MerchelloDbContext> efCoreScopeProvider,
+    ICacheService? cacheService = null) : IWarehouseProviderConfigService
 {
     public async Task<WarehouseProviderConfig?> GetByIdAsync(Guid id, CancellationToken ct = default)
     {
@@ -136,8 +138,14 @@ public class WarehouseProviderConfigService(
     {
         var result = new CrudResult<WarehouseProviderConfig>();
 
+        if (string.IsNullOrWhiteSpace(config.ProviderKey))
+        {
+            result.AddErrorMessage("ProviderKey is required.");
+            return result;
+        }
+
         using var scope = efCoreScopeProvider.CreateScope();
-        await scope.ExecuteWithContextAsync<bool>(async db =>
+        var saved = await scope.ExecuteWithContextAsync<bool>(async db =>
         {
             var warehouse = await db.Warehouses
                 .FirstOrDefaultAsync(w => w.Id == config.WarehouseId, ct);
@@ -149,6 +157,12 @@ public class WarehouseProviderConfigService(
             }
 
             var configs = warehouse.ProviderConfigs;
+            if (configs.Any(c => string.Equals(c.ProviderKey, config.ProviderKey, StringComparison.OrdinalIgnoreCase)))
+            {
+                result.AddErrorMessage($"A provider configuration for '{config.ProviderKey}' already exists on warehouse {config.WarehouseId}.");
+                return false;
+            }
+
             config.Id = config.Id == Guid.Empty ? Guid.NewGuid() : config.Id;
             config.CreateDate = DateTime.UtcNow;
             config.UpdateDate = DateTime.UtcNow;
@@ -159,7 +173,19 @@ public class WarehouseProviderConfigService(
             result.ResultObject = config;
             return true;
         });
+
+        if (!saved)
+        {
+            return result;
+        }
+
         scope.Complete();
+
+        if (cacheService != null)
+        {
+            await cacheService.RemoveByTagAsync(Constants.CacheTags.ShippingQuotes, ct);
+        }
+
         return result;
     }
 
@@ -167,8 +193,14 @@ public class WarehouseProviderConfigService(
     {
         var result = new CrudResult<WarehouseProviderConfig>();
 
+        if (string.IsNullOrWhiteSpace(config.ProviderKey))
+        {
+            result.AddErrorMessage("ProviderKey is required.");
+            return result;
+        }
+
         using var scope = efCoreScopeProvider.CreateScope();
-        await scope.ExecuteWithContextAsync<bool>(async db =>
+        var saved = await scope.ExecuteWithContextAsync<bool>(async db =>
         {
             var warehouse = await db.Warehouses
                 .FirstOrDefaultAsync(w => w.Id == config.WarehouseId, ct);
@@ -187,6 +219,14 @@ public class WarehouseProviderConfigService(
                 return false;
             }
 
+            if (configs.Any(c =>
+                    c.Id != existing.Id &&
+                    string.Equals(c.ProviderKey, config.ProviderKey, StringComparison.OrdinalIgnoreCase)))
+            {
+                result.AddErrorMessage($"A provider configuration for '{config.ProviderKey}' already exists on warehouse {config.WarehouseId}.");
+                return false;
+            }
+
             existing.ProviderKey = config.ProviderKey;
             existing.IsEnabled = config.IsEnabled;
             existing.DefaultMarkupPercent = config.DefaultMarkupPercent;
@@ -201,14 +241,26 @@ public class WarehouseProviderConfigService(
             result.ResultObject = existing;
             return true;
         });
+
+        if (!saved)
+        {
+            return result;
+        }
+
         scope.Complete();
+
+        if (cacheService != null)
+        {
+            await cacheService.RemoveByTagAsync(Constants.CacheTags.ShippingQuotes, ct);
+        }
+
         return result;
     }
 
     public async Task DeleteAsync(Guid id, CancellationToken ct = default)
     {
         using var scope = efCoreScopeProvider.CreateScope();
-        await scope.ExecuteWithContextAsync<bool>(async db =>
+        var deleted = await scope.ExecuteWithContextAsync<bool>(async db =>
         {
             var warehouses = await db.Warehouses
                 .ToListAsync(ct);
@@ -225,11 +277,17 @@ public class WarehouseProviderConfigService(
                 configs.Remove(existing);
                 warehouse.SetProviderConfigs(configs);
                 await db.SaveChangesAsync(ct);
-                break;
+                return true;
             }
-            return true;
+
+            return false;
         });
         scope.Complete();
+
+        if (deleted && cacheService != null)
+        {
+            await cacheService.RemoveByTagAsync(Constants.CacheTags.ShippingQuotes, ct);
+        }
     }
 
     public async Task<bool> ExistsAsync(Guid warehouseId, string providerKey, CancellationToken ct = default)

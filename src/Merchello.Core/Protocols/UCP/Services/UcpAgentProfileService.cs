@@ -1,48 +1,69 @@
+using System.Collections.Concurrent;
+using System.Globalization;
+using System.Net.Http.Headers;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using System.Text.RegularExpressions;
 using Merchello.Core.Caching.Services.Interfaces;
-using Merchello.Core.Shared.Security;
 using Merchello.Core.Protocols.UCP.Models;
 using Merchello.Core.Protocols.UCP.Services.Interfaces;
+using Merchello.Core.Shared.Security;
 using Microsoft.Extensions.Logging;
 
 namespace Merchello.Core.Protocols.UCP.Services;
 
 /// <summary>
-/// Service for fetching and caching UCP agent profiles.
-/// Agent profiles contain capability configurations including webhook URLs.
+/// Fetches, validates, and caches UCP v2026-08-25 platform profiles with SSRF protection,
+/// >=60s cache TTL floor, short negative caching, namespace authority binding checks,
+/// and rate-limited key-rotation cache refresh.
 /// </summary>
-public class UcpAgentProfileService : IUcpAgentProfileService
+public partial class UcpAgentProfileService(
+    IHttpClientFactory httpClientFactory,
+    ICacheService cacheService,
+    ILogger<UcpAgentProfileService> logger) : IUcpAgentProfileService
 {
-    private readonly IHttpClientFactory _httpClientFactory;
-    private readonly ICacheService _cacheService;
-    private readonly ILogger<UcpAgentProfileService> _logger;
+    private const int MaxProfileResponseBytes = 256 * 1024;
+    private static readonly TimeSpan FetchTimeout = TimeSpan.FromSeconds(10);
+    private static readonly TimeSpan MinCacheTtl = TimeSpan.FromSeconds(60);
+    private static readonly TimeSpan MaxCacheTtl = TimeSpan.FromMinutes(30);
+    private static readonly TimeSpan NegativeCacheTtl = TimeSpan.FromSeconds(30);
+    private static readonly TimeSpan ForceRefreshCooldown = TimeSpan.FromSeconds(60);
+    private const int MaxNegativeCacheEntries = 2_000;
+
+    private static readonly ConcurrentDictionary<string, (UcpAgentProfileFetchResult Result, DateTimeOffset ExpiresAt)> NegativeCache = new(StringComparer.Ordinal);
+    private static readonly ConcurrentDictionary<string, DateTimeOffset> LastForceRefreshByOrigin = new(StringComparer.OrdinalIgnoreCase);
+
+    internal static void ClearCachesForTesting()
+    {
+        NegativeCache.Clear();
+        LastForceRefreshByOrigin.Clear();
+    }
 
     private static readonly JsonSerializerOptions JsonOptions = new()
     {
         PropertyNameCaseInsensitive = true
     };
 
-    public UcpAgentProfileService(
-        IHttpClientFactory httpClientFactory,
-        ICacheService cacheService,
-        ILogger<UcpAgentProfileService> logger)
+    [GeneratedRegex(@"^\d{4}-\d{2}-\d{2}$", RegexOptions.Compiled)]
+    private static partial Regex VersionDateRegex();
+
+    public async Task<UcpAgentProfile?> GetProfileAsync(string profileUri, CancellationToken ct = default)
     {
-        _httpClientFactory = httpClientFactory;
-        _cacheService = cacheService;
-        _logger = logger;
+        var result = await FetchProfileAsync(profileUri, forceRefresh: false, ct);
+        return result.Profile;
     }
 
-    /// <inheritdoc />
-    public async Task<UcpAgentProfile?> GetProfileAsync(string profileUri, CancellationToken ct = default)
+    public async Task<UcpAgentProfileFetchResult> FetchProfileAsync(
+        string profileUri,
+        bool forceRefresh = false,
+        CancellationToken ct = default)
     {
         if (string.IsNullOrWhiteSpace(profileUri))
         {
-            return null;
+            return UcpAgentProfileFetchResult.InvalidUrl("Profile URI is required.");
         }
 
-        // Validate URI format and block local/private targets
         if (!UrlSecurityValidator.TryValidatePublicHttpUrl(
                 profileUri,
                 requireHttps: true,
@@ -50,25 +71,76 @@ public class UcpAgentProfileService : IUcpAgentProfileService
                 out var validationError) ||
             uri == null)
         {
-            _logger.LogWarning(
+            logger.LogWarning(
                 "Rejected UCP agent profile URI {ProfileUri}. Reason: {Reason}",
                 profileUri,
                 validationError);
-            return null;
+            return UcpAgentProfileFetchResult.InvalidUrl($"Invalid or disallowed profile URL: {validationError}");
         }
 
-        // Create cache key from hash of the profile URI
-        var cacheKey = CreateCacheKey(profileUri);
+        var canonicalUri = CanonicalizeUri(uri);
+        var cacheKey = CreateCacheKey(canonicalUri);
+        var originKey = $"{uri.Scheme}://{uri.Authority}";
 
-        return await _cacheService.GetOrCreateAsync(
+        if (forceRefresh)
+        {
+            var now = DateTimeOffset.UtcNow;
+            if (LastForceRefreshByOrigin.TryGetValue(originKey, out var lastRefresh) &&
+                now - lastRefresh < ForceRefreshCooldown)
+            {
+                logger.LogDebug(
+                    "Throttled forced profile refresh for origin {Origin} (within {Cooldown}s cooldown).",
+                    originKey,
+                    ForceRefreshCooldown.TotalSeconds);
+            }
+            else
+            {
+                LastForceRefreshByOrigin[originKey] = now;
+                NegativeCache.TryRemove(cacheKey, out _);
+                await cacheService.RemoveAsync(cacheKey, ct);
+            }
+        }
+        else if (NegativeCache.TryGetValue(cacheKey, out var negativeEntry))
+        {
+            if (DateTimeOffset.UtcNow < negativeEntry.ExpiresAt)
+            {
+                return negativeEntry.Result;
+            }
+
+            NegativeCache.TryRemove(cacheKey, out _);
+        }
+
+        UcpAgentProfileFetchResult? freshResult = null;
+
+        var cachedProfile = await cacheService.GetOrCreateAsync(
             cacheKey,
-            async _ => await FetchProfileAsync(uri, ct),
+            async token =>
+            {
+                freshResult = await FetchAndValidateProfileAsync(uri, token);
+                return freshResult.Profile;
+            },
             ProtocolCacheDurations.AgentProfileCache,
-            ["protocols", "agent-profiles"],
+            tags: null,
             ct);
+
+        if (freshResult != null)
+        {
+            if (!freshResult.Success)
+            {
+                RecordNegativeCache(cacheKey, freshResult);
+            }
+
+            return freshResult;
+        }
+
+        if (cachedProfile != null)
+        {
+            return UcpAgentProfileFetchResult.Ok(cachedProfile);
+        }
+
+        return UcpAgentProfileFetchResult.Unreachable($"Unable to fetch agent profile from '{canonicalUri}'.");
     }
 
-    /// <inheritdoc />
     public string? GetOrderWebhookUrl(UcpAgentProfile? profile)
     {
         if (profile?.Ucp?.Capabilities == null)
@@ -76,78 +148,250 @@ public class UcpAgentProfileService : IUcpAgentProfileService
             return null;
         }
 
-        // Find the Order capability and extract the webhook URL
-        var orderCapability = profile.Ucp.Capabilities
-            .FirstOrDefault(c => string.Equals(c.Name, UcpCapabilityNames.Order, StringComparison.OrdinalIgnoreCase));
+        foreach (var (name, entries) in profile.Ucp.Capabilities)
+        {
+            if (string.Equals(name, UcpCapabilityNames.Order, StringComparison.OrdinalIgnoreCase) &&
+                entries != null)
+            {
+                var webhookUrl = entries
+                    .Select(e => e.Config?.WebhookUrl)
+                    .FirstOrDefault(url => !string.IsNullOrWhiteSpace(url));
 
-        return orderCapability?.Config?.WebhookUrl;
+                if (!string.IsNullOrWhiteSpace(webhookUrl))
+                {
+                    return webhookUrl;
+                }
+            }
+        }
+
+        return null;
     }
 
-    private async Task<UcpAgentProfile?> FetchProfileAsync(Uri profileUri, CancellationToken ct)
+    private async Task<UcpAgentProfileFetchResult> FetchAndValidateProfileAsync(Uri profileUri, CancellationToken ct)
     {
         try
         {
-            _logger.LogDebug("Fetching agent profile from {ProfileUri}", profileUri);
+            logger.LogDebug("Fetching UCP platform profile from {ProfileUri}", profileUri);
 
-            var client = _httpClientFactory.CreateClient("UcpAgentProfile");
-            client.Timeout = TimeSpan.FromSeconds(10);
+            var client = httpClientFactory.CreateClient("UcpAgentProfile");
 
             using var request = new HttpRequestMessage(HttpMethod.Get, profileUri);
-            request.Headers.Accept.Add(new System.Net.Http.Headers.MediaTypeWithQualityHeaderValue("application/json"));
-            request.Headers.Add("User-Agent", "Merchello-UCP/1.0");
+            request.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("application/json"));
+            request.Headers.Add("User-Agent", "Merchello-UCP/2026-08-25");
 
-            using var response = await client.SendAsync(request, ct);
+            using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            timeoutCts.CancelAfter(FetchTimeout);
+
+            using var response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, timeoutCts.Token);
 
             if (!response.IsSuccessStatusCode)
             {
-                _logger.LogWarning(
-                    "Failed to fetch agent profile from {ProfileUri}. Status: {StatusCode}",
+                logger.LogWarning(
+                    "Failed to fetch UCP agent profile from {ProfileUri}. Status: {StatusCode}",
                     profileUri,
                     response.StatusCode);
-                return null;
+                return UcpAgentProfileFetchResult.Unreachable(
+                    $"Profile endpoint returned HTTP {(int)response.StatusCode}.");
             }
 
-            var content = await response.Content.ReadAsStringAsync(ct);
-            var profile = JsonSerializer.Deserialize<UcpAgentProfile>(content, JsonOptions);
-
-            if (profile != null)
+            if (response.Content.Headers.ContentLength is > MaxProfileResponseBytes)
             {
-                _logger.LogInformation(
-                    "Successfully fetched agent profile from {ProfileUri}. Agent: {AgentName}, Capabilities: {CapabilityCount}",
+                logger.LogWarning(
+                    "Rejected UCP agent profile from {ProfileUri} because Content-Length ({Length}) exceeds limit ({MaxBytes})",
                     profileUri,
-                    profile.Name ?? "unknown",
-                    profile.Ucp?.Capabilities?.Count ?? 0);
+                    response.Content.Headers.ContentLength,
+                    MaxProfileResponseBytes);
+                return UcpAgentProfileFetchResult.Malformed(
+                    $"Profile document exceeds maximum allowed size of {MaxProfileResponseBytes} bytes.");
             }
 
-            return profile;
+            var content = await ReadBoundedResponseStringAsync(response.Content, MaxProfileResponseBytes, timeoutCts.Token);
+            if (content == null)
+            {
+                logger.LogWarning(
+                    "Rejected UCP agent profile from {ProfileUri} because body exceeded {MaxBytes} bytes",
+                    profileUri,
+                    MaxProfileResponseBytes);
+                return UcpAgentProfileFetchResult.Malformed(
+                    $"Profile document exceeds maximum allowed size of {MaxProfileResponseBytes} bytes.");
+            }
+
+            var validationResult = ParseAndValidateProfile(content, profileUri);
+            if (validationResult.Success && validationResult.Profile != null)
+            {
+                logger.LogInformation(
+                    "Fetched UCP platform profile from {ProfileUri}. Version={Version}, Capabilities={CapabilityCount}, Keys={KeyCount}",
+                    profileUri,
+                    validationResult.Profile.Ucp?.Version ?? "unspecified",
+                    validationResult.Profile.Ucp?.Capabilities?.Count ?? 0,
+                    validationResult.Profile.Keys?.Count ?? 0);
+            }
+
+            return validationResult;
         }
-        catch (TaskCanceledException)
+        catch (OperationCanceledException) when (!ct.IsCancellationRequested)
         {
-            _logger.LogWarning("Timeout fetching agent profile from {ProfileUri}", profileUri);
-            return null;
+            logger.LogWarning("Timeout fetching UCP agent profile from {ProfileUri}", profileUri);
+            return UcpAgentProfileFetchResult.Unreachable("Timed out fetching agent profile.");
         }
         catch (HttpRequestException ex)
         {
-            _logger.LogWarning(ex, "HTTP error fetching agent profile from {ProfileUri}", profileUri);
-            return null;
-        }
-        catch (JsonException ex)
-        {
-            _logger.LogWarning(ex, "Failed to parse agent profile from {ProfileUri}", profileUri);
-            return null;
+            logger.LogWarning(ex, "HTTP error fetching UCP agent profile from {ProfileUri}", profileUri);
+            return UcpAgentProfileFetchResult.Unreachable("Network error fetching agent profile.");
         }
         catch (Exception ex)
         {
-            _logger.LogError(ex, "Unexpected error fetching agent profile from {ProfileUri}", profileUri);
-            return null;
+            logger.LogError(ex, "Unexpected error fetching UCP agent profile from {ProfileUri}", profileUri);
+            return UcpAgentProfileFetchResult.Unreachable("Unexpected error fetching agent profile.");
         }
     }
 
-    private static string CreateCacheKey(string profileUri)
+    private UcpAgentProfileFetchResult ParseAndValidateProfile(string content, Uri profileUri)
     {
-        // Hash the URI for a consistent-length cache key
-        var hash = SHA256.HashData(Encoding.UTF8.GetBytes(profileUri));
-        var hashString = Convert.ToHexString(hash)[..16].ToLowerInvariant();
+        try
+        {
+            var profile = JsonSerializer.Deserialize<UcpAgentProfile>(content, JsonOptions);
+            if (profile?.Ucp == null)
+            {
+                return UcpAgentProfileFetchResult.Malformed("Profile document is missing required 'ucp' object.");
+            }
+
+            if (string.IsNullOrWhiteSpace(profile.Ucp.Version) ||
+                !VersionDateRegex().IsMatch(profile.Ucp.Version.Trim()))
+            {
+                return UcpAgentProfileFetchResult.Malformed("Profile 'ucp.version' must be a valid YYYY-MM-DD version string.");
+            }
+
+            // Per profile.json: private key material MUST NEVER appear in a published profile
+            if (profile.ContainsPrivateKeyMaterial())
+            {
+                logger.LogWarning("Rejected UCP platform profile {ProfileUri} containing forbidden private JWK fields.", profileUri);
+                return UcpAgentProfileFetchResult.Malformed("Profile 'keys[]' must contain public keys only.");
+            }
+
+            // Validate namespace authority binding on declared capability schemas (per UCP v2026-08-25 overview)
+            if (profile.Ucp.Capabilities != null)
+            {
+                foreach (var (capName, entries) in profile.Ucp.Capabilities)
+                {
+                    if (entries == null)
+                    {
+                        continue;
+                    }
+
+                    foreach (var entry in entries)
+                    {
+                        if (!string.IsNullOrWhiteSpace(entry.Schema) &&
+                            !UcpCapabilityNegotiator.ValidateNamespaceAuthorityBinding(capName, entry.Schema))
+                        {
+                            logger.LogWarning(
+                                "Rejected UCP profile {ProfileUri}: capability '{CapName}' schema '{Schema}' violates namespace authority binding.",
+                                profileUri,
+                                capName,
+                                entry.Schema);
+                            return UcpAgentProfileFetchResult.Malformed(
+                                $"Capability '{capName}' schema URL violates namespace authority binding.");
+                        }
+                    }
+                }
+            }
+
+            return UcpAgentProfileFetchResult.Ok(profile);
+        }
+        catch (JsonException ex)
+        {
+            logger.LogWarning(ex, "Failed to parse UCP agent profile JSON from {ProfileUri}", profileUri);
+            return UcpAgentProfileFetchResult.Malformed("Profile document is not valid UCP JSON.");
+        }
+    }
+
+    private static void RecordNegativeCache(string cacheKey, UcpAgentProfileFetchResult failure)
+    {
+        var now = DateTimeOffset.UtcNow;
+        if (NegativeCache.Count >= MaxNegativeCacheEntries)
+        {
+            foreach (var kvp in NegativeCache)
+            {
+                if (kvp.Value.ExpiresAt <= now)
+                {
+                    NegativeCache.TryRemove(kvp.Key, out _);
+                }
+            }
+
+            // Hard cap protection against DoS with distinct invalid URIs
+            if (NegativeCache.Count >= MaxNegativeCacheEntries)
+            {
+                NegativeCache.Clear();
+            }
+        }
+
+        NegativeCache[cacheKey] = (failure, now.Add(NegativeCacheTtl));
+    }
+
+    public static TimeSpan ComputeEffectiveCacheDuration(CacheControlHeaderValue? cacheControl)
+    {
+        if (cacheControl?.MaxAge is { } maxAge)
+        {
+            if (maxAge < MinCacheTtl)
+            {
+                return MinCacheTtl;
+            }
+
+            return maxAge > MaxCacheTtl ? MaxCacheTtl : maxAge;
+        }
+
+        return ProtocolCacheDurations.AgentProfileCache;
+    }
+
+    private static async Task<string?> ReadBoundedResponseStringAsync(
+        HttpContent content,
+        int maxBytes,
+        CancellationToken ct)
+    {
+        await using var stream = await content.ReadAsStreamAsync(ct);
+        using var buffer = new MemoryStream();
+        var chunk = new byte[8192];
+        var totalRead = 0;
+
+        while (true)
+        {
+            var read = await stream.ReadAsync(chunk, ct);
+            if (read == 0)
+            {
+                break;
+            }
+
+            totalRead += read;
+            if (totalRead > maxBytes)
+            {
+                return null;
+            }
+
+            buffer.Write(chunk, 0, read);
+        }
+
+        return Encoding.UTF8.GetString(buffer.GetBuffer(), 0, (int)buffer.Length);
+    }
+
+    private static string CanonicalizeUri(Uri uri)
+    {
+        var builder = new UriBuilder(uri)
+        {
+            Scheme = uri.Scheme.ToLowerInvariant(),
+            Host = uri.Host.ToLowerInvariant()
+        };
+        if (uri.IsDefaultPort)
+        {
+            builder.Port = -1;
+        }
+
+        return builder.Uri.AbsoluteUri;
+    }
+
+    private static string CreateCacheKey(string canonicalUri)
+    {
+        var hash = SHA256.HashData(Encoding.UTF8.GetBytes(canonicalUri));
+        var hashString = Convert.ToHexString(hash)[..32].ToLowerInvariant();
         return $"{ProtocolCacheKeys.AgentProfilePrefix}{hashString}";
     }
 }

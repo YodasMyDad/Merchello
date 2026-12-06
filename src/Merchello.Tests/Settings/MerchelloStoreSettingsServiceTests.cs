@@ -1,15 +1,21 @@
 using Merchello.Core;
 using Merchello.Core.Accounting;
+using Merchello.Core.Accounting.Models;
 using Merchello.Core.Caching.Services.Interfaces;
 using Merchello.Core.Checkout;
 using Merchello.Core.Checkout.Models;
+using Merchello.Core.Customers.Models;
 using Merchello.Core.Data;
 using Merchello.Core.Email;
+using Merchello.Core.Locality.Models;
+using Merchello.Core.Products.Models;
 using Merchello.Core.Settings.Dtos;
 using Merchello.Core.Settings.Models;
 using Merchello.Core.Settings.Services;
+using Merchello.Core.Settings.Services.Parameters;
 using Merchello.Core.Shared.Models;
 using Merchello.Core.Shared.Services.Interfaces;
+using Merchello.Core.Warehouses.Models;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
@@ -46,6 +52,19 @@ public class MerchelloStoreSettingsServiceTests : IDisposable
         _cacheServiceMock
             .Setup(x => x.RemoveByTagAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
             .Returns(Task.CompletedTask);
+        _cacheServiceMock
+            .Setup(x => x.GetOrCreateAsync(
+                It.IsAny<string>(),
+                It.IsAny<Func<CancellationToken, Task<MerchelloStore?>>>(),
+                It.IsAny<TimeSpan?>(),
+                It.IsAny<IEnumerable<string>?>(),
+                It.IsAny<CancellationToken>()))
+            .Returns((
+                string _,
+                Func<CancellationToken, Task<MerchelloStore?>> factory,
+                TimeSpan? _,
+                IEnumerable<string>? _,
+                CancellationToken ct) => factory(ct));
 
         var mediaUrlResolverMock = new Mock<IMediaUrlResolver>();
         mediaUrlResolverMock
@@ -127,6 +146,275 @@ public class MerchelloStoreSettingsServiceTests : IDisposable
         persistedStore.AbandonedCheckout.CheckIntervalMinutes.ShouldBe(5);
     }
 
+    [Fact]
+    public async Task SaveStoreConfiguration_AllowsCurrencyAndCountryChange_WhenNoInvoicesExist()
+    {
+        var configuration = new StoreConfigurationDto
+        {
+            Store = new StoreConfigurationStorePanelDto
+            {
+                Name = "UK Boutique",
+                StoreCurrencyCode = "gbp",
+                DefaultShippingCountry = "gb"
+            }
+        };
+
+        var result = await _service.SaveStoreConfigurationAsync(configuration, CancellationToken.None);
+
+        result.Success.ShouldBeTrue();
+        result.ResultObject.ShouldNotBeNull();
+        result.ResultObject.Store.StoreCurrencyCode.ShouldBe("GBP");
+        result.ResultObject.Store.DefaultShippingCountry.ShouldBe("GB");
+        result.ResultObject.Store.IsCurrencyLocked.ShouldBeFalse();
+
+        var runtime = await _service.GetRuntimeSettingsAsync(CancellationToken.None);
+        runtime.Merchello.StoreCurrencyCode.ShouldBe("GBP");
+        runtime.Merchello.CurrencySymbol.ShouldBe("£");
+        runtime.Merchello.DefaultShippingCountry.ShouldBe("GB");
+    }
+
+    [Fact]
+    public async Task SaveStoreConfiguration_RejectsCurrencyChange_WhenInvoicesExist()
+    {
+        // Seed initial currency as USD, then add an invoice to lock currency
+        var initialSave = await _service.SaveStoreConfigurationAsync(new StoreConfigurationDto
+        {
+            Store = new StoreConfigurationStorePanelDto
+            {
+                Name = "Locked Store",
+                StoreCurrencyCode = "USD",
+                DefaultShippingCountry = "US"
+            }
+        }, CancellationToken.None);
+        initialSave.Success.ShouldBeTrue();
+
+        var customer = new Customer
+        {
+            Email = "buyer@example.com",
+            FirstName = "Alex",
+            LastName = "Buyer"
+        };
+        _db.Customers.Add(customer);
+        _db.Invoices.Add(new Invoice
+        {
+            InvoiceNumber = "INV-1001",
+            CustomerId = customer.Id,
+            CurrencyCode = "USD",
+            CurrencySymbol = "$",
+            StoreCurrencyCode = "USD",
+            BillingAddress = new Address { Name = "Alex Buyer", CountryCode = "US" },
+            ShippingAddress = new Address { Name = "Alex Buyer", CountryCode = "US" }
+        });
+        await _db.SaveChangesAsync();
+        _db.ChangeTracker.Clear();
+
+        var configBefore = await _service.GetStoreConfigurationAsync(CancellationToken.None);
+        configBefore.Store.IsCurrencyLocked.ShouldBeTrue();
+
+        var changeResult = await _service.SaveStoreConfigurationAsync(new StoreConfigurationDto
+        {
+            Store = new StoreConfigurationStorePanelDto
+            {
+                Name = "Locked Store",
+                StoreCurrencyCode = "EUR",
+                DefaultShippingCountry = "US"
+            }
+        }, CancellationToken.None);
+
+        changeResult.Success.ShouldBeFalse();
+        changeResult.Messages.ShouldContain(m => m.Message != null && m.Message.Contains("currency", StringComparison.OrdinalIgnoreCase));
+
+        var runtime = await _service.GetRuntimeSettingsAsync(CancellationToken.None);
+        runtime.Merchello.StoreCurrencyCode.ShouldBe("USD");
+    }
+
+    [Fact]
+    public async Task SwitchStoreMode_SimpleToAdvanced_SucceedsAndUpdatesRuntimeSettings()
+    {
+        var result = await _service.SwitchStoreModeAsync(StoreMode.Advanced, CancellationToken.None);
+
+        result.Success.ShouldBeTrue();
+        result.ResultObject.ShouldNotBeNull();
+        result.ResultObject.Store.StoreMode.ShouldBe("advanced");
+
+        var runtime = await _service.GetRuntimeSettingsAsync(CancellationToken.None);
+        runtime.StoreMode.ShouldBe(StoreMode.Advanced);
+        runtime.IsSimpleMode.ShouldBeFalse();
+    }
+
+    [Fact]
+    public async Task SwitchStoreMode_AdvancedToSimple_RejectsWhenMultipleWarehousesExist()
+    {
+        _db.Warehouses.AddRange(
+            new Warehouse { Name = "West Coast", Code = "WEST", DateCreated = DateTime.UtcNow.AddMinutes(-2) },
+            new Warehouse { Name = "East Coast", Code = "EAST", DateCreated = DateTime.UtcNow.AddMinutes(-1) });
+        await _db.SaveChangesAsync();
+        _db.ChangeTracker.Clear();
+
+        var result = await _service.SwitchStoreModeAsync(StoreMode.Simple, CancellationToken.None);
+
+        result.Success.ShouldBeFalse();
+        result.Messages.ShouldContain(m => m.Message != null && m.Message.Contains("2 warehouses", StringComparison.OrdinalIgnoreCase));
+    }
+
+    [Fact]
+    public async Task SwitchStoreMode_AdvancedToSimple_WithSingleWarehouse_LinksUnlinkedPhysicalProducts()
+    {
+        var warehouse = new Warehouse { Name = "Main Location", Code = "MAIN" };
+        var taxGroup = new TaxGroup { Name = "Standard", TaxPercentage = 20m };
+        var productType = new ProductType { Name = "Physical", Alias = "physical" };
+        var physicalRoot = new ProductRoot
+        {
+            RootName = "Unlinked Lamp",
+            RootUrl = "unlinked-lamp",
+            TaxGroup = taxGroup,
+            ProductType = productType,
+            IsDigitalProduct = false
+        };
+        var physicalVariant = new Product
+        {
+            ProductRoot = physicalRoot,
+            Name = "Unlinked Lamp",
+            Sku = "LAMP-001",
+            Price = 49.99m,
+            Default = true
+        };
+        var digitalRoot = new ProductRoot
+        {
+            RootName = "E-Book",
+            RootUrl = "e-book",
+            TaxGroup = taxGroup,
+            ProductType = productType,
+            IsDigitalProduct = true
+        };
+
+        _db.Warehouses.Add(warehouse);
+        _db.TaxGroups.Add(taxGroup);
+        _db.ProductTypes.Add(productType);
+        _db.RootProducts.AddRange(physicalRoot, digitalRoot);
+        _db.Products.Add(physicalVariant);
+        await _db.SaveChangesAsync();
+        _db.ChangeTracker.Clear();
+
+        var switchResult = await _service.SwitchStoreModeAsync(StoreMode.Simple, CancellationToken.None);
+
+        switchResult.Success.ShouldBeTrue();
+        switchResult.ResultObject.ShouldNotBeNull();
+        switchResult.ResultObject.Store.StoreMode.ShouldBe("simple");
+        switchResult.ResultObject.Store.DefaultWarehouseId.ShouldBe(warehouse.Id);
+
+        _db.ChangeTracker.Clear();
+        var rootLinks = await _db.ProductRootWarehouses.AsNoTracking().ToListAsync();
+        rootLinks.Count.ShouldBe(1);
+        rootLinks[0].ProductRootId.ShouldBe(physicalRoot.Id);
+        rootLinks[0].WarehouseId.ShouldBe(warehouse.Id);
+
+        var variantLinks = await _db.ProductWarehouses.AsNoTracking().ToListAsync();
+        variantLinks.Count.ShouldBe(1);
+        variantLinks[0].ProductId.ShouldBe(physicalVariant.Id);
+        variantLinks[0].WarehouseId.ShouldBe(warehouse.Id);
+        variantLinks[0].TrackStock.ShouldBeFalse();
+    }
+
+    [Fact]
+    public async Task GetRuntimeSettings_AutoDetectsExistingMultiWarehouseStore_AsAdvancedAndSetupCompleted()
+    {
+        var first = new Warehouse { Name = "WH 1", Code = "WH1", DateCreated = DateTime.UtcNow.AddDays(-2) };
+        var second = new Warehouse { Name = "WH 2", Code = "WH2", DateCreated = DateTime.UtcNow.AddDays(-1) };
+        _db.Warehouses.AddRange(first, second);
+        await _db.SaveChangesAsync();
+        _db.ChangeTracker.Clear();
+
+        var runtime = await _service.GetRuntimeSettingsAsync(CancellationToken.None);
+
+        runtime.StoreMode.ShouldBe(StoreMode.Advanced);
+        runtime.IsSimpleMode.ShouldBeFalse();
+        runtime.SetupCompleted.ShouldBeTrue();
+        runtime.DefaultWarehouseId.ShouldBe(first.Id);
+    }
+
+    [Fact]
+    public async Task GetRuntimeSettings_AutoDetectsUpgradedSingleWarehouseStoreWithProducts_AsAdvancedAndSetupCompleted()
+    {
+        var warehouse = new Warehouse { Name = "Main Warehouse", Code = "MAIN" };
+        var taxGroup = new TaxGroup { Name = "Standard", TaxPercentage = 20m };
+        var productType = new ProductType { Name = "Physical", Alias = "physical" };
+        var productRoot = new ProductRoot
+        {
+            RootName = "Legacy Chair",
+            RootUrl = "legacy-chair",
+            TaxGroup = taxGroup,
+            ProductType = productType
+        };
+
+        // Simulate a v1.0.1 MerchelloStore row migrated with default StoreMode=0 (Simple) and SetupCompleted=false
+        _db.MerchelloStores.Add(new MerchelloStore
+        {
+            StoreKey = "default",
+            StoreName = "Existing Store",
+            StoreMode = StoreMode.Simple,
+            SetupCompleted = false
+        });
+        _db.Warehouses.Add(warehouse);
+        _db.TaxGroups.Add(taxGroup);
+        _db.ProductTypes.Add(productType);
+        _db.RootProducts.Add(productRoot);
+        await _db.SaveChangesAsync();
+        _db.ChangeTracker.Clear();
+
+        var runtime = await _service.GetRuntimeSettingsAsync(CancellationToken.None);
+
+        runtime.StoreMode.ShouldBe(StoreMode.Advanced);
+        runtime.IsSimpleMode.ShouldBeFalse();
+        runtime.SetupCompleted.ShouldBeTrue();
+        runtime.DefaultWarehouseId.ShouldBe(warehouse.Id);
+
+        // Saving store settings should preserve Advanced mode and persist SetupCompleted=true
+        var saveResult = await _service.SaveStoreConfigurationAsync(new StoreConfigurationDto
+        {
+            Store = new StoreConfigurationStorePanelDto { Name = "Existing Store Updated" }
+        }, CancellationToken.None);
+        saveResult.Success.ShouldBeTrue();
+        saveResult.ResultObject!.Store.StoreMode.ShouldBe("advanced");
+        saveResult.ResultObject.Store.SetupCompleted.ShouldBeTrue();
+
+        // Explicit switch to Simple Mode should remain sticky on subsequent reads
+        var switchResult = await _service.SwitchStoreModeAsync(StoreMode.Simple, CancellationToken.None);
+        switchResult.Success.ShouldBeTrue();
+
+        var afterSwitch = await _service.GetRuntimeSettingsAsync(CancellationToken.None);
+        afterSwitch.StoreMode.ShouldBe(StoreMode.Simple);
+        afterSwitch.IsSimpleMode.ShouldBeTrue();
+        afterSwitch.SetupCompleted.ShouldBeTrue();
+    }
+
+    [Fact]
+    public async Task ApplySetupState_PersistsStoreModeCurrencyWarehouseAndCompletionTimestamp()
+    {
+        var warehouseId = Guid.NewGuid();
+        var result = await _service.ApplySetupStateAsync(new ApplyStoreSetupParameters
+        {
+            StoreMode = StoreMode.Simple,
+            DefaultWarehouseId = warehouseId,
+            StoreName = "Coffee Roasters",
+            StoreEmail = "hello@roasters.example",
+            StoreCurrencyCode = "GBP",
+            DefaultShippingCountry = "GB",
+            DisplayPricesIncTax = true
+        }, CancellationToken.None);
+
+        result.Success.ShouldBeTrue();
+        var runtime = await _service.GetRuntimeSettingsAsync(CancellationToken.None);
+        runtime.StoreMode.ShouldBe(StoreMode.Simple);
+        runtime.DefaultWarehouseId.ShouldBe(warehouseId);
+        runtime.SetupCompleted.ShouldBeTrue();
+        runtime.SetupCompletedUtc.ShouldNotBeNull();
+        runtime.Merchello.Store.Name.ShouldBe("Coffee Roasters");
+        runtime.Merchello.StoreCurrencyCode.ShouldBe("GBP");
+        runtime.Merchello.DefaultShippingCountry.ShouldBe("GB");
+        runtime.Merchello.DisplayPricesIncTax.ShouldBeTrue();
+    }
+
     public void Dispose()
     {
         _db.Dispose();
@@ -156,6 +444,12 @@ public class MerchelloStoreSettingsServiceTests : IDisposable
                 scopeMock
                     .Setup(s => s.ExecuteWithContextAsync(It.IsAny<Func<MerchelloDbContext, Task<MerchelloStore?>>>()))
                     .Returns((Func<MerchelloDbContext, Task<MerchelloStore?>> func) => func(db));
+                scopeMock
+                    .Setup(s => s.ExecuteWithContextAsync(It.IsAny<Func<MerchelloDbContext, Task<bool>>>()))
+                    .Returns((Func<MerchelloDbContext, Task<bool>> func) => func(db));
+                scopeMock
+                    .Setup(s => s.ExecuteWithContextAsync(It.IsAny<Func<MerchelloDbContext, Task<(MerchelloStore? Store, bool HasInvoices)>>>()))
+                    .Returns((Func<MerchelloDbContext, Task<(MerchelloStore? Store, bool HasInvoices)>> func) => func(db));
                 scopeMock.Setup(s => s.Complete()).Returns(true);
                 return scopeMock.Object;
             });

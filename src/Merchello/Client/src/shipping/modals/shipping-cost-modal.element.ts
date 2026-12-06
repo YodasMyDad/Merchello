@@ -5,6 +5,7 @@ import { UMB_NOTIFICATION_CONTEXT } from "@umbraco-cms/backoffice/notification";
 import type { UmbNotificationContext } from "@umbraco-cms/backoffice/notification";
 import { MerchelloApi } from "@api/merchello-api.js";
 import { getCurrencySymbol, getStoreSettings } from "@api/store-settings.js";
+import { getCurrencyStep } from "@shared/utils/formatting.js";
 import type { CreateShippingCostDto } from "@shipping/types/shipping.types.js";
 import type { ShippingCostModalData, ShippingCostModalValue } from "@shipping/modals/shipping-cost-modal.token.js";
 import { modalLayoutStyles } from "@shared/styles/modal-layout.styles.js";
@@ -278,7 +279,7 @@ export class MerchelloShippingCostModalElement extends UmbModalBaseElement<
                 id="cost"
                 label="Shipping rate"
                 type="number"
-                step="0.01"
+                step=${getCurrencyStep()}
                 min="0"
                 .value=${this._cost.toString()}
                 @input=${(e: InputEvent) => (this._cost = parseFloat((e.target as HTMLInputElement).value) || 0)}

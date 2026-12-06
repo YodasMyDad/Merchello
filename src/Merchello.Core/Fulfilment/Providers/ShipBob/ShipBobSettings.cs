@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Text.Json;
 
 namespace Merchello.Core.Fulfilment.Providers.ShipBob;
@@ -73,7 +74,7 @@ public sealed record ShipBobSettings
         $"{ApiBaseUrl.TrimEnd('/')}/{ApiVersion}";
 
     /// <summary>
-    /// Parses settings from JSON string.
+    /// Parses settings from JSON string, supporting both native JSON primitives and backoffice stringified values.
     /// </summary>
     public static ShipBobSettings? FromJson(string? json)
     {
@@ -84,12 +85,141 @@ public sealed record ShipBobSettings
 
         try
         {
-            return JsonSerializer.Deserialize<ShipBobSettings>(json, JsonOptions);
+            using var doc = JsonDocument.Parse(json);
+            var root = doc.RootElement;
+            if (root.ValueKind != JsonValueKind.Object)
+            {
+                return null;
+            }
+
+            var apiBaseUrl = ReadOptionalString(root, nameof(ApiBaseUrl)) ?? "https://api.shipbob.com";
+            var apiVersion = ReadOptionalString(root, nameof(ApiVersion)) ?? "2026-01";
+            var timeoutSeconds = ReadInt(root, nameof(TimeoutSeconds), 30);
+
+            return new ShipBobSettings
+            {
+                ApiBaseUrl = apiBaseUrl,
+                ApiVersion = apiVersion,
+                PersonalAccessToken = ReadOptionalString(root, nameof(PersonalAccessToken)),
+                ChannelId = ReadNullableInt(root, nameof(ChannelId)),
+                WebhookSecret = ReadOptionalString(root, nameof(WebhookSecret)),
+                DefaultFulfillmentCenterId = ReadNullableInt(root, nameof(DefaultFulfillmentCenterId)),
+                TimeoutSeconds = timeoutSeconds > 0 ? timeoutSeconds : 30,
+                EnableDebugLogging = ReadBool(root, nameof(EnableDebugLogging), false),
+                DefaultShippingMethod = ReadOptionalString(root, nameof(DefaultShippingMethod))
+            };
         }
         catch (JsonException)
         {
             return null;
         }
+    }
+
+    private static bool TryGetPropertyIgnoreCase(JsonElement root, string propertyName, out JsonElement value)
+    {
+        if (root.TryGetProperty(propertyName, out value))
+        {
+            return true;
+        }
+
+        foreach (var prop in root.EnumerateObject())
+        {
+            if (string.Equals(prop.Name, propertyName, StringComparison.OrdinalIgnoreCase))
+            {
+                value = prop.Value;
+                return true;
+            }
+        }
+
+        value = default;
+        return false;
+    }
+
+    private static string? ReadOptionalString(JsonElement root, string propertyName)
+    {
+        if (!TryGetPropertyIgnoreCase(root, propertyName, out var element) ||
+            element.ValueKind is JsonValueKind.Null or JsonValueKind.Undefined)
+        {
+            return null;
+        }
+
+        var value = element.ValueKind == JsonValueKind.String
+            ? element.GetString()
+            : element.ToString();
+
+        return string.IsNullOrWhiteSpace(value) ? null : value.Trim();
+    }
+
+    private static int? ReadNullableInt(JsonElement root, string propertyName)
+    {
+        if (!TryGetPropertyIgnoreCase(root, propertyName, out var element) ||
+            element.ValueKind is JsonValueKind.Null or JsonValueKind.Undefined)
+        {
+            return null;
+        }
+
+        if (element.ValueKind == JsonValueKind.Number && element.TryGetInt32(out var numberValue))
+        {
+            return numberValue;
+        }
+
+        if (element.ValueKind == JsonValueKind.String)
+        {
+            var str = element.GetString();
+            if (string.IsNullOrWhiteSpace(str))
+            {
+                return null;
+            }
+
+            if (int.TryParse(str.Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out var parsed))
+            {
+                return parsed;
+            }
+        }
+
+        return null;
+    }
+
+    private static int ReadInt(JsonElement root, string propertyName, int defaultValue) =>
+        ReadNullableInt(root, propertyName) ?? defaultValue;
+
+    private static bool ReadBool(JsonElement root, string propertyName, bool defaultValue)
+    {
+        if (!TryGetPropertyIgnoreCase(root, propertyName, out var element) ||
+            element.ValueKind is JsonValueKind.Null or JsonValueKind.Undefined)
+        {
+            return defaultValue;
+        }
+
+        return element.ValueKind switch
+        {
+            JsonValueKind.True => true,
+            JsonValueKind.False => false,
+            JsonValueKind.Number when element.TryGetInt32(out var n) => n != 0,
+            JsonValueKind.String => ParseBoolString(element.GetString(), defaultValue),
+            _ => defaultValue
+        };
+    }
+
+    private static bool ParseBoolString(string? raw, bool defaultValue)
+    {
+        if (string.IsNullOrWhiteSpace(raw))
+        {
+            return defaultValue;
+        }
+
+        var trimmed = raw.Trim();
+        if (bool.TryParse(trimmed, out var parsed))
+        {
+            return parsed;
+        }
+
+        return trimmed switch
+        {
+            "1" => true,
+            "0" => false,
+            _ => defaultValue
+        };
     }
 
     /// <summary>

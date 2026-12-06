@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using Merchello.Core.Accounting.Models;
 using Merchello.Core.Data;
 using Merchello.Core.Notifications.Order;
@@ -25,92 +26,124 @@ public class InvoiceTimelineHandler(
       INotificationAsyncHandler<PaymentCreatedNotification>,
       INotificationAsyncHandler<PaymentRefundedNotification>
 {
+    private static readonly ConcurrentDictionary<Guid, RefCountedSemaphore> InvoiceLocks = new();
+    private static readonly object InvoiceLockGate = new();
+
     public async Task HandleAsync(OrderStatusChangedNotification notification, CancellationToken cancellationToken)
     {
-        var order = notification.Order;
-        var description = $"Order status changed from {notification.OldStatus} to {notification.NewStatus}";
-
-        if (!string.IsNullOrWhiteSpace(notification.Reason))
+        try
         {
-            description += $": {notification.Reason}";
-        }
+            var order = notification.Order;
+            var description = $"Order status changed from {notification.OldStatus} to {notification.NewStatus}";
 
-        await AddTimelineEntryAsync(order.InvoiceId, description, cancellationToken);
+            if (!string.IsNullOrWhiteSpace(notification.Reason))
+            {
+                description += $": {notification.Reason}";
+            }
+
+            await AddTimelineEntryAsync(order.InvoiceId, description, cancellationToken);
+        }
+        catch (Exception ex)
+        {
+            logger.LogWarning(ex, "Failed to handle OrderStatusChangedNotification timeline entry");
+        }
     }
 
     public async Task HandleAsync(ShipmentCreatedNotification notification, CancellationToken cancellationToken)
     {
-        var shipment = notification.Shipment;
-        var itemCount = shipment.LineItems?
-            .Where(li => li.LineItemType != LineItemType.Discount)
-            .Sum(li => li.Quantity) ?? 0;
-
-        var description = $"Shipment created with {itemCount} item(s)";
-
-        if (!string.IsNullOrWhiteSpace(shipment.Carrier))
+        try
         {
-            description += $" via {shipment.Carrier}";
+            var shipment = notification.Shipment;
+            var itemCount = shipment.LineItems?
+                .Where(li => li.LineItemType != LineItemType.Discount)
+                .Sum(li => li.Quantity) ?? 0;
+
+            var description = $"Shipment created with {itemCount} item(s)";
+
+            if (!string.IsNullOrWhiteSpace(shipment.Carrier))
+            {
+                description += $" via {shipment.Carrier}";
+            }
+
+            if (!string.IsNullOrWhiteSpace(shipment.TrackingNumber))
+            {
+                description += $" (Tracking: {shipment.TrackingNumber})";
+            }
+
+            // Get the invoice ID from the order
+            using var scope = efCoreScopeProvider.CreateScope();
+            var invoiceId = await scope.ExecuteWithContextAsync(async db =>
+                await db.Orders
+                    .AsNoTracking()
+                    .Where(o => o.Id == shipment.OrderId)
+                    .Select(o => o.InvoiceId)
+                    .FirstOrDefaultAsync(cancellationToken));
+            scope.Complete();
+
+            if (invoiceId != Guid.Empty)
+            {
+                await AddTimelineEntryAsync(invoiceId, description, cancellationToken);
+            }
         }
-
-        if (!string.IsNullOrWhiteSpace(shipment.TrackingNumber))
+        catch (Exception ex)
         {
-            description += $" (Tracking: {shipment.TrackingNumber})";
-        }
-
-        // Get the invoice ID from the order
-        using var scope = efCoreScopeProvider.CreateScope();
-        var invoiceId = await scope.ExecuteWithContextAsync(async db =>
-        {
-            var order = await db.Orders
-                .AsNoTracking()
-                .Where(o => o.Id == shipment.OrderId)
-                .Select(o => o.InvoiceId)
-                .FirstOrDefaultAsync(cancellationToken);
-            return order;
-        });
-        scope.Complete();
-
-        if (invoiceId != Guid.Empty)
-        {
-            await AddTimelineEntryAsync(invoiceId, description, cancellationToken);
+            // Don't let timeline failures break shipment creation
+            logger.LogWarning(ex, "Failed to handle ShipmentCreatedNotification timeline entry for Order {OrderId}", notification.Shipment.OrderId);
         }
     }
 
     public async Task HandleAsync(PaymentCreatedNotification notification, CancellationToken cancellationToken)
     {
-        var payment = notification.Payment;
-        var formattedAmount = currencyService.FormatAmount(payment.Amount, payment.CurrencyCode);
-
-        var description = payment.PaymentSuccess
-            ? $"Payment of {formattedAmount} received"
-            : $"Payment of {formattedAmount} failed";
-
-        if (!string.IsNullOrWhiteSpace(payment.PaymentProviderAlias))
+        try
         {
-            description += $" via {payment.PaymentProviderAlias}";
-        }
+            var payment = notification.Payment;
+            var formattedAmount = currencyService.FormatAmount(payment.Amount, payment.CurrencyCode);
 
-        await AddTimelineEntryAsync(payment.InvoiceId, description, cancellationToken);
+            var description = payment.PaymentSuccess
+                ? $"Payment of {formattedAmount} received"
+                : $"Payment of {formattedAmount} failed";
+
+            if (!string.IsNullOrWhiteSpace(payment.PaymentProviderAlias))
+            {
+                description += $" via {payment.PaymentProviderAlias}";
+            }
+
+            await AddTimelineEntryAsync(payment.InvoiceId, description, cancellationToken);
+        }
+        catch (Exception ex)
+        {
+            logger.LogWarning(ex, "Failed to handle PaymentCreatedNotification timeline entry");
+        }
     }
 
     public async Task HandleAsync(PaymentRefundedNotification notification, CancellationToken cancellationToken)
     {
-        var refund = notification.RefundPayment;
-        var formattedAmount = currencyService.FormatAmount(notification.RefundAmount, refund.CurrencyCode);
-        var description = $"Refund of {formattedAmount} processed";
-
-        if (!string.IsNullOrWhiteSpace(notification.RefundReason))
+        try
         {
-            description += $": {notification.RefundReason}";
-        }
+            var refund = notification.RefundPayment;
+            var formattedAmount = currencyService.FormatAmount(notification.RefundAmount, refund.CurrencyCode);
+            var description = $"Refund of {formattedAmount} processed";
 
-        await AddTimelineEntryAsync(refund.InvoiceId, description, cancellationToken);
+            if (!string.IsNullOrWhiteSpace(notification.RefundReason))
+            {
+                description += $": {notification.RefundReason}";
+            }
+
+            await AddTimelineEntryAsync(refund.InvoiceId, description, cancellationToken);
+        }
+        catch (Exception ex)
+        {
+            logger.LogWarning(ex, "Failed to handle PaymentRefundedNotification timeline entry");
+        }
     }
 
     private async Task AddTimelineEntryAsync(Guid invoiceId, string description, CancellationToken cancellationToken)
     {
         try
         {
+            // Serialize read-modify-write on Invoice.Notes JSON per invoice to prevent lost timeline updates
+            using var invoiceLock = await AcquireInvoiceLockAsync(invoiceId, cancellationToken);
+
             using var scope = efCoreScopeProvider.CreateScope();
             await scope.ExecuteWithContextAsync<bool>(async db =>
             {
@@ -142,6 +175,82 @@ public class InvoiceTimelineHandler(
         {
             // Don't let timeline failures break the main operation
             logger.LogWarning(ex, "Failed to add timeline entry for Invoice {InvoiceId}: {Description}", invoiceId, description);
+        }
+    }
+
+    private static async Task<IDisposable> AcquireInvoiceLockAsync(Guid invoiceId, CancellationToken ct)
+    {
+        RefCountedSemaphore entry;
+        lock (InvoiceLockGate)
+        {
+            if (!InvoiceLocks.TryGetValue(invoiceId, out entry!))
+            {
+                entry = new RefCountedSemaphore();
+                InvoiceLocks[invoiceId] = entry;
+            }
+
+            entry.RefCount++;
+        }
+
+        try
+        {
+            await entry.Semaphore.WaitAsync(ct);
+        }
+        catch
+        {
+            ReleaseInvoiceLock(invoiceId, entry, releaseSemaphore: false);
+            throw;
+        }
+
+        return new InvoiceLockReleaser(invoiceId, entry);
+    }
+
+    private static void ReleaseInvoiceLock(Guid invoiceId, RefCountedSemaphore entry, bool releaseSemaphore)
+    {
+        if (releaseSemaphore)
+        {
+            entry.Semaphore.Release();
+        }
+
+        bool shouldDispose;
+        lock (InvoiceLockGate)
+        {
+            entry.RefCount--;
+            if (entry.RefCount == 0 &&
+                InvoiceLocks.TryGetValue(invoiceId, out var current) &&
+                ReferenceEquals(current, entry))
+            {
+                InvoiceLocks.TryRemove(invoiceId, out _);
+                shouldDispose = true;
+            }
+            else
+            {
+                shouldDispose = false;
+            }
+        }
+
+        if (shouldDispose)
+        {
+            entry.Semaphore.Dispose();
+        }
+    }
+
+    private sealed class RefCountedSemaphore
+    {
+        public SemaphoreSlim Semaphore { get; } = new(1, 1);
+        public int RefCount;
+    }
+
+    private sealed class InvoiceLockReleaser(Guid invoiceId, RefCountedSemaphore entry) : IDisposable
+    {
+        private int _disposed;
+
+        public void Dispose()
+        {
+            if (Interlocked.Exchange(ref _disposed, 1) == 0)
+            {
+                ReleaseInvoiceLock(invoiceId, entry, releaseSemaphore: true);
+            }
         }
     }
 }

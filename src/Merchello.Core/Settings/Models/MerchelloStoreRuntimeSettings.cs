@@ -11,6 +11,18 @@ namespace Merchello.Core.Settings.Models;
 /// </summary>
 public class MerchelloStoreRuntimeSettings
 {
+    public StoreMode StoreMode { get; init; } = StoreMode.Simple;
+
+    public bool IsSimpleMode => StoreMode == StoreMode.Simple;
+
+    public Guid? DefaultWarehouseId { get; init; }
+
+    public bool SetupCompleted { get; init; }
+
+    public DateTime? SetupCompletedUtc { get; init; }
+
+    public bool GettingStartedDismissed { get; init; }
+
     public MerchelloSettings Merchello { get; init; } = new();
 
     public CheckoutSettings Checkout { get; init; } = new();

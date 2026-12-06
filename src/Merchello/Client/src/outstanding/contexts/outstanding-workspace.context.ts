@@ -6,6 +6,7 @@ import {
   UmbWorkspaceRouteManager,
 } from "@umbraco-cms/backoffice/workspace";
 import type { UmbControllerHost } from "@umbraco-cms/backoffice/controller-api";
+import { UmbStringState } from "@umbraco-cms/backoffice/observable-api";
 import { MERCHELLO_OUTSTANDING_ENTITY_TYPE } from "@tree/types/tree.types.js";
 import { MerchelloTreeExpansionController } from "@tree/services/tree-expansion.controller.js";
 
@@ -22,6 +23,8 @@ export class MerchelloOutstandingWorkspaceContext
   readonly routes: UmbWorkspaceRouteManager;
 
   #entityContext = new UmbEntityContext(this);
+  #unique = new UmbStringState<string | undefined>("outstanding");
+  readonly unique = this.#unique.asObservable();
 
   constructor(host: UmbControllerHost) {
     super(host, UMB_WORKSPACE_CONTEXT.toString());

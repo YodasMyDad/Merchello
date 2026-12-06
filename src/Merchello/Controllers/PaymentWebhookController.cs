@@ -33,6 +33,7 @@ public class PaymentWebhookController(
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
     [ProducesResponseType(StatusCodes.Status429TooManyRequests)]
+    [ProducesResponseType(StatusCodes.Status500InternalServerError)]
     public async Task<IActionResult> HandleWebhook(
         string providerAlias,
         CancellationToken cancellationToken = default)
@@ -71,14 +72,28 @@ public class PaymentWebhookController(
                 h => h.Value.ToString(),
                 StringComparer.OrdinalIgnoreCase);
 
+        // Never allow untrusted public HTTP callers to smuggle internal test-bypass headers
+        headers.Remove("X-Merchello-Skip-Validation");
+
         // Read the payload - handle form data for Braintree, raw body for others
         string payload;
         if (Request.ContentType?.Contains("application/x-www-form-urlencoded", StringComparison.OrdinalIgnoreCase) == true)
         {
             // Braintree sends webhooks as form data with bt_signature and bt_payload fields
             // See: https://developer.paypal.com/braintree/docs/guides/webhooks/parse/dotnet/
-            var btSignature = Request.Form["bt_signature"].ToString();
-            var btPayload = Request.Form["bt_payload"].ToString();
+            IFormCollection form;
+            try
+            {
+                form = await Request.ReadFormAsync(cancellationToken);
+            }
+            catch (InvalidDataException ex)
+            {
+                logger.LogWarning(ex, "Malformed form-encoded webhook payload for provider: {Provider}", providerAlias);
+                return BadRequest("Malformed form data.");
+            }
+
+            var btSignature = form["bt_signature"].ToString();
+            var btPayload = form["bt_payload"].ToString();
 
             if (string.IsNullOrEmpty(btSignature) || string.IsNullOrEmpty(btPayload))
             {
@@ -160,9 +175,14 @@ public class PaymentWebhookController(
             return Ok(new { message = "Already processed" });
         }
 
-        // Atomically mark as processing to prevent concurrent duplicate handling
-        // Uses provider alias + transaction ID as the unique key
-        var webhookEventId = result.TransactionId ?? Guid.NewGuid().ToString();
+        // Atomically mark as processing to prevent concurrent duplicate handling.
+        // Prefer provider's unique webhook EventId (or EventType + TransactionId) so subsequent
+        // lifecycle events (refunds, disputes) for the same transaction are not blocked.
+        var webhookEventId = !string.IsNullOrWhiteSpace(result.EventId)
+            ? result.EventId
+            : !string.IsNullOrWhiteSpace(result.TransactionId)
+                ? $"{result.EventType}:{result.TransactionId}"
+                : Guid.NewGuid().ToString();
         if (!await webhookSecurityService.TryMarkAsProcessingAsync(providerAlias, webhookEventId, cancellationToken))
         {
             webhookSecurityService.LogSecurityEvent(
@@ -173,13 +193,11 @@ public class PaymentWebhookController(
             return Ok(new { message = "Already processing" });
         }
 
+        string? handlingError;
         try
         {
             // Handle the event based on type
-            await HandleWebhookEventAsync(providerAlias, result, webhookEventId, cancellationToken);
-
-            // Mark as permanently processed
-            webhookSecurityService.MarkAsProcessed(providerAlias, webhookEventId);
+            handlingError = await HandleWebhookEventAsync(providerAlias, result, webhookEventId, cancellationToken);
         }
         catch
         {
@@ -187,6 +205,20 @@ public class PaymentWebhookController(
             webhookSecurityService.ClearProcessingMarker(providerAlias, webhookEventId);
             throw;
         }
+
+        if (handlingError != null)
+        {
+            webhookSecurityService.ClearProcessingMarker(providerAlias, webhookEventId);
+            webhookSecurityService.LogSecurityEvent(
+                WebhookSecurityEventType.ProcessingFailed,
+                providerAlias,
+                handlingError,
+                remoteIp);
+            return StatusCode(StatusCodes.Status500InternalServerError, new { error = handlingError });
+        }
+
+        // Mark as permanently processed
+        webhookSecurityService.MarkAsProcessed(providerAlias, webhookEventId);
 
         webhookSecurityService.LogSecurityEvent(
             WebhookSecurityEventType.ProcessedSuccessfully,
@@ -197,7 +229,7 @@ public class PaymentWebhookController(
         return Ok(new { message = "Webhook processed", eventType = result.EventType?.ToString() });
     }
 
-    private async Task HandleWebhookEventAsync(
+    private async Task<string?> HandleWebhookEventAsync(
         string providerAlias,
         WebhookProcessingResult result,
         string webhookEventId,
@@ -213,6 +245,10 @@ public class PaymentWebhookController(
                         result.TransactionId,
                         cancellationToken);
 
+                    var hasSettlementData = !string.IsNullOrWhiteSpace(result.SettlementCurrency) ||
+                                            result.SettlementExchangeRate.HasValue ||
+                                            result.SettlementAmount.HasValue;
+
                     if (existingPayment == null)
                     {
                         var paymentResult = await paymentService.RecordPaymentAsync(
@@ -223,11 +259,12 @@ public class PaymentWebhookController(
                                 TransactionId = result.TransactionId,
                                 WebhookEventId = webhookEventId,
                                 Amount = result.Amount.Value,
+                                CurrencyCode = result.CurrencyCode,
                                 Description = "Payment via " + providerAlias + " webhook",
                                 SettlementCurrencyCode = result.SettlementCurrency,
                                 SettlementExchangeRate = result.SettlementExchangeRate,
                                 SettlementAmount = result.SettlementAmount,
-                                SettlementExchangeRateSource = providerAlias,
+                                SettlementExchangeRateSource = hasSettlementData ? providerAlias : null,
                                 RiskScore = result.RiskScore,
                                 RiskScoreSource = result.RiskScoreSource
                             },
@@ -247,12 +284,35 @@ public class PaymentWebhookController(
                         }
                         else
                         {
-                            logger.LogWarning(
+                            var errorMessage = paymentResult.Messages.FirstOrDefault()?.Message ?? "Failed to record payment.";
+                            logger.LogError(
                                 "RecordPaymentAsync failed for InvoiceId={InvoiceId}, TransactionId={TransactionId}: {Error}",
                                 result.InvoiceId,
                                 result.TransactionId,
-                                paymentResult.Messages.FirstOrDefault()?.Message ?? "Unknown error");
+                                errorMessage);
+                            return errorMessage;
                         }
+                    }
+                    else if ((hasSettlementData && existingPayment.SettlementAmount == null && string.IsNullOrWhiteSpace(existingPayment.SettlementCurrencyCode)) ||
+                             (result.RiskScore.HasValue && !existingPayment.RiskScore.HasValue))
+                    {
+                        // Backfill settlement/risk data reported asynchronously by the webhook onto the existing payment
+                        await paymentService.RecordPaymentAsync(
+                            new RecordPaymentParameters
+                            {
+                                InvoiceId = existingPayment.InvoiceId,
+                                ProviderAlias = providerAlias,
+                                TransactionId = result.TransactionId,
+                                Amount = result.Amount.Value,
+                                CurrencyCode = result.CurrencyCode,
+                                SettlementCurrencyCode = result.SettlementCurrency,
+                                SettlementExchangeRate = result.SettlementExchangeRate,
+                                SettlementAmount = result.SettlementAmount,
+                                SettlementExchangeRateSource = hasSettlementData ? providerAlias : null,
+                                RiskScore = result.RiskScore,
+                                RiskScoreSource = result.RiskScoreSource
+                            },
+                            cancellationToken);
                     }
                     else
                     {
@@ -306,5 +366,7 @@ public class PaymentWebhookController(
                     providerAlias);
                 break;
         }
+
+        return null;
     }
 }

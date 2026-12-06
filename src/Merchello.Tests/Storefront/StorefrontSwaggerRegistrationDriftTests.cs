@@ -1,3 +1,4 @@
+using Merchello.Tests.TestInfrastructure;
 using Shouldly;
 using Xunit;
 
@@ -14,8 +15,7 @@ public class StorefrontSwaggerRegistrationDriftTests
     [Fact]
     public void AddMerchello_ShouldRegisterStorefrontSwaggerDocument()
     {
-        var startupPath = ResolveRepoFilePath("src", "Merchello", "Startup.cs");
-        var startupText = File.ReadAllText(startupPath);
+        var startupText = StartupSourceReader.ReadAllRegistrationSources();
 
         startupText.ShouldContain("SwaggerDoc(Core.Constants.StorefrontApiName");
     }

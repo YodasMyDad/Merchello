@@ -1,0 +1,327 @@
+import type {
+  PaymentSessionResultDto,
+  ProcessPaymentResultDto,
+} from "../types/checkout.types.js";
+import type {
+  IMerchelloPaymentAdapter,
+  PaymentHostApi,
+} from "../types/payment-adapter.types.js";
+import {
+  fetchWithTimeout,
+  formatFixedSdkAmount,
+  getCurrencyDecimalPlaces,
+  getCustomerContext,
+  getVaultSettings,
+  loadScript,
+  renderAdapterError,
+  safeAdapterRedirect,
+  waitForGlobal,
+} from "./_shared.js";
+
+interface BraintreeLocalPaymentInstance {
+  startPayment(options: Record<string, unknown>): Promise<{
+    nonce: string;
+    type?: string;
+    details?: Record<string, unknown>;
+  }>;
+}
+
+interface BraintreeTeardownable {
+  teardown?(): Promise<void>;
+}
+
+interface BraintreeDataCollector extends BraintreeTeardownable {
+  deviceData?: string;
+}
+
+let clientInstance: BraintreeTeardownable | null = null;
+let localPaymentInstance: BraintreeLocalPaymentInstance | null = null;
+let dataCollectorInstance: BraintreeDataCollector | null = null;
+let currentSession: PaymentSessionResultDto | null = null;
+let currentCheckout: PaymentHostApi | null = null;
+
+const DISPLAY_NAMES: Record<string, string> = {
+  ideal: "iDEAL",
+  bancontact: "Bancontact",
+  eps: "eps",
+  p24: "Przelewy24",
+  sepa: "SEPA Direct Debit",
+};
+
+const DEFAULT_COUNTRIES: Record<string, string> = {
+  ideal: "NL",
+  bancontact: "BE",
+  eps: "AT",
+  p24: "PL",
+  sepa: "DE",
+};
+
+const DEFAULT_CURRENCIES: Record<string, string> = {
+  ideal: "EUR",
+  bancontact: "EUR",
+  eps: "EUR",
+  p24: "PLN",
+  sepa: "EUR",
+};
+
+const braintreeLocalPaymentAdapter: IMerchelloPaymentAdapter = {
+  async render(
+    container: HTMLElement,
+    session: PaymentSessionResultDto,
+    hostOrContext?: PaymentHostApi | Record<string, unknown>,
+  ): Promise<void> {
+    try {
+      currentSession = session;
+      currentCheckout = (hostOrContext as PaymentHostApi | undefined) ?? null;
+      const config = (session.sdkConfiguration ?? {}) as Record<string, unknown>;
+      const methodAlias = (session.methodAlias ?? "").toLowerCase();
+
+      if (!session.clientToken) {
+        throw new Error("Braintree client token not provided.");
+      }
+
+      await loadScript(session.javaScriptSdkUrl);
+      await waitForGlobal("braintree.client");
+
+      if (typeof config.localPaymentSdkUrl === "string") {
+        await loadScript(config.localPaymentSdkUrl);
+        await waitForGlobal("braintree.localPayment");
+      }
+      if (typeof config.dataCollectorSdkUrl === "string") {
+        await loadScript(config.dataCollectorSdkUrl);
+        await waitForGlobal("braintree.dataCollector");
+      }
+
+      const bt = window.braintree;
+      if (!bt?.client || !bt?.localPayment) {
+        throw new Error("Braintree Local Payment SDK unavailable.");
+      }
+
+      clientInstance = (await bt.client.create({
+        authorization: session.clientToken,
+      })) as BraintreeTeardownable;
+
+      localPaymentInstance = (await bt.localPayment.create({
+        client: clientInstance,
+        merchantAccountId: config.merchantAccountId,
+      })) as BraintreeLocalPaymentInstance;
+
+      if (bt.dataCollector) {
+        try {
+          dataCollectorInstance = (await bt.dataCollector.create({
+            client: clientInstance,
+          })) as BraintreeDataCollector;
+        } catch {
+          // Optional fraud collector
+        }
+      }
+
+      renderLocalPaymentButton(container, methodAlias, config);
+    } catch (error) {
+      const msg = error instanceof Error ? error.message : "Failed to initialize local payment.";
+      renderAdapterError(container, msg);
+      throw error;
+    }
+  },
+
+  async submit(): Promise<ProcessPaymentResultDto> {
+    const msg = "Use the payment button above to complete your payment.";
+    return { success: false, error: msg, errorMessage: msg };
+  },
+
+  async teardown(): Promise<void> {
+    localPaymentInstance = null;
+    const teardownables = [dataCollectorInstance, clientInstance];
+    dataCollectorInstance = null;
+    clientInstance = null;
+    currentSession = null;
+    currentCheckout = null;
+
+    for (const item of teardownables) {
+      if (item?.teardown) {
+        try {
+          await item.teardown();
+        } catch {
+          // ignore
+        }
+      }
+    }
+  },
+};
+
+function renderLocalPaymentButton(
+  container: HTMLElement,
+  methodAlias: string,
+  config: Record<string, unknown>,
+): void {
+  const displayName = DISPLAY_NAMES[methodAlias] || methodAlias.toUpperCase();
+
+  container.replaceChildren();
+  const wrapper = document.createElement("div");
+  wrapper.className = "flex flex-col items-center gap-3 py-2";
+
+  const button = document.createElement("button");
+  button.type = "button";
+  button.id = "braintree-local-payment-btn";
+  button.className =
+    "w-full max-w-xs h-12 px-4 inline-flex items-center justify-center gap-2 rounded-lg border border-gray-300 bg-gray-100 hover:bg-gray-200 text-sm font-medium text-gray-800 transition-colors disabled:opacity-60";
+  button.textContent = `Pay with ${displayName}`;
+
+  const info = document.createElement("p");
+  info.className = "text-xs text-gray-500 text-center";
+  info.textContent = "You will be redirected to complete your payment securely.";
+
+  const errorEl = document.createElement("div");
+  errorEl.id = "braintree-local-payment-error";
+  errorEl.className = "text-sm text-red-600 text-center";
+  errorEl.setAttribute("role", "alert");
+
+  wrapper.append(button, info, errorEl);
+  container.appendChild(wrapper);
+
+  button.addEventListener("click", async () => {
+    if (button.disabled) return;
+    button.disabled = true;
+    errorEl.textContent = "";
+
+    try {
+      await startLocalPayment(methodAlias, config);
+    } catch (error) {
+      errorEl.textContent = error instanceof Error ? error.message : "Payment failed. Please try again.";
+    } finally {
+      button.disabled = false;
+    }
+  });
+}
+
+async function startLocalPayment(methodAlias: string, config: Record<string, unknown>): Promise<void> {
+  if (!localPaymentInstance) {
+    throw new Error("Local payment not initialized.");
+  }
+
+  const ctx = getCustomerContext();
+  const billing = currentCheckout?.billingAddress ?? ctx?.billingAddress;
+  const email = currentCheckout?.customerEmail || ctx?.email || String(config.email ?? "");
+  const currency = String(
+    config.currencyCode || config.currency || ctx?.currency || DEFAULT_CURRENCIES[methodAlias] || ""
+  ).trim().toUpperCase();
+  if (!currency) {
+    throw new Error("Currency is required for local payment methods.");
+  }
+  const decimals = getCurrencyDecimalPlaces(currency, 2);
+  const countryCode =
+    String(billing?.countryCode || config.countryCode || DEFAULT_COUNTRIES[methodAlias] || "DE").toUpperCase();
+
+  const rawAmount =
+    typeof config.amount === "number" || typeof config.amount === "string"
+      ? config.amount
+      : (ctx?.amount ?? 0);
+
+  const paymentOptions: Record<string, unknown> = {
+    paymentType: methodAlias,
+    amount: formatFixedSdkAmount(rawAmount, decimals),
+    currencyCode: currency,
+    fallback: {
+      url: String(config.returnUrl || window.location.href),
+      buttonText: "Complete Payment",
+    },
+    onPaymentStart: (_data: unknown, start: () => void) => start(),
+  };
+
+  if (email) paymentOptions.email = email;
+  if (billing?.firstName || config.givenName) paymentOptions.givenName = billing?.firstName || config.givenName;
+  if (billing?.lastName || config.surname) paymentOptions.surname = billing?.lastName || config.surname;
+  if (billing?.phone || config.phone) paymentOptions.phone = billing?.phone || config.phone;
+  if (countryCode) paymentOptions.countryCode = countryCode;
+
+  if (billing) {
+    paymentOptions.address = {
+      streetAddress: billing.line1 || "",
+      extendedAddress: billing.line2 || "",
+      locality: billing.city || "",
+      region: billing.region || "",
+      postalCode: billing.postalCode || "",
+      countryCode,
+    };
+  }
+
+  try {
+    const payload = await localPaymentInstance.startPayment(paymentOptions);
+    await submitLocalPaymentNonce(payload);
+  } catch (error) {
+    const code = (error as { code?: string })?.code;
+    if (code === "LOCAL_PAYMENT_POPUP_CLOSED" || code === "LOCAL_PAYMENT_WINDOW_CLOSED") {
+      return;
+    }
+    throw error;
+  }
+}
+
+async function submitLocalPaymentNonce(payload: {
+  nonce: string;
+  type?: string;
+  details?: Record<string, unknown>;
+}): Promise<ProcessPaymentResultDto> {
+  const sdkConfig = (currentSession?.sdkConfiguration ?? {}) as { invoiceId?: string };
+  const ctx = getCustomerContext();
+  const resolvedInvoiceId =
+    currentSession?.invoiceId || sdkConfig.invoiceId || currentCheckout?.invoiceId || ctx?.invoiceId;
+
+  if (!resolvedInvoiceId) {
+    throw new Error("Invoice ID not available for local payment.");
+  }
+
+  if (currentCheckout) {
+    currentCheckout.isProcessing = true;
+    currentCheckout.error = null;
+  }
+
+  try {
+    const vault = getVaultSettings();
+    const response = await fetchWithTimeout("/api/merchello/checkout/process-payment", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        invoiceId: resolvedInvoiceId,
+        providerAlias: currentSession?.providerAlias || "braintree",
+        methodAlias: currentSession?.methodAlias || "ideal",
+        paymentMethodToken: payload.nonce,
+        formData: {
+          deviceData: dataCollectorInstance?.deviceData ?? "",
+          type: payload.type ?? "",
+          details: payload.details ? JSON.stringify(payload.details) : "",
+        },
+        savePaymentMethod: vault.savePaymentMethod,
+        setAsDefaultMethod: vault.setAsDefaultMethod,
+      }),
+    });
+
+    const result = (await response.json().catch(() => ({
+      success: false,
+      errorMessage: "Payment processing failed.",
+    }))) as ProcessPaymentResultDto;
+
+    if (!response.ok || !result.success) {
+      throw new Error(result.errorMessage || "Payment processing failed.");
+    }
+
+    safeAdapterRedirect(result.redirectUrl || `/checkout/confirmation/${result.invoiceId || resolvedInvoiceId}`);
+    return result;
+  } catch (error) {
+    if (currentCheckout) {
+      currentCheckout.error = error instanceof Error ? error.message : "Payment failed.";
+    }
+    throw error;
+  } finally {
+    if (currentCheckout) {
+      currentCheckout.isProcessing = false;
+    }
+  }
+}
+
+window.MerchelloPaymentAdapters = window.MerchelloPaymentAdapters || {};
+for (const method of ["ideal", "bancontact", "eps", "p24", "sepa"]) {
+  window.MerchelloPaymentAdapters[`braintree:${method}`] = braintreeLocalPaymentAdapter;
+}
+
+export default braintreeLocalPaymentAdapter;

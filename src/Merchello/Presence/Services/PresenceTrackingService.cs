@@ -1,4 +1,3 @@
-using System.Collections.Concurrent;
 using Merchello.Presence.Models;
 using Merchello.Presence.Services.Interfaces;
 
@@ -6,151 +5,244 @@ namespace Merchello.Presence.Services;
 
 public sealed class PresenceTrackingService : IPresenceTrackingService
 {
+    public const int MaxEntitiesPerConnection = 20;
+
+    // Single lock coordinates _entities, _connectionEntities, and _activeConnections so Join, Leave,
+    // LeaveAll, Heartbeat, and RemoveStale can never interleave into zombie or orphaned states.
+    private readonly object _lock = new();
+
     // entityKey → (connectionId → record)
-    private readonly ConcurrentDictionary<string, ConcurrentDictionary<string, EntityPresenceRecord>> _entities = new();
+    private readonly Dictionary<string, Dictionary<string, EntityPresenceRecord>> _entities = new(StringComparer.Ordinal);
 
     // connectionId → set of entity keys (reverse index for O(1) LeaveAll)
-    private readonly ConcurrentDictionary<string, HashSet<string>> _connectionEntities = new();
-    private readonly object _reverseIndexLock = new();
+    private readonly Dictionary<string, HashSet<string>> _connectionEntities = new(StringComparer.Ordinal);
 
-    public void Join(string entityKey, EntityPresenceRecord record)
+    // Currently connected SignalR connection IDs (prevents Join completing after OnDisconnectedAsync)
+    private readonly HashSet<string> _activeConnections = new(StringComparer.Ordinal);
+
+    public void RegisterConnection(string connectionId)
     {
-        var connections = _entities.GetOrAdd(entityKey, _ => new ConcurrentDictionary<string, EntityPresenceRecord>());
-        connections[record.ConnectionId] = record;
-
-        lock (_reverseIndexLock)
+        if (string.IsNullOrEmpty(connectionId))
         {
-            var entityKeys = _connectionEntities.GetOrAdd(record.ConnectionId, _ => []);
-            entityKeys.Add(entityKey);
+            return;
+        }
+
+        lock (_lock)
+        {
+            _activeConnections.Add(connectionId);
         }
     }
 
-    public void Leave(string entityKey, string connectionId)
+    public bool Join(string entityKey, EntityPresenceRecord record, bool requireActiveConnection = false)
     {
-        if (_entities.TryGetValue(entityKey, out var connections))
+        if (string.IsNullOrWhiteSpace(entityKey) || string.IsNullOrEmpty(record.ConnectionId))
         {
-            connections.TryRemove(connectionId, out _);
-            // Don't eagerly remove empty entity dictionaries here — a concurrent Join
-            // could race between IsEmpty check and TryRemove. RemoveStale handles cleanup.
+            return false;
         }
 
-        lock (_reverseIndexLock)
+        lock (_lock)
         {
+            if (requireActiveConnection && !_activeConnections.Contains(record.ConnectionId))
+            {
+                return false;
+            }
+
+            if (!_connectionEntities.TryGetValue(record.ConnectionId, out var entityKeys))
+            {
+                entityKeys = new HashSet<string>(StringComparer.Ordinal);
+                _connectionEntities[record.ConnectionId] = entityKeys;
+            }
+
+            // Cap concurrent entities per connection to prevent memory and SignalR group exhaustion
+            if (!entityKeys.Contains(entityKey) && entityKeys.Count >= MaxEntitiesPerConnection)
+            {
+                return false;
+            }
+
+            if (!_entities.TryGetValue(entityKey, out var connections))
+            {
+                connections = new Dictionary<string, EntityPresenceRecord>(StringComparer.Ordinal);
+                _entities[entityKey] = connections;
+            }
+
+            connections[record.ConnectionId] = record;
+            entityKeys.Add(entityKey);
+            return true;
+        }
+    }
+
+    public bool Leave(string entityKey, string connectionId)
+    {
+        if (string.IsNullOrWhiteSpace(entityKey) || string.IsNullOrEmpty(connectionId))
+        {
+            return false;
+        }
+
+        lock (_lock)
+        {
+            var removed = false;
+            if (_entities.TryGetValue(entityKey, out var connections))
+            {
+                removed = connections.Remove(connectionId);
+                if (connections.Count == 0)
+                {
+                    _entities.Remove(entityKey);
+                }
+            }
+
             if (_connectionEntities.TryGetValue(connectionId, out var entityKeys))
             {
                 entityKeys.Remove(entityKey);
-
                 if (entityKeys.Count == 0)
                 {
-                    _connectionEntities.TryRemove(connectionId, out _);
+                    _connectionEntities.Remove(connectionId);
                 }
             }
+
+            return removed;
         }
     }
 
     public IReadOnlyList<string> LeaveAll(string connectionId)
     {
-        HashSet<string> entityKeys;
-        lock (_reverseIndexLock)
+        if (string.IsNullOrEmpty(connectionId))
         {
-            if (!_connectionEntities.TryRemove(connectionId, out entityKeys!))
+            return [];
+        }
+
+        lock (_lock)
+        {
+            _activeConnections.Remove(connectionId);
+
+            if (!_connectionEntities.Remove(connectionId, out var entityKeys) || entityKeys.Count == 0)
             {
                 return [];
             }
-        }
 
-        foreach (var entityKey in entityKeys)
-        {
-            if (_entities.TryGetValue(entityKey, out var connections))
+            foreach (var entityKey in entityKeys)
             {
-                connections.TryRemove(connectionId, out _);
+                if (_entities.TryGetValue(entityKey, out var connections))
+                {
+                    connections.Remove(connectionId);
+                    if (connections.Count == 0)
+                    {
+                        _entities.Remove(entityKey);
+                    }
+                }
             }
-        }
 
-        return [.. entityKeys];
+            return [.. entityKeys];
+        }
     }
 
     public void Heartbeat(string connectionId)
     {
-        HashSet<string> entityKeys;
-        lock (_reverseIndexLock)
+        if (string.IsNullOrEmpty(connectionId))
         {
-            if (!_connectionEntities.TryGetValue(connectionId, out entityKeys!))
+            return;
+        }
+
+        var now = DateTimeOffset.UtcNow;
+        lock (_lock)
+        {
+            if (!_connectionEntities.TryGetValue(connectionId, out var entityKeys))
             {
                 return;
             }
 
-            // Snapshot to iterate outside lock
-            entityKeys = [.. entityKeys];
-        }
-
-        var now = DateTimeOffset.UtcNow;
-        foreach (var entityKey in entityKeys)
-        {
-            if (_entities.TryGetValue(entityKey, out var connections) &&
-                connections.TryGetValue(connectionId, out var existing))
+            foreach (var entityKey in entityKeys)
             {
-                connections[connectionId] = existing with { LastSeen = now };
+                if (_entities.TryGetValue(entityKey, out var connections) &&
+                    connections.TryGetValue(connectionId, out var existing))
+                {
+                    connections[connectionId] = existing with { LastSeen = now };
+                }
             }
         }
     }
 
     public IReadOnlyList<EntityPresenceRecord> GetPresence(string entityKey)
     {
-        if (_entities.TryGetValue(entityKey, out var connections))
+        if (string.IsNullOrWhiteSpace(entityKey))
         {
-            return [.. connections.Values];
+            return [];
         }
 
-        return [];
-    }
-
-    public IReadOnlyList<string> RemoveStale(TimeSpan maxAge)
-    {
-        var cutoff = DateTimeOffset.UtcNow - maxAge;
-        var changedEntityKeys = new List<string>();
-
-        foreach (var (entityKey, connections) in _entities)
+        lock (_lock)
         {
-            // Clean up empty entity entries left by Leave/LeaveAll
-            if (connections.IsEmpty)
+            if (_entities.TryGetValue(entityKey, out var connections) && connections.Count > 0)
             {
-                _entities.TryRemove(entityKey, out _);
-                continue;
+                return [.. connections.Values];
             }
 
-            var staleConnectionIds = connections
-                .Where(kvp => kvp.Value.LastSeen < cutoff)
-                .Select(kvp => kvp.Key)
-                .ToList();
+            return [];
+        }
+    }
 
-            if (staleConnectionIds.Count == 0) continue;
+    public IReadOnlyList<StalePresenceEntry> RemoveStale(TimeSpan maxAge)
+    {
+        var cutoff = DateTimeOffset.UtcNow - maxAge;
+        List<StalePresenceEntry> removedEntries = [];
 
-            foreach (var connectionId in staleConnectionIds)
+        lock (_lock)
+        {
+            List<string>? emptyEntityKeys = null;
+
+            foreach (var (entityKey, connections) in _entities)
             {
-                connections.TryRemove(connectionId, out _);
-
-                lock (_reverseIndexLock)
+                if (connections.Count == 0)
                 {
+                    emptyEntityKeys ??= [];
+                    emptyEntityKeys.Add(entityKey);
+                    continue;
+                }
+
+                List<string>? staleConnectionIds = null;
+                foreach (var (connectionId, record) in connections)
+                {
+                    if (record.LastSeen < cutoff)
+                    {
+                        staleConnectionIds ??= [];
+                        staleConnectionIds.Add(connectionId);
+                    }
+                }
+
+                if (staleConnectionIds == null)
+                {
+                    continue;
+                }
+
+                foreach (var connectionId in staleConnectionIds)
+                {
+                    connections.Remove(connectionId);
+                    removedEntries.Add(new StalePresenceEntry(entityKey, connectionId));
+
                     if (_connectionEntities.TryGetValue(connectionId, out var entityKeys))
                     {
                         entityKeys.Remove(entityKey);
                         if (entityKeys.Count == 0)
                         {
-                            _connectionEntities.TryRemove(connectionId, out _);
+                            _connectionEntities.Remove(connectionId);
                         }
                     }
                 }
+
+                if (connections.Count == 0)
+                {
+                    emptyEntityKeys ??= [];
+                    emptyEntityKeys.Add(entityKey);
+                }
             }
 
-            if (connections.IsEmpty)
+            if (emptyEntityKeys != null)
             {
-                _entities.TryRemove(entityKey, out _);
+                foreach (var entityKey in emptyEntityKeys)
+                {
+                    _entities.Remove(entityKey);
+                }
             }
-
-            changedEntityKeys.Add(entityKey);
         }
 
-        return changedEntityKeys;
+        return removedEntries;
     }
 }

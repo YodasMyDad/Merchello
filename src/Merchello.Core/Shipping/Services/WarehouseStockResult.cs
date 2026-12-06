@@ -9,4 +9,6 @@ internal sealed record WarehouseStockResult(
     int TotalAvailableStock,
     bool HasAnyStock,
     bool HasAnyTrackingWarehouse,
-    FulfillmentWarehouseDto? FulfillingWarehouse);
+    FulfillmentWarehouseDto? FulfillingWarehouse,
+    bool HasAnyUntrackedWarehouse = false,
+    bool AnyWarehouseCanServeDestination = true);

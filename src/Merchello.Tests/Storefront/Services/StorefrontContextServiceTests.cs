@@ -3,12 +3,18 @@ using Merchello.Core.Checkout.Services.Interfaces;
 using Merchello.Core.ExchangeRates.Services.Interfaces;
 using Merchello.Core.Locality.Models;
 using Merchello.Core.Locality.Services.Interfaces;
+using Merchello.Core.Products.Models;
 using Merchello.Core.Products.Services.Interfaces;
 using Merchello.Core.Shared.Models;
 using Merchello.Core.Shared.Services.Interfaces;
+using Merchello.Core.Shipping.Models;
+using Merchello.Core.Shipping.Providers;
+using Merchello.Core.Shipping.Providers.Interfaces;
+using Merchello.Core.Shipping.Services;
 using Merchello.Core.Shipping.Services.Interfaces;
 using Merchello.Core.Storefront.Services;
 using Merchello.Core.Storefront.Services.Interfaces;
+using Merchello.Core.Storefront.Services.Parameters;
 using Merchello.Core.Tax.Providers.Interfaces;
 using Merchello.Core.Tax.Providers.Models;
 using Merchello.Core.Warehouses.Models;
@@ -86,9 +92,90 @@ public class StorefrontContextServiceTests
         updatedContext.ExchangeRate.ShouldBe(0.8m);
     }
 
+    [Fact]
+    public async Task GetProductAvailabilityForLocationAsync_WarehouseWithLiveRateCarrier_ReturnsCanShipTrue()
+    {
+        var httpContextAccessor = new HttpContextAccessor { HttpContext = new DefaultHttpContext() };
+
+        var liveProvider = new Mock<IShippingProvider>();
+        liveProvider.SetupGet(p => p.Metadata).Returns(new ShippingProviderMetadata
+        {
+            Key = "fedex",
+            DisplayName = "FedEx",
+            ConfigCapabilities = new ProviderConfigCapabilities { UsesLiveRates = true }
+        });
+
+        var providerManager = new Mock<IShippingProviderManager>();
+        providerManager
+            .Setup(m => m.GetEnabledProvidersAsync(It.IsAny<CancellationToken>()))
+            .ReturnsAsync([new RegisteredShippingProvider(liveProvider.Object, null)]);
+
+        var eligibilityService = new ShippingOptionEligibilityService(new ShippingCostResolver());
+        var service = CreateService(
+            httpContextAccessor,
+            shippingOptionEligibilityService: eligibilityService,
+            shippingProviderManager: providerManager.Object);
+
+        var warehouse = new Warehouse { Id = Guid.NewGuid(), Name = "US Carrier WH" };
+        warehouse.SetServiceRegions([new WarehouseServiceRegion { CountryCode = "US", IsExcluded = false }]);
+        // Live-rate ShippingOption has FixedCost = null and no ShippingCosts rows
+        var fedexOption = new ShippingOption
+        {
+            Id = Guid.NewGuid(),
+            WarehouseId = warehouse.Id,
+            ProviderKey = "fedex",
+            Name = "FedEx Ground",
+            IsEnabled = true,
+            FixedCost = null
+        };
+        warehouse.ShippingOptions.Add(fedexOption);
+
+        var root = new ProductRoot
+        {
+            Id = Guid.NewGuid(),
+            RootName = "Heavy Item",
+            AllowExternalCarrierShipping = true
+        };
+        root.ProductRootWarehouses.Add(new ProductRootWarehouse
+        {
+            ProductRootId = root.Id,
+            WarehouseId = warehouse.Id,
+            Warehouse = warehouse,
+            PriorityOrder = 1
+        });
+        var product = new Product
+        {
+            Id = Guid.NewGuid(),
+            ProductRootId = root.Id,
+            ProductRoot = root,
+            Name = "Heavy Item - Default"
+        };
+        product.ProductWarehouses.Add(new ProductWarehouse
+        {
+            ProductId = product.Id,
+            WarehouseId = warehouse.Id,
+            Warehouse = warehouse,
+            Stock = 5,
+            TrackStock = true
+        });
+
+        var availability = await service.GetProductAvailabilityForLocationAsync(new ProductAvailabilityParameters
+        {
+            Product = product,
+            CountryCode = "US",
+            Quantity = 2
+        });
+
+        availability.CanShipToLocation.ShouldBeTrue();
+        availability.HasStock.ShouldBeTrue();
+        availability.AvailableStock.ShouldBe(5);
+    }
+
     private static StorefrontContextService CreateService(
         IHttpContextAccessor httpContextAccessor,
-        Mock<ICountryCurrencyMappingService>? countryCurrencyMapping = null)
+        Mock<ICountryCurrencyMappingService>? countryCurrencyMapping = null,
+        IShippingOptionEligibilityService? shippingOptionEligibilityService = null,
+        IShippingProviderManager? shippingProviderManager = null)
     {
         var settings = Options.Create(new MerchelloSettings
         {
@@ -172,7 +259,8 @@ public class StorefrontContextServiceTests
             Mock.Of<ICheckoutService>(),
             Mock.Of<IProductService>(),
             taxProviderManager.Object,
-            Mock.Of<IShippingOptionEligibilityService>());
+            shippingOptionEligibilityService ?? Mock.Of<IShippingOptionEligibilityService>(),
+            shippingProviderManager: shippingProviderManager);
     }
 
     private static void SetRequestCookies(HttpContext httpContext, params (string Name, string Value)[] cookies)

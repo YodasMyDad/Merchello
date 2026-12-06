@@ -1,0 +1,63 @@
+using Merchello.AI.Constants;
+using Merchello.AI.Security;
+using Merchello.Core.Warehouses.Services.Interfaces;
+using Umbraco.AI.Core.Tools;
+
+namespace Merchello.AI.Tools;
+
+/// <summary>
+/// Lists products that are currently at or below their reorder point across one or all warehouses.
+/// </summary>
+[AITool(
+    MerchelloAIConstants.Tools.GetStockAlerts,
+    "Get Merchello Stock Alerts",
+    ScopeId = MerchelloAIConstants.ToolScopes.CatalogRead,
+    Tags = ["merchello", "inventory", "stock", "warehouses"])]
+public sealed class GetStockAlertsTool(
+    IMerchelloAIToolAuthorizer authorizer,
+    IWarehouseService warehouseService) : AIToolBase<GetStockAlertsArgs>
+{
+    public override string Description =>
+        "Gets Merchello low-stock and out-of-stock inventory alerts across all warehouses or a specific warehouse, including available stock, reserved stock, and reorder points.";
+
+    protected override string? DescribeInvocation(GetStockAlertsArgs args)
+        => args.WarehouseId.HasValue
+            ? $"Checking stock alerts for warehouse {args.WarehouseId.Value}"
+            : "Checking Merchello low-stock alerts across all warehouses";
+
+    protected override async Task<object> ExecuteAsync(
+        GetStockAlertsArgs args,
+        CancellationToken cancellationToken = default)
+    {
+        if (!authorizer.CanAccessMerchello())
+        {
+            return MerchelloAIToolResults.Unauthorized();
+        }
+
+        var limit = Math.Clamp(args.Limit, 1, 100);
+        var items = await warehouseService.GetLowStockProducts(args.WarehouseId, cancellationToken);
+
+        var sorted = items
+            .OrderBy(i => i.AvailableStock)
+            .ThenBy(i => i.ProductName, StringComparer.OrdinalIgnoreCase)
+            .ToList();
+
+        return new
+        {
+            warehouseId = args.WarehouseId,
+            totalAlerts = sorted.Count,
+            outOfStockCount = sorted.Count(i => i.AvailableStock <= 0),
+            items = sorted.Take(limit).Select(i => new
+            {
+                productId = i.ProductId,
+                productName = i.ProductName,
+                sku = i.Sku,
+                stock = i.Stock,
+                reservedStock = i.ReservedStock,
+                availableStock = i.AvailableStock,
+                reorderPoint = i.ReorderPoint,
+                reorderQuantity = i.ReorderQuantity
+            }).ToList()
+        };
+    }
+}

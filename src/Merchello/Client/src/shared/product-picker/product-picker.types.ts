@@ -2,7 +2,7 @@
 // Reusable product picker modal types for order editing and future property editors
 
 import type { ProductVariantDto, VariantWarehouseStockDto, StockStatus } from "@products/types/product.types.js";
-import { formatNumber } from "@shared/utils/formatting.js";
+import { formatCurrency, formatNumber, getCurrencyDecimalPlaces } from "@shared/utils/formatting.js";
 
 /**
  * Configuration options for the product picker modal
@@ -10,6 +10,9 @@ import { formatNumber } from "@shared/utils/formatting.js";
 export interface ProductPickerConfig {
   /** Currency symbol for price display (e.g., "£", "$") */
   currencySymbol: string;
+
+  /** Optional ISO 4217 currency code for proper decimal precision (e.g., "USD", "JPY") */
+  currencyCode?: string;
 
   /**
    * Shipping destination for warehouse region validation.
@@ -80,6 +83,9 @@ export interface ProductPickerConfig {
    * Default: false
    */
   selectRoots?: boolean;
+
+  /** Optional informational note shown above the product list (e.g. store vs invoice currency note) */
+  pricingNote?: string;
 }
 
 /**
@@ -106,6 +112,12 @@ export interface SelectedAddon {
 
   /** SKU suffix for line item */
   skuSuffix: string | null;
+
+  /** Optional physical dimension adjustments */
+  weightKg?: number | null;
+  lengthCm?: number | null;
+  widthCm?: number | null;
+  heightCm?: number | null;
 }
 
 /**
@@ -152,6 +164,12 @@ export interface PickerAddonValue {
 
   /** SKU suffix */
   skuSuffix: string | null;
+
+  /** Optional physical dimension adjustments */
+  weightKg?: number | null;
+  lengthCm?: number | null;
+  widthCm?: number | null;
+  heightCm?: number | null;
 }
 
 /**
@@ -194,6 +212,9 @@ export interface PendingShippingSelection {
 
   /** Whether shipping options are loading */
   isLoadingOptions: boolean;
+
+  /** Error message if loading shipping options failed */
+  shippingError?: string | null;
 
   /** Available shipping options */
   shippingOptions: ShippingOptionForPicker[];
@@ -258,6 +279,9 @@ export interface ProductPickerSelection {
 
   /** Selected shipping option name for display (optional in property editor mode) */
   shippingOptionName?: string;
+
+  /** Whether this selection is a digital product (no physical shipping required) */
+  isDigitalProduct?: boolean;
 }
 
 /**
@@ -366,6 +390,9 @@ export interface PickerVariant {
 
   /** Raw warehouse stock data */
   warehouseStock: VariantWarehouseStockDto[];
+
+  /** Whether this variant belongs to a digital product */
+  isDigitalProduct?: boolean;
 }
 
 /**
@@ -379,10 +406,15 @@ export interface VariantEligibility {
 }
 
 /**
- * Helper to format a price with currency symbol and thousand separators
+ * Helper to format a price with currency symbol and thousand separators.
+ * When currencyCode is provided, uses ISO 4217 precision via formatCurrency.
  */
-export function formatPrice(price: number, currencySymbol: string): string {
-  return `${currencySymbol}${formatNumber(price, 2)}`;
+export function formatPrice(price: number, currencySymbol: string, currencyCode?: string): string {
+  if (currencyCode) {
+    return formatCurrency(price, currencyCode, currencySymbol);
+  }
+  const decimals = getCurrencyDecimalPlaces();
+  return `${currencySymbol}${formatNumber(price, decimals)}`;
 }
 
 /**
@@ -391,18 +423,19 @@ export function formatPrice(price: number, currencySymbol: string): string {
 export function formatPriceRange(
   minPrice: number | null,
   maxPrice: number | null,
-  currencySymbol: string
+  currencySymbol: string,
+  currencyCode?: string
 ): string {
   if (minPrice === null && maxPrice === null) {
     return "N/A";
   }
   if (minPrice === maxPrice || maxPrice === null) {
-    return formatPrice(minPrice ?? 0, currencySymbol);
+    return formatPrice(minPrice ?? 0, currencySymbol, currencyCode);
   }
   if (minPrice === null) {
-    return formatPrice(maxPrice, currencySymbol);
+    return formatPrice(maxPrice, currencySymbol, currencyCode);
   }
-  return `${formatPrice(minPrice, currencySymbol)} - ${formatPrice(maxPrice, currencySymbol)}`;
+  return `${formatPrice(minPrice, currencySymbol, currencyCode)} - ${formatPrice(maxPrice, currencySymbol, currencyCode)}`;
 }
 
 /**

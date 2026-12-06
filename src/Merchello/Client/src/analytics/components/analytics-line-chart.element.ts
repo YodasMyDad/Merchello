@@ -5,12 +5,11 @@ import {
   customElement,
   property,
   query,
-  state,
 } from "@umbraco-cms/backoffice/external/lit";
 import { UmbElementMixin } from "@umbraco-cms/backoffice/element-api";
 import { Chart, registerables } from "chart.js";
 import type { TimeSeriesDataPointDto } from "@analytics/types/analytics.types.js";
-import { formatNumber } from "@shared/utils/formatting.js";
+import { formatNumber, getCurrencyDecimalPlaces } from "@shared/utils/formatting.js";
 
 // Register all Chart.js components
 Chart.register(...registerables);
@@ -22,6 +21,9 @@ export class MerchelloAnalyticsLineChart extends UmbElementMixin(LitElement) {
 
   @property({ type: String })
   valuePrefix = "";
+
+  @property({ type: String })
+  currencyCode = "";
 
   @property({ type: Array })
   data: TimeSeriesDataPointDto[] = [];
@@ -49,7 +51,6 @@ export class MerchelloAnalyticsLineChart extends UmbElementMixin(LitElement) {
   @query("canvas")
   private _canvas!: HTMLCanvasElement;
 
-  @state()
   private _chart?: Chart;
 
   override disconnectedCallback(): void {
@@ -59,8 +60,17 @@ export class MerchelloAnalyticsLineChart extends UmbElementMixin(LitElement) {
 
   protected override updated(changedProps: Map<string | number | symbol, unknown>): void {
     super.updated(changedProps);
-    if (changedProps.has("data") && this.data.length > 0) {
-      this._updateChart();
+    if (
+      changedProps.has("data") ||
+      changedProps.has("isLoading") ||
+      changedProps.has("showComparison") ||
+      changedProps.has("valuePrefix")
+    ) {
+      if (this.isLoading || this.data.length === 0) {
+        this._destroyChart();
+      } else {
+        this._updateChart();
+      }
     }
   }
 
@@ -192,7 +202,10 @@ export class MerchelloAnalyticsLineChart extends UmbElementMixin(LitElement) {
   }
 
   private _formatDate(dateStr: string): string {
-    const date = new Date(dateStr);
+    const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(dateStr);
+    const date = match
+      ? new Date(Number(match[1]), Number(match[2]) - 1, Number(match[3]))
+      : new Date(dateStr);
     return date.toLocaleDateString(undefined, { month: "short", day: "numeric" });
   }
 
@@ -203,7 +216,8 @@ export class MerchelloAnalyticsLineChart extends UmbElementMixin(LitElement) {
     if (value >= 1000) {
       return formatNumber(value / 1000, 1) + "K";
     }
-    return formatNumber(value, 2);
+    const decimals = this.currencyCode ? getCurrencyDecimalPlaces(this.currencyCode) : 2;
+    return formatNumber(value, decimals);
   }
 
   /**

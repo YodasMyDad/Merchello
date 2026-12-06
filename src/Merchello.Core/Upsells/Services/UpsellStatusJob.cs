@@ -66,21 +66,37 @@ public class UpsellStatusJob(
                 }
                 else
                 {
-                    await HostedServiceRuntimeGate.ExecuteWithSqliteLockRetryAsync(
-                        () => UpdateExpiredUpsellsAsync(stoppingToken),
-                        logger,
-                        "upsell status update",
-                        stoppingToken);
-
-                    // Run event cleanup once per hour
-                    if (DateTime.UtcNow - _lastCleanup > TimeSpan.FromHours(1))
-                    {
-                        await HostedServiceRuntimeGate.ExecuteWithSqliteLockRetryAsync(
-                            () => CleanupOldEventsAsync(stoppingToken),
+                    await RunStepIsolatedAsync(
+                        () => HostedServiceRuntimeGate.ExecuteWithSqliteLockRetryAsync(
+                            () => UpdateExpiredUpsellsAsync(stoppingToken),
                             logger,
-                            "upsell event cleanup",
-                            stoppingToken);
-                        _lastCleanup = DateTime.UtcNow;
+                            "upsell status update",
+                            stoppingToken),
+                        "upsell status update");
+
+                    await RunStepIsolatedAsync(
+                        () => HostedServiceRuntimeGate.ExecuteWithSqliteLockRetryAsync(
+                            () => ReleaseExpiredPostPurchaseHoldsAsync(stoppingToken),
+                            logger,
+                            "post-purchase hold release",
+                            stoppingToken),
+                        "post-purchase hold release");
+
+                    // Run event cleanup once per hour when retention is enabled (> 0 days)
+                    if (_settings.EventRetentionDays > 0 &&
+                        DateTime.UtcNow - _lastCleanup > TimeSpan.FromHours(1))
+                    {
+                        var cleanupSucceeded = await RunStepIsolatedAsync(
+                            () => HostedServiceRuntimeGate.ExecuteWithSqliteLockRetryAsync(
+                                () => CleanupOldEventsAsync(stoppingToken),
+                                logger,
+                                "upsell event cleanup",
+                                stoppingToken),
+                            "upsell event cleanup");
+                        if (cleanupSucceeded)
+                        {
+                            _lastCleanup = DateTime.UtcNow;
+                        }
                     }
                 }
             }
@@ -113,8 +129,46 @@ public class UpsellStatusJob(
         await upsellService.UpdateExpiredUpsellsAsync(ct);
     }
 
+    private async Task ReleaseExpiredPostPurchaseHoldsAsync(CancellationToken ct)
+    {
+        using var scope = serviceScopeFactory.CreateScope();
+        var postPurchaseService = scope.ServiceProvider.GetService<IPostPurchaseUpsellService>();
+        if (postPurchaseService == null)
+            return;
+
+        var released = await postPurchaseService.ReleaseExpiredHoldsAsync(ct);
+        if (released > 0)
+            logger.LogInformation("Released {Count} expired post-purchase fulfillment hold(s)", released);
+    }
+
+    private async Task<bool> RunStepIsolatedAsync(Func<Task> action, string stepName)
+    {
+        try
+        {
+            await action();
+            return true;
+        }
+        catch (Exception ex) when (IsDatabaseNotReadyException(ex))
+        {
+            logger.LogDebug("Database not ready yet, skipping {StepName}", stepName);
+            return false;
+        }
+        catch (OperationCanceledException)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            logger.LogError(ex, "Error in UpsellStatusJob step '{StepName}'", stepName);
+            return false;
+        }
+    }
+
     private async Task CleanupOldEventsAsync(CancellationToken ct)
     {
+        if (_settings.EventRetentionDays <= 0)
+            return;
+
         using var diScope = serviceScopeFactory.CreateScope();
         var efCoreScopeProvider = diScope.ServiceProvider.GetRequiredService<IEFCoreScopeProvider<MerchelloDbContext>>();
         var cutoff = DateTime.UtcNow.AddDays(-_settings.EventRetentionDays);

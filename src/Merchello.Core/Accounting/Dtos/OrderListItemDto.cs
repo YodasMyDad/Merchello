@@ -37,6 +37,8 @@ public class OrderListItemDto
 
     public decimal Total { get; set; }
     public decimal? TotalInStoreCurrency { get; set; }
+    public decimal BalanceDue { get; set; }
+    public decimal? BalanceDueInStoreCurrency { get; set; }
     public bool IsMultiCurrency { get; set; }
     public InvoicePaymentStatus PaymentStatus { get; set; }
     public string PaymentStatusDisplay { get; set; } = string.Empty;

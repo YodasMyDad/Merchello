@@ -1,9 +1,11 @@
+using System.Globalization;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using Merchello.Core.Accounting.Models;
 using Merchello.Core.Fulfilment.Models;
 using Merchello.Core.Fulfilment.Providers.ShipBob.Models;
+using Merchello.Core.Shared.Extensions;
 using Merchello.Core.Shipping.Providers;
 using Merchello.Core.Shared.Providers;
 using Microsoft.AspNetCore.Http;
@@ -18,6 +20,7 @@ namespace Merchello.Core.Fulfilment.Providers.ShipBob;
 public sealed class ShipBobFulfilmentProvider : FulfilmentProviderBase, IDisposable
 {
     private readonly ILogger<ShipBobFulfilmentProvider> _logger;
+    private readonly IHttpClientFactory? _httpClientFactory;
     private ShipBobSettings? _settings;
     private ShipBobApiClient? _apiClient;
     private bool _disposed;
@@ -28,9 +31,37 @@ public sealed class ShipBobFulfilmentProvider : FulfilmentProviderBase, IDisposa
         PropertyNamingPolicy = JsonNamingPolicy.SnakeCaseLower
     };
 
-    public ShipBobFulfilmentProvider(ILogger<ShipBobFulfilmentProvider> logger)
+    private static readonly string[] BlockedTagKeySubstrings =
+    [
+        "password",
+        "secret",
+        "token",
+        "apikey",
+        "api_key",
+        "credential",
+        "auth",
+        "fingerprint",
+        "privatekey",
+        "private_key",
+        "connectionstring"
+    ];
+
+    private static readonly HashSet<string> AllowedOrderExtendedDataTagKeys = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "WarehouseId",
+        "WarehouseName",
+        "GiftMessage",
+        "CustomerNotes",
+        "PurchaseOrderNumber",
+        "Priority"
+    };
+
+    public ShipBobFulfilmentProvider(
+        ILogger<ShipBobFulfilmentProvider> logger,
+        IHttpClientFactory? httpClientFactory = null)
     {
         _logger = logger;
+        _httpClientFactory = httpClientFactory;
     }
 
     /// <inheritdoc />
@@ -199,7 +230,9 @@ public sealed class ShipBobFulfilmentProvider : FulfilmentProviderBase, IDisposa
 
         if (_settings?.IsValid == true)
         {
-            _apiClient = new ShipBobApiClient(_settings, _logger);
+            _apiClient = _httpClientFactory != null
+                ? new ShipBobApiClient(_httpClientFactory.CreateClient("ShipBob"), _settings, _logger)
+                : new ShipBobApiClient(_settings, _logger);
             _logger.LogDebug("ShipBob provider configured successfully for channel {ChannelId}", _settings.ChannelId);
         }
         else
@@ -401,7 +434,7 @@ public sealed class ShipBobFulfilmentProvider : FulfilmentProviderBase, IDisposa
                 Sku = li.Sku,
                 Name = li.Name,
                 Quantity = li.Quantity,
-                UnitPrice = li.UnitPrice,
+                UnitPrice = li.UnitPriceInStoreCurrency ?? li.UnitPrice,
                 Gtin = li.Barcode
             }).ToList(),
             Tags = BuildOrderTags(request)
@@ -422,20 +455,51 @@ public sealed class ShipBobFulfilmentProvider : FulfilmentProviderBase, IDisposa
             tags.Add(new ShipBobTag
             {
                 Name = "requested_delivery",
-                Value = request.RequestedDeliveryDate.Value.ToString("yyyy-MM-dd")
+                Value = request.RequestedDeliveryDate.Value.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)
             });
         }
 
-        // Add any extended data as tags
+        // Only forward explicitly allowlisted safe extended-data tags and never leak secrets/SupplierDirect keys
         foreach (var (key, value) in request.ExtendedData)
         {
-            if (value != null)
+            if (value == null || !IsSafeOrderTagKey(key))
             {
-                tags.Add(new ShipBobTag { Name = key, Value = value.ToString() });
+                continue;
+            }
+
+            var unwrapped = value.UnwrapJsonElement()?.ToString();
+            if (!string.IsNullOrWhiteSpace(unwrapped))
+            {
+                tags.Add(new ShipBobTag { Name = key, Value = unwrapped });
             }
         }
 
         return tags.Count > 0 ? tags : null;
+    }
+
+    private static bool IsSafeOrderTagKey(string key)
+    {
+        if (string.IsNullOrWhiteSpace(key))
+        {
+            return false;
+        }
+
+        if (key.StartsWith("SupplierDirect:", StringComparison.OrdinalIgnoreCase) ||
+            key.StartsWith("Fulfilment:", StringComparison.OrdinalIgnoreCase))
+        {
+            return false;
+        }
+
+        foreach (var blocked in BlockedTagKeySubstrings)
+        {
+            if (key.Contains(blocked, StringComparison.OrdinalIgnoreCase))
+            {
+                return false;
+            }
+        }
+
+        return AllowedOrderExtendedDataTagKeys.Contains(key) ||
+               key.StartsWith("ShipBob:", StringComparison.OrdinalIgnoreCase);
     }
 
     #endregion
@@ -453,11 +517,11 @@ public sealed class ShipBobFulfilmentProvider : FulfilmentProviderBase, IDisposa
             return false;
         }
 
-        // If no webhook secret configured, allow all webhooks (not recommended)
+        // Fail closed when webhook secret is not configured
         if (string.IsNullOrWhiteSpace(_settings.WebhookSecret))
         {
-            _logger.LogWarning("ShipBob webhook secret not configured - skipping signature validation");
-            return true;
+            _logger.LogWarning("ShipBob webhook secret not configured - rejecting webhook request");
+            return false;
         }
 
         try
@@ -641,10 +705,11 @@ public sealed class ShipBobFulfilmentProvider : FulfilmentProviderBase, IDisposa
     {
         IReadOnlyList<FulfilmentWebhookEventTemplate> templates =
         [
-            new() { EventType = "order.shipped", DisplayName = "Order Shipped", Description = "Order status updated to shipped." },
-            new() { EventType = "order.delivered", DisplayName = "Order Delivered", Description = "Order status updated to delivered/completed." },
-            new() { EventType = "order.cancelled", DisplayName = "Order Cancelled", Description = "Order status updated to cancelled." },
-            new() { EventType = "shipment.created", DisplayName = "Shipment Created", Description = "Shipment created with tracking details." }
+            new() { EventType = "order.shipped", DisplayName = "Order Shipped", Description = "Order status updated to shipped with tracking details." },
+            new() { EventType = "order.shipment.delivered", DisplayName = "Shipment Delivered", Description = "Shipment delivered and order completed." },
+            new() { EventType = "order.shipment.cancelled", DisplayName = "Shipment Cancelled", Description = "Shipment cancelled and order marked cancelled." },
+            new() { EventType = "order.shipment.exception", DisplayName = "Shipment Exception", Description = "Shipment encountered an exception and order placed on hold." },
+            new() { EventType = "order.shipment.on_hold", DisplayName = "Shipment On Hold", Description = "Shipment placed on hold." }
         ];
 
         return ValueTask.FromResult(templates);
@@ -670,10 +735,10 @@ public sealed class ShipBobFulfilmentProvider : FulfilmentProviderBase, IDisposa
         var providerReference = string.IsNullOrWhiteSpace(request.ProviderReference)
             ? $"TEST-{Guid.NewGuid():N}"[..12]
             : request.ProviderReference;
-        var simulatedOrderId = int.TryParse(providerReference, out var parsedOrderId)
+        var simulatedOrderId = int.TryParse(providerReference, NumberStyles.Integer, CultureInfo.InvariantCulture, out var parsedOrderId)
             ? parsedOrderId
             : (int?)null;
-        var providerShipmentId = int.TryParse(request.ProviderShipmentId, out var parsedShipmentId)
+        var providerShipmentId = int.TryParse(request.ProviderShipmentId, NumberStyles.Integer, CultureInfo.InvariantCulture, out var parsedShipmentId)
             ? parsedShipmentId
             : 10001;
         var shippedDate = request.ShippedDate ?? DateTime.UtcNow;
@@ -681,10 +746,12 @@ public sealed class ShipBobFulfilmentProvider : FulfilmentProviderBase, IDisposa
             ? $"TRACK-{Guid.NewGuid():N}"[..16]
             : request.TrackingNumber;
         var carrier = string.IsNullOrWhiteSpace(request.Carrier) ? "UPS" : request.Carrier;
-        var mappedStatus = topic switch
+        var mappedStatus = ShipBobStatusMapper.MapWebhookTopic(topic) switch
         {
-            "order.cancelled" => "cancelled",
-            "order.delivered" => "delivered",
+            "cancelled" => "cancelled",
+            "delivered" => "delivered",
+            "exception" => "exception",
+            "on_hold" => "on_hold",
             _ => "shipped"
         };
 
@@ -701,7 +768,7 @@ public sealed class ShipBobFulfilmentProvider : FulfilmentProviderBase, IDisposa
                 shipment = new
                 {
                     id = providerShipmentId,
-                    status = "shipped",
+                    status = mappedStatus,
                     tracking = new
                     {
                         tracking_number = trackingNumber,
@@ -725,7 +792,7 @@ public sealed class ShipBobFulfilmentProvider : FulfilmentProviderBase, IDisposa
         {
             ["x-webhook-topic"] = topic,
             [ShipBobWebhookValidator.MessageIdHeader] = messageId,
-            [ShipBobWebhookValidator.TimestampHeader] = timestamp.ToString()
+            [ShipBobWebhookValidator.TimestampHeader] = timestamp.ToString(CultureInfo.InvariantCulture)
         };
 
         if (!string.IsNullOrWhiteSpace(_settings?.WebhookSecret))
@@ -787,7 +854,7 @@ public sealed class ShipBobFulfilmentProvider : FulfilmentProviderBase, IDisposa
             {
                 cancellationToken.ThrowIfCancellationRequested();
 
-                if (!int.TryParse(providerReference, out var orderId))
+                if (!int.TryParse(providerReference, NumberStyles.Integer, CultureInfo.InvariantCulture, out var orderId))
                 {
                     referenceIdFallback.Add(providerReference);
                     continue;
@@ -818,7 +885,7 @@ public sealed class ShipBobFulfilmentProvider : FulfilmentProviderBase, IDisposa
 
                 foreach (var order in fallbackResult.Data)
                 {
-                    var providerReference = order.ReferenceId ?? order.Id.ToString();
+                    var providerReference = order.ReferenceId ?? order.Id.ToString(CultureInfo.InvariantCulture);
                     updates.Add(MapStatusUpdate(order, providerReference));
                 }
             }

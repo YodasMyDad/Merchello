@@ -10,12 +10,16 @@ using Merchello.Core.Checkout.Services.Parameters;
 using Merchello.Core.Discounts.Models;
 using Merchello.Core.Discounts.Services;
 using Merchello.Core.Discounts.Services.Interfaces;
+using Merchello.Core.ExchangeRates.Services.Interfaces;
 using Merchello.Core.Notifications.CheckoutNotifications;
 using Merchello.Core.Notifications.Interfaces;
+using Merchello.Core.Products.Services.Interfaces;
+using Merchello.Core.Settings.Services.Interfaces;
 using Merchello.Core.Shared.Extensions;
 using Merchello.Core.Shared.Models;
 using Merchello.Core.Shared.Models.Enums;
 using Merchello.Core.Shared.RateLimiting.Interfaces;
+using Merchello.Core.Shared.Services.Interfaces;
 using Merchello.Core.Shipping.Extensions;
 using Merchello.Core.Warehouses.Services.Interfaces;
 using Microsoft.Extensions.Options;
@@ -32,7 +36,11 @@ public class CheckoutDiscountService(
     IWarehouseService? warehouseService = null,
     IDiscountEngine? discountEngine = null,
     IDiscountService? discountService = null,
-    IAbandonedCheckoutService? abandonedCheckoutService = null) : ICheckoutDiscountService
+    IAbandonedCheckoutService? abandonedCheckoutService = null,
+    IMerchelloStoreSettingsService? storeSettingsService = null,
+    IProductService? productService = null,
+    IExchangeRateCache? exchangeRateCache = null,
+    ICurrencyService? currencyService = null) : ICheckoutDiscountService
 {
     private const int MAX_DISCOUNT_CODE_ATTEMPTS_PER_MINUTE = 5;
     private static readonly TimeSpan DiscountCodeRateLimitWindow = TimeSpan.FromMinutes(1);
@@ -47,19 +55,93 @@ public class CheckoutDiscountService(
         var result = new CrudResult<Basket>();
         var basket = parameters.Basket;
 
-        if (parameters.DiscountPercentage <= 0 || parameters.DiscountPercentage > 100)
+        var effectiveSettings = await GetEffectiveSettingsAsync(cancellationToken);
+        var currencyCode = effectiveSettings.StoreCurrencyCode;
+
+        var targetLineItem = parameters.ParentLineItemId.HasValue
+            ? basket.LineItems.FirstOrDefault(li =>
+                li.Id == parameters.ParentLineItemId.Value &&
+                li.LineItemType is LineItemType.Product or LineItemType.Custom or LineItemType.Addon)
+            : basket.LineItems.FirstOrDefault(li =>
+                li.LineItemType is LineItemType.Product or LineItemType.Custom or LineItemType.Addon &&
+                !string.IsNullOrEmpty(li.Sku) &&
+                string.Equals(li.Sku, parameters.LinkedSku, StringComparison.OrdinalIgnoreCase));
+
+        // Prefer exact signed price ('p' + 'c') from Google's JWT when provided so checkout matches
+        // the landing-page discounted price; fall back to 'dp' percentage when price is omitted or unconvertible.
+        decimal effectivePercentage = 0m;
+        if (parameters.DiscountedPrice.HasValue &&
+            parameters.DiscountedPrice.Value > 0m &&
+            targetLineItem is { Amount: > 0m })
+        {
+            decimal? targetStorePrice = parameters.DiscountedPrice.Value;
+            if (!string.IsNullOrWhiteSpace(parameters.CurrencyCode) &&
+                !string.Equals(parameters.CurrencyCode, currencyCode, StringComparison.OrdinalIgnoreCase))
+            {
+                if (exchangeRateCache != null)
+                {
+                    var rate = await exchangeRateCache.GetRateAsync(
+                        parameters.CurrencyCode,
+                        currencyCode,
+                        cancellationToken);
+                    targetStorePrice = rate.HasValue && rate.Value > 0m
+                        ? parameters.DiscountedPrice.Value * rate.Value
+                        : null;
+                }
+                else
+                {
+                    targetStorePrice = null;
+                }
+            }
+
+            if (targetStorePrice.HasValue)
+            {
+                var netTargetUnitPrice = targetStorePrice.Value;
+                if (effectiveSettings.DisplayPricesIncTax &&
+                    targetLineItem.IsTaxable &&
+                    targetLineItem.TaxRate > 0m)
+                {
+                    netTargetUnitPrice = targetStorePrice.Value / (1m + (targetLineItem.TaxRate / 100m));
+                }
+
+                if (netTargetUnitPrice < targetLineItem.Amount)
+                {
+                    effectivePercentage = Math.Clamp(
+                        Math.Round(
+                            ((targetLineItem.Amount - netTargetUnitPrice) / targetLineItem.Amount) * 100m,
+                            6,
+                            MidpointRounding.AwayFromZero),
+                        0m,
+                        100m);
+                }
+            }
+        }
+
+        if (effectivePercentage <= 0m && parameters.DiscountPercentage > 0 && parameters.DiscountPercentage <= 100)
+        {
+            effectivePercentage = parameters.DiscountPercentage;
+        }
+
+        if (effectivePercentage <= 0m || effectivePercentage > 100m)
         {
             result.AddErrorMessage("Invalid Google auto discount percentage.");
             result.ResultObject = basket;
             return result;
         }
 
-        // Remove any existing Google auto discount for the same product SKU to prevent duplicates
+        var parentLineItemId = targetLineItem?.Id ?? parameters.ParentLineItemId;
+
+        // Remove any existing Google auto discount for the same target line (or SKU when unlinked by ID)
         var existingGoogleDiscounts = basket.LineItems
             .Where(li => li.LineItemType == LineItemType.Discount
                          && li.ExtendedData.ContainsKey(Constants.ExtendedDataKeys.IsGoogleAutoDiscount)
-                         && !string.IsNullOrEmpty(li.DependantLineItemSku)
-                         && string.Equals(li.DependantLineItemSku, parameters.LinkedSku, StringComparison.OrdinalIgnoreCase))
+                         && (parentLineItemId.HasValue
+                             ? (li.GetParentLineItemId() == parentLineItemId.Value ||
+                                (!li.GetParentLineItemId().HasValue &&
+                                 !string.IsNullOrEmpty(li.DependantLineItemSku) &&
+                                 string.Equals(li.DependantLineItemSku, parameters.LinkedSku, StringComparison.OrdinalIgnoreCase)))
+                             : (!string.IsNullOrEmpty(li.DependantLineItemSku) &&
+                                string.Equals(li.DependantLineItemSku, parameters.LinkedSku, StringComparison.OrdinalIgnoreCase))))
             .ToList();
 
         foreach (var existing in existingGoogleDiscounts)
@@ -67,15 +149,19 @@ public class CheckoutDiscountService(
             basket.LineItems.Remove(existing);
         }
 
-        var currencyCode = _settings.StoreCurrencyCode;
+        var displayPercent = parameters.DiscountPercentage > 0
+            ? parameters.DiscountPercentage
+            : (int)Math.Round(effectivePercentage, MidpointRounding.AwayFromZero);
+
         var errors = lineItemService.AddDiscountLineItem(new AddDiscountLineItemParameters
         {
             LineItems = basket.LineItems,
-            Amount = parameters.DiscountPercentage,
+            Amount = effectivePercentage,
             DiscountValueType = DiscountValueType.Percentage,
             CurrencyCode = currencyCode,
             LinkedSku = parameters.LinkedSku,
-            Name = $"Google Discount ({parameters.DiscountPercentage}% off)",
+            ParentLineItemId = parentLineItemId,
+            Name = $"Google Discount ({displayPercent}% off)",
             Reason = "Google automatic discount",
             ExtendedData = new Dictionary<string, string>
             {
@@ -92,14 +178,28 @@ public class CheckoutDiscountService(
             return result;
         }
 
+        var resolvedCountryCode = parameters.CountryCode ?? basket.ShippingAddress?.CountryCode;
+        var taxableShippingOverride = await ResolveTaxableShippingOverrideAsync(basket, cancellationToken);
+
         await checkoutService.Value.CalculateBasketAsync(new CalculateBasketParameters
         {
             Basket = basket,
-            CountryCode = parameters.CountryCode,
-            ShippingAmountOverride = basket.Shipping
+            CountryCode = resolvedCountryCode,
+            ShippingAmountOverride = basket.Shipping,
+            TaxableShippingAmountOverride = taxableShippingOverride
         }, cancellationToken);
 
+        // Re-evaluate promotional discounts so stacked discounts respect the reduced item price
+        var refreshResult = await RefreshPromotionalDiscountsAsync(basket, resolvedCountryCode, cancellationToken);
+        basket = refreshResult.ResultObject ?? basket;
+        result.Messages.AddRange(refreshResult.Messages);
+
         basket.DateUpdated = DateTime.UtcNow;
+        await checkoutService.Value.SaveBasketAsync(new SaveBasketParameters
+        {
+            Basket = basket
+        }, cancellationToken);
+
         result.ResultObject = basket;
         return result;
     }
@@ -117,7 +217,7 @@ public class CheckoutDiscountService(
         var reason = parameters.Reason;
         var countryCode = parameters.CountryCode;
 
-        var currencyCode = _settings.StoreCurrencyCode;
+        var currencyCode = await GetEffectiveStoreCurrencyCodeAsync(cancellationToken);
         var errors = lineItemService.AddDiscountLineItem(new AddDiscountLineItemParameters
         {
             LineItems = basket.LineItems,
@@ -135,7 +235,14 @@ public class CheckoutDiscountService(
             return;
         }
 
-        await checkoutService.Value.CalculateBasketAsync(new CalculateBasketParameters { Basket = basket, CountryCode = countryCode }, cancellationToken);
+        var taxableShippingOverride = await ResolveTaxableShippingOverrideAsync(basket, cancellationToken);
+        await checkoutService.Value.CalculateBasketAsync(new CalculateBasketParameters
+        {
+            Basket = basket,
+            CountryCode = countryCode,
+            ShippingAmountOverride = basket.Shipping,
+            TaxableShippingAmountOverride = taxableShippingOverride
+        }, cancellationToken);
         basket.DateUpdated = DateTime.UtcNow;
     }
 
@@ -180,7 +287,14 @@ public class CheckoutDiscountService(
                 cancellationToken);
         }
 
-        await checkoutService.Value.CalculateBasketAsync(new CalculateBasketParameters { Basket = basket, CountryCode = countryCode }, cancellationToken);
+        var taxableShippingOverride = await ResolveTaxableShippingOverrideAsync(basket, cancellationToken);
+        await checkoutService.Value.CalculateBasketAsync(new CalculateBasketParameters
+        {
+            Basket = basket,
+            CountryCode = countryCode,
+            ShippingAmountOverride = basket.Shipping,
+            TaxableShippingAmountOverride = taxableShippingOverride
+        }, cancellationToken);
         basket.DateUpdated = DateTime.UtcNow;
     }
 
@@ -273,13 +387,42 @@ public class CheckoutDiscountService(
             return result;
         }
 
-        await checkoutService.Value.CalculateBasketAsync(new CalculateBasketParameters { Basket = basket, CountryCode = countryCode }, cancellationToken);
+        var taxableShippingOverride = await ResolveTaxableShippingOverrideAsync(basket, cancellationToken);
+        await checkoutService.Value.CalculateBasketAsync(new CalculateBasketParameters
+        {
+            Basket = basket,
+            CountryCode = countryCode,
+            ShippingAmountOverride = basket.Shipping,
+            TaxableShippingAmountOverride = taxableShippingOverride
+        }, cancellationToken);
 
         // Recompute promotional discounts so combination/priority rules are respected after code application.
         var refreshResult = await RefreshPromotionalDiscountsAsync(basket, countryCode, cancellationToken);
         basket = refreshResult.ResultObject ?? basket;
-        result.Messages.AddRange(refreshResult.Messages);
         basket.DateUpdated = DateTime.UtcNow;
+
+        // Verify the newly applied code actually survived combination filtering and yielded > 0 savings.
+        var appliedDiscountSurvived = basket.LineItems.Any(li =>
+            li.LineItemType == LineItemType.Discount &&
+            li.ExtendedData.TryGetValue(Constants.ExtendedDataKeys.DiscountId, out var idObj) &&
+            ParseGuid(idObj) == discount.Id);
+
+        if (!appliedDiscountSurvived)
+        {
+            var rejectionMessage = refreshResult.Messages
+                .FirstOrDefault(m =>
+                    !string.IsNullOrWhiteSpace(m.Message) &&
+                    !string.IsNullOrWhiteSpace(discount.Code) &&
+                    m.Message.Contains(discount.Code, StringComparison.OrdinalIgnoreCase))?.Message
+                ?? refreshResult.Messages.FirstOrDefault()?.Message
+                ?? $"Discount code '{discount.Code}' could not be combined with other discounts.";
+
+            result.AddErrorMessage(rejectionMessage);
+            result.ResultObject = basket;
+            return result;
+        }
+
+        result.Messages.AddRange(refreshResult.Messages);
 
         // Publish "After" notification
         await notificationPublisher.PublishAsync(new DiscountCodeAppliedNotification(basket, discount), cancellationToken);
@@ -335,22 +478,25 @@ public class CheckoutDiscountService(
             basket.LineItems.Remove(lineItem);
         }
 
+        var taxableShippingOverride = await ResolveTaxableShippingOverrideAsync(basket, cancellationToken);
+
         await checkoutService.Value.CalculateBasketAsync(new CalculateBasketParameters
         {
             Basket = basket,
             CountryCode = countryCode,
-            ShippingAmountOverride = basket.Shipping
+            ShippingAmountOverride = basket.Shipping,
+            TaxableShippingAmountOverride = taxableShippingOverride
         }, cancellationToken);
 
-        // Revalidate persisted code discounts.
+        // Revalidate persisted code discounts against base basket context.
+        var baseContext = await BuildDiscountContextAsync(basket, cancellationToken);
         var validCodeDiscounts = new List<Discount>();
         var codeByDiscountId = new Dictionary<Guid, string>();
         foreach (var persistedCode in persistedCodeDiscounts)
         {
-            var currentContext = await BuildDiscountContextAsync(basket, cancellationToken);
             var validationResult = await discountEngine.ValidateCodeAsync(
                 persistedCode.Code,
-                currentContext,
+                baseContext,
                 cancellationToken);
 
             if (!validationResult.IsValid || validationResult.Discount == null)
@@ -370,7 +516,6 @@ public class CheckoutDiscountService(
         }
 
         // Gather currently applicable automatic discounts and resolve full combination filtering once.
-        var baseContext = await BuildDiscountContextAsync(basket, cancellationToken);
         var automaticDiscounts = (await discountEngine.GetApplicableAutomaticDiscountsAsync(baseContext, cancellationToken))
             .Select(x => x.Discount)
             .ToList();
@@ -391,15 +536,40 @@ public class CheckoutDiscountService(
             }
         }
 
-        // Apply selected discounts in priority order with running subtotal (matches engine semantics).
-        var runningSubTotal = baseContext.SubTotal;
+        // Apply selected discounts in priority order with per-line remaining amounts,
+        // running subtotal, and remaining shipping total (deducting non-promotional / Google auto discounts first).
+        var remainingLineTotals = baseContext.LineItems.ToDictionary(
+            li => li.LineItemId,
+            li => Math.Max(0m, li.LineTotal));
+        var runningSubTotal = Math.Max(0m, baseContext.SubTotal);
+        var remainingShippingTotal = Math.Max(0m, baseContext.ShippingTotal);
+
+        ApplyExistingNonPromotionalDiscounts(basket, baseContext, remainingLineTotals, ref runningSubTotal);
+
         foreach (var discount in filteredDiscounts)
         {
-            var calculationContext = await BuildDiscountContextAsync(basket, cancellationToken);
-            calculationContext.SubTotal = runningSubTotal;
+            var workingContext = CreateWorkingContext(
+                baseContext,
+                runningSubTotal,
+                remainingShippingTotal,
+                remainingLineTotals,
+                discount.Category);
 
-            var calculationResult = await discountEngine.CalculateAsync(discount, calculationContext, cancellationToken);
+            var calculationResult = await discountEngine.CalculateAsync(discount, workingContext, cancellationToken);
             if (!calculationResult.Success || calculationResult.TotalDiscountAmount <= 0)
+            {
+                continue;
+            }
+
+            var cappedResult = CapCalculationResultToRemaining(
+                discount,
+                calculationResult,
+                remainingLineTotals,
+                ref runningSubTotal,
+                ref remainingShippingTotal,
+                baseContext.CurrencyCode);
+
+            if (cappedResult == null || cappedResult.TotalDiscountAmount <= 0m)
             {
                 continue;
             }
@@ -409,22 +579,12 @@ public class CheckoutDiscountService(
             var addErrors = AddCalculatedDiscountLineItems(
                 basket,
                 discount,
-                calculationResult,
+                cappedResult,
                 isAutomatic,
                 code);
             if (addErrors.Count > 0)
             {
                 result.AddWarningMessage(addErrors.First());
-                continue;
-            }
-
-            if (discount.Category == DiscountCategory.AmountOffOrder)
-            {
-                runningSubTotal = Math.Max(0, runningSubTotal - calculationResult.OrderDiscountAmount);
-            }
-            else if (discount.Category is DiscountCategory.AmountOffProducts or DiscountCategory.BuyXGetY)
-            {
-                runningSubTotal = Math.Max(0, runningSubTotal - calculationResult.ProductDiscountAmount);
             }
         }
 
@@ -432,7 +592,8 @@ public class CheckoutDiscountService(
         {
             Basket = basket,
             CountryCode = countryCode,
-            ShippingAmountOverride = basket.Shipping
+            ShippingAmountOverride = basket.Shipping,
+            TaxableShippingAmountOverride = taxableShippingOverride
         }, cancellationToken);
         basket.DateUpdated = DateTime.UtcNow;
 
@@ -459,14 +620,15 @@ public class CheckoutDiscountService(
     {
         var result = new CrudResult<Basket>();
 
-        // Find the discount line item with matching discount ID
-        var discountLineItem = basket.LineItems
-            .FirstOrDefault(li => li.LineItemType == LineItemType.Discount &&
-                                  li.ExtendedData.TryGetValue(Constants.ExtendedDataKeys.DiscountId, out var id) &&
-                                  Guid.TryParse(id.UnwrapJsonElement()?.ToString(), out var parsedId) &&
-                                  parsedId == discountId);
+        // Find ALL discount line items with matching discount ID (multi-SKU / BuyXGetY discounts create multiple lines)
+        var matchingDiscountLines = basket.LineItems
+            .Where(li => li.LineItemType == LineItemType.Discount &&
+                         li.ExtendedData.TryGetValue(Constants.ExtendedDataKeys.DiscountId, out var id) &&
+                         Guid.TryParse(id.UnwrapJsonElement()?.ToString(), out var parsedId) &&
+                         parsedId == discountId)
+            .ToList();
 
-        if (discountLineItem == null)
+        if (matchingDiscountLines.Count == 0)
         {
             result.Messages.Add(new ResultMessage
             {
@@ -476,13 +638,24 @@ public class CheckoutDiscountService(
             return result;
         }
 
-        basket.LineItems.Remove(discountLineItem);
+        Discount? removedDiscount = null;
+        if (discountService != null)
+        {
+            removedDiscount = await discountService.GetByIdAsync(discountId, cancellationToken);
+        }
 
+        foreach (var lineItem in matchingDiscountLines)
+        {
+            basket.LineItems.Remove(lineItem);
+        }
+
+        var taxableShippingOverride = await ResolveTaxableShippingOverrideAsync(basket, cancellationToken);
         await checkoutService.Value.CalculateBasketAsync(new CalculateBasketParameters
         {
             Basket = basket,
             CountryCode = countryCode,
-            ShippingAmountOverride = basket.Shipping
+            ShippingAmountOverride = basket.Shipping,
+            TaxableShippingAmountOverride = taxableShippingOverride
         }, cancellationToken);
 
         // Recompute the full promotional discount set after removing a code.
@@ -490,6 +663,13 @@ public class CheckoutDiscountService(
         basket = refreshResult.ResultObject ?? basket;
         result.Messages.AddRange(refreshResult.Messages);
         basket.DateUpdated = DateTime.UtcNow;
+
+        if (removedDiscount != null)
+        {
+            await notificationPublisher.PublishAsync(
+                new DiscountCodeRemovedNotification(basket, removedDiscount),
+                cancellationToken);
+        }
 
         result.ResultObject = basket;
         return result;
@@ -512,15 +692,7 @@ public class CheckoutDiscountService(
             var session = await checkoutSessionService.GetSessionAsync(basket.Id, cancellationToken);
             hasSelectedShippingContext = session.SelectedShippingOptions.Count > 0;
 
-            foreach (var selection in session.SelectedShippingOptions.Values)
-            {
-                if (SelectionKeyExtensions.TryParse(selection, out var shippingOptionId, out _, out _) &&
-                    shippingOptionId.HasValue)
-                {
-                    selectedShippingOptionIds.Add(shippingOptionId.Value);
-                }
-            }
-
+            var populatedFromActiveGroups = false;
             if (hasSelectedShippingContext && !string.IsNullOrWhiteSpace(session.ShippingAddress.CountryCode))
             {
                 var groupingResult = await checkoutService.Value.GetOrderGroupsAsync(new GetOrderGroupsParameters
@@ -531,21 +703,43 @@ public class CheckoutDiscountService(
 
                 if (groupingResult.Success)
                 {
-                    var selectedGroupKeys = session.SelectedShippingOptions.Keys.ToHashSet();
+                    populatedFromActiveGroups = true;
 
-                    foreach (var group in groupingResult.Groups.Where(g => g.WarehouseId.HasValue))
+                    foreach (var group in groupingResult.Groups)
                     {
-                        if (!selectedGroupKeys.Contains(group.GroupId) &&
-                            (!group.WarehouseId.HasValue || !selectedGroupKeys.Contains(group.WarehouseId.Value)))
+                        var groupSelection = group.SelectedShippingOptionId;
+                        if (string.IsNullOrEmpty(groupSelection))
+                        {
+                            session.SelectedShippingOptions.TryGetValue(group.GroupId, out groupSelection);
+                        }
+                        if (string.IsNullOrEmpty(groupSelection) && group.WarehouseId.HasValue)
+                        {
+                            session.SelectedShippingOptions.TryGetValue(group.WarehouseId.Value, out groupSelection);
+                        }
+
+                        if (string.IsNullOrEmpty(groupSelection))
                         {
                             continue;
                         }
 
-                        foreach (var groupLineItem in group.LineItems)
+                        AddSelectedShippingOptionId(selectedShippingOptionIds, groupSelection);
+
+                        if (group.WarehouseId.HasValue)
                         {
-                            selectedWarehouseByLineItemId.TryAdd(groupLineItem.LineItemId, group.WarehouseId!.Value);
+                            foreach (var groupLineItem in group.LineItems)
+                            {
+                                selectedWarehouseByLineItemId.TryAdd(groupLineItem.LineItemId, group.WarehouseId.Value);
+                            }
                         }
                     }
+                }
+            }
+
+            if (!populatedFromActiveGroups)
+            {
+                foreach (var selection in session.SelectedShippingOptions.Values)
+                {
+                    AddSelectedShippingOptionId(selectedShippingOptionIds, selection);
                 }
             }
         }
@@ -559,13 +753,20 @@ public class CheckoutDiscountService(
             }
         }
 
+        var customerEmail = !string.IsNullOrWhiteSpace(basket.BillingAddress?.Email)
+            ? basket.BillingAddress.Email
+            : basket.ShippingAddress?.Email;
+
+        var storeCurrencyCode = await GetEffectiveStoreCurrencyCodeAsync(cancellationToken);
         var selectedShippingOptionsList = selectedShippingOptionIds.ToList();
         var context = new DiscountContext
         {
             CustomerId = basket.CustomerId,
+            CustomerEmail = customerEmail,
+            BasketId = basket.Id,
             SubTotal = basket.SubTotal,
             ShippingTotal = basket.Shipping,
-            CurrencyCode = _settings.StoreCurrencyCode,
+            CurrencyCode = storeCurrencyCode,
             ShippingAddress = basket.ShippingAddress,
             SelectedShippingOptionId = selectedShippingOptionsList.Count > 0
                 ? selectedShippingOptionsList[0]
@@ -594,6 +795,26 @@ public class CheckoutDiscountService(
             .GroupBy(li => li.Sku!, StringComparer.OrdinalIgnoreCase)
             .ToDictionary(group => group.Key, group => group.First(), StringComparer.OrdinalIgnoreCase);
 
+        // Batch-enrich any product line items missing persisted targeting metadata (e.g. legacy or UCP baskets)
+        var productsById = new Dictionary<Guid, Products.Models.Product>();
+        if (productService != null)
+        {
+            var missingMetadataProductIds = productLineItems
+                .Where(li => li.ProductId.HasValue &&
+                             (!li.ExtendedData.ContainsKey(Constants.ExtendedDataKeys.ProductRootId) ||
+                              !li.ExtendedData.ContainsKey(Constants.ExtendedDataKeys.CollectionIds) ||
+                              !li.ExtendedData.ContainsKey(Constants.ExtendedDataKeys.ProductTypeId)))
+                .Select(li => li.ProductId!.Value)
+                .Distinct()
+                .ToList();
+
+            if (missingMetadataProductIds.Count > 0)
+            {
+                var loadedProducts = await productService.GetVariantsByIds(missingMetadataProductIds, cancellationToken);
+                productsById = loadedProducts.ToDictionary(p => p.Id, p => p);
+            }
+        }
+
         // Convert basket line items to discount context line items (products and add-ons)
         foreach (var lineItem in basket.LineItems.Where(li =>
             li.LineItemType == LineItemType.Product || li.LineItemType == LineItemType.Addon))
@@ -616,8 +837,14 @@ public class CheckoutDiscountService(
                 }
             }
 
-            // Read product metadata from ExtendedData (for products) or parent (for add-ons).
+            // Read product metadata from ExtendedData (for products) or parent (for add-ons),
+            // falling back to DB-loaded product metadata when ExtendedData is incomplete.
             var metadataSource = isAddon && parentLineItem != null ? parentLineItem : lineItem;
+            Products.Models.Product? enrichedProduct = null;
+            if (metadataSource.ProductId.HasValue)
+            {
+                productsById.TryGetValue(metadataSource.ProductId.Value, out enrichedProduct);
+            }
 
             var resolvedWarehouseId = metadataSource.ExtendedData.TryGetValue(Constants.ExtendedDataKeys.WarehouseId, out var warehouseIdObj)
                 ? ParseGuid(warehouseIdObj)
@@ -647,24 +874,32 @@ public class CheckoutDiscountService(
                 }
             }
 
+            var resolvedProductRootId = metadataSource.ExtendedData.TryGetValue(Constants.ExtendedDataKeys.ProductRootId, out var rootIdObj)
+                ? ParseGuid(rootIdObj) ?? enrichedProduct?.ProductRootId ?? Guid.Empty
+                : enrichedProduct?.ProductRootId ?? Guid.Empty;
+
+            var resolvedProductTypeId = metadataSource.ExtendedData.TryGetValue(Constants.ExtendedDataKeys.ProductTypeId, out var typeIdObj)
+                ? ParseGuid(typeIdObj) ?? enrichedProduct?.ProductRoot?.ProductTypeId
+                : enrichedProduct?.ProductRoot?.ProductTypeId;
+
+            var resolvedCollectionIds = metadataSource.ExtendedData.TryGetValue(Constants.ExtendedDataKeys.CollectionIds, out var collectionIdsObj)
+                ? ParseGuidList(collectionIdsObj)
+                : enrichedProduct?.ProductRoot?.Collections?.Select(c => c.Id).ToList() ?? [];
+
+            var resolvedFilterIds = metadataSource.ExtendedData.TryGetValue(Constants.ExtendedDataKeys.FilterIds, out var filterIdsObj)
+                ? ParseGuidList(filterIdsObj)
+                : enrichedProduct?.Filters?.Select(f => f.Id).ToList() ?? [];
+
             var ctxLineItem = new DiscountContextLineItem
             {
                 LineItemId = lineItem.Id,
                 ProductId = lineItem.ProductId ?? parentLineItem?.ProductId ?? Guid.Empty,
-                ProductRootId = metadataSource.ExtendedData.TryGetValue(Constants.ExtendedDataKeys.ProductRootId, out var rootIdObj)
-                    ? ParseGuid(rootIdObj) ?? Guid.Empty
-                    : Guid.Empty,
-                ProductTypeId = metadataSource.ExtendedData.TryGetValue(Constants.ExtendedDataKeys.ProductTypeId, out var typeIdObj)
-                    ? ParseGuid(typeIdObj)
-                    : null,
+                ProductRootId = resolvedProductRootId,
+                ProductTypeId = resolvedProductTypeId,
                 SupplierId = resolvedSupplierId,
                 WarehouseId = resolvedWarehouseId,
-                CollectionIds = metadataSource.ExtendedData.TryGetValue(Constants.ExtendedDataKeys.CollectionIds, out var collectionIdsObj)
-                    ? ParseGuidList(collectionIdsObj)
-                    : [],
-                ProductFilterIds = metadataSource.ExtendedData.TryGetValue(Constants.ExtendedDataKeys.FilterIds, out var filterIdsObj)
-                    ? ParseGuidList(filterIdsObj)
-                    : [],
+                CollectionIds = resolvedCollectionIds,
+                ProductFilterIds = resolvedFilterIds,
                 Sku = lineItem.Sku ?? string.Empty,
                 Quantity = lineItem.Quantity,
                 UnitPrice = lineItem.Amount,
@@ -692,8 +927,9 @@ public class CheckoutDiscountService(
             .Where(li => li.LineItemType is LineItemType.Product or LineItemType.Custom or LineItemType.Addon)
             .ToDictionary(li => li.Id, li => li);
 
-        // Always store as FixedAmount since we pass the calculated money value, not the percentage.
-        // The original discount type/percentage is preserved in ExtendedData metadata for recalculation.
+        // Always store as FixedAmount with the exact engine-calculated dollar amount in DiscountValueType/DiscountValue
+        // so LineItemService honors BuyXGetY and sequentially stacked discount amounts without recomputing over full lines.
+        // Store the original rule display type/value under separate metadata keys.
         var lineItemDiscountType = DiscountValueType.FixedAmount;
 
         var metadata = new Dictionary<string, string>
@@ -702,8 +938,8 @@ public class CheckoutDiscountService(
             [Constants.ExtendedDataKeys.DiscountName] = discount.Name,
             [Constants.ExtendedDataKeys.DiscountCategory] = discount.Category.ToString(),
             [Constants.ExtendedDataKeys.ApplyAfterTax] = discount.ApplyAfterTax.ToString(),
-            [Constants.ExtendedDataKeys.DiscountValueType] = discount.ValueType.ToString(),
-            [Constants.ExtendedDataKeys.DiscountValue] = discount.Value.ToString(CultureInfo.InvariantCulture)
+            ["PromotionalDiscountValueType"] = discount.ValueType.ToString(),
+            ["PromotionalDiscountValue"] = discount.Value.ToString(CultureInfo.InvariantCulture)
         };
 
         if (!string.IsNullOrWhiteSpace(discountCode))
@@ -736,8 +972,9 @@ public class CheckoutDiscountService(
                     LineItems = basket.LineItems,
                     Amount = amount,
                     DiscountValueType = lineItemDiscountType,
-                    CurrencyCode = _settings.StoreCurrencyCode,
+                    CurrencyCode = GetEffectiveStoreCurrencyCodeSync(),
                     LinkedSku = basketLineItem.Sku,
+                    ParentLineItemId = basketLineItem.Id,
                     Name = discount.Name,
                     Reason = isAutomatic ? "Automatic discount" : discountCode,
                     ExtendedData = metadata
@@ -764,7 +1001,7 @@ public class CheckoutDiscountService(
                 LineItems = basket.LineItems,
                 Amount = amount,
                 DiscountValueType = lineItemDiscountType,
-                CurrencyCode = _settings.StoreCurrencyCode,
+                CurrencyCode = GetEffectiveStoreCurrencyCodeSync(),
                 LinkedSku = null,
                 Name = discount.Name,
                 Reason = isAutomatic ? "Automatic discount" : discountCode,
@@ -775,6 +1012,342 @@ public class CheckoutDiscountService(
         }
 
         return allErrors;
+    }
+
+    private decimal RoundCurrency(decimal amount, string currencyCode)
+    {
+        return currencyService != null
+            ? currencyService.Round(amount, currencyCode)
+            : Math.Round(amount, 2, MidpointRounding.AwayFromZero);
+    }
+
+    private void ApplyExistingNonPromotionalDiscounts(
+        Basket basket,
+        DiscountContext baseContext,
+        Dictionary<Guid, decimal> remainingLineTotals,
+        ref decimal runningSubTotal)
+    {
+        var nonPromoDiscounts = basket.LineItems
+            .Where(li => li.LineItemType == LineItemType.Discount &&
+                         !li.IsShippingDiscount() &&
+                         !li.ExtendedData.ContainsKey(Constants.ExtendedDataKeys.DiscountId))
+            .ToList();
+
+        if (nonPromoDiscounts.Count == 0)
+        {
+            return;
+        }
+
+        var productItems = basket.LineItems
+            .Where(li => li.LineItemType is LineItemType.Product or LineItemType.Custom or LineItemType.Addon)
+            .ToList();
+
+        foreach (var discountLine in nonPromoDiscounts)
+        {
+            var isLinked = !string.IsNullOrEmpty(discountLine.DependantLineItemSku) ||
+                           discountLine.GetParentLineItemId().HasValue;
+            var valueType = discountLine.ExtendedData.TryGetValue(Constants.ExtendedDataKeys.DiscountValueType, out var vtObj)
+                ? vtObj.UnwrapJsonElement()?.ToString()
+                : null;
+            var rawValue = 0m;
+            if (discountLine.ExtendedData.TryGetValue(Constants.ExtendedDataKeys.DiscountValue, out var valObj))
+            {
+                decimal.TryParse(valObj.UnwrapJsonElement()?.ToString(), NumberStyles.Number, CultureInfo.InvariantCulture, out rawValue);
+            }
+
+            if (isLinked)
+            {
+                var parentId = discountLine.GetParentLineItemId();
+                var target = parentId.HasValue
+                    ? productItems.FirstOrDefault(p => p.Id == parentId.Value)
+                    : productItems.FirstOrDefault(p =>
+                        string.Equals(p.Sku, discountLine.DependantLineItemSku, StringComparison.OrdinalIgnoreCase));
+
+                if (target == null || !remainingLineTotals.TryGetValue(target.Id, out var remaining) || remaining <= 0m)
+                {
+                    continue;
+                }
+
+                var lineTotal = RoundCurrency(target.Amount * target.Quantity, baseContext.CurrencyCode);
+                var discountAbs = valueType == nameof(DiscountValueType.Percentage)
+                    ? RoundCurrency(lineTotal * (rawValue / 100m), baseContext.CurrencyCode)
+                    : valueType == nameof(DiscountValueType.Free)
+                        ? lineTotal
+                        : Math.Abs(discountLine.Amount);
+
+                var capped = Math.Min(Math.Max(0m, discountAbs), remaining);
+                remainingLineTotals[target.Id] = Math.Max(0m, remaining - capped);
+                runningSubTotal = Math.Max(0m, runningSubTotal - capped);
+            }
+            else
+            {
+                var discountAbs = valueType == nameof(DiscountValueType.Percentage)
+                    ? RoundCurrency(baseContext.SubTotal * (rawValue / 100m), baseContext.CurrencyCode)
+                    : valueType == nameof(DiscountValueType.Free)
+                        ? baseContext.SubTotal
+                        : Math.Abs(discountLine.Amount);
+
+                var capped = Math.Min(Math.Max(0m, discountAbs), runningSubTotal);
+                runningSubTotal = Math.Max(0m, runningSubTotal - capped);
+            }
+        }
+    }
+
+    private DiscountContext CreateWorkingContext(
+        DiscountContext source,
+        decimal runningSubTotal,
+        decimal remainingShippingTotal,
+        Dictionary<Guid, decimal> remainingLineTotals,
+        DiscountCategory category)
+    {
+        var remainingLineSum = remainingLineTotals.Values.Sum();
+        var orderScale = category == DiscountCategory.AmountOffOrder &&
+                         remainingLineSum > 0m &&
+                         runningSubTotal < remainingLineSum
+            ? runningSubTotal / remainingLineSum
+            : 1m;
+
+        var workingItems = source.LineItems.Select(li =>
+        {
+            var baseRemaining = remainingLineTotals.GetValueOrDefault(li.LineItemId, Math.Max(0m, li.LineTotal));
+            var effectiveLineTotal = orderScale < 1m
+                ? RoundCurrency(baseRemaining * orderScale, source.CurrencyCode)
+                : baseRemaining;
+            var effectiveUnitPrice = li.Quantity > 0
+                ? effectiveLineTotal / li.Quantity
+                : 0m;
+
+            return new DiscountContextLineItem
+            {
+                LineItemId = li.LineItemId,
+                ProductId = li.ProductId,
+                ProductRootId = li.ProductRootId,
+                CollectionIds = li.CollectionIds,
+                ProductFilterIds = li.ProductFilterIds,
+                ProductTypeId = li.ProductTypeId,
+                SupplierId = li.SupplierId,
+                WarehouseId = li.WarehouseId,
+                Sku = li.Sku,
+                Quantity = li.Quantity,
+                UnitPrice = effectiveUnitPrice,
+                LineTotal = effectiveLineTotal,
+                IsTaxable = li.IsTaxable,
+                TaxRate = li.TaxRate,
+                IsAddon = li.IsAddon,
+                ParentLineItemId = li.ParentLineItemId
+            };
+        }).ToList();
+
+        return new DiscountContext
+        {
+            CustomerId = source.CustomerId,
+            CustomerEmail = source.CustomerEmail,
+            LineItems = workingItems,
+            SubTotal = runningSubTotal,
+            ShippingTotal = remainingShippingTotal,
+            CurrencyCode = source.CurrencyCode,
+            ShippingAddress = source.ShippingAddress,
+            SelectedShippingOptionId = source.SelectedShippingOptionId,
+            SelectedShippingOptionIds = source.SelectedShippingOptionIds,
+            CustomerSegmentIds = source.CustomerSegmentIds,
+            BasketId = source.BasketId,
+            AppliedDiscountIds = source.AppliedDiscountIds
+        };
+    }
+
+    private DiscountCalculationResult? CapCalculationResultToRemaining(
+        Discount discount,
+        DiscountCalculationResult calculationResult,
+        Dictionary<Guid, decimal> remainingLineTotals,
+        ref decimal runningSubTotal,
+        ref decimal remainingShippingTotal,
+        string currencyCode)
+    {
+        if (discount.Category is DiscountCategory.AmountOffProducts or DiscountCategory.BuyXGetY)
+        {
+            var cappedItems = new List<DiscountedLineItem>();
+            var appliedTotal = 0m;
+
+            foreach (var item in calculationResult.DiscountedLineItems)
+            {
+                var remaining = remainingLineTotals.GetValueOrDefault(item.LineItemId, 0m);
+                if (remaining <= 0m)
+                {
+                    continue;
+                }
+
+                var capped = RoundCurrency(
+                    Math.Min(Math.Max(0m, item.TotalDiscount), remaining),
+                    currencyCode);
+                if (capped <= 0m)
+                {
+                    continue;
+                }
+
+                remainingLineTotals[item.LineItemId] = Math.Max(0m, remaining - capped);
+                appliedTotal += capped;
+
+                var qty = Math.Max(1, item.DiscountedQuantity);
+                var perUnit = RoundCurrency(capped / qty, currencyCode);
+                cappedItems.Add(new DiscountedLineItem
+                {
+                    LineItemId = item.LineItemId,
+                    ProductId = item.ProductId,
+                    DiscountedQuantity = qty,
+                    DiscountPerUnit = perUnit,
+                    TotalDiscount = capped,
+                    OriginalUnitPrice = item.OriginalUnitPrice,
+                    DiscountedUnitPrice = Math.Max(0m, item.OriginalUnitPrice - perUnit)
+                });
+            }
+
+            appliedTotal = RoundCurrency(appliedTotal, currencyCode);
+            if (appliedTotal <= 0m)
+            {
+                return null;
+            }
+
+            runningSubTotal = Math.Max(0m, runningSubTotal - appliedTotal);
+            return new DiscountCalculationResult
+            {
+                Success = true,
+                Discount = discount,
+                DiscountedLineItems = cappedItems,
+                ProductDiscountAmount = appliedTotal,
+                TotalDiscountAmount = appliedTotal
+            };
+        }
+
+        if (discount.Category == DiscountCategory.AmountOffOrder)
+        {
+            var capped = RoundCurrency(
+                Math.Min(Math.Max(0m, calculationResult.OrderDiscountAmount), runningSubTotal),
+                currencyCode);
+            if (capped <= 0m)
+            {
+                return null;
+            }
+
+            runningSubTotal = Math.Max(0m, runningSubTotal - capped);
+            return new DiscountCalculationResult
+            {
+                Success = true,
+                Discount = discount,
+                OrderDiscountAmount = capped,
+                TotalDiscountAmount = capped
+            };
+        }
+
+        if (discount.Category == DiscountCategory.FreeShipping)
+        {
+            var capped = RoundCurrency(
+                Math.Min(Math.Max(0m, calculationResult.ShippingDiscountAmount), remainingShippingTotal),
+                currencyCode);
+            if (capped <= 0m)
+            {
+                return null;
+            }
+
+            remainingShippingTotal = Math.Max(0m, remainingShippingTotal - capped);
+            return new DiscountCalculationResult
+            {
+                Success = true,
+                Discount = discount,
+                ShippingDiscountAmount = capped,
+                TotalDiscountAmount = capped
+            };
+        }
+
+        return calculationResult;
+    }
+
+    private async Task<decimal?> ResolveTaxableShippingOverrideAsync(Basket basket, CancellationToken ct)
+    {
+        if (basket.TaxableShipping.HasValue)
+        {
+            return Math.Clamp(basket.TaxableShipping.Value, 0m, Math.Max(0m, basket.Shipping));
+        }
+
+        if (checkoutSessionService == null)
+        {
+            return null;
+        }
+
+        var session = await checkoutSessionService.GetSessionAsync(basket.Id, ct);
+        if (session.QuotedShippingCosts.Count == 0)
+        {
+            return null;
+        }
+
+        // Only override when quoted shipping costs include at least one tax-inclusive provider
+        if (!session.QuotedShippingCosts.Values.Any(q => q.RatesIncludeTax))
+        {
+            return null;
+        }
+
+        var taxableSum = session.QuotedShippingCosts.Values
+            .Where(q => !q.RatesIncludeTax)
+            .Sum(q => Math.Max(0m, q.Cost));
+
+        return Math.Clamp(taxableSum, 0m, Math.Max(0m, basket.Shipping));
+    }
+
+    private async Task<MerchelloSettings> GetEffectiveSettingsAsync(CancellationToken ct)
+    {
+        if (storeSettingsService == null)
+        {
+            return _settings;
+        }
+
+        try
+        {
+            var runtime = await storeSettingsService.GetRuntimeSettingsAsync(ct);
+            return runtime.Merchello ?? _settings;
+        }
+        catch
+        {
+            return _settings;
+        }
+    }
+
+    private async Task<string> GetEffectiveStoreCurrencyCodeAsync(CancellationToken ct)
+    {
+        if (storeSettingsService == null)
+        {
+            return _settings.StoreCurrencyCode;
+        }
+
+        try
+        {
+            var runtime = await storeSettingsService.GetRuntimeSettingsAsync(ct);
+            return string.IsNullOrWhiteSpace(runtime.Merchello.StoreCurrencyCode)
+                ? _settings.StoreCurrencyCode
+                : runtime.Merchello.StoreCurrencyCode;
+        }
+        catch
+        {
+            return _settings.StoreCurrencyCode;
+        }
+    }
+
+    private string GetEffectiveStoreCurrencyCodeSync()
+    {
+        if (storeSettingsService == null)
+        {
+            return _settings.StoreCurrencyCode;
+        }
+
+        try
+        {
+            var runtime = storeSettingsService.GetRuntimeSettings();
+            return string.IsNullOrWhiteSpace(runtime.Merchello.StoreCurrencyCode)
+                ? _settings.StoreCurrencyCode
+                : runtime.Merchello.StoreCurrencyCode;
+        }
+        catch
+        {
+            return _settings.StoreCurrencyCode;
+        }
     }
 
     private static decimal GetLineItemAmountForDiscount(
@@ -875,5 +1448,20 @@ public class CheckoutDiscountService(
         }
 
         return Task.FromResult<(bool, string?)>((true, null));
+    }
+
+    private static void AddSelectedShippingOptionId(HashSet<Guid> selectedShippingOptionIds, string selection)
+    {
+        if (SelectionKeyExtensions.TryParse(selection, out var shippingOptionId, out _, out _) &&
+            shippingOptionId.HasValue)
+        {
+            selectedShippingOptionIds.Add(shippingOptionId.Value);
+        }
+        else if (SelectionKeyExtensions.IsDynamicProvider(selection))
+        {
+            // Include sentinel Guid.Empty so FreeShipping AllowedShippingOptionIds checks
+            // fail closed when any active group in a multi-warehouse basket uses a dynamic carrier.
+            selectedShippingOptionIds.Add(Guid.Empty);
+        }
     }
 }

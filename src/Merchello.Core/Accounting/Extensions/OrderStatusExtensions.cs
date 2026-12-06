@@ -22,6 +22,7 @@ public static class OrderStatusExtensions
         OrderStatus.Completed => "Completed",
         OrderStatus.Cancelled => "Cancelled",
         OrderStatus.OnHold => "On Hold",
+        OrderStatus.FulfilmentFailed => "Fulfilment Failed",
         _ => "Unknown"
     };
 
@@ -31,6 +32,7 @@ public static class OrderStatusExtensions
     public static string ToCssClass(this OrderStatus status) => status switch
     {
         OrderStatus.Cancelled => "cancelled",
+        OrderStatus.FulfilmentFailed => "danger",
         OrderStatus.Shipped or OrderStatus.Completed => "shipped",
         _ => "unfulfilled"
     };

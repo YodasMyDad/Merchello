@@ -787,6 +787,133 @@ public class ShipmentServiceTests
         orderSummary.LineItems.Any(li => li.RemainingQuantity > 0).ShouldBeTrue();
     }
 
+    [Fact]
+    public async Task CreateShipmentAsync_DigitalLineItem_ReturnsError()
+    {
+        // Arrange
+        var dataBuilder = _fixture.CreateDataBuilder();
+        var warehouse = dataBuilder.CreateWarehouse("Digital Ship Warehouse", "GB");
+        var shippingOption = dataBuilder.CreateShippingOption("Standard", warehouse, fixedCost: 0m);
+        var invoice = dataBuilder.CreateInvoice(total: 25m);
+        var order = dataBuilder.CreateOrder(invoice, warehouse, shippingOption, OrderStatus.ReadyToFulfill);
+        var digitalItem = dataBuilder.CreateLineItem(
+            order,
+            product: null,
+            name: "Downloadable PDF",
+            quantity: 1,
+            amount: 25m,
+            extendedData: new Dictionary<string, object>
+            {
+                [Constants.ExtendedDataKeys.IsDigital] = true
+            });
+        await dataBuilder.SaveChangesAsync();
+        _fixture.DbContext.ChangeTracker.Clear();
+
+        // Act
+        var result = await _shipmentService.CreateShipmentAsync(new CreateShipmentParameters
+        {
+            OrderId = order.Id,
+            LineItems = new Dictionary<Guid, int> { { digitalItem.Id, 1 } }
+        });
+
+        // Assert
+        result.Success.ShouldBeFalse();
+        result.Messages.ShouldContain(m => m.Message!.Contains("cannot be shipped", StringComparison.OrdinalIgnoreCase));
+    }
+
+    [Fact]
+    public async Task CreateShipmentAsync_UnsafeTrackingUrl_ReturnsError()
+    {
+        // Arrange
+        var (order, lineItem, _, _) = await SeedOrderWithLineItemAsync(OrderStatus.ReadyToFulfill);
+
+        // Act
+        var result = await _shipmentService.CreateShipmentAsync(new CreateShipmentParameters
+        {
+            OrderId = order.Id,
+            LineItems = new Dictionary<Guid, int> { { lineItem.Id, 1 } },
+            Carrier = "UPS",
+            TrackingNumber = "1Z999",
+            TrackingUrl = "javascript:alert(1)"
+        });
+
+        // Assert
+        result.Success.ShouldBeFalse();
+        result.Messages.ShouldContain(m => m.Message!.Contains("http", StringComparison.OrdinalIgnoreCase));
+    }
+
+    [Fact]
+    public async Task CreateShipmentAsync_MarkAsShippedTrue_CreatesShippedShipmentAndUpdatesOrder()
+    {
+        // Arrange
+        var (order, lineItem, _, _) = await SeedOrderWithLineItemAsync(OrderStatus.ReadyToFulfill);
+
+        // Act
+        var result = await _shipmentService.CreateShipmentAsync(new CreateShipmentParameters
+        {
+            OrderId = order.Id,
+            LineItems = new Dictionary<Guid, int> { { lineItem.Id, lineItem.Quantity } },
+            Carrier = "DHL",
+            TrackingNumber = "DHL-999",
+            TrackingUrl = "https://track.dhl.com/DHL-999",
+            MarkAsShipped = true
+        });
+
+        // Assert
+        result.Success.ShouldBeTrue();
+        result.ResultObject.ShouldNotBeNull();
+        result.ResultObject.Status.ShouldBe(ShipmentStatus.Shipped);
+        result.ResultObject.ShippedDate.ShouldNotBeNull();
+
+        _fixture.DbContext.ChangeTracker.Clear();
+        var updatedOrder = await _fixture.DbContext.Orders.FirstAsync(o => o.Id == order.Id);
+        updatedOrder.Status.ShouldBe(OrderStatus.Shipped);
+    }
+
+    [Fact]
+    public async Task UpdateShipmentAsync_ClearTrackingAndDeliveryDate_ClearsFieldsAndRevertsDeliveredToShipped()
+    {
+        // Arrange
+        var (order, lineItem, _, _) = await SeedOrderWithLineItemAsync(OrderStatus.ReadyToFulfill);
+        var created = await _shipmentService.CreateShipmentAsync(new CreateShipmentParameters
+        {
+            OrderId = order.Id,
+            LineItems = new Dictionary<Guid, int> { { lineItem.Id, lineItem.Quantity } },
+            Carrier = "UPS",
+            TrackingNumber = "1Z123",
+            TrackingUrl = "https://track.ups.com/1Z123",
+            MarkAsShipped = true
+        });
+        created.Success.ShouldBeTrue();
+        var shipmentId = created.ResultObject!.Id;
+
+        var delivered = await _shipmentService.UpdateShipmentStatusAsync(new UpdateShipmentStatusParameters
+        {
+            ShipmentId = shipmentId,
+            NewStatus = ShipmentStatus.Delivered
+        });
+        delivered.Success.ShouldBeTrue();
+
+        // Act - explicitly clear carrier, tracking, URL, and actual delivery date
+        var updated = await _shipmentService.UpdateShipmentAsync(new UpdateShipmentParameters
+        {
+            ShipmentId = shipmentId,
+            Carrier = "",
+            TrackingNumber = "",
+            TrackingUrl = "",
+            ClearActualDeliveryDate = true
+        });
+
+        // Assert
+        updated.Success.ShouldBeTrue();
+        updated.ResultObject.ShouldNotBeNull();
+        updated.ResultObject.Carrier.ShouldBeNull();
+        updated.ResultObject.TrackingNumber.ShouldBeNull();
+        updated.ResultObject.TrackingUrl.ShouldBeNull();
+        updated.ResultObject.ActualDeliveryDate.ShouldBeNull();
+        updated.ResultObject.Status.ShouldBe(ShipmentStatus.Shipped);
+    }
+
     #endregion
 
     #region Helper Methods
