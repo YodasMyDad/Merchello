@@ -3765,7 +3765,9 @@ public class UCPProtocolAdapter : ICommerceProtocolAdapter
 
     private static string BuildAbsoluteUrl(string baseUrl, string pathOrUrl)
     {
-        if (Uri.TryCreate(pathOrUrl, UriKind.Absolute, out var abs))
+        if (Uri.TryCreate(pathOrUrl, UriKind.Absolute, out var abs) &&
+            (abs.Scheme.Equals(Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase) ||
+             abs.Scheme.Equals(Uri.UriSchemeHttp, StringComparison.OrdinalIgnoreCase)))
         {
             return abs.AbsoluteUri;
         }
