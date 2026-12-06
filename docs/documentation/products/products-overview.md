@@ -72,7 +72,7 @@ Control eligible shipping options per variant via `Product.ShippingRestrictionMo
 | `AllowList` | Restrict to `Product.AllowedShippingOptions` only |
 | `ExcludeList` | Base options minus `Product.ExcludedShippingOptions` |
 
-On the root, `AllowExternalCarrierShipping` (default `true`) controls whether dynamic carrier providers (UPS, FedEx) can quote for the product; when `false`, only flat-rate options apply.
+On the root, `AllowExternalCarrierShipping` (default `true`) controls whether dynamic carrier providers (UPS, FedEx, DHL Express, EasyPost, Shipmondo) can quote for the product; when `false`, only flat-rate options apply.
 
 ## Querying Products
 

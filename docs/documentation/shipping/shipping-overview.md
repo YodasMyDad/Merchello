@@ -9,6 +9,9 @@ Merchello supports flat-rate destination-based shipping and dynamic real-time ca
 | [Flat Rate](flat-rate-shipping.md) | `flat-rate` | Static (DB lookup) | No | Yes | No | Yes |
 | [FedEx](dynamic-shipping-providers.md#fedex) | `fedex` | Dynamic (REST API) | Yes | No | Yes | Yes |
 | [UPS](dynamic-shipping-providers.md#ups) | `ups` | Dynamic (REST API) | Yes | No | Yes | Yes |
+| [DHL Express](dynamic-shipping-providers.md#dhl-express) | `dhl` | Dynamic (REST API) | Yes | No | Yes | Yes |
+| [EasyPost](dynamic-shipping-providers.md#easypost) | `easypost` | Dynamic (Aggregator API) | Yes | No | Yes | Yes |
+| [Shipmondo](dynamic-shipping-providers.md#shipmondo) | `shipmondo` | Dynamic (Aggregator API) | Yes | No | Yes | Yes |
 
 - **Flat-rate providers** resolve pre-configured costs from `ShippingOption`, `ShippingCost`, weight tiers, and postcode rules with no external API calls.
 - **Dynamic providers** (`ConfigCapabilities.UsesLiveRates = true`) fetch live rates from carrier APIs using package weights, dimensions, and origin/destination addresses. They discover services dynamically per route (filtered and marked up via `WarehouseProviderConfig`) or by configured `ServiceType`.
@@ -62,7 +65,7 @@ Merchello keeps customer-facing rate quoting strictly separate from back-of-hous
 | ------- | ------------------------------ | ---------------------------------- |
 | Purpose | Checkout rates and delivery options | 3PL submission, status tracking, inventory sync |
 | Lifecycle | Checkout (before payment) | Post-payment order processing |
-| Built-in providers | Flat Rate, FedEx, UPS | ShipBob, Supplier Direct |
+| Built-in providers | Flat Rate, FedEx, UPS, DHL Express, EasyPost, Shipmondo | ShipBob, Supplier Direct |
 
 Never mix carrier quoting logic with warehouse submission logic. The only bridge is the inferred `ShippingServiceCategory` (`Standard`, `Express`, `Overnight`, `Economy`), which fulfilment providers map to their own shipping method names. See [Fulfilment Overview](../fulfilment/fulfilment-overview.md).
 

@@ -19,6 +19,17 @@ All 6 packages in a release line ship together in lockstep:
 - `Umbraco.Community.Merchello.AI` *(optional companion package for Umbraco.AI)*
 - `Umbraco.Community.Merchello.StarterSite` *(.NET project template)*
 
+### Highlights in `v2.0.0` & `v3.0.0`
+
+- **Self-hosted Light-DOM Lit checkout** (zero CDN dependencies, Razor `data-checkout-slot` extension points, 10 compiled IIFE payment adapters).
+- **10 built-in payment providers** — added **Mollie**, **Quickpay**, **Revolut**, and **Shop Pay** alongside Stripe, PayPal, Braintree, WorldPay, Amazon Pay, and Manual.
+- **6 built-in shipping providers** — added **DHL Express**, **EasyPost**, and **Shipmondo** alongside Flat Rate, FedEx, and UPS.
+- **4 built-in tax providers** — added **Stripe Tax** and **TaxJar** alongside Manual and Avalara AvaTax.
+- **Native Umbraco.AI companion package (`Umbraco.Community.Merchello.AI`)** — entity adapters, 11 permission-gated read-only Copilot tools across 5 scopes, and `MerchelloKnowledgeSet`.
+- **Store Modes (`Simple` vs `Advanced`) & Setup Wizard** (existing v1.x stores auto-stay in Advanced Mode).
+- **UCP `v2026-08-25`** — catalog search/lookup, carts, persistent sessions & idempotency, buyer consent, AP2 mandates, and RFC 9421 signing.
+- **Umbraco 18 (`v3.0.0`)** — native `Microsoft.AspNetCore.OpenApi`, `IEFCoreScope<T>`, culture- and segment-variant Element Type properties (`MerchelloPublishedElement` / `MerchelloVariantPublishedProperty`), and `@umbraco-cms/backoffice` v18.
+
 ---
 
 ## Step-by-Step Upgrade Checklist (`v1.0.x` → `v2.0.0`)
@@ -74,7 +85,7 @@ The built-in single-page checkout was rewritten from Alpine.js + CDN import maps
   - `OrderTermsHtmlExtensions.RenderOrderTermsText` now outputs `data-terms-key="{key}"` instead of Alpine `@click.prevent.stop`.
 - **If you built a custom checkout payment adapter:**
   - 22 legacy JS files under `/App_Plugins/Merchello/js/checkout/` were removed (`index.js`, `payment.js`, `single-page-analytics.js`, `adapters/adapter-interface.js`, `stores/*`, `components/*`, `services/*`, `utils/*`).
-  - The 9 built-in adapter URLs (`/App_Plugins/Merchello/js/checkout/adapters/{stripe,braintree,paypal,worldpay}-*.js`) remain at the same paths as compiled IIFE bundles, along with `analytics.js`, `confirmation.js`, and `post-purchase.js`.
+  - The 10 built-in adapter URLs (`/App_Plugins/Merchello/js/checkout/adapters/{stripe,braintree,paypal,worldpay,shoppay}-*.js`) are served at stable paths as compiled IIFE bundles, along with `analytics.js`, `confirmation.js`, and `post-purchase.js`.
   - Register custom adapters on `window.MerchelloPaymentAdapters` / `window.MerchelloExpressAdapters` (or via `window.MerchelloCheckout.registerAdapter` / `registerExpressAdapter`) instead of importing `adapter-interface.js` or reading `Alpine.store('checkout')`.
 - **Client JS globals:**
   - `window.MerchelloSinglePageAnalytics` was removed (subscribe via `window.MerchelloCheckout.on(...)`).

@@ -121,9 +121,9 @@ if (!result.Success) { /* inspect result.Messages */ }
 
 | Interface | Built-in Implementations |
 | --- | --- |
-| `IPaymentProvider` | Manual, Stripe, PayPal, Braintree, WorldPay, Amazon Pay (6) |
-| `IShippingProvider` | Flat Rate, UPS, FedEx (3) |
-| `ITaxProvider` | Manual, Avalara AvaTax (2) |
+| `IPaymentProvider` | Manual, Stripe, PayPal, Braintree, WorldPay, Amazon Pay, Mollie, Quickpay, Revolut, Shop Pay (10) |
+| `IShippingProvider` | Flat Rate, UPS, FedEx, DHL Express, EasyPost, Shipmondo (6) |
+| `ITaxProvider` | Manual, Avalara AvaTax, Stripe Tax, TaxJar (4) |
 | `IFulfilmentProvider` | ShipBob, Supplier Direct (2) |
 | `IExchangeRateProvider` | Frankfurter (ECB) |
 | `IAddressLookupProvider` | GetAddress.io |
