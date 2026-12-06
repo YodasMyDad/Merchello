@@ -9,7 +9,7 @@ Internal architectural reference verified against `src/`. For rules and coding s
 | `src/Merchello.Core` | Domain models, `MerchelloDbContext`, services, factories, providers, notifications, jobs (no web/ASP.NET UI coupling) |
 | `src/Merchello.Core.Sqlite` | SQLite EF Core migrations, `SqliteMigrationProvider` (enables WAL mode), `EFCoreSqliteComposer` |
 | `src/Merchello.Core.SqlServer` | SQL Server EF Core migrations, `SqlServerMigrationProvider`, `EFCoreSqlServerComposer` |
-| `src/Merchello` | Razor Class Library / NuGet host: `Startup.AddMerchello()` + modular `DependencyInjection/`, `MerchelloAuthorizationPolicies.SectionAccessMerchello`, controllers, Razor checkout/email views, SignalR presence hub, backoffice client (`Client/` â†’ `wwwroot/App_Plugins/Merchello/`) including zero-coupling `uaiEntityAdapter` manifests |
+| `src/Merchello` | Razor Class Library / NuGet host: `Startup.AddMerchello()` + modular `DependencyInjection/`, `MerchelloAuthorizationPolicies.SectionAccessMerchello`, controllers, Razor checkout/email views, SignalR presence hub, backoffice client (`Client/` → `wwwroot/App_Plugins/Merchello/`) including zero-coupling `uaiEntityAdapter` manifests |
 | `src/Merchello.AI` | Optional companion NuGet package (`Umbraco.Community.Merchello.AI`): native Umbraco.AI backend `IAIEntityAdapter`s, permission-gated read-only `AIToolBase` tools, `AIToolScopeBase` scopes, and `MerchelloKnowledgeSet` (auto-wired via `MerchelloAIComposer`) |
 | `src/Merchello.Site` | Example Umbraco v17 storefront & starter site template source (keeps inline package versions for `Merchello.StarterSite.Template`) |
 | `src/Merchello.ActionExamples` | Example `IMerchelloAction` plugin package (`Client/` + C#) |
@@ -33,7 +33,7 @@ builder.CreateUmbracoBuilder()
 ```
 - Modularized across `src/Merchello/DependencyInjection/MerchelloBuilderExtensions.*.cs` (`Configuration`, `Host`, `HttpClients`, `Services`, `BackgroundJobs`, `Notifications`) with an idempotency guard (`MerchelloRegistrationMarker`).
 - Registers `MerchelloDbContext` via `AddUmbracoDbContext` + `UseUmbracoDatabaseProvider`, dedicated `MerchelloAuthorizationPolicies.SectionAccessMerchello` authorization policy (requiring `Constants.Sections.Merchello`), collision-free OpenAPI operation IDs (`CustomOperationHandler` delegating to `UmbracoOperationId` on v17 / native `AddBackOfficeOpenApiDocument` on v18), 14 `IOptions<T>` sections, `MerchelloStartupFilter`, SignalR presence hubs (`MapMerchelloHubs()`), `"downloads"` rate limiter (30/min, queue 5), OpenAPI docs (`merchello`, `merchello-storefront`), 27 singleton domain factories, scoped services, 16 `BackgroundService` jobs, notification handlers, startup handlers (`RunMerchMigration`, `EnsureBuiltInPaymentProvidersHandler`, `InitializeMerchelloDataTypesHandler`), and optional content finders (`ProductContentFinder`, `CheckoutContentFinder` gated by `Merchello:EnableProductRendering` and `Merchello:EnableCheckout`).
-- **Layering:** `Controllers` (HTTP only, no `DbContext`, no business math) â†’ `Services` (business logic, `EFCoreScope`, RORO parameters, `CrudResult<T>`) â†’ `Factories` (stateless singletons; all entity creation).
+- **Layering:** `Controllers` (HTTP only, no `DbContext`, no business math) → `Services` (business logic, `EFCoreScope`, RORO parameters, `CrudResult<T>`) → `Factories` (stateless singletons; all entity creation).
 
 ## 2. Domain Model & Entity Relationships
 
@@ -44,16 +44,16 @@ builder.CreateUmbracoBuilder()
 - **Commerce & Accounting:** `Customer` `1:N` `Invoice`, `M:N` `CustomerSegment` (`CustomerSegmentMember` for manual segments; criteria evaluator for automated). `Invoice` `1:N` `Order` `1:N` `Shipment` (`N:1 Warehouse`). `Order` `1:N` `LineItem`. `Invoice` `1:N` `Payment` (`IdempotencyKey`, `WebhookEventId`), `Invoice` `1:N` `DownloadLink` (`N:1 LineItem, Customer`).
 - **Checkout & Marketing:** `Basket`, `AbandonedCheckout`, `Discount` `1:N` `DiscountUsage` (JSON `TargetRules`, `EligibilityRules`, `BuyXGetYConfig`, `FreeShippingConfig`), `UpsellRule` `1:N` `UpsellEvent`.
 - **Tax, Providers & Integrations:** `TaxGroup` `1:N` `TaxGroupRate`, `ShippingTaxOverride`, `ProviderConfiguration` (payment/shipping/tax/fulfilment/exchange/address settings; secrets encrypted via `IProviderSettingsProtector`), `FulfilmentSyncLog`, `FulfilmentWebhookLog`, `SavedPaymentMethod`, `WebhookSubscription`, `EmailConfiguration`, `OutboundDelivery` (unified `DeliveryType`: Webhook=0, Email=1), `SigningKey` (UCP ES256 keys), `MerchelloStore`.
-- **Planned / Scaffolded Tables (DB & models exist, services/API/UI unbuilt â€” see `docs/future/`):** `AuditTrailEntry`, `CustomerAddress`, `GiftCard`, `GiftCardTransaction`, `SearchProviderSetting`, `Return`, `ReturnLineItem`, `ReturnReason`, `Subscription`, `SubscriptionInvoice`.
+- **Planned / Scaffolded Tables (DB & models exist, services/API/UI unbuilt — see `docs/future/`):** `AuditTrailEntry`, `CustomerAddress`, `GiftCard`, `GiftCardTransaction`, `SearchProviderSetting`, `Return`, `ReturnLineItem`, `ReturnReason`, `Subscription`, `SubscriptionInvoice`.
 
 ### Product Routing & Stock Status
-- Root-level virtual routing (no Umbraco content nodes needed): `/{root-url}` (default variant) and `/{root-url}/{variant-url}` â†’ `ProductContentFinder` â†’ `MerchelloPublishedProduct` (`ContentType.Alias = "MerchelloProduct"`) â†’ `MerchelloProductController` â†’ `MerchelloProductViewModel`.
+- Root-level virtual routing (no Umbraco content nodes needed): `/{root-url}` (default variant) and `/{root-url}/{variant-url}` → `ProductContentFinder` → `MerchelloPublishedProduct` (`ContentType.Alias = "MerchelloProduct"`) → `MerchelloProductController` → `MerchelloProductViewModel`.
 - Rich text (TipTap): `@Model.ProductRoot.Description.ToTipTapHtml(RichTextRenderer)` resolves links, media, and blocks.
 - Stock status computed by backend: `InStock | LowStock | OutOfStock | Untracked` (`TrackStock = false` for digital/services/drop-ship).
 - Tracked stock lifecycle: Reserve (`Reserved += qty` when `Stock - Reserved >= qty`), Allocate on shipment (`Stock -= qty`, `Reserved -= qty`), Release on cancel (`Reserved -= qty`).
 
 ### Order Lifecycle & Invoice Source Tracking
-- Order statuses (`OrderStatus`): `Pending â†’ AwaitingStock â†’ ReadyToFulfill â†’ Processing â†’ PartiallyShipped / Shipped â†’ Completed`; any non-shipped/completed â†’ `Cancelled` or `OnHold`.
+- Order statuses (`OrderStatus`): `Pending → AwaitingStock → ReadyToFulfill → Processing → PartiallyShipped / Shipped → Completed`; any non-shipped/completed → `Cancelled` or `OnHold`.
 - `Invoice.Source` (`InvoiceSource`, `Constants.InvoiceSources`): `web` (default), `ucp`, `api`, `pos`, `draft` (`Manual` is legacy alias for `Draft`), `mobile`, `import`, `other`. Captures `DisplayName`, `SourceId`, `SourceName`, `ProtocolVersion`, `ProfileUri`, `SessionId`, `Metadata`, `RecordedAtUtc`. Query via `InvoiceQueryParameters.SourceType`.
 
 ## 3. Tax Architecture
@@ -61,31 +61,31 @@ builder.CreateUmbracoBuilder()
 ### Product Tax & `TaxGroupId` Flow
 ```text
 ProductRoot.TaxGroupId
- â†’ LineItemFactory.CreateFromProduct() (captures TaxGroupId + default TaxRate)
- â†’ Basket.LineItems
- â†’ CheckoutService.ResolveLineItemTaxRatesAsync() (ITaxService.GetApplicableRateAsync: State â†’ Country â†’ TaxGroup default)
- â†’ LineItemService.CalculateFromLineItems() â†’ ITaxCalculationService.CalculateOrderTax()
- â†’ Order.LineItems â†’ InvoiceService builds TaxableLineItem (TaxGroupId preserved)
- â†’ Active ITaxProvider.CalculateOrderTaxAsync() (maps TaxGroupId â†’ provider tax code, e.g. Avalara fallback P0000000)
+ → LineItemFactory.CreateFromProduct() (captures TaxGroupId + default TaxRate)
+ → Basket.LineItems
+ → CheckoutService.ResolveLineItemTaxRatesAsync() (ITaxService.GetApplicableRateAsync: State → Country → TaxGroup default)
+ → LineItemService.CalculateFromLineItems() → ITaxCalculationService.CalculateOrderTax()
+ → Order.LineItems → InvoiceService builds TaxableLineItem (TaxGroupId preserved)
+ → Active ITaxProvider.CalculateOrderTaxAsync() (maps TaxGroupId → provider tax code, e.g. Avalara fallback P0000000)
 ```
 Use `ITaxOrchestrationService.CalculateAsync()` to coordinate checkout and provider tax calculation; never call tax providers directly from controllers.
 
 ### Shipping Tax
-Always query `ITaxProviderManager.GetShippingTaxConfigurationAsync(countryCode, stateCode)` â†’ `ShippingTaxConfigurationResult`:
+Always query `ITaxProviderManager.GetShippingTaxConfigurationAsync(countryCode, stateCode)` → `ShippingTaxConfigurationResult`:
 
 | `ShippingTaxMode` | `Rate` | Behavior |
 | --- | --- | --- |
 | `NotTaxed` | `0m` | Shipping explicitly not taxed |
-| `FixedRate` | `decimal` (0â€“100) | Apply returned fixed rate |
+| `FixedRate` | `decimal` (0–100) | Apply returned fixed rate |
 | `Proportional` | `null` | `ITaxCalculationService.CalculateProportionalShippingTax()`: `shippingAmount * (lineItemTax / taxableSubtotal)` (EU/UK VAT compliant) |
 | `ProviderCalculated` | `null` | Authoritative external provider calculates from full order context; centralized fallback uses proportional |
 
 **`ManualTaxProvider` 5-tier priority:**
-1. Regional `ShippingTaxOverride` with `ShippingTaxGroupId == null` â†’ `NotTaxed`
-2. Regional `ShippingTaxOverride` with `ShippingTaxGroupId` set â†’ `FixedRate`
-3. Global `isShippingTaxable == false` â†’ `NotTaxed`
-4. Global `isShippingTaxable == true` + `shippingTaxGroupId` â†’ `FixedRate`
-5. Global `isShippingTaxable == true` + no group â†’ `Proportional`
+1. Regional `ShippingTaxOverride` with `ShippingTaxGroupId == null` → `NotTaxed`
+2. Regional `ShippingTaxOverride` with `ShippingTaxGroupId` set → `FixedRate`
+3. Global `isShippingTaxable == false` → `NotTaxed`
+4. Global `isShippingTaxable == true` + `shippingTaxGroupId` → `FixedRate`
+5. Global `isShippingTaxable == true` + no group → `Proportional`
 
 Required entry points: `CheckoutService.CalculateBasketAsync()`, `StorefrontContextService.GetDisplayContextAsync()`, and invoice shipping tax recalculation (`InvoiceService` / `InvoiceEditService`).
 
@@ -95,19 +95,19 @@ Required entry points: `CheckoutService.CalculateBasketAsync()`, `StorefrontCont
 Changing display currency updates the customer cookie (`Constants.Cookies.Currency`, 30-day expiry; auto-mapped from country via `ICountryCurrencyMappingService`, 80+ mappings) and `basket.Currency`/`CurrencySymbol`, **never** `basket.Total`/`SubTotal`/`Tax`/`Shipping`.
 
 ### Rate Direction (Non-Negotiable)
-Rates are stored as **presentment-to-store** (e.g., `1.25` means `1 GBP = 1.25 USD`), while `StorefrontDisplayContext.ExchangeRate` is **store-to-presentment** (e.g., `0.80` for `USD â†’ GBP`):
+Rates are stored as **presentment-to-store** (e.g., `1.25` means `1 GBP = 1.25 USD`), while `StorefrontDisplayContext.ExchangeRate` is **store-to-presentment** (e.g., `0.80` for `USD → GBP`):
 
 | Context | Formula | API |
 | --- | --- | --- |
-| UI Display (product/cart) | `NET * (1 + taxRate/100) [if DisplayPricesIncTax] * displayExchangeRate` â†’ `ICurrencyService.Round()` | `GetDisplayPriceAsync()`, `GetDisplayLineItemTotal()`, `GetDisplayAmounts()` |
+| UI Display (product/cart) | `NET * (1 + taxRate/100) [if DisplayPricesIncTax] * displayExchangeRate` → `ICurrencyService.Round()` | `GetDisplayPriceAsync()`, `GetDisplayLineItemTotal()`, `GetDisplayAmounts()` |
 | Checkout / Invoice Creation | `Round(storeAmount / pricingQuote.Rate, presentmentCurrency)` | `InvoiceService.CreateOrderFromBasketAsync()` (`ConvertToPresentmentCurrency`) |
 | Reporting (`*InStoreCurrency`) | `Round(presentmentAmount * pricingQuote.Rate, storeCurrency)` | Locked on `Invoice`, `Order`, `LineItem` |
 
-- **Worked example (USD store, UK customer, 20% VAT, storeâ†’presentment = 0.80, presentmentâ†’store = 1.25):**
-  - Product DB price: `$100` NET â†’ display inc tax: `$100 * 1.20 * 0.80 = Â£96.00`.
+- **Worked example (USD store, UK customer, 20% VAT, store→presentment = 0.80, presentment→store = 1.25):**
+  - Product DB price: `$100` NET → display inc tax: `$100 * 1.20 * 0.80 = £96.00`.
   - Basket stored: `SubTotal=$100, Tax=$20, Total=$120` (USD).
-  - Invoice creation locks `PricingExchangeRate=1.25`, `PricingExchangeRateSource="frankfurter"`, `PricingExchangeRateTimestampUtc`: `Invoice.Total = $120 / 1.25 = Â£96.00`, `Invoice.TotalInStoreCurrency = Â£96 * 1.25 = $120.00`.
-  - Payment provider charges `Â£96.00` (using `ICurrencyService.ToMinorUnits` â€” respects currency decimals: JPY=0, BHD=3, default=2). **Never charge from display amounts.**
+  - Invoice creation locks `PricingExchangeRate=1.25`, `PricingExchangeRateSource="frankfurter"`, `PricingExchangeRateTimestampUtc`: `Invoice.Total = $120 / 1.25 = £96.00`, `Invoice.TotalInStoreCurrency = £96 * 1.25 = $120.00`.
+  - Payment provider charges `£96.00` (using `ICurrencyService.ToMinorUnits` — respects currency decimals: JPY=0, BHD=3, default=2). **Never charge from display amounts.**
 
 ### `StorefrontDisplayContext` (`src/Merchello.Core/Storefront/Models/StorefrontDisplayContext.cs`)
 `CurrencyCode`, `CurrencySymbol`, `DecimalPlaces`, `ExchangeRate`, `StoreCurrencyCode`, `DisplayPricesIncTax`, `TaxCountryCode`, `TaxRegionCode`, `IsShippingTaxable`, `ShippingTaxRate`, `ShippingTaxMode` (default `ProviderCalculated`). Built by `IStorefrontContextService.GetDisplayContextAsync()`.
@@ -119,7 +119,7 @@ Rates are stored as **presentment-to-store** (e.g., `1.25` means `1 GBP = 1.25 U
 - **AbandonedCheckout:** `CurrencyCode`, `CurrencySymbol`, `BasketTotal` (customer display currency), `BasketTotalInStoreCurrency` (canonical store currency for analytics/totals).
 
 ### Enterprise Multi-Currency Guardrails
-- **Runtime store currency:** Always resolve store currency from `IMerchelloStoreSettingsService.GetRuntimeSettings().Merchello.StoreCurrencyCode` (with `IOptions<MerchelloSettings>` fallback) â€” never assume static startup `StoreCurrencyCode` when backoffice store settings can change at runtime.
+- **Runtime store currency:** Always resolve store currency from `IMerchelloStoreSettingsService.GetRuntimeSettings().Merchello.StoreCurrencyCode` (with `IOptions<MerchelloSettings>` fallback) — never assume static startup `StoreCurrencyCode` when backoffice store settings can change at runtime.
 - **Payment currency validation & settlement backfill:** `PaymentService.RecordPaymentAsync()` fails closed when `CurrencyCode != invoice.CurrencyCode`, and on duplicate `TransactionId` backfills missing settlement (`SettlementCurrencyCode`, `SettlementExchangeRate`, `SettlementAmount`, `SettlementExchangeRateSource`) and risk fields. `CalculatePaymentStatus()` never sums raw foreign `Payment.Amount` into store totals when `AmountInStoreCurrency` is null.
 - **Provider currency quirks:** Stripe multiplies `UGX`/`ISK` whole units by `100` and rounds 3-decimal currencies (`BHD`/`JOD`/`KWD`/`OMR`/`TND`) to the nearest `10` minor units; PayPal treats `HUF`/`TWD` (plus `JPY`/`KRW`) as zero-decimal; Braintree routes multi-currency merchant accounts via `merchantAccountIdsByCurrency` and fails closed on unmapped currencies; WorldPay requires `currencyCode` for partial capture/refund and parses webhook `exponent`.
 - **Unpaid invoice currency invalidation:** `BasketMatchesInvoice` rejects reusing an unpaid invoice when `basket.Currency != invoice.CurrencyCode`. Checkout entry points sync `basket.Currency` from `IStorefrontContextService.GetCurrencyContextAsync()` before invoice lookup/creation.
@@ -128,19 +128,19 @@ Rates are stored as **presentment-to-store** (e.g., `1.25` means `1 GBP = 1.25 U
 
 ```text
 Basket (store currency)
- â†’ IOrderGroupingStrategy.GroupItemsAsync() (warehouse priority â†’ service region â†’ stock; shipping exclusions split groups)
- â†’ Flat-rate (ShippingCostResolver: State â†’ Country â†’ * â†’ FixedCost) + Dynamic quotes (IShippingQuoteService)
- â†’ Customer selects shipping (SelectionKey: "so:{guid}" | "dyn:{provider}:{serviceCode}")
- â†’ Invoice (1, rate locked) â†’ Orders (1/group, quoted rate honored) â†’ Shipments (1+/order)
+ → IOrderGroupingStrategy.GroupItemsAsync() (warehouse priority → service region → stock; shipping exclusions split groups)
+ → Flat-rate (ShippingCostResolver: State → Country → * → FixedCost) + Dynamic quotes (IShippingQuoteService)
+ → Customer selects shipping (SelectionKey: "so:{guid}" | "dyn:{provider}:{serviceCode}")
+ → Invoice (1, rate locked) → Orders (1/group, quoted rate honored) → Shipments (1+/order)
 ```
 
 - **Service regions:** no regions = serves everywhere; `(US, null, Exclude=false)` = all US; `(US, HI, Exclude=true)` = excludes Hawaii; state-specific overrides country.
 - **Packages:** `ProductRoot.DefaultPackageConfigurations` inherited by variants unless `Product.PackageConfigurations` overrides (`WeightKg`, `LengthCm?`, `WidthCm?`, `HeightCm?`); `Product.HsCode` per variant.
 - **Checkout Frontend Asset Pipeline:** Vite writes to `src/Merchello/wwwroot/App_Plugins/Merchello/` (`emptyOutDir: true`) and copies `Client/public/` verbatim:
-  - `Client/public/js/checkout/*` â†’ `/App_Plugins/Merchello/js/checkout/*` (stable unhashed runtime URLs)
-  - `Client/public/img/*` â†’ `/App_Plugins/Merchello/img/*`
-  - `Client/src/*` â†’ hashed backoffice bundle (`merchello.js` + chunks)
-  - `Styles/checkout.css` â†’ Tailwind build â†’ `/App_Plugins/Merchello/css/checkout.css`
+  - `Client/public/js/checkout/*` → `/App_Plugins/Merchello/js/checkout/*` (stable unhashed runtime URLs)
+  - `Client/public/img/*` → `/App_Plugins/Merchello/img/*`
+  - `Client/src/*` → hashed backoffice bundle (`merchello.js` + chunks)
+  - `Styles/checkout.css` → Tailwind build → `/App_Plugins/Merchello/css/checkout.css`
 
 ## 6. Configuration Sections (`Startup.cs`)
 
