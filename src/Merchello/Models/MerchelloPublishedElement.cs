@@ -1,9 +1,11 @@
+using Umbraco.Cms.Core.Models;
 using Umbraco.Cms.Core.Models.PublishedContent;
 
 namespace Merchello.Models;
 
 /// <summary>
 /// Standalone IPublishedElement implementation backed by Umbraco's <see cref="RawValueProperty"/>
+/// (and <see cref="MerchelloVariantPublishedProperty"/> for variant property types)
 /// for converting stored Merchello product Element Type JSON data through Umbraco value converters.
 /// </summary>
 internal sealed class MerchelloPublishedElement : IPublishedElement
@@ -23,7 +25,9 @@ internal sealed class MerchelloPublishedElement : IPublishedElement
         foreach (var propertyType in contentType.PropertyTypes)
         {
             sourceValues.TryGetValue(propertyType.Alias, out var sourceValue);
-            _properties[propertyType.Alias] = new RawValueProperty(propertyType, this, sourceValue!, previewing);
+            _properties[propertyType.Alias] = propertyType.Variations == ContentVariation.Nothing
+                ? new RawValueProperty(propertyType, this, sourceValue!, previewing)
+                : new MerchelloVariantPublishedProperty(propertyType, this, sourceValue, previewing);
         }
     }
 
