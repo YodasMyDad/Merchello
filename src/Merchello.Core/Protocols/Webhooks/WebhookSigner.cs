@@ -43,8 +43,8 @@ public class WebhookSigner(
         }
         else
         {
-            var key = await keyStore.GetEcdsaPrivateKeyAsync(keyId, ct);
-            signatureBytes = key.SignData(signingInputBytes, HashAlgorithmName.SHA256);
+            using var key = await keyStore.GetEcdsaPrivateKeyAsync(keyId, ct);
+            signatureBytes = key.SignData(signingInputBytes, HashAlgorithmName.SHA256, DSASignatureFormat.IeeeP1363FixedFieldConcatenation);
         }
 
         var signatureBase64 = Base64UrlEncode(signatureBytes);
@@ -138,10 +138,10 @@ public class WebhookSigner(
                 return false;
             }
 
-            // Verify crit contains "b64" per RFC 7797 section 3
-            if (!header.TryGetValue("crit", out var critObj) || !HasCritEntry(critObj, "b64"))
+            // Verify crit contains ONLY recognized extensions ("b64") per RFC 7515 §4.1.11 and RFC 7797 §3
+            if (!header.TryGetValue("crit", out var critObj) || !ValidateCritEntries(critObj, "b64"))
             {
-                logger.LogWarning("JWS header missing 'crit' claim containing 'b64'");
+                logger.LogWarning("JWS header missing or unsupported 'crit' claim (only 'b64' is supported)");
                 return false;
             }
 
@@ -153,7 +153,7 @@ public class WebhookSigner(
             var signingInputBytes = Encoding.UTF8.GetBytes(signingInput);
             var signatureBytes = Base64UrlDecode(signatureBase64);
 
-            return ecdsa.VerifyData(signingInputBytes, signatureBytes, HashAlgorithmName.SHA256);
+            return ecdsa.VerifyData(signingInputBytes, signatureBytes, HashAlgorithmName.SHA256, DSASignatureFormat.IeeeP1363FixedFieldConcatenation);
         }
         catch (Exception ex)
         {
@@ -162,30 +162,49 @@ public class WebhookSigner(
         }
     }
 
-    private static bool HasCritEntry(object? critObj, string requiredEntry)
+    private static bool ValidateCritEntries(object? critObj, string requiredEntry)
     {
+        var foundRequired = false;
+
         if (critObj is JsonElement element)
         {
-            if (element.ValueKind != JsonValueKind.Array)
+            if (element.ValueKind != JsonValueKind.Array || element.GetArrayLength() == 0)
             {
                 return false;
             }
 
             foreach (var item in element.EnumerateArray())
             {
-                if (item.ValueKind == JsonValueKind.String &&
-                    string.Equals(item.GetString(), requiredEntry, StringComparison.Ordinal))
+                if (item.ValueKind != JsonValueKind.String)
                 {
-                    return true;
+                    return false;
                 }
+
+                var entry = item.GetString();
+                if (!string.Equals(entry, requiredEntry, StringComparison.Ordinal))
+                {
+                    return false;
+                }
+
+                foundRequired = true;
             }
 
-            return false;
+            return foundRequired;
         }
 
         if (critObj is IEnumerable<string> entries)
         {
-            return entries.Any(entry => string.Equals(entry, requiredEntry, StringComparison.Ordinal));
+            foreach (var entry in entries)
+            {
+                if (!string.Equals(entry, requiredEntry, StringComparison.Ordinal))
+                {
+                    return false;
+                }
+
+                foundRequired = true;
+            }
+
+            return foundRequired;
         }
 
         return false;
@@ -193,9 +212,16 @@ public class WebhookSigner(
 
     private static ECDsa ConvertJwkToEcdsa(JsonWebKey jwk)
     {
-        if (jwk.Kty != "EC" || jwk.Crv != "P-256")
+        if (!string.Equals(jwk.Kty, "EC", StringComparison.OrdinalIgnoreCase) ||
+            !string.Equals(jwk.Crv, "P-256", StringComparison.OrdinalIgnoreCase))
         {
             throw new ArgumentException($"Unsupported key type/curve: {jwk.Kty}/{jwk.Crv}");
+        }
+
+        if (!JwkThumbprintHelper.TryBase64UrlDecode(jwk.X ?? string.Empty, out var xBytes) ||
+            !JwkThumbprintHelper.TryBase64UrlDecode(jwk.Y ?? string.Empty, out var yBytes))
+        {
+            throw new ArgumentException("Invalid base64url JWK coordinates");
         }
 
         return ECDsa.Create(new ECParameters
@@ -203,26 +229,22 @@ public class WebhookSigner(
             Curve = ECCurve.NamedCurves.nistP256,
             Q = new ECPoint
             {
-                X = Base64UrlDecode(jwk.X!),
-                Y = Base64UrlDecode(jwk.Y!)
+                X = xBytes,
+                Y = yBytes
             }
         });
     }
 
     private static string Base64UrlEncode(byte[] input)
-    {
-        var base64 = Convert.ToBase64String(input);
-        return base64.Replace('+', '-').Replace('/', '_').TrimEnd('=');
-    }
+        => JwkThumbprintHelper.Base64UrlEncode(input);
 
     private static byte[] Base64UrlDecode(string input)
     {
-        var padded = input.Replace('-', '+').Replace('_', '/');
-        switch (padded.Length % 4)
+        if (!JwkThumbprintHelper.TryBase64UrlDecode(input, out var bytes))
         {
-            case 2: padded += "=="; break;
-            case 3: padded += "="; break;
+            throw new FormatException("Invalid Base64Url encoding.");
         }
-        return Convert.FromBase64String(padded);
+
+        return bytes;
     }
 }

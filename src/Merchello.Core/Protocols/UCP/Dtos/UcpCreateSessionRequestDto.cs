@@ -1,9 +1,10 @@
+using System.Text.Json;
 using System.Text.Json.Serialization;
 
 namespace Merchello.Core.Protocols.UCP.Dtos;
 
 /// <summary>
-/// UCP Create Checkout Session request per UCP spec.
+/// Request payload for POST /api/v1/checkout-sessions per UCP v2026-08-25 checkout.json.
 /// </summary>
 public class UcpCreateSessionRequestDto
 {
@@ -16,11 +17,23 @@ public class UcpCreateSessionRequestDto
     [JsonPropertyName("buyer")]
     public UcpBuyerInfoDto? Buyer { get; set; }
 
+    [JsonPropertyName("context")]
+    public UcpCartContextDto? Context { get; set; }
+
+    [JsonPropertyName("signals")]
+    public UcpCartSignalsDto? Signals { get; set; }
+
+    [JsonPropertyName("attribution")]
+    public JsonElement? Attribution { get; set; }
+
     [JsonPropertyName("discounts")]
     public UcpDiscountsRequestDto? Discounts { get; set; }
 
     [JsonPropertyName("fulfillment")]
     public UcpFulfillmentRequestDto? Fulfillment { get; set; }
+
+    [JsonPropertyName("payment")]
+    public UcpPaymentRequestDto? Payment { get; set; }
 
     [JsonPropertyName("cart_id")]
     public string? CartId { get; set; }

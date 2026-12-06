@@ -43,6 +43,22 @@ internal static partial class MerchelloBuilderExtensions
                     QueueLimit = 5
                 });
             });
+
+            options.AddPolicy("ucp", httpContext =>
+            {
+                var agentHeader = httpContext.Request.Headers["UCP-Agent"].FirstOrDefault();
+                var partitionKey = !string.IsNullOrWhiteSpace(agentHeader)
+                    ? $"ucp-agent:{agentHeader}"
+                    : $"ucp-ip:{httpContext.Connection.RemoteIpAddress?.ToString() ?? "unknown"}";
+
+                return RateLimitPartition.GetFixedWindowLimiter(partitionKey, _ => new FixedWindowRateLimiterOptions
+                {
+                    PermitLimit = 120,
+                    Window = TimeSpan.FromMinutes(1),
+                    QueueProcessingOrder = QueueProcessingOrder.OldestFirst,
+                    QueueLimit = 10
+                });
+            });
         });
 
         // Keep Merchello middleware registration internal once the host has opted in.

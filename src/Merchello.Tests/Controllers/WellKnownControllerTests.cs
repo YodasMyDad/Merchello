@@ -18,7 +18,7 @@ namespace Merchello.Tests.Controllers;
 public class WellKnownControllerTests
 {
     [Fact]
-    public async Task GetUcpTestAgentProfile_ReturnsProfileWithSigningKeysAndCapabilities()
+    public async Task GetUcpTestAgentProfile_ReturnsV20260825ProfileWithKeysAndMapCapabilities()
     {
         var protocolManagerMock = new Mock<ICommerceProtocolManager>();
         var signingKeyStoreMock = new Mock<ISigningKeyStore>();
@@ -42,7 +42,7 @@ public class WellKnownControllerTests
             ManifestCacheDurationMinutes = 60,
             Ucp = new UcpSettings
             {
-                Version = "2026-01-23",
+                Version = ProtocolVersions.CurrentUcpVersion,
                 Capabilities = new UcpCapabilitySettings
                 {
                     Checkout = true,
@@ -77,14 +77,13 @@ public class WellKnownControllerTests
         profile.Name.ShouldNotBeNull();
         profile.Name.ShouldContain("agent-test");
         profile.Ucp.ShouldNotBeNull();
-        profile.Ucp.Version.ShouldBe("2026-01-23");
+        profile.Ucp.Version.ShouldBe(ProtocolVersions.CurrentUcpVersion);
         profile.Ucp.Capabilities.ShouldNotBeNull();
-        profile.Ucp.Capabilities.Count.ShouldBeGreaterThan(0);
-        profile.Ucp.Capabilities.Select(x => x.Name).ShouldContain(UcpCapabilityNames.Checkout);
-        profile.Ucp.Capabilities.Select(x => x.Name).ShouldContain(UcpCapabilityNames.Order);
-        profile.SigningKeys.ShouldNotBeNull();
-        profile.SigningKeys.Count.ShouldBe(1);
-        profile.SigningKeys[0].Kid.ShouldBe("key-1");
+        profile.Ucp.Capabilities.ContainsKey(UcpCapabilityNames.Checkout).ShouldBeTrue();
+        profile.Ucp.Capabilities.ContainsKey(UcpCapabilityNames.Order).ShouldBeTrue();
+        profile.Keys.ShouldNotBeNull();
+        profile.Keys.Count.ShouldBe(1);
+        profile.Keys[0].Kid.ShouldBe("key-1");
 
         controller.Response.Headers.CacheControl.ToString().ShouldBe("no-store");
     }
@@ -103,7 +102,7 @@ public class WellKnownControllerTests
 
         var result = await controller.GetUcpTestAgentProfile("agent-test", CancellationToken.None);
 
-        result.ShouldBeOfType<NotFoundResult>();
+        result.ShouldBeOfType<NotFoundObjectResult>();
     }
 
     [Fact]

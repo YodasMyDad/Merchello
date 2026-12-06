@@ -1,36 +1,37 @@
 using Merchello.Core.Protocols;
 using Merchello.Core.Protocols.Interfaces;
 using Merchello.Middleware;
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.RateLimiting;
 
 namespace Merchello.Controllers;
 
 /// <summary>
-/// UCP Orders API controller.
-/// Exposes order operations per UCP spec.
+/// UCP v2026-08-25 Orders API controller.
 /// </summary>
 [ApiController]
 [Route("api/v1/orders")]
+[AllowAnonymous]
+[EnableRateLimiting("ucp")]
 public class UcpOrdersController(
     ICommerceProtocolManager protocolManager) : ControllerBase
 {
-    /// <summary>
-    /// Retrieves an order by ID.
-    /// </summary>
     [HttpGet("{orderId}")]
     [Produces("application/json")]
     [ProducesResponseType(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status401Unauthorized)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
     public async Task<IActionResult> GetOrder(string orderId, CancellationToken ct)
     {
-        // Ensure adapters are loaded (triggers ExtensionManager discovery on first call)
         await protocolManager.GetAdaptersAsync(ct);
 
         var adapter = protocolManager.GetAdapter(ProtocolAliases.Ucp);
         if (adapter == null)
         {
-            return NotFound(new { error = "UCP protocol not available" });
+            return NotFound(new { code = ProtocolErrorCodes.NotFound, content = "UCP protocol is not available." });
         }
 
         var agent = AgentAuthenticationMiddleware.GetAgentIdentity(HttpContext);
@@ -38,13 +39,14 @@ public class UcpOrdersController(
 
         if (response.Success)
         {
-            return Ok(response.Data);
+            return StatusCode(response.StatusCode, response.Data);
         }
 
         return StatusCode(response.StatusCode, new
         {
-            error = response.Error?.Code,
-            message = response.Error?.Message
+            code = response.Error?.Code ?? ProtocolErrorCodes.BadRequest,
+            content = response.Error?.Message ?? "Request failed.",
+            continue_url = response.Error?.ContinueUrl
         });
     }
 }

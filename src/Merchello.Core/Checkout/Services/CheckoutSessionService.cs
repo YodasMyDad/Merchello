@@ -3,24 +3,32 @@ using Merchello.Core.Checkout.Models;
 using Merchello.Core.Checkout.Services.Interfaces;
 using Merchello.Core.Checkout.Services.Parameters;
 using Merchello.Core.Locality.Models;
+using Merchello.Core.Protocols;
+using Merchello.Core.Protocols.Models;
+using Merchello.Core.Protocols.Services.Interfaces;
 using Merchello.Core.Upsells.Models;
 using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Http.Features;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 
 namespace Merchello.Core.Checkout.Services;
 
 /// <summary>
-/// Manages checkout session state in HttpContext.Session.
+/// Manages checkout session state in HttpContext.Session for browser shoppers,
+/// and seamlessly persists via <see cref="IProtocolSessionStore"/> for stateless protocol requests (e.g., UCP).
 /// </summary>
 public class CheckoutSessionService(
     IHttpContextAccessor httpContextAccessor,
     IOptions<CheckoutSettings> checkoutSettings,
-    ILogger<CheckoutSessionService> logger) : ICheckoutSessionService
+    ILogger<CheckoutSessionService> logger,
+    IProtocolSessionStore? protocolSessionStore = null) : ICheckoutSessionService
 {
     private readonly CheckoutSettings _settings = checkoutSettings.Value;
 
     private const string SessionKeyPrefix = "MerchelloCheckout_";
+    private const string AgentIdentityItemKey = "Merchello.AgentIdentity";
+    private const string ProtocolSessionCacheItemKey = "merchello:ProtocolCheckoutSessions";
 
     private static readonly JsonSerializerOptions JsonOptions = new()
     {
@@ -28,21 +36,26 @@ public class CheckoutSessionService(
     };
 
     /// <inheritdoc />
-    public Task<CheckoutSession> GetSessionAsync(Guid basketId, CancellationToken ct = default)
+    public async Task<CheckoutSession> GetSessionAsync(Guid basketId, CancellationToken ct = default)
     {
+        if (UseStatelessProtocolStorage())
+        {
+            return await GetProtocolCheckoutSessionAsync(basketId, ct);
+        }
+
         var session = GetHttpSession();
         var key = GetSessionKey(basketId);
 
         var json = session.GetString(key);
         if (string.IsNullOrEmpty(json))
         {
-            return Task.FromResult(CreateFreshSession(basketId));
+            return CreateFreshSession(basketId);
         }
 
         var checkoutSession = JsonSerializer.Deserialize<CheckoutSession>(json, JsonOptions);
         if (checkoutSession == null)
         {
-            return Task.FromResult(CreateFreshSession(basketId));
+            return CreateFreshSession(basketId);
         }
 
         // Validate session freshness (skip for sessions without timestamps - backward compatibility)
@@ -57,7 +70,7 @@ public class CheckoutSessionService(
 
             // Clear expired session and return fresh
             session.Remove(key);
-            return Task.FromResult(CreateFreshSession(basketId));
+            return CreateFreshSession(basketId);
         }
 
         // Throttle sliding-expiration writes on pure reads to avoid unnecessary session lock contention
@@ -69,11 +82,11 @@ public class CheckoutSessionService(
             if (checkoutSession.LastActivityAt == default || now - checkoutSession.LastActivityAt >= writeThrottle)
             {
                 checkoutSession.LastActivityAt = now;
-                SaveSession(basketId, checkoutSession);
+                SaveHttpSession(basketId, checkoutSession);
             }
         }
 
-        return Task.FromResult(checkoutSession);
+        return checkoutSession;
     }
 
     private CheckoutSession CreateFreshSession(Guid basketId) => new()
@@ -116,10 +129,11 @@ public class CheckoutSessionService(
     {
         var checkoutSession = await GetSessionAsync(parameters.BasketId, ct);
 
-        // Determine new shipping address
+        // Determine new shipping address (always clone to prevent EF Core owned-entity reference sharing)
+        var newBillingAddress = CloneAddress(parameters.Billing);
         var newShippingAddress = parameters.SameAsBilling
-            ? parameters.Billing
-            : (parameters.Shipping ?? parameters.Billing);
+            ? CloneAddress(parameters.Billing)
+            : CloneAddress(parameters.Shipping ?? parameters.Billing);
 
         // If shipping country changed, clear shipping selections and quotes as they may no longer be valid
         var oldShippingCountry = checkoutSession.ShippingAddress.CountryCode;
@@ -138,12 +152,12 @@ public class CheckoutSessionService(
             checkoutSession.QuotedShippingCosts.Clear();
         }
 
-        checkoutSession.BillingAddress = parameters.Billing;
+        checkoutSession.BillingAddress = newBillingAddress;
         checkoutSession.ShippingAddress = newShippingAddress;
         checkoutSession.ShippingSameAsBilling = parameters.SameAsBilling;
         checkoutSession.AcceptsMarketing = parameters.AcceptsMarketing;
 
-        SaveSession(parameters.BasketId, checkoutSession);
+        await SaveSessionAsync(parameters.BasketId, checkoutSession, ct);
     }
 
     /// <inheritdoc />
@@ -151,7 +165,7 @@ public class CheckoutSessionService(
     {
         var checkoutSession = await GetSessionAsync(basketId, ct);
         checkoutSession.CurrentStep = step;
-        SaveSession(basketId, checkoutSession);
+        await SaveSessionAsync(basketId, checkoutSession, ct);
     }
 
     /// <inheritdoc />
@@ -170,16 +184,23 @@ public class CheckoutSessionService(
             checkoutSession.QuotedShippingCosts = parameters.QuotedCosts;
         }
 
-        SaveSession(parameters.BasketId, checkoutSession);
+        await SaveSessionAsync(parameters.BasketId, checkoutSession, ct);
     }
 
     /// <inheritdoc />
-    public Task ClearSessionAsync(Guid basketId, CancellationToken ct = default)
+    public async Task ClearSessionAsync(Guid basketId, CancellationToken ct = default)
     {
+        if (UseStatelessProtocolStorage())
+        {
+            var cache = GetRequestProtocolSessionCache();
+            cache?.Remove(basketId);
+            return;
+        }
+
         var session = GetHttpSession();
         var key = GetSessionKey(basketId);
         session.Remove(key);
-        return Task.CompletedTask;
+        await Task.CompletedTask;
     }
 
     /// <inheritdoc />
@@ -187,7 +208,7 @@ public class CheckoutSessionService(
     {
         var checkoutSession = await GetSessionAsync(basketId, ct);
         checkoutSession.BillingAddress.Email = email;
-        SaveSession(basketId, checkoutSession);
+        await SaveSessionAsync(basketId, checkoutSession, ct);
     }
 
     /// <inheritdoc />
@@ -233,7 +254,7 @@ public class CheckoutSessionService(
                 : impression.Timestamp;
         }
 
-        SaveSession(parameters.BasketId, checkoutSession);
+        await SaveSessionAsync(parameters.BasketId, checkoutSession, ct);
     }
 
     /// <inheritdoc />
@@ -241,7 +262,7 @@ public class CheckoutSessionService(
     {
         var checkoutSession = await GetSessionAsync(basketId, ct);
         checkoutSession.InvoiceId = invoiceId;
-        SaveSession(basketId, checkoutSession);
+        await SaveSessionAsync(basketId, checkoutSession, ct);
     }
 
     /// <inheritdoc />
@@ -255,7 +276,7 @@ public class CheckoutSessionService(
         if (!alreadyTracked)
         {
             checkoutSession.RemovedAutoAddUpsells.Add(record);
-            SaveSession(basketId, checkoutSession);
+            await SaveSessionAsync(basketId, checkoutSession, ct);
         }
     }
 
@@ -276,6 +297,142 @@ public class CheckoutSessionService(
         return null;
     }
 
+    private bool UseStatelessProtocolStorage()
+    {
+        if (ProtocolExecutionContext.IsProtocolExecution)
+        {
+            return true;
+        }
+
+        var context = httpContextAccessor.HttpContext;
+        if (context == null)
+        {
+            return protocolSessionStore != null;
+        }
+
+        if (context.Items.ContainsKey(AgentIdentityItemKey))
+        {
+            return true;
+        }
+
+        // Fall back to protocol session store if Session middleware is not configured on this endpoint
+        if (protocolSessionStore != null && context.Features.Get<ISessionFeature>()?.Session == null)
+        {
+            return true;
+        }
+
+        return false;
+    }
+
+    private async Task<CheckoutSession> GetProtocolCheckoutSessionAsync(Guid basketId, CancellationToken ct)
+    {
+        var requestCache = GetRequestProtocolSessionCache();
+        if (requestCache != null && requestCache.TryGetValue(basketId, out var cached))
+        {
+            return CloneCheckoutSession(cached);
+        }
+
+        CheckoutSession checkoutSession;
+        if (protocolSessionStore != null)
+        {
+            var persisted = await protocolSessionStore.GetByIdAsync(basketId, ct);
+            if (persisted != null)
+            {
+                var state = protocolSessionStore.DeserializeState(persisted);
+                checkoutSession = new CheckoutSession
+                {
+                    BasketId = basketId,
+                    CurrentStep = CheckoutStep.Information,
+                    BillingAddress = CloneAddress(state.BillingAddress),
+                    ShippingAddress = CloneAddress(state.ShippingAddress),
+                    ShippingSameAsBilling = state.ShippingSameAsBilling,
+                    AcceptsMarketing = state.AcceptsMarketing,
+                    SelectedShippingOptions = new Dictionary<Guid, string>(state.SelectedShippingOptions),
+                    SelectedDeliveryDates = new Dictionary<Guid, DateTime>(state.SelectedDeliveryDates),
+                    QuotedShippingCosts = new Dictionary<Guid, QuotedShippingCost>(state.QuotedShippingCosts),
+                    InvoiceId = persisted.InvoiceId,
+                    CreatedAt = persisted.CreatedAtUtc.UtcDateTime,
+                    LastActivityAt = persisted.UpdatedAtUtc.UtcDateTime
+                };
+            }
+            else
+            {
+                checkoutSession = CreateFreshSession(basketId);
+            }
+        }
+        else
+        {
+            checkoutSession = CreateFreshSession(basketId);
+        }
+
+        if (requestCache != null)
+        {
+            requestCache[basketId] = CloneCheckoutSession(checkoutSession);
+        }
+
+        return checkoutSession;
+    }
+
+    private async Task SaveSessionAsync(Guid basketId, CheckoutSession checkoutSession, CancellationToken ct)
+    {
+        checkoutSession.LastActivityAt = DateTime.UtcNow;
+
+        if (!UseStatelessProtocolStorage())
+        {
+            SaveHttpSession(basketId, checkoutSession);
+            return;
+        }
+
+        var requestCache = GetRequestProtocolSessionCache();
+        if (requestCache != null)
+        {
+            requestCache[basketId] = CloneCheckoutSession(checkoutSession);
+        }
+
+        if (protocolSessionStore == null)
+        {
+            return;
+        }
+
+        var persisted = await protocolSessionStore.GetByIdAsync(basketId, ct);
+        if (persisted == null)
+        {
+            return;
+        }
+
+        var state = protocolSessionStore.DeserializeState(persisted);
+        state.BillingAddress = checkoutSession.BillingAddress;
+        state.ShippingAddress = checkoutSession.ShippingAddress;
+        state.ShippingSameAsBilling = checkoutSession.ShippingSameAsBilling;
+        state.AcceptsMarketing = checkoutSession.AcceptsMarketing;
+        state.SelectedShippingOptions = new Dictionary<Guid, string>(checkoutSession.SelectedShippingOptions);
+        state.SelectedDeliveryDates = new Dictionary<Guid, DateTime>(checkoutSession.SelectedDeliveryDates);
+        state.QuotedShippingCosts = new Dictionary<Guid, QuotedShippingCost>(checkoutSession.QuotedShippingCosts);
+
+        persisted.InvoiceId = checkoutSession.InvoiceId ?? persisted.InvoiceId;
+        persisted.StateJson = protocolSessionStore.SerializeState(state);
+        await protocolSessionStore.UpsertAsync(persisted, ct);
+    }
+
+    private Dictionary<Guid, CheckoutSession>? GetRequestProtocolSessionCache()
+    {
+        var context = httpContextAccessor.HttpContext;
+        if (context == null)
+        {
+            return null;
+        }
+
+        if (context.Items.TryGetValue(ProtocolSessionCacheItemKey, out var existing) &&
+            existing is Dictionary<Guid, CheckoutSession> dict)
+        {
+            return dict;
+        }
+
+        dict = new Dictionary<Guid, CheckoutSession>();
+        context.Items[ProtocolSessionCacheItemKey] = dict;
+        return dict;
+    }
+
     private ISession GetHttpSession()
     {
         var context = httpContextAccessor.HttpContext
@@ -285,7 +442,46 @@ public class CheckoutSessionService(
 
     private static string GetSessionKey(Guid basketId) => $"{SessionKeyPrefix}{basketId}";
 
-    private void SaveSession(Guid basketId, CheckoutSession checkoutSession)
+    private static Address CloneAddress(Address? source) => source == null
+        ? new Address()
+        : new Address
+        {
+            Name = source.Name,
+            Company = source.Company,
+            AddressOne = source.AddressOne,
+            AddressTwo = source.AddressTwo,
+            TownCity = source.TownCity,
+            CountyState = new CountyState
+            {
+                Name = source.CountyState?.Name,
+                RegionCode = source.CountyState?.RegionCode
+            },
+            PostalCode = source.PostalCode,
+            Country = source.Country,
+            CountryCode = source.CountryCode,
+            Email = source.Email,
+            Phone = source.Phone
+        };
+
+    private static CheckoutSession CloneCheckoutSession(CheckoutSession source) => new()
+    {
+        BasketId = source.BasketId,
+        CurrentStep = source.CurrentStep,
+        BillingAddress = CloneAddress(source.BillingAddress),
+        ShippingAddress = CloneAddress(source.ShippingAddress),
+        ShippingSameAsBilling = source.ShippingSameAsBilling,
+        AcceptsMarketing = source.AcceptsMarketing,
+        SelectedShippingOptions = new Dictionary<Guid, string>(source.SelectedShippingOptions),
+        SelectedDeliveryDates = new Dictionary<Guid, DateTime>(source.SelectedDeliveryDates),
+        QuotedShippingCosts = new Dictionary<Guid, QuotedShippingCost>(source.QuotedShippingCosts),
+        UpsellImpressions = [.. source.UpsellImpressions],
+        RemovedAutoAddUpsells = [.. source.RemovedAutoAddUpsells],
+        InvoiceId = source.InvoiceId,
+        CreatedAt = source.CreatedAt,
+        LastActivityAt = source.LastActivityAt
+    };
+
+    private void SaveHttpSession(Guid basketId, CheckoutSession checkoutSession)
     {
         checkoutSession.LastActivityAt = DateTime.UtcNow;
         var session = GetHttpSession();

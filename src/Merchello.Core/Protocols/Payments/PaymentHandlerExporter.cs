@@ -1,3 +1,4 @@
+using System.Text.RegularExpressions;
 using Merchello.Core.Payments.Models;
 using Merchello.Core.Payments.Providers.Interfaces;
 using Merchello.Core.Protocols.Models;
@@ -7,12 +8,16 @@ using Microsoft.Extensions.Logging;
 namespace Merchello.Core.Protocols.Payments;
 
 /// <summary>
-/// Exports Merchello payment providers as protocol payment handlers.
+/// Exports Merchello payment providers as protocol payment handlers with UCP v2026-08-25
+/// reverse-domain handler namespaces and available instrument types.
 /// </summary>
-public class PaymentHandlerExporter(
+public partial class PaymentHandlerExporter(
     IPaymentProviderManager paymentProviderManager,
     ILogger<PaymentHandlerExporter> logger) : IPaymentHandlerExporter
 {
+    [GeneratedRegex("[^a-z0-9_]", RegexOptions.Compiled)]
+    private static partial Regex InvalidNamespaceSegmentRegex();
+
     /// <inheritdoc />
     public async Task<IReadOnlyList<ProtocolPaymentHandler>> ExportHandlersAsync(
         string protocolName,
@@ -34,14 +39,22 @@ public class PaymentHandlerExporter(
         {
             try
             {
+                var availableInstruments = MapAvailableInstrumentTypes(method.MethodType);
                 handlers.Add(new ProtocolPaymentHandler
                 {
                     HandlerId = $"{method.ProviderAlias}:{method.MethodAlias}",
+                    Namespace = ResolveHandlerNamespace(method.ProviderAlias, method.MethodType),
                     Name = method.DisplayName,
                     Type = MapIntegrationType(method.IntegrationType),
                     SupportsExpressCheckout = method.IsExpressCheckout,
+                    AvailableInstruments = availableInstruments,
                     InstrumentSchemas = MapInstrumentSchemas(method.MethodType),
-                    Config = null // Protocol-specific config would be added by UCP adapter
+                    Config = new Dictionary<string, object>
+                    {
+                        ["display_name"] = method.DisplayName,
+                        ["integration_type"] = MapIntegrationType(method.IntegrationType),
+                        ["supports_express_checkout"] = method.IsExpressCheckout
+                    }
                 });
             }
             catch (Exception ex)
@@ -55,6 +68,45 @@ public class PaymentHandlerExporter(
         return handlers;
     }
 
+    public static string ResolveHandlerNamespace(string providerAlias, string? methodType)
+    {
+        var normalizedMethod = methodType?.Trim().ToLowerInvariant();
+        if (normalizedMethod == PaymentMethodTypes.GooglePay)
+        {
+            return "com.google.pay";
+        }
+
+        if (normalizedMethod == PaymentMethodTypes.ApplePay)
+        {
+            return "com.apple.pay";
+        }
+
+        if (normalizedMethod == PaymentMethodTypes.AmazonPay)
+        {
+            return "com.amazon.pay";
+        }
+
+        var normalizedProvider = providerAlias.Trim().ToLowerInvariant();
+        return normalizedProvider switch
+        {
+            "stripe" => "com.stripe.payments",
+            "paypal" => "com.paypal.checkout",
+            "braintree" => "com.braintree.payments",
+            "worldpay" => "com.worldpay.payments",
+            "adyen" => "com.adyen.payments",
+            "klarna" => "com.klarna.payments",
+            "square" => "com.squareup.payments",
+            "manual" => "io.merchello.payments.manual",
+            _ => $"io.merchello.payments.{SanitizeSegment(normalizedProvider)}"
+        };
+    }
+
+    private static string SanitizeSegment(string segment)
+    {
+        var sanitized = InvalidNamespaceSegmentRegex().Replace(segment, "_").Trim('_');
+        return string.IsNullOrEmpty(sanitized) ? "custom" : sanitized;
+    }
+
     private static string MapIntegrationType(PaymentIntegrationType type) => type switch
     {
         PaymentIntegrationType.Redirect => ProtocolPaymentHandlerTypes.Redirect,
@@ -62,6 +114,22 @@ public class PaymentHandlerExporter(
         PaymentIntegrationType.Widget => ProtocolPaymentHandlerTypes.Wallet,
         PaymentIntegrationType.DirectForm => ProtocolPaymentHandlerTypes.Form,
         _ => "unknown"
+    };
+
+    private static IReadOnlyList<string>? MapAvailableInstrumentTypes(string? methodType) => methodType switch
+    {
+        PaymentMethodTypes.Cards => ["card"],
+        PaymentMethodTypes.ApplePay => ["wallet"],
+        PaymentMethodTypes.GooglePay => ["wallet"],
+        PaymentMethodTypes.PayPal => ["wallet"],
+        PaymentMethodTypes.Link => ["wallet"],
+        PaymentMethodTypes.AmazonPay => ["wallet"],
+        PaymentMethodTypes.Venmo => ["wallet"],
+        PaymentMethodTypes.BankTransfer => ["bank_transfer"],
+        "ideal" => ["bank_transfer"],
+        PaymentMethodTypes.BuyNowPayLater => ["buy_now_pay_later"],
+        PaymentMethodTypes.Manual => ["manual"],
+        _ => null
     };
 
     private static IReadOnlyList<string>? MapInstrumentSchemas(string? methodType) => methodType switch

@@ -22,7 +22,9 @@ using Umbraco.Cms.Persistence.EFCore.Scoping;
 namespace Merchello.Core.Checkout.Services;
 
 /// <summary>
-/// Projects checkout basket and session state into protocol-facing session snapshots (e.g. UCP).
+/// Projects checkout basket and session state into protocol-facing session snapshots (e.g. UCP v2026-08-25).
+/// Enforces exact totals accounting identity (sum of non-total entries == total), single-source-of-truth
+/// tax calculations, accurate lifecycle statuses, and actionable RFC 9535 messages.
 /// </summary>
 public class CheckoutProtocolStateService(
     IEFCoreScopeProvider<MerchelloDbContext> efCoreScopeProvider,
@@ -43,7 +45,6 @@ public class CheckoutProtocolStateService(
     {
         var basketId = parameters.BasketId;
 
-        // Load basket directly from database (complete and close read scope before external/service calls)
         Basket? basket;
         using (var scope = efCoreScopeProvider.CreateScope())
         {
@@ -57,13 +58,18 @@ public class CheckoutProtocolStateService(
             return null;
         }
 
-        // Load checkout session
         var session = await checkoutSessionService.GetSessionAsync(basketId, cancellationToken);
 
-        // Calculate order groups for fulfillment
+        // Calculate order groups for fulfillment when shipping country is known
         OrderGroupingResult? orderGroups = null;
         if (!string.IsNullOrEmpty(basket.ShippingAddress.CountryCode))
         {
+            // Ensure session shipping address reflects basket shipping address for stateless API flows
+            if (string.IsNullOrEmpty(session.ShippingAddress.CountryCode))
+            {
+                session.ShippingAddress = basket.ShippingAddress;
+            }
+
             orderGroups = await checkoutService.Value.GetOrderGroupsAsync(
                 new GetOrderGroupsParameters
                 {
@@ -72,7 +78,6 @@ public class CheckoutProtocolStateService(
                 },
                 cancellationToken);
 
-            // Propagate grouping errors (e.g., warehouse cannot serve region, insufficient stock) to basket for protocol message mapping
             foreach (var error in orderGroups.Errors)
             {
                 if (!basket.Errors.Any(e => e.Message == error))
@@ -88,18 +93,23 @@ public class CheckoutProtocolStateService(
             }
         }
 
-        // Determine session status
-        var status = DetermineSessionStatus(basket, session, orderGroups);
+        // Map messages (basket errors + transient operation messages + actionable completeness messages)
+        var messages = MapProtocolMessages(basket, session, orderGroups, parameters.AdditionalMessages);
 
-        // Build messages from basket errors
-        var messages = MapProtocolMessages(basket);
+        // Determine canonical UCP session status
+        var status = DetermineSessionStatus(basket, session, orderGroups, messages);
 
-        // Map to protocol state
         var effectiveStoreCurrency = (await GetEffectiveSettingsAsync(cancellationToken)).StoreCurrencyCode;
         var requestedCurrencyCode = string.IsNullOrWhiteSpace(basket.Currency)
             ? effectiveStoreCurrency
             : basket.Currency.Trim().ToUpperInvariant();
         var (currencyCode, displayRate) = await ResolveDisplayRateAsync(requestedCurrencyCode, effectiveStoreCurrency, cancellationToken);
+
+        var lineItems = MapLineItems(basket, currencyCode, effectiveStoreCurrency, displayRate);
+        var totals = MapTotals(basket, lineItems, currencyCode, effectiveStoreCurrency, displayRate);
+        var discounts = MapDiscounts(basket, currencyCode, effectiveStoreCurrency, displayRate);
+
+        var isTerminal = status is ProtocolSessionStatuses.Completed or ProtocolSessionStatuses.Canceled;
 
         return new CheckoutSessionState
         {
@@ -107,20 +117,18 @@ public class CheckoutProtocolStateService(
             Status = status,
             CreatedAt = basket.DateCreated,
             UpdatedAt = basket.DateUpdated,
-            ExpiresAt = session.CreatedAt.AddHours(24),
+            ExpiresAt = (session.CreatedAt == default ? basket.DateCreated : session.CreatedAt).AddHours(6),
             Currency = currencyCode,
-            LineItems = MapLineItems(basket, currencyCode, effectiveStoreCurrency, displayRate),
+            LineItems = lineItems,
             BillingAddress = MapAddress(basket.BillingAddress),
             ShippingAddress = MapAddress(basket.ShippingAddress),
             ShippingSameAsBilling = session.ShippingSameAsBilling,
-            Discounts = MapDiscounts(basket, currencyCode, effectiveStoreCurrency, displayRate),
-            Fulfillment = MapFulfillment(orderGroups, session, currencyCode, effectiveStoreCurrency, displayRate),
-            Totals = MapTotals(basket, currencyCode, effectiveStoreCurrency, displayRate),
+            Discounts = discounts,
+            Fulfillment = MapFulfillment(basket, orderGroups, session, currencyCode, effectiveStoreCurrency, displayRate),
+            Totals = totals,
             Messages = messages,
-            ContinueUrl = status == ProtocolSessionStatuses.RequiresEscalation
-                ? $"/checkout/{basketId}"
-                : null,
-            BuyerEmail = basket.BillingAddress.Email ?? basket.ShippingAddress.Email
+            ContinueUrl = isTerminal ? null : $"/checkout/{basketId}",
+            BuyerEmail = FirstNonEmpty(basket.BillingAddress.Email, basket.ShippingAddress.Email, session.BillingAddress.Email)
         };
     }
 
@@ -135,39 +143,65 @@ public class CheckoutProtocolStateService(
         return runtime.Merchello;
     }
 
-    private static string DetermineSessionStatus(Basket basket, CheckoutSession session, OrderGroupingResult? orderGroups)
+    private static string DetermineSessionStatus(
+        Basket basket,
+        CheckoutSession session,
+        OrderGroupingResult? orderGroups,
+        IReadOnlyList<CheckoutMessageState> messages)
     {
-        if (basket.Errors.Count > 0 || basket.LineItems.Count == 0)
+        // Once an invoice has been created and payment is still pending/in-progress
+        if (session.InvoiceId.HasValue)
+        {
+            return ProtocolSessionStatuses.CompleteInProgress;
+        }
+
+        // Per UCP v2026-08-25: any requires_buyer_input or requires_buyer_review error escalates to requires_escalation
+        if (messages.Any(m =>
+                string.Equals(m.Type, ProtocolMessageTypes.Error, StringComparison.OrdinalIgnoreCase) &&
+                (string.Equals(m.Severity, ProtocolMessageSeverities.RequiresBuyerInput, StringComparison.OrdinalIgnoreCase) ||
+                 string.Equals(m.Severity, ProtocolMessageSeverities.RequiresBuyerReview, StringComparison.OrdinalIgnoreCase))))
+        {
+            return ProtocolSessionStatuses.RequiresEscalation;
+        }
+
+        // Any error message (including recoverable validation/stock/shipping/completeness errors) -> incomplete
+        if (messages.Any(m => string.Equals(m.Type, ProtocolMessageTypes.Error, StringComparison.OrdinalIgnoreCase)))
         {
             return ProtocolSessionStatuses.Incomplete;
         }
 
-        if (string.IsNullOrEmpty(basket.BillingAddress.Email) ||
-            string.IsNullOrEmpty(basket.BillingAddress.CountryCode))
+        var productItems = basket.LineItems.Where(li => li.LineItemType == LineItemType.Product).ToList();
+        if (productItems.Count == 0)
         {
             return ProtocolSessionStatuses.Incomplete;
         }
 
-        var hasPhysicalProducts = basket.LineItems.Any(li =>
-            li.LineItemType == LineItemType.Product && !IsDigitalProduct(li));
+        var buyerEmail = FirstNonEmpty(basket.BillingAddress.Email, basket.ShippingAddress.Email, session.BillingAddress.Email);
+        if (string.IsNullOrWhiteSpace(buyerEmail))
+        {
+            return ProtocolSessionStatuses.Incomplete;
+        }
 
+        var hasPhysicalProducts = productItems.Any(li => !IsDigitalProduct(li));
         if (hasPhysicalProducts)
         {
-            if (string.IsNullOrEmpty(basket.ShippingAddress.CountryCode))
+            if (string.IsNullOrWhiteSpace(basket.ShippingAddress.CountryCode))
             {
                 return ProtocolSessionStatuses.Incomplete;
             }
 
-            if (orderGroups?.Groups.Count > 0)
+            if (orderGroups == null || orderGroups.Groups.Count == 0)
             {
-                var allGroupsHaveSelection = orderGroups.Groups
-                    .All(g => !string.IsNullOrEmpty(g.SelectedShippingOptionId) ||
-                              session.SelectedShippingOptions.ContainsKey(g.GroupId));
+                return ProtocolSessionStatuses.Incomplete;
+            }
 
-                if (!allGroupsHaveSelection)
-                {
-                    return ProtocolSessionStatuses.Incomplete;
-                }
+            var allGroupsHaveSelection = orderGroups.Groups
+                .All(g => !string.IsNullOrEmpty(g.SelectedShippingOptionId) ||
+                          session.SelectedShippingOptions.ContainsKey(g.GroupId));
+
+            if (!allGroupsHaveSelection)
+            {
+                return ProtocolSessionStatuses.Incomplete;
             }
         }
 
@@ -204,7 +238,11 @@ public class CheckoutProtocolStateService(
             {
                 var lineGross = li.Amount * li.Quantity;
                 var lineDiscount = linkedDiscountsByLineItemId.GetValueOrDefault(li.Id);
-                var lineNet = Math.Max(0m, lineGross - lineDiscount);
+
+                var unitPriceMinor = ToMinorUnits(ConvertAmountForDisplay(li.Amount, currencyCode, storeCurrencyCode, displayRate), currencyCode);
+                var subtotalMinor = ToMinorUnits(ConvertAmountForDisplay(lineGross, currencyCode, storeCurrencyCode, displayRate), currencyCode);
+                var discountMinor = ToMinorUnits(ConvertAmountForDisplay(lineDiscount, currencyCode, storeCurrencyCode, displayRate), currencyCode);
+                var finalTotalMinor = Math.Max(0L, subtotalMinor - discountMinor);
 
                 return new CheckoutLineItemState
                 {
@@ -212,20 +250,19 @@ public class CheckoutProtocolStateService(
                     ProductId = li.ProductId?.ToString(),
                     VariantId = li.ExtendedData.TryGetValue("VariantId", out var vid)
                         ? vid.UnwrapJsonElement()?.ToString()
-                        : null,
+                        : li.ProductId?.ToString(),
                     Sku = li.Sku ?? string.Empty,
                     Name = li.Name ?? string.Empty,
                     Description = li.ExtendedData.TryGetValue("Description", out var desc)
                         ? desc.UnwrapJsonElement()?.ToString()
                         : null,
                     Quantity = li.Quantity,
-                    UnitPrice = ToMinorUnits(ConvertAmountForDisplay(li.Amount, currencyCode, storeCurrencyCode, displayRate), currencyCode),
-                    LineTotal = ToMinorUnits(ConvertAmountForDisplay(lineGross, currencyCode, storeCurrencyCode, displayRate), currencyCode),
-                    DiscountAmount = ToMinorUnits(ConvertAmountForDisplay(lineDiscount, currencyCode, storeCurrencyCode, displayRate), currencyCode),
-                    TaxAmount = li.IsTaxable
-                        ? ToMinorUnits(ConvertAmountForDisplay(lineNet * li.TaxRate / 100m, currencyCode, storeCurrencyCode, displayRate), currencyCode)
-                        : 0,
-                    FinalTotal = ToMinorUnits(ConvertAmountForDisplay(lineNet, currencyCode, storeCurrencyCode, displayRate), currencyCode),
+                    UnitPrice = unitPriceMinor,
+                    LineTotal = subtotalMinor,
+                    DiscountAmount = discountMinor,
+                    // Do not locally re-calculate tax on line items; tax is authoritative at basket level via ITaxOrchestrationService
+                    TaxAmount = 0,
+                    FinalTotal = finalTotalMinor,
                     RequiresShipping = !IsDigitalProduct(li),
                     ImageUrl = li.ExtendedData.TryGetValue("ImageUrl", out var img)
                         ? img.UnwrapJsonElement()?.ToString()
@@ -309,7 +346,12 @@ public class CheckoutProtocolStateService(
 
     private static CheckoutAddressState? MapAddress(Address address)
     {
-        if (string.IsNullOrEmpty(address.CountryCode) && string.IsNullOrEmpty(address.Email))
+        if (string.IsNullOrWhiteSpace(address.CountryCode) &&
+            string.IsNullOrWhiteSpace(address.AddressOne) &&
+            string.IsNullOrWhiteSpace(address.TownCity) &&
+            string.IsNullOrWhiteSpace(address.PostalCode) &&
+            string.IsNullOrWhiteSpace(address.Name) &&
+            string.IsNullOrWhiteSpace(address.Email))
         {
             return null;
         }
@@ -341,8 +383,11 @@ public class CheckoutProtocolStateService(
         decimal displayRate)
     {
         var productItems = basket.LineItems
-            .Where(li => li.LineItemType is LineItemType.Product or LineItemType.Custom or LineItemType.Addon)
+            .Where(li => li.LineItemType == LineItemType.Product)
             .ToList();
+        var productIndexById = productItems
+            .Select((item, idx) => (item.Id, idx))
+            .ToDictionary(x => x.Id, x => x.idx);
 
         var discountItems = basket.LineItems
             .Where(li => li.LineItemType == LineItemType.Discount)
@@ -356,6 +401,7 @@ public class CheckoutProtocolStateService(
                     : li.Id.ToString());
 
         var results = new List<CheckoutDiscountState>();
+        var priority = 1;
 
         foreach (var group in grouped)
         {
@@ -366,25 +412,68 @@ public class CheckoutProtocolStateService(
 
             foreach (var li in group)
             {
-                var linkedItem = li.IsShippingDiscount()
+                var isShipping = li.IsShippingDiscount();
+                var linkedItem = isShipping
                     ? null
                     : FindLinkedProductLineItem(li, productItems);
                 var resolvedStoreAmount = DisplayCurrencyExtensions.ResolveDiscountAmount(li, linkedItem, basket.SubTotal);
                 totalStoreAmount += resolvedStoreAmount;
 
-                if (linkedItem != null)
+                var allocMinor = ToMinorUnits(
+                    Math.Abs(ConvertAmountForDisplay(resolvedStoreAmount, currencyCode, storeCurrencyCode, displayRate)),
+                    currencyCode);
+
+                if (allocMinor <= 0)
                 {
+                    continue;
+                }
+
+                if (linkedItem != null && productIndexById.TryGetValue(linkedItem.Id, out var itemIndex))
+                {
+                    // RFC 9535 positional JSONPath per UCP v2026-08-25 discount.json
                     allocations.Add(new DiscountAllocation
                     {
-                        Target = $"$.line_items[?(@.id=='{linkedItem.Id}')]",
-                        Amount = ToMinorUnits(
-                            ConvertAmountForDisplay(resolvedStoreAmount, currencyCode, storeCurrencyCode, displayRate),
-                            currencyCode)
+                        Target = $"$.line_items[{itemIndex}]",
+                        Amount = allocMinor
+                    });
+                }
+                else if (isShipping)
+                {
+                    allLinked = false;
+                    allocations.Add(new DiscountAllocation
+                    {
+                        Target = "$.totals[?@.type == \"fulfillment\"]",
+                        Amount = allocMinor
                     });
                 }
                 else
                 {
                     allLinked = false;
+                    allocations.Add(new DiscountAllocation
+                    {
+                        Target = "$.totals[?@.type == \"subtotal\"]",
+                        Amount = allocMinor
+                    });
+                }
+            }
+
+            var totalMinor = ToMinorUnits(
+                Math.Abs(ConvertAmountForDisplay(totalStoreAmount, currencyCode, storeCurrencyCode, displayRate)),
+                currencyCode);
+
+            // Enforce UCP invariant: sum(allocations[].amount) == applied.amount
+            if (allocations.Count > 0)
+            {
+                var allocSum = allocations.Sum(a => a.Amount);
+                var diff = totalMinor - allocSum;
+                if (diff != 0)
+                {
+                    var last = allocations[^1];
+                    allocations[^1] = new DiscountAllocation
+                    {
+                        Target = last.Target,
+                        Amount = Math.Max(0L, last.Amount + diff)
+                    };
                 }
             }
 
@@ -406,13 +495,12 @@ public class CheckoutProtocolStateService(
                     first.ExtendedData.TryGetValue(Constants.ExtendedDataKeys.DiscountCategory, out var categoryObj)
                         ? categoryObj.UnwrapJsonElement()?.ToString()
                         : null),
-                Amount = ToMinorUnits(
-                    Math.Abs(ConvertAmountForDisplay(totalStoreAmount, currencyCode, storeCurrencyCode, displayRate)),
-                    currencyCode),
+                Amount = totalMinor,
                 IsAutomatic = string.IsNullOrWhiteSpace(code),
                 Method = allLinked && allocations.Count > 0
                     ? ProtocolDiscountAllocationMethods.Each
                     : ProtocolDiscountAllocationMethods.Across,
+                Priority = priority++,
                 Allocation = allocations.Count > 0 ? allocations : null
             });
         }
@@ -442,21 +530,39 @@ public class CheckoutProtocolStateService(
     }
 
     private CheckoutFulfillmentState? MapFulfillment(
+        Basket basket,
         OrderGroupingResult? orderGroups,
         CheckoutSession? session,
         string currency,
         string storeCurrencyCode,
         decimal displayRate)
     {
-        if (orderGroups?.Groups == null || orderGroups.Groups.Count == 0)
+        var hasShippingAddress = !string.IsNullOrWhiteSpace(basket.ShippingAddress.CountryCode);
+        if ((orderGroups?.Groups == null || orderGroups.Groups.Count == 0) && !hasShippingAddress)
         {
             return null;
         }
 
-        var allLineItemIds = orderGroups.Groups
-            .SelectMany(g => g.LineItems.Select(li => li.LineItemId.ToString()))
-            .Distinct()
-            .ToList();
+        var mappedAddress = MapAddress(basket.ShippingAddress);
+        List<FulfillmentDestinationState>? destinations = mappedAddress != null
+            ?
+            [
+                new FulfillmentDestinationState
+                {
+                    Id = "dest_1",
+                    Type = "shipping_address",
+                    Address = mappedAddress
+                }
+            ]
+            : null;
+
+        var groups = orderGroups?.Groups ?? [];
+        var allLineItemIds = groups.Count > 0
+            ? groups.SelectMany(g => g.LineItems.Select(li => li.LineItemId.ToString())).Distinct().ToList()
+            : basket.LineItems
+                .Where(li => li.LineItemType == LineItemType.Product && !IsDigitalProduct(li))
+                .Select(li => li.Id.ToString())
+                .ToList();
 
         return new CheckoutFulfillmentState
         {
@@ -464,9 +570,12 @@ public class CheckoutProtocolStateService(
             [
                 new FulfillmentMethodState
                 {
+                    MethodId = "method_shipping",
                     Type = ProtocolFulfillmentTypes.Shipping,
                     LineItemIds = allLineItemIds,
-                    Groups = orderGroups.Groups.Select(g => new FulfillmentGroupState
+                    Destinations = destinations,
+                    SelectedDestinationId = destinations != null ? "dest_1" : null,
+                    Groups = groups.Select(g => new FulfillmentGroupState
                     {
                         GroupId = g.GroupId.ToString(),
                         GroupName = g.GroupName,
@@ -492,71 +601,180 @@ public class CheckoutProtocolStateService(
 
     private CheckoutTotalsState MapTotals(
         Basket basket,
+        IReadOnlyList<CheckoutLineItemState> mappedLineItems,
         string currency,
         string storeCurrencyCode,
         decimal displayRate)
     {
-        var subtotalAmount = ConvertAmountForDisplay(basket.SubTotal, currency, storeCurrencyCode, displayRate);
-        var itemsDiscountStore = CalculateLinkedDiscountsByLineItemId(basket).Values.Sum();
-        var itemsDiscountAmount = ConvertAmountForDisplay(itemsDiscountStore, currency, storeCurrencyCode, displayRate);
-        var discountAmount = ConvertAmountForDisplay(basket.Discount, currency, storeCurrencyCode, displayRate);
-        var shippingAmount = ConvertAmountForDisplay(basket.Shipping, currency, storeCurrencyCode, displayRate);
-        var taxAmount = ConvertAmountForDisplay(basket.Tax, currency, storeCurrencyCode, displayRate);
-        var totalAmount = ConvertAmountForDisplay(basket.Total, currency, storeCurrencyCode, displayRate);
+        var subtotalMinor = ToMinorUnits(ConvertAmountForDisplay(basket.SubTotal, currency, storeCurrencyCode, displayRate), currency);
+        var itemsDiscountMinor = mappedLineItems.Sum(li => li.DiscountAmount);
+        var totalDiscountMinor = ToMinorUnits(ConvertAmountForDisplay(basket.Discount, currency, storeCurrencyCode, displayRate), currency);
+        var orderLevelDiscountMinor = Math.Max(0L, totalDiscountMinor - itemsDiscountMinor);
+        var shippingMinor = ToMinorUnits(ConvertAmountForDisplay(basket.Shipping, currency, storeCurrencyCode, displayRate), currency);
+        var taxMinor = ToMinorUnits(ConvertAmountForDisplay(basket.Tax, currency, storeCurrencyCode, displayRate), currency);
+        var totalMinor = ToMinorUnits(ConvertAmountForDisplay(basket.Total, currency, storeCurrencyCode, displayRate), currency);
 
+        // Enforce UCP v2026-08-25 accounting identity:
+        // subtotal + (-items_discount) + (-discount) + fulfillment + tax == total
+        var computedSum = subtotalMinor - itemsDiscountMinor - orderLevelDiscountMinor + shippingMinor + taxMinor;
+        var roundingDrift = totalMinor - computedSum;
+        if (roundingDrift != 0)
+        {
+            // Reconcile minor-unit multi-currency rounding drift onto total so line sum is exact
+            // while keeping component lines consistent with line_items[].totals.
+            if (Math.Abs(roundingDrift) <= 2 && !string.Equals(currency, storeCurrencyCode, StringComparison.OrdinalIgnoreCase))
+            {
+                totalMinor = Math.Max(0L, computedSum);
+            }
+            else if (taxMinor > 0 && taxMinor + roundingDrift >= 0)
+            {
+                taxMinor += roundingDrift;
+            }
+            else
+            {
+                totalMinor = Math.Max(0L, computedSum);
+            }
+        }
+
+        // Per totals.json: ALWAYS emit exactly one subtotal and exactly one total
         var breakdown = new List<CheckoutTotalBreakdown>
         {
-            new() { Label = "Subtotal", Amount = ToMinorUnits(subtotalAmount, currency), Type = "subtotal" }
+            new() { Label = "Subtotal", Amount = subtotalMinor, Type = "subtotal" }
         };
 
-        if (discountAmount > 0)
+        if (itemsDiscountMinor > 0)
         {
-            breakdown.Add(new CheckoutTotalBreakdown { Label = "Discount", Amount = -ToMinorUnits(discountAmount, currency), Type = "discount" });
+            breakdown.Add(new CheckoutTotalBreakdown { Label = "Items Discount", Amount = -itemsDiscountMinor, Type = "items_discount" });
         }
 
-        if (shippingAmount > 0)
+        if (orderLevelDiscountMinor > 0)
         {
-            breakdown.Add(new CheckoutTotalBreakdown { Label = "Shipping", Amount = ToMinorUnits(shippingAmount, currency), Type = "fulfillment" });
+            breakdown.Add(new CheckoutTotalBreakdown { Label = "Discount", Amount = -orderLevelDiscountMinor, Type = "discount" });
         }
 
-        if (taxAmount > 0)
+        if (shippingMinor > 0)
         {
-            breakdown.Add(new CheckoutTotalBreakdown { Label = "Tax", Amount = ToMinorUnits(taxAmount, currency), Type = "tax" });
+            breakdown.Add(new CheckoutTotalBreakdown { Label = "Shipping", Amount = shippingMinor, Type = "fulfillment" });
         }
 
-        breakdown.Add(new CheckoutTotalBreakdown { Label = "Total", Amount = ToMinorUnits(totalAmount, currency), Type = "total" });
+        if (taxMinor > 0)
+        {
+            breakdown.Add(new CheckoutTotalBreakdown { Label = "Tax", Amount = taxMinor, Type = "tax" });
+        }
+
+        breakdown.Add(new CheckoutTotalBreakdown { Label = "Total", Amount = totalMinor, Type = "total" });
 
         return new CheckoutTotalsState
         {
-            Subtotal = ToMinorUnits(subtotalAmount, currency),
-            ItemsDiscount = ToMinorUnits(itemsDiscountAmount, currency),
-            Discount = ToMinorUnits(discountAmount, currency),
-            Fulfillment = ToMinorUnits(shippingAmount, currency),
-            Tax = ToMinorUnits(taxAmount, currency),
-            Total = ToMinorUnits(totalAmount, currency),
+            Subtotal = subtotalMinor,
+            ItemsDiscount = itemsDiscountMinor,
+            Discount = orderLevelDiscountMinor,
+            Fulfillment = shippingMinor,
+            Tax = taxMinor,
+            Total = totalMinor,
             Currency = currency,
             Breakdown = breakdown
         };
     }
 
-    private static IReadOnlyList<CheckoutMessageState> MapProtocolMessages(Basket basket)
+    private static IReadOnlyList<CheckoutMessageState> MapProtocolMessages(
+        Basket basket,
+        CheckoutSession session,
+        OrderGroupingResult? orderGroups,
+        IReadOnlyList<CheckoutMessageState>? additionalMessages)
     {
-        return basket.Errors
-            .Select(e => new CheckoutMessageState
+        var messages = new List<CheckoutMessageState>();
+
+        if (additionalMessages is { Count: > 0 })
+        {
+            messages.AddRange(additionalMessages);
+        }
+
+        foreach (var e in basket.Errors)
+        {
+            messages.Add(new CheckoutMessageState
             {
                 Type = ProtocolMessageTypes.Error,
                 Code = e.IsShippingError
-                    ? ProtocolMessageCodes.ShippingUnavailable
-                    : (e.RelatedLineItemId.HasValue
+                    ? ProtocolMessageCodes.AddressUndeliverable
+                    : (e.IsStockError || e.RelatedLineItemId.HasValue
                         ? ProtocolMessageCodes.OutOfStock
                         : ProtocolMessageCodes.Missing),
                 Path = e.RelatedLineItemId.HasValue
-                    ? $"$.line_items[?(@.id=='{e.RelatedLineItemId}')]"
+                    ? $"$.line_items[?@.id=='{e.RelatedLineItemId}']"
                     : (e.IsShippingError ? "$.fulfillment" : null),
-                Content = e.Message ?? "An error occurred",
-                Severity = ProtocolMessageSeverities.RequiresBuyerInput
-            })
-            .ToList();
+                Content = e.Message ?? "An error occurred.",
+                Severity = ProtocolMessageSeverities.Recoverable
+            });
+        }
+
+        // Emit actionable recoverable messages per UCP v2026-08-25 so platforms know exactly what to supply next
+        if (!session.InvoiceId.HasValue)
+        {
+            var productItems = basket.LineItems.Where(li => li.LineItemType == LineItemType.Product).ToList();
+            if (productItems.Count == 0 && !messages.Any(m => m.Path == "$.line_items"))
+            {
+                messages.Add(new CheckoutMessageState
+                {
+                    Type = ProtocolMessageTypes.Error,
+                    Code = ProtocolMessageCodes.Missing,
+                    Path = "$.line_items",
+                    Content = "At least one line item is required.",
+                    Severity = ProtocolMessageSeverities.Recoverable
+                });
+            }
+
+            var buyerEmail = FirstNonEmpty(basket.BillingAddress.Email, basket.ShippingAddress.Email, session.BillingAddress.Email);
+            if (string.IsNullOrWhiteSpace(buyerEmail))
+            {
+                messages.Add(new CheckoutMessageState
+                {
+                    Type = ProtocolMessageTypes.Error,
+                    Code = ProtocolMessageCodes.Missing,
+                    Path = "$.buyer.email",
+                    Content = "Buyer email address is required.",
+                    Severity = ProtocolMessageSeverities.Recoverable
+                });
+            }
+
+            var hasPhysicalProducts = productItems.Any(li => !IsDigitalProduct(li));
+            if (hasPhysicalProducts)
+            {
+                if (string.IsNullOrWhiteSpace(basket.ShippingAddress.CountryCode))
+                {
+                    messages.Add(new CheckoutMessageState
+                    {
+                        Type = ProtocolMessageTypes.Error,
+                        Code = ProtocolMessageCodes.Missing,
+                        Path = "$.fulfillment.methods[0].destinations",
+                        Content = "A shipping destination address is required for physical items.",
+                        Severity = ProtocolMessageSeverities.Recoverable
+                    });
+                }
+                else if (orderGroups?.Groups is { Count: > 0 })
+                {
+                    for (var i = 0; i < orderGroups.Groups.Count; i++)
+                    {
+                        var group = orderGroups.Groups[i];
+                        var hasSelection = !string.IsNullOrEmpty(group.SelectedShippingOptionId) ||
+                                           session.SelectedShippingOptions.ContainsKey(group.GroupId);
+                        if (!hasSelection)
+                        {
+                            messages.Add(new CheckoutMessageState
+                            {
+                                Type = ProtocolMessageTypes.Error,
+                                Code = ProtocolMessageCodes.Missing,
+                                Path = $"$.fulfillment.methods[0].groups[{i}].selected_option_id",
+                                Content = $"Select a shipping option for '{group.GroupName}'.",
+                                Severity = ProtocolMessageSeverities.Recoverable
+                            });
+                        }
+                    }
+                }
+            }
+        }
+
+        return messages;
     }
 
     private async Task<(string EffectiveCurrencyCode, decimal DisplayRate)> ResolveDisplayRateAsync(
@@ -598,4 +816,7 @@ public class CheckoutProtocolStateService(
     }
 
     private long ToMinorUnits(decimal amount, string currencyCode) => currencyService.ToMinorUnits(amount, currencyCode);
+
+    private static string? FirstNonEmpty(params string?[] values)
+        => values.FirstOrDefault(v => !string.IsNullOrWhiteSpace(v));
 }

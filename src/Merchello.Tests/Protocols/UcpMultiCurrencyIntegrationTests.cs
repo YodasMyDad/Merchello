@@ -59,7 +59,7 @@ public class UcpMultiCurrencyIntegrationTests : IClassFixture<ServiceTestFixture
 
         response.Success.ShouldBeTrue();
         using var json = JsonDocument.Parse(JsonSerializer.Serialize(response.Data));
-        var data = GetEnvelopeData(json);
+        var data = json.RootElement;
         var firstLineItem = data.GetProperty("line_items")[0];
 
         // Store price is $10.00; with USD->EUR rate 2.0, display should be €20.00 (minor: 2000).
@@ -67,7 +67,7 @@ public class UcpMultiCurrencyIntegrationTests : IClassFixture<ServiceTestFixture
     }
 
     [Fact]
-    public async Task CompleteFlow_LocksInvoiceRate_AndPaymentUsesPresentmentTotals()
+    public async Task CompleteFlow_LocksInvoiceRate_PreservesRequestedCurrencyAcrossUsAddress_AndUsesPresentmentTotals()
     {
         _fixture.SetExchangeRate("USD", "EUR", 2m);
         _fixture.SetExchangeRate("EUR", "USD", 0.5m);
@@ -93,18 +93,34 @@ public class UcpMultiCurrencyIntegrationTests : IClassFixture<ServiceTestFixture
             ],
             Buyer = new UcpBuyerInfoDto
             {
-                Email = "fx-checkout@example.com",
-                BillingAddress = new UcpAddressDto
-                {
-                    GivenName = "Fx",
-                    FamilyName = "Buyer",
-                    AddressLine1 = "123 Main Street",
-                    Locality = "Austin",
-                    AdministrativeArea = "TX",
-                    PostalCode = "78701",
-                    CountryCode = "US"
-                },
-                ShippingSameAsBilling = true
+                FirstName = "Fx",
+                LastName = "Buyer",
+                Email = "fx-checkout@example.com"
+            },
+            Fulfillment = new UcpFulfillmentRequestDto
+            {
+                Methods =
+                [
+                    new UcpFulfillmentMethodRequestDto
+                    {
+                        Type = "shipping",
+                        Destinations =
+                        [
+                            new UcpFulfillmentDestinationDto
+                            {
+                                Id = "dest_1",
+                                FirstName = "Fx",
+                                LastName = "Buyer",
+                                StreetAddress = "123 Main Street",
+                                AddressLocality = "Austin",
+                                AddressRegion = "TX",
+                                PostalCode = "78701",
+                                AddressCountry = "US"
+                            }
+                        ],
+                        SelectedDestinationId = "dest_1"
+                    }
+                ]
             }
         }, agent);
         createResponse.Success.ShouldBeTrue();
@@ -114,37 +130,63 @@ public class UcpMultiCurrencyIntegrationTests : IClassFixture<ServiceTestFixture
         groupId.ShouldNotBeNullOrWhiteSpace();
         optionId.ShouldNotBeNullOrWhiteSpace();
 
+        // Simulate stateless HTTP call (no cookies/session)
+        _fixture.MockHttpContext.ClearSession();
+
         var updateResponse = await _adapter.UpdateSessionAsync(sessionId, new UcpUpdateSessionRequestDto
         {
             Fulfillment = new UcpFulfillmentRequestDto
             {
-                Groups =
+                Methods =
                 [
-                    new UcpFulfillmentGroupSelectionDto
+                    new UcpFulfillmentMethodRequestDto
                     {
-                        Id = groupId,
-                        SelectedOptionId = optionId
+                        Type = "shipping",
+                        Groups =
+                        [
+                            new UcpFulfillmentGroupSelectionDto
+                            {
+                                Id = groupId,
+                                SelectedOptionId = optionId
+                            }
+                        ]
                     }
                 ]
             }
         }, agent);
         updateResponse.Success.ShouldBeTrue();
 
+        // Clear session again before complete to verify durable persistence
+        _fixture.MockHttpContext.ClearSession();
+
         var completeResponse = await _adapter.CompleteSessionAsync(sessionId, new UcpCompleteSessionRequestDto
         {
-            PaymentHandlerId = "manual:manual",
-            PaymentInstrument = new UcpPaymentInstrumentDto
+            Payment = new UcpPaymentRequestDto
             {
-                Data = new Dictionary<string, object>
-                {
-                    ["reference"] = "FX-REF-001"
-                }
+                Instruments =
+                [
+                    new UcpPaymentInstrumentDto
+                    {
+                        Id = "instr_1",
+                        HandlerId = "manual:manual",
+                        Type = "form",
+                        Credential = new UcpPaymentCredentialDto
+                        {
+                            Type = "form",
+                            AdditionalProperties = new Dictionary<string, JsonElement>
+                            {
+                                ["reference"] = JsonSerializer.SerializeToElement("FX-REF-001")
+                            }
+                        }
+                    }
+                ]
             }
         }, agent);
         completeResponse.Success.ShouldBeTrue();
 
         using var completionJson = JsonDocument.Parse(JsonSerializer.Serialize(completeResponse.Data));
-        var invoiceId = Guid.Parse(GetEnvelopeData(completionJson).GetProperty("order_id").GetString()!);
+        completionJson.RootElement.GetProperty("status").GetString().ShouldBe(ProtocolSessionStatuses.Completed);
+        var invoiceId = Guid.Parse(completionJson.RootElement.GetProperty("order").GetProperty("id").GetString()!);
         var invoice = await _invoiceService.GetInvoiceAsync(invoiceId);
         invoice.ShouldNotBeNull();
 
@@ -258,19 +300,20 @@ public class UcpMultiCurrencyIntegrationTests : IClassFixture<ServiceTestFixture
         AgentId = $"fx-agent-{Guid.NewGuid():N}",
         ProfileUri = "https://agent.example.com/profile",
         Protocol = ProtocolAliases.Ucp,
-        Capabilities = [UcpCapabilityNames.Checkout, UcpCapabilityNames.Order]
+        ProtocolVersion = ProtocolVersions.CurrentUcpVersion,
+        Capabilities = [UcpCapabilityNames.Checkout, UcpCapabilityNames.Order, UcpExtensionNames.Fulfillment]
     };
 
     private static string ExtractSessionId(object? responseData)
     {
         using var json = JsonDocument.Parse(JsonSerializer.Serialize(responseData));
-        return GetEnvelopeData(json).GetProperty("id").GetString() ?? string.Empty;
+        return json.RootElement.GetProperty("id").GetString() ?? string.Empty;
     }
 
     private static (string GroupId, string OptionId) ExtractFirstFulfillmentOption(object? responseData)
     {
         using var json = JsonDocument.Parse(JsonSerializer.Serialize(responseData));
-        var methods = GetEnvelopeData(json).GetProperty("fulfillment").GetProperty("methods");
+        var methods = json.RootElement.GetProperty("fulfillment").GetProperty("methods");
         foreach (var method in methods.EnumerateArray())
         {
             foreach (var group in method.GetProperty("groups").EnumerateArray())
@@ -289,6 +332,4 @@ public class UcpMultiCurrencyIntegrationTests : IClassFixture<ServiceTestFixture
 
         throw new InvalidOperationException("No fulfillment options found in session response.");
     }
-
-    private static JsonElement GetEnvelopeData(JsonDocument document) => document.RootElement;
 }

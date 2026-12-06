@@ -3,24 +3,27 @@ using Merchello.Core.Protocols.UCP.Models;
 namespace Merchello.Core.Protocols.UCP.Services.Interfaces;
 
 /// <summary>
-/// Service for fetching and caching UCP agent profiles.
-/// Agent profiles contain capability configurations including webhook URLs.
+/// Service for fetching, validating, and caching UCP platform/agent profiles.
 /// </summary>
 public interface IUcpAgentProfileService
 {
     /// <summary>
-    /// Fetches an agent's profile from their profile URI.
-    /// Results are cached to avoid repeated network requests.
+    /// Fetches and caches an agent's profile from their profile URI.
     /// </summary>
-    /// <param name="profileUri">The agent's profile URI from the UCP-Agent header.</param>
-    /// <param name="ct">Cancellation token.</param>
-    /// <returns>The agent profile, or null if fetch failed.</returns>
     Task<UcpAgentProfile?> GetProfileAsync(string profileUri, CancellationToken ct = default);
 
     /// <summary>
-    /// Extracts the Order capability webhook URL from an agent profile.
+    /// Fetches and validates an agent profile, returning structured failure status codes
+    /// (400 invalid_profile_url, 424 profile_unreachable, 422 profile_malformed).
+    /// Supports rate-limited cache busting on key rotation (<paramref name="forceRefresh"/>).
     /// </summary>
-    /// <param name="profile">The agent profile.</param>
-    /// <returns>The webhook URL, or null if not configured.</returns>
+    Task<UcpAgentProfileFetchResult> FetchProfileAsync(
+        string profileUri,
+        bool forceRefresh = false,
+        CancellationToken ct = default);
+
+    /// <summary>
+    /// Extracts the order webhook URL from a platform profile's <c>dev.ucp.shopping.order</c> capability config.
+    /// </summary>
     string? GetOrderWebhookUrl(UcpAgentProfile? profile);
 }

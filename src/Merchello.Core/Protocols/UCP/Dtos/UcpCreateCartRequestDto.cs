@@ -1,9 +1,10 @@
+using System.Text.Json;
 using System.Text.Json.Serialization;
 
 namespace Merchello.Core.Protocols.UCP.Dtos;
 
 /// <summary>
-/// UCP Create Cart request per UCP draft spec.
+/// Request payload for POST /api/v1/carts per UCP v2026-08-25 cart.json + discount.json + buyer_consent.json.
 /// </summary>
 public class UcpCreateCartRequestDto
 {
@@ -19,6 +20,12 @@ public class UcpCreateCartRequestDto
     [JsonPropertyName("signals")]
     public UcpCartSignalsDto? Signals { get; set; }
 
+    [JsonPropertyName("attribution")]
+    public JsonElement? Attribution { get; set; }
+
     [JsonPropertyName("buyer")]
     public UcpBuyerInfoDto? Buyer { get; set; }
+
+    [JsonPropertyName("discounts")]
+    public UcpDiscountsRequestDto? Discounts { get; set; }
 }

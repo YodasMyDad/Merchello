@@ -1,8 +1,9 @@
 using System.Text.Json;
 using Merchello.Core.Protocols;
+using Merchello.Core.Protocols.Authentication;
 using Merchello.Core.Protocols.Interfaces;
 using Merchello.Core.Protocols.Models;
-using Merchello.Core.Protocols.UCP;
+using Merchello.Core.Protocols.UCP.Dtos;
 using Merchello.Core.Protocols.UCP.Models;
 using Merchello.Core.Protocols.Webhooks.Interfaces;
 using Merchello.Tests.TestInfrastructure;
@@ -15,7 +16,7 @@ using Xunit;
 namespace Merchello.Tests.Protocols;
 
 /// <summary>
-/// Integration tests for UCPProtocolAdapter manifest generation and capability negotiation.
+/// Integration tests for UCPProtocolAdapter v2026-08-25 manifest generation and capability negotiation.
 /// </summary>
 [Collection("ServiceTests")]
 public class UcpProtocolAdapterTests : IAsyncLifetime
@@ -47,47 +48,32 @@ public class UcpProtocolAdapterTests : IAsyncLifetime
     [Fact]
     public void Metadata_ReturnsCorrectAlias()
     {
-        // Act
-        var metadata = _adapter.Metadata;
-
-        // Assert
-        metadata.Alias.ShouldBe(ProtocolAliases.Ucp);
+        _adapter.Metadata.Alias.ShouldBe(ProtocolAliases.Ucp);
     }
 
     [Fact]
     public void Metadata_ReturnsCorrectVersion()
     {
-        // Act
-        var metadata = _adapter.Metadata;
-
-        // Assert
-        metadata.Version.ShouldBe("2026-01-23");
+        _adapter.Metadata.Version.ShouldBe(ProtocolVersions.CurrentUcpVersion);
     }
 
     [Fact]
     public void Metadata_ReturnsDisplayName()
     {
-        // Act
-        var metadata = _adapter.Metadata;
-
-        // Assert
-        metadata.DisplayName.ShouldBe("Universal Commerce Protocol");
+        _adapter.Metadata.DisplayName.ShouldBe("Universal Commerce Protocol");
     }
 
     [Fact]
     public void IsEnabled_ReturnsTrue_WhenProtocolEnabled()
     {
-        // Act & Assert
         _adapter.IsEnabled.ShouldBeTrue();
     }
 
     [Fact]
     public async Task GenerateManifestAsync_ReturnsValidManifest()
     {
-        // Act
         var manifest = await _adapter.GenerateManifestAsync();
 
-        // Assert
         manifest.ShouldNotBeNull();
         manifest.ShouldBeOfType<UcpManifest>();
     }
@@ -95,300 +81,272 @@ public class UcpProtocolAdapterTests : IAsyncLifetime
     [Fact]
     public async Task GenerateManifestAsync_IncludesUcpMetadata()
     {
-        // Act
         var manifest = await _adapter.GenerateManifestAsync() as UcpManifest;
 
-        // Assert
         manifest.ShouldNotBeNull();
-        manifest.Ucp.ShouldNotBeNull();
-        manifest.Ucp.Version.ShouldBe("2026-01-23");
+        manifest!.Ucp.ShouldNotBeNull();
+        manifest.Ucp.Version.ShouldBe(ProtocolVersions.CurrentUcpVersion);
     }
 
     [Fact]
     public async Task GenerateManifestAsync_IncludesServices()
     {
-        // Act
         var manifest = await _adapter.GenerateManifestAsync() as UcpManifest;
 
-        // Assert
         manifest.ShouldNotBeNull();
-        manifest.Ucp.Services.ShouldNotBeNull();
-        manifest.Ucp.Services.Shopping.ShouldNotBeNull();
-        manifest.Ucp.Services.Shopping.Rest.ShouldNotBeNull();
-        manifest.Ucp.Services.Shopping.Rest.Endpoint.ShouldBe("https://test.example.com/api/v1");
+        manifest!.Ucp.Services.ShouldNotBeNull();
+        manifest.Ucp.Services.ContainsKey(UcpServiceNames.Shopping).ShouldBeTrue();
+
+        var rest = manifest.Ucp.Services[UcpServiceNames.Shopping].FirstOrDefault(s => s.Transport == "rest");
+        rest.ShouldNotBeNull();
+        rest!.Endpoint.ShouldBe("https://test.example.com/api/v1");
     }
 
     [Fact]
     public async Task GenerateManifestAsync_IncludesEnabledCapabilities()
     {
-        // Act
         var manifest = await _adapter.GenerateManifestAsync() as UcpManifest;
 
-        // Assert
         manifest.ShouldNotBeNull();
-        manifest.Ucp.Capabilities.ShouldNotBeNull();
+        manifest!.Ucp.Capabilities.ShouldNotBeNull();
         manifest.Ucp.Capabilities.ShouldNotBeEmpty();
 
-        // Checkout and Order should be enabled by default
-        manifest.Ucp.Capabilities.ShouldContain(c => c.Name.Contains("checkout"));
-        manifest.Ucp.Capabilities.ShouldContain(c => c.Name.Contains("order"));
+        manifest.Ucp.Capabilities.ContainsKey(UcpCapabilityNames.Checkout).ShouldBeTrue();
+        manifest.Ucp.Capabilities.ContainsKey(UcpCapabilityNames.Order).ShouldBeTrue();
     }
 
     [Fact]
     public async Task GenerateManifestAsync_ExcludesDisabledCapabilities()
     {
-        // Act
         var manifest = await _adapter.GenerateManifestAsync() as UcpManifest;
 
-        // Assert
         manifest.ShouldNotBeNull();
-
-        // IdentityLinking should be disabled by default
-        manifest.Ucp.Capabilities.ShouldNotContain(c => c.Name.Contains("identity"));
+        manifest!.Ucp.Capabilities.ContainsKey(UcpCapabilityNames.IdentityLinking).ShouldBeFalse();
     }
 
     [Fact]
     public async Task GenerateManifestAsync_IncludesExtensions()
     {
-        // Act
         var manifest = await _adapter.GenerateManifestAsync() as UcpManifest;
 
-        // Assert
         manifest.ShouldNotBeNull();
-
-        // Extensions are part of capabilities with the Extends property
-        // Discount and Fulfillment should be enabled by default
-        manifest.Ucp.Capabilities.ShouldContain(c => c.Name.Contains("discount"));
-        manifest.Ucp.Capabilities.ShouldContain(c => c.Name.Contains("fulfillment"));
+        manifest!.Ucp.Capabilities.ContainsKey(UcpExtensionNames.Discount).ShouldBeTrue();
+        manifest.Ucp.Capabilities.ContainsKey(UcpExtensionNames.Fulfillment).ShouldBeTrue();
     }
 
     [Fact]
     public async Task GenerateManifestAsync_IncludesSigningKeys()
     {
-        // Act
         var manifest = await _adapter.GenerateManifestAsync() as UcpManifest;
 
-        // Assert
         manifest.ShouldNotBeNull();
-        manifest.SigningKeys.ShouldNotBeNull();
-        manifest.SigningKeys.ShouldNotBeEmpty();
+        manifest!.Keys.ShouldNotBeNull();
+        manifest.Keys.ShouldNotBeEmpty();
 
-        var key = manifest.SigningKeys.First();
+        var key = manifest.Keys.First();
         key.Kty.ShouldBe("EC");
         key.Crv.ShouldBe("P-256");
         key.Kid.ShouldNotBeNullOrWhiteSpace();
     }
 
     [Fact]
-    public async Task GenerateManifestAsync_IncludesPaymentHandlersSection()
+    public async Task GenerateManifestAsync_IncludesPaymentHandlersMap()
     {
-        // Act
         var manifest = await _adapter.GenerateManifestAsync() as UcpManifest;
 
-        // Assert
         manifest.ShouldNotBeNull();
-        manifest.Payment.ShouldNotBeNull();
-
-        // Payment handlers may be empty if no providers are configured
-        manifest.Payment.Handlers.ShouldNotBeNull();
+        manifest!.Ucp.PaymentHandlers.ShouldNotBeNull();
     }
 
     [Fact]
     public async Task NegotiateCapabilitiesAsync_ReturnsIntersection()
     {
-        // Arrange
         var fullManifest = await _adapter.GenerateManifestAsync();
-        var agentCapabilities = new List<string>
-        {
-            UcpCapabilityNames.Checkout // Only checkout
-        };
+        var agentCapabilities = new List<string> { UcpCapabilityNames.Checkout };
 
-        // Act
         var negotiated = await _adapter.NegotiateCapabilitiesAsync(fullManifest, agentCapabilities) as UcpManifest;
 
-        // Assert
         negotiated.ShouldNotBeNull();
-        negotiated.Ucp.Capabilities.ShouldContain(c => c.Name.Contains("checkout"));
+        negotiated!.Ucp.Capabilities.ContainsKey(UcpCapabilityNames.Checkout).ShouldBeTrue();
+        negotiated.Ucp.Capabilities.ContainsKey(UcpCapabilityNames.Order).ShouldBeFalse();
     }
 
     [Fact]
     public async Task NegotiateCapabilitiesAsync_WithNoCommonCapabilities_ReturnsNull()
     {
-        // Arrange
         var fullManifest = await _adapter.GenerateManifestAsync();
-        var agentCapabilities = new List<string>
-        {
-            "dev.ucp.unsupported.capability" // Capability that doesn't exist
-        };
+        var agentCapabilities = new List<string> { "dev.ucp.unsupported.capability" };
 
-        // Act
         var negotiated = await _adapter.NegotiateCapabilitiesAsync(fullManifest, agentCapabilities);
 
-        // Assert
-        // Should return null when there's no intersection of capabilities
         negotiated.ShouldBeNull();
     }
 
     [Fact]
-    public async Task NegotiateCapabilitiesAsync_FiltersExtensions()
+    public async Task NegotiateCapabilitiesAsync_FiltersExtensionsAndPrunesOrphans()
     {
-        // Arrange
         var fullManifest = await _adapter.GenerateManifestAsync();
-        var agentCapabilities = new List<string>
-        {
-            UcpCapabilityNames.Checkout,
-            UcpExtensionNames.Discount // Only discount extension
-        };
 
-        // Act
-        var negotiated = await _adapter.NegotiateCapabilitiesAsync(fullManifest, agentCapabilities) as UcpManifest;
+        // Discount with Checkout parent kept
+        var withParent = await _adapter.NegotiateCapabilitiesAsync(
+            fullManifest,
+            [UcpCapabilityNames.Checkout, UcpExtensionNames.Discount]) as UcpManifest;
+        withParent.ShouldNotBeNull();
+        withParent!.Ucp.Capabilities.ContainsKey(UcpExtensionNames.Discount).ShouldBeTrue();
 
-        // Assert
-        negotiated.ShouldNotBeNull();
-        // Extensions are part of capabilities
-        negotiated.Ucp.Capabilities.ShouldContain(c => c.Name.Contains("discount"));
+        // Orphan extension without Checkout parent must be pruned -> null
+        var orphanOnly = await _adapter.NegotiateCapabilitiesAsync(
+            fullManifest,
+            [UcpExtensionNames.Discount]);
+        orphanOnly.ShouldBeNull();
     }
 
     [Fact]
     public async Task NegotiateCapabilitiesAsync_WithAllCapabilities_ReturnsFullManifest()
     {
-        // Arrange
         var fullManifest = await _adapter.GenerateManifestAsync() as UcpManifest;
-        var agentCapabilities = new List<string>();
+        var agentCapabilities = fullManifest!.Ucp.Capabilities.Keys.ToList();
 
-        // Add all capability names from the manifest (including extensions)
-        agentCapabilities.AddRange(fullManifest!.Ucp.Capabilities.Select(c => c.Name));
-
-        // Act
         var negotiated = await _adapter.NegotiateCapabilitiesAsync(fullManifest, agentCapabilities) as UcpManifest;
 
-        // Assert
         negotiated.ShouldNotBeNull();
-        negotiated.Ucp.Capabilities.Count.ShouldBe(fullManifest.Ucp.Capabilities.Count);
+        negotiated!.Ucp.Capabilities.Count.ShouldBe(fullManifest.Ucp.Capabilities.Count);
     }
 
     [Fact]
     public async Task NegotiateCapabilitiesAsync_PreservesServiceEndpoints()
     {
-        // Arrange
         var fullManifest = await _adapter.GenerateManifestAsync() as UcpManifest;
-        var agentCapabilities = new List<string>
-        {
-            UcpCapabilityNames.Checkout
-        };
 
-        // Act
-        var negotiated = await _adapter.NegotiateCapabilitiesAsync(fullManifest!, agentCapabilities) as UcpManifest;
+        var negotiated = await _adapter.NegotiateCapabilitiesAsync(fullManifest!, [UcpCapabilityNames.Checkout]) as UcpManifest;
 
-        // Assert - service endpoints should be preserved
         negotiated.ShouldNotBeNull();
-        negotiated.Ucp.Services.Shopping.Rest.Endpoint.ShouldBe("https://test.example.com/api/v1");
+        negotiated!.Ucp.Services[UcpServiceNames.Shopping].First().Endpoint.ShouldBe("https://test.example.com/api/v1");
     }
 
     [Fact]
     public async Task NegotiateCapabilitiesAsync_PreservesSigningKeys()
     {
-        // Arrange
         var fullManifest = await _adapter.GenerateManifestAsync() as UcpManifest;
-        var agentCapabilities = new List<string>
-        {
-            UcpCapabilityNames.Order
-        };
 
-        // Act
-        var negotiated = await _adapter.NegotiateCapabilitiesAsync(fullManifest!, agentCapabilities) as UcpManifest;
+        var negotiated = await _adapter.NegotiateCapabilitiesAsync(fullManifest!, [UcpCapabilityNames.Order]) as UcpManifest;
 
-        // Assert - signing keys should be preserved for order webhooks
         negotiated.ShouldNotBeNull();
-        negotiated.SigningKeys.Count.ShouldBe(fullManifest!.SigningKeys.Count);
+        negotiated!.Keys.Count.ShouldBe(fullManifest!.Keys.Count);
     }
 
     [Fact]
     public async Task NegotiateCapabilitiesAsync_PreservesVersion()
     {
-        // Arrange
         var fullManifest = await _adapter.GenerateManifestAsync() as UcpManifest;
-        var agentCapabilities = new List<string>
-        {
-            UcpCapabilityNames.Checkout
-        };
 
-        // Act
-        var negotiated = await _adapter.NegotiateCapabilitiesAsync(fullManifest!, agentCapabilities) as UcpManifest;
+        var negotiated = await _adapter.NegotiateCapabilitiesAsync(fullManifest!, [UcpCapabilityNames.Checkout]) as UcpManifest;
 
-        // Assert
         negotiated.ShouldNotBeNull();
-        negotiated.Ucp.Version.ShouldBe(fullManifest!.Ucp.Version);
+        negotiated!.Ucp.Version.ShouldBe(fullManifest!.Ucp.Version);
     }
 
     [Fact]
     public async Task GetPaymentHandlersAsync_ReturnsEmptyForNoProviders()
     {
-        // Act
         var handlers = await _adapter.GetPaymentHandlersAsync(sessionId: null);
-
-        // Assert - no payment providers are configured in test fixture
         handlers.ShouldNotBeNull();
     }
 
     [Fact]
     public async Task GenerateManifestAsync_IncludesAp2MandatesExtension_WhenEnabled()
     {
-        // Arrange
         var settings = _scope.ServiceProvider.GetRequiredService<IOptions<ProtocolSettings>>().Value;
+        var prev = settings.Ucp.Extensions.Ap2Mandates;
         settings.Ucp.Extensions.Ap2Mandates = true;
+        try
+        {
+            var manifest = await _adapter.GenerateManifestAsync() as UcpManifest;
 
-        // Act
-        var manifest = await _adapter.GenerateManifestAsync() as UcpManifest;
-
-        // Assert
-        manifest.ShouldNotBeNull();
-        manifest.Ucp.Capabilities.ShouldContain(c => c.Name == UcpExtensionNames.Ap2Mandates);
-        manifest.Ucp.Capabilities.ShouldContain(c =>
-            c.Name == UcpExtensionNames.Ap2Mandates &&
-            c.Extends == UcpCapabilityNames.Checkout);
+            manifest.ShouldNotBeNull();
+            manifest!.Ucp.Capabilities.ContainsKey(UcpExtensionNames.Ap2Mandates).ShouldBeTrue();
+            var ap2 = manifest.Ucp.Capabilities[UcpExtensionNames.Ap2Mandates].First();
+            ap2.GetExtendedParents().ShouldContain(UcpCapabilityNames.Checkout);
+        }
+        finally
+        {
+            settings.Ucp.Extensions.Ap2Mandates = prev;
+        }
     }
 
     [Fact]
-    public async Task CreateSessionAsync_EnvelopeIncludesEnabledIdentityAndExtensions()
+    public async Task CreateSessionAsync_WithoutAgentIdentity_FailsClosedWith401()
     {
-        // Arrange
+        var request = new UcpCreateSessionRequestDto { Currency = "USD", LineItems = [] };
+
+        var response = await _adapter.CreateSessionAsync(request, agentIdentity: null);
+
+        response.Success.ShouldBeFalse();
+        response.StatusCode.ShouldBe(401);
+    }
+
+    [Fact]
+    public async Task CreateSessionAsync_ResponseIncludesOperationScopedCapabilitiesMap()
+    {
         var settings = _scope.ServiceProvider.GetRequiredService<IOptions<ProtocolSettings>>().Value;
-        settings.Ucp.Capabilities.IdentityLinking = true;
+        var prevBuyerConsent = settings.Ucp.Extensions.BuyerConsent;
+        var prevAp2 = settings.Ucp.Extensions.Ap2Mandates;
         settings.Ucp.Extensions.BuyerConsent = true;
         settings.Ucp.Extensions.Ap2Mandates = true;
 
-        var request = new Core.Protocols.UCP.Dtos.UcpCreateSessionRequestDto
+        try
         {
-            Currency = "USD",
-            LineItems = []
-        };
+            var agent = new AgentIdentity
+            {
+                AgentId = "https://agent.example.com/profile",
+                ProfileUri = "https://agent.example.com/profile",
+                Protocol = ProtocolAliases.Ucp,
+                ProtocolVersion = ProtocolVersions.CurrentUcpVersion,
+                Capabilities =
+                [
+                    UcpCapabilityNames.Checkout,
+                    UcpCapabilityNames.Order,
+                    UcpExtensionNames.Discount,
+                    UcpExtensionNames.Fulfillment,
+                    UcpExtensionNames.BuyerConsent,
+                    UcpExtensionNames.Ap2Mandates
+                ]
+            };
 
-        // Act
-        var response = await _adapter.CreateSessionAsync(request, agentIdentity: null);
+            var request = new UcpCreateSessionRequestDto
+            {
+                Currency = "USD",
+                LineItems = []
+            };
 
-        // Assert
-        response.Success.ShouldBeTrue();
-        using var json = JsonDocument.Parse(JsonSerializer.Serialize(response.Data));
-        var root = json.RootElement;
-        root.TryGetProperty("ucp", out var ucp).ShouldBeTrue();
-        ucp.TryGetProperty("capabilities", out var capabilities).ShouldBeTrue();
-        var names = capabilities.EnumerateArray()
-            .Select(c => c.GetProperty("name").GetString())
-            .ToList();
-        names.ShouldContain(UcpCapabilityNames.Checkout);
-        names.ShouldContain(UcpCapabilityNames.Order);
-        names.ShouldContain(UcpCapabilityNames.IdentityLinking);
-        names.ShouldContain(UcpExtensionNames.Discount);
-        names.ShouldContain(UcpExtensionNames.Fulfillment);
-        names.ShouldContain(UcpExtensionNames.BuyerConsent);
-        names.ShouldContain(UcpExtensionNames.Ap2Mandates);
+            var response = await _adapter.CreateSessionAsync(request, agent);
+
+            response.Success.ShouldBeTrue();
+            using var json = JsonDocument.Parse(JsonSerializer.Serialize(response.Data));
+            var root = json.RootElement;
+            root.TryGetProperty("ucp", out var ucp).ShouldBeTrue();
+            ucp.TryGetProperty("capabilities", out var capabilities).ShouldBeTrue();
+            capabilities.ValueKind.ShouldBe(JsonValueKind.Object);
+
+            capabilities.TryGetProperty(UcpCapabilityNames.Checkout, out _).ShouldBeTrue();
+            capabilities.TryGetProperty(UcpExtensionNames.Discount, out _).ShouldBeTrue();
+            capabilities.TryGetProperty(UcpExtensionNames.Fulfillment, out _).ShouldBeTrue();
+            capabilities.TryGetProperty(UcpExtensionNames.BuyerConsent, out _).ShouldBeTrue();
+            capabilities.TryGetProperty(UcpExtensionNames.Ap2Mandates, out _).ShouldBeTrue();
+
+            // Operation-scoped checkout response excludes unrelated Order capability
+            capabilities.TryGetProperty(UcpCapabilityNames.Order, out _).ShouldBeFalse();
+        }
+        finally
+        {
+            settings.Ucp.Extensions.BuyerConsent = prevBuyerConsent;
+            settings.Ucp.Extensions.Ap2Mandates = prevAp2;
+        }
     }
 
     [Fact]
-    public async Task GenerateManifestAsync_AfterDueRotation_IncludesNewAndGracePeriodKeys()
+    public async Task GenerateManifestAsync_AfterDueRotation_IncludesNewAndSevenDayGracePeriodKeys()
     {
-        // Arrange
         var keyStore = _scope.ServiceProvider.GetRequiredService<ISigningKeyStore>();
         var originalKeyId = await keyStore.GetCurrentKeyIdAsync();
 
@@ -403,12 +361,18 @@ public class UcpProtocolAdapterTests : IAsyncLifetime
         rotated.ShouldBeTrue();
         var newKeyId = await keyStore.GetCurrentKeyIdAsync();
 
-        // Act
         var manifest = await _adapter.GenerateManifestAsync() as UcpManifest;
 
-        // Assert
         manifest.ShouldNotBeNull();
-        manifest.SigningKeys.ShouldContain(k => k.Kid == originalKeyId);
-        manifest.SigningKeys.ShouldContain(k => k.Kid == newKeyId);
+        manifest!.Keys.ShouldContain(k => k.Kid == originalKeyId);
+        manifest.Keys.ShouldContain(k => k.Kid == newKeyId);
+
+        using (var db = _fixture.CreateDbContext())
+        {
+            var retired = await db.SigningKeys.FirstAsync(k => k.KeyId == originalKeyId);
+            retired.IsActive.ShouldBeFalse();
+            retired.ExpiredAt.ShouldNotBeNull();
+            (retired.ExpiredAt!.Value - DateTimeOffset.UtcNow).TotalDays.ShouldBeGreaterThan(6.5);
+        }
     }
 }

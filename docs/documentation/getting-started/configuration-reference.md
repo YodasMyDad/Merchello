@@ -192,7 +192,7 @@ Bound from `"Merchello:Protocols"` to [ProtocolSettings.cs](https://github.com/Y
 | `PublicBaseUrl` | `null` | Absolute base URL for protocol endpoints (falls back to `Store:WebsiteUrl`). |
 | `ManifestCacheDurationMinutes` | `60` | Discovery manifest cache duration. |
 | `RequireHttps` / `MinimumTlsVersion` | `true` / `"1.3"` | Transport security requirements. |
-| `Ucp:Version` | `"2026-01-23"` | UCP protocol version (`ProtocolVersions.CurrentUcpVersion`). |
+| `Ucp:Version` | `"2026-08-25"` | UCP protocol version (`ProtocolVersions.CurrentUcpVersion`). |
 | `Ucp:AllowedAgents` | `["*"]` | Allowed agent profile URIs (`"*"` = all). |
 | `Ucp:SigningKeyRotationDays` / `WebhookTimeoutSeconds` | `90` / `30` | ES256 key rotation cadence and agent webhook timeout. |
 | `Ucp:Capabilities` | `Checkout: true`, `Order: true`, `IdentityLinking`/`Cart`/`CatalogSearch`/`CatalogLookup`: `false` | Enabled UCP capabilities. |

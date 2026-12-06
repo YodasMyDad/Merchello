@@ -1,11 +1,20 @@
+using System.Text.Json.Serialization;
+
 namespace Merchello.Core.Protocols.UCP.Models;
 
 /// <summary>
-/// Capability entry in the UCP response metadata.
-/// Per spec, capabilities in responses are an array of objects with name and version.
+/// Capability entry inside API response <c>ucp.capabilities</c> map per UCP v2026-08-25 capability.json#/$defs/response_schema.
 /// </summary>
 public record UcpResponseCapability
 {
-    public required string Name { get; init; }
+    [JsonPropertyName("version")]
     public required string Version { get; init; }
+
+    [JsonPropertyName("id")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? Id { get; init; }
+
+    [JsonPropertyName("config")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public object? Config { get; init; }
 }

@@ -14,7 +14,7 @@ using Xunit;
 namespace Merchello.Tests.Protocols;
 
 /// <summary>
-/// Integration tests for UCP Cart capability (draft spec).
+/// Integration tests for UCP v2026-08-25 Cart capability.
 /// </summary>
 [Collection("Integration Tests")]
 public class UcpCartTests : IClassFixture<ServiceTestFixture>
@@ -37,7 +37,6 @@ public class UcpCartTests : IClassFixture<ServiceTestFixture>
     [Fact]
     public async Task CreateCartAsync_ReturnsCreated_WithNoPaymentHandlers()
     {
-        // Arrange
         var product = await CreateTestProduct();
         var request = new UcpCreateCartRequestDto
         {
@@ -57,16 +56,13 @@ public class UcpCartTests : IClassFixture<ServiceTestFixture>
             ]
         };
 
-        // Act
         var response = await _adapter.CreateCartAsync(request, CreateTestAgentIdentity());
 
-        // Assert
         response.ShouldNotBeNull();
         response.Success.ShouldBeTrue();
         response.StatusCode.ShouldBe(201);
         response.Data.ShouldNotBeNull();
 
-        // Verify no payment_handlers in envelope
         var json = SerializeToJsonElement(response.Data);
         json.TryGetProperty("ucp", out var ucpElement).ShouldBeTrue();
         if (ucpElement.TryGetProperty("payment_handlers", out var handlers))
@@ -74,7 +70,6 @@ public class UcpCartTests : IClassFixture<ServiceTestFixture>
             handlers.ValueKind.ShouldBe(JsonValueKind.Null);
         }
 
-        // Verify cart has line items
         json.TryGetProperty("line_items", out var lineItems).ShouldBeTrue();
         lineItems.GetArrayLength().ShouldBe(1);
     }
@@ -82,7 +77,6 @@ public class UcpCartTests : IClassFixture<ServiceTestFixture>
     [Fact]
     public async Task GetCartAsync_ReturnsOk_ForValidCartId()
     {
-        // Arrange
         var product = await CreateTestProduct();
         var agent = CreateTestAgentIdentity();
         var createResponse = await _adapter.CreateCartAsync(
@@ -107,10 +101,11 @@ public class UcpCartTests : IClassFixture<ServiceTestFixture>
 
         var cartId = ExtractId(createResponse.Data);
 
-        // Act
+        // Clear session to verify stateless durability
+        _fixture.MockHttpContext.ClearSession();
+
         var response = await _adapter.GetCartAsync(cartId, agent);
 
-        // Assert
         response.Success.ShouldBeTrue();
         response.StatusCode.ShouldBe(200);
 
@@ -122,10 +117,8 @@ public class UcpCartTests : IClassFixture<ServiceTestFixture>
     [Fact]
     public async Task GetCartAsync_ReturnsNotFound_ForInvalidId()
     {
-        // Act
         var response = await _adapter.GetCartAsync(Guid.NewGuid().ToString(), CreateTestAgentIdentity());
 
-        // Assert
         response.Success.ShouldBeFalse();
         response.StatusCode.ShouldBe(404);
     }
@@ -133,7 +126,6 @@ public class UcpCartTests : IClassFixture<ServiceTestFixture>
     [Fact]
     public async Task UpdateCartAsync_AppliesLineItemChanges()
     {
-        // Arrange
         var product = await CreateTestProduct();
         var agent = CreateTestAgentIdentity();
         var createResponse = await _adapter.CreateCartAsync(
@@ -159,7 +151,6 @@ public class UcpCartTests : IClassFixture<ServiceTestFixture>
         var cartId = ExtractId(createResponse.Data);
         var lineItemId = ExtractFirstLineItemId(createResponse.Data);
 
-        // Act - update quantity to 3
         var updateRequest = new UcpUpdateCartRequestDto
         {
             LineItems =
@@ -180,23 +171,18 @@ public class UcpCartTests : IClassFixture<ServiceTestFixture>
 
         var response = await _adapter.UpdateCartAsync(cartId, updateRequest, agent);
 
-        // Assert
         response.Success.ShouldBeTrue();
         response.StatusCode.ShouldBe(200);
 
         var json = SerializeToJsonElement(response.Data);
         json.TryGetProperty("line_items", out var lineItems).ShouldBeTrue();
         lineItems.GetArrayLength().ShouldBe(1);
-
-        var firstItem = lineItems[0];
-        firstItem.TryGetProperty("quantity", out var qty).ShouldBeTrue();
-        qty.GetInt32().ShouldBe(3);
+        lineItems[0].GetProperty("quantity").GetInt32().ShouldBe(3);
     }
 
     [Fact]
-    public async Task CancelCartAsync_DeletesAndReturnsCanceled()
+    public async Task CancelCartAsync_DeletesAndReturnsFinalCartState()
     {
-        // Arrange
         var product = await CreateTestProduct();
         var agent = CreateTestAgentIdentity();
         var createResponse = await _adapter.CreateCartAsync(
@@ -221,27 +207,27 @@ public class UcpCartTests : IClassFixture<ServiceTestFixture>
 
         var cartId = ExtractId(createResponse.Data);
 
-        // Act
         var response = await _adapter.CancelCartAsync(cartId, agent);
 
-        // Assert
         response.Success.ShouldBeTrue();
         response.StatusCode.ShouldBe(200);
 
+        // Per UCP v2026-08-25 cart/index.md: cancel_cart returns final pre-deletion Cart state
         var json = SerializeToJsonElement(response.Data);
-        json.TryGetProperty("status", out var status).ShouldBeTrue();
-        status.GetString().ShouldBe("canceled");
+        json.GetProperty("id").GetString().ShouldBe(cartId);
+        json.GetProperty("currency").GetString().ShouldBe("USD");
+        json.GetProperty("line_items").GetArrayLength().ShouldBe(1);
+        json.TryGetProperty("totals", out _).ShouldBeTrue();
 
-        // Verify cart no longer exists
+        // Subsequent GET returns 404
         var getResponse = await _adapter.GetCartAsync(cartId, agent);
         getResponse.Success.ShouldBeFalse();
         getResponse.StatusCode.ShouldBe(404);
     }
 
     [Fact]
-    public async Task CreateSessionAsync_WithCartId_ConvertsCartToCheckout()
+    public async Task CreateSessionAsync_WithCartId_ConvertsCartToCheckoutIdempotently()
     {
-        // Arrange - create a cart first
         var product = await CreateTestProduct();
         var agent = CreateTestAgentIdentity();
         var cartResponse = await _adapter.CreateCartAsync(
@@ -267,41 +253,38 @@ public class UcpCartTests : IClassFixture<ServiceTestFixture>
         cartResponse.Success.ShouldBeTrue();
         var cartId = ExtractId(cartResponse.Data);
 
-        // Act - create checkout session from cart
-        var checkoutRequest = new UcpCreateSessionRequestDto
-        {
-            CartId = cartId
-        };
-
+        var checkoutRequest = new UcpCreateSessionRequestDto { CartId = cartId };
         var response = await _adapter.CreateSessionAsync(checkoutRequest, agent);
 
-        // Assert
         response.Success.ShouldBeTrue();
         response.StatusCode.ShouldBe(201);
 
-        // The checkout session should use the same basket ID
         var sessionId = ExtractId(response.Data);
         sessionId.ShouldBe(cartId);
 
-        // Checkout envelope should have payment_handlers in ucp metadata
         var json = SerializeToJsonElement(response.Data);
         json.TryGetProperty("ucp", out var ucpElement).ShouldBeTrue();
-        ucpElement.TryGetProperty("payment_handlers", out _).ShouldBeTrue();
+        ucpElement.TryGetProperty("payment_handlers", out var handlers).ShouldBeTrue();
+        handlers.ValueKind.ShouldBe(JsonValueKind.Object);
+
+        // Second call with same cart_id returns existing active checkout idempotently
+        var secondResponse = await _adapter.CreateSessionAsync(checkoutRequest, agent);
+        secondResponse.Success.ShouldBeTrue();
+        ExtractId(secondResponse.Data).ShouldBe(sessionId);
     }
 
     [Fact]
     public async Task Manifest_IncludesCartCapability_WhenEnabled()
     {
-        // Act
         var manifest = await _adapter.GenerateManifestAsync() as UcpManifest;
 
-        // Assert
         manifest.ShouldNotBeNull();
-        manifest!.Ucp.Capabilities.ShouldContain(c => c.Name == UcpCapabilityNames.Cart);
+        manifest!.Ucp.Capabilities.ContainsKey(UcpCapabilityNames.Cart).ShouldBeTrue();
 
-        var cartCapability = manifest.Ucp.Capabilities.First(c => c.Name == UcpCapabilityNames.Cart);
-        cartCapability.Version.ShouldBe(ProtocolVersions.DraftVersion);
-        cartCapability.Spec.ShouldContain("cart");
+        var cartCapability = manifest.Ucp.Capabilities[UcpCapabilityNames.Cart].First();
+        cartCapability.Version.ShouldBe(ProtocolVersions.CurrentUcpVersion);
+        cartCapability.Spec.ShouldNotBeNull();
+        cartCapability.Spec!.ShouldContain("cart");
     }
 
     [Fact]
@@ -339,8 +322,6 @@ public class UcpCartTests : IClassFixture<ServiceTestFixture>
         getResponse.StatusCode.ShouldBeOneOf(403, 404);
     }
 
-    // --- Helpers ---
-
     private async Task<Product> CreateTestProduct()
     {
         var dataBuilder = _fixture.CreateDataBuilder();
@@ -364,12 +345,19 @@ public class UcpCartTests : IClassFixture<ServiceTestFixture>
             AgentId = Guid.NewGuid().ToString(),
             Protocol = ProtocolAliases.Ucp,
             ProfileUri = "https://test-agent.example.com/profile",
+            ProtocolVersion = ProtocolVersions.CurrentUcpVersion,
             Capabilities =
             [
                 UcpCapabilityNames.Checkout,
                 UcpCapabilityNames.Cart,
                 UcpCapabilityNames.Order
-            ]
+            ],
+            CapabilityVersions = new Dictionary<string, IReadOnlyList<string>>
+            {
+                [UcpCapabilityNames.Checkout] = [ProtocolVersions.CurrentUcpVersion],
+                [UcpCapabilityNames.Cart] = [ProtocolVersions.CurrentUcpVersion],
+                [UcpCapabilityNames.Order] = [ProtocolVersions.CurrentUcpVersion]
+            }
         };
     }
 

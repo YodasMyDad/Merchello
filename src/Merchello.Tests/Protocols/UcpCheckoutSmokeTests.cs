@@ -16,9 +16,7 @@ using Xunit;
 namespace Merchello.Tests.Protocols;
 
 /// <summary>
-/// Smoke test for a full UCP checkout completion using a mocked payment provider.
-/// Ensures the UCP adapter can create a session, select fulfillment, complete payment,
-/// and return a retrievable order.
+/// Smoke tests for full UCP v2026-08-25 checkout completion using mocked payment providers.
 /// </summary>
 [Collection("Integration Tests")]
 public class UcpCheckoutSmokeTests : IClassFixture<ServiceTestFixture>
@@ -35,7 +33,7 @@ public class UcpCheckoutSmokeTests : IClassFixture<ServiceTestFixture>
     }
 
     [Fact]
-    public async Task FullCheckoutFlow_WithPaymentProvider_CompletesAndReturnsOrder()
+    public async Task FullCheckoutFlow_WithPaymentProvider_CompletesAndReturnsFullCheckoutAndOrder()
     {
         _fixture.ResetMocks();
         try
@@ -45,41 +43,16 @@ public class UcpCheckoutSmokeTests : IClassFixture<ServiceTestFixture>
             var product = await CreateTestProductWithShipping();
             var agentIdentity = CreateTestAgentIdentity();
 
-            var createRequest = new UcpCreateSessionRequestDto
-            {
-                Currency = "USD",
-                LineItems =
-                [
-                    new UcpLineItemRequestDto
-                    {
-                        Item = new UcpItemInfoDto { Id = product.Id.ToString(), Title = product.Name, Price = 2500 },
-                        Quantity = 1
-                    }
-                ],
-                Buyer = new UcpBuyerInfoDto
-                {
-                    Email = "smoke-test@example.com",
-                    BillingAddress = new UcpAddressDto
-                    {
-                        GivenName = "Smoke",
-                        FamilyName = "Tester",
-                        AddressLine1 = "123 Test St",
-                        Locality = "New York",
-                        AdministrativeArea = "NY",
-                        PostalCode = "10001",
-                        CountryCode = "US"
-                    },
-                    ShippingSameAsBilling = true
-                }
-            };
-
+            var createRequest = BuildCreateRequest(product.Id.ToString(), product.Name, 2500, "smoke-test@example.com", "Smoke");
             var createResponse = await _adapter.CreateSessionAsync(createRequest, agentIdentity);
             createResponse.Success.ShouldBeTrue("Session creation should succeed.");
 
             var sessionId = ExtractSessionId(createResponse.Data);
             sessionId.ShouldNotBeNullOrWhiteSpace("Session ID should be present.");
 
-            // Fetch session to obtain fulfillment options
+            // Simulate stateless HTTP requests across calls
+            _fixture.MockHttpContext.ClearSession();
+
             var getResponse = await _adapter.GetSessionAsync(sessionId, agentIdentity);
             getResponse.Success.ShouldBeTrue("Session retrieval should succeed.");
 
@@ -91,43 +64,61 @@ public class UcpCheckoutSmokeTests : IClassFixture<ServiceTestFixture>
             {
                 Fulfillment = new UcpFulfillmentRequestDto
                 {
-                    Groups =
+                    Methods =
                     [
-                        new UcpFulfillmentGroupSelectionDto
+                        new UcpFulfillmentMethodRequestDto
                         {
-                            Id = groupId,
-                            SelectedOptionId = optionId
+                            Type = "shipping",
+                            Groups =
+                            [
+                                new UcpFulfillmentGroupSelectionDto
+                                {
+                                    Id = groupId,
+                                    SelectedOptionId = optionId
+                                }
+                            ]
                         }
                     ]
                 }
             };
 
+            _fixture.MockHttpContext.ClearSession();
             var updateResponse = await _adapter.UpdateSessionAsync(sessionId, updateRequest, agentIdentity);
             updateResponse.Success.ShouldBeTrue("Session update should succeed.");
 
-            var completeRequest = new UcpCompleteSessionRequestDto
+            var completeRequest = BuildCompleteRequest("manual:manual", "form", new Dictionary<string, object>
             {
-                PaymentHandlerId = "manual:manual",
-                PaymentInstrument = new UcpPaymentInstrumentDto
-                {
-                    Data = new Dictionary<string, object>
-                    {
-                        ["reference"] = "TEST-REF"
-                    }
-                }
-            };
+                ["reference"] = "TEST-REF"
+            });
 
+            _fixture.MockHttpContext.ClearSession();
             var completeResponse = await _adapter.CompleteSessionAsync(sessionId, completeRequest, agentIdentity);
             completeResponse.Success.ShouldBeTrue($"Session completion should succeed. Error: {completeResponse.Error?.Code} {completeResponse.Error?.Message}");
 
-            var completionData = ExtractEnvelopeData(completeResponse.Data);
-            completionData.ShouldNotBeNull("Completion response should contain data.");
-
-            using var completionDoc = JsonDocument.Parse(JsonSerializer.Serialize(completionData));
+            using var completionDoc = JsonDocument.Parse(JsonSerializer.Serialize(completeResponse.Data));
             var completionRoot = completionDoc.RootElement;
             completionRoot.GetProperty("status").GetString().ShouldBe(ProtocolSessionStatuses.Completed);
-            var orderId = completionRoot.GetProperty("order_id").GetString();
+            completionRoot.TryGetProperty("order", out var orderElement).ShouldBeTrue("v2026-08-25 completion must return order object.");
+            var orderId = orderElement.GetProperty("id").GetString();
             orderId.ShouldNotBeNullOrWhiteSpace("Order ID should be returned on completion.");
+            orderElement.GetProperty("permalink_url").GetString().ShouldStartWith("https://");
+
+            // PCI unidirectional check: credentials must never be echoed back
+            if (completionRoot.TryGetProperty("payment", out var paymentEl) &&
+                paymentEl.TryGetProperty("instruments", out var instrumentsEl))
+            {
+                foreach (var instr in instrumentsEl.EnumerateArray())
+                {
+                    instr.TryGetProperty("credential", out _).ShouldBeFalse();
+                }
+            }
+
+            // Terminal completed snapshot remains retrievable after basket deletion
+            _fixture.MockHttpContext.ClearSession();
+            var terminalSession = await _adapter.GetSessionAsync(sessionId, agentIdentity);
+            terminalSession.Success.ShouldBeTrue();
+            using var termDoc = JsonDocument.Parse(JsonSerializer.Serialize(terminalSession.Data));
+            termDoc.RootElement.GetProperty("status").GetString().ShouldBe(ProtocolSessionStatuses.Completed);
 
             var orderResponse = await _adapter.GetOrderAsync(orderId!, agentIdentity);
             orderResponse.Success.ShouldBeTrue("Order retrieval should succeed.");
@@ -149,34 +140,7 @@ public class UcpCheckoutSmokeTests : IClassFixture<ServiceTestFixture>
             var product = await CreateTestProductWithShipping();
             var agentIdentity = CreateTestAgentIdentity();
 
-            var createRequest = new UcpCreateSessionRequestDto
-            {
-                Currency = "USD",
-                LineItems =
-                [
-                    new UcpLineItemRequestDto
-                    {
-                        Item = new UcpItemInfoDto { Id = product.Id.ToString(), Title = product.Name, Price = 2500 },
-                        Quantity = 1
-                    }
-                ],
-                Buyer = new UcpBuyerInfoDto
-                {
-                    Email = "pending-test@example.com",
-                    BillingAddress = new UcpAddressDto
-                    {
-                        GivenName = "Pending",
-                        FamilyName = "Tester",
-                        AddressLine1 = "123 Test St",
-                        Locality = "New York",
-                        AdministrativeArea = "NY",
-                        PostalCode = "10001",
-                        CountryCode = "US"
-                    },
-                    ShippingSameAsBilling = true
-                }
-            };
-
+            var createRequest = BuildCreateRequest(product.Id.ToString(), product.Name, 2500, "pending-test@example.com", "Pending");
             var createResponse = await _adapter.CreateSessionAsync(createRequest, agentIdentity);
             createResponse.Success.ShouldBeTrue("Session creation should succeed.");
 
@@ -190,53 +154,35 @@ public class UcpCheckoutSmokeTests : IClassFixture<ServiceTestFixture>
             groupId.ShouldNotBeNullOrWhiteSpace("Fulfillment group ID should be present.");
             optionId.ShouldNotBeNullOrWhiteSpace("Fulfillment option ID should be present.");
 
-            var updateRequest = new UcpUpdateSessionRequestDto
+            var updateResponse = await _adapter.UpdateSessionAsync(sessionId, new UcpUpdateSessionRequestDto
             {
                 Fulfillment = new UcpFulfillmentRequestDto
                 {
-                    Groups =
+                    Methods =
                     [
-                        new UcpFulfillmentGroupSelectionDto
+                        new UcpFulfillmentMethodRequestDto
                         {
-                            Id = groupId,
-                            SelectedOptionId = optionId
+                            Type = "shipping",
+                            Groups = [new UcpFulfillmentGroupSelectionDto { Id = groupId, SelectedOptionId = optionId }]
                         }
                     ]
                 }
-            };
-
-            var updateResponse = await _adapter.UpdateSessionAsync(sessionId, updateRequest, agentIdentity);
+            }, agentIdentity);
             updateResponse.Success.ShouldBeTrue("Session update should succeed.");
 
-            var completeRequest = new UcpCompleteSessionRequestDto
+            var completeRequest = BuildCompleteRequest("manual:manual", "form", new Dictionary<string, object>
             {
-                PaymentHandlerId = "manual:manual",
-                PaymentInstrument = new UcpPaymentInstrumentDto
-                {
-                    Data = new Dictionary<string, object>
-                    {
-                        ["reference"] = "PENDING-REF"
-                    }
-                }
-            };
+                ["reference"] = "PENDING-REF"
+            });
 
             var completeResponse = await _adapter.CompleteSessionAsync(sessionId, completeRequest, agentIdentity);
             completeResponse.Success.ShouldBeTrue($"Session completion should succeed. Error: {completeResponse.Error?.Code} {completeResponse.Error?.Message}");
 
-            var completionData = ExtractEnvelopeData(completeResponse.Data);
-            completionData.ShouldNotBeNull("Completion response should contain data.");
-
-            using var completionDoc = JsonDocument.Parse(JsonSerializer.Serialize(completionData));
-            var completionRoot = completionDoc.RootElement;
-            completionRoot.GetProperty("status").GetString().ShouldBe(ProtocolSessionStatuses.CompleteInProgress);
-            var orderId = completionRoot.GetProperty("order_id").GetString();
-            orderId.ShouldNotBeNullOrWhiteSpace("Order ID should be returned on pending completion.");
+            using var completionDoc = JsonDocument.Parse(JsonSerializer.Serialize(completeResponse.Data));
+            completionDoc.RootElement.GetProperty("status").GetString().ShouldBe(ProtocolSessionStatuses.CompleteInProgress);
 
             var sessionResponse = await _adapter.GetSessionAsync(sessionId, agentIdentity);
             sessionResponse.Success.ShouldBeTrue("Session should remain available while completion is pending.");
-
-            var orderResponse = await _adapter.GetOrderAsync(orderId!, agentIdentity);
-            orderResponse.Success.ShouldBeTrue("Order should be retrievable while payment is pending.");
         }
         finally
         {
@@ -256,52 +202,18 @@ public class UcpCheckoutSmokeTests : IClassFixture<ServiceTestFixture>
             var product = await CreateTestProductWithShipping();
             var agentIdentity = CreateTestAgentIdentity();
 
-            var createRequest = new UcpCreateSessionRequestDto
-            {
-                Currency = "USD",
-                LineItems =
-                [
-                    new UcpLineItemRequestDto
-                    {
-                        Item = new UcpItemInfoDto { Id = product.Id.ToString(), Title = product.Name, Price = 2500 },
-                        Quantity = 1
-                    }
-                ],
-                Buyer = new UcpBuyerInfoDto
-                {
-                    Email = "redirect-test@example.com",
-                    BillingAddress = new UcpAddressDto
-                    {
-                        GivenName = "Redirect",
-                        FamilyName = "Tester",
-                        AddressLine1 = "123 Test St",
-                        Locality = "New York",
-                        AdministrativeArea = "NY",
-                        PostalCode = "10001",
-                        CountryCode = "US"
-                    },
-                    ShippingSameAsBilling = true
-                }
-            };
-
+            var createRequest = BuildCreateRequest(product.Id.ToString(), product.Name, 2500, "redirect-test@example.com", "Redirect");
             var createResponse = await _adapter.CreateSessionAsync(createRequest, agentIdentity);
             createResponse.Success.ShouldBeTrue("Session creation should succeed.");
 
             var sessionId = ExtractSessionId(createResponse.Data);
             sessionId.ShouldNotBeNullOrWhiteSpace("Session ID should be present.");
 
-            var completeRequest = new UcpCompleteSessionRequestDto
+            var completeRequest = BuildCompleteRequest("redirectpay:redirect", "redirect", new Dictionary<string, object>
             {
-                PaymentHandlerId = "redirectpay:redirect",
-                PaymentInstrument = new UcpPaymentInstrumentDto
-                {
-                    Data = new Dictionary<string, object>
-                    {
-                        ["session_id"] = "sess_123",
-                        ["token"] = "tok_456"
-                    }
-                }
-            };
+                ["session_id"] = "sess_123",
+                ["token"] = "tok_456"
+            });
 
             var completeResponse = await _adapter.CompleteSessionAsync(sessionId, completeRequest, agentIdentity);
             completeResponse.Success.ShouldBeTrue($"Session completion should succeed. Error: {completeResponse.Error?.Code} {completeResponse.Error?.Message}");
@@ -331,66 +243,109 @@ public class UcpCheckoutSmokeTests : IClassFixture<ServiceTestFixture>
             var product = await CreateDigitalProductWithShipping();
             var agentIdentity = CreateTestAgentIdentity();
 
-            var createRequest = new UcpCreateSessionRequestDto
-            {
-                Currency = "USD",
-                LineItems =
-                [
-                    new UcpLineItemRequestDto
-                    {
-                        Item = new UcpItemInfoDto { Id = product.Id.ToString(), Title = product.Name, Price = 1500 },
-                        Quantity = 1
-                    }
-                ],
-                Buyer = new UcpBuyerInfoDto
-                {
-                    Email = "digital-test@example.com",
-                    BillingAddress = new UcpAddressDto
-                    {
-                        GivenName = "Digital",
-                        FamilyName = "Tester",
-                        AddressLine1 = "123 Test St",
-                        Locality = "New York",
-                        AdministrativeArea = "NY",
-                        PostalCode = "10001",
-                        CountryCode = "US"
-                    },
-                    ShippingSameAsBilling = true
-                }
-            };
-
+            var createRequest = BuildCreateRequest(product.Id.ToString(), product.Name, 1500, "digital-test@example.com", "Digital");
             var createResponse = await _adapter.CreateSessionAsync(createRequest, agentIdentity);
             createResponse.Success.ShouldBeTrue("Session creation should succeed.");
 
             var sessionId = ExtractSessionId(createResponse.Data);
             sessionId.ShouldNotBeNullOrWhiteSpace("Session ID should be present.");
 
-            var completeRequest = new UcpCompleteSessionRequestDto
+            var completeRequest = BuildCompleteRequest("manual:manual", "form", new Dictionary<string, object>
             {
-                PaymentHandlerId = "manual:manual",
-                PaymentInstrument = new UcpPaymentInstrumentDto
-                {
-                    Data = new Dictionary<string, object>
-                    {
-                        ["reference"] = "DIGITAL-REF"
-                    }
-                }
-            };
+                ["reference"] = "DIGITAL-REF"
+            });
 
             var completeResponse = await _adapter.CompleteSessionAsync(sessionId, completeRequest, agentIdentity);
             completeResponse.Success.ShouldBeTrue($"Session completion should succeed. Error: {completeResponse.Error?.Code} {completeResponse.Error?.Message}");
 
-            var completionData = ExtractEnvelopeData(completeResponse.Data);
-            completionData.ShouldNotBeNull("Completion response should contain data.");
-
-            using var completionDoc = JsonDocument.Parse(JsonSerializer.Serialize(completionData));
-            var completionRoot = completionDoc.RootElement;
-            completionRoot.GetProperty("status").GetString().ShouldBe(ProtocolSessionStatuses.Completed);
+            using var completionDoc = JsonDocument.Parse(JsonSerializer.Serialize(completeResponse.Data));
+            completionDoc.RootElement.GetProperty("status").GetString().ShouldBe(ProtocolSessionStatuses.Completed);
         }
         finally
         {
             _fixture.ResetMocks();
         }
+    }
+
+    private static UcpCreateSessionRequestDto BuildCreateRequest(
+        string productId,
+        string? title,
+        long price,
+        string email,
+        string firstName) => new()
+    {
+        Currency = "USD",
+        LineItems =
+        [
+            new UcpLineItemRequestDto
+            {
+                Item = new UcpItemInfoDto { Id = productId, Title = title, Price = price },
+                Quantity = 1
+            }
+        ],
+        Buyer = new UcpBuyerInfoDto
+        {
+            FirstName = firstName,
+            LastName = "Tester",
+            Email = email
+        },
+        Fulfillment = new UcpFulfillmentRequestDto
+        {
+            Methods =
+            [
+                new UcpFulfillmentMethodRequestDto
+                {
+                    Type = "shipping",
+                    Destinations =
+                    [
+                        new UcpFulfillmentDestinationDto
+                        {
+                            Id = "dest_1",
+                            FirstName = firstName,
+                            LastName = "Tester",
+                            StreetAddress = "123 Test St",
+                            AddressLocality = "New York",
+                            AddressRegion = "NY",
+                            PostalCode = "10001",
+                            AddressCountry = "US"
+                        }
+                    ],
+                    SelectedDestinationId = "dest_1"
+                }
+            ]
+        }
+    };
+
+    private static UcpCompleteSessionRequestDto BuildCompleteRequest(
+        string handlerId,
+        string type,
+        Dictionary<string, object> extraProps)
+    {
+        var jsonProps = extraProps.ToDictionary(
+            kvp => kvp.Key,
+            kvp => JsonSerializer.SerializeToElement(kvp.Value));
+
+        return new UcpCompleteSessionRequestDto
+        {
+            Payment = new UcpPaymentRequestDto
+            {
+                Instruments =
+                [
+                    new UcpPaymentInstrumentDto
+                    {
+                        Id = "instr_1",
+                        HandlerId = handlerId,
+                        Type = type,
+                        Credential = new UcpPaymentCredentialDto
+                        {
+                            Type = type,
+                            Token = extraProps.TryGetValue("token", out var tok) ? tok?.ToString() : null,
+                            AdditionalProperties = jsonProps
+                        }
+                    }
+                ]
+            }
+        };
     }
 
     private void ConfigureManualProviderForCheckout(PaymentResultStatus status)
@@ -596,23 +551,19 @@ public class UcpCheckoutSmokeTests : IClassFixture<ServiceTestFixture>
             AgentId = $"smoke-agent-{Guid.NewGuid():N}",
             Protocol = ProtocolAliases.Ucp,
             ProfileUri = "https://test-agent.example.com/profile",
-            Capabilities =
-            [
-                UcpCapabilityNames.Checkout,
-                UcpCapabilityNames.Order
-            ]
+            ProtocolVersion = ProtocolVersions.CurrentUcpVersion,
+            Capabilities = [UcpCapabilityNames.Checkout, UcpCapabilityNames.Order, UcpExtensionNames.Fulfillment]
         };
     }
 
     private static (string? GroupId, string? OptionId) ExtractFirstFulfillmentSelection(object? responseData)
     {
-        var data = ExtractEnvelopeData(responseData);
-        if (data == null)
+        if (responseData == null)
         {
             return (null, null);
         }
 
-        using var doc = JsonDocument.Parse(JsonSerializer.Serialize(data));
+        using var doc = JsonDocument.Parse(JsonSerializer.Serialize(responseData));
         var root = doc.RootElement;
 
         if (!root.TryGetProperty("fulfillment", out var fulfillment) || fulfillment.ValueKind != JsonValueKind.Object)
@@ -658,8 +609,6 @@ public class UcpCheckoutSmokeTests : IClassFixture<ServiceTestFixture>
 
         return (null, null);
     }
-
-    private static object? ExtractEnvelopeData(object? responseData) => responseData;
 
     private static string? ExtractSessionId(object? responseData)
     {

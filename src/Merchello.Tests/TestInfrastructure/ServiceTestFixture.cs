@@ -14,6 +14,8 @@ using Merchello.Core.Protocols.Interfaces;
 using Merchello.Core.Protocols.Models;
 using Merchello.Core.Protocols.Payments;
 using Merchello.Core.Protocols.Payments.Interfaces;
+using Merchello.Core.Protocols.Services;
+using Merchello.Core.Protocols.Services.Interfaces;
 using Merchello.Core.Protocols.Webhooks;
 using Merchello.Core.Protocols.Webhooks.Interfaces;
 using Merchello.Core.Protocols.UCP;
@@ -638,7 +640,7 @@ public class ServiceTestFixture : IDisposable
             PublicBaseUrl = "https://test.example.com",
             Ucp = new UcpSettings
             {
-                Version = "2026-01-23",
+                Version = ProtocolVersions.CurrentUcpVersion,
                 AllowedAgents = ["*"],
                 SigningKeyRotationDays = 90,
                 Capabilities = new UcpCapabilitySettings
@@ -646,7 +648,9 @@ public class ServiceTestFixture : IDisposable
                     Checkout = true,
                     Order = true,
                     IdentityLinking = false,
-                    Cart = true
+                    Cart = true,
+                    CatalogSearch = true,
+                    CatalogLookup = true
                 },
                 Extensions = new UcpExtensionSettings
                 {
@@ -667,6 +671,11 @@ public class ServiceTestFixture : IDisposable
         // Protocol infrastructure
         services.AddSingleton<ISigningKeyStore, SigningKeyStore>();
         services.AddScoped<IWebhookSigner, WebhookSigner>();
+        services.AddScoped<IUcpHttpMessageSigner, UcpHttpMessageSigner>();
+        services.AddScoped<IProtocolSessionStore, ProtocolSessionStore>();
+        services.AddScoped<IUcpIdempotencyStore, UcpIdempotencyStore>();
+        services.AddScoped<IUcpOrderMapper, UcpOrderMapper>();
+        services.AddScoped<IUcpCatalogService, UcpCatalogService>();
         services.AddScoped<IPaymentHandlerExporter, PaymentHandlerExporter>();
         services.AddScoped<Merchello.Core.Protocols.Authentication.Interfaces.IAgentAuthenticator, Merchello.Core.Protocols.Authentication.UcpAgentAuthenticator>();
 
@@ -1302,7 +1311,7 @@ public class ServiceTestFixture : IDisposable
                     .Setup(s => s.ExecuteWithContextAsync(It.IsAny<Func<MerchelloDbContext, Task<PaginatedList<Core.Fulfilment.Models.FulfilmentSyncLog>>>>()))
                     .Returns((Func<MerchelloDbContext, Task<PaginatedList<Core.Fulfilment.Models.FulfilmentSyncLog>>> func) => func(dbContext));
 
-                // SigningKey service return types (for protocol tests)
+                // SigningKey & Protocol Session/Idempotency return types (for protocol tests)
                 scopeMock
                     .Setup(s => s.ExecuteWithContextAsync(It.IsAny<Func<MerchelloDbContext, Task<Core.Protocols.Webhooks.Models.SigningKey?>>>()))
                     .Returns((Func<MerchelloDbContext, Task<Core.Protocols.Webhooks.Models.SigningKey?>> func) => func(dbContext));
@@ -1310,6 +1319,22 @@ public class ServiceTestFixture : IDisposable
                 scopeMock
                     .Setup(s => s.ExecuteWithContextAsync(It.IsAny<Func<MerchelloDbContext, Task<List<Core.Protocols.Webhooks.Models.SigningKey>>>>()))
                     .Returns((Func<MerchelloDbContext, Task<List<Core.Protocols.Webhooks.Models.SigningKey>>> func) => func(dbContext));
+
+                scopeMock
+                    .Setup(s => s.ExecuteWithContextAsync(It.IsAny<Func<MerchelloDbContext, Task<ProtocolSession?>>>()))
+                    .Returns((Func<MerchelloDbContext, Task<ProtocolSession?>> func) => func(dbContext));
+
+                scopeMock
+                    .Setup(s => s.ExecuteWithContextAsync(It.IsAny<Func<MerchelloDbContext, Task<ProtocolSession>>>()))
+                    .Returns((Func<MerchelloDbContext, Task<ProtocolSession>> func) => func(dbContext));
+
+                scopeMock
+                    .Setup(s => s.ExecuteWithContextAsync(It.IsAny<Func<MerchelloDbContext, Task<List<ProtocolSession>>>>()))
+                    .Returns((Func<MerchelloDbContext, Task<List<ProtocolSession>>> func) => func(dbContext));
+
+                scopeMock
+                    .Setup(s => s.ExecuteWithContextAsync(It.IsAny<Func<MerchelloDbContext, Task<ProtocolIdempotencyRecord?>>>()))
+                    .Returns((Func<MerchelloDbContext, Task<ProtocolIdempotencyRecord?>> func) => func(dbContext));
 
                 scopeMock
                     .Setup(s => s.ExecuteWithContextAsync(It.IsAny<Func<MerchelloDbContext, Task<Dictionary<string, HashSet<Guid>>>>>()))
@@ -1362,6 +1387,7 @@ public class ServiceTestFixture : IDisposable
 
         DbContext = CreateDbContext();
         (_serviceProvider?.GetService<ISigningKeyStore>() as SigningKeyStore)?.ClearCache();
+        UcpAgentProfileService.ClearCachesForTesting();
     }
 
     /// <summary>

@@ -35,7 +35,8 @@ public class UcpHttpSecurityIntegrationTests
     {
         var context = CreateContext("/api/v1/checkout-sessions", HttpMethods.Post, new Dictionary<string, string>
         {
-            [ProtocolHeaders.RequestSignature] = "sig",
+            [ProtocolHeaders.SignatureInput] = "sig1=(\"@method\");keyid=\"k1\";alg=\"ecdsa-p256-sha256\"",
+            [ProtocolHeaders.Signature] = "sig1=:AAAA:",
             [ProtocolHeaders.RequestId] = Guid.NewGuid().ToString(),
             [ProtocolHeaders.IdempotencyKey] = Guid.NewGuid().ToString()
         });
@@ -45,7 +46,7 @@ public class UcpHttpSecurityIntegrationTests
 
         context.Response.StatusCode.ShouldBe(StatusCodes.Status401Unauthorized);
         var payload = await ReadResponseAsync(context);
-        payload.RootElement.GetProperty("error").GetString().ShouldBe("missing_ucp_agent");
+        payload.RootElement.GetProperty("code").GetString().ShouldBe(ProtocolErrorCodes.MissingUcpAgent);
     }
 
     [Fact]
@@ -54,7 +55,8 @@ public class UcpHttpSecurityIntegrationTests
         var context = CreateContext("/api/v1/orders/123", HttpMethods.Get, new Dictionary<string, string>
         {
             [ProtocolHeaders.UcpAgent] = "profile=\"https://agent.example.com/profile\"",
-            [ProtocolHeaders.RequestSignature] = "invalid-sig",
+            [ProtocolHeaders.SignatureInput] = "sig1=(\"@method\");keyid=\"k1\";alg=\"ecdsa-p256-sha256\"",
+            [ProtocolHeaders.Signature] = "sig1=:INVALID:",
             [ProtocolHeaders.RequestId] = Guid.NewGuid().ToString()
         });
 
@@ -62,7 +64,7 @@ public class UcpHttpSecurityIntegrationTests
         authenticator.SetupGet(x => x.Alias).Returns(ProtocolAliases.Ucp);
         authenticator
             .Setup(x => x.AuthenticateAsync(It.IsAny<HttpRequest>(), It.IsAny<CancellationToken>()))
-            .ReturnsAsync(AgentAuthenticationResult.Failure("invalid", "invalid_request_signature"));
+            .ReturnsAsync(AgentAuthenticationResult.Failure("invalid", ProtocolErrorCodes.SignatureInvalid));
 
         var middleware = CreateMiddleware();
 
@@ -70,23 +72,25 @@ public class UcpHttpSecurityIntegrationTests
 
         context.Response.StatusCode.ShouldBe(StatusCodes.Status401Unauthorized);
         var payload = await ReadResponseAsync(context);
-        payload.RootElement.GetProperty("error").GetString().ShouldBe("invalid_request_signature");
+        payload.RootElement.GetProperty("code").GetString().ShouldBe(ProtocolErrorCodes.SignatureInvalid);
     }
 
     [Fact]
-    public async Task InvalidRequestId_AndMissingIdempotency_OnWriteRoutes_ReturnBadRequest()
+    public async Task OversizedRequestId_AndMissingIdempotency_OnWriteRoutes_ReturnBadRequest()
     {
         var invalidRequestIdContext = CreateContext("/api/v1/orders/123", HttpMethods.Get, new Dictionary<string, string>
         {
             [ProtocolHeaders.UcpAgent] = "profile=\"https://agent.example.com/profile\"",
-            [ProtocolHeaders.RequestSignature] = "sig",
-            [ProtocolHeaders.RequestId] = "bad-guid"
+            [ProtocolHeaders.SignatureInput] = "sig1=(\"@method\");keyid=\"k1\";alg=\"ecdsa-p256-sha256\"",
+            [ProtocolHeaders.Signature] = "sig1=:AAAA:",
+            [ProtocolHeaders.RequestId] = new string('a', 129)
         });
 
         var missingIdempotencyContext = CreateContext("/api/v1/checkout-sessions/2E895D8A-6E10-4386-8476-3A9B1A1F7B05/complete", HttpMethods.Post, new Dictionary<string, string>
         {
             [ProtocolHeaders.UcpAgent] = "profile=\"https://agent.example.com/profile\"",
-            [ProtocolHeaders.RequestSignature] = "sig",
+            [ProtocolHeaders.SignatureInput] = "sig1=(\"@method\");keyid=\"k1\";alg=\"ecdsa-p256-sha256\"",
+            [ProtocolHeaders.Signature] = "sig1=:AAAA:",
             [ProtocolHeaders.RequestId] = Guid.NewGuid().ToString()
         });
 
@@ -99,10 +103,10 @@ public class UcpHttpSecurityIntegrationTests
         missingIdempotencyContext.Response.StatusCode.ShouldBe(StatusCodes.Status400BadRequest);
 
         var invalidRequestIdPayload = await ReadResponseAsync(invalidRequestIdContext);
-        invalidRequestIdPayload.RootElement.GetProperty("error").GetString().ShouldBe("invalid_request_id");
+        invalidRequestIdPayload.RootElement.GetProperty("code").GetString().ShouldBe(ProtocolErrorCodes.InvalidRequestId);
 
         var missingIdempotencyPayload = await ReadResponseAsync(missingIdempotencyContext);
-        missingIdempotencyPayload.RootElement.GetProperty("error").GetString().ShouldBe("missing_idempotency_key");
+        missingIdempotencyPayload.RootElement.GetProperty("code").GetString().ShouldBe(ProtocolErrorCodes.IdempotencyKeyRequired);
     }
 
     private AgentAuthenticationMiddleware CreateMiddleware()
@@ -112,7 +116,7 @@ public class UcpHttpSecurityIntegrationTests
             RequireHttps = false,
             Ucp = new UcpSettings
             {
-                Version = "2026-01-23",
+                Version = ProtocolVersions.CurrentUcpVersion,
                 AllowedAgents = ["*"]
             }
         });

@@ -126,6 +126,8 @@ internal static partial class MerchelloBuilderExtensions
         builder.AddNotificationAsyncHandler<OrderStatusChangedNotification, UcpOrderWebhookHandler>();
         builder.AddNotificationAsyncHandler<ShipmentCreatedNotification, UcpOrderWebhookHandler>();
         builder.AddNotificationAsyncHandler<ShipmentSavedNotification, UcpOrderWebhookHandler>();
+        builder.AddNotificationAsyncHandler<ShipmentStatusChangedNotification, UcpOrderWebhookHandler>();
+        builder.AddNotificationAsyncHandler<PaymentRefundedNotification, UcpOrderWebhookHandler>();
 
         // =====================================================
         // Email Handlers

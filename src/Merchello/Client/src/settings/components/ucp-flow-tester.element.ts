@@ -33,7 +33,7 @@ import type {
 } from "@api/merchello-api.js";
 import { MERCHELLO_PRODUCT_PICKER_MODAL } from "@shared/product-picker/product-picker-modal.token.js";
 import type { ProductPickerSelection, SelectedAddon } from "@shared/product-picker/product-picker.types.js";
-import { formatNumber, getCurrencyDecimalPlaces } from "@shared/utils/formatting.js";
+import { formatCurrency, getCurrencyDecimalPlaces } from "@shared/utils/formatting.js";
 import { getCurrencyCode, getCurrencySymbol, getStoreSettings } from "@api/store-settings.js";
 
 type UcpFlowMode = "adapter" | "strict";
@@ -85,6 +85,7 @@ export class MerchelloUcpFlowTesterElement extends UmbElementMixin(LitElement) {
   @state() private _dryRun = true;
   @state() private _realOrderConfirmed = false;
   @state() private _paymentHandlerId = "manual:manual";
+  @state() private _paymentToken = "";
   @state() private _availablePaymentHandlerIds: string[] = [];
   @state() private _selectedProducts: UcpFlowSelectedProduct[] = [];
   @state() private _buyerEmail = "buyer@example.com";
@@ -123,8 +124,18 @@ export class MerchelloUcpFlowTesterElement extends UmbElementMixin(LitElement) {
 
   override connectedCallback(): void {
     super.connectedCallback();
+    window.addEventListener("merchello:ucp-settings-saved", this.#onUcpSettingsSaved);
     void this._loadDiagnostics();
   }
+
+  override disconnectedCallback(): void {
+    super.disconnectedCallback();
+    window.removeEventListener("merchello:ucp-settings-saved", this.#onUcpSettingsSaved);
+  }
+
+  #onUcpSettingsSaved = (): void => {
+    void this._loadDiagnostics();
+  };
 
   // ─── Business Logic ───────────────────────────────────────────────────────
 
@@ -166,6 +177,10 @@ export class MerchelloUcpFlowTesterElement extends UmbElementMixin(LitElement) {
 
   private _handlePaymentHandlerIdChange(event: Event): void {
     this._paymentHandlerId = this._readInputValue(event);
+  }
+
+  private _handlePaymentTokenChange(event: Event): void {
+    this._paymentToken = this._readInputValue(event);
   }
 
   private _handleDryRunChange(event: Event): void {
@@ -260,6 +275,7 @@ export class MerchelloUcpFlowTesterElement extends UmbElementMixin(LitElement) {
     this._selectedFulfillmentOptionIds = {};
     this._availablePaymentHandlerIds = [];
     this._paymentHandlerId = "manual:manual";
+    this._paymentToken = "";
     this._transcripts = [];
     this._activeStep = null;
     this._realOrderConfirmed = false;
@@ -450,8 +466,10 @@ export class MerchelloUcpFlowTesterElement extends UmbElementMixin(LitElement) {
       return;
     }
 
+    const token = this._normalizeOrNull(this._paymentToken);
     const payload: UcpFlowTestCompleteSessionPayloadDto = {
       paymentHandlerId: this._paymentHandlerId,
+      paymentInstrument: token ? { type: "token", token } : undefined,
     };
 
     const request: UcpTestCompleteSessionRequestDto = {
@@ -523,10 +541,10 @@ export class MerchelloUcpFlowTesterElement extends UmbElementMixin(LitElement) {
   private _applyStepResult(result: UcpFlowStepResultDto): void {
     this._transcripts = [...this._transcripts, result];
 
-    if (result.sessionId) {
+    if (result.sessionId && result.step !== "get_order") {
       this._sessionId = result.sessionId;
     }
-    if (result.status) {
+    if (result.status && result.step !== "get_order" && result.step !== "manifest") {
       this._sessionStatus = result.status;
     }
     if (result.orderId) {
@@ -545,10 +563,33 @@ export class MerchelloUcpFlowTesterElement extends UmbElementMixin(LitElement) {
     }
 
     const ucp = this._asObject(root.ucp);
-    const handlers = this._asArray(ucp?.payment_handlers);
-    const ids = handlers
-      .map((handler) => this._asObject(handler))
-      .map((handler) => this._asString(handler?.handler_id))
+    const rawHandlers = ucp?.payment_handlers;
+    const handlerObjects: Record<string, unknown>[] = [];
+
+    if (Array.isArray(rawHandlers)) {
+      for (const handler of rawHandlers) {
+        const obj = this._asObject(handler);
+        if (obj) {
+          handlerObjects.push(obj);
+        }
+      }
+    } else {
+      // UCP v2026-08-25 map-of-arrays: { "reverse.domain.ns": [{ id, version, ... }] }
+      const handlerMap = this._asObject(rawHandlers);
+      if (handlerMap) {
+        for (const declarations of Object.values(handlerMap)) {
+          for (const handler of this._asArray(declarations)) {
+            const obj = this._asObject(handler);
+            if (obj) {
+              handlerObjects.push(obj);
+            }
+          }
+        }
+      }
+    }
+
+    const ids = handlerObjects
+      .map((handler) => this._asString(handler.id) ?? this._asString(handler.handler_id))
       .filter((handlerId): handlerId is string => !!handlerId);
 
     if (ids.length === 0) {
@@ -572,6 +613,7 @@ export class MerchelloUcpFlowTesterElement extends UmbElementMixin(LitElement) {
       return;
     }
 
+    const responseCurrency = this._asString(root.currency);
     const methods = this._asArray(fulfillment.methods);
     const groups: UcpFlowFulfillmentGroup[] = [];
 
@@ -598,7 +640,7 @@ export class MerchelloUcpFlowTesterElement extends UmbElementMixin(LitElement) {
               id: this._asString(option.id) ?? "",
               title: this._asString(option.title) ?? this._t("merchello_ucpFlowTesterOptionLabel", "Option"),
               amount: this._asNumber(firstTotal?.amount),
-              currency: this._asString(firstTotal?.currency),
+              currency: this._asString(firstTotal?.currency) ?? responseCurrency,
             } satisfies UcpFlowFulfillmentOption;
           })
           .filter((option) => option.id.length > 0);
@@ -908,11 +950,18 @@ export class MerchelloUcpFlowTesterElement extends UmbElementMixin(LitElement) {
     }));
   }
 
+  private _formatMinorUnitsCurrency(minorAmount: number, currencyCode?: string | null): string {
+    const code = currencyCode || getCurrencyCode();
+    const decimals = getCurrencyDecimalPlaces(code);
+    const majorAmount = minorAmount / Math.pow(10, decimals);
+    return formatCurrency(majorAmount, code);
+  }
+
   private _getFulfillmentGroupOptions(group: UcpFlowFulfillmentGroup): Array<{ name: string; value: string; selected: boolean }> {
     return [
       { name: this._t("merchello_ucpFlowTesterSelectOption", "Select option"), value: "", selected: !this._selectedFulfillmentOptionIds[group.id] },
       ...group.options.map((option) => ({
-        name: `${option.title}${option.amount != null ? ` (${option.currency || ""} ${option.amount})` : ""}`,
+        name: `${option.title}${option.amount != null ? ` (${this._formatMinorUnitsCurrency(option.amount, option.currency)})` : ""}`,
         value: option.id,
         selected: this._selectedFulfillmentOptionIds[group.id] === option.id,
       })),
@@ -960,6 +1009,13 @@ export class MerchelloUcpFlowTesterElement extends UmbElementMixin(LitElement) {
         <span class="diag-chip diag-chip--neutral">${d.capabilities.length} Capabilities</span>
         <span class="diag-chip diag-chip--neutral">${d.extensions.length} Extensions</span>
         ${d.publicBaseUrl ? html`<span class="diag-chip diag-chip--neutral diag-chip--url" title="${d.publicBaseUrl}">URL: ${d.publicBaseUrl}</span>` : nothing}
+        <uui-button
+          compact
+          look="secondary"
+          .label=${this._t("general_refresh", "Refresh Diagnostics")}
+          @click=${this._loadDiagnostics}>
+          Refresh
+        </uui-button>
       </div>
     `;
   }
@@ -1045,7 +1101,7 @@ export class MerchelloUcpFlowTesterElement extends UmbElementMixin(LitElement) {
               <div class="product-row">
                 <div class="product-main">
                   <strong>${product.name}</strong>
-                  <span>${product.sku || "No SKU"} · $${formatNumber(product.price, 2)}</span>
+                  <span>${product.sku || "No SKU"} · ${formatCurrency(product.price)}</span>
                 </div>
                 <div class="product-qty">
                   <uui-input
@@ -1149,6 +1205,16 @@ export class MerchelloUcpFlowTesterElement extends UmbElementMixin(LitElement) {
           : html`<uui-input .label=${"Payment Handler"} .value=${this._paymentHandlerId} @input=${this._handlePaymentHandlerIdChange}></uui-input>`}
       </div>
       <div class="field-group">
+        <label class="field-label">Payment Credential Token (Optional)</label>
+        <uui-input
+          .label=${"Payment Credential Token"}
+          .value=${this._paymentToken}
+          @input=${this._handlePaymentTokenChange}
+          placeholder="tok_test_... (leave blank for manual/offline handlers)">
+        </uui-input>
+        <span class="field-hint">Sent inside payment.instruments[0].credential.token during completion.</span>
+      </div>
+      <div class="field-group">
         <label class="field-label">Discount Codes</label>
         <uui-input
           .label=${"Discount Codes"}
@@ -1181,8 +1247,8 @@ export class MerchelloUcpFlowTesterElement extends UmbElementMixin(LitElement) {
     const sessionDisplay = this._sessionId ? `${this._sessionId.substring(0, 12)}…` : "–";
     const orderDisplay = this._orderId ? `${this._orderId.substring(0, 12)}…` : "–";
     const statusCss = !this._sessionStatus ? "neutral"
-      : this._sessionStatus.includes("ready") ? "positive"
-      : this._sessionStatus.includes("cancel") ? "warning"
+      : this._sessionStatus.includes("ready") || this._sessionStatus === "completed" ? "positive"
+      : this._sessionStatus.includes("cancel") || this._sessionStatus.includes("escalation") ? "warning"
       : "neutral";
 
     return html`
@@ -1278,7 +1344,7 @@ export class MerchelloUcpFlowTesterElement extends UmbElementMixin(LitElement) {
     }
 
     return html`
-      <div class="fulfillment-groups">
+      <div class="fulfillment-groups" @click=${(e: Event) => e.stopPropagation()}>
         ${this._fulfillmentGroups.map((group) => html`
           <div class="fulfillment-row">
             <span class="fulfillment-name">${group.name}</span>
@@ -1306,7 +1372,7 @@ export class MerchelloUcpFlowTesterElement extends UmbElementMixin(LitElement) {
     const modeLabel = `${entry.modeRequested} → ${entry.modeExecuted}`;
 
     return html`
-      <div class="transcript-inline">
+      <div class="transcript-inline" @click=${(e: Event) => e.stopPropagation()}>
         <div class="transcript-meta">
           <span class="badge ${entry.success ? "positive" : "danger"}">${entry.success ? "Success" : "Failed"}</span>
           <span class="badge neutral">${modeLabel}</span>

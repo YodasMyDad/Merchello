@@ -6,6 +6,7 @@ using Microsoft.Extensions.Options;
 using Umbraco.Cms.Core.Services;
 
 using Merchello.Core.Protocols.Models;
+using Merchello.Core.Protocols.Services.Interfaces;
 using Merchello.Core.Protocols.Webhooks.Interfaces;
 
 namespace Merchello.Core.Protocols.Webhooks;
@@ -104,6 +105,27 @@ public class UcpSigningKeyRotationJob(
             logger.LogInformation(
                 "UCP signing key rotation executed successfully using policy threshold of {RotationDays} days",
                 _rotationDays);
+        }
+
+        // Prune expired idempotency records and protocol sessions in the same periodic housekeeping sweep
+        var idempotencyStore = scope.ServiceProvider.GetService<IUcpIdempotencyStore>();
+        if (idempotencyStore != null)
+        {
+            var prunedIdempotency = await idempotencyStore.PruneExpiredAsync(ct);
+            if (prunedIdempotency > 0)
+            {
+                logger.LogInformation("Pruned {Count} expired UCP idempotency records.", prunedIdempotency);
+            }
+        }
+
+        var sessionStore = scope.ServiceProvider.GetService<IProtocolSessionStore>();
+        if (sessionStore != null)
+        {
+            var prunedSessions = await sessionStore.PruneExpiredAsync(ct);
+            if (prunedSessions > 0)
+            {
+                logger.LogInformation("Pruned {Count} expired UCP protocol sessions.", prunedSessions);
+            }
         }
     }
 

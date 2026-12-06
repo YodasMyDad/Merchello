@@ -31,6 +31,30 @@ import "@settings/components/ucp-flow-tester.element.js";
 
 type CheckoutColorField = "headerBackgroundColor" | "primaryColor" | "accentColor" | "backgroundColor" | "textColor" | "errorColor";
 type EmailThemeColorField = "primaryColor" | "textColor" | "backgroundColor" | "secondaryTextColor" | "contentBackgroundColor";
+type UcpToggleField =
+  | "capabilityCheckout"
+  | "capabilityOrder"
+  | "capabilityCart"
+  | "capabilityIdentityLinking"
+  | "capabilityCatalogSearch"
+  | "capabilityCatalogLookup"
+  | "extensionDiscount"
+  | "extensionFulfillment"
+  | "extensionBuyerConsent"
+  | "extensionAp2Mandates";
+
+const UCP_TOGGLE_DEFAULTS: Record<UcpToggleField, boolean> = {
+  capabilityCheckout: true,
+  capabilityOrder: true,
+  capabilityCart: true,
+  capabilityIdentityLinking: false,
+  capabilityCatalogSearch: false,
+  capabilityCatalogLookup: false,
+  extensionDiscount: true,
+  extensionFulfillment: true,
+  extensionBuyerConsent: false,
+  extensionAp2Mandates: false,
+};
 
 @customElement("merchello-store-configuration-tabs")
 export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitElement) {
@@ -222,6 +246,7 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
     this._configuration = data;
     this._errorMessage = null;
     void refreshStoreSettings();
+    window.dispatchEvent(new CustomEvent("merchello:ucp-settings-saved"));
     this.#notificationContext?.peek("positive", {
       data: {
         headline: "Settings saved",
@@ -840,21 +865,37 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
       { alias: "privacyUrl", value: ucp.privacyUrl ?? "" },
       { alias: "publicBaseUrl", value: ucp.publicBaseUrl ?? "" },
       { alias: "allowedAgents", value: ucp.allowedAgents?.join("\n") ?? "" },
-      { alias: "capabilityCheckout", value: ucp.capabilityCheckout ?? true },
-      { alias: "capabilityOrder", value: ucp.capabilityOrder ?? true },
-      { alias: "capabilityIdentityLinking", value: ucp.capabilityIdentityLinking ?? false },
-      { alias: "extensionDiscount", value: ucp.extensionDiscount ?? true },
-      { alias: "extensionFulfillment", value: ucp.extensionFulfillment ?? true },
-      { alias: "extensionBuyerConsent", value: ucp.extensionBuyerConsent ?? false },
-      { alias: "extensionAp2Mandates", value: ucp.extensionAp2Mandates ?? false },
+      { alias: "capabilityCheckout", value: ucp.capabilityCheckout ?? UCP_TOGGLE_DEFAULTS.capabilityCheckout },
+      { alias: "capabilityOrder", value: ucp.capabilityOrder ?? UCP_TOGGLE_DEFAULTS.capabilityOrder },
+      { alias: "capabilityCart", value: ucp.capabilityCart ?? UCP_TOGGLE_DEFAULTS.capabilityCart },
+      { alias: "capabilityIdentityLinking", value: ucp.capabilityIdentityLinking ?? UCP_TOGGLE_DEFAULTS.capabilityIdentityLinking },
+      { alias: "capabilityCatalogSearch", value: ucp.capabilityCatalogSearch ?? UCP_TOGGLE_DEFAULTS.capabilityCatalogSearch },
+      { alias: "capabilityCatalogLookup", value: ucp.capabilityCatalogLookup ?? UCP_TOGGLE_DEFAULTS.capabilityCatalogLookup },
+      { alias: "extensionDiscount", value: ucp.extensionDiscount ?? UCP_TOGGLE_DEFAULTS.extensionDiscount },
+      { alias: "extensionFulfillment", value: ucp.extensionFulfillment ?? UCP_TOGGLE_DEFAULTS.extensionFulfillment },
+      { alias: "extensionBuyerConsent", value: ucp.extensionBuyerConsent ?? UCP_TOGGLE_DEFAULTS.extensionBuyerConsent },
+      { alias: "extensionAp2Mandates", value: ucp.extensionAp2Mandates ?? UCP_TOGGLE_DEFAULTS.extensionAp2Mandates },
       { alias: "webhookTimeoutSeconds", value: ucp.webhookTimeoutSeconds ?? "" },
     ];
+  }
+
+  private _resolveUcpToggleOverride(
+    field: UcpToggleField,
+    existing: boolean | null | undefined,
+    incomingRaw: unknown,
+  ): boolean | null {
+    const incoming = this._getNullableBoolFromPropertyValue(incomingRaw);
+    if (existing == null && incoming === UCP_TOGGLE_DEFAULTS[field]) {
+      return null;
+    }
+    return incoming;
   }
 
   private _handleUcpDatasetChange(e: Event): void {
     if (!this._configuration) return;
     const dataset = e.target as UmbPropertyDatasetElement;
     const values = this._toPropertyValueMap(dataset.value ?? []);
+    const existing = this._configuration.ucp;
 
     const rawAgents = this._getStringOrNullFromPropertyValue(values.allowedAgents);
     const allowedAgents = rawAgents
@@ -864,18 +905,21 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
     this._configuration = {
       ...this._configuration,
       ucp: {
-        ...this._configuration.ucp,
+        ...existing,
         termsUrl: this._getStringOrNullFromPropertyValue(values.termsUrl),
         privacyUrl: this._getStringOrNullFromPropertyValue(values.privacyUrl),
         publicBaseUrl: this._getStringOrNullFromPropertyValue(values.publicBaseUrl),
         allowedAgents,
-        capabilityCheckout: this._getNullableBoolFromPropertyValue(values.capabilityCheckout),
-        capabilityOrder: this._getNullableBoolFromPropertyValue(values.capabilityOrder),
-        capabilityIdentityLinking: this._getNullableBoolFromPropertyValue(values.capabilityIdentityLinking),
-        extensionDiscount: this._getNullableBoolFromPropertyValue(values.extensionDiscount),
-        extensionFulfillment: this._getNullableBoolFromPropertyValue(values.extensionFulfillment),
-        extensionBuyerConsent: this._getNullableBoolFromPropertyValue(values.extensionBuyerConsent),
-        extensionAp2Mandates: this._getNullableBoolFromPropertyValue(values.extensionAp2Mandates),
+        capabilityCheckout: this._resolveUcpToggleOverride("capabilityCheckout", existing.capabilityCheckout, values.capabilityCheckout),
+        capabilityOrder: this._resolveUcpToggleOverride("capabilityOrder", existing.capabilityOrder, values.capabilityOrder),
+        capabilityCart: this._resolveUcpToggleOverride("capabilityCart", existing.capabilityCart, values.capabilityCart),
+        capabilityIdentityLinking: this._resolveUcpToggleOverride("capabilityIdentityLinking", existing.capabilityIdentityLinking, values.capabilityIdentityLinking),
+        capabilityCatalogSearch: this._resolveUcpToggleOverride("capabilityCatalogSearch", existing.capabilityCatalogSearch, values.capabilityCatalogSearch),
+        capabilityCatalogLookup: this._resolveUcpToggleOverride("capabilityCatalogLookup", existing.capabilityCatalogLookup, values.capabilityCatalogLookup),
+        extensionDiscount: this._resolveUcpToggleOverride("extensionDiscount", existing.extensionDiscount, values.extensionDiscount),
+        extensionFulfillment: this._resolveUcpToggleOverride("extensionFulfillment", existing.extensionFulfillment, values.extensionFulfillment),
+        extensionBuyerConsent: this._resolveUcpToggleOverride("extensionBuyerConsent", existing.extensionBuyerConsent, values.extensionBuyerConsent),
+        extensionAp2Mandates: this._resolveUcpToggleOverride("extensionAp2Mandates", existing.extensionAp2Mandates, values.extensionAp2Mandates),
         webhookTimeoutSeconds: this._getNullableIntFromPropertyValue(values.webhookTimeoutSeconds),
       },
     };
@@ -1440,14 +1484,17 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
         <uui-box headline="Capabilities">
           <umb-property alias="capabilityCheckout" label="Checkout" description="Allow agents to create and manage checkout sessions." property-editor-ui-alias="Umb.PropertyEditorUi.Toggle"></umb-property>
           <umb-property alias="capabilityOrder" label="Order" description="Allow agents to retrieve order details and status after checkout." property-editor-ui-alias="Umb.PropertyEditorUi.Toggle"></umb-property>
-          <umb-property alias="capabilityIdentityLinking" label="Identity Linking" description="Allow agents to link external buyer identities to customer accounts." property-editor-ui-alias="Umb.PropertyEditorUi.Toggle"></umb-property>
+          <umb-property alias="capabilityCart" label="Cart" description="Allow agents to create and manage shopping carts prior to checkout." property-editor-ui-alias="Umb.PropertyEditorUi.Toggle"></umb-property>
+          <umb-property alias="capabilityIdentityLinking" label="Identity Linking" description="Allow agents to link external buyer identities via OAuth 2.0." property-editor-ui-alias="Umb.PropertyEditorUi.Toggle"></umb-property>
+          <umb-property alias="capabilityCatalogSearch" label="Catalog Search" description="Allow agents to search products with query filters and pagination." property-editor-ui-alias="Umb.PropertyEditorUi.Toggle"></umb-property>
+          <umb-property alias="capabilityCatalogLookup" label="Catalog Lookup" description="Allow agents to look up products by ID/SKU and inspect interactive variants." property-editor-ui-alias="Umb.PropertyEditorUi.Toggle"></umb-property>
         </uui-box>
 
         <uui-box headline="Extensions">
           <umb-property alias="extensionDiscount" label="Discount" description="Expose discount and promotional code support to agents during checkout." property-editor-ui-alias="Umb.PropertyEditorUi.Toggle"></umb-property>
           <umb-property alias="extensionFulfillment" label="Fulfillment" description="Expose shipping and fulfillment options to agents during checkout." property-editor-ui-alias="Umb.PropertyEditorUi.Toggle"></umb-property>
-          <umb-property alias="extensionBuyerConsent" label="Buyer Consent" description="Require agents to present terms and privacy consent during checkout." property-editor-ui-alias="Umb.PropertyEditorUi.Toggle"></umb-property>
-          <umb-property alias="extensionAp2Mandates" label="AP2 Mandates" description="Enable AP2 regulatory mandate compliance for applicable transactions." property-editor-ui-alias="Umb.PropertyEditorUi.Toggle"></umb-property>
+          <umb-property alias="extensionBuyerConsent" label="Buyer Consent" description="Expose buyer consent purposes such as marketing opt-in during checkout." property-editor-ui-alias="Umb.PropertyEditorUi.Toggle"></umb-property>
+          <umb-property alias="extensionAp2Mandates" label="AP2 Mandates" description="Enable AP2 cryptographic mandate verification (merchant_authorization and checkout_mandate)." property-editor-ui-alias="Umb.PropertyEditorUi.Toggle"></umb-property>
         </uui-box>
 
       </umb-property-dataset>

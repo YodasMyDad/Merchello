@@ -116,7 +116,7 @@ public interface ICommerceProtocolAdapter
         CancellationToken ct = default);
 
     /// <summary>
-    /// Searches the product catalog (draft spec).
+    /// Searches the product catalog (dev.ucp.shopping.catalog.search).
     /// </summary>
     Task<ProtocolResponse> SearchCatalogAsync(
         object request,
@@ -124,12 +124,30 @@ public interface ICommerceProtocolAdapter
         CancellationToken ct = default);
 
     /// <summary>
-    /// Looks up a product or variant by identifier (draft spec).
+    /// Looks up a product or variant by identifier (dev.ucp.shopping.catalog.lookup).
     /// </summary>
     Task<ProtocolResponse> LookupCatalogItemAsync(
         string itemId,
         AgentIdentity? agentIdentity,
         CancellationToken ct = default);
+
+    /// <summary>
+    /// Batch-looks up products or variants by identifiers with input correlation (dev.ucp.shopping.catalog.lookup).
+    /// </summary>
+    Task<ProtocolResponse> LookupCatalogAsync(
+        object request,
+        AgentIdentity? agentIdentity,
+        CancellationToken ct = default)
+        => Task.FromResult(ProtocolResponse.BadRequest("Catalog lookup is not supported by this adapter.", ProtocolErrorCodes.CapabilityUnsupported));
+
+    /// <summary>
+    /// Retrieves single-product detail with interactive option narrowing (dev.ucp.shopping.catalog.lookup).
+    /// </summary>
+    Task<ProtocolResponse> GetCatalogProductAsync(
+        object request,
+        AgentIdentity? agentIdentity,
+        CancellationToken ct = default)
+        => Task.FromResult(ProtocolResponse.BadRequest("Catalog product detail is not supported by this adapter.", ProtocolErrorCodes.CapabilityUnsupported));
 
     /// <summary>
     /// Filters the manifest to the intersection of agent and business capabilities.

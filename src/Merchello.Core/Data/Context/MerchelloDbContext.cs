@@ -11,6 +11,7 @@ using Merchello.Core.Payments.Models;
 using Merchello.Core.ProductFeeds.Models;
 using Merchello.Core.ProductSync.Models;
 using Merchello.Core.Products.Models;
+using Merchello.Core.Protocols.Models;
 using Merchello.Core.Protocols.Webhooks.Models;
 using Merchello.Core.Shared.Providers;
 using Merchello.Core.Shipping.Models;
@@ -115,8 +116,10 @@ public class MerchelloDbContext : DbContext
     // Digital Products DbSets
     public DbSet<DownloadLink> DownloadLinks => Set<DownloadLink>();
 
-    // Protocol Signing Keys DbSets
+    // Protocol Signing Keys & Durable Protocol State DbSets
     public DbSet<SigningKey> SigningKeys => Set<SigningKey>();
+    public DbSet<ProtocolSession> ProtocolSessions => Set<ProtocolSession>();
+    public DbSet<ProtocolIdempotencyRecord> ProtocolIdempotencyRecords => Set<ProtocolIdempotencyRecord>();
 
     // Audit Trail DbSets
     public DbSet<AuditTrailEntry> AuditTrailEntries => Set<AuditTrailEntry>();

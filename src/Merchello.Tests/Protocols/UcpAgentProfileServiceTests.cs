@@ -12,7 +12,7 @@ using Xunit;
 namespace Merchello.Tests.Protocols;
 
 /// <summary>
-/// Tests for UcpAgentProfileService - fetching agent profiles and extracting webhook URLs.
+/// Tests for UcpAgentProfileService - fetching v2026-08-25 platform profiles, validation, caching, and webhook URL extraction.
 /// </summary>
 public class UcpAgentProfileServiceTests
 {
@@ -24,6 +24,8 @@ public class UcpAgentProfileServiceTests
 
     public UcpAgentProfileServiceTests()
     {
+        UcpAgentProfileService.ClearCachesForTesting();
+
         _httpClientFactoryMock = new Mock<IHttpClientFactory>();
         _cacheServiceMock = new Mock<ICacheService>();
         _loggerMock = new Mock<ILogger<UcpAgentProfileService>>();
@@ -32,17 +34,15 @@ public class UcpAgentProfileServiceTests
         var httpClient = new HttpClient(_mockHandler);
         _httpClientFactoryMock.Setup(x => x.CreateClient(It.IsAny<string>())).Returns(httpClient);
 
-        // Default cache behavior: bypass cache and call factory
-        // Note: Use UcpAgentProfile (not nullable) to match runtime type
         _cacheServiceMock
             .Setup(x => x.GetOrCreateAsync(
                 It.IsAny<string>(),
-                It.IsAny<Func<CancellationToken, Task<UcpAgentProfile>>>(),
+                It.IsAny<Func<CancellationToken, Task<UcpAgentProfile?>>>(),
                 It.IsAny<TimeSpan?>(),
                 It.IsAny<IEnumerable<string>?>(),
                 It.IsAny<CancellationToken>()))
-            .Returns((string key, Func<CancellationToken, Task<UcpAgentProfile>> factory, TimeSpan? ttl, IEnumerable<string>? tags, CancellationToken ct) =>
-                factory(ct)!);
+            .Returns((string _, Func<CancellationToken, Task<UcpAgentProfile?>> factory, TimeSpan? _, IEnumerable<string>? _, CancellationToken ct) =>
+                factory(ct));
 
         _service = new UcpAgentProfileService(
             _httpClientFactoryMock.Object,
@@ -51,283 +51,279 @@ public class UcpAgentProfileServiceTests
     }
 
     [Fact]
-    public async Task GetProfileAsync_WithValidProfile_ReturnsProfile()
+    public async Task GetProfileAsync_WithValidV20260825Profile_ReturnsProfile()
     {
-        // Arrange
         var profileJson = """
         {
             "name": "Test Agent",
             "ucp": {
-                "version": "2026-01-11",
-                "capabilities": [
-                    {
-                        "name": "dev.ucp.shopping.order",
-                        "version": "2026-01-11",
-                        "config": {
-                            "webhook_url": "https://agent.example.com/webhooks/orders"
+                "version": "2026-08-25",
+                "capabilities": {
+                    "dev.ucp.shopping.order": [
+                        {
+                            "version": "2026-08-25",
+                            "config": {
+                                "webhook_url": "https://agent.example.com/webhooks/orders"
+                            }
                         }
-                    }
-                ]
+                    ]
+                }
             }
         }
         """;
         _mockHandler.ResponseContent = profileJson;
         _mockHandler.ResponseStatusCode = HttpStatusCode.OK;
 
-        // Act
         var profile = await _service.GetProfileAsync("https://agent.example.com/profile");
 
-        // Assert
         profile.ShouldNotBeNull();
         profile.Name.ShouldBe("Test Agent");
         profile.Ucp.ShouldNotBeNull();
-        profile.Ucp.Version.ShouldBe("2026-01-11");
+        profile.Ucp.Version.ShouldBe("2026-08-25");
         profile.Ucp.Capabilities.ShouldNotBeNull();
-        profile.Ucp.Capabilities.Count.ShouldBe(1);
+        profile.Ucp.Capabilities.ContainsKey("dev.ucp.shopping.order").ShouldBeTrue();
+    }
+
+    [Fact]
+    public async Task FetchProfileAsync_WithPrivateKeyMaterialInKeys_RejectsWithInvalidProfile()
+    {
+        var profileJson = """
+        {
+            "name": "Unsafe Agent",
+            "ucp": {
+                "version": "2026-08-25",
+                "capabilities": {}
+            },
+            "keys": [
+                {
+                    "kty": "EC",
+                    "kid": "k1",
+                    "crv": "P-256",
+                    "x": "abc",
+                    "y": "def",
+                    "d": "private-key-material-must-be-rejected"
+                }
+            ]
+        }
+        """;
+        _mockHandler.ResponseContent = profileJson;
+        _mockHandler.ResponseStatusCode = HttpStatusCode.OK;
+
+        var result = await _service.FetchProfileAsync("https://unsafe.example.com/profile");
+
+        result.Success.ShouldBeFalse();
+        result.FailureReason.ShouldBe(UcpProfileFetchFailureReason.ProfileMalformed);
     }
 
     [Fact]
     public async Task GetProfileAsync_WithNullUri_ReturnsNull()
     {
-        // Act
         var profile = await _service.GetProfileAsync(null!);
-
-        // Assert
         profile.ShouldBeNull();
     }
 
     [Fact]
     public async Task GetProfileAsync_WithEmptyUri_ReturnsNull()
     {
-        // Act
         var profile = await _service.GetProfileAsync("");
-
-        // Assert
         profile.ShouldBeNull();
     }
 
     [Fact]
     public async Task GetProfileAsync_WithInvalidUri_ReturnsNull()
     {
-        // Act
         var profile = await _service.GetProfileAsync("not-a-valid-uri");
-
-        // Assert
         profile.ShouldBeNull();
     }
 
     [Fact]
     public async Task GetProfileAsync_WithHttpError_ReturnsNull()
     {
-        // Arrange
         _mockHandler.ResponseStatusCode = HttpStatusCode.NotFound;
 
-        // Act
-        var profile = await _service.GetProfileAsync("https://agent.example.com/profile");
+        var profile = await _service.GetProfileAsync("https://notfound.example.com/profile");
 
-        // Assert
         profile.ShouldBeNull();
     }
 
     [Fact]
     public async Task GetProfileAsync_WithInvalidJson_ReturnsNull()
     {
-        // Arrange
         _mockHandler.ResponseContent = "not valid json";
         _mockHandler.ResponseStatusCode = HttpStatusCode.OK;
 
-        // Act
-        var profile = await _service.GetProfileAsync("https://agent.example.com/profile");
+        var profile = await _service.GetProfileAsync("https://badjson.example.com/profile");
 
-        // Assert
         profile.ShouldBeNull();
     }
 
     [Fact]
     public async Task GetProfileAsync_WithHttpException_ReturnsNull()
     {
-        // Arrange
         _mockHandler.ExceptionToThrow = new HttpRequestException("Connection failed");
 
-        // Act
-        var profile = await _service.GetProfileAsync("https://agent.example.com/profile");
+        var profile = await _service.GetProfileAsync("https://error.example.com/profile");
 
-        // Assert
         profile.ShouldBeNull();
     }
 
     [Fact]
     public void GetOrderWebhookUrl_WithOrderCapability_ReturnsWebhookUrl()
     {
-        // Arrange
         var profile = new UcpAgentProfile
         {
             Name = "Test Agent",
             Ucp = new UcpAgentProfileMetadata
             {
-                Version = "2026-01-11",
-                Capabilities =
-                [
-                    new UcpAgentCapability
-                    {
-                        Name = "dev.ucp.shopping.order",
-                        Version = "2026-01-11",
-                        Config = new UcpAgentCapabilityConfig
+                Version = ProtocolVersions.CurrentUcpVersion,
+                Capabilities = new Dictionary<string, List<UcpAgentCapability>>
+                {
+                    [UcpCapabilityNames.Order] =
+                    [
+                        new UcpAgentCapability
                         {
-                            WebhookUrl = "https://agent.example.com/webhooks/orders"
+                            Version = ProtocolVersions.CurrentUcpVersion,
+                            Config = new UcpAgentCapabilityConfig
+                            {
+                                WebhookUrl = "https://agent.example.com/webhooks/orders"
+                            }
                         }
-                    }
-                ]
+                    ]
+                }
             }
         };
 
-        // Act
         var webhookUrl = _service.GetOrderWebhookUrl(profile);
 
-        // Assert
         webhookUrl.ShouldBe("https://agent.example.com/webhooks/orders");
     }
 
     [Fact]
     public void GetOrderWebhookUrl_WithNoOrderCapability_ReturnsNull()
     {
-        // Arrange
         var profile = new UcpAgentProfile
         {
             Name = "Test Agent",
             Ucp = new UcpAgentProfileMetadata
             {
-                Version = "2026-01-11",
-                Capabilities =
-                [
-                    new UcpAgentCapability
-                    {
-                        Name = "dev.ucp.shopping.checkout",
-                        Version = "2026-01-11"
-                    }
-                ]
+                Version = ProtocolVersions.CurrentUcpVersion,
+                Capabilities = new Dictionary<string, List<UcpAgentCapability>>
+                {
+                    [UcpCapabilityNames.Checkout] =
+                    [
+                        new UcpAgentCapability { Version = ProtocolVersions.CurrentUcpVersion }
+                    ]
+                }
             }
         };
 
-        // Act
         var webhookUrl = _service.GetOrderWebhookUrl(profile);
 
-        // Assert
         webhookUrl.ShouldBeNull();
     }
 
     [Fact]
     public void GetOrderWebhookUrl_WithNullProfile_ReturnsNull()
     {
-        // Act
-        var webhookUrl = _service.GetOrderWebhookUrl(null);
-
-        // Assert
-        webhookUrl.ShouldBeNull();
+        _service.GetOrderWebhookUrl(null).ShouldBeNull();
     }
 
     [Fact]
     public void GetOrderWebhookUrl_WithNullCapabilities_ReturnsNull()
     {
-        // Arrange
         var profile = new UcpAgentProfile
         {
             Name = "Test Agent",
             Ucp = new UcpAgentProfileMetadata
             {
-                Version = "2026-01-11",
+                Version = ProtocolVersions.CurrentUcpVersion,
                 Capabilities = null
             }
         };
 
-        // Act
-        var webhookUrl = _service.GetOrderWebhookUrl(profile);
-
-        // Assert
-        webhookUrl.ShouldBeNull();
+        _service.GetOrderWebhookUrl(profile).ShouldBeNull();
     }
 
     [Fact]
     public void GetOrderWebhookUrl_WithNullConfig_ReturnsNull()
     {
-        // Arrange
         var profile = new UcpAgentProfile
         {
             Name = "Test Agent",
             Ucp = new UcpAgentProfileMetadata
             {
-                Version = "2026-01-11",
-                Capabilities =
-                [
-                    new UcpAgentCapability
-                    {
-                        Name = "dev.ucp.shopping.order",
-                        Version = "2026-01-11",
-                        Config = null
-                    }
-                ]
+                Version = ProtocolVersions.CurrentUcpVersion,
+                Capabilities = new Dictionary<string, List<UcpAgentCapability>>
+                {
+                    [UcpCapabilityNames.Order] =
+                    [
+                        new UcpAgentCapability
+                        {
+                            Version = ProtocolVersions.CurrentUcpVersion,
+                            Config = null
+                        }
+                    ]
+                }
             }
         };
 
-        // Act
-        var webhookUrl = _service.GetOrderWebhookUrl(profile);
-
-        // Assert
-        webhookUrl.ShouldBeNull();
+        _service.GetOrderWebhookUrl(profile).ShouldBeNull();
     }
 
     [Fact]
     public void GetOrderWebhookUrl_CaseInsensitiveCapabilityName()
     {
-        // Arrange
         var profile = new UcpAgentProfile
         {
             Name = "Test Agent",
             Ucp = new UcpAgentProfileMetadata
             {
-                Version = "2026-01-11",
-                Capabilities =
-                [
-                    new UcpAgentCapability
-                    {
-                        Name = "DEV.UCP.SHOPPING.ORDER", // uppercase
-                        Version = "2026-01-11",
-                        Config = new UcpAgentCapabilityConfig
+                Version = ProtocolVersions.CurrentUcpVersion,
+                Capabilities = new Dictionary<string, List<UcpAgentCapability>>
+                {
+                    ["DEV.UCP.SHOPPING.ORDER"] =
+                    [
+                        new UcpAgentCapability
                         {
-                            WebhookUrl = "https://agent.example.com/webhooks/orders"
+                            Version = ProtocolVersions.CurrentUcpVersion,
+                            Config = new UcpAgentCapabilityConfig
+                            {
+                                WebhookUrl = "https://agent.example.com/webhooks/orders"
+                            }
                         }
-                    }
-                ]
+                    ]
+                }
             }
         };
 
-        // Act
         var webhookUrl = _service.GetOrderWebhookUrl(profile);
 
-        // Assert
         webhookUrl.ShouldBe("https://agent.example.com/webhooks/orders");
     }
 
     [Fact]
     public async Task GetProfileAsync_UsesCaching()
     {
-        // Arrange
-        var profileJson = """{"name": "Cached Agent"}""";
+        var profileJson = """
+        {
+            "name": "Cached Agent",
+            "ucp": {
+                "version": "2026-08-25",
+                "capabilities": {}
+            }
+        }
+        """;
         _mockHandler.ResponseContent = profileJson;
         _mockHandler.ResponseStatusCode = HttpStatusCode.OK;
 
-        // Act
-        await _service.GetProfileAsync("https://agent.example.com/profile");
+        await _service.GetProfileAsync("https://cached.example.com/profile");
 
-        // Assert - verify cache was called with correct parameters
-        // Note: Use UcpAgentProfile (not nullable) to match runtime type
         _cacheServiceMock.Verify(x => x.GetOrCreateAsync(
             It.Is<string>(k => k.StartsWith(ProtocolCacheKeys.AgentProfilePrefix)),
-            It.IsAny<Func<CancellationToken, Task<UcpAgentProfile>>>(),
+            It.IsAny<Func<CancellationToken, Task<UcpAgentProfile?>>>(),
             It.Is<TimeSpan?>(ttl => ttl == ProtocolCacheDurations.AgentProfileCache),
             It.Is<IEnumerable<string>?>(tags => tags == null),
             It.IsAny<CancellationToken>()),
             Times.Once);
     }
-
 }

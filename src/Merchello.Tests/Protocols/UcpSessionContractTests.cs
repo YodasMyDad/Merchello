@@ -24,7 +24,7 @@ public class UcpSessionContractTests : IClassFixture<ServiceTestFixture>
     }
 
     [Fact]
-    public async Task SessionResponse_ContainsLegalLinksAndTotalsArray()
+    public async Task SessionResponse_ContainsV20260825LegalLinksAndTotalsArray()
     {
         var product = await CreateTestProductAsync();
         var request = new UcpCreateSessionRequestDto
@@ -49,29 +49,28 @@ public class UcpSessionContractTests : IClassFixture<ServiceTestFixture>
 
         response.Success.ShouldBeTrue();
         using var envelopeJson = JsonDocument.Parse(JsonSerializer.Serialize(response.Data));
-        // Per UCP spec, session fields are at root alongside ucp metadata — no data wrapper
         var root = envelopeJson.RootElement;
 
+        // Per UCP v2026-08-25 link.json: { type, url, title? }
         root.TryGetProperty("links", out var links).ShouldBeTrue();
         links.ValueKind.ShouldBe(JsonValueKind.Array);
         links.GetArrayLength().ShouldBeGreaterThanOrEqualTo(2);
         links.EnumerateArray().Any(link =>
-            link.GetProperty("rel").GetString() == "terms" &&
-            link.GetProperty("href").GetString() == "https://test.example.com/terms").ShouldBeTrue();
+            link.GetProperty("type").GetString() == "terms_of_service" &&
+            link.GetProperty("url").GetString() == "https://test.example.com/terms").ShouldBeTrue();
         links.EnumerateArray().Any(link =>
-            link.GetProperty("rel").GetString() == "privacy" &&
-            link.GetProperty("href").GetString() == "https://test.example.com/privacy").ShouldBeTrue();
+            link.GetProperty("type").GetString() == "privacy_policy" &&
+            link.GetProperty("url").GetString() == "https://test.example.com/privacy").ShouldBeTrue();
 
         root.TryGetProperty("totals", out var totals).ShouldBeTrue();
         totals.ValueKind.ShouldBe(JsonValueKind.Array);
         totals.EnumerateArray().Any(total =>
             total.GetProperty("type").GetString() == "total" &&
-            total.TryGetProperty("amount", out _)
-        ).ShouldBeTrue();
+            total.TryGetProperty("amount", out _)).ShouldBeTrue();
     }
 
     [Fact]
-    public async Task SessionResponse_ExposesPaymentHandlersInUcpMetadata()
+    public async Task SessionResponse_ExposesPaymentHandlersMapInUcpMetadata()
     {
         var response = await _adapter.CreateSessionAsync(new UcpCreateSessionRequestDto
         {
@@ -83,11 +82,10 @@ public class UcpSessionContractTests : IClassFixture<ServiceTestFixture>
         using var envelopeJson = JsonDocument.Parse(JsonSerializer.Serialize(response.Data));
         var root = envelopeJson.RootElement;
 
-        // ucp metadata is at root alongside session fields
         root.TryGetProperty("ucp", out var ucp).ShouldBeTrue();
-        ucp.TryGetProperty("payment_handlers", out _).ShouldBeTrue();
+        ucp.TryGetProperty("payment_handlers", out var handlers).ShouldBeTrue();
+        handlers.ValueKind.ShouldBe(JsonValueKind.Object);
 
-        // payment should not be embedded in session fields
         root.TryGetProperty("payment", out _).ShouldBeFalse();
     }
 
@@ -104,7 +102,6 @@ public class UcpSessionContractTests : IClassFixture<ServiceTestFixture>
         using var json = JsonDocument.Parse(JsonSerializer.Serialize(response.Data));
         var root = json.RootElement;
 
-        // UCP spec: ucp metadata and session fields must be at root level — no data wrapper
         root.TryGetProperty("ucp", out _).ShouldBeTrue();
         root.TryGetProperty("id", out _).ShouldBeTrue();
         root.TryGetProperty("status", out _).ShouldBeTrue();
@@ -113,7 +110,7 @@ public class UcpSessionContractTests : IClassFixture<ServiceTestFixture>
     }
 
     [Fact]
-    public async Task SessionResponse_UcpCapabilities_IsArrayOfNameVersionObjects()
+    public async Task SessionResponse_UcpCapabilities_IsV20260825MapOfArrays()
     {
         var response = await _adapter.CreateSessionAsync(new UcpCreateSessionRequestDto
         {
@@ -127,16 +124,11 @@ public class UcpSessionContractTests : IClassFixture<ServiceTestFixture>
 
         root.TryGetProperty("ucp", out var ucp).ShouldBeTrue();
         ucp.TryGetProperty("capabilities", out var capabilities).ShouldBeTrue();
-        capabilities.ValueKind.ShouldBe(JsonValueKind.Array);
-        capabilities.GetArrayLength().ShouldBeGreaterThan(0);
-
-        foreach (var capability in capabilities.EnumerateArray())
-        {
-            capability.TryGetProperty("name", out var name).ShouldBeTrue();
-            capability.TryGetProperty("version", out var version).ShouldBeTrue();
-            name.GetString().ShouldNotBeNullOrWhiteSpace();
-            version.GetString().ShouldNotBeNullOrWhiteSpace();
-        }
+        capabilities.ValueKind.ShouldBe(JsonValueKind.Object);
+        capabilities.TryGetProperty(UcpCapabilityNames.Checkout, out var checkoutEntries).ShouldBeTrue();
+        checkoutEntries.ValueKind.ShouldBe(JsonValueKind.Array);
+        checkoutEntries.GetArrayLength().ShouldBeGreaterThan(0);
+        checkoutEntries[0].GetProperty("version").GetString().ShouldBe(ProtocolVersions.CurrentUcpVersion);
     }
 
     private async Task<Core.Products.Models.Product> CreateTestProductAsync()
@@ -163,6 +155,7 @@ public class UcpSessionContractTests : IClassFixture<ServiceTestFixture>
         AgentId = "ucp-contract-agent",
         ProfileUri = "https://agent.example.com/profile",
         Protocol = ProtocolAliases.Ucp,
+        ProtocolVersion = ProtocolVersions.CurrentUcpVersion,
         Capabilities = [UcpCapabilityNames.Checkout]
     };
 }

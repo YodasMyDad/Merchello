@@ -40,10 +40,10 @@ internal static partial class MerchelloBuilderExtensions
 
         builder.Services.AddHttpClient("UcpFlowStrict", client =>
         {
-            // Strict UCP flow tester executes real signed HTTP calls to local API routes.
-            // Keep a bounded timeout for predictable developer feedback in the backoffice.
+            // Strict UCP flow tester executes real signed HTTP calls to configured public base URL.
+            // Enforce SSRF protection and disable auto-redirect just like UcpWebhooks/UcpAgentProfile.
             client.Timeout = TimeSpan.FromSeconds(45);
-        });
+        }).ConfigurePrimaryHttpMessageHandler(() => UrlSecurityValidator.CreateSafeSocketsHttpHandler());
 
         builder.Services.AddHttpClient("GoogleAutoDiscount", client =>
         {

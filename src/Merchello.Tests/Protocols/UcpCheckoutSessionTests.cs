@@ -1,6 +1,6 @@
 using System.Text.Json;
-using Merchello.Core.Accounting.Models;
 using Merchello.Core.Accounting.Factories;
+using Merchello.Core.Accounting.Models;
 using Merchello.Core.Checkout.Services.Interfaces;
 using Merchello.Core.Checkout.Services.Parameters;
 using Merchello.Core.Discounts.Models;
@@ -16,7 +16,7 @@ using Xunit;
 namespace Merchello.Tests.Protocols;
 
 /// <summary>
-/// Integration tests for UCP checkout session lifecycle.
+/// Integration tests for UCP v2026-08-25 checkout session lifecycle.
 /// </summary>
 [Collection("Integration Tests")]
 public class UcpCheckoutSessionTests : IClassFixture<ServiceTestFixture>
@@ -39,9 +39,7 @@ public class UcpCheckoutSessionTests : IClassFixture<ServiceTestFixture>
     [Fact]
     public async Task CreateSessionAsync_WithLineItems_ReturnsCreatedSession()
     {
-        // Arrange
         var product = await CreateTestProduct();
-
         var request = new UcpCreateSessionRequestDto
         {
             Currency = "USD",
@@ -49,34 +47,23 @@ public class UcpCheckoutSessionTests : IClassFixture<ServiceTestFixture>
             [
                 new UcpLineItemRequestDto
                 {
-                    Item = new UcpItemInfoDto
-                    {
-                        Id = product.Id.ToString(),
-                        Title = product.Name,
-                        Price = 2500 // $25.00 in minor units
-                    },
+                    Item = new UcpItemInfoDto { Id = product.Id.ToString(), Title = product.Name, Price = 2500 },
                     Quantity = 2
                 }
             ]
         };
 
-        var agentIdentity = CreateTestAgentIdentity();
+        var response = await _adapter.CreateSessionAsync(request, CreateTestAgentIdentity());
 
-        // Act
-        var response = await _adapter.CreateSessionAsync(request, agentIdentity);
-
-        // Assert
         response.ShouldNotBeNull();
         response.Success.ShouldBeTrue();
         response.Data.ShouldNotBeNull();
     }
 
     [Fact]
-    public async Task CreateSessionAsync_WithBuyerInfo_SavesAddresses()
+    public async Task CreateSessionAsync_WithBuyerAndDestination_SavesAddresses()
     {
-        // Arrange
         var product = await CreateTestProduct();
-
         var request = new UcpCreateSessionRequestDto
         {
             Currency = "USD",
@@ -84,46 +71,23 @@ public class UcpCheckoutSessionTests : IClassFixture<ServiceTestFixture>
             [
                 new UcpLineItemRequestDto
                 {
-                    Item = new UcpItemInfoDto
-                    {
-                        Id = product.Id.ToString(),
-                        Title = product.Name,
-                        Price = 1000
-                    },
+                    Item = new UcpItemInfoDto { Id = product.Id.ToString(), Title = product.Name, Price = 1000 },
                     Quantity = 1
                 }
             ],
-            Buyer = new UcpBuyerInfoDto
-            {
-                Email = "test@example.com",
-                BillingAddress = new UcpAddressDto
-                {
-                    GivenName = "John",
-                    FamilyName = "Doe",
-                    AddressLine1 = "123 Main St",
-                    Locality = "London",
-                    PostalCode = "SW1A 1AA",
-                    CountryCode = "GB"
-                },
-                ShippingSameAsBilling = true
-            }
+            Buyer = new UcpBuyerInfoDto { FirstName = "John", LastName = "Doe", Email = "test@example.com" },
+            Fulfillment = BuildShippingFulfillment("John", "Doe", "123 Main St", "London", "SW1A 1AA", "GB")
         };
 
-        var agentIdentity = CreateTestAgentIdentity();
+        var response = await _adapter.CreateSessionAsync(request, CreateTestAgentIdentity());
 
-        // Act
-        var response = await _adapter.CreateSessionAsync(request, agentIdentity);
-
-        // Assert
         response.Success.ShouldBeTrue();
     }
 
     [Fact]
     public async Task CreateSessionAsync_ReturnsIncompleteStatus()
     {
-        // Arrange
         var product = await CreateTestProduct();
-
         var request = new UcpCreateSessionRequestDto
         {
             Currency = "USD",
@@ -131,61 +95,41 @@ public class UcpCheckoutSessionTests : IClassFixture<ServiceTestFixture>
             [
                 new UcpLineItemRequestDto
                 {
-                    Item = new UcpItemInfoDto
-                    {
-                        Id = product.Id.ToString(),
-                        Title = product.Name,
-                        Price = 1000
-                    },
+                    Item = new UcpItemInfoDto { Id = product.Id.ToString(), Title = product.Name, Price = 1000 },
                     Quantity = 1
                 }
             ]
         };
 
-        var agentIdentity = CreateTestAgentIdentity();
+        var response = await _adapter.CreateSessionAsync(request, CreateTestAgentIdentity());
 
-        // Act
-        var response = await _adapter.CreateSessionAsync(request, agentIdentity);
-
-        // Assert
         response.Success.ShouldBeTrue();
-        // New sessions without full buyer info should be "incomplete"
+        using var doc = JsonDocument.Parse(JsonSerializer.Serialize(response.Data));
+        doc.RootElement.GetProperty("status").GetString().ShouldBe(ProtocolSessionStatuses.Incomplete);
     }
 
     [Fact]
     public async Task GetSessionAsync_ReturnsSessionState()
     {
-        // Arrange
         var product = await CreateTestProduct();
-        var createRequest = new UcpCreateSessionRequestDto
+        var agentIdentity = CreateTestAgentIdentity();
+        var createResponse = await _adapter.CreateSessionAsync(new UcpCreateSessionRequestDto
         {
             Currency = "USD",
             LineItems =
             [
                 new UcpLineItemRequestDto
                 {
-                    Item = new UcpItemInfoDto
-                    {
-                        Id = product.Id.ToString(),
-                        Title = product.Name,
-                        Price = 1500
-                    },
+                    Item = new UcpItemInfoDto { Id = product.Id.ToString(), Title = product.Name, Price = 1500 },
                     Quantity = 1
                 }
             ]
-        };
-
-        var agentIdentity = CreateTestAgentIdentity();
-        var createResponse = await _adapter.CreateSessionAsync(createRequest, agentIdentity);
+        }, agentIdentity);
         createResponse.Success.ShouldBeTrue();
 
-        // Extract session ID from response
         var sessionId = ExtractSessionId(createResponse.Data);
-
-        // Act
         var getResponse = await _adapter.GetSessionAsync(sessionId, agentIdentity);
 
-        // Assert
         getResponse.ShouldNotBeNull();
         getResponse.Success.ShouldBeTrue();
         getResponse.Data.ShouldNotBeNull();
@@ -194,14 +138,8 @@ public class UcpCheckoutSessionTests : IClassFixture<ServiceTestFixture>
     [Fact]
     public async Task GetSessionAsync_WithInvalidId_ReturnsNotFound()
     {
-        // Arrange
-        var invalidSessionId = Guid.NewGuid().ToString();
-        var agentIdentity = CreateTestAgentIdentity();
+        var response = await _adapter.GetSessionAsync(Guid.NewGuid().ToString(), CreateTestAgentIdentity());
 
-        // Act
-        var response = await _adapter.GetSessionAsync(invalidSessionId, agentIdentity);
-
-        // Assert
         response.Success.ShouldBeFalse();
         response.Error?.Code.ShouldBe("not_found");
     }
@@ -209,104 +147,113 @@ public class UcpCheckoutSessionTests : IClassFixture<ServiceTestFixture>
     [Fact]
     public async Task UpdateSessionAsync_WithAddresses_UpdatesSession()
     {
-        // Arrange
         var product = await CreateTestProduct();
-        var createRequest = new UcpCreateSessionRequestDto
+        var agentIdentity = CreateTestAgentIdentity();
+        var createResponse = await _adapter.CreateSessionAsync(new UcpCreateSessionRequestDto
         {
             Currency = "USD",
             LineItems =
             [
                 new UcpLineItemRequestDto
                 {
-                    Item = new UcpItemInfoDto
-                    {
-                        Id = product.Id.ToString(),
-                        Title = product.Name,
-                        Price = 2000
-                    },
+                    Item = new UcpItemInfoDto { Id = product.Id.ToString(), Title = product.Name, Price = 2000 },
                     Quantity = 1
                 }
             ]
-        };
-
-        var agentIdentity = CreateTestAgentIdentity();
-        var createResponse = await _adapter.CreateSessionAsync(createRequest, agentIdentity);
+        }, agentIdentity);
         var sessionId = ExtractSessionId(createResponse.Data);
 
         var updateRequest = new UcpUpdateSessionRequestDto
         {
-            Buyer = new UcpBuyerInfoDto
-            {
-                Email = "updated@example.com",
-                BillingAddress = new UcpAddressDto
-                {
-                    GivenName = "Jane",
-                    FamilyName = "Smith",
-                    AddressLine1 = "456 Oak Ave",
-                    Locality = "Manchester",
-                    PostalCode = "M1 1AA",
-                    CountryCode = "GB"
-                },
-                ShippingSameAsBilling = true
-            }
+            Buyer = new UcpBuyerInfoDto { FirstName = "Jane", LastName = "Smith", Email = "updated@example.com" },
+            Fulfillment = BuildShippingFulfillment("Jane", "Smith", "456 Oak Ave", "Manchester", "M1 1AA", "GB")
         };
 
-        // Act
         var updateResponse = await _adapter.UpdateSessionAsync(sessionId, updateRequest, agentIdentity);
 
-        // Assert
         updateResponse.Success.ShouldBeTrue();
     }
 
     [Fact]
-    public async Task CancelSessionAsync_DeletesBasket()
+    public async Task UpdateSessionAsync_WithReplacementLineItems_ReconcilesRemovedAndAddedItems()
     {
-        // Arrange
-        var product = await CreateTestProduct();
-        var createRequest = new UcpCreateSessionRequestDto
+        var product1 = await CreateTestProduct();
+        var product2 = await CreateTestProductWithShipping();
+        var agentIdentity = CreateTestAgentIdentity();
+
+        var createResponse = await _adapter.CreateSessionAsync(new UcpCreateSessionRequestDto
         {
             Currency = "USD",
             LineItems =
             [
                 new UcpLineItemRequestDto
                 {
-                    Item = new UcpItemInfoDto
-                    {
-                        Id = product.Id.ToString(),
-                        Title = product.Name,
-                        Price = 1000
-                    },
+                    Item = new UcpItemInfoDto { Id = product1.Id.ToString(), Title = product1.Name, Price = 2500 },
+                    Quantity = 2
+                }
+            ]
+        }, agentIdentity);
+        var sessionId = ExtractSessionId(createResponse.Data);
+
+        // Full replacement per UCP v2026-08-25 PUT: replace product1 with product2
+        var updateResponse = await _adapter.UpdateSessionAsync(sessionId, new UcpUpdateSessionRequestDto
+        {
+            LineItems =
+            [
+                new UcpLineItemRequestDto
+                {
+                    Item = new UcpItemInfoDto { Id = product2.Id.ToString(), Title = product2.Name, Price = 3000 },
                     Quantity = 1
                 }
             ]
-        };
+        }, agentIdentity);
 
+        updateResponse.Success.ShouldBeTrue();
+        using var doc = JsonDocument.Parse(JsonSerializer.Serialize(updateResponse.Data));
+        var lineItems = doc.RootElement.GetProperty("line_items");
+        lineItems.GetArrayLength().ShouldBe(1);
+        lineItems[0].GetProperty("item").GetProperty("id").GetString().ShouldBe(product2.Id.ToString());
+        lineItems[0].GetProperty("quantity").GetInt32().ShouldBe(1);
+    }
+
+    [Fact]
+    public async Task CancelSessionAsync_DeletesBasketAndPreservesTerminalCanceledSnapshot()
+    {
+        var product = await CreateTestProduct();
         var agentIdentity = CreateTestAgentIdentity();
-        var createResponse = await _adapter.CreateSessionAsync(createRequest, agentIdentity);
+        var createResponse = await _adapter.CreateSessionAsync(new UcpCreateSessionRequestDto
+        {
+            Currency = "USD",
+            LineItems =
+            [
+                new UcpLineItemRequestDto
+                {
+                    Item = new UcpItemInfoDto { Id = product.Id.ToString(), Title = product.Name, Price = 1000 },
+                    Quantity = 1
+                }
+            ]
+        }, agentIdentity);
         var sessionId = ExtractSessionId(createResponse.Data);
 
-        // Act
         var cancelResponse = await _adapter.CancelSessionAsync(sessionId, agentIdentity);
-
-        // Assert
         cancelResponse.Success.ShouldBeTrue();
 
-        // Verify session no longer exists
+        // Underlying basket is deleted
+        var basket = await _checkoutService.GetBasketByIdAsync(new GetBasketByIdParameters { BasketId = Guid.Parse(sessionId) });
+        basket.ShouldBeNull();
+
+        // Terminal canceled snapshot remains readable
         var getResponse = await _adapter.GetSessionAsync(sessionId, agentIdentity);
-        getResponse.Success.ShouldBeFalse();
+        getResponse.Success.ShouldBeTrue();
+        using var doc = JsonDocument.Parse(JsonSerializer.Serialize(getResponse.Data));
+        doc.RootElement.GetProperty("status").GetString().ShouldBe(ProtocolSessionStatuses.Canceled);
     }
 
     [Fact]
     public async Task CancelSessionAsync_WithInvalidId_ReturnsNotFound()
     {
-        // Arrange
-        var invalidSessionId = Guid.NewGuid().ToString();
-        var agentIdentity = CreateTestAgentIdentity();
+        var response = await _adapter.CancelSessionAsync(Guid.NewGuid().ToString(), CreateTestAgentIdentity());
 
-        // Act
-        var response = await _adapter.CancelSessionAsync(invalidSessionId, agentIdentity);
-
-        // Assert
         response.Success.ShouldBeFalse();
         response.Error?.Code.ShouldBe("not_found");
     }
@@ -314,19 +261,10 @@ public class UcpCheckoutSessionTests : IClassFixture<ServiceTestFixture>
     [Fact]
     public async Task CreateSessionAsync_WithEmptyLineItems_CreatesEmptySession()
     {
-        // Arrange - empty line items is valid, creates an empty basket session
-        var request = new UcpCreateSessionRequestDto
-        {
-            Currency = "USD",
-            LineItems = []
-        };
+        var request = new UcpCreateSessionRequestDto { Currency = "USD", LineItems = [] };
 
-        var agentIdentity = CreateTestAgentIdentity();
+        var response = await _adapter.CreateSessionAsync(request, CreateTestAgentIdentity());
 
-        // Act
-        var response = await _adapter.CreateSessionAsync(request, agentIdentity);
-
-        // Assert - session is created successfully but will be empty
         response.Success.ShouldBeTrue();
         response.Data.ShouldNotBeNull();
     }
@@ -334,29 +272,18 @@ public class UcpCheckoutSessionTests : IClassFixture<ServiceTestFixture>
     [Fact]
     public async Task UpdateSessionAsync_WithInvalidSessionId_ReturnsNotFound()
     {
-        // Arrange
-        var invalidSessionId = Guid.NewGuid().ToString();
-        var updateRequest = new UcpUpdateSessionRequestDto
-        {
-            Buyer = new UcpBuyerInfoDto { Email = "test@example.com" }
-        };
+        var response = await _adapter.UpdateSessionAsync(
+            Guid.NewGuid().ToString(),
+            new UcpUpdateSessionRequestDto { Buyer = new UcpBuyerInfoDto { Email = "test@example.com" } },
+            CreateTestAgentIdentity());
 
-        var agentIdentity = CreateTestAgentIdentity();
-
-        // Act
-        var response = await _adapter.UpdateSessionAsync(invalidSessionId, updateRequest, agentIdentity);
-
-        // Assert
         response.Success.ShouldBeFalse();
         response.Error?.Code.ShouldBe("not_found");
     }
 
-    #region Discount Application Tests
-
     [Fact]
-    public async Task CreateSessionAsync_WithDiscountCodes_AcceptsDiscounts()
+    public async Task CreateSessionAsync_WithInvalidDiscountCode_EmitsWarningMessageAndEchoesSubmittedCode()
     {
-        // Arrange
         var product = await CreateTestProduct();
         var agentIdentity = CreateTestAgentIdentity();
 
@@ -371,27 +298,25 @@ public class UcpCheckoutSessionTests : IClassFixture<ServiceTestFixture>
                     Quantity = 1
                 }
             ],
-            Discounts = new UcpDiscountsRequestDto
-            {
-                Codes = ["TESTCODE10"]
-            }
+            Discounts = new UcpDiscountsRequestDto { Codes = ["TESTCODE10"] }
         };
 
-        // Act
         var response = await _adapter.CreateSessionAsync(request, agentIdentity);
 
-        // Assert - Session creates successfully (discount validation happens during apply)
         response.Success.ShouldBeTrue();
+        using var doc = JsonDocument.Parse(JsonSerializer.Serialize(response.Data));
+        ExtractDiscountCodes(response.Data).ShouldContain("TESTCODE10");
+        var messages = doc.RootElement.GetProperty("messages").EnumerateArray().ToList();
+        messages.ShouldContain(m => m.GetProperty("type").GetString() == ProtocolMessageTypes.Warning);
     }
 
     [Fact]
-    public async Task UpdateSessionAsync_WithDiscountCodes_AppliesDiscounts()
+    public async Task UpdateSessionAsync_WithDiscountCodes_AcceptsCodes()
     {
-        // Arrange
         var product = await CreateTestProduct();
         var agentIdentity = CreateTestAgentIdentity();
 
-        var createRequest = new UcpCreateSessionRequestDto
+        var createResponse = await _adapter.CreateSessionAsync(new UcpCreateSessionRequestDto
         {
             Currency = "USD",
             LineItems =
@@ -402,34 +327,24 @@ public class UcpCheckoutSessionTests : IClassFixture<ServiceTestFixture>
                     Quantity = 1
                 }
             ]
-        };
-
-        var createResponse = await _adapter.CreateSessionAsync(createRequest, agentIdentity);
+        }, agentIdentity);
         var sessionId = ExtractSessionId(createResponse.Data);
 
-        var updateRequest = new UcpUpdateSessionRequestDto
+        var response = await _adapter.UpdateSessionAsync(sessionId, new UcpUpdateSessionRequestDto
         {
-            Discounts = new UcpDiscountsRequestDto
-            {
-                Codes = ["DISCOUNT20"]
-            }
-        };
+            Discounts = new UcpDiscountsRequestDto { Codes = ["DISCOUNT20"] }
+        }, agentIdentity);
 
-        // Act
-        var response = await _adapter.UpdateSessionAsync(sessionId, updateRequest, agentIdentity);
-
-        // Assert
         response.Success.ShouldBeTrue();
     }
 
     [Fact]
-    public async Task UpdateSessionAsync_WithMultipleDiscountCodes_AppliesAll()
+    public async Task UpdateSessionAsync_WithMultipleDiscountCodes_AcceptsAll()
     {
-        // Arrange
         var product = await CreateTestProduct();
         var agentIdentity = CreateTestAgentIdentity();
 
-        var createRequest = new UcpCreateSessionRequestDto
+        var createResponse = await _adapter.CreateSessionAsync(new UcpCreateSessionRequestDto
         {
             Currency = "USD",
             LineItems =
@@ -440,34 +355,24 @@ public class UcpCheckoutSessionTests : IClassFixture<ServiceTestFixture>
                     Quantity = 1
                 }
             ]
-        };
-
-        var createResponse = await _adapter.CreateSessionAsync(createRequest, agentIdentity);
+        }, agentIdentity);
         var sessionId = ExtractSessionId(createResponse.Data);
 
-        var updateRequest = new UcpUpdateSessionRequestDto
+        var response = await _adapter.UpdateSessionAsync(sessionId, new UcpUpdateSessionRequestDto
         {
-            Discounts = new UcpDiscountsRequestDto
-            {
-                Codes = ["CODE1", "CODE2", "CODE3"]
-            }
-        };
+            Discounts = new UcpDiscountsRequestDto { Codes = ["CODE1", "CODE2", "CODE3"] }
+        }, agentIdentity);
 
-        // Act
-        var response = await _adapter.UpdateSessionAsync(sessionId, updateRequest, agentIdentity);
-
-        // Assert - Multiple codes are accepted
         response.Success.ShouldBeTrue();
     }
 
     [Fact]
     public async Task UpdateSessionAsync_WithEmptyDiscountCodes_ClearsDiscounts()
     {
-        // Arrange
         var product = await CreateTestProduct();
         var agentIdentity = CreateTestAgentIdentity();
 
-        var createRequest = new UcpCreateSessionRequestDto
+        var createResponse = await _adapter.CreateSessionAsync(new UcpCreateSessionRequestDto
         {
             Currency = "USD",
             LineItems =
@@ -479,17 +384,11 @@ public class UcpCheckoutSessionTests : IClassFixture<ServiceTestFixture>
                 }
             ],
             Discounts = new UcpDiscountsRequestDto { Codes = ["INITIAL_CODE"] }
-        };
-
-        var createResponse = await _adapter.CreateSessionAsync(createRequest, agentIdentity);
+        }, agentIdentity);
         var sessionId = ExtractSessionId(createResponse.Data);
 
-        // Inject a promotional discount line item to verify clearing behavior end-to-end.
-        Guid.TryParse(sessionId, out var basketId).ShouldBeTrue();
-        var basket = await _checkoutService.GetBasketByIdAsync(new GetBasketByIdParameters
-        {
-            BasketId = basketId
-        });
+        var basketId = Guid.Parse(sessionId);
+        var basket = await _checkoutService.GetBasketByIdAsync(new GetBasketByIdParameters { BasketId = basketId });
         basket.ShouldNotBeNull();
 
         var discountLineItem = _lineItemFactory.CreateDiscountLineItem(
@@ -507,16 +406,11 @@ public class UcpCheckoutSessionTests : IClassFixture<ServiceTestFixture>
         var beforeClearResponse = await _adapter.GetSessionAsync(sessionId, agentIdentity);
         ExtractDiscountCodes(beforeClearResponse.Data).ShouldContain("INITIAL_CODE");
 
-        // Update with empty codes should clear
-        var updateRequest = new UcpUpdateSessionRequestDto
+        var response = await _adapter.UpdateSessionAsync(sessionId, new UcpUpdateSessionRequestDto
         {
             Discounts = new UcpDiscountsRequestDto { Codes = [] }
-        };
+        }, agentIdentity);
 
-        // Act
-        var response = await _adapter.UpdateSessionAsync(sessionId, updateRequest, agentIdentity);
-
-        // Assert
         response.Success.ShouldBeTrue();
 
         var afterClearResponse = await _adapter.GetSessionAsync(sessionId, agentIdentity);
@@ -526,7 +420,6 @@ public class UcpCheckoutSessionTests : IClassFixture<ServiceTestFixture>
     [Fact]
     public async Task GetSessionStateAsync_MapsCanonicalDiscountMetadata()
     {
-        // Arrange
         var product = await CreateTestProduct();
         var basket = _checkoutService.CreateBasket();
         basket.LineItems.Add(_lineItemFactory.CreateFromProduct(product, 1));
@@ -557,18 +450,10 @@ public class UcpCheckoutSessionTests : IClassFixture<ServiceTestFixture>
                 [Merchello.Core.Constants.ExtendedDataKeys.DiscountValueType] = DiscountValueType.FixedAmount.ToString()
             }));
 
-        await _checkoutService.SaveBasketAsync(new SaveBasketParameters
-        {
-            Basket = basket
-        });
+        await _checkoutService.SaveBasketAsync(new SaveBasketParameters { Basket = basket });
 
-        // Act
-        var state = await _checkoutService.GetSessionStateAsync(new GetSessionStateParameters
-        {
-            BasketId = basket.Id
-        });
+        var state = await _checkoutService.GetSessionStateAsync(new GetSessionStateParameters { BasketId = basket.Id });
 
-        // Assert
         state.ShouldNotBeNull();
         state!.Discounts.Count.ShouldBe(2);
 
@@ -583,18 +468,13 @@ public class UcpCheckoutSessionTests : IClassFixture<ServiceTestFixture>
         automaticDiscount.IsAutomatic.ShouldBeTrue();
     }
 
-    #endregion
-
-    #region Fulfillment Selection Tests
-
     [Fact]
     public async Task UpdateSessionAsync_WithFulfillmentSelection_UpdatesShipping()
     {
-        // Arrange
         var product = await CreateTestProductWithShipping();
         var agentIdentity = CreateTestAgentIdentity();
 
-        var createRequest = new UcpCreateSessionRequestDto
+        var createResponse = await _adapter.CreateSessionAsync(new UcpCreateSessionRequestDto
         {
             Currency = "USD",
             LineItems =
@@ -605,49 +485,29 @@ public class UcpCheckoutSessionTests : IClassFixture<ServiceTestFixture>
                     Quantity = 1
                 }
             ],
-            Buyer = new UcpBuyerInfoDto
-            {
-                Email = "fulfillment-test@example.com",
-                BillingAddress = new UcpAddressDto
-                {
-                    GivenName = "Test",
-                    FamilyName = "User",
-                    AddressLine1 = "123 Test St",
-                    Locality = "London",
-                    PostalCode = "SW1A 1AA",
-                    CountryCode = "GB"
-                },
-                ShippingSameAsBilling = true
-            }
-        };
-
-        var createResponse = await _adapter.CreateSessionAsync(createRequest, agentIdentity);
+            Buyer = new UcpBuyerInfoDto { FirstName = "Test", LastName = "User", Email = "fulfillment-test@example.com" },
+            Fulfillment = BuildShippingFulfillment("Test", "User", "123 Test St", "London", "SW1A 1AA", "GB")
+        }, agentIdentity);
         var sessionId = ExtractSessionId(createResponse.Data);
 
-        // Update with fulfillment selection
-        var updateRequest = new UcpUpdateSessionRequestDto
+        var response = await _adapter.UpdateSessionAsync(sessionId, new UcpUpdateSessionRequestDto
         {
             Fulfillment = new UcpFulfillmentRequestDto
             {
                 Methods = [new UcpFulfillmentMethodRequestDto { Type = ProtocolFulfillmentTypes.Shipping }]
             }
-        };
+        }, agentIdentity);
 
-        // Act
-        var response = await _adapter.UpdateSessionAsync(sessionId, updateRequest, agentIdentity);
-
-        // Assert
         response.Success.ShouldBeTrue();
     }
 
     [Fact]
     public async Task SessionWithShippingAddress_CalculatesShippingOptions()
     {
-        // Arrange
         var product = await CreateTestProductWithShipping();
         var agentIdentity = CreateTestAgentIdentity();
 
-        var request = new UcpCreateSessionRequestDto
+        var response = await _adapter.CreateSessionAsync(new UcpCreateSessionRequestDto
         {
             Currency = "USD",
             LineItems =
@@ -658,26 +518,10 @@ public class UcpCheckoutSessionTests : IClassFixture<ServiceTestFixture>
                     Quantity = 2
                 }
             ],
-            Buyer = new UcpBuyerInfoDto
-            {
-                Email = "shipping-options@example.com",
-                BillingAddress = new UcpAddressDto
-                {
-                    GivenName = "John",
-                    FamilyName = "Doe",
-                    AddressLine1 = "456 Oak St",
-                    Locality = "Manchester",
-                    PostalCode = "M1 1AA",
-                    CountryCode = "GB"
-                },
-                ShippingSameAsBilling = true
-            }
-        };
+            Buyer = new UcpBuyerInfoDto { FirstName = "John", LastName = "Doe", Email = "shipping-options@example.com" },
+            Fulfillment = BuildShippingFulfillment("John", "Doe", "456 Oak St", "Manchester", "M1 1AA", "GB")
+        }, agentIdentity);
 
-        // Act
-        var response = await _adapter.CreateSessionAsync(request, agentIdentity);
-
-        // Assert - Session is created with address, shipping options can be calculated
         response.Success.ShouldBeTrue();
         var sessionId = ExtractSessionId(response.Data);
 
@@ -688,11 +532,10 @@ public class UcpCheckoutSessionTests : IClassFixture<ServiceTestFixture>
     [Fact]
     public async Task UpdateSessionAsync_ChangingShippingAddress_RecalculatesOptions()
     {
-        // Arrange
         var product = await CreateTestProductWithShipping();
         var agentIdentity = CreateTestAgentIdentity();
 
-        var createRequest = new UcpCreateSessionRequestDto
+        var createResponse = await _adapter.CreateSessionAsync(new UcpCreateSessionRequestDto
         {
             Currency = "USD",
             LineItems =
@@ -703,60 +546,26 @@ public class UcpCheckoutSessionTests : IClassFixture<ServiceTestFixture>
                     Quantity = 1
                 }
             ],
-            Buyer = new UcpBuyerInfoDto
-            {
-                Email = "address-change@example.com",
-                ShippingAddress = new UcpAddressDto
-                {
-                    GivenName = "Test",
-                    FamilyName = "User",
-                    AddressLine1 = "123 First St",
-                    Locality = "London",
-                    PostalCode = "SW1A 1AA",
-                    CountryCode = "GB"
-                }
-            }
-        };
-
-        var createResponse = await _adapter.CreateSessionAsync(createRequest, agentIdentity);
+            Buyer = new UcpBuyerInfoDto { Email = "address-change@example.com" },
+            Fulfillment = BuildShippingFulfillment("Test", "User", "123 First St", "London", "SW1A 1AA", "GB")
+        }, agentIdentity);
         var sessionId = ExtractSessionId(createResponse.Data);
 
-        // Change shipping address
-        var updateRequest = new UcpUpdateSessionRequestDto
+        var response = await _adapter.UpdateSessionAsync(sessionId, new UcpUpdateSessionRequestDto
         {
-            Buyer = new UcpBuyerInfoDto
-            {
-                ShippingAddress = new UcpAddressDto
-                {
-                    GivenName = "Test",
-                    FamilyName = "User",
-                    AddressLine1 = "789 New St",
-                    Locality = "Edinburgh",
-                    PostalCode = "EH1 1AA",
-                    CountryCode = "GB"
-                }
-            }
-        };
+            Fulfillment = BuildShippingFulfillment("Test", "User", "789 New St", "Edinburgh", "EH1 1AA", "GB")
+        }, agentIdentity);
 
-        // Act
-        var response = await _adapter.UpdateSessionAsync(sessionId, updateRequest, agentIdentity);
-
-        // Assert
         response.Success.ShouldBeTrue();
     }
-
-    #endregion
-
-    #region CompleteSession Tests
 
     [Fact]
     public async Task CompleteSessionAsync_WithInvalidPaymentHandlerFormat_ReturnsError()
     {
-        // Arrange
         var product = await CreateTestProduct();
         var agentIdentity = CreateTestAgentIdentity();
 
-        var createRequest = new UcpCreateSessionRequestDto
+        var createResponse = await _adapter.CreateSessionAsync(new UcpCreateSessionRequestDto
         {
             Currency = "USD",
             LineItems =
@@ -767,46 +576,24 @@ public class UcpCheckoutSessionTests : IClassFixture<ServiceTestFixture>
                     Quantity = 1
                 }
             ],
-            Buyer = new UcpBuyerInfoDto
-            {
-                Email = "invalid-handler@example.com",
-                BillingAddress = new UcpAddressDto
-                {
-                    GivenName = "Test",
-                    FamilyName = "User",
-                    AddressLine1 = "123 Test St",
-                    Locality = "London",
-                    PostalCode = "SW1A 1AA",
-                    CountryCode = "GB"
-                },
-                ShippingSameAsBilling = true
-            }
-        };
-
-        var createResponse = await _adapter.CreateSessionAsync(createRequest, agentIdentity);
+            Buyer = new UcpBuyerInfoDto { FirstName = "Test", LastName = "User", Email = "invalid-handler@example.com" },
+            Fulfillment = BuildShippingFulfillment("Test", "User", "123 Test St", "London", "SW1A 1AA", "GB")
+        }, agentIdentity);
         var sessionId = ExtractSessionId(createResponse.Data);
 
-        // Complete with invalid handler format (missing colon separator)
-        var completeRequest = new UcpCompleteSessionRequestDto
-        {
-            PaymentHandlerId = "invalid-format-no-colon"
-        };
-
-        // Act
+        var completeRequest = BuildCompleteRequest("invalid-format-no-colon");
         var response = await _adapter.CompleteSessionAsync(sessionId, completeRequest, agentIdentity);
 
-        // Assert - Should fail due to invalid handler format
         response.Success.ShouldBeFalse();
     }
 
     [Fact]
     public async Task CompleteSessionAsync_WithNonexistentPaymentProvider_ReturnsError()
     {
-        // Arrange
         var product = await CreateTestProduct();
         var agentIdentity = CreateTestAgentIdentity();
 
-        var createRequest = new UcpCreateSessionRequestDto
+        var createResponse = await _adapter.CreateSessionAsync(new UcpCreateSessionRequestDto
         {
             Currency = "USD",
             LineItems =
@@ -817,46 +604,24 @@ public class UcpCheckoutSessionTests : IClassFixture<ServiceTestFixture>
                     Quantity = 1
                 }
             ],
-            Buyer = new UcpBuyerInfoDto
-            {
-                Email = "nonexistent-provider@example.com",
-                BillingAddress = new UcpAddressDto
-                {
-                    GivenName = "Test",
-                    FamilyName = "User",
-                    AddressLine1 = "123 Test St",
-                    Locality = "London",
-                    PostalCode = "SW1A 1AA",
-                    CountryCode = "GB"
-                },
-                ShippingSameAsBilling = true
-            }
-        };
-
-        var createResponse = await _adapter.CreateSessionAsync(createRequest, agentIdentity);
+            Buyer = new UcpBuyerInfoDto { FirstName = "Test", LastName = "User", Email = "nonexistent-provider@example.com" },
+            Fulfillment = BuildShippingFulfillment("Test", "User", "123 Test St", "London", "SW1A 1AA", "GB")
+        }, agentIdentity);
         var sessionId = ExtractSessionId(createResponse.Data);
 
-        // Complete with non-existent provider
-        var completeRequest = new UcpCompleteSessionRequestDto
-        {
-            PaymentHandlerId = "nonexistent-provider:card"
-        };
-
-        // Act
+        var completeRequest = BuildCompleteRequest("nonexistent-provider:card");
         var response = await _adapter.CompleteSessionAsync(sessionId, completeRequest, agentIdentity);
 
-        // Assert - Should fail since provider doesn't exist
         response.Success.ShouldBeFalse();
     }
 
     [Fact]
-    public async Task CompleteSessionAsync_AfterCancellation_ReturnsError()
+    public async Task CompleteSessionAsync_AfterCancellation_ReturnsConflict()
     {
-        // Arrange
         var product = await CreateTestProduct();
         var agentIdentity = CreateTestAgentIdentity();
 
-        var createRequest = new UcpCreateSessionRequestDto
+        var createResponse = await _adapter.CreateSessionAsync(new UcpCreateSessionRequestDto
         {
             Currency = "USD",
             LineItems =
@@ -867,43 +632,67 @@ public class UcpCheckoutSessionTests : IClassFixture<ServiceTestFixture>
                     Quantity = 1
                 }
             ],
-            Buyer = new UcpBuyerInfoDto
-            {
-                Email = "cancelled-complete@example.com",
-                BillingAddress = new UcpAddressDto
-                {
-                    GivenName = "Test",
-                    FamilyName = "User",
-                    AddressLine1 = "123 Test St",
-                    Locality = "London",
-                    PostalCode = "SW1A 1AA",
-                    CountryCode = "GB"
-                },
-                ShippingSameAsBilling = true
-            }
-        };
-
-        var createResponse = await _adapter.CreateSessionAsync(createRequest, agentIdentity);
+            Buyer = new UcpBuyerInfoDto { FirstName = "Test", LastName = "User", Email = "cancelled-complete@example.com" },
+            Fulfillment = BuildShippingFulfillment("Test", "User", "123 Test St", "London", "SW1A 1AA", "GB")
+        }, agentIdentity);
         var sessionId = ExtractSessionId(createResponse.Data);
 
-        // Cancel the session
         await _adapter.CancelSessionAsync(sessionId, agentIdentity);
 
-        // Try to complete cancelled session
-        var completeRequest = new UcpCompleteSessionRequestDto { PaymentHandlerId = "test:card" };
-
-        // Act
+        var completeRequest = BuildCompleteRequest("test:card");
         var response = await _adapter.CompleteSessionAsync(sessionId, completeRequest, agentIdentity);
 
-        // Assert - Should fail after cancellation (implementation may return bad_request or not_found)
         response.Success.ShouldBeFalse();
-        (response.Error?.Code == "not_found" || response.Error?.Code == "bad_request").ShouldBeTrue(
-            $"Expected not_found or bad_request, got {response.Error?.Code}");
+        response.StatusCode.ShouldBe(409);
     }
 
-    #endregion
+    private static UcpFulfillmentRequestDto BuildShippingFulfillment(
+        string firstName,
+        string lastName,
+        string streetAddress,
+        string locality,
+        string postalCode,
+        string countryCode) => new()
+    {
+        Methods =
+        [
+            new UcpFulfillmentMethodRequestDto
+            {
+                Type = "shipping",
+                Destinations =
+                [
+                    new UcpFulfillmentDestinationDto
+                    {
+                        Id = "dest_1",
+                        FirstName = firstName,
+                        LastName = lastName,
+                        StreetAddress = streetAddress,
+                        AddressLocality = locality,
+                        PostalCode = postalCode,
+                        AddressCountry = countryCode
+                    }
+                ],
+                SelectedDestinationId = "dest_1"
+            }
+        ]
+    };
 
-    // Helper methods
+    private static UcpCompleteSessionRequestDto BuildCompleteRequest(string handlerId) => new()
+    {
+        Payment = new UcpPaymentRequestDto
+        {
+            Instruments =
+            [
+                new UcpPaymentInstrumentDto
+                {
+                    Id = "instr_1",
+                    HandlerId = handlerId,
+                    Type = "token",
+                    Credential = new UcpPaymentCredentialDto { Type = "token", Token = "tok_test" }
+                }
+            ]
+        }
+    };
 
     private async Task<Product> CreateTestProduct()
     {
@@ -931,13 +720,8 @@ public class UcpCheckoutSessionTests : IClassFixture<ServiceTestFixture>
         var productRoot = dataBuilder.CreateProductRoot("Shippable Product", taxGroup, productType);
         var product = dataBuilder.CreateProduct($"SHIP-{Guid.NewGuid():N}"[..12], productRoot, 30.00m);
 
-        // Associate warehouse with product for shipping calculations
         dataBuilder.AddWarehouseToProductRoot(productRoot, warehouse);
-
-        // Add service region for GB
         dataBuilder.AddServiceRegion(warehouse, "GB");
-
-        // Create shipping options
         dataBuilder.CreateShippingOption("Standard Delivery", warehouse, 5.00m, 3, 5);
         dataBuilder.CreateShippingOption("Express Delivery", warehouse, 10.00m, 1, 2);
 
@@ -954,11 +738,8 @@ public class UcpCheckoutSessionTests : IClassFixture<ServiceTestFixture>
             AgentId = Guid.NewGuid().ToString(),
             Protocol = ProtocolAliases.Ucp,
             ProfileUri = "https://test-agent.example.com/profile",
-            Capabilities =
-            [
-                UcpCapabilityNames.Checkout,
-                UcpCapabilityNames.Order
-            ]
+            ProtocolVersion = ProtocolVersions.CurrentUcpVersion,
+            Capabilities = [UcpCapabilityNames.Checkout, UcpCapabilityNames.Order, UcpExtensionNames.Discount, UcpExtensionNames.Fulfillment]
         };
     }
 

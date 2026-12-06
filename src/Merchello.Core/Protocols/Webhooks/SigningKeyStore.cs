@@ -24,9 +24,15 @@ public class SigningKeyStore(
 {
     private readonly SemaphoreSlim _keyLock = new(1, 1);
 
+    private sealed record CachedKeyEntry(ECParameters Parameters, DateTimeOffset? ExpiredAt);
+
+    private static readonly TimeSpan CurrentKeyCacheTtl = TimeSpan.FromSeconds(60);
+    private static readonly TimeSpan RotationGracePeriod = TimeSpan.FromDays(7);
+
     // In-memory cache of imported ECParameters (no shared disposable native ECDsa handles)
-    private readonly Dictionary<string, ECParameters> _keyParametersCache = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, CachedKeyEntry> _keyParametersCache = new(StringComparer.Ordinal);
     private string? _currentKeyId;
+    private DateTimeOffset _currentKeyIdLoadedAt;
     private volatile bool _initialized;
     private volatile bool _disposed;
 
@@ -50,6 +56,7 @@ public class SigningKeyStore(
 
             ClearKeyParametersCacheLocked();
             _currentKeyId = null;
+            _currentKeyIdLoadedAt = default;
             _initialized = false;
         }
         finally
@@ -127,7 +134,7 @@ public class SigningKeyStore(
         try
         {
             using var key = ECDsa.Create(parameters);
-            return key.SignData(data, HashAlgorithmName.SHA256);
+            return key.SignData(data, HashAlgorithmName.SHA256, DSASignatureFormat.IeeeP1363FixedFieldConcatenation);
         }
         finally
         {
@@ -194,6 +201,36 @@ public class SigningKeyStore(
         await _keyLock.WaitAsync(ct);
         try
         {
+            var now = DateTimeOffset.UtcNow;
+            if (!string.IsNullOrEmpty(_currentKeyId) && now - _currentKeyIdLoadedAt < CurrentKeyCacheTtl)
+            {
+                return _currentKeyId;
+            }
+
+            // Refresh active key ID from database to stay synchronized across load-balanced nodes
+            using var scope = efCoreScopeProvider.CreateScope();
+            var activeKeys = await scope.ExecuteWithContextAsync(async db =>
+                await db.SigningKeys
+                    .AsNoTracking()
+                    .Where(k => k.IsActive)
+                    .ToListAsync(ct));
+            scope.Complete();
+
+            var latestActive = activeKeys
+                .OrderByDescending(k => k.CreatedAt)
+                .FirstOrDefault();
+
+            if (latestActive != null)
+            {
+                if (!string.Equals(_currentKeyId, latestActive.KeyId, StringComparison.Ordinal))
+                {
+                    ClearKeyParametersCacheLocked();
+                }
+
+                _currentKeyId = latestActive.KeyId;
+                _currentKeyIdLoadedAt = now;
+            }
+
             return _currentKeyId!;
         }
         finally
@@ -208,7 +245,7 @@ public class SigningKeyStore(
         ObjectDisposedException.ThrowIf(_disposed, this);
         await EnsureInitializedAsync(ct);
 
-        var gracePeriod = TimeSpan.FromHours(24);
+        var gracePeriod = RotationGracePeriod;
         var now = DateTimeOffset.UtcNow;
         var newKeyId = GenerateKeyId();
         var (privateKey, publicKeyX, publicKeyY) = GenerateKeyMaterial();
@@ -271,6 +308,7 @@ public class SigningKeyStore(
             scope.Complete();
 
             _currentKeyId = newKeyId;
+            _currentKeyIdLoadedAt = now;
             ClearKeyParametersCacheLocked();
         }
         finally
@@ -341,9 +379,16 @@ public class SigningKeyStore(
         {
             ObjectDisposedException.ThrowIf(_disposed, this);
 
-            if (_keyParametersCache.TryGetValue(keyId, out var cachedParameters))
+            if (_keyParametersCache.TryGetValue(keyId, out var cachedEntry))
             {
-                return CloneParameters(cachedParameters);
+                if (cachedEntry.ExpiredAt.HasValue && cachedEntry.ExpiredAt.Value < DateTimeOffset.UtcNow)
+                {
+                    ZeroKeyParameters(cachedEntry.Parameters);
+                    _keyParametersCache.Remove(keyId);
+                    throw new InvalidOperationException($"Signing key '{keyId}' has expired");
+                }
+
+                return CloneParameters(cachedEntry.Parameters);
             }
 
             using var scope = efCoreScopeProvider.CreateScope();
@@ -367,7 +412,7 @@ public class SigningKeyStore(
             using var importedKey = ImportPrivateKey(plaintextPem);
             var parameters = importedKey.ExportParameters(includePrivateParameters: true);
 
-            _keyParametersCache[keyId] = parameters;
+            _keyParametersCache[keyId] = new CachedKeyEntry(parameters, signingKey.ExpiredAt);
             return CloneParameters(parameters);
         }
         finally
@@ -406,6 +451,7 @@ public class SigningKeyStore(
             if (activeKey != null)
             {
                 _currentKeyId = activeKey.KeyId;
+                _currentKeyIdLoadedAt = DateTimeOffset.UtcNow;
                 logger.LogInformation("SigningKeyStore loaded active key {KeyId} from database", _currentKeyId);
                 scope.Complete();
             }
@@ -437,6 +483,7 @@ public class SigningKeyStore(
                     scope.Complete();
 
                     _currentKeyId = keyId;
+                    _currentKeyIdLoadedAt = DateTimeOffset.UtcNow;
                     logger.LogInformation("SigningKeyStore created initial key {KeyId}", keyId);
                 }
                 catch (DbUpdateException ex)
@@ -460,6 +507,7 @@ public class SigningKeyStore(
                     }
 
                     _currentKeyId = existingActive.KeyId;
+                    _currentKeyIdLoadedAt = DateTimeOffset.UtcNow;
                 }
             }
 
@@ -493,9 +541,9 @@ public class SigningKeyStore(
 
     private void ClearKeyParametersCacheLocked()
     {
-        foreach (var parameters in _keyParametersCache.Values)
+        foreach (var entry in _keyParametersCache.Values)
         {
-            ZeroKeyParameters(parameters);
+            ZeroKeyParameters(entry.Parameters);
         }
 
         _keyParametersCache.Clear();

@@ -1886,7 +1886,7 @@ public class CheckoutService(
                     }
 
                     // Sync currency outside scope — ExchangeRateCache can create its own scope on cache miss
-                    if (updatedBasket != null)
+                    if (updatedBasket != null && !parameters.PreserveCurrency)
                     {
                         var previousCurrency = updatedBasket.Currency;
                         await basketCalculationService.SyncBasketCurrencyToCountryAsync(updatedBasket, updatedBasket.ShippingAddress.CountryCode, cancellationToken);
@@ -2103,7 +2103,10 @@ public class CheckoutService(
                 var previousTax = fullUpdatedBasket.Tax;
 
                 // Sync currency outside scope — ExchangeRateCache can create its own scope on cache miss
-                await basketCalculationService.SyncBasketCurrencyToCountryAsync(fullUpdatedBasket, appliedShippingAddress.CountryCode, cancellationToken);
+                if (!parameters.PreserveCurrency)
+                {
+                    await basketCalculationService.SyncBasketCurrencyToCountryAsync(fullUpdatedBasket, appliedShippingAddress.CountryCode, cancellationToken);
+                }
 
                 // Recalculate with the new shipping address country
                 await CalculateBasketAsync(new CalculateBasketParameters
