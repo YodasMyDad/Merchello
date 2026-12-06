@@ -1,6 +1,6 @@
 # Background Jobs
 
-Merchello registers **15 hosted `BackgroundService` workers** in [`Startup.cs`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello/Startup.cs) that start automatically with the host. All database-accessing workers gate execution through `HostedServiceRuntimeGate` — waiting for Umbraco `RuntimeLevel.Run` (plus an initial migration delay), skipping cycles during seed-data installation where applicable, and retrying transient SQLite lock contention.
+Merchello registers **16 hosted `BackgroundService` workers** in [`MerchelloBuilderExtensions.BackgroundJobs.cs`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello/DependencyInjection/MerchelloBuilderExtensions.BackgroundJobs.cs) (called from [`Startup.cs`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello/Startup.cs)) that start automatically with the host. All database-accessing workers gate execution through `HostedServiceRuntimeGate` — waiting for Umbraco `RuntimeLevel.Run` (plus an initial migration delay), skipping cycles during seed-data installation where applicable, and retrying transient SQLite lock contention.
 
 ## Job Inventory
 
@@ -15,6 +15,7 @@ Merchello registers **15 hosted `BackgroundService` workers** in [`Startup.cs`](
 | `ProductSyncWorkerJob` | `WorkerIntervalSeconds` (`10s`) | `Merchello:ProductSync` | Processes queued CSV product import/export runs |
 | `ProductSyncCleanupJob` | Fixed `24h` | `Merchello:ProductSync` | Purges expired product sync runs and CSV artifact files |
 | `InvoiceReminderJob` | `CheckIntervalHours` (`24h`) | `Merchello:Invoices:Reminders` | Dispatches due-soon (`InvoiceReminderNotification`) and overdue (`InvoiceOverdueNotification`) alerts |
+| `UnpaidInvoiceExpirationJob` | `UnpaidInvoiceExpirationIntervalMinutes` (`15m`) | `Merchello:Checkout` | Cancels unpaid, unconfirmed checkout ghost invoices older than `UnpaidInvoiceExpirationHours` (`24h`) and releases reserved stock |
 | `ExchangeRateRefreshJob` | `RefreshIntervalMinutes` (`60m`) | `Merchello:ExchangeRates` | Refreshes currency rates from active provider; publishes refresh/failure notifications |
 | `DiscountStatusJob` | Fixed `1m` | *(none)* | Transitions discounts `Scheduled -> Active` and `Active -> Expired` |
 | `UpsellStatusJob` | Fixed `1m` status / `1h` cleanup | `Merchello:Upsells` | Transitions upsell rules `Scheduled -> Active -> Expired`; purges old `UpsellEvent` rows |
@@ -66,6 +67,10 @@ All configurable background job settings in `appsettings.json` (showing defaults
       "RunRetentionDays": 90,
       "ArtifactRetentionDays": 30
     },
+    "Checkout": {
+      "UnpaidInvoiceExpirationHours": 24,
+      "UnpaidInvoiceExpirationIntervalMinutes": 15
+    },
     "Invoices": {
       "Reminders": {
         "CheckIntervalHours": 24,
@@ -91,6 +96,7 @@ All configurable background job settings in `appsettings.json` (showing defaults
 
 ### Key Toggles & Notes
 
+- **Disable unpaid checkout invoice auto-cancellation:** Set `Merchello:Checkout:UnpaidInvoiceExpirationHours` to `0`.
 - **Disable feed auto-refresh:** Set `Merchello:ProductFeeds:AutoRefreshEnabled` to `false`.
 - **Disable UCP key rotation:** Set `Merchello:Protocols:Ucp:SigningKeyRotationDays` to `0` (or negative).
 - **Abandoned checkout binding:** `Startup.cs` binds `Merchello:AbandonedCheckout` and also honors legacy `Merchello:Checkout:AbandonedCart`.

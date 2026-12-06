@@ -27,7 +27,7 @@ Bound from `"Merchello"` to [MerchelloSettings.cs](https://github.com/YodasMyDad
 | `ProductDescriptionDataTypeKey` | `Guid?` | `null` | Umbraco DataType GUID for the product description TipTap editor; created automatically if `null`. |
 | `DefaultMemberGroup` | `string` | `"MerchelloCustomer"` | Member group assigned to accounts created at checkout (auto-created if missing). |
 | `DefaultMemberTypeAlias` | `string` | `"Member"` | Umbraco member type alias for checkout account creation. |
-| `DownloadTokenSecret` | `string` | `""` | HMAC secret for digital download tokens (min 32 chars in production; e.g. `Guid.NewGuid().ToString("N") + Guid.NewGuid().ToString("N")`). |
+| `DownloadTokenSecret` | `string` | `""` | **Required** HMAC-SHA256 secret for digital download tokens (min 32 chars; throws `InvalidOperationException` if unset when generating links; e.g. `Guid.NewGuid().ToString("N") + Guid.NewGuid().ToString("N")`). |
 | `DefaultDownloadLinkExpiryDays` | `int` | `30` | Days until download links expire (`0` = never). Overridable per product. |
 | `DefaultMaxDownloadsPerLink` | `int` | `0` | Max downloads per link (`0` = unlimited). Overridable per product. |
 
@@ -80,6 +80,8 @@ Bound from `"Merchello:Checkout"` to [CheckoutSettings.cs](https://github.com/Yo
 | `SessionSlidingTimeoutMinutes` | `30` | Inactivity timeout in minutes (`0` disables sliding expiration). |
 | `SessionAbsoluteTimeoutMinutes` | `240` | Hard session lifetime cap in minutes (`0` disables absolute cap). |
 | `LogSessionExpirations` | `true` | Log warnings when checkout sessions expire. |
+| `UnpaidInvoiceExpirationHours` | `24` | Hours after which unpaid, unconfirmed checkout ghost invoices (zero payments, no PO, unpublished notifications) are auto-cancelled and reserved stock released (`0` disables). |
+| `UnpaidInvoiceExpirationIntervalMinutes` | `15` | Interval in minutes between `UnpaidInvoiceExpirationJob` cleanup sweeps. |
 
 ## Abandoned Checkout Settings
 

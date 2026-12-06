@@ -8,7 +8,7 @@ Merchello registers two OpenAPI (Swagger) documents in Umbraco's Swagger UI for 
 
 | Document ID | Title | Version | Base path(s) | Auth |
 | --- | --- | --- | --- | --- |
-| `merchello` | Merchello Backoffice API | `1.0` | `/umbraco/api/v1` | Umbraco backoffice OAuth (`MerchelloOperationSecurityFilter`) |
+| `merchello` | Merchello Backoffice API | `1.0` | `/umbraco/api/v1` | Umbraco backoffice OAuth (`Merchello.Section`) |
 | `merchello-storefront` | Merchello Storefront API | `1.0` | `/api/merchello/storefront`, `/api/merchello/checkout`, `/api/merchello/feeds` | Mostly anonymous (some member endpoints) |
 
 **Swagger UI:** `https://yourdomain.com/umbraco/swagger` (select **Merchello Backoffice API** or **Merchello Storefront API** from the top dropdown alongside Umbraco's core documents).
@@ -26,7 +26,7 @@ https://yourdomain.com/umbraco/swagger/merchello-storefront/swagger.json
 
 Controllers map to Swagger documents via Umbraco's `[MapToApi]` and `[ApiExplorerSettings(GroupName)]` attributes:
 
-- **Backoffice (`merchello`):** All admin controllers inherit `MerchelloApiControllerBase`, which applies `[BackOfficeRoute("api/v{version:apiVersion}")]`, `[Authorize(Policy = AuthorizationPolicies.SectionAccessContent)]`, and `[MapToApi("merchello")]`. Each controller adds `[ApiVersion("1.0")]` and `[ApiExplorerSettings(GroupName = "Merchello")]`.
+- **Backoffice (`merchello`):** All admin controllers inherit `MerchelloApiControllerBase`, which applies `[BackOfficeRoute("api/v{version:apiVersion}")]`, `[Authorize(Policy = MerchelloAuthorizationPolicies.SectionAccessMerchello)]`, and `[MapToApi("merchello")]`. Each controller adds `[ApiVersion("1.0")]` and `[ApiExplorerSettings(GroupName = "Merchello")]`.
 - **Storefront (`merchello-storefront`):** Mapped explicitly by three controllers:
   - `StorefrontApiController` (`/api/merchello/storefront`)
   - `CheckoutApiController` (`/api/merchello/checkout` — basket, addresses, lookup, shipping, discounts, accounts, recovery)
@@ -57,15 +57,21 @@ npx @openapitools/openapi-generator-cli generate \
 
 ---
 
-## Customizing Swagger
+## Customizing OpenAPI / Swagger
 
-Merchello configures Swashbuckle in [`Startup.cs`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello/Startup.cs), registers `MerchelloOperationSecurityFilter` (`BackOfficeSecurityRequirementsOperationFilterBase`) for backoffice OAuth in Swagger UI, and registers `CustomOperationHandler` (`IOperationIdHandler`) to emit concise action-name operation IDs for `Merchello.Controllers`.
+Registration differs slightly between Umbraco 17 and Umbraco 18 because Umbraco 18 replaced Swashbuckle with native `Microsoft.AspNetCore.OpenApi`:
 
-Extend `SwaggerGenOptions` in your host app if you need extra metadata or filters:
-
-```csharp
-builder.Services.Configure<SwaggerGenOptions>(opt =>
-{
-    // Custom Swashbuckle options
-});
-```
+- **Umbraco 17 (`17.x`):** Merchello configures Swashbuckle in `MerchelloBuilderExtensions.Host.cs`, registers `MerchelloOperationSecurityFilter` (`BackOfficeSecurityRequirementsOperationFilterBase`) for backoffice OAuth in Swagger UI, and registers `CustomOperationHandler` (`IOperationIdHandler`, delegating to `UmbracoOperationId()`) for collision-free operation IDs. Extend `SwaggerGenOptions` in your host app if needed:
+  ```csharp
+  builder.Services.Configure<SwaggerGenOptions>(opt =>
+  {
+      // Custom Swashbuckle options (Umbraco 17)
+  });
+  ```
+- **Umbraco 18 (`18.x`):** Merchello registers both documents natively via `builder.AddBackOfficeOpenApiDocument("merchello", ...)` (with `.WithBackOfficeAuthentication()`) and `builder.AddBackOfficeOpenApiDocument("merchello-storefront", ...)`. Extend `OpenApiOptions` in your host app if needed:
+  ```csharp
+  builder.Services.Configure<OpenApiOptions>("merchello", opt =>
+  {
+      // Custom Microsoft.AspNetCore.OpenApi options (Umbraco 18)
+  });
+  ```

@@ -15,12 +15,18 @@ Integration is split cleanly into two layers so core Merchello has **zero runtim
    - Auto-registers 5 read-only `AIToolScopeBase` tool scopes and 11 permission-gated read-only `AIToolBase` commerce tools for Copilot & Agents.
    - Auto-registers the `MerchelloKnowledgeSet` (`AIKnowledgeSetBase`) supplying Merchello's domain model, pricing/multi-currency, and SEO authoring guidance to LLMs on demand.
 
-## Installation
+## Installation & Version Compatibility
 
-Install `Umbraco.Community.Merchello.AI` alongside `Umbraco.Community.Merchello` and the Umbraco.AI packages you want to use:
+| `Umbraco.Community.Merchello.AI` | Umbraco CMS | `Umbraco.AI.Core` |
+| --- | --- | --- |
+| **`17.x`** | `[17.4.0, 18.0.0)` *(17.8.2+ recommended)* | `[17.9.0, 18.0.0)` |
+| **`18.x`** | `[18.0.0, 19.0.0)` | `[18.9.0, 19.0.0)` |
+
+Install `Umbraco.Community.Merchello.AI` matching your Merchello major version alongside `Umbraco.Community.Merchello` and the Umbraco.AI packages you want to use:
 
 ```bash
-dotnet add package Umbraco.Community.Merchello.AI
+# Umbraco 17 LTS (use --version 18.0.0 for Umbraco 18)
+dotnet add package Umbraco.Community.Merchello.AI --version 17.0.0
 dotnet add package Umbraco.AI
 dotnet add package Umbraco.AI.Prompt
 dotnet add package Umbraco.AI.Agent.Copilot
