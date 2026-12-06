@@ -39,6 +39,16 @@ public class GetWarehouseQuotesParameters
     public string? DestinationPostal { get; init; }
 
     /// <summary>
+    /// Customer's city name (optional; used by carriers such as DHL, EasyPost, and Shipmondo).
+    /// </summary>
+    public string? DestinationCity { get; init; }
+
+    /// <summary>
+    /// Full destination address when available (optional; enables accurate street/city rating).
+    /// </summary>
+    public Address? DestinationAddress { get; init; }
+
+    /// <summary>
     /// The currency code for the rates.
     /// </summary>
     public required string Currency { get; init; }

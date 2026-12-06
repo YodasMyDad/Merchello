@@ -19,6 +19,8 @@ public sealed class NoFixedCostOnDynamicShippingProviderAnalyzer : DiagnosticAna
         "ups",
         "usps",
         "dhl",
+        "easypost",
+        "shipmondo",
         "royalmail",
         "canadapost"
     };

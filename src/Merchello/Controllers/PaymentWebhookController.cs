@@ -75,9 +75,10 @@ public class PaymentWebhookController(
         // Never allow untrusted public HTTP callers to smuggle internal test-bypass headers
         headers.Remove("X-Merchello-Skip-Validation");
 
-        // Read the payload - handle form data for Braintree, raw body for others
+        // Read the payload - handle Braintree form fields specifically, raw body for all other providers (including form-encoded Mollie webhooks)
         string payload;
-        if (Request.ContentType?.Contains("application/x-www-form-urlencoded", StringComparison.OrdinalIgnoreCase) == true)
+        if (string.Equals(providerAlias, "braintree", StringComparison.OrdinalIgnoreCase) &&
+            Request.ContentType?.Contains("application/x-www-form-urlencoded", StringComparison.OrdinalIgnoreCase) == true)
         {
             // Braintree sends webhooks as form data with bt_signature and bt_payload fields
             // See: https://developer.paypal.com/braintree/docs/guides/webhooks/parse/dotnet/
