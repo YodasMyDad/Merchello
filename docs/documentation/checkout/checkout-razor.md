@@ -14,7 +14,7 @@ Checkout views ship inside the Merchello RCL under `~/App_Plugins/Merchello/View
 | `Return.cshtml` / `Cancel.cshtml` | `/checkout/return`, `/checkout/cancel` | `CheckoutViewModel` |
 | `ResetPassword.cshtml` | `/checkout/reset-password` (`CheckoutPasswordResetController`) | `PasswordResetViewModel` |
 | `_Layout.cshtml`, `_OrderSummary.cshtml` | Shared checkout layout and confirmation order summary partial | `CheckoutViewModel` |
-| `Terms.cshtml`, `Privacy.cshtml` | Fallback for `GET /api/merchello/checkout/terms/{key}` | None |
+| `Terms.cshtml`, `Privacy.cshtml` | Reference templates (`terms` / `privacy` use DB-backed store policies; custom `{key}` modals resolve `~/Views/Checkout/{Key}.cshtml` first) | None |
 
 ## CheckoutViewModel
 

@@ -214,7 +214,7 @@ Remove a promotional discount (`discountId`: Guid). Returns `200` (`ApplyDiscoun
 Render policy HTML (keys are sanitized to letters only):
 
 - `terms` / `privacy` — rendered from DB-backed store policy settings
-- Any other key — renders `~/App_Plugins/Merchello/Views/Checkout/{Key}.cshtml` (PascalCase)
+- Any other key — resolves logical view `Checkout/{Key}` (PascalCase), checking `~/Views/Checkout/{Key}.cshtml` first before falling back to `~/App_Plugins/Merchello/Views/Checkout/{Key}.cshtml`
 
 **Response (`200`):** `{ "success": true, "html": "<p>...</p>" }` (or `{ "success": false, "message": "..." }`).
 
