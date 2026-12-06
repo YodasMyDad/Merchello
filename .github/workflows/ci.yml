@@ -8,7 +8,7 @@ on:
 
 jobs:
   client-tests:
-    name: Client Tests & Build
+    name: Client Tests
     runs-on: ubuntu-latest
 
     steps:
@@ -37,7 +37,7 @@ jobs:
           npm run build:checkout
 
   dotnet-tests:
-    name: .NET Build & Tests
+    name: .NET Tests
     runs-on: ubuntu-latest
 
     steps:
