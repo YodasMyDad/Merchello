@@ -1,0 +1,848 @@
+using System.Net;
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json;
+using Merchello.Core.Payments.Models;
+using Merchello.Core.Payments.Providers;
+using Merchello.Core.Payments.Providers.ShopPay;
+using Merchello.Core.Payments.Services.Parameters;
+using Merchello.Core.Shared.Providers;
+using Merchello.Core.Shared.Services.Interfaces;
+using Microsoft.Extensions.Logging;
+using Moq;
+using Shouldly;
+using Xunit;
+
+namespace Merchello.Tests.Payments.Providers;
+
+public class ShopPayPaymentProviderTests
+{
+    private readonly Mock<ILogger<ShopPayPaymentProvider>> _loggerMock = new();
+    private readonly Mock<ICurrencyService> _currencyServiceMock = new();
+
+    public ShopPayPaymentProviderTests()
+    {
+        _currencyServiceMock
+            .Setup(c => c.GetDecimalPlaces(It.IsAny<string>()))
+            .Returns((string currency) =>
+                string.Equals(currency, "JPY", StringComparison.OrdinalIgnoreCase) ? 0 : 2);
+
+        _currencyServiceMock
+            .Setup(c => c.Round(It.IsAny<decimal>(), It.IsAny<string>()))
+            .Returns((decimal amount, string currency) =>
+            {
+                var decimals = string.Equals(currency, "JPY", StringComparison.OrdinalIgnoreCase) ? 0 : 2;
+                return Math.Round(amount, decimals, MidpointRounding.AwayFromZero);
+            });
+    }
+
+    private ShopPayPaymentProvider CreateProvider(StubHttpMessageHandler? handler = null)
+    {
+        if (handler is null)
+        {
+            return new ShopPayPaymentProvider(_loggerMock.Object, _currencyServiceMock.Object);
+        }
+
+        var httpClient = new HttpClient(handler);
+        var factoryMock = new Mock<IHttpClientFactory>();
+        factoryMock.Setup(f => f.CreateClient("ShopPay")).Returns(httpClient);
+
+        return new ShopPayPaymentProvider(_loggerMock.Object, _currencyServiceMock.Object, factoryMock.Object);
+    }
+
+    private static PaymentProviderConfiguration CreateConfig(
+        string? shopDomain = "demo-store.myshopify.com",
+        string? shopId = "12345678",
+        string? clientId = "shoppay-client-id",
+        string? storefrontAccessToken = "sf_token_123",
+        string? adminAccessToken = "shpat_admin_123",
+        string? webhookSecret = "shopify_webhook_secret",
+        string? apiVersion = "2025-10",
+        bool isTestMode = true)
+    {
+        var values = new Dictionary<string, string>();
+        if (shopDomain is not null) values["shopDomain"] = shopDomain;
+        if (shopId is not null) values["shopId"] = shopId;
+        if (clientId is not null) values["clientId"] = clientId;
+        if (storefrontAccessToken is not null) values["storefrontAccessToken"] = storefrontAccessToken;
+        if (adminAccessToken is not null) values["adminAccessToken"] = adminAccessToken;
+        if (webhookSecret is not null) values["webhookSecret"] = webhookSecret;
+        if (apiVersion is not null) values["apiVersion"] = apiVersion;
+        return new PaymentProviderConfiguration(values, isTestMode);
+    }
+
+    private static string ComputeShopifyHmac(string secret, string payload)
+    {
+        var hash = HMACSHA256.HashData(
+            Encoding.UTF8.GetBytes(secret),
+            Encoding.UTF8.GetBytes(payload));
+        return Convert.ToBase64String(hash);
+    }
+
+    [Fact]
+    public void Metadata_HasExpectedValues()
+    {
+        var provider = CreateProvider();
+
+        provider.Metadata.Alias.ShouldBe("shoppay");
+        provider.Metadata.DisplayName.ShouldBe("Shop Pay");
+        provider.Metadata.Icon.ShouldBe("icon-credit-card");
+        provider.Metadata.IconHtml.ShouldBe(ProviderBrandLogoCatalog.ShopPay);
+        provider.Metadata.SupportsRefunds.ShouldBeTrue();
+        provider.Metadata.SupportsPartialRefunds.ShouldBeTrue();
+        provider.Metadata.SupportsAuthAndCapture.ShouldBeFalse();
+        provider.Metadata.RequiresWebhook.ShouldBeTrue();
+        provider.Metadata.SupportsPaymentLinks.ShouldBeFalse();
+        provider.Metadata.SupportsVaultedPayments.ShouldBeFalse();
+        provider.Metadata.WebhookPath.ShouldBe("/umbraco/merchello/webhooks/payments/shoppay");
+    }
+
+    [Fact]
+    public void GetAvailablePaymentMethods_ReturnsShopPayWidgetMethod()
+    {
+        var provider = CreateProvider();
+
+        var methods = provider.GetAvailablePaymentMethods();
+
+        methods.Count.ShouldBe(1);
+        var method = methods[0];
+        method.Alias.ShouldBe("shoppay");
+        method.DisplayName.ShouldBe("Shop Pay");
+        method.IntegrationType.ShouldBe(PaymentIntegrationType.Widget);
+        method.IconHtml.ShouldBe(ProviderBrandLogoCatalog.ShopPay);
+        method.CheckoutIconHtml.ShouldBe(ProviderBrandLogoCatalog.ShopPay);
+        method.ShowInCheckoutByDefault.ShouldBeTrue();
+        method.DefaultSortOrder.ShouldBe(15);
+        method.MethodType.ShouldBe("shop-pay");
+        method.IsExpressCheckout.ShouldBeFalse();
+    }
+
+    [Fact]
+    public async Task GetConfigurationFieldsAsync_ReturnsExpectedFields()
+    {
+        var provider = CreateProvider();
+
+        var fields = (await provider.GetConfigurationFieldsAsync()).ToList();
+
+        fields.Count.ShouldBe(7);
+
+        var shopDomain = fields.FirstOrDefault(f => f.Key == "shopDomain");
+        shopDomain.ShouldNotBeNull();
+        shopDomain.FieldType.ShouldBe(ConfigurationFieldType.Text);
+        shopDomain.IsRequired.ShouldBeTrue();
+
+        var shopId = fields.FirstOrDefault(f => f.Key == "shopId");
+        shopId.ShouldNotBeNull();
+        shopId.FieldType.ShouldBe(ConfigurationFieldType.Text);
+        shopId.IsRequired.ShouldBeTrue();
+
+        var clientId = fields.FirstOrDefault(f => f.Key == "clientId");
+        clientId.ShouldNotBeNull();
+        clientId.FieldType.ShouldBe(ConfigurationFieldType.Text);
+        clientId.IsRequired.ShouldBeTrue();
+
+        var storefrontToken = fields.FirstOrDefault(f => f.Key == "storefrontAccessToken");
+        storefrontToken.ShouldNotBeNull();
+        storefrontToken.FieldType.ShouldBe(ConfigurationFieldType.Password);
+        storefrontToken.IsSensitive.ShouldBeTrue();
+        storefrontToken.IsRequired.ShouldBeTrue();
+
+        var adminToken = fields.FirstOrDefault(f => f.Key == "adminAccessToken");
+        adminToken.ShouldNotBeNull();
+        adminToken.FieldType.ShouldBe(ConfigurationFieldType.Password);
+        adminToken.IsSensitive.ShouldBeTrue();
+        adminToken.IsRequired.ShouldBeFalse();
+
+        var webhookSecret = fields.FirstOrDefault(f => f.Key == "webhookSecret");
+        webhookSecret.ShouldNotBeNull();
+        webhookSecret.FieldType.ShouldBe(ConfigurationFieldType.Password);
+        webhookSecret.IsSensitive.ShouldBeTrue();
+        webhookSecret.IsRequired.ShouldBeFalse();
+
+        var apiVersion = fields.FirstOrDefault(f => f.Key == "apiVersion");
+        apiVersion.ShouldNotBeNull();
+        apiVersion.FieldType.ShouldBe(ConfigurationFieldType.Text);
+        apiVersion.IsRequired.ShouldBeFalse();
+        apiVersion.DefaultValue.ShouldBe("2025-10");
+    }
+
+    [Fact]
+    public async Task UnconfiguredProvider_FailsClosedOnAllOperations()
+    {
+        var provider = CreateProvider();
+        var invoiceId = Guid.NewGuid();
+
+        var sessionResult = await provider.CreatePaymentSessionAsync(new PaymentRequest
+        {
+            InvoiceId = invoiceId,
+            Amount = 49.99m,
+            Currency = "USD",
+            ReturnUrl = "https://store.example/return",
+            CancelUrl = "https://store.example/cancel"
+        });
+        sessionResult.Success.ShouldBeFalse();
+
+        var processResult = await provider.ProcessPaymentAsync(new ProcessPaymentRequest
+        {
+            InvoiceId = invoiceId,
+            ProviderAlias = "shoppay",
+            SessionId = "sp_tok_1"
+        });
+        processResult.Success.ShouldBeFalse();
+
+        var refundResult = await provider.RefundPaymentAsync(new RefundRequest
+        {
+            PaymentId = Guid.NewGuid(),
+            TransactionId = "sp_tok_1",
+            Amount = 10m,
+            CurrencyCode = "USD"
+        });
+        refundResult.Success.ShouldBeFalse();
+
+        var webhookValid = await provider.ValidateWebhookAsync("{}", new Dictionary<string, string>());
+        webhookValid.ShouldBeFalse();
+    }
+
+    [Fact]
+    public async Task CreatePaymentSessionAsync_CallsStorefrontGraphQlAndReturnsWidgetConfiguration()
+    {
+        HttpRequestMessage? capturedRequest = null;
+        string? capturedBody = null;
+        var invoiceId = Guid.NewGuid();
+
+        var handler = new StubHttpMessageHandler(async (req, _) =>
+        {
+            capturedRequest = req;
+            capturedBody = req.Content is not null ? await req.Content.ReadAsStringAsync() : null;
+            var json = $$"""
+                {
+                  "data": {
+                    "shopPayPaymentRequestSessionCreate": {
+                      "shopPayPaymentRequestSession": {
+                        "token": "sp_sess_tok_999",
+                        "sourceIdentifier": "{{invoiceId}}",
+                        "checkoutUrl": "https://shop.app/checkout/sp_sess_tok_999"
+                      },
+                      "userErrors": []
+                    }
+                  }
+                }
+                """;
+            return StubHttpMessageHandler.JsonResponse(HttpStatusCode.OK, json);
+        });
+
+        var provider = CreateProvider(handler);
+        await provider.ConfigureAsync(CreateConfig(
+            shopDomain: "https://demo-store.myshopify.com/",
+            shopId: "987654321",
+            clientId: "client_abc",
+            storefrontAccessToken: "sf_secret_token",
+            apiVersion: "2025-10",
+            isTestMode: true));
+
+        var result = await provider.CreatePaymentSessionAsync(new PaymentRequest
+        {
+            InvoiceId = invoiceId,
+            MethodAlias = "shoppay",
+            Amount = 129.95m,
+            Currency = "usd",
+            Description = "Order #500",
+            ReturnUrl = "https://store.example/return",
+            CancelUrl = "https://store.example/cancel"
+        });
+
+        result.Success.ShouldBeTrue();
+        result.IntegrationType.ShouldBe(PaymentIntegrationType.Widget);
+        result.ProviderAlias.ShouldBe("shoppay");
+        result.MethodAlias.ShouldBe("shoppay");
+        result.AdapterUrl.ShouldBe("/App_Plugins/Merchello/js/checkout/adapters/shoppay-payment-adapter.js");
+        result.JavaScriptSdkUrl.ShouldBe("https://cdn.shopify.com/shopifycloud/shop-js/shop-pay-payment-request.js");
+        result.ClientToken.ShouldBe("sp_sess_tok_999");
+        result.SessionId.ShouldBe("sp_sess_tok_999");
+
+        result.SdkConfiguration.ShouldNotBeNull();
+        result.SdkConfiguration["shopId"].ShouldBe(987654321L);
+        result.SdkConfiguration["clientId"].ShouldBe("client_abc");
+        result.SdkConfiguration["token"].ShouldBe("sp_sess_tok_999");
+        result.SdkConfiguration["checkoutUrl"].ShouldBe("https://shop.app/checkout/sp_sess_tok_999");
+        result.SdkConfiguration["sourceIdentifier"].ShouldBe(invoiceId.ToString());
+        result.SdkConfiguration["orderId"].ShouldBe("sp_sess_tok_999");
+        result.SdkConfiguration["amount"].ShouldBe(129.95m);
+        result.SdkConfiguration["currency"].ShouldBe("USD");
+        result.SdkConfiguration["debug"].ShouldBe(true);
+
+        capturedRequest.ShouldNotBeNull();
+        capturedRequest.Method.ShouldBe(HttpMethod.Post);
+        capturedRequest.RequestUri!.ToString().ShouldBe("https://demo-store.myshopify.com/api/2025-10/graphql.json");
+        capturedRequest.Headers.GetValues("X-Shopify-Storefront-Access-Token").Single().ShouldBe("sf_secret_token");
+
+        capturedBody.ShouldNotBeNull();
+        using var doc = JsonDocument.Parse(capturedBody);
+        doc.RootElement.GetProperty("query").GetString()!.ShouldContain("shopPayPaymentRequestSessionCreate");
+        var vars = doc.RootElement.GetProperty("variables");
+        vars.GetProperty("sourceIdentifier").GetString().ShouldBe(invoiceId.ToString());
+        vars.GetProperty("paymentRequest").GetProperty("presentmentCurrency").GetString().ShouldBe("USD");
+        vars.GetProperty("paymentRequest").GetProperty("total").GetProperty("amount").GetString().ShouldBe("129.95");
+    }
+
+    [Fact]
+    public async Task CreatePaymentSessionAsync_WhenGraphQlUserErrorsReturned_ReturnsFailedResult()
+    {
+        var handler = new StubHttpMessageHandler((_, _) =>
+            Task.FromResult(StubHttpMessageHandler.JsonResponse(HttpStatusCode.OK, """
+                {
+                  "data": {
+                    "shopPayPaymentRequestSessionCreate": {
+                      "shopPayPaymentRequestSession": null,
+                      "userErrors": [
+                        { "field": ["sourceIdentifier"], "message": "Duplicate source identifier", "code": "INVALID" }
+                      ]
+                    }
+                  }
+                }
+                """)));
+
+        var provider = CreateProvider(handler);
+        await provider.ConfigureAsync(CreateConfig());
+
+        var result = await provider.CreatePaymentSessionAsync(new PaymentRequest
+        {
+            InvoiceId = Guid.NewGuid(),
+            Amount = 19.99m,
+            Currency = "USD",
+            ReturnUrl = "https://store.example/return",
+            CancelUrl = "https://store.example/cancel"
+        });
+
+        result.Success.ShouldBeFalse();
+        result.ErrorMessage.ShouldBe("Duplicate source identifier");
+        result.ErrorCode.ShouldBe("INVALID");
+    }
+
+    [Theory]
+    [InlineData("COMPLETED", true, PaymentResultStatus.Completed)]
+    [InlineData("PENDING", true, PaymentResultStatus.Pending)]
+    [InlineData("PROCESSING", true, PaymentResultStatus.Pending)]
+    [InlineData("FAILED", false, PaymentResultStatus.Failed)]
+    [InlineData("ACTION_REQUIRED", false, PaymentResultStatus.RequiresAction)]
+    public async Task ProcessPaymentAsync_SubmitsSessionAndMapsProcessingStatus(
+        string processingStatusType,
+        bool expectedSuccess,
+        PaymentResultStatus expectedStatus)
+    {
+        string? capturedBody = null;
+        string? capturedIdempotencyHeader = null;
+
+        var handler = new StubHttpMessageHandler(async (req, _) =>
+        {
+            capturedBody = req.Content is not null ? await req.Content.ReadAsStringAsync() : null;
+            capturedIdempotencyHeader = req.Headers.TryGetValues("Idempotency-Key", out var vals)
+                ? vals.SingleOrDefault()
+                : null;
+            var json = $$"""
+                {
+                  "data": {
+                    "shopPayPaymentRequestSessionSubmit": {
+                      "paymentRequestReceipt": {
+                        "token": "sp_receipt_abc",
+                        "processingStatusType": "{{processingStatusType}}"
+                      },
+                      "userErrors": []
+                    }
+                  }
+                }
+                """;
+            return StubHttpMessageHandler.JsonResponse(HttpStatusCode.OK, json);
+        });
+
+        var provider = CreateProvider(handler);
+        await provider.ConfigureAsync(CreateConfig());
+
+        var result = await provider.ProcessPaymentAsync(new ProcessPaymentRequest
+        {
+            InvoiceId = Guid.NewGuid(),
+            ProviderAlias = "shoppay",
+            SessionId = "sp_sess_abc",
+            PaymentMethodToken = """{"type":"shop_pay"}""",
+            IdempotencyKey = "idem-submit-42",
+            Amount = 75.00m,
+            CurrencyCode = "USD"
+        });
+
+        result.Success.ShouldBe(expectedSuccess);
+        result.Status.ShouldBe(expectedStatus);
+
+        if (expectedSuccess || expectedStatus == PaymentResultStatus.RequiresAction)
+        {
+            result.TransactionId.ShouldBe("sp_receipt_abc");
+        }
+
+        if (expectedStatus == PaymentResultStatus.RequiresAction)
+        {
+            result.ActionRequired.ShouldNotBeNull();
+            result.ActionRequired.ClientSecret.ShouldBe("sp_receipt_abc");
+        }
+
+        capturedIdempotencyHeader.ShouldBe("idem-submit-42");
+        capturedBody.ShouldNotBeNull();
+        using var doc = JsonDocument.Parse(capturedBody);
+        var query = doc.RootElement.GetProperty("query").GetString()!;
+        query.ShouldContain("$paymentRequest: ShopPayPaymentRequestInput!");
+        query.ShouldContain("shopPayPaymentRequestSessionSubmit(token: $token, paymentRequest: $paymentRequest, idempotencyKey: $idempotencyKey)");
+        var vars = doc.RootElement.GetProperty("variables");
+        vars.GetProperty("token").GetString().ShouldBe("sp_sess_abc");
+        vars.GetProperty("idempotencyKey").GetString().ShouldBe("idem-submit-42");
+        vars.GetProperty("paymentRequest").GetProperty("presentmentCurrency").GetString().ShouldBe("USD");
+        vars.GetProperty("paymentRequest").GetProperty("total").GetProperty("amount").GetString().ShouldBe("75.00");
+        vars.TryGetProperty("paymentMethodData", out _).ShouldBeFalse();
+    }
+
+    [Fact]
+    public async Task RefundPaymentAsync_WhenAdminAccessTokenMissing_FailsClosedWithoutHttpCalls()
+    {
+        var httpCalled = false;
+        var handler = new StubHttpMessageHandler((_, _) =>
+        {
+            httpCalled = true;
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK));
+        });
+
+        var provider = CreateProvider(handler);
+        await provider.ConfigureAsync(CreateConfig(adminAccessToken: null));
+
+        var result = await provider.RefundPaymentAsync(new RefundRequest
+        {
+            PaymentId = Guid.NewGuid(),
+            TransactionId = "sp_receipt_1",
+            Amount = 20m,
+            CurrencyCode = "USD"
+        });
+
+        httpCalled.ShouldBeFalse();
+        result.Success.ShouldBeFalse();
+        result.ErrorMessage.ShouldNotBeNullOrEmpty();
+        result.ErrorMessage!.ShouldContain("Admin API");
+    }
+
+    [Fact]
+    public async Task RefundPaymentAsync_QueriesReceiptAndExecutesRefundCreateMutation()
+    {
+        List<string> requestUrls = [];
+        List<string> requestBodies = [];
+        List<string?> idempotencyKeys = [];
+
+        var handler = new StubHttpMessageHandler(async (req, _) =>
+        {
+            requestUrls.Add(req.RequestUri!.ToString());
+            req.Headers.GetValues("X-Shopify-Access-Token").Single().ShouldBe("shpat_admin_secret");
+            idempotencyKeys.Add(req.Headers.TryGetValues("Idempotency-Key", out var k) ? k.SingleOrDefault() : null);
+
+            var body = await req.Content!.ReadAsStringAsync();
+            requestBodies.Add(body);
+
+            if (body.Contains("shopPayPaymentRequestReceipt", StringComparison.Ordinal))
+            {
+                return StubHttpMessageHandler.JsonResponse(HttpStatusCode.OK, """
+                    {
+                      "data": {
+                        "shopPayPaymentRequestReceipt": {
+                          "token": "sp_receipt_555",
+                          "order": {
+                            "id": "gid://shopify/Order/555001",
+                            "currencyCode": "USD",
+                            "transactions": [
+                              {
+                                "id": "gid://shopify/OrderTransaction/777001",
+                                "kind": "CAPTURE",
+                                "status": "SUCCESS",
+                                "gateway": "shopify_payments",
+                                "amountSet": {
+                                  "presentmentMoney": { "amount": "99.00", "currencyCode": "USD" }
+                                }
+                              }
+                            ]
+                          }
+                        }
+                      }
+                    }
+                    """);
+            }
+
+            return StubHttpMessageHandler.JsonResponse(HttpStatusCode.OK, """
+                {
+                  "data": {
+                    "refundCreate": {
+                      "refund": {
+                        "id": "gid://shopify/Refund/888001",
+                        "totalRefundedSet": {
+                          "presentmentMoney": { "amount": "25.50", "currencyCode": "USD" }
+                        }
+                      },
+                      "userErrors": []
+                    }
+                  }
+                }
+                """);
+        });
+
+        var provider = CreateProvider(handler);
+        await provider.ConfigureAsync(CreateConfig(adminAccessToken: "shpat_admin_secret"));
+
+        var result = await provider.RefundPaymentAsync(new RefundRequest
+        {
+            PaymentId = Guid.NewGuid(),
+            TransactionId = "sp_receipt_555",
+            Amount = 25.50m,
+            CurrencyCode = "USD",
+            Reason = "Partial return",
+            IdempotencyKey = "idem-sp-ref-1"
+        });
+
+        result.Success.ShouldBeTrue();
+        result.RefundTransactionId.ShouldBe("gid://shopify/Refund/888001");
+        result.AmountRefunded.ShouldBe(25.50m);
+
+        requestUrls.Count.ShouldBe(2);
+        requestUrls[0].ShouldBe("https://demo-store.myshopify.com/admin/api/2025-10/graphql.json");
+        requestUrls[1].ShouldBe("https://demo-store.myshopify.com/admin/api/2025-10/graphql.json");
+        idempotencyKeys[1].ShouldBe("idem-sp-ref-1");
+
+        using var refundDoc = JsonDocument.Parse(requestBodies[1]);
+        refundDoc.RootElement.GetProperty("query").GetString()!.ShouldContain("refundCreate");
+        var input = refundDoc.RootElement.GetProperty("variables").GetProperty("input");
+        input.GetProperty("orderId").GetString().ShouldBe("gid://shopify/Order/555001");
+        input.GetProperty("currency").GetString().ShouldBe("USD");
+        input.GetProperty("note").GetString().ShouldBe("Partial return");
+        var tx = input.GetProperty("transactions")[0];
+        tx.GetProperty("parentId").GetString().ShouldBe("gid://shopify/OrderTransaction/777001");
+        tx.GetProperty("amount").GetString().ShouldBe("25.50");
+        tx.GetProperty("kind").GetString().ShouldBe("REFUND");
+    }
+
+    [Fact]
+    public async Task ValidateWebhookAsync_VerifiesBase64HmacAndEnforcesTestModeSkipGuard()
+    {
+        const string secret = "shopify_app_client_secret";
+        const string payload = """{"id":12345,"total_price":"49.99","currency":"USD"}""";
+
+        var provider = CreateProvider();
+        await provider.ConfigureAsync(CreateConfig(webhookSecret: secret, isTestMode: false));
+
+        var validHmac = ComputeShopifyHmac(secret, payload);
+        (await provider.ValidateWebhookAsync(payload, new Dictionary<string, string>
+        {
+            ["x-shopify-hmac-sha256"] = validHmac
+        })).ShouldBeTrue();
+
+        // Tampered payload rejected
+        (await provider.ValidateWebhookAsync(payload + "x", new Dictionary<string, string>
+        {
+            ["X-Shopify-Hmac-Sha256"] = validHmac
+        })).ShouldBeFalse();
+
+        // Wrong HMAC rejected
+        (await provider.ValidateWebhookAsync(payload, new Dictionary<string, string>
+        {
+            ["X-Shopify-Hmac-Sha256"] = Convert.ToBase64String(new byte[32])
+        })).ShouldBeFalse();
+
+        // Missing HMAC header rejected
+        (await provider.ValidateWebhookAsync(payload, new Dictionary<string, string>())).ShouldBeFalse();
+
+        // Skip validation rejected in production mode
+        (await provider.ValidateWebhookAsync(payload, new Dictionary<string, string>
+        {
+            ["X-Merchello-Skip-Validation"] = "true"
+        })).ShouldBeFalse();
+
+        // Skip validation allowed ONLY when IsTestMode == true
+        await provider.ConfigureAsync(CreateConfig(webhookSecret: null, isTestMode: true));
+        (await provider.ValidateWebhookAsync(payload, new Dictionary<string, string>
+        {
+            ["X-Merchello-Skip-Validation"] = "true"
+        })).ShouldBeTrue();
+    }
+
+    [Fact]
+    public async Task ProcessWebhookAsync_HandlesOrdersPaidCancelledAndRefundsCreate()
+    {
+        var provider = CreateProvider();
+        await provider.ConfigureAsync(CreateConfig());
+
+        // 1. orders/paid with note_attributes invoiceId and total_price_set
+        var paidInvoiceId = Guid.NewGuid();
+        var paidPayload = $$"""
+            {
+              "id": 10001,
+              "checkout_token": "chk_tok_paid_1",
+              "total_price": "149.95",
+              "currency": "USD",
+              "presentment_currency": "GBP",
+              "total_price_set": {
+                "shop_money": { "amount": "149.95", "currency_code": "USD" },
+                "presentment_money": { "amount": "118.50", "currency_code": "GBP" }
+              },
+              "note_attributes": [
+                { "name": "invoiceId", "value": "{{paidInvoiceId}}" }
+              ]
+            }
+            """;
+
+        var paidResult = await provider.ProcessWebhookAsync(paidPayload, new Dictionary<string, string>
+        {
+            ["X-Shopify-Topic"] = "orders/paid",
+            ["X-Shopify-Webhook-Id"] = "wh_paid_001"
+        });
+
+        paidResult.Success.ShouldBeTrue();
+        paidResult.EventType.ShouldBe(WebhookEventType.PaymentCompleted);
+        paidResult.EventId.ShouldBe("wh_paid_001");
+        paidResult.TransactionId.ShouldBe("chk_tok_paid_1");
+        paidResult.InvoiceId.ShouldBe(paidInvoiceId);
+        paidResult.Amount.ShouldBe(118.50m);
+        paidResult.CurrencyCode.ShouldBe("GBP");
+
+        // 2. orders/cancelled with source_identifier invoiceId
+        var cancelledInvoiceId = Guid.NewGuid();
+        var cancelledPayload = $$"""
+            {
+              "id": 10002,
+              "source_identifier": "{{cancelledInvoiceId}}",
+              "total_price": "50.00",
+              "currency": "EUR"
+            }
+            """;
+
+        var cancelledResult = await provider.ProcessWebhookAsync(cancelledPayload, new Dictionary<string, string>
+        {
+            ["X-Shopify-Topic"] = "orders/cancelled",
+            ["X-Shopify-Webhook-Id"] = "wh_cancel_002"
+        });
+
+        cancelledResult.Success.ShouldBeTrue();
+        cancelledResult.EventType.ShouldBe(WebhookEventType.PaymentCancelled);
+        cancelledResult.EventId.ShouldBe("wh_cancel_002");
+        cancelledResult.InvoiceId.ShouldBe(cancelledInvoiceId);
+        cancelledResult.Amount.ShouldBe(50.00m);
+        cancelledResult.CurrencyCode.ShouldBe("EUR");
+
+        // 3. refunds/create with transactions array
+        var refundInvoiceId = Guid.NewGuid();
+        var refundPayload = $$"""
+            {
+              "id": 20001,
+              "order_id": 10001,
+              "checkout_token": "{{refundInvoiceId}}",
+              "transactions": [
+                { "id": 30001, "kind": "refund", "status": "success", "amount": "20.00", "currency": "USD" },
+                { "id": 30002, "kind": "refund", "status": "failure", "amount": "5.00", "currency": "USD" }
+              ]
+            }
+            """;
+
+        var refundResult = await provider.ProcessWebhookAsync(refundPayload, new Dictionary<string, string>
+        {
+            ["X-Shopify-Topic"] = "refunds/create",
+            ["X-Shopify-Webhook-Id"] = "wh_refund_003"
+        });
+
+        refundResult.Success.ShouldBeTrue();
+        refundResult.EventType.ShouldBe(WebhookEventType.RefundCompleted);
+        refundResult.EventId.ShouldBe("wh_refund_003");
+        refundResult.TransactionId.ShouldBe("20001");
+        refundResult.InvoiceId.ShouldBe(refundInvoiceId);
+        refundResult.Amount.ShouldBe(20.00m);
+        refundResult.CurrencyCode.ShouldBe("USD");
+    }
+
+    [Fact]
+    public async Task WebhookSimulator_TemplatesAndRoundTrip_ValidateAndProcessCorrectly()
+    {
+        var provider = CreateProvider();
+        await provider.ConfigureAsync(CreateConfig(webhookSecret: "sim_secret_key", isTestMode: true));
+
+        var templates = await provider.GetWebhookEventTemplatesAsync();
+        templates.Count.ShouldBe(3);
+        templates.ShouldContain(t => t.EventType == "orders/paid" && t.MerchelloEventType == WebhookEventType.PaymentCompleted);
+        templates.ShouldContain(t => t.EventType == "orders/cancelled" && t.MerchelloEventType == WebhookEventType.PaymentCancelled);
+        templates.ShouldContain(t => t.EventType == "refunds/create" && t.MerchelloEventType == WebhookEventType.RefundCompleted);
+
+        var invoiceId = Guid.NewGuid();
+        var (payload, headers) = await provider.GenerateTestWebhookPayloadAsync(new TestWebhookParameters
+        {
+            EventType = "orders/paid",
+            TransactionId = "sp_sim_tok_77",
+            InvoiceId = invoiceId,
+            Amount = 88.40m,
+            Currency = "USD"
+        });
+
+        headers.ShouldContainKey("X-Shopify-Hmac-Sha256");
+        headers.ShouldContainKey("X-Shopify-Topic");
+        headers.ShouldContainKey("X-Shopify-Webhook-Id");
+
+        (await provider.ValidateWebhookAsync(payload, headers)).ShouldBeTrue();
+
+        var processed = await provider.ProcessWebhookAsync(payload, headers);
+        processed.Success.ShouldBeTrue();
+        processed.EventType.ShouldBe(WebhookEventType.PaymentCompleted);
+        processed.TransactionId.ShouldBe("sp_sim_tok_77");
+        processed.InvoiceId.ShouldBe(invoiceId);
+        processed.Amount.ShouldBe(88.40m);
+        processed.CurrencyCode.ShouldBe("USD");
+        processed.EventId.ShouldBe(headers["X-Shopify-Webhook-Id"]);
+    }
+
+    [Theory]
+    [InlineData("localhost")]
+    [InlineData("sub.localhost")]
+    [InlineData("127.0.0.1")]
+    [InlineData("169.254.169.254")]
+    [InlineData("10.0.0.1")]
+    [InlineData("::1")]
+    [InlineData("[::1]")]
+    [InlineData("foo.local")]
+    [InlineData("foo.internal")]
+    [InlineData("metadata.google.internal")]
+    [InlineData("intranet")]
+    [InlineData("https://169.254.169.254/")]
+    [InlineData("demo-store.myshopify.com:8080")]
+    [InlineData("user@demo-store.myshopify.com")]
+    [InlineData("demo-store.myshopify.com/evil")]
+    [InlineData("foo.local.")]
+    [InlineData("-bad.myshopify.com")]
+    [InlineData("bad\r\n.myshopify.com")]
+    public async Task NormalizeShopDomain_RejectsLocalIpAndMalformedHostsAndFailsClosed(string invalidDomain)
+    {
+        ShopPayPaymentProvider.NormalizeShopDomain(invalidDomain).ShouldBeNull();
+
+        var httpCalled = false;
+        var handler = new StubHttpMessageHandler((_, _) =>
+        {
+            httpCalled = true;
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK));
+        });
+
+        var provider = CreateProvider(handler);
+        await provider.ConfigureAsync(CreateConfig(shopDomain: invalidDomain));
+
+        var result = await provider.CreatePaymentSessionAsync(new PaymentRequest
+        {
+            InvoiceId = Guid.NewGuid(),
+            Amount = 25m,
+            Currency = "USD",
+            ReturnUrl = "https://store.example/return",
+            CancelUrl = "https://store.example/cancel"
+        });
+
+        result.Success.ShouldBeFalse();
+        httpCalled.ShouldBeFalse();
+    }
+
+    [Theory]
+    [InlineData("my-store.myshopify.com", "my-store.myshopify.com")]
+    [InlineData("https://My-Store.MyShopify.com/", "my-store.myshopify.com")]
+    [InlineData("shop.example.com", "shop.example.com")]
+    public void NormalizeShopDomain_AcceptsValidPublicDomains(string rawDomain, string expectedNormalized)
+    {
+        ShopPayPaymentProvider.NormalizeShopDomain(rawDomain).ShouldBe(expectedNormalized);
+    }
+
+    [Fact]
+    public async Task ProcessWebhookAsync_OrderPaid_MultiCurrencyMoneySetAndStrictLegacyCurrencyPairing()
+    {
+        var provider = CreateProvider();
+        await provider.ConfigureAsync(CreateConfig());
+
+        // 1. Prefers total_price_set.presentment_money (amount + currency_code paired together)
+        var presentmentInvoiceId = Guid.NewGuid();
+        var presentmentPayload = $$"""
+            {
+              "id": 40001,
+              "checkout_token": "chk_mc_1",
+              "total_price": "200.00",
+              "currency": "USD",
+              "presentment_currency": "EUR",
+              "total_price_set": {
+                "shop_money": { "amount": "200.00", "currency_code": "USD" },
+                "presentment_money": { "amount": "184.25", "currency_code": "EUR" }
+              },
+              "source_identifier": "{{presentmentInvoiceId}}"
+            }
+            """;
+
+        var presentmentResult = await provider.ProcessWebhookAsync(presentmentPayload, new Dictionary<string, string>
+        {
+            ["X-Shopify-Topic"] = "orders/paid",
+            ["X-Shopify-Webhook-Id"] = "wh_mc_1"
+        });
+
+        presentmentResult.Success.ShouldBeTrue();
+        presentmentResult.Amount.ShouldBe(184.25m);
+        presentmentResult.CurrencyCode.ShouldBe("EUR");
+
+        // 2. Falls back to total_price_set.shop_money when presentment_money is absent
+        var shopMoneyInvoiceId = Guid.NewGuid();
+        var shopMoneyPayload = $$"""
+            {
+              "id": 40002,
+              "checkout_token": "chk_mc_2",
+              "total_price": "200.00",
+              "currency": "USD",
+              "presentment_currency": "EUR",
+              "total_price_set": {
+                "shop_money": { "amount": "200.00", "currency_code": "USD" }
+              },
+              "source_identifier": "{{shopMoneyInvoiceId}}"
+            }
+            """;
+
+        var shopMoneyResult = await provider.ProcessWebhookAsync(shopMoneyPayload, new Dictionary<string, string>
+        {
+            ["X-Shopify-Topic"] = "orders/paid",
+            ["X-Shopify-Webhook-Id"] = "wh_mc_2"
+        });
+
+        shopMoneyResult.Success.ShouldBeTrue();
+        shopMoneyResult.Amount.ShouldBe(200.00m);
+        shopMoneyResult.CurrencyCode.ShouldBe("USD");
+
+        // 3. When total_price_set is absent, pairs total_price strictly with order.Currency (never presentment_currency)
+        var legacyInvoiceId = Guid.NewGuid();
+        var legacyPayload = $$"""
+            {
+              "id": 40003,
+              "checkout_token": "chk_mc_3",
+              "total_price": "149.95",
+              "currency": "USD",
+              "presentment_currency": "GBP",
+              "source_identifier": "{{legacyInvoiceId}}"
+            }
+            """;
+
+        var legacyResult = await provider.ProcessWebhookAsync(legacyPayload, new Dictionary<string, string>
+        {
+            ["X-Shopify-Topic"] = "orders/paid",
+            ["X-Shopify-Webhook-Id"] = "wh_mc_3"
+        });
+
+        legacyResult.Success.ShouldBeTrue();
+        legacyResult.Amount.ShouldBe(149.95m);
+        legacyResult.CurrencyCode.ShouldBe("USD");
+    }
+
+    private sealed class StubHttpMessageHandler(
+        Func<HttpRequestMessage, CancellationToken, Task<HttpResponseMessage>> handler) : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(
+            HttpRequestMessage request,
+            CancellationToken cancellationToken) =>
+            handler(request, cancellationToken);
+
+        public static HttpResponseMessage JsonResponse(HttpStatusCode statusCode, string json) =>
+            new(statusCode)
+            {
+                Content = new StringContent(json, Encoding.UTF8, "application/json")
+            };
+    }
+}
