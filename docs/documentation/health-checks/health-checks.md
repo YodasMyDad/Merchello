@@ -20,7 +20,7 @@ All checks run from the **Health Checks** dashboard in the Merchello backoffice 
 
 ## Backoffice API
 
-All endpoints require an authenticated Umbraco backoffice session (`SectionAccessContent`). Source: [HealthChecksApiController.cs](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello/Controllers/HealthChecksApiController.cs).
+All endpoints require an authenticated Umbraco backoffice session with **Merchello** section access (`MerchelloAuthorizationPolicies.SectionAccessMerchello`). Source: [HealthChecksApiController.cs](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello/Controllers/HealthChecksApiController.cs).
 
 | Method | Endpoint | Description |
 | --- | --- | --- |

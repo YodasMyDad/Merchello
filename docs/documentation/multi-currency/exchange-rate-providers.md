@@ -68,7 +68,7 @@ The cache stores one snapshot keyed to `StoreCurrencyCode` and computes any requ
 
 ## Background Refresh Job and Snapshots
 
-[`ExchangeRateRefreshJob`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/ExchangeRates/Services/ExchangeRateRefreshJob.cs) inherits `BackgroundService` (one of 15 hosted jobs in `Startup.cs`) and uses `HostedServiceRuntimeGate` (waits for `RuntimeLevel.Run` and retries transient SQLite locks). On each tick it:
+[`ExchangeRateRefreshJob`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/ExchangeRates/Services/ExchangeRateRefreshJob.cs) inherits `BackgroundService` (one of 16 hosted jobs registered by `AddMerchello()`) and uses `HostedServiceRuntimeGate` (waits for `RuntimeLevel.Run` and retries transient SQLite locks). On each tick it:
 
 1. Calls `GetRatesAsync(storeCurrency)` on the active provider.
 2. Persists an `ExchangeRateSnapshot` (`ProviderAlias`, `BaseCurrency`, `Rates`, `TimestampUtc`) into `ExchangeRateProviderSetting.LastRatesJson` (with `LastFetchedAt`) in `merchelloProviderConfigurations` and invalidates the cache tag.

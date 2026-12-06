@@ -129,7 +129,7 @@ Rotate a subscription's secret anytime via `POST /umbraco/api/v1/webhooks/{id}/r
 
 ## Backoffice API
 
-Requires an authenticated Umbraco backoffice session (`SectionAccessContent`). Source: [WebhooksApiController.cs](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello/Controllers/WebhooksApiController.cs).
+Requires an authenticated Umbraco backoffice session with **Merchello** section access (`MerchelloAuthorizationPolicies.SectionAccessMerchello`). Source: [WebhooksApiController.cs](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello/Controllers/WebhooksApiController.cs).
 
 | Method | Endpoint | Description |
 | --- | --- | --- |

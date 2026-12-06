@@ -13,7 +13,7 @@ Checkout views ship inside the Merchello RCL under `~/App_Plugins/Merchello/View
 | `PostPurchase.cshtml` | `/checkout/post-purchase/{invoiceId}` | `CheckoutViewModel` |
 | `Return.cshtml` / `Cancel.cshtml` | `/checkout/return`, `/checkout/cancel` | `CheckoutViewModel` |
 | `ResetPassword.cshtml` | `/checkout/reset-password` (`CheckoutPasswordResetController`) | `PasswordResetViewModel` |
-| `_Layout.cshtml`, `_AddressForm.cshtml`, `_ExpressCheckout.cshtml`, `_OrderSummary.cshtml` | Shared layout & partials | `CheckoutViewModel` |
+| `_Layout.cshtml`, `_OrderSummary.cshtml` | Shared checkout layout and confirmation order summary partial | `CheckoutViewModel` |
 | `Terms.cshtml`, `Privacy.cshtml` | Fallback for `GET /api/merchello/checkout/terms/{key}` | None |
 
 ## CheckoutViewModel
@@ -34,7 +34,7 @@ Checkout views ship inside the Merchello RCL under `~/App_Plugins/Merchello/View
 
 ### Option 1: Host Project Override
 
-`MerchelloCheckoutController`, `CheckoutPasswordResetController`, `CheckoutApiController.GetTermsContent` (custom-key fallback), and all built-in checkout layouts/partials use logical view names (`"Checkout/SinglePage"`, `"Checkout/_Layout"`, `"Checkout/_AddressForm"`, etc.). Merchello registers `/Views/{0}.cshtml` **before** `/App_Plugins/Merchello/Views/{0}.cshtml`, so ASP.NET Core checks your host project first and falls back automatically to the RCL views:
+`MerchelloCheckoutController`, `CheckoutPasswordResetController`, `CheckoutApiController.GetTermsContent` (custom-key fallback), and all built-in checkout layouts/partials use logical view names (`"Checkout/SinglePage"`, `"Checkout/_Layout"`, `"Checkout/_OrderSummary"`, etc.). Merchello registers `/Views/{0}.cshtml` **before** `/App_Plugins/Merchello/Views/{0}.cshtml`, so ASP.NET Core checks your host project first and falls back automatically to the RCL views:
 
 1. `YourProject/Views/Checkout/{ViewName}.cshtml` **(Recommended)**
 2. `YourProject/App_Plugins/Merchello/Views/Checkout/{ViewName}.cshtml` *(legacy override location, still supported)*
@@ -43,12 +43,26 @@ Checkout views ship inside the Merchello RCL under `~/App_Plugins/Merchello/View
 ```text
 YourProject/Views/Checkout/
   _Layout.cshtml         <-- overrides checkout layout without colliding with /Views/Shared/_Layout.cshtml
-  SinglePage.cshtml      <-- overrides single-page checkout view
-  _OrderSummary.cshtml   <-- overrides order summary partial only
+  SinglePage.cshtml      <-- overrides single-page checkout view (or injects data-checkout-slot content)
+  _OrderSummary.cshtml   <-- overrides confirmation order summary partial
   Confirmation.cshtml    <-- overrides confirmation view
 ```
 
-You can override a single view, layout, or partial in `~/Views/Checkout/` while inheriting the remaining RCL views untouched. Overridden views do not receive future Merchello markup or Alpine.js updates automatically — keep overrides minimal.
+You can override a single view, layout, or partial in `~/Views/Checkout/` while inheriting the remaining RCL views untouched. Overridden views do not receive future Merchello markup updates automatically — keep overrides minimal.
+
+### Slot Injection in `SinglePage.cshtml`
+
+When overriding `~/Views/Checkout/SinglePage.cshtml`, you can keep `<merchello-checkout>` intact and inject custom Razor markup into named slots via `data-checkout-slot`:
+
+```html
+<merchello-checkout data-script-id="checkout-initial-data">
+    <div data-checkout-slot="before-contact">...</div>
+    <div data-checkout-slot="after-delivery">...</div>
+    <div data-checkout-slot="after-shipping">...</div>
+    <div data-checkout-slot="after-payment">...</div>
+    <div data-checkout-slot="summary-footer">...</div>
+</merchello-checkout>
+```
 
 ### Option 2: Custom Confirmation Redirect
 
@@ -63,7 +77,7 @@ Bound from `appsettings.json` (`Merchello:Store` → [`StoreSettings`](https://g
 | `Name`, `LogoUrl`, `Email`, `Phone`, `TermsUrl`, `PrivacyUrl` | `Store` | Header logo/title and footer contact/policy links |
 | `HeaderBackgroundImageUrl`, `HeaderBackgroundColor` | `Checkout` | `null` — banner styling on `.checkout-header` |
 | `LogoPosition`, `LogoMaxWidth` | `Checkout` | `Left` (`Left`/`Center`/`Right`), `200` px |
-| `PrimaryColor`, `AccentColor`, `ErrorColor` | `Checkout` | `#000000`, `#0066FF`, `#DC2626` → CSS vars `--color-primary`, `--color-accent`, `--color-error` |
+| `PrimaryColor`, `AccentColor`, `ErrorColor` | `Checkout` | `#000000`, `#0066FF`, `#DC2626` → CSS vars `--color-primary`, `--color-accent`, `--color-error` **and** RGB triplets `--color-primary-rgb`, `--color-accent-rgb`, `--color-error-rgb` (used by Tailwind opacity utilities) |
 | `HeadingFontFamily`, `BodyFontFamily` | `Checkout` | `system-ui` → CSS vars `--font-heading`, `--font-body` |
 | `BackgroundColor`, `TextColor` | `Checkout` | `#FFFFFF`, `#333333` → applied directly on `body` |
 | `BillingPhoneRequired` (alias `RequirePhone`) | `Checkout` | `true` — requires billing phone number |

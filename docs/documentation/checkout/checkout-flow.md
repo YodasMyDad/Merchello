@@ -1,6 +1,6 @@
 # Checkout Flow Overview
 
-Merchello provides a built-in, Shopify-style checkout rendered from Razor Class Library (RCL) views with Alpine.js. It works with any enabled payment and shipping provider, supporting multi-currency, tax-inclusive display, express checkout, and abandoned-cart recovery. Override views only for custom layouts ([Customizing Checkout Views](checkout-razor.md)).
+Merchello provides a built-in, Shopify-style checkout rendered from Razor Class Library (RCL) views powered by a self-hosted Light-DOM Lit + TypeScript application (zero CDN dependencies). It works with any enabled payment and shipping provider, supporting multi-currency, tax-inclusive display, express checkout, and abandoned-cart recovery. Override views only for custom layouts ([Customizing Checkout Views](checkout-razor.md)).
 
 ## Architecture
 
