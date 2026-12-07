@@ -9,6 +9,18 @@ Warehouses represent physical storage and dispatch locations. They define shippi
 !!! note "Simple Mode vs Advanced Mode"
     The **Warehouses** tree item is visible in **Advanced Mode**. In **Simple Mode** (the default for fresh installs), Merchello manages a single default warehouse automatically behind the streamlined **Shipping** workspace. If you need multiple locations, priority routing, or per-warehouse fulfilment, switch to Advanced Mode anytime under **Merchello > Settings** (see [Store Settings & Modes](./store-settings.md#simple-mode-vs-advanced-mode-setup-wizard)).
 
+<figure class="merch-shot" markdown="1">
+<div class="merch-shot__chrome">
+  <span class="merch-shot__dots"><span></span><span></span><span></span></span>
+  <span class="merch-shot__url">/umbraco/section/merchello/warehouses</span>
+  <span class="merch-shot__zoom-hint">Click to zoom</span>
+</div>
+
+![Merchello Warehouses Workspace](../assets/screenshots/backoffice-warehouses.png){ loading=lazy }
+
+<figcaption><strong>Multi-Warehouse Management:</strong> Configure regional warehouses across the UK, EU, and US with linked suppliers, service regions, and flat/live shipping options.</figcaption>
+</figure>
+
 ## The Warehouse Model
 
 Source: [Warehouse.cs](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Warehouses/Models/Warehouse.cs)

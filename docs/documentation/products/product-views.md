@@ -8,6 +8,18 @@ Product pages are standard Razor `.cshtml` templates placed in `~/Views/Products
 
 For a complete production example, browse the starter site's [Default.cshtml](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Site/Views/Products/Default.cshtml).
 
+<figure class="merch-shot" markdown="1">
+<div class="merch-shot__chrome">
+  <span class="merch-shot__dots"><span></span><span></span><span></span></span>
+  <span class="merch-shot__url">/classic-cotton-tee</span>
+  <span class="merch-shot__zoom-hint">Click to zoom</span>
+</div>
+
+![Starter Site Virtual Product View](../assets/screenshots/storefront-product-detail.png){ loading=lazy }
+
+<figcaption><strong>Rendered Product View:</strong> <code>Views/Products/Default.cshtml</code> combining gallery thumbnails, customer-aware tax-inclusive price, stock count, variant selectors, and Add to Basket.</figcaption>
+</figure>
+
 ## Anatomy of a Product Page
 
 ### 1. Start with a Minimal `Default.cshtml`

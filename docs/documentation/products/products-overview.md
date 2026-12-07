@@ -15,6 +15,41 @@ Think of a **Classic Cotton Tee** sold in 3 colours (Black, White, Navy) and 4 s
 
 Even a single-SKU product follows this model: it has 1 `ProductRoot` and 1 default `Product` (`Default = true`).
 
+```mermaid
+flowchart LR
+    Root["ProductRoot<br/>Classic Cotton Tee (/classic-cotton-tee)<br/>TaxGroupId · Description · RootImages · Options"]
+    Root --> V1["Product (Default)<br/>TEE-BLK-S · $19.99 · Stock: 184"]
+    Root --> V2["Product<br/>TEE-BLK-M · $19.99 · Stock: 235"]
+    Root --> V3["Product<br/>TEE-NVY-L · $19.99 · Stock: 206"]
+    Root --> V4["... (12 Variants total)"]
+```
+
+<div class="merch-gallery" markdown="1">
+<figure class="merch-shot" markdown="1">
+<div class="merch-shot__chrome">
+  <span class="merch-shot__dots"><span></span><span></span><span></span></span>
+  <span class="merch-shot__url">/umbraco/section/merchello/products</span>
+  <span class="merch-shot__zoom-hint">Click to zoom</span>
+</div>
+
+![Merchello Backoffice Products List](../assets/screenshots/backoffice-products-list.png){ loading=lazy }
+
+<figcaption><strong>Catalogue List:</strong> Filter products by type, collection, availability, or stock state, with instant variant counts.</figcaption>
+</figure>
+
+<figure class="merch-shot" markdown="1">
+<div class="merch-shot__chrome">
+  <span class="merch-shot__dots"><span></span><span></span><span></span></span>
+  <span class="merch-shot__url">/umbraco/section/merchello/products/classic-cotton-tee</span>
+  <span class="merch-shot__zoom-hint">Click to zoom</span>
+</div>
+
+![Merchello Product Root Detail Editor](../assets/screenshots/backoffice-product-detail.png){ loading=lazy }
+
+<figcaption><strong>Product Root Editor:</strong> Shared name, tax group, view template, Element Type properties, digital toggle, media, SEO, and variants.</figcaption>
+</figure>
+</div>
+
 !!! warning "Key invariant"
     `TaxGroupId`, `ProductTypeId`, option definitions, default packages, and `AllowExternalCarrierShipping` live on **`ProductRoot`** and flow down to every variant and order line item. SKU, net `Price`, stock (`ProductWarehouses`), and shipping restrictions live on **`Product`**.
 

@@ -11,16 +11,28 @@ Product prices in Merchello's database are always stored as **net amounts in you
 
 ## The Display Pipeline
 
-```text
-Net Price (store currency)
-  → Apply tax (if DisplayPricesIncTax = true)
-  → Multiply by StorefrontDisplayContext.ExchangeRate (store → customer)
-  → Round via ICurrencyService.Round()
-  → Format with CurrencySymbol and DecimalPlaces
+```mermaid
+flowchart LR
+    Net["Net Price<br/>(Store Currency)"] --> Tax["Apply Tax Rate<br/>(if DisplayPricesIncTax)"]
+    Tax --> FX["Multiply by ExchangeRate<br/>(Store → Customer)"]
+    FX --> Round["ICurrencyService.Round()"]
+    Round --> Fmt["Format with Symbol<br/>&amp; DecimalPlaces"]
 ```
 
-!!! note "Default value on fresh installs"
-    On fresh installs, Backoffice Store Settings (`MerchelloStore`) defaults **`DisplayPricesIncTax = true`**, which overrides the `appsettings.json` fallback of `false` at runtime via `IMerchelloStoreSettingsService`. You can toggle this anytime under **Merchello → Settings** (see [Store Settings](../store-configuration/store-settings.md)).
+<figure class="merch-shot" markdown="1">
+<div class="merch-shot__chrome">
+  <span class="merch-shot__dots"><span></span><span></span><span></span></span>
+  <span class="merch-shot__url">/</span>
+  <span class="merch-shot__zoom-hint">Click to zoom</span>
+</div>
+
+![Tax-Inclusive Multi-Currency Product Cards](../assets/screenshots/storefront-home.png){ loading=lazy }
+
+<figcaption><strong>Storefront Price Display:</strong> Header country/currency switcher paired with real-time tax-inclusive pricing (<code>$23.99 inc. 20.0% VAT</code>) computed via <code>StorefrontDisplayContext</code>.</figcaption>
+</figure>
+
+!!! note "Configuring tax-inclusive display"
+    `DisplayPricesIncTax` defaults to `false` (net pricing) and is configured automatically during the first-run Setup Wizard based on your store's country preset (for example, `true` for UK/EU/AU/NZ and `false` for US/CA). You can toggle it anytime under **Merchello → Settings** (see [Store Settings](../store-configuration/store-settings.md)).
 
 ## Rendering Prices in Razor
 

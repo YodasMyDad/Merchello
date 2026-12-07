@@ -9,6 +9,18 @@ Customer Segments group buyers in the backoffice to target discounts and promoti
 - **Manual:** explicit membership stored in `CustomerSegmentMember` and managed by backoffice users.
 - **Automated:** dynamic membership evaluated on the fly from JSON criteria rules—no membership table is persisted.
 
+<figure class="merch-shot" markdown="1">
+<div class="merch-shot__chrome">
+  <span class="merch-shot__dots"><span></span><span></span><span></span></span>
+  <span class="merch-shot__url">/umbraco/section/merchello/customers/segments</span>
+  <span class="merch-shot__zoom-hint">Click to zoom</span>
+</div>
+
+![Merchello Customer Segments Workspace](../assets/screenshots/backoffice-segments.png){ loading=lazy }
+
+<figcaption><strong>Manual &amp; Automated Segments:</strong> Combine criteria-driven segments like <em>High Spenders</em> with hand-curated <em>VIP Customers</em> lists to gate targeted discounts.</figcaption>
+</figure>
+
 ## Criteria Fields (Automated Segments)
 
 Rules target fields from [`SegmentCriteriaField.cs`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Customers/Models/SegmentCriteriaField.cs):

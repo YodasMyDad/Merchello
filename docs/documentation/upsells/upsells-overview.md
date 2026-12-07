@@ -11,6 +11,32 @@ Two opt-in mechanisms extend beyond read-only suggestions:
 - **Auto-add upsells** — rules with `AutoAddToBasket = true` are added on `BasketItemAddedNotification` by `AutoAddUpsellHandler` (priority `2300`); if a shopper removes an auto-added item, `AutoAddRemovalTracker` (priority `2300`) suppresses re-adding it for that checkout session.
 - **Post-purchase upsells** — run **after** successful payment via [`IPostPurchaseUpsellService`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Upsells/Services/Interfaces/IPostPurchaseUpsellService.cs) (`PaymentPostPurchaseHandler`, priority `1900`), charging a vaulted payment method and applying an invoice edit to the paid invoice.
 
+<div class="merch-gallery" markdown="1">
+<figure class="merch-shot" markdown="1">
+<div class="merch-shot__chrome">
+  <span class="merch-shot__dots"><span></span><span></span><span></span></span>
+  <span class="merch-shot__url">/umbraco/section/merchello/upsells</span>
+  <span class="merch-shot__zoom-hint">Click to zoom</span>
+</div>
+
+![Backoffice Upsells Workspace](../assets/screenshots/backoffice-upsells.png){ loading=lazy }
+
+<figcaption><strong>Backoffice Upsell Rules:</strong> Manage Post Purchase, Inline, Order Bump, and Interstitial rules with impression, CTR, conversion, and revenue analytics.</figcaption>
+</figure>
+
+<figure class="merch-shot" markdown="1">
+<div class="merch-shot__chrome">
+  <span class="merch-shot__dots"><span></span><span></span><span></span></span>
+  <span class="merch-shot__url">/basket</span>
+  <span class="merch-shot__zoom-hint">Click to zoom</span>
+</div>
+
+![Storefront Basket Upsell Suggestions](../assets/screenshots/storefront-basket.png){ loading=lazy }
+
+<figcaption><strong>Storefront Delivery:</strong> Free-shipping threshold prompts and inline cross-sells rendered directly on the basket and checkout pages.</figcaption>
+</figure>
+</div>
+
 ## Display Locations & Checkout Modes
 
 [`UpsellDisplayLocation`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Upsells/Models/UpsellDisplayLocation.cs) is a `[Flags]` enum (serialized as an integer) so one rule can target multiple placements:

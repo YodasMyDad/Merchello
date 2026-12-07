@@ -10,7 +10,19 @@ Merchello's checkout views live inside its Razor Class Library (`~/App_Plugins/M
 
 ### Level 1: Branding, Colors, Fonts & Policies (No Code)
 
-Most stores never need to touch a `.cshtml` file. Configure your logo, header banner, brand colors, font families, phone requirement, and terms/privacy checkbox in the Umbraco backoffice under **Merchello → Settings** (DB-backed values take precedence at runtime via `IMerchelloStoreSettingsService`), or set fallback defaults in `appsettings.json`:
+Most stores never need to touch a `.cshtml` file. Configure your logo, header banner, brand colors, font families, phone requirement, and terms/privacy checkbox in the Umbraco backoffice under **Merchello → Settings → Checkout** (DB-backed values take precedence at runtime via `IMerchelloStoreSettingsService`), or set fallback defaults in `appsettings.json`:
+
+<figure class="merch-shot" markdown="1">
+<div class="merch-shot__chrome">
+  <span class="merch-shot__dots"><span></span><span></span><span></span></span>
+  <span class="merch-shot__url">/umbraco/section/merchello/workspace/merchello-root (Checkout tab)</span>
+  <span class="merch-shot__zoom-hint">Click to zoom</span>
+</div>
+
+![Backoffice Checkout Branding Settings](../assets/screenshots/backoffice-checkout-settings.png){ loading=lazy }
+
+<figcaption><strong>No-Code Checkout Branding:</strong> Configure header background image/color, logo position and width, brand colors, fonts, and policy consent checkboxes directly in Umbraco.</figcaption>
+</figure>
 
 ```json
 {

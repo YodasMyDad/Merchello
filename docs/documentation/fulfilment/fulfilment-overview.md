@@ -9,6 +9,18 @@ Merchello keeps **shipping** (customer-facing checkout rates) strictly separate 
 !!! note "Fulfilment Providers require Advanced Mode"
     The **Fulfilment** tab under **Merchello > Providers > Fulfilment** (along with **Warehouses** and **Suppliers**) is only visible in **Advanced Mode** — it is hidden in **Simple Mode** for single-warehouse stores. To enable fulfilment providers, switch to **Advanced Mode** under **Merchello > Settings** (see [Store Settings & Modes](../store-configuration/store-settings.md)).
 
+<figure class="merch-shot" markdown="1">
+<div class="merch-shot__chrome">
+  <span class="merch-shot__dots"><span></span><span></span><span></span></span>
+  <span class="merch-shot__url">/umbraco/section/merchello/providers/fulfilment</span>
+  <span class="merch-shot__zoom-hint">Click to zoom</span>
+</div>
+
+![Merchello Fulfilment Providers Workspace](../assets/screenshots/backoffice-providers-fulfilment.png){ loading=lazy }
+
+<figcaption><strong>Fulfilment Providers &amp; Sync History:</strong> Install Supplier Direct (Email, FTP, SFTP) or ShipBob 3PL and inspect real-time sync logs.</figcaption>
+</figure>
+
 ## Choosing a Fulfilment Approach
 
 | Approach | Best For | How Orders Move |

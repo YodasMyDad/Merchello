@@ -1,21 +1,89 @@
 ---
-description: Tour of the Merchello Starter Site (Merchello.Site) for Umbraco 17 LTS and Umbraco 18 — URL request map, controllers, views, ViewComponents, and extending patterns.
+description: Visual tour of the Merchello Starter Site (Merchello.Site) for Umbraco 17 LTS and Umbraco 18 — storefront screenshots, URL request map, controllers, views, ViewComponents, and extending patterns.
 ---
 
 # Starter Site Walkthrough
 
-[src/Merchello.Site](https://github.com/YodasMyDad/Merchello/tree/main/src/Merchello.Site) is a minimal reference storefront for **Umbraco 17 LTS (`v2.x`) and Umbraco 18 (`v3.x`)** demonstrating Merchello's integration points: homepage best sellers, category filtering/sorting/pagination, basket display, virtual product pages, and the integrated checkout. Its entry point ([Program.cs](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Site/Program.cs)) is a standard Umbraco host calling `.AddMerchello()`.
+<p class="merch-lead">
+  <a href="https://github.com/YodasMyDad/Merchello/tree/main/src/Merchello.Site">src/Merchello.Site</a> is a complete reference storefront for <strong>Umbraco 17 LTS (<code>v2.x</code>) and Umbraco 18 (<code>v3.x</code>)</strong> demonstrating homepage best sellers, faceted category filtering, virtual product pages, cookie-backed baskets, upsells, and Merchello's integrated single-page checkout.
+</p>
 
-[![Starter Site YouTube Video](https://img.youtube.com/vi/jRSXaJpZekE/0.jpg)](https://www.youtube.com/watch?v=jRSXaJpZekE)
+## Visual Storefront Tour
+
+Browse the complete shopper journey shipped out of the box with the Starter Site template and local seed data (click any screenshot to zoom):
+
+<div class="merch-gallery" markdown="1">
+<figure class="merch-shot" markdown="1">
+<div class="merch-shot__chrome">
+  <span class="merch-shot__dots"><span></span><span></span><span></span></span>
+  <span class="merch-shot__url">/</span>
+  <span class="merch-shot__zoom-hint">Click to zoom</span>
+</div>
+
+![Starter Site Homepage](../assets/screenshots/storefront-home.png){ loading=lazy }
+
+<figcaption><strong>1. Homepage (<code>Home.cshtml</code>):</strong> Country/currency picker, header mini-cart badge, and Best Sellers grid from <code>IReportingService</code>.</figcaption>
+</figure>
+
+<figure class="merch-shot" markdown="1">
+<div class="merch-shot__chrome">
+  <span class="merch-shot__dots"><span></span><span></span><span></span></span>
+  <span class="merch-shot__url">/clothing</span>
+  <span class="merch-shot__zoom-hint">Click to zoom</span>
+</div>
+
+![Starter Site Category Page](../assets/screenshots/storefront-category.png){ loading=lazy }
+
+<figcaption><strong>2. Category Page (<code>Category.cshtml</code>):</strong> Interactive price range slider, size &amp; color swatch facets, sort dropdown, and pagination.</figcaption>
+</figure>
+</div>
+
+<div class="merch-gallery" markdown="1">
+<figure class="merch-shot" markdown="1">
+<div class="merch-shot__chrome">
+  <span class="merch-shot__dots"><span></span><span></span><span></span></span>
+  <span class="merch-shot__url">/classic-cotton-tee</span>
+  <span class="merch-shot__zoom-hint">Click to zoom</span>
+</div>
+
+![Starter Site Product Detail Page](../assets/screenshots/storefront-product-detail.png){ loading=lazy }
+
+<figcaption><strong>3. Virtual Product Page (<code>Products/Default.cshtml</code>):</strong> Multi-image gallery, SKU, tax-inclusive pricing, stock badge, and option selectors.</figcaption>
+</figure>
+
+<figure class="merch-shot" markdown="1">
+<div class="merch-shot__chrome">
+  <span class="merch-shot__dots"><span></span><span></span><span></span></span>
+  <span class="merch-shot__url">/basket</span>
+  <span class="merch-shot__zoom-hint">Click to zoom</span>
+</div>
+
+![Starter Site Basket Page](../assets/screenshots/storefront-basket.png){ loading=lazy }
+
+<figcaption><strong>4. Basket Page (<code>Basket.cshtml</code>):</strong> Quantity controls, automatic discounts, shipping destination picker, and inline upsell recommendations.</figcaption>
+</figure>
+</div>
+
+??? video "Watch the Starter Site Setup Video on YouTube"
+    [![Starter Site YouTube Video](https://img.youtube.com/vi/jRSXaJpZekE/0.jpg)](https://www.youtube.com/watch?v=jRSXaJpZekE)
 
 ## URL-to-File Request Map
 
 Every storefront request lands on either a normal Umbraco content node (with a route-hijacked controller) or one of Merchello's virtual content finders:
 
+```mermaid
+flowchart LR
+    Req["Incoming HTTP Request"] --> Home["/ (Home node)<br/>HomeController → Home.cshtml"]
+    Req --> Cat["/clothing (Category node)<br/>CategoryController → Category.cshtml"]
+    Req --> Prod["/classic-cotton-tee (Virtual)<br/>ProductContentFinder → Products/Default.cshtml"]
+    Req --> Bsk["/basket (Basket node)<br/>BasketController → Basket.cshtml"]
+    Req --> Chk["/checkout/* (Virtual)<br/>CheckoutContentFinder → Built-in RCL SinglePage.cshtml"]
+```
+
 | URL | Resolved By | Controller | Razor View | Data Source |
 | --- | --- | --- | --- | --- |
 | `/` | Umbraco content node (`Home`) | `HomeController` | `Views/Home.cshtml` | `IReportingService.GetBestSellersAsync()` |
-| `/t-shirts` | Umbraco content node (`Category`) | `CategoryController` | `Views/Category.cshtml` | `IProductService.QueryProducts()` + `IProductFilterService` |
+| `/clothing` | Umbraco content node (`Category`) | `CategoryController` | `Views/Category.cshtml` | `IProductService.QueryProducts()` + `IProductFilterService` |
 | `/classic-cotton-tee` | `ProductContentFinder` (virtual) | `MerchelloProductController` | `Views/Products/Default.cshtml` | `MerchelloPublishedProduct` / `MerchelloProductViewModel` |
 | `/basket` | Umbraco content node (`Basket`) | `BasketController` | `Views/Basket.cshtml` | `ICheckoutService.GetBasket()` + `IStorefrontDtoMapper` |
 | `/checkout` | `CheckoutContentFinder` (virtual) | `MerchelloCheckoutController` | Built-in RCL `Checkout/SinglePage.cshtml` | Self-hosted Light-DOM Lit checkout app + Checkout API |
@@ -27,7 +95,7 @@ Every storefront request lands on either a normal Umbraco content node (with a r
 3. **Complete the Setup Wizard:** Open the **Merchello** section. Fresh installs start in **Simple Mode** (single-location store with a guided Setup Wizard); switch to **Advanced Mode** anytime under **Merchello > Settings** if you want multi-warehouse, suppliers, and 3PL fulfilment (see [Store Settings & Modes](../store-configuration/store-settings.md)).
 4. **Import starter content:** Open the **uSync** dashboard and run an import to load the sample Umbraco document types, templates, and content tree.
 5. **Install sample commerce data (optional, dev only):** Click the **Merchello** root node and click **Install Sample Data** (see [Seed Data](./seed-data.md)).
-6. **Test the full shopping flow:** Browse `/`, open a category (e.g. `/t-shirts`), open a product (e.g. `/classic-cotton-tee`), add an item to `/basket`, and complete a test order at `/checkout` by selecting **Purchase Order** and entering any test PO number (e.g. `TEST-001`).
+6. **Test the full shopping flow:** Browse `/`, open a category (e.g. `/clothing`), open a product (e.g. `/classic-cotton-tee`), add an item to `/basket`, and complete a test order at `/checkout` by selecting **Purchase Order** and entering any test PO number (e.g. `PO-2026-0042`).
 
 !!! info "Why does the starter site use Alpine.js?"
     The starter site uses **Alpine.js** for lightweight HTML-first interactivity (variant switching, category filters, basket quantity updates, and mini-cart state) with **zero frontend build step** in your web project. Alpine.js is strictly a starter-template convenience — Merchello's storefront APIs are plain JSON REST endpoints, so you can swap Alpine.js for vanilla JavaScript, HTMX, React, Vue, or plain Razor form posts without changing anything in Merchello. The built-in `/checkout` app is completely independent and runs its own self-hosted Light-DOM Lit bundle.
@@ -160,7 +228,7 @@ var filterGroups = await productFilterService.GetFilterGroupsForCollection(colle
 - `GetFilterGroupsForCollection()` returns only filter groups used by products in that collection.
 - [Views/Category.cshtml](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Site/Views/Category.cshtml) renders the grid, sidebar `PriceRangeSlider` and `ProductFilters`, `SortDropdown`, and `Pagination` components.
 
-## Product Pages (Virtual Routing)
+## Product Pages & Integrated Checkout
 
 Product pages require no Umbraco content node. `ProductContentFinder` resolves `/{root-url}` (and `/{root-url}/{variant-url}`) to a virtual `MerchelloPublishedProduct`, and `MerchelloProductController` renders the Razor view matching `ProductRoot.ViewAlias` (default `Default.cshtml`) from `ProductViewLocations` ([Configuration Reference](./configuration-reference.md#product-view-locations)).
 
@@ -171,6 +239,34 @@ Product pages require no Umbraco content node. `ProductContentFinder` resolves `
 - Variant selectors, add-ons (`IsVariant = false`), stock availability (`GetProductAvailabilityAsync()`), and Google Auto Discount banners ([_ProductPurchasePanel.cshtml](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Site/Views/Products/Partials/_ProductPurchasePanel.cshtml))
 - Product-page upsell/cross-sell suggestions ([_ProductUpsells.cshtml](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Site/Views/Products/Partials/_ProductUpsells.cshtml))
 - TipTap description rendering (`Description.ToTipTapHtml(RichTextRenderer)`), Schema.org JSON-LD, Open Graph meta tags, and storefront basket API integration
+
+When the shopper clicks **Proceed to Checkout**, Merchello's built-in RCL takes over `/checkout` and `/checkout/confirmation/{invoiceId}` seamlessly:
+
+<div class="merch-gallery" markdown="1">
+<figure class="merch-shot" markdown="1">
+<div class="merch-shot__chrome">
+  <span class="merch-shot__dots"><span></span><span></span><span></span></span>
+  <span class="merch-shot__url">/checkout</span>
+  <span class="merch-shot__zoom-hint">Click to zoom</span>
+</div>
+
+![Integrated Single-Page Checkout](../assets/screenshots/checkout-single-page.png){ loading=lazy }
+
+<figcaption><strong>Built-In Checkout:</strong> Self-hosted Light-DOM Lit app with zero CDN dependencies, live shipping options, auto discounts, and order bumps.</figcaption>
+</figure>
+
+<figure class="merch-shot" markdown="1">
+<div class="merch-shot__chrome">
+  <span class="merch-shot__dots"><span></span><span></span><span></span></span>
+  <span class="merch-shot__url">/checkout/confirmation/inv-0113</span>
+  <span class="merch-shot__zoom-hint">Click to zoom</span>
+</div>
+
+![Order Confirmation Receipt](../assets/screenshots/checkout-confirmation.png){ loading=lazy }
+
+<figcaption><strong>Order Confirmation:</strong> Signed receipt page displaying invoice number, shipping details, and itemized totals.</figcaption>
+</figure>
+</div>
 
 ## Extending the Starter Site
 
@@ -185,7 +281,30 @@ Product pages require no Umbraco content node. `ProductContentFinder` resolves `
 
 ## Next Steps
 
-- [Build Your Store](./build-your-store.md) — build these storefront pieces from scratch in your own Umbraco project
-- [Product Routing](../products/product-routing.md) — virtual product URL resolution
-- [Building Product Views](../products/product-views.md) — custom product Razor templates
-- [Checkout Flow](../checkout/checkout-flow.md) — end-to-end checkout lifecycle
+<div class="grid cards" markdown="1">
+
+-   :material-hammer-wrench:{ .lg .middle .merch-icon } **[Build Your Store](./build-your-store.md)**
+
+    ---
+
+    Build these storefront pieces from scratch inside your own existing Umbraco project.
+
+-   :material-routes:{ .lg .middle .merch-icon } **[Product Routing](../products/product-routing.md)**
+
+    ---
+
+    Deep dive into virtual root-level product URLs and template resolution.
+
+-   :material-file-code-outline:{ .lg .middle .merch-icon } **[Building Product Views](../products/product-views.md)**
+
+    ---
+
+    Create custom product Razor views with galleries, variants, and add-ons.
+
+-   :material-cart-arrow-right:{ .lg .middle .merch-icon } **[Checkout Flow](../checkout/checkout-flow.md)**
+
+    ---
+
+    Understand inventory reservation, invoicing, and payment integration modes.
+
+</div>

@@ -6,6 +6,18 @@ description: Organize products into many-to-many collections for storefront cate
 
 Collections group `ProductRoot` entities into browsable categories (e.g., `"T-Shirts"`, `"Summer Sale"`, `"New Arrivals"`). The relationship is many-to-many: a product root can belong to multiple collections without duplicating data, and all of its variants inherit those collection memberships.
 
+<figure class="merch-shot" markdown="1">
+<div class="merch-shot__chrome">
+  <span class="merch-shot__dots"><span></span><span></span><span></span></span>
+  <span class="merch-shot__url">/clothing</span>
+  <span class="merch-shot__zoom-hint">Click to zoom</span>
+</div>
+
+![Storefront Collection Category Page](../assets/screenshots/storefront-category.png){ loading=lazy }
+
+<figcaption><strong>Collection Category Page:</strong> Link an Umbraco Category document type to any Merchello collection with the Collection Picker property editor to power filtered product listings.</figcaption>
+</figure>
+
 ## Model and Service API
 
 ```csharp

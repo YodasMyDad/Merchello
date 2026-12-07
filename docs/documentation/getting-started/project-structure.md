@@ -4,37 +4,55 @@ description: Understand how Merchello fits into an Umbraco 17 LTS / 18 site, wha
 
 # How Merchello Works & Project Structure
 
-Merchello is designed to feel like a native part of Umbraco rather than a separate bolted-on platform. Before you build your storefront or write custom providers, it helps to see which responsibilities stay in Umbraco and which ones Merchello handles for you.
+<p class="merch-lead">
+  Merchello is designed to feel like a native part of Umbraco rather than a separate bolted-on platform. Before you build your storefront or write custom providers, it helps to see which responsibilities stay in Umbraco and which ones Merchello handles for you.
+</p>
 
 ## How Merchello Fits Into Your Umbraco Site
 
 Umbraco owns your **editorial experience** (pages, navigation, marketing landing pages, media library, and customer login accounts). Merchello owns your **commerce domain** (catalog, inventory, pricing, baskets, checkout, orders, payments, shipping, and tax) inside the same ASP.NET Core app and the same SQLite or SQL Server database.
 
-```text
-                        ┌─────────────────────────────────────────┐
-                        │        Your Umbraco Website Host        │
-                        └───────────────────┬─────────────────────┘
-                                            │
-              ┌─────────────────────────────┴─────────────────────────────┐
-              ▼                                                           ▼
-┌────────────────────────────────────┐      ┌────────────────────────────────────────┐
-│         What Lives in Umbraco      │      │         What Lives in Merchello        │
-├────────────────────────────────────┤      ├────────────────────────────────────────┤
-│ • Editorial & landing pages (/)    │      │ • Products, variants, options & stock  │
-│ • Category pages (Collection Picker│─────▶│ • Collections, filters & product types │
-│   links Umbraco nodes to catalog)  │      │ • Virtual product pages (/{slug})      │
-│ • Media Library (product images)   │◀─────│ • Cookie-backed baskets & REST APIs    │
-│ • Members (customer accounts)      │◀─────│ • Built-in /checkout/* (Light-DOM Lit) │
-│ • Backoffice shell & user groups   │─────▶│ • Invoices, orders, payments, tax,     │
-│                                    │      │   shipping, discounts, upsells, emails │
-└───────────────────┬────────────────┘      └────────────────────┬───────────────────┘
-                    └─────────────────────┬──────────────────────┘
-                                          ▼
-                   ┌──────────────────────────────────────────────┐
-                   │   Shared Umbraco Database (SQLite / SQL)     │
-                   │   Umbraco tables + merchello* EF Core tables │
-                   └──────────────────────────────────────────────┘
+```mermaid
+flowchart TB
+    Host["Your Umbraco Website Host (.NET 10)"]
+    Host --> CMS
+    Host --> Merch
+
+    CMS["<b>What Lives in Umbraco</b><br/>• Editorial &amp; landing pages (/)<br/>• Category pages (Collection Picker)<br/>• Media Library (product images)<br/>• Members (customer accounts)<br/>• Backoffice shell &amp; user groups"]
+
+    Merch["<b>What Lives in Merchello</b><br/>• Products, variants, options &amp; stock<br/>• Collections, filters &amp; product types<br/>• Virtual product pages (/{slug})<br/>• Cookie-backed baskets &amp; REST APIs<br/>• Built-in /checkout/* (Light-DOM Lit)<br/>• Invoices, orders, payments, shipping &amp; tax"]
+
+    CMS <-->|"Collection Picker · Media GUIDs · Members"| Merch
+
+    CMS --> DB[("<b>Shared Umbraco Database</b><br/>SQLite or SQL Server<br/>Umbraco tables + merchello* EF Core tables")]
+    Merch --> DB
 ```
+
+<div class="merch-gallery" markdown="1">
+<figure class="merch-shot" markdown="1">
+<div class="merch-shot__chrome">
+  <span class="merch-shot__dots"><span></span><span></span><span></span></span>
+  <span class="merch-shot__url">https://your-store.com/clothing</span>
+  <span class="merch-shot__zoom-hint">Click to zoom</span>
+</div>
+
+![Umbraco Storefront Category Page](../assets/screenshots/storefront-category.png){ loading=lazy }
+
+<figcaption><strong>Umbraco Storefront Layer:</strong> Your Razor templates, CSS, and editorial Category nodes query Merchello collections, filters, and prices.</figcaption>
+</figure>
+
+<figure class="merch-shot" markdown="1">
+<div class="merch-shot__chrome">
+  <span class="merch-shot__dots"><span></span><span></span><span></span></span>
+  <span class="merch-shot__url">/umbraco/section/merchello/products</span>
+  <span class="merch-shot__zoom-hint">Click to zoom</span>
+</div>
+
+![Merchello Backoffice Products Workspace](../assets/screenshots/backoffice-products-list.png){ loading=lazy }
+
+<figcaption><strong>Merchello Backoffice Layer:</strong> Normalized EF Core product roots, variants, stock, orders, and providers live natively inside Umbraco.</figcaption>
+</figure>
+</div>
 
 In practice, that split gives you two big advantages:
 
@@ -49,9 +67,27 @@ For the full database schema and entity graph, see [Entity Relationships](../adv
 
 Dependencies flow strictly inward: `Your Site → Merchello (Web RCL) → Merchello.Core`. When `Merchello.Core` needs a web capability (such as Razor email rendering or Umbraco media URL resolution), Core defines an interface and the `Merchello` web assembly supplies the implementation via constructor injection.
 
-- **Controllers:** HTTP orchestration only — no business logic, no direct `MerchelloDbContext` queries.
-- **Services:** Business logic and `EFCoreScope` data access using RORO parameter objects (`ProductQueryParameters`, `CreateShipmentParameters`, etc.). Queries return entities or DTOs directly; mutations that can fail return [`CrudResult<T>`](../advanced/crud-result-pattern.md).
-- **Factories:** All domain entity construction goes through **27 singleton domain factories** registered by `AddMerchello()` (never `new Entity {}` directly; see [Factories](../advanced/factories.md)).
+<div class="grid cards" markdown="1">
+
+-   :material-api:{ .lg .middle .merch-icon } **Controllers**
+
+    ---
+
+    HTTP orchestration only — no business logic, no direct `MerchelloDbContext` queries, and canonical DTO contracts.
+
+-   :material-cog-outline:{ .lg .middle .merch-icon } **Services**
+
+    ---
+
+    Business logic and `EFCoreScope` data access using RORO parameter objects (`ProductQueryParameters`). Queries return entities/DTOs; fallible mutations return [`CrudResult<T>`](../advanced/crud-result-pattern.md).
+
+-   :material-factory:{ .lg .middle .merch-icon } **Factories**
+
+    ---
+
+    All domain entity construction flows through **27 singleton domain factories** registered by `AddMerchello()` — never `new Entity {}` directly ([Factories](../advanced/factories.md)).
+
+</div>
 
 ```csharp
 // Query returns entities directly
@@ -195,8 +231,30 @@ You never need to fork or edit `Merchello.Core` or `Merchello` to customize a st
 
 ## Next Steps
 
-- [Build Your Store](./build-your-store.md) — step-by-step guide to building your first storefront pages
-- [Starter Site Walkthrough](./starter-site-walkthrough.md) — tour of controllers, views, and routing in `Merchello.Site`
-- [Backoffice UI Overview](../backoffice/backoffice-overview.md) — backoffice workspaces, pickers, and extension points
-- [Entity Relationships](../advanced/entity-relationships.md) — full database entity graph and invariants
-- [Extension Manager](../extending/extension-manager.md) — writing and registering custom providers
+<div class="grid cards" markdown="1">
+
+-   :material-hammer-wrench:{ .lg .middle .merch-icon } **[Build Your Store](./build-your-store.md)**
+
+    ---
+
+    Step-by-step guide to building your first category, product, and basket pages.
+
+-   :material-storefront-outline:{ .lg .middle .merch-icon } **[Starter Site Walkthrough](./starter-site-walkthrough.md)**
+
+    ---
+
+    Guided visual tour of the controllers, Razor views, and routing in `Merchello.Site`.
+
+-   :material-view-dashboard-outline:{ .lg .middle .merch-icon } **[Backoffice UI Overview](../backoffice/backoffice-overview.md)**
+
+    ---
+
+    Tour of backoffice workspaces, Umbraco property pickers, SignalR presence, and extensions.
+
+-   :material-puzzle-outline:{ .lg .middle .merch-icon } **[Extension Manager](../extending/extension-manager.md)**
+
+    ---
+
+    Write and auto-register custom payment, shipping, tax, and fulfilment providers.
+
+</div>

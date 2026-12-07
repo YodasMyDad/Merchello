@@ -1,24 +1,62 @@
 ---
-description: Configure Merchello store identity, currency lock, runtime display settings, Simple Mode vs Advanced Mode, and the first-run Setup Wizard.
+description: Configure Merchello store identity, currency lock, display settings, policies, branding, Simple Mode vs Advanced Mode, and the first-run Setup Wizard.
 ---
 
 # Store Settings & Modes
 
-Store settings control your base currency, tax-inclusive price display, stock visibility, store identity, and backoffice operating mode. Settings live in two layers:
+All merchant-facing store settings live in **one place** — **Merchello > Settings** in the Umbraco backoffice (persisted in the database via `IMerchelloStoreSettingsService` and initially configured through the guided Setup Wizard). Infrastructure and deployment settings (headless flags, `InstallSeedData`, `DownloadTokenSecret`, cache/worker tuning) live separately in [`appsettings.json`](../getting-started/configuration-reference.md).
 
-1. **`appsettings.json` (`Merchello`):** Binds to [MerchelloSettings.cs](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Shared/Models/MerchelloSettings.cs) and owns structural options like `EnableCheckout`, `EnableProductRendering`, `InstallSeedData`, and `DownloadTokenSecret`, plus initial fallback values for currency and shipping country.
-2. **Backoffice Store Configuration (`MerchelloStore`):** Edited under **Merchello > Settings** (the Merchello root workspace) and persisted in the database via `IMerchelloStoreSettingsService`. Database values **take precedence at runtime** over `appsettings.json` for store identity, currency/country, storefront display flags, checkout branding/terms, abandoned checkout timings, invoice reminders, email sender/theme, policies, and UCP toggles.
+<div class="merch-gallery" markdown="1">
+<figure class="merch-shot" markdown="1">
+<div class="merch-shot__chrome">
+  <span class="merch-shot__dots"><span></span><span></span><span></span></span>
+  <span class="merch-shot__url">/umbraco/section/merchello/workspace/merchello-root</span>
+  <span class="merch-shot__zoom-hint">Click to zoom</span>
+</div>
 
-## Core Storefront Settings
+![Merchello Store Settings and Mode Switcher](../assets/screenshots/backoffice-store-settings.png){ loading=lazy }
 
-| Setting | `appsettings.json` Default | `MerchelloStore` (DB) Default | Controls |
-| --- | --- | --- | --- |
-| `StoreCurrencyCode` | `"USD"` | *(inherits appsettings until saved)* | ISO 4217 base currency for all stored prices and baskets. Locked automatically once the first invoice exists. |
-| `DefaultShippingCountry` | `null` (`"US"` fallback) | *(inherits appsettings until saved)* | Default shipping country before a customer chooses one. |
-| `DisplayPricesIncTax` | `false` | **`true`** | Displays storefront prices including applicable tax; DB prices always remain net. |
-| `ShowStockLevels` | `false` | **`true`** | Shows exact stock counts (`true`) or availability status only (`false`). |
-| `LowStockThreshold` | `10` | **`5`** | Stock `<= threshold` (and `> 0`) is flagged as Low Stock. |
-| `InvoiceNumberPrefix` | `"INV-"` | `"INV-"` | Prefix applied to generated invoice numbers. |
+<figcaption><strong>Store Configuration:</strong> Switch between Simple Mode and Enterprise Mode, lock base currency, set default shipping country, and edit checkout/email/policy tabs.</figcaption>
+</figure>
+
+<figure class="merch-shot" markdown="1">
+<div class="merch-shot__chrome">
+  <span class="merch-shot__dots"><span></span><span></span><span></span></span>
+  <span class="merch-shot__url">/umbraco/section/merchello/dashboard/overview</span>
+  <span class="merch-shot__zoom-hint">Click to zoom</span>
+</div>
+
+![Merchello Overview Dashboard and Setup Wizard](../assets/screenshots/backoffice-overview.png){ loading=lazy }
+
+<figcaption><strong>Overview &amp; Setup Wizard:</strong> Guided Getting Started checklist, Setup Wizard launcher, and live monthly store KPIs.</figcaption>
+</figure>
+</div>
+
+## Backoffice Settings Tabs & Defaults
+
+Every merchant setting shares a **single canonical default** across the database, backoffice UI, and runtime services:
+
+### Store Tab
+
+| Setting | Default | Controls |
+| --- | --- | --- |
+| `StoreMode` | `Simple` | Backoffice operating mode (`Simple` single-location vs `Advanced` multi-warehouse/3PL). |
+| `StoreCurrencyCode` | `"USD"` | ISO 4217 base currency for all stored prices and baskets. Locked automatically once the first invoice exists. |
+| `DefaultShippingCountry` | `null` (`"US"` fallback) | Default destination country used before a customer chooses one (configured by Setup Wizard). |
+| `InvoiceNumberPrefix` | `"INV-"` | Prefix applied to generated invoice numbers. |
+| `Name`, `Email`, `Phone`, `Logo`, `Address` | Empty / `null` | Store identity shown in checkout, emails, PDFs, and statements. |
+| `WebsiteUrl` | `null` | Canonical storefront URL used for emails, download links, and UCP manifests. Leave blank to resolve from the active HTTP request at runtime. |
+| `DisplayPricesIncTax` | `false` | Displays storefront prices including applicable tax; DB prices always remain net. Setup Wizard sets this automatically from your store's regional preset (e.g. `true` for UK/EU/AU/NZ, `false` for US/CA). |
+| `ShowStockLevels` | `false` | Shows exact stock counts (`true`) or availability status only (`false`). |
+| `LowStockThreshold` | `5` | Stock `<= threshold` (and `> 0`) is flagged as Low Stock across product listings, stock alerts, and low-stock notifications when no per-warehouse `ReorderPoint` is set. |
+| **Invoice Reminders** | `7d` before due, `7d` interval, `3` max, `24h` check | Automated payment reminder schedule for unpaid invoices with due dates. |
+
+### Policies, Checkout, Email & UCP Tabs
+
+- **Policies:** Public **Terms & Conditions URL** and **Privacy Policy URL** (linked in the checkout footer and UCP sessions) plus rich-text **Terms Content** and **Privacy Content** rendered in checkout side-pane modals.
+- **Checkout:** Header banner/color, logo alignment/width, brand colors, heading/body fonts, `BillingPhoneRequired` (`true`), confirmation redirect URL, custom script URL, **Order Terms** checkbox (`ShowCheckbox: false`, `CheckboxRequired: false` by default), and **Abandoned Checkout** timings (`1h` threshold, `30d` expiry, `15m` check, `1h`/`24h`/`48h` delays, `3` max emails).
+- **Email:** `DefaultFromAddress`, `DefaultFromName` (formatted as `Display Name <address>` when set; blank sender falls back to Store Email then Umbraco SMTP `From`), and MJML email theme colors/font.
+- **UCP:** `PublicBaseUrl`, `AllowedAgents` (`["*"]`), `WebhookTimeoutSeconds` (`30`), capability toggles (`Checkout`/`Order` on; `Cart`/`IdentityLinking`/`CatalogSearch`/`CatalogLookup` off), extension toggles (`Discount`/`Fulfillment` on; `BuyerConsent`/`Ap2Mandates` off), and the interactive UCP Flow Tester.
 
 !!! warning "Currency lock after your first order"
     All product prices and baskets are stored in `StoreCurrencyCode`. Once at least one invoice exists (`IsCurrencyLocked = true`), Merchello rejects currency changes to protect accounting and reporting integrity. Choose your base currency before taking orders.
@@ -36,7 +74,7 @@ Merchello adapts its backoffice UI to the complexity of your fulfilment model vi
 
 ### First-Run Setup Wizard
 
-- **Fresh installs** start in **Simple Mode** (`SetupCompleted = false`) and present a guided Setup Wizard on first entry to the **Merchello** section so merchants can configure store identity, currency, default shipping country, tax, and initial shipping options in minutes.
+- **Fresh installs** start in **Simple Mode** (`SetupCompleted = false`) and present a guided Setup Wizard on first entry to the **Merchello** section so merchants can configure store identity, country, currency, regional tax defaults, and initial shipping options in minutes.
 - **Upgraded v1.x stores** that already have products, multiple warehouses, or suppliers are automatically detected by `MerchelloStoreSettingsService` and kept in **Advanced Mode** (`SetupCompleted = true`) so existing **Warehouses**, **Suppliers**, and **Fulfilment Providers** remain visible without interruption.
 
 ### When to Switch to Advanced Mode
@@ -65,9 +103,9 @@ Most storefront views and controllers should call `GetDisplayContextAsync()`, wh
 var displayContext = await storefrontContext.GetDisplayContextAsync(ct);
 ```
 
-### Runtime Settings (DB Overlaid on `appsettings.json`): `IMerchelloStoreSettingsService`
+### Runtime Store Settings: `IMerchelloStoreSettingsService`
 
-Use [IMerchelloStoreSettingsService](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Settings/Services/Interfaces/IMerchelloStoreSettingsService.cs) whenever you read settings that merchants can edit in the backoffice:
+Use [IMerchelloStoreSettingsService](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Settings/Services/Interfaces/IMerchelloStoreSettingsService.cs) whenever you read settings managed in **Merchello > Settings**:
 
 ```csharp
 public class MyService(IMerchelloStoreSettingsService storeSettings)
@@ -78,15 +116,16 @@ public class MyService(IMerchelloStoreSettingsService storeSettings)
         var storeName = runtime.Merchello.Store.Name;
         var invoicePrefix = runtime.Merchello.InvoiceNumberPrefix;
         var primaryColor = runtime.Checkout.PrimaryColor;
+        var ucpEnabled = runtime.Protocols.Ucp.Capabilities.Checkout;
     }
 }
 ```
 
 Use `GetStoreConfigurationAsync(ct)` / `SaveStoreConfigurationAsync(dto, ct)` to read or update the backoffice configuration DTO directly (saving invalidates the `merchello:store-settings` cache tag).
 
-### Static `appsettings.json` Only: `IOptions<MerchelloSettings>`
+### Infrastructure Settings Only: `IOptions<MerchelloSettings>`
 
-Use `IOptions<MerchelloSettings>` only for startup/structural configuration that is not stored in `MerchelloStore` (such as `EnableCheckout`, `ProductViewLocations`, or `DownloadTokenSecret`):
+Use `IOptions<MerchelloSettings>` only for startup/infrastructure configuration that is not stored in `MerchelloStore` (such as `EnableCheckout`, `ProductViewLocations`, or `DownloadTokenSecret`):
 
 ```csharp
 public class DownloadHelper(IOptions<MerchelloSettings> options)
@@ -100,6 +139,6 @@ public class DownloadHelper(IOptions<MerchelloSettings> options)
 
 - [Backoffice UI Overview](../backoffice/backoffice-overview.md) — tour of the Merchello section, workspaces, and pickers
 - [Storefront Context](../storefront/storefront-context.md) — display context, currency, and tax flags for views
-- [Configuration Reference](../getting-started/configuration-reference.md) — all 14 `appsettings.json` sections and recipes
+- [Configuration Reference](../getting-started/configuration-reference.md) — `appsettings.json` infrastructure settings and recipes
 - [Countries and Regions](./countries-and-regions.md) — locality catalog for shipping and tax
 - [Warehouses](./warehouses.md) & [Suppliers](./suppliers.md) — multi-location stock and fulfilment setup

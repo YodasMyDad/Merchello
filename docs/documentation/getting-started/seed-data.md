@@ -4,11 +4,43 @@ description: Populate a local development Merchello store with realistic Simple 
 
 # Seed Data
 
-Merchello includes an opt-in database seeder ([DbSeeder.cs](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Data/Seeding/DbSeeder.cs)) for local development and testing. It creates every entity through the real application services (`ProductService`, `CheckoutService`, `InvoiceService`, etc.) with no direct `DbContext` writes, so running it also exercises your store's tax, shipping, and discount pipeline end to end.
+<p class="merch-lead">
+  Merchello includes an opt-in database seeder (<a href="https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Data/Seeding/DbSeeder.cs">DbSeeder.cs</a>) for local development and testing. It creates every entity through the real application services (<code>ProductService</code>, <code>CheckoutService</code>, <code>InvoiceService</code>) with zero direct <code>DbContext</code> writes, exercising your entire tax, shipping, and discount pipeline end to end.
+</p>
+
+## What Seed Data Populates
+
+In under a minute, seeding gives you a realistic working storefront catalog, multi-warehouse inventory, customer segments, active discounts, upsell rules, and 100+ orders powering live Analytics charts:
+
+<div class="merch-gallery" markdown="1">
+<figure class="merch-shot" markdown="1">
+<div class="merch-shot__chrome">
+  <span class="merch-shot__dots"><span></span><span></span><span></span></span>
+  <span class="merch-shot__url">/umbraco/section/merchello/analytics</span>
+  <span class="merch-shot__zoom-hint">Click to zoom</span>
+</div>
+
+![Seeded Analytics Dashboard](../assets/screenshots/backoffice-analytics.png){ loading=lazy }
+
+<figcaption><strong>Rich Analytics &amp; Order History:</strong> Seeded invoices immediately populate revenue trends, comparison curves, returning customer rate, and AOV metrics.</figcaption>
+</figure>
+
+<figure class="merch-shot" markdown="1">
+<div class="merch-shot__chrome">
+  <span class="merch-shot__dots"><span></span><span></span><span></span></span>
+  <span class="merch-shot__url">/umbraco/section/merchello/warehouses</span>
+  <span class="merch-shot__zoom-hint">Click to zoom</span>
+</div>
+
+![Seeded Multi-Warehouse Network](../assets/screenshots/backoffice-warehouses.png){ loading=lazy }
+
+<figcaption><strong>Global Warehouses (Advanced Mode):</strong> Four regional warehouses across EU, UK, US East, and US West pre-configured with suppliers, service regions, and shipping rates.</figcaption>
+</figure>
+</div>
 
 !!! info "Merchello Seed Data vs Starter Site uSync"
     **`DbSeeder`** creates **Merchello commerce data** (products, variants, collections, tax groups, warehouses/shipping, customers, discounts, upsells, and sample orders).
-    In the Starter Site template, **uSync** handles the **Umbraco CMS layer** (document types, templates, and Home/Category/Basket content nodes). On a fresh Starter Site install, run the uSync import *and* install Merchello sample data so your category pages have products to display.
+    In the Starter Site template, **uSync** handles the **Umbraco CMS layer** (document types, templates, and Home/Category/Basket content nodes). On a fresh Starter Site install, run the uSync import *and* install Merchello sample data so your category pages have products to display. *(You can attach product photos in Umbraco Media — the storefront screenshots in these docs use sample studio photos linked via Media Library.)*
 
 !!! warning "Development & testing only"
     Never enable or install seed data in staging or production environments. Keep `Merchello:InstallSeedData` set to `false` outside local development.
@@ -71,6 +103,32 @@ Even when `InstallSeedData` is `true`, seeding **never runs automatically at sta
     | 10. Upsell Rules | 5 active rules covering inline cross-sell, checkout interstitial, checkout order bump, free-shipping threshold message, and post-purchase confirmation offer. |
     | 11. Invoices | Explicit multi-warehouse test invoices, 100 randomized checkout invoices (exercising tax, discounts, shipping, and payments), and account-customer invoices with varied due dates. |
     | 12. Automated Segment | **High Spenders** criteria-based customer segment created after order history exists. |
+
+<div class="merch-gallery" markdown="1">
+<figure class="merch-shot" markdown="1">
+<div class="merch-shot__chrome">
+  <span class="merch-shot__dots"><span></span><span></span><span></span></span>
+  <span class="merch-shot__url">/umbraco/section/merchello/customers/segments</span>
+  <span class="merch-shot__zoom-hint">Click to zoom</span>
+</div>
+
+![Seeded Customer Segments](../assets/screenshots/backoffice-segments.png){ loading=lazy }
+
+<figcaption><strong>Seeded Segments:</strong> Both criteria-based <em>High Spenders</em> (Automated) and <em>VIP Customers</em> (Manual) are created automatically.</figcaption>
+</figure>
+
+<figure class="merch-shot" markdown="1">
+<div class="merch-shot__chrome">
+  <span class="merch-shot__dots"><span></span><span></span><span></span></span>
+  <span class="merch-shot__url">/umbraco/section/merchello/upsells</span>
+  <span class="merch-shot__zoom-hint">Click to zoom</span>
+</div>
+
+![Seeded Upsell Rules](../assets/screenshots/backoffice-upsells.png){ loading=lazy }
+
+<figcaption><strong>Seeded Upsell Rules:</strong> Ready-to-test Post Purchase, Inline, Order Bump, and Interstitial rules with live impression tracking.</figcaption>
+</figure>
+</div>
 
 ## Behavior Notes
 

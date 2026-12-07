@@ -6,6 +6,32 @@ description: Architecture and navigation overview of the Merchello backoffice fo
 
 Merchello registers a dedicated **Merchello** section inside the Umbraco 17 LTS (`2.x`) and Umbraco 18 (`3.x`) backoffice, built with TypeScript, Lit web components, Umbraco UI (`@umbraco-ui`), and Vite.
 
+<div class="merch-gallery" markdown="1">
+<figure class="merch-shot" markdown="1">
+<div class="merch-shot__chrome">
+  <span class="merch-shot__dots"><span></span><span></span><span></span></span>
+  <span class="merch-shot__url">/umbraco/section/merchello/dashboard/overview</span>
+  <span class="merch-shot__zoom-hint">Click to zoom</span>
+</div>
+
+![Merchello Overview Dashboard](../assets/screenshots/backoffice-overview.png){ loading=lazy }
+
+<figcaption><strong>Overview Dashboard:</strong> Guided Setup Wizard, Getting Started progress checklist, store mode badge, and monthly revenue &amp; catalog KPIs.</figcaption>
+</figure>
+
+<figure class="merch-shot" markdown="1">
+<div class="merch-shot__chrome">
+  <span class="merch-shot__dots"><span></span><span></span><span></span></span>
+  <span class="merch-shot__url">/umbraco/section/merchello/orders/inv-0116</span>
+  <span class="merch-shot__zoom-hint">Click to zoom</span>
+</div>
+
+![Merchello Order Workspace with SignalR Presence](../assets/screenshots/backoffice-order-detail.png){ loading=lazy }
+
+<figcaption><strong>Routable Workspaces &amp; SignalR Presence:</strong> Full-featured Umbraco v17/v18 workspaces with live editing avatars, contextual actions, and modal pickers.</figcaption>
+</figure>
+</div>
+
 ## Store Modes & Initial Setup Wizard
 
 When an admin opens the Merchello section on a fresh store, Merchello presents the **Setup Wizard** (backed by `SetupApiController`) to configure store identity, store mode, currency, tax defaults, shipping origin/rates, and optional sample seed data. Skipping the wizard keeps a dismissible **Getting Started** checklist on the Overview dashboard.

@@ -22,34 +22,50 @@ Merchello gives you two ways to run checkout — both powered by the exact same 
 
     If you are building a separate Next.js, Nuxt, React, or mobile checkout:
 
-    1. Set `"Merchello:EnableCheckout": false` in `appsettings.json` so `/checkout/*` is not intercepted.
-    2. Follow the step-by-step client integration in [Checkout API Walkthrough](./checkout-api.md) and full DTO schemas in [Checkout API Reference](../api/checkout-api.md).
-    3. Use `GET /api/merchello/checkout/state` or `POST /api/merchello/checkout/initialize` to hydrate your UI, save addresses and shipping selections, and initiate payments against any enabled provider.
+    1. Set `"Merchello:EnableCheckout": false` in `appsettings.json` so `/checkout/*` and `/checkout/reset-password` are not intercepted (and configure `"Merchello:Cookies": { "SameSite": "None" }` if running split-origin).
+    2. Follow the complete [Headless & SPA Guide](../getting-started/headless-spa-guide.md), step-by-step [Checkout API Walkthrough](./checkout-api.md), and full DTO schemas in [Checkout API Reference](../api/checkout-api.md).
+    3. Use `GET /api/merchello/checkout/state` or `POST /api/merchello/checkout/initialize` to hydrate your UI, save addresses and shipping selections, complete payments (branching on `hasPostPurchaseOffers`), and render receipts from `GET /api/merchello/checkout/confirmation/{invoiceId}`.
 
 ## The Shopper Lifecycle
 
 Understanding **when** Merchello checks stock, reserves inventory, creates the invoice, and clears the basket saves hours of debugging:
 
-```text
-  [1. Shopping & Basket]
-      Basket stored in store currency; stock is checked, NOT reserved yet
-            ↓
-  [2. Checkout Page (/checkout or POST /initialize)]
-      Addresses entered → items split into shipping groups → live/flat rates quoted
-      (still a Basket + CheckoutSession; no Invoice exists yet)
-            ↓
-  [3. Payment Initiated (POST /pay, /express, or /process-direct-payment)]
-      Stock re-validated → Invoice + Order(s) created → Exchange rate locked
-      Tracked inventory RESERVED (ReservedStock += qty)
-      Order notifications DEFERRED until payment succeeds (no ghost emails!)
-            ↓
-  [4. Payment Confirmed (Card / Wallet / Webhook / DirectForm)]
-      Payment recorded → Deferred notifications fire (emails, webhooks, downloads)
-      Signed ConfirmationToken cookie set → Basket & Session CLEARED
-            ↓
-  [5. Optional Post-Purchase Offer → Confirmation (/checkout/confirmation/{invoiceId})]
-      ConfirmationToken validated → Receipt & instant digital downloads shown
+```mermaid
+flowchart TB
+    S1["1. Shopping & Basket<br/>Stored in store currency; stock checked, NOT reserved yet"]
+    S2["2. Checkout Page (/checkout or POST /initialize)<br/>Addresses saved → items grouped by warehouse → live/flat rates quoted"]
+    S3["3. Payment Initiated (POST /pay, /express, or /process-direct-payment)<br/>Stock re-validated → Invoice & Orders created → Exchange rate locked<br/>Inventory RESERVED (ReservedStock += qty) · Notifications DEFERRED"]
+    S4["4. Payment Confirmed (Card / Wallet / Webhook / DirectForm)<br/>Payment recorded → Deferred emails, webhooks & downloads fire<br/>Signed ConfirmationToken set → Basket & Session CLEARED"]
+    S5["5. Post-Purchase Offer (Optional) → Confirmation (/checkout/confirmation/{id})<br/>ConfirmationToken verified → Receipt & instant digital downloads shown"]
+
+    S1 --> S2 --> S3 --> S4 --> S5
 ```
+
+<div class="merch-gallery" markdown="1">
+<figure class="merch-shot" markdown="1">
+<div class="merch-shot__chrome">
+  <span class="merch-shot__dots"><span></span><span></span><span></span></span>
+  <span class="merch-shot__url">/checkout</span>
+  <span class="merch-shot__zoom-hint">Click to zoom</span>
+</div>
+
+![Built-In Single-Page Checkout](../assets/screenshots/checkout-single-page.png){ loading=lazy }
+
+<figcaption><strong>Built-In Single-Page Checkout:</strong> Self-hosted Light-DOM Lit app with live shipping methods, automatic discounts, inline order bumps, and all payment integration modes.</figcaption>
+</figure>
+
+<figure class="merch-shot" markdown="1">
+<div class="merch-shot__chrome">
+  <span class="merch-shot__dots"><span></span><span></span><span></span></span>
+  <span class="merch-shot__url">/checkout/confirmation/inv-0113</span>
+  <span class="merch-shot__zoom-hint">Click to zoom</span>
+</div>
+
+![Order Confirmation Receipt](../assets/screenshots/checkout-confirmation.png){ loading=lazy }
+
+<figcaption><strong>Signed Order Confirmation:</strong> Time-bound Data Protection confirmation cookie with order details, shipping method, and savings summary.</figcaption>
+</figure>
+</div>
 
 ### What Happens Behind the Scenes
 
@@ -72,7 +88,7 @@ When `EnableCheckout` is `true` (default), `CheckoutContentFinder` runs after Um
 | `/checkout/return` | `PaymentReturn` | `Return.cshtml` |
 | `/checkout/cancel` | `PaymentCancelled` | `Cancel.cshtml` |
 | `/checkout/recover/{token}` | Abandoned-cart restore | Redirects to `/checkout/information` |
-| `/checkout/reset-password` | Password reset (`CheckoutPasswordResetController`) | `ResetPassword.cshtml` |
+| `/checkout/reset-password` | Password reset (`CheckoutPasswordResetController`, disabled when `EnableCheckout: false`) | `ResetPassword.cshtml` |
 
 ## Payment Provider Integration Types
 

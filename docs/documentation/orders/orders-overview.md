@@ -8,16 +8,39 @@ Merchello models commerce transactions as a three-level hierarchy: **Invoices** 
 
 Domain models: [`Invoice.cs`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Accounting/Models/Invoice.cs), [`Order.cs`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Accounting/Models/Order.cs), [`OrderStatus.cs`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Accounting/Models/OrderStatus.cs). Full service catalog: [services-and-apis.md](https://github.com/YodasMyDad/Merchello/blob/main/docs/internal/services-and-apis.md).
 
-```text
-Invoice (INV-0042)
-├── Order 1 (Warehouse A)
-│   ├── Line Items (Blue T-Shirt x2, Red Cap x1)
-│   └── Shipments (Shipped / Preparing)
-├── Order 2 (Warehouse B)
-│   ├── Line Items (Wireless Mouse x1)
-│   └── Shipments (Delivered)
-└── Payments (Stripe, 89.99, Successful)
+```mermaid
+flowchart LR
+    Inv["Invoice (INV-0116)<br/>Financial Contract & Locked FX Rate"]
+    Inv --> O1["Order 1 (US East Coast)<br/>Line Items + Shipments"]
+    Inv --> O2["Order 2 (UK Fulfillment Center)<br/>Line Items + Shipments"]
+    Inv --> Pay["Payments & Refunds<br/>Idempotent Ledger"]
 ```
+
+<div class="merch-gallery" markdown="1">
+<figure class="merch-shot" markdown="1">
+<div class="merch-shot__chrome">
+  <span class="merch-shot__dots"><span></span><span></span><span></span></span>
+  <span class="merch-shot__url">/umbraco/section/merchello/orders</span>
+  <span class="merch-shot__zoom-hint">Click to zoom</span>
+</div>
+
+![Merchello Orders List](../assets/screenshots/backoffice-orders-list.png){ loading=lazy }
+
+<figcaption><strong>Orders Overview:</strong> Daily KPIs, outstanding/overdue totals, payment &amp; fulfilment badges, and multi-currency equivalents.</figcaption>
+</figure>
+
+<figure class="merch-shot" markdown="1">
+<div class="merch-shot__chrome">
+  <span class="merch-shot__dots"><span></span><span></span><span></span></span>
+  <span class="merch-shot__url">/umbraco/section/merchello/orders/inv-0116</span>
+  <span class="merch-shot__zoom-hint">Click to zoom</span>
+</div>
+
+![Multi-Warehouse Order Detail](../assets/screenshots/backoffice-order-detail.png){ loading=lazy }
+
+<figcaption><strong>Multi-Warehouse Order Detail:</strong> Per-warehouse fulfilment panels, locked Frankfurter exchange rate, customer details, and edit/cancel actions.</figcaption>
+</figure>
+</div>
 
 ## Invoices
 

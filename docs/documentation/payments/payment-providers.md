@@ -6,6 +6,18 @@ description: Compare Merchello's 10 built-in payment providers, configure creden
 
 Merchello ships with **ten built-in payment providers** discovered automatically by `ExtensionManager` and managed in the backoffice under **Merchello > Providers > Payments**. You can run multiple providers side-by-side — for example, Stripe for cards/wallets alongside PayPal and Manual Purchase Orders.
 
+<figure class="merch-shot" markdown="1">
+<div class="merch-shot__chrome">
+  <span class="merch-shot__dots"><span></span><span></span><span></span></span>
+  <span class="merch-shot__url">/umbraco/section/merchello/providers/payments</span>
+  <span class="merch-shot__zoom-hint">Click to zoom</span>
+</div>
+
+![Built-In Payment Providers in Merchello Backoffice](../assets/screenshots/backoffice-providers-payments.png){ loading=lazy }
+
+<figcaption><strong>Built-In Gateways:</strong> Install and configure WorldPay, Stripe, Shop Pay, Revolut, PayPal, Braintree, Mollie, Quickpay, Amazon Pay, and Manual Payment from one unified workspace.</figcaption>
+</figure>
+
 !!! warning "Alias stability"
     A provider's `Alias` is immutable — it is used in webhook URLs (`/umbraco/merchello/webhooks/payments/{alias}`), stored settings, and `Payment.PaymentProviderAlias`. Never rename it after deployment.
 

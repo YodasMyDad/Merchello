@@ -6,6 +6,32 @@ description: Choose between flat-rate and live carrier shipping, understand Simp
 
 Merchello supports both **flat-rate** destination-based shipping and **dynamic real-time carrier rates** across six built-in providers, organized around warehouses and order groups.
 
+<div class="merch-gallery" markdown="1">
+<figure class="merch-shot" markdown="1">
+<div class="merch-shot__chrome">
+  <span class="merch-shot__dots"><span></span><span></span><span></span></span>
+  <span class="merch-shot__url">/umbraco/section/merchello/providers/shipping</span>
+  <span class="merch-shot__zoom-hint">Click to zoom</span>
+</div>
+
+![Shipping Providers Workspace](../assets/screenshots/backoffice-providers-shipping.png){ loading=lazy }
+
+<figcaption><strong>Shipping Providers Hub:</strong> Combine built-in Flat Rate rules with live carrier APIs (UPS, FedEx, DHL Express, EasyPost, Shipmondo).</figcaption>
+</figure>
+
+<figure class="merch-shot" markdown="1">
+<div class="merch-shot__chrome">
+  <span class="merch-shot__dots"><span></span><span></span><span></span></span>
+  <span class="merch-shot__url">/umbraco/section/merchello/warehouses</span>
+  <span class="merch-shot__zoom-hint">Click to zoom</span>
+</div>
+
+![Warehouses and Service Regions](../assets/screenshots/backoffice-warehouses.png){ loading=lazy }
+
+<figcaption><strong>Warehouse Origins &amp; Regions:</strong> Define origin addresses, eligible delivery regions, and per-warehouse shipping options or carrier markups.</figcaption>
+</figure>
+</div>
+
 ## Which Shipping Setup Should I Choose?
 
 | Approach | Best For | Pros & Trade-Offs |

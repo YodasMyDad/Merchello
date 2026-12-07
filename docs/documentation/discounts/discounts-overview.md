@@ -6,6 +6,18 @@ description: Configure and evaluate code-based and automatic discounts in Merche
 
 Merchello supports code-based and automatic discounts across four categories: product discounts, order discounts, Buy-X-Get-Y (BOGO), and free shipping. Rules are configured in the backoffice and evaluated server-side whenever a basket changes. For C# basket integration (`ICheckoutDiscountService`), see [Checkout Discounts](../checkout/checkout-discounts.md).
 
+<figure class="merch-shot" markdown="1">
+<div class="merch-shot__chrome">
+  <span class="merch-shot__dots"><span></span><span></span><span></span></span>
+  <span class="merch-shot__url">/umbraco/section/merchello/discounts</span>
+  <span class="merch-shot__zoom-hint">Click to zoom</span>
+</div>
+
+![Merchello Discounts Engine](../assets/screenshots/backoffice-discounts.png){ loading=lazy }
+
+<figcaption><strong>Discount Engine:</strong> Manage automatic and code-based promotions with live status tabs, segment targeting, stacking priorities, and usage counters.</figcaption>
+</figure>
+
 ## Categories, Methods, and Value Types
 
 | Enum | Values | Source |

@@ -6,6 +6,18 @@ description: Learn how Merchello calculates product tax using Tax Groups, geogra
 
 Merchello models product tax using **Tax Groups**, geographic **Tax Group Rates**, and a deterministic rate lookup chain. Out of the box it supports **four built-in tax providers** — **Manual Tax Rates** (`manual`), **Avalara AvaTax** (`avalara`), **Stripe Tax** (`stripe-tax`), and **TaxJar** (`taxjar`) — so you can start with simple table rates or delegate rooftop-level compliance to a real-time tax engine.
 
+<figure class="merch-shot" markdown="1">
+<div class="merch-shot__chrome">
+  <span class="merch-shot__dots"><span></span><span></span><span></span></span>
+  <span class="merch-shot__url">/umbraco/section/merchello/providers/tax</span>
+  <span class="merch-shot__zoom-hint">Click to zoom</span>
+</div>
+
+![Merchello Tax Providers Workspace](../assets/screenshots/backoffice-providers-tax.png){ loading=lazy }
+
+<figcaption><strong>4 Built-In Tax Providers:</strong> Switch cleanly between Manual Tax Rates, Avalara AvaTax, Stripe Tax, and TaxJar with built-in connection testing.</figcaption>
+</figure>
+
 ## Quick Setup by Region
 
 Choose the starting setup that fits where you collect tax:
@@ -33,14 +45,15 @@ Manage Tax Groups and geographic rates in the backoffice under **Merchello > Pro
 
 **Tax Group Rates** override the group's fallback percentage by country or state/province (`TaxGroupId`, ISO `CountryCode`, optional ISO `RegionCode`, `TaxPercentage` `0`–`100`):
 
-```text
-Tax Group: "Standard Rate" (fallback: 20%)
-├── GB (country): 20%
-├── DE (country): 19%
-└── US (country: 6%)
-    ├── US-CA (state): 7.25%
-    ├── US-NY (state): 8.0%
-    └── US-TX (state): 6.25%
+```mermaid
+flowchart LR
+    TG["Tax Group: Standard Rate<br/>Fallback: 20%"]
+    TG --> GB["GB (Country): 20%"]
+    TG --> DE["DE (Country): 19%"]
+    TG --> US["US (Country): 6%"]
+    US --> CA["US-CA (State): 7.25%"]
+    US --> NY["US-NY (State): 8.0%"]
+    US --> TX["US-TX (State): 6.25%"]
 ```
 
 ## Rate Lookup Chain

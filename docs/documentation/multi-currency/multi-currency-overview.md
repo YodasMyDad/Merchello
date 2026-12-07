@@ -47,6 +47,32 @@ When an invoice is created in a currency different from `StoreCurrencyCode`, `In
 
 All subsequent invoice edits, payments, and refunds use this locked rate so the customer pays the exact checkout amount regardless of later FX fluctuations.
 
+<div class="merch-gallery" markdown="1">
+<figure class="merch-shot" markdown="1">
+<div class="merch-shot__chrome">
+  <span class="merch-shot__dots"><span></span><span></span><span></span></span>
+  <span class="merch-shot__url">/umbraco/section/merchello/orders</span>
+  <span class="merch-shot__zoom-hint">Click to zoom</span>
+</div>
+
+![Multi-Currency Orders List](../assets/screenshots/backoffice-orders-list.png){ loading=lazy }
+
+<figcaption><strong>Multi-Currency Order Ledger:</strong> Presentment totals (<code>CAD</code>, <code>GBP</code>, <code>EUR</code>, <code>USD</code>) displayed alongside locked store-currency equivalents.</figcaption>
+</figure>
+
+<figure class="merch-shot" markdown="1">
+<div class="merch-shot__chrome">
+  <span class="merch-shot__dots"><span></span><span></span><span></span></span>
+  <span class="merch-shot__url">/umbraco/section/merchello/orders/inv-0116</span>
+  <span class="merch-shot__zoom-hint">Click to zoom</span>
+</div>
+
+![Locked Exchange Rate Audit on Order Detail](../assets/screenshots/backoffice-order-detail.png){ loading=lazy }
+
+<figcaption><strong>Locked Rate Provenance:</strong> Every multi-currency order records the exact locked rate, provider source (e.g. <code>frankfurter</code>), and UTC timestamp.</figcaption>
+</figure>
+</div>
+
 ## Store Currency Equivalents
 
 Reporting queries sum the `*InStoreCurrency` fields across `Invoice`, `Order`, and `LineItem` without historical FX lookups (see [architecture.md](https://github.com/YodasMyDad/Merchello/blob/main/docs/internal/architecture.md#multi-currency-fields-matrix)):

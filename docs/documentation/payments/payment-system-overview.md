@@ -28,25 +28,29 @@ Each payment method declares an `IntegrationType` that controls how customers pa
 
 Storefront payment endpoints live under `/api/merchello/checkout/*` (see [Checkout API](../checkout/checkout-api.md), implemented in [`CheckoutPaymentsApiController.cs`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello/Controllers/CheckoutPaymentsApiController.cs)):
 
-```text
-Customer clicks "Pay"
-  └─ POST /api/merchello/checkout/pay (InitiatePaymentDto)
-       ├─ Creates or reuses an unpaid invoice (deferred for DirectForm)
-       ├─ Locks PricingExchangeRate + source + timestamp on the invoice
-       ├─ IPaymentService.CreatePaymentSessionAsync -> provider.CreatePaymentSessionAsync
-       └─ Returns PaymentSessionResultDto { integrationType, clientSecret, clientToken,
-                                            sdkConfiguration, javaScriptSdkUrl, adapterUrl,
-                                            redirectUrl, formFields }
-  └─ Browser completes payment UI per integrationType
-  └─ Confirmation:
-       ├─ HostedFields/Widget : POST /api/merchello/checkout/process-payment (or /{provider}/create-order & capture-order)
-       ├─ DirectForm          : POST /api/merchello/checkout/process-direct-payment
-       ├─ Redirect            : GET /api/merchello/checkout/return (rendered via /checkout/return)
-       └─ Async webhook       : POST /umbraco/merchello/webhooks/payments/{providerAlias}
-            ├─ IPaymentService.RecordPaymentAsync persists Payment (deduped by IdempotencyKey, WebhookEventId, TransactionId)
-            └─ Publishes PaymentCreatedNotification + deferred invoice/order notifications
-  └─ Redirect to /checkout/confirmation/{invoiceId}
+```mermaid
+flowchart TB
+    Start["Shopper clicks Pay"] --> Init["POST /api/merchello/checkout/pay<br/>Creates or reuses unpaid Invoice (deferred for DirectForm)<br/>Locks PricingExchangeRate + calls provider.CreatePaymentSessionAsync()"]
+    Init --> UI["Browser completes provider UI<br/>(HostedFields · Widget · Redirect · DirectForm)"]
+    UI --> Sync["Client Confirmation<br/>POST /process-payment · /process-direct-payment · GET /return"]
+    UI --> Hook["Async Gateway Webhook<br/>POST /umbraco/merchello/webhooks/payments/{alias}"]
+    Sync --> Record["IPaymentService.RecordPaymentAsync()<br/>Deduped by IdempotencyKey · WebhookEventId · TransactionId"]
+    Hook --> Record
+    Record --> Notify["Publish PaymentCreatedNotification<br/>+ Deferred Invoice/Order emails, webhooks & downloads"]
+    Notify --> Confirm["Redirect → /checkout/confirmation/{invoiceId}"]
 ```
+
+<figure class="merch-shot" markdown="1">
+<div class="merch-shot__chrome">
+  <span class="merch-shot__dots"><span></span><span></span><span></span></span>
+  <span class="merch-shot__url">/umbraco/section/merchello/providers/payments</span>
+  <span class="merch-shot__zoom-hint">Click to zoom</span>
+</div>
+
+![Merchello Payment Providers Hub](../assets/screenshots/backoffice-providers-payments.png){ loading=lazy }
+
+<figcaption><strong>Payment Providers Hub:</strong> Drag to reorder checkout payment methods, preview what shoppers see, test connections, and simulate webhooks across all 10 built-in providers.</figcaption>
+</figure>
 
 !!! tip "Why Webhooks Are Essential"
     Do not rely on the customer's browser returning to `/checkout/return` alone. Customers close tabs early, lose mobile connectivity after 3D Secure, or pay via asynchronous bank methods that settle minutes later.

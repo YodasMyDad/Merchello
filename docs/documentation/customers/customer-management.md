@@ -6,6 +6,18 @@ description: How Merchello creates and matches customers at checkout, links Umbr
 
 Merchello creates and matches customers automatically at checkout—no storefront registration code is required.
 
+<figure class="merch-shot" markdown="1">
+<div class="merch-shot__chrome">
+  <span class="merch-shot__dots"><span></span><span></span><span></span></span>
+  <span class="merch-shot__url">/umbraco/section/merchello/customers</span>
+  <span class="merch-shot__zoom-hint">Click to zoom</span>
+</div>
+
+![Merchello Customers Directory](../assets/screenshots/backoffice-customers.png){ loading=lazy }
+
+<figcaption><strong>Customer Directory:</strong> Search customers by name or email, inspect order counts, open customer statements, and manage B2B account terms.</figcaption>
+</figure>
+
 ## Checkout Auto-Creation and Member Linking
 
 During checkout, [`ICustomerService.GetOrCreateByEmailAsync()`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Customers/Services/Interfaces/ICustomerService.cs#L61) looks up the normalized lowercase billing email:

@@ -10,6 +10,18 @@ description: Integrate Add to Cart, mini-cart badges, quantity updates, item ava
     - **Use the Basket REST API (this page)** from browser JavaScript — Add to Basket buttons, mini-cart drawers, live quantity steppers, shipping estimators, and headless frontends.
     - **Use the [C# Basket Service (`ICheckoutService`)](./basket-service.md)** when rendering server-side Razor pages, merging a guest cart on member login, or modifying baskets in backend C# code.
 
+<figure class="merch-shot" markdown="1">
+<div class="merch-shot__chrome">
+  <span class="merch-shot__dots"><span></span><span></span><span></span></span>
+  <span class="merch-shot__url">/basket</span>
+  <span class="merch-shot__zoom-hint">Click to zoom</span>
+</div>
+
+![Interactive Storefront Basket Powered by Basket API](../assets/screenshots/storefront-basket.png){ loading=lazy }
+
+<figcaption><strong>Cookie-Backed Storefront Basket:</strong> Powered directly by <code>/api/merchello/storefront/basket/*</code> — live quantity steppers, item removal, shipping estimator, automatic discounts, and upsells.</figcaption>
+</figure>
+
 ## Copy-Paste JavaScript Recipes
 
 ### 1. Add to Cart (`POST /basket/add`)
@@ -20,6 +32,7 @@ Pass the selected **`Product.Id`** (the variant ID, **not** `ProductRoot.Id`) an
 async function addToBasket(variantId, quantity = 1, addons = []) {
     const res = await fetch('/api/merchello/storefront/basket/add', {
         method: 'POST',
+        credentials: 'include',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
             productId: variantId, // Variant Product.Id, NOT ProductRoot.Id
@@ -44,11 +57,12 @@ Use the lightweight `/basket/count` endpoint to keep a header cart badge updated
 
 ```javascript
 async function refreshMiniCart() {
-    const { itemCount, formattedTotal } = await fetch('/api/merchello/storefront/basket/count')
-        .then(r => r.json());
+    const { itemCount, formattedDisplayTotal } = await fetch('/api/merchello/storefront/basket/count', {
+        credentials: 'include'
+    }).then(r => r.json());
 
     document.querySelector('#cart-count').textContent = itemCount;
-    document.querySelector('#cart-total').textContent = formattedTotal;
+    document.querySelector('#cart-total').textContent = formattedDisplayTotal;
 }
 ```
 
@@ -131,7 +145,7 @@ Base path: `/api/merchello/storefront`
 | `GET` | `/basket/estimated-shipping` | Cheapest shipping estimate + recalculated totals (soft errors return `200` with `success: false`) |
 
 !!! note "Cross-origin / headless SPAs"
-    If your frontend runs on a different origin from Umbraco, configure CORS with credentials enabled and pass `credentials: 'include'` on `fetch()` calls so the `MerchBasketId` and storefront preference cookies are sent and stored.
+    If your frontend runs on a different origin from Umbraco, configure CORS with credentials enabled, set `"Merchello:Cookies": { "SameSite": "None" }` in `appsettings.json`, and pass `credentials: 'include'` on `fetch()` calls so the `MerchBasketId` and storefront preference cookies are sent and stored. See the [Headless & SPA Guide](../getting-started/headless-spa-guide.md).
 
 For complete JSON schemas (including country, currency, upsells, and saved payment method endpoints), see the [Storefront API Reference](../api/storefront-api.md).
 

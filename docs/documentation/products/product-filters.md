@@ -11,6 +11,18 @@ Product filters enable faceted browsing on category pages (such as Colour, Size,
 
 Filters are **many-to-many** with `Product` (variants).
 
+<figure class="merch-shot" markdown="1">
+<div class="merch-shot__chrome">
+  <span class="merch-shot__dots"><span></span><span></span><span></span></span>
+  <span class="merch-shot__url">/clothing</span>
+  <span class="merch-shot__zoom-hint">Click to zoom</span>
+</div>
+
+![Faceted Category Filtering Sidebar](../assets/screenshots/storefront-category.png){ loading=lazy }
+
+<figcaption><strong>Faceted Category Browsing:</strong> Collection-scoped Size checkboxes, Color hex swatches, and Price Range Slider powered by <code>IProductFilterService</code>.</figcaption>
+</figure>
+
 ## Querying Products with Filters
 
 Pass selected filter GUIDs via `ProductQueryParameters.FilterKeys`:
