@@ -322,11 +322,11 @@ export class MerchelloDeliveryDetailModalElement extends UmbModalBaseElement<
                 look="primary"
                 color="positive"
                 label="Retry Delivery"
+                .state=${this._isRetrying ? "waiting" : undefined}
                 ?disabled=${this._isRetrying}
                 @click=${this._handleRetry}>
-                ${this._isRetrying
-                  ? html`<uui-loader-bar></uui-loader-bar> Retrying...`
-                  : html`<uui-icon name="icon-refresh"></uui-icon> Retry`}
+                <uui-icon name="icon-refresh"></uui-icon>
+                ${this._isRetrying ? "Retrying..." : "Retry"}
               </uui-button>
             `
           : nothing}
@@ -490,7 +490,8 @@ export class MerchelloDeliveryDetailModalElement extends UmbModalBaseElement<
     }
 
     .data-content {
-      background: rgba(0, 0, 0, 0.1);
+      background: var(--uui-color-surface);
+      border: 1px solid var(--uui-color-border);
       padding: var(--uui-size-space-3);
       border-radius: var(--uui-border-radius);
       font-family: monospace;

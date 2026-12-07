@@ -1,4 +1,5 @@
 import { html, css, nothing, unsafeHTML } from "@umbraco-cms/backoffice/external/lit";
+import { sanitizeSvg } from "@shared/utils/sanitize-svg.js";
 import { customElement, state } from "@umbraco-cms/backoffice/external/lit";
 import { UmbModalBaseElement } from "@umbraco-cms/backoffice/modal";
 import type {
@@ -69,7 +70,7 @@ export class MerchelloAddressLookupProviderTestModalElement extends UmbModalBase
   private _renderProviderIcon(provider?: AddressLookupProviderDto): unknown {
     if (!provider) return nothing;
     if (provider.iconSvg) {
-      return html`<span class="provider-icon-svg">${unsafeHTML(provider.iconSvg)}</span>`;
+      return html`<span class="provider-icon-svg">${unsafeHTML(sanitizeSvg(provider.iconSvg))}</span>`;
     }
     return html`<uui-icon name="${provider.icon ?? "icon-map-location"}"></uui-icon>`;
   }

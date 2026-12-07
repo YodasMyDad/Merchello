@@ -40,28 +40,19 @@ When upgrading an existing **Merchello v1.x** store to **v2.x**, `RunMerchMigrat
 
 Merchello adapts its backoffice navigation to two store modes (see [Store Settings & Modes](../store-configuration/store-settings.md)):
 
-- **Simple Mode:** Streamlined for single-origin stores; replaces Suppliers and Warehouses with a single **Shipping** tree node for managing shipping destinations and rates directly, and hides 3PL fulfilment complexity.
-- **Advanced Mode:** Unlocks multi-warehouse inventory priority, **Suppliers**, **Warehouses**, and 3PL **Fulfilment** providers (ShipBob, Supplier Direct, and custom providers).
+- **Simple Mode:** Streamlined for single-origin stores; displays a single **Shipping** item under **Logistics** for managing shipping destinations, rates, and dispatch address directly, and hides multi-warehouse and 3PL fulfilment complexity.
+- **Advanced Mode:** Unlocks multi-warehouse inventory priority, **Warehouses**, **Suppliers**, and 3PL **Fulfilment** providers (ShipBob, Supplier Direct, and custom providers).
 
 ## Navigation Structure
 
-Clicking the **Merchello** root node opens **Store Configuration** across 5 tabs: **Store** (store mode, currency, default shipping country, display/stock thresholds, invoice reminders, identity), **Policies** (`TermsUrl`, `PrivacyUrl`, rich-text terms/privacy content), **Checkout** (branding, Order Terms, Abandoned Checkout schedules), **Email** (sender and MJML theme), and **UCP** (capabilities, extensions, allowed agents, flow tester), plus the **Seed Data** installer when enabled and not yet installed. The **Health Checks** dashboard is registered at the section level.
+The **Merchello** section sidebar organizes daily store operations into four native Umbraco menu groups. Each group is permission-gated on the exact union of its items so restricted roles never see empty group headings. **Overview** and **Health Checks** are registered as section dashboards.
 
-| Tree Item | Children / Views | Purpose |
+| Sidebar Group | Items | Purpose |
 | --- | --- | --- |
-| **Orders** | `Outstanding`, `Abandoned Checkouts` | View/edit invoices and orders, process payments/refunds/cancellations, manage shipments, release Supplier Direct orders, export data, track unpaid balances and abandoned cart recovery |
-| **Products** | `Upsells`, `Import & Export` | Manage product roots, variants, add-on options, pricing, stock, digital files, Element Type properties, upsell rules & analytics, and Shopify-format [CSV import/export](../products/product-import-export.md) |
-| **Customers** | `Customers`, `Segments` | Customer directory (manual creation, editing, B2B tax exemptions & terms), order history, statements, tags, atomic customer merging, GDPR DSAR export & Right-to-Erasure anonymization, and manual or criteria-based segments |
-| **Collections** / **Filters** / **Product Types** | - | Catalog merchandising, faceted search filter groups/values, and product classifications |
-| **Product Feed** | - | Google Shopping (XML + Promotions) and OpenAI Commerce (`jsonl`/`json`/`csv`/`tsv`) product feeds and custom value resolvers |
-| **Analytics** | - | Revenue summaries, order trends, AOV, and product/country breakdowns |
-| **Discounts** | - | Promotional and automatic discounts, BOGO, free shipping, eligibility rules, and usage tracking |
-| **Shipping** *(Simple Mode)* | - | Single-warehouse shipping destinations, flat-rate options, weight tiers, postcode rules, and live carrier settings |
-| **Suppliers** / **Warehouses** *(Advanced Mode)* | - | Supplier records, multi-warehouse locations, direct stock controls & immutable inventory movement ledger, service regions, shipping options, 3PL fulfilment assignment, and stock priority |
-| **Emails** | - | Topic-to-MJML email configurations, token browser, live previews, and test sends |
-| **Providers** | `Payments`, `Shipping`, `Tax`, `Fulfilment`, `Exchange Rates`, `Address Lookup` | Configure built-in and custom providers in one workspace |
-| **Webhooks** | - | Outbound webhook subscriptions, HMAC signing, URL ping/test, and delivery logs |
-| **Notifications** | - | Live explorer of discovered Merchello notifications and registered handler priorities |
+| **Sales** | `Orders`, `Outstanding`, `Abandoned Checkouts`, `Customers`, `Analytics` | View/edit invoices and orders, process payments/refunds/cancellations, manage shipments, release Supplier Direct orders, track unpaid balances and abandoned cart recovery, manage customers/segments/GDPR privacy, and analyze store KPIs |
+| **Catalog & Marketing** | `Products`, `Collections`, `Product Types`, `Filters`, `Discounts`, `Upsells`, `Product Feeds`, `Import & Export` | Manage products, variants, variant media, digital files, add-on options, batch updates, Element Type properties, collections, faceted filters, promotions, upsells, Google/OpenAI feeds, and [CSV import/export](../products/product-import-export.md) |
+| **Logistics** | `Shipping` *(Simple Mode)* / `Warehouses`, `Suppliers` *(Advanced Mode)* | Single-location rates and dispatch address in Simple Mode; multi-warehouse stock controls, immutable inventory movement ledger, service regions, shipping options, and supplier management in Advanced Mode |
+| **Configuration & Developer** | `Store Settings`, `Providers`, `Emails`, `Webhooks`, `Notification Handlers` | Store configuration across 5 tabs (**Store**, **Policies**, **Checkout**, **Email**, **UCP**) plus **Seed Data**, all 6 provider families, topic-to-MJML email templates & previews, outbound webhooks with HMAC signing & delivery logs, and live notification handler discovery |
 
 ### Built-In Providers Available in **Providers**
 

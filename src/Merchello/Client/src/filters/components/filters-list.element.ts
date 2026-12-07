@@ -11,6 +11,8 @@ import { MerchelloApi } from "@api/merchello-api.js";
 import { MERCHELLO_FILTER_GROUP_MODAL } from "@filters/modals/filter-group-modal.token.js";
 import { MERCHELLO_FILTER_MODAL } from "@filters/modals/filter-modal.token.js";
 import "@shared/components/merchello-empty-state.element.js";
+import { MERCHELLO_PERMISSIONS } from "@permissions/constants.js";
+import { MerchelloPermissionsController } from "@permissions/controllers/permissions.controller.js";
 import { collectionLayoutStyles } from "@shared/styles/collection-layout.styles.js";
 
 @customElement("merchello-filters-list")
@@ -24,6 +26,7 @@ export class MerchelloFiltersListElement extends UmbElementMixin(LitElement) {
 
   #modalManager?: UmbModalManagerContext;
   #notificationContext?: UmbNotificationContext;
+  #permissions = new MerchelloPermissionsController(this);
   #isConnected = false;
   #isGroupReorderInFlight = false;
   #pendingGroupReorderIds: string[] | null = null;
@@ -40,6 +43,7 @@ export class MerchelloFiltersListElement extends UmbElementMixin(LitElement) {
     itemSelector: ".filter-group-card",
     containerSelector: ".filter-groups-container",
     onChange: ({ model }) => {
+      if (!this.#permissions.has(MERCHELLO_PERMISSIONS.catalogWrite)) return;
       this._filterGroups = model;
       this._syncSortersWithCurrentView();
       this._queueGroupReorder(model.map((g) => g.id));
@@ -81,6 +85,7 @@ export class MerchelloFiltersListElement extends UmbElementMixin(LitElement) {
     this.#groupSorter.disable();
     for (const sorter of this.#filterSorters.values()) {
       sorter.disable();
+      sorter.destroy();
     }
     this.#filterSorters.clear();
   }
@@ -102,6 +107,10 @@ export class MerchelloFiltersListElement extends UmbElementMixin(LitElement) {
     if (data) {
       this._filterGroups = data;
       this._expandedGroups = new Set(data.map((g) => g.id));
+      for (const sorter of this.#filterSorters.values()) {
+        sorter.disable();
+        sorter.destroy();
+      }
       this.#filterSorters.clear();
       for (const group of data) {
         this._getOrCreateFilterSorter(group.id);
@@ -306,7 +315,6 @@ export class MerchelloFiltersListElement extends UmbElementMixin(LitElement) {
     this._isDeletingGroup = null;
 
     if (error) {
-      this._errorMessage = `Failed to delete filter group: ${error.message}`;
       this.#notificationContext?.peek("danger", {
         data: { headline: "Failed to delete", message: error.message },
       });
@@ -471,36 +479,53 @@ export class MerchelloFiltersListElement extends UmbElementMixin(LitElement) {
   }
 
   private _renderFilterItem(filter: ProductFilterDto, filterGroupId: string): unknown {
+    const canWriteCatalog = this.#permissions.has(MERCHELLO_PERMISSIONS.catalogWrite);
     const editLabel = `Edit filter ${filter.name}`;
 
     return html`
       <div class="filter-item" data-filter-id=${filter.id}>
-        ${this._isSearchActive()
+        ${this._isSearchActive() || !canWriteCatalog
           ? nothing
           : html`
               <div class="filter-item-drag-handle">
                 <uui-icon name="icon-navigation"></uui-icon>
               </div>
             `}
-        <button
-          type="button"
-          class="filter-item-content"
-          aria-label=${editLabel}
-          title=${editLabel}
-          @click=${() => this._handleEditFilter(filterGroupId, filter)}>
-          ${filter.hexColour
-            ? html`<span class="filter-color-swatch" style="background: ${filter.hexColour}"></span>`
-            : nothing}
-          <span class="filter-name">${filter.name}</span>
-          ${filter.productCount > 0
-            ? html`<span class="filter-product-count">${filter.productCount} product${filter.productCount > 1 ? "s" : ""}</span>`
-            : nothing}
-        </button>
+        ${canWriteCatalog
+          ? html`
+              <button
+                type="button"
+                class="filter-item-content"
+                aria-label=${editLabel}
+                title=${editLabel}
+                @click=${() => this._handleEditFilter(filterGroupId, filter)}>
+                ${filter.hexColour
+                  ? html`<span class="filter-color-swatch" style="background: ${filter.hexColour}"></span>`
+                  : nothing}
+                <span class="filter-name">${filter.name}</span>
+                ${filter.productCount > 0
+                  ? html`<span class="filter-product-count">${filter.productCount} product${filter.productCount > 1 ? "s" : ""}</span>`
+                  : nothing}
+              </button>
+            `
+          : html`
+              <div class="filter-item-content">
+                ${filter.hexColour
+                  ? html`<span class="filter-color-swatch" style="background: ${filter.hexColour}"></span>`
+                  : nothing}
+                <span class="filter-name">${filter.name}</span>
+                ${filter.productCount > 0
+                  ? html`<span class="filter-product-count">${filter.productCount} product${filter.productCount > 1 ? "s" : ""}</span>`
+                  : nothing}
+              </div>
+            `}
       </div>
     `;
   }
 
   private _renderFilterGroupCard(filterGroup: ProductFilterGroupDto): unknown {
+    const canWriteCatalog = this.#permissions.has(MERCHELLO_PERMISSIONS.catalogWrite);
+    const canDeleteCatalog = this.#permissions.has(MERCHELLO_PERMISSIONS.catalogDelete);
     const isExpanded = this._expandedGroups.has(filterGroup.id);
     const isDeletingGroup = this._isDeletingGroup === filterGroup.id;
     const filterCount = filterGroup.filters?.length || 0;
@@ -512,7 +537,7 @@ export class MerchelloFiltersListElement extends UmbElementMixin(LitElement) {
     return html`
       <div class="filter-group-card" data-group-id=${filterGroup.id}>
         <div class="filter-group-header">
-          ${this._isSearchActive()
+          ${this._isSearchActive() || !canWriteCatalog
             ? nothing
             : html`
                 <div class="filter-group-drag-handle">
@@ -540,37 +565,49 @@ export class MerchelloFiltersListElement extends UmbElementMixin(LitElement) {
             <span class="filter-group-name">${filterGroup.name}</span>
             <span class="filter-group-count">${filterCount} filter${filterCount !== 1 ? "s" : ""}</span>
           </button>
-          <div class="filter-group-actions">
-            <uui-button
-              look="secondary"
-              compact
-              label="Add filter"
-              @click=${(e: Event) => {
-                e.stopPropagation();
-                this._handleAddFilter(filterGroup);
-              }}>
-              <uui-icon name="icon-add"></uui-icon>
-            </uui-button>
-            <uui-button
-              look="secondary"
-              compact
-              label="Edit group"
-              @click=${(e: Event) => {
-                e.stopPropagation();
-                this._handleEditFilterGroup(filterGroup);
-              }}>
-              <uui-icon name="icon-edit"></uui-icon>
-            </uui-button>
-            <uui-button
-              look="secondary"
-              color="danger"
-              compact
-              label="Delete group"
-              ?disabled=${isDeletingGroup}
-              @click=${(e: Event) => this._handleDeleteFilterGroup(e, filterGroup)}>
-              <uui-icon name=${isDeletingGroup ? "icon-hourglass" : "icon-trash"}></uui-icon>
-            </uui-button>
-          </div>
+          ${canWriteCatalog || canDeleteCatalog
+            ? html`
+                <div class="filter-group-actions">
+                  ${canWriteCatalog
+                    ? html`
+                        <uui-button
+                          look="secondary"
+                          compact
+                          label="Add filter"
+                          @click=${(e: Event) => {
+                            e.stopPropagation();
+                            this._handleAddFilter(filterGroup);
+                          }}>
+                          <uui-icon name="icon-add"></uui-icon>
+                        </uui-button>
+                        <uui-button
+                          look="secondary"
+                          compact
+                          label="Edit group"
+                          @click=${(e: Event) => {
+                            e.stopPropagation();
+                            this._handleEditFilterGroup(filterGroup);
+                          }}>
+                          <uui-icon name="icon-edit"></uui-icon>
+                        </uui-button>
+                      `
+                    : nothing}
+                  ${canDeleteCatalog
+                    ? html`
+                        <uui-button
+                          look="secondary"
+                          color="danger"
+                          compact
+                          label="Delete group"
+                          ?disabled=${isDeletingGroup}
+                          @click=${(e: Event) => this._handleDeleteFilterGroup(e, filterGroup)}>
+                          <uui-icon name=${isDeletingGroup ? "icon-hourglass" : "icon-trash"}></uui-icon>
+                        </uui-button>
+                      `
+                    : nothing}
+                </div>
+              `
+            : nothing}
         </div>
         ${isExpanded
           ? html`
@@ -581,12 +618,16 @@ export class MerchelloFiltersListElement extends UmbElementMixin(LitElement) {
                     : html`
                         <div class="empty-filters">
                           <span>No filters in this group.</span>
-                          <uui-button
-                            look="placeholder"
-                            label="Add your first filter"
-                            @click=${() => this._handleAddFilter(filterGroup)}>
-                            Add Filter
-                          </uui-button>
+                          ${canWriteCatalog
+                            ? html`
+                                <uui-button
+                                  look="placeholder"
+                                  label="Add your first filter"
+                                  @click=${() => this._handleAddFilter(filterGroup)}>
+                                  Add Filter
+                                </uui-button>
+                              `
+                            : nothing}
                         </div>
                       `}
                 </div>
@@ -644,9 +685,13 @@ export class MerchelloFiltersListElement extends UmbElementMixin(LitElement) {
                 <uui-button look="secondary" label="Collapse all groups" @click=${this._collapseAllGroups}>
                   Collapse all
                 </uui-button>
-                <uui-button look="primary" color="positive" label="Add filter group" @click=${this._handleAddFilterGroup}>
-                  Add Filter Group
-                </uui-button>
+                ${this.#permissions.has(MERCHELLO_PERMISSIONS.catalogWrite)
+                  ? html`
+                      <uui-button look="primary" color="positive" label="Add filter group" @click=${this._handleAddFilterGroup}>
+                        Add Filter Group
+                      </uui-button>
+                    `
+                  : nothing}
               </div>
             </div>
           </div>

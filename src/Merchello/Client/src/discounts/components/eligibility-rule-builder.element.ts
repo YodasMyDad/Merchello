@@ -437,7 +437,7 @@ export class MerchelloEligibilityRuleBuilderElement extends UmbElementMixin(LitE
     }
 
     .rule-type uui-icon {
-      color: var(--uui-color-current);
+      color: var(--uui-color-interactive);
     }
 
     .rule-actions {
@@ -483,7 +483,7 @@ export class MerchelloEligibilityRuleBuilderElement extends UmbElementMixin(LitE
     }
 
     .info-message uui-icon {
-      color: var(--uui-color-current);
+      color: var(--uui-color-interactive);
     }
 
     .warning-message {

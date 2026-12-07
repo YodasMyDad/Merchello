@@ -1,4 +1,4 @@
-import { LitElement, html, css } from "@umbraco-cms/backoffice/external/lit";
+import { LitElement, html, css, nothing } from "@umbraco-cms/backoffice/external/lit";
 import { customElement, state } from "@umbraco-cms/backoffice/external/lit";
 import { UmbElementMixin } from "@umbraco-cms/backoffice/element-api";
 import { UMB_MODAL_MANAGER_CONTEXT, UMB_CONFIRM_MODAL } from "@umbraco-cms/backoffice/modal";
@@ -9,6 +9,8 @@ import type { ProductTypeDto } from "@product-types/types/product-types.types.js
 import { MerchelloApi } from "@api/merchello-api.js";
 import { MERCHELLO_PRODUCT_TYPE_MODAL } from "@product-types/modals/product-type-modal.token.js";
 import "@shared/components/merchello-empty-state.element.js";
+import { MERCHELLO_PERMISSIONS } from "@permissions/constants.js";
+import { MerchelloPermissionsController } from "@permissions/controllers/permissions.controller.js";
 import { collectionLayoutStyles } from "@shared/styles/collection-layout.styles.js";
 
 @customElement("merchello-product-types-list")
@@ -21,6 +23,7 @@ export class MerchelloProductTypesListElement extends UmbElementMixin(LitElement
 
   #modalManager?: UmbModalManagerContext;
   #notificationContext?: UmbNotificationContext;
+  #permissions = new MerchelloPermissionsController(this);
   #isConnected = false;
 
   constructor() {
@@ -152,7 +155,6 @@ export class MerchelloProductTypesListElement extends UmbElementMixin(LitElement
     this._deletingId = null;
 
     if (error) {
-      this._errorMessage = `Failed to delete product type: ${error.message}`;
       this.#notificationContext?.peek("danger", {
         data: { headline: "Failed to delete product type", message: error.message },
       });
@@ -208,9 +210,14 @@ export class MerchelloProductTypesListElement extends UmbElementMixin(LitElement
     `;
   }
 
-  private _renderProductTypeRow(productType: ProductTypeDto): unknown {
+  private _renderProductTypeRow(
+    productType: ProductTypeDto,
+    canWriteCatalog: boolean,
+    canDeleteCatalog: boolean
+  ): unknown {
     const isDeleting = this._deletingId === productType.id;
     const alias = productType.alias?.trim() ? productType.alias : "Not set";
+    const hasRowActions = canWriteCatalog || canDeleteCatalog;
 
     return html`
       <uui-table-row>
@@ -223,37 +230,57 @@ export class MerchelloProductTypesListElement extends UmbElementMixin(LitElement
         <uui-table-cell>
           <span class="type-alias">${alias}</span>
         </uui-table-cell>
-        <uui-table-cell class="actions-cell">
-          <uui-button
-            look="secondary"
-            compact
-            label=${`Edit ${productType.name}`}
-            @click=${() => this._handleEditProductType(productType)}>
-            Edit
-          </uui-button>
-          <uui-button
-            look="secondary"
-            color="danger"
-            compact
-            label=${`Delete ${productType.name}`}
-            ?disabled=${isDeleting}
-            @click=${() => this._handleDeleteProductType(productType)}>
-            ${isDeleting ? "Deleting..." : "Delete"}
-          </uui-button>
-        </uui-table-cell>
+        ${hasRowActions
+          ? html`
+              <uui-table-cell class="actions-cell">
+                ${canWriteCatalog
+                  ? html`
+                      <uui-button
+                        look="secondary"
+                        compact
+                        label=${`Edit ${productType.name}`}
+                        @click=${() => this._handleEditProductType(productType)}>
+                        Edit
+                      </uui-button>
+                    `
+                  : nothing}
+                ${canDeleteCatalog
+                  ? html`
+                      <uui-button
+                        look="secondary"
+                        color="danger"
+                        compact
+                        label=${`Delete ${productType.name}`}
+                        ?disabled=${isDeleting}
+                        @click=${() => this._handleDeleteProductType(productType)}>
+                        ${isDeleting ? "Deleting..." : "Delete"}
+                      </uui-button>
+                    `
+                  : nothing}
+              </uui-table-cell>
+            `
+          : nothing}
       </uui-table-row>
     `;
   }
 
   private _renderProductTypesTable(): unknown {
+    const canWriteCatalog = this.#permissions.has(MERCHELLO_PERMISSIONS.catalogWrite);
+    const canDeleteCatalog = this.#permissions.has(MERCHELLO_PERMISSIONS.catalogDelete);
+    const hasRowActions = canWriteCatalog || canDeleteCatalog;
+
     return html`
       <uui-table class="product-types-table">
         <uui-table-head>
           <uui-table-head-cell>Name</uui-table-head-cell>
           <uui-table-head-cell>Alias</uui-table-head-cell>
-          <uui-table-head-cell class="actions-header">Actions</uui-table-head-cell>
+          ${hasRowActions
+            ? html`<uui-table-head-cell class="actions-header">Actions</uui-table-head-cell>`
+            : nothing}
         </uui-table-head>
-        ${this._filteredProductTypes.map((productType) => this._renderProductTypeRow(productType))}
+        ${this._filteredProductTypes.map((productType) =>
+          this._renderProductTypeRow(productType, canWriteCatalog, canDeleteCatalog)
+        )}
       </uui-table>
     `;
   }
@@ -303,11 +330,15 @@ export class MerchelloProductTypesListElement extends UmbElementMixin(LitElement
                     : ""}
                 </uui-input>
               </div>
-              <div class="header-actions">
-                <uui-button look="primary" color="positive" label="Add product type" @click=${this._handleAddProductType}>
-                  Add Product Type
-                </uui-button>
-              </div>
+              ${this.#permissions.has(MERCHELLO_PERMISSIONS.catalogWrite)
+                ? html`
+                    <div class="header-actions">
+                      <uui-button look="primary" color="positive" label="Add product type" @click=${this._handleAddProductType}>
+                        Add Product Type
+                      </uui-button>
+                    </div>
+                  `
+                : nothing}
             </div>
           </div>
 

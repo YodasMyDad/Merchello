@@ -615,16 +615,34 @@ export class MerchelloPaymentPanelElement extends UmbElementMixin(LitElement) {
             : nothing}
 
           ${status != null && status.creditDue > 0
-            ? html`
-                <div class="overpaid-alert" role="status">
-                  <uui-icon name="icon-alert"></uui-icon>
-                  <span>
-                    This invoice has been overpaid by ${formatCurrency(status.creditDue, status.currencyCode, status.currencySymbol)}${isMultiCurrencyStatus && status.creditDueInStoreCurrency != null
-                      ? ` (≈ ${formatCurrency(status.creditDueInStoreCurrency, status.storeCurrencyCode, status.storeCurrencySymbol)})`
-                      : ""}. A refund is recommended.
-                  </span>
-                </div>
-              `
+            ? (() => {
+                const refundablePayment = this._payments.find(
+                  (p) => p.paymentType === PaymentType.Payment && p.isPaymentSuccessful && p.refundableAmount > 0,
+                );
+                return html`
+                  <div class="overpaid-alert" role="status">
+                    <uui-icon name="icon-alert"></uui-icon>
+                    <span class="overpaid-alert-text">
+                      This invoice has been overpaid by ${formatCurrency(status.creditDue, status.currencyCode, status.currencySymbol)}${isMultiCurrencyStatus && status.creditDueInStoreCurrency != null
+                        ? ` (≈ ${formatCurrency(status.creditDueInStoreCurrency, status.storeCurrencyCode, status.storeCurrencySymbol)})`
+                        : ""}. A refund is recommended.
+                    </span>
+                    ${this._canRefund && refundablePayment
+                      ? html`
+                          <uui-button
+                            look="primary"
+                            color="warning"
+                            compact
+                            label="Issue Refund"
+                            @click=${() => this._openRefundModal(refundablePayment)}
+                          >
+                            Issue Refund
+                          </uui-button>
+                        `
+                      : nothing}
+                  </div>
+                `;
+              })()
             : nothing}
 
           ${status
@@ -1004,6 +1022,20 @@ export class MerchelloPaymentPanelElement extends UmbElementMixin(LitElement) {
       grid-template-columns: 1fr auto auto;
       gap: var(--uui-size-space-3);
       align-items: start;
+    }
+
+    .overpaid-alert-text {
+      flex: 1;
+    }
+
+    @media (max-width: 900px) {
+      .payment-main {
+        grid-template-columns: 1fr;
+      }
+
+      .payment-amount-col {
+        align-items: flex-start;
+      }
     }
 
     .payment-info {

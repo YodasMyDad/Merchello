@@ -4,7 +4,7 @@ description: Configure Merchello store identity, currency lock, display settings
 
 # Store Settings & Modes
 
-All merchant-facing store settings live in **one place**; **Merchello > Settings** in the Umbraco backoffice (persisted in the database via `IMerchelloStoreSettingsService` and initially configured through the guided Setup Wizard). Infrastructure and deployment settings (headless flags, `InstallSeedData`, `DownloadTokenSecret`, cache/worker tuning) live separately in [`appsettings.json`](../getting-started/configuration-reference.md).
+All merchant-facing store settings live in **one place**: **Merchello > Configuration & Developer > Store Settings** in the Umbraco backoffice (persisted in the database via `IMerchelloStoreSettingsService` and initially configured through the guided Setup Wizard). Infrastructure and deployment settings (headless flags, `InstallSeedData`, `DownloadTokenSecret`, cache/worker tuning) live separately in [`appsettings.json`](../getting-started/configuration-reference.md).
 
 <div class="merch-gallery" markdown="1">
 <figure class="merch-shot" markdown="1">
@@ -71,7 +71,7 @@ Merchello adapts its backoffice UI to the complexity of your fulfilment model vi
 | Aspect | Simple Mode (Default for New Stores) | Advanced Mode |
 | --- | --- | --- |
 | **Best for** | Single-location stores fulfilling orders from one shop, studio, or warehouse | Multi-warehouse retailers, drop-ship stores, B2B/multi-vendor catalogs, or 3PL fulfilment |
-| **Backoffice tree** | Streamlined **Shipping** workspace (`Merchello.SimpleShipping.Workspace`); hides **Warehouses**, **Suppliers**, and **Fulfilment Providers** | Full tree with **Warehouses**, **Suppliers**, and **Fulfilment Providers** (ShipBob, Supplier Direct) |
+| **Backoffice sidebar** | **Logistics** shows the streamlined **Shipping** workspace (`Merchello.SimpleShipping.Workspace`); hides **Warehouses**, **Suppliers**, and **Fulfilment Providers** | **Logistics** shows **Warehouses** and **Suppliers**, plus **Fulfilment Providers** (ShipBob, Supplier Direct) under **Providers** |
 | **Warehouse handling** | One managed default warehouse (`DefaultWarehouseId`) maintained automatically behind the scenes | Unlimited warehouses with priority order, per-warehouse stock, service regions, and carrier markups |
 | **Checkout shipping labels** | Clean `"Shipping"` group label | Per-warehouse order groups and multi-origin split shipping |
 

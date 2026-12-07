@@ -515,16 +515,29 @@ export class MerchelloDataSyncImportWorkbenchElement extends UmbElementMixin(Lit
     const session = this._session;
     const health = session?.fileHealth;
 
+    const entitySelectOptions = [
+      { name: "Products & Media", value: String(DataSyncEntityType.Products), selected: this._entityType === DataSyncEntityType.Products },
+      { name: "Warehouse Inventory", value: String(DataSyncEntityType.Inventory), selected: this._entityType === DataSyncEntityType.Inventory },
+      { name: "Customers & Addresses", value: String(DataSyncEntityType.Customers), selected: this._entityType === DataSyncEntityType.Customers },
+      { name: "Historical Orders", value: String(DataSyncEntityType.Orders), selected: this._entityType === DataSyncEntityType.Orders },
+    ];
+
+    const adapterSelectOptions = [
+      { name: "Auto-detect (Recommended)", value: "", selected: this._adapterAlias === "" },
+      { name: "Shopify CSV (2025/2026 Native)", value: "shopify-csv", selected: this._adapterAlias === "shopify-csv" },
+      { name: "Merchello Extended CSV", value: "merchello-extended-csv", selected: this._adapterAlias === "merchello-extended-csv" },
+      { name: "Generic / Custom CSV", value: "generic-csv", selected: this._adapterAlias === "generic-csv" },
+    ];
+
     return html`
       <uui-box headline="Step 1: Upload CSV / TSV &amp; Pre-Flight File Health">
         <div class="upload-controls">
           <div class="control-group">
             <uui-label for="wb-entity">Entity type</uui-label>
-            <select
+            <uui-select
               id="wb-entity"
-              class="native-select"
-              aria-label="Select import entity type"
-              .value=${String(this._entityType)}
+              label="Select import entity type"
+              .options=${entitySelectOptions}
               @change=${(e: Event) => {
                 const next = Number((e.target as HTMLSelectElement).value) as DataSyncEntityType;
                 this._entityType = next;
@@ -532,20 +545,15 @@ export class MerchelloDataSyncImportWorkbenchElement extends UmbElementMixin(Lit
                   this._updateSession({ entityType: next });
                 }
               }}>
-              <option value=${DataSyncEntityType.Products}>Products &amp; Media</option>
-              <option value=${DataSyncEntityType.Inventory}>Warehouse Inventory</option>
-              <option value=${DataSyncEntityType.Customers}>Customers &amp; Addresses</option>
-              <option value=${DataSyncEntityType.Orders}>Historical Orders</option>
-            </select>
+            </uui-select>
           </div>
 
           <div class="control-group">
             <uui-label for="wb-adapter">Source format</uui-label>
-            <select
+            <uui-select
               id="wb-adapter"
-              class="native-select"
-              aria-label="Select source CSV adapter"
-              .value=${this._adapterAlias}
+              label="Select source CSV adapter"
+              .options=${adapterSelectOptions}
               @change=${(e: Event) => {
                 const next = (e.target as HTMLSelectElement).value;
                 this._adapterAlias = next;
@@ -553,11 +561,7 @@ export class MerchelloDataSyncImportWorkbenchElement extends UmbElementMixin(Lit
                   this._updateSession({ sourceAdapterAlias: next });
                 }
               }}>
-              <option value="">Auto-detect (Recommended)</option>
-              <option value="shopify-csv">Shopify CSV (2025/2026 Native)</option>
-              <option value="merchello-extended-csv">Merchello Extended CSV</option>
-              <option value="generic-csv">Generic / Custom CSV</option>
-            </select>
+            </uui-select>
           </div>
         </div>
 
@@ -590,6 +594,7 @@ export class MerchelloDataSyncImportWorkbenchElement extends UmbElementMixin(Lit
                 <uui-button
                   label="Choose CSV file"
                   look="primary"
+                  color="positive"
                   @click=${() => this._fileInput?.click()}>
                   Choose File
                 </uui-button>
@@ -738,61 +743,57 @@ export class MerchelloDataSyncImportWorkbenchElement extends UmbElementMixin(Lit
           : nothing}
 
         <div class="table-wrap">
-          <table class="clean-table">
-            <thead>
-              <tr>
-                <th>CSV Column Header</th>
-                <th>Sample Values</th>
-                <th>Match</th>
-                <th>Merchello Target Field</th>
-              </tr>
-            </thead>
-            <tbody>
-              ${session.columnMappings.map(
-                (m) => html`
-                  <tr>
-                    <td><strong>${m.sourceHeader}</strong></td>
-                    <td>
-                      <div class="sample-pills">
-                        ${m.sampleValues.length === 0
-                          ? html`<span class="muted">(empty)</span>`
-                          : m.sampleValues.map((sv) => html`<span class="sample-pill">${sv}</span>`)}
-                      </div>
-                    </td>
-                    <td>
-                      ${m.targetField
-                        ? html`<span class="status-badge ${m.confidence === "exact" ? "status-positive" : "status-info"}">${m.confidence}</span>`
-                        : html`<span class="status-badge status-default">ignored</span>`}
-                    </td>
-                    <td>
-                      <select
-                        class="native-select"
-                        aria-label="Target field for ${m.sourceHeader}"
-                        .value=${m.targetField ?? ""}
-                        ?disabled=${this._isUpdatingSession}
-                        @change=${(e: Event) =>
-                          this._handleMappingChange(m.sourceHeader, (e.target as HTMLSelectElement).value)}>
-                        <option value="">-- Ignore column --</option>
-                        ${Array.from(groups.entries()).map(
-                          ([groupName, fields]) => html`
-                            <optgroup label=${groupName}>
-                              ${fields.map(
-                                (f) => html`
-                                  <option value=${f.key} ?selected=${m.targetField === f.key}>
-                                    ${f.label}${f.required ? " *" : ""}
-                                  </option>
-                                `
-                              )}
-                            </optgroup>
-                          `
-                        )}
-                      </select>
-                    </td>
-                  </tr>
-                `
-              )}
-            </tbody>
-          </table>
+          <uui-table class="clean-table">
+            <uui-table-head>
+              <uui-table-head-cell>CSV Column Header</uui-table-head-cell>
+              <uui-table-head-cell>Sample Values</uui-table-head-cell>
+              <uui-table-head-cell>Match</uui-table-head-cell>
+              <uui-table-head-cell>Merchello Target Field</uui-table-head-cell>
+            </uui-table-head>
+            ${session.columnMappings.map(
+              (m) => html`
+                <uui-table-row>
+                  <uui-table-cell><strong>${m.sourceHeader}</strong></uui-table-cell>
+                  <uui-table-cell>
+                    <div class="sample-pills">
+                      ${m.sampleValues.length === 0
+                        ? html`<span class="muted">(empty)</span>`
+                        : m.sampleValues.map((sv) => html`<span class="sample-pill">${sv}</span>`)}
+                    </div>
+                  </uui-table-cell>
+                  <uui-table-cell>
+                    ${m.targetField
+                      ? html`<span class="status-badge ${m.confidence === "exact" ? "status-positive" : "status-info"}">${m.confidence}</span>`
+                      : html`<span class="status-badge status-default">ignored</span>`}
+                  </uui-table-cell>
+                  <uui-table-cell>
+                    <select
+                      class="native-select"
+                      aria-label="Target field for ${m.sourceHeader}"
+                      .value=${m.targetField ?? ""}
+                      ?disabled=${this._isUpdatingSession}
+                      @change=${(e: Event) =>
+                        this._handleMappingChange(m.sourceHeader, (e.target as HTMLSelectElement).value)}>
+                      <option value="">-- Ignore column --</option>
+                      ${Array.from(groups.entries()).map(
+                        ([groupName, fields]) => html`
+                          <optgroup label=${groupName}>
+                            ${fields.map(
+                              (f) => html`
+                                <option value=${f.key} ?selected=${m.targetField === f.key}>
+                                  ${f.label}${f.required ? " *" : ""}
+                                </option>
+                              `
+                            )}
+                          </optgroup>
+                        `
+                      )}
+                    </select>
+                  </uui-table-cell>
+                </uui-table-row>
+              `
+            )}
+          </uui-table>
         </div>
 
         <div class="step-footer">
@@ -932,16 +933,16 @@ export class MerchelloDataSyncImportWorkbenchElement extends UmbElementMixin(Lit
                   <table class="clean-table grid-table">
                     <thead>
                       <tr>
-                        <th>Row</th>
-                        ${this._gridPage.columns.slice(0, 12).map((col) => html`<th>${col}</th>`)}
+                        <th class="sticky-col">Row</th>
+                        ${this._gridPage.columns.map((col) => html`<th>${col}</th>`)}
                       </tr>
                     </thead>
                     <tbody>
                       ${this._gridPage.items.map(
                         (row) => html`
                           <tr class="row-${row.status}">
-                            <td class="row-num-cell">${row.rowNumber}</td>
-                            ${this._gridPage!.columns.slice(0, 12).map((col) => {
+                            <td class="row-num-cell sticky-col">${row.rowNumber}</td>
+                            ${this._gridPage!.columns.map((col) => {
                               const editKey = `${row.rowNumber}::${col}`;
                               const pending = this._pendingCellEdits.get(editKey);
                               const cellValue = pending ? (pending.value ?? "") : (row.values[col] ?? "");
@@ -1002,14 +1003,19 @@ export class MerchelloDataSyncImportWorkbenchElement extends UmbElementMixin(Lit
           <uui-button label="Back to Column Mapping" look="secondary" @click=${() => this._goToStep(2)}>
             &larr; Back to Mapping
           </uui-button>
-          <uui-button
-            label="Continue to Dry-Run Diff Preview"
-            look="primary"
-            color="positive"
-            ?disabled=${this._isUpdatingSession}
-            @click=${() => this._goToStep(4)}>
-            Preview Dry-Run Diff &rarr;
-          </uui-button>
+          <div class="step-footer-right">
+            ${this._pendingCellEdits.size > 0
+              ? html`<span class="pending-edits-note">Save ${this._pendingCellEdits.size} pending cell edit(s) before previewing diff</span>`
+              : nothing}
+            <uui-button
+              label="Continue to Dry-Run Diff Preview"
+              look="primary"
+              color="positive"
+              ?disabled=${this._isUpdatingSession || this._pendingCellEdits.size > 0}
+              @click=${() => this._goToStep(4)}>
+              Preview Dry-Run Diff &rarr;
+            </uui-button>
+          </div>
         </div>
       </uui-box>
     `;
@@ -1346,32 +1352,28 @@ export class MerchelloDataSyncImportWorkbenchElement extends UmbElementMixin(Lit
                 ? html`
                     <h4>Product URL Preservation Preview</h4>
                     <div class="table-wrap">
-                      <table class="clean-table">
-                        <thead>
-                          <tr>
-                            <th>Handle</th>
-                            <th>Source Shopify URL</th>
-                            <th>Merchello URL</th>
-                            <th>SEO Redirect</th>
-                          </tr>
-                        </thead>
-                        <tbody>
-                          ${preview.sampleUrlPreviews.map(
-                            (u) => html`
-                              <tr>
-                                <td>${u.handle}</td>
-                                <td><code>${u.sourceUrl}</code></td>
-                                <td><code>${u.targetUrl}</code></td>
-                                <td>
-                                  ${u.sourceUrl === u.targetUrl
-                                    ? html`<uui-tag color="positive" look="primary">Exact Match</uui-tag>`
-                                    : html`<span class="status-badge status-warning">301 CSV Generated</span>`}
-                                </td>
-                              </tr>
-                            `
-                          )}
-                        </tbody>
-                      </table>
+                      <uui-table class="clean-table">
+                        <uui-table-head>
+                          <uui-table-head-cell>Handle</uui-table-head-cell>
+                          <uui-table-head-cell>Source Shopify URL</uui-table-head-cell>
+                          <uui-table-head-cell>Merchello URL</uui-table-head-cell>
+                          <uui-table-head-cell>SEO Redirect</uui-table-head-cell>
+                        </uui-table-head>
+                        ${preview.sampleUrlPreviews.map(
+                          (u) => html`
+                            <uui-table-row>
+                              <uui-table-cell>${u.handle}</uui-table-cell>
+                              <uui-table-cell><code>${u.sourceUrl}</code></uui-table-cell>
+                              <uui-table-cell><code>${u.targetUrl}</code></uui-table-cell>
+                              <uui-table-cell>
+                                ${u.sourceUrl === u.targetUrl
+                                  ? html`<uui-tag color="positive" look="primary">Exact Match</uui-tag>`
+                                  : html`<span class="status-badge status-warning">301 CSV Generated</span>`}
+                              </uui-table-cell>
+                            </uui-table-row>
+                          `
+                        )}
+                      </uui-table>
                     </div>
                   `
                 : nothing}
@@ -1380,28 +1382,24 @@ export class MerchelloDataSyncImportWorkbenchElement extends UmbElementMixin(Lit
                 ? html`
                     <h4>Gross &rarr; Net Price Conversion Preview</h4>
                     <div class="table-wrap">
-                      <table class="clean-table">
-                        <thead>
-                          <tr>
-                            <th>SKU</th>
-                            <th>CSV Price (Gross)</th>
-                            <th>Tax Rate</th>
-                            <th>Stored Merchello Price (NET)</th>
-                          </tr>
-                        </thead>
-                        <tbody>
-                          ${preview.samplePricePreviews.map(
-                            (p) => html`
-                              <tr>
-                                <td>${p.sku}</td>
-                                <td>${formatCurrency(p.sourcePrice)}</td>
-                                <td>${formatNumber(p.taxRatePercent, 1)}%</td>
-                                <td><strong>${formatCurrency(p.storedNetPrice)}</strong></td>
-                              </tr>
-                            `
-                          )}
-                        </tbody>
-                      </table>
+                      <uui-table class="clean-table">
+                        <uui-table-head>
+                          <uui-table-head-cell>SKU</uui-table-head-cell>
+                          <uui-table-head-cell>CSV Price (Gross)</uui-table-head-cell>
+                          <uui-table-head-cell>Tax Rate</uui-table-head-cell>
+                          <uui-table-head-cell>Stored Merchello Price (NET)</uui-table-head-cell>
+                        </uui-table-head>
+                        ${preview.samplePricePreviews.map(
+                          (p) => html`
+                            <uui-table-row>
+                              <uui-table-cell>${p.sku}</uui-table-cell>
+                              <uui-table-cell>${formatCurrency(p.sourcePrice)}</uui-table-cell>
+                              <uui-table-cell>${formatNumber(p.taxRatePercent, 1)}%</uui-table-cell>
+                              <uui-table-cell><strong>${formatCurrency(p.storedNetPrice)}</strong></uui-table-cell>
+                            </uui-table-row>
+                          `
+                        )}
+                      </uui-table>
                     </div>
                   `
                 : nothing}
@@ -1940,7 +1938,7 @@ export class MerchelloDataSyncImportWorkbenchElement extends UmbElementMixin(Lit
     }
 
     .status-warning {
-      background: #8a6500;
+      background: var(--merchello-color-warning-status-background, #8a6500);
       color: #ffffff;
     }
 
@@ -1964,7 +1962,7 @@ export class MerchelloDataSyncImportWorkbenchElement extends UmbElementMixin(Lit
     }
 
     .text-warn {
-      color: #8a6500;
+      color: var(--merchello-color-warning-status-background, #8a6500);
     }
 
     .text-err {
@@ -1981,13 +1979,36 @@ export class MerchelloDataSyncImportWorkbenchElement extends UmbElementMixin(Lit
       margin: 0 0 var(--uui-size-space-3) 0;
     }
 
+    .sticky-col {
+      position: sticky;
+      left: 0;
+      z-index: 2;
+      background: var(--uui-color-surface);
+      border-right: 1px solid var(--uui-color-border);
+    }
+
     .step-footer {
       display: flex;
       justify-content: space-between;
       align-items: center;
+      gap: var(--uui-size-space-3);
+      flex-wrap: wrap;
       margin-top: var(--uui-size-space-4);
       padding-top: var(--uui-size-space-3);
       border-top: 1px solid var(--uui-color-border);
+    }
+
+    .step-footer-right {
+      display: flex;
+      align-items: center;
+      gap: var(--uui-size-space-3);
+      flex-wrap: wrap;
+    }
+
+    .pending-edits-note {
+      font-size: var(--uui-type-small-size);
+      color: var(--merchello-color-warning-status-background, #8a6500);
+      font-weight: 500;
     }
 
     .pager {

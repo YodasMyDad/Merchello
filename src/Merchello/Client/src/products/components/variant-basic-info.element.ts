@@ -3,6 +3,7 @@ import { customElement, property } from "@umbraco-cms/backoffice/external/lit";
 import { UmbElementMixin } from "@umbraco-cms/backoffice/element-api";
 import type { UmbPropertyDatasetElement, UmbPropertyValueData } from "@umbraco-cms/backoffice/property";
 import type { ProductVariantDto } from "@products/types/product.types.js";
+import { formatCurrency, formatNumber } from "@shared/utils/formatting.js";
 
 /**
  * Shared component for editing variant basic info fields.
@@ -97,6 +98,28 @@ export class MerchelloVariantBasicInfoElement extends UmbElementMixin(LitElement
     this._dispatchVariantChange(updated);
   }
 
+  private _renderMarginSummary(): unknown {
+    const price = this.formData.price ?? 0;
+    const cost = this.formData.costOfGoods ?? 0;
+    if (price <= 0 || cost <= 0) return nothing;
+
+    const profit = price - cost;
+    const marginPercent = (profit / price) * 100;
+    const isNegative = profit < 0;
+
+    return html`
+      <div class="margin-summary ${isNegative ? "negative" : ""}">
+        <span>
+          <strong>Profit:</strong> ${formatCurrency(profit)}
+        </span>
+        <span class="margin-divider" aria-hidden="true">·</span>
+        <span>
+          <strong>Margin:</strong> ${formatNumber(marginPercent, 1)}%
+        </span>
+      </div>
+    `;
+  }
+
   override render() {
     const errorMessages = Object.values(this.fieldErrors).filter((error): error is string => !!error);
 
@@ -177,6 +200,8 @@ export class MerchelloVariantBasicInfoElement extends UmbElementMixin(LitElement
             .config=${[{ alias: "min", value: 0 }, { alias: "step", value: 0.01 }]}>
           </umb-property>
 
+          ${this._renderMarginSummary()}
+
           <umb-property
             alias="onSale"
             label="On Sale"
@@ -237,6 +262,28 @@ export class MerchelloVariantBasicInfoElement extends UmbElementMixin(LitElement
     umb-property uui-input,
     umb-property uui-textarea {
       width: 100%;
+    }
+
+    .margin-summary {
+      display: flex;
+      align-items: center;
+      gap: var(--uui-size-space-2);
+      padding: var(--uui-size-space-2) var(--uui-size-space-3);
+      margin-bottom: var(--uui-size-space-4);
+      border-radius: var(--uui-border-radius);
+      background: var(--uui-color-surface-alt);
+      font-size: var(--uui-type-small-size);
+      color: var(--uui-color-text);
+      font-variant-numeric: tabular-nums;
+    }
+
+    .margin-summary.negative {
+      background: color-mix(in srgb, var(--uui-color-danger) 10%, var(--uui-color-surface));
+      color: var(--uui-color-danger);
+    }
+
+    .margin-divider {
+      color: var(--uui-color-text-alt);
     }
   `;
 }

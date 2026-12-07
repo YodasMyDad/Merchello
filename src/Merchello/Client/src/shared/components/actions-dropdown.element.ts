@@ -16,6 +16,8 @@ import type { ActionDto } from "@shared/types/action.types.js";
 // Deduplicate and cache action lists per user + category for the current session
 const actionsCache = new Map<string, Promise<ActionDto[]>>();
 let lastCacheUserScope: string | null = null;
+// Track the single currently-open actions dropdown so opening another closes the previous one
+let activeActionsDropdown: MerchelloActionsDropdownElement | null = null;
 
 function getCacheScope(): string {
   return getCurrentPermissionsUserId() ?? "anon";
@@ -93,6 +95,9 @@ export class MerchelloActionsDropdownElement extends UmbElementMixin(LitElement)
 
   override disconnectedCallback(): void {
     super.disconnectedCallback();
+    if (activeActionsDropdown === this) {
+      activeActionsDropdown = null;
+    }
     document.removeEventListener("click", this._handleOutsideClick);
     document.removeEventListener("keydown", this._handleKeyDown);
     window.removeEventListener("scroll", this._handleViewportChange, true);
@@ -144,6 +149,10 @@ export class MerchelloActionsDropdownElement extends UmbElementMixin(LitElement)
   }
 
   private _openDropdown(): void {
+    if (activeActionsDropdown && activeActionsDropdown !== this) {
+      activeActionsDropdown._closeDropdown();
+    }
+    activeActionsDropdown = this;
     this._isOpen = true;
     this.updateComplete.then(() => {
       this._positionDropdown();
@@ -151,6 +160,9 @@ export class MerchelloActionsDropdownElement extends UmbElementMixin(LitElement)
   }
 
   private _closeDropdown(): void {
+    if (activeActionsDropdown === this) {
+      activeActionsDropdown = null;
+    }
     this._isOpen = false;
   }
 

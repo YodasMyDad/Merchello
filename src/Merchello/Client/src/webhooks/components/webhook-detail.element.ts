@@ -25,6 +25,8 @@ import { MERCHELLO_DELIVERY_DETAIL_MODAL } from "@webhooks/modals/delivery-detai
 import { MERCHELLO_WEBHOOK_INTEGRATION_GUIDE_MODAL } from "@webhooks/modals/webhook-integration-guide-modal.token.js";
 import "@shared/components/pagination.element.js";
 import "@shared/components/merchello-empty-state.element.js";
+import { MERCHELLO_PERMISSIONS } from "@permissions/constants.js";
+import { MerchelloPermissionsController } from "@permissions/controllers/permissions.controller.js";
 
 @customElement("merchello-webhook-detail")
 export class MerchelloWebhookDetailElement extends UmbElementMixin(LitElement) {
@@ -47,6 +49,7 @@ export class MerchelloWebhookDetailElement extends UmbElementMixin(LitElement) {
   #workspaceContext?: MerchelloWebhooksWorkspaceContext;
   #notificationContext?: UmbNotificationContext;
   #modalManager?: UmbModalManagerContext;
+  #permissions = new MerchelloPermissionsController(this);
   #isConnected = false;
   #loadDeliveriesRequestId = 0;
 
@@ -405,18 +408,22 @@ export class MerchelloWebhookDetailElement extends UmbElementMixin(LitElement) {
             <uui-icon name="icon-book-alt"></uui-icon>
             Integration Guide
           </uui-button>
-          <uui-button look="secondary" label="Test" @click=${this._handleTest}>
-            <uui-icon name="icon-flash"></uui-icon>
-            Test
-          </uui-button>
-          <uui-button look="secondary" label="Edit" @click=${this._handleEdit}>
-            <uui-icon name="icon-edit"></uui-icon>
-            Edit
-          </uui-button>
-          <uui-button look="secondary" color="danger" label="Delete" @click=${this._handleDelete}>
-            <uui-icon name="icon-trash"></uui-icon>
-            Delete
-          </uui-button>
+          ${this.#permissions.has(MERCHELLO_PERMISSIONS.settingsWrite)
+            ? html`
+                <uui-button look="secondary" label="Test" @click=${this._handleTest}>
+                  <uui-icon name="icon-flash"></uui-icon>
+                  Test
+                </uui-button>
+                <uui-button look="secondary" label="Edit" @click=${this._handleEdit}>
+                  <uui-icon name="icon-edit"></uui-icon>
+                  Edit
+                </uui-button>
+                <uui-button look="secondary" color="danger" label="Delete" @click=${this._handleDelete}>
+                  <uui-icon name="icon-trash"></uui-icon>
+                  Delete
+                </uui-button>
+              `
+            : nothing}
         </div>
       </div>
     `;
@@ -474,7 +481,7 @@ export class MerchelloWebhookDetailElement extends UmbElementMixin(LitElement) {
                           label=${this._showSecret ? "Hide" : "Show"}
                           ?disabled=${!hasSecret}
                           @click=${this._toggleSecretVisibility}>
-                          <uui-icon name=${this._showSecret ? "icon-eye" : "icon-eye-slash"}></uui-icon>
+                          <uui-icon name=${this._showSecret ? "icon-eye-slash" : "icon-eye"}></uui-icon>
                         </uui-button>
                         <uui-button
                           look="secondary"
@@ -484,14 +491,18 @@ export class MerchelloWebhookDetailElement extends UmbElementMixin(LitElement) {
                           @click=${() => this._copySecret(activeSecret)}>
                           <uui-icon name="icon-documents"></uui-icon>
                         </uui-button>
-                        <uui-button
-                          look="secondary"
-                          compact
-                          label="Regenerate"
-                          ?disabled=${this._isRegenerating}
-                          @click=${this._handleRegenerateSecret}>
-                          <uui-icon name="icon-refresh"></uui-icon>
-                        </uui-button>
+                        ${this.#permissions.has(MERCHELLO_PERMISSIONS.settingsWrite)
+                          ? html`
+                              <uui-button
+                                look="secondary"
+                                compact
+                                label="Regenerate"
+                                ?disabled=${this._isRegenerating}
+                                @click=${this._handleRegenerateSecret}>
+                                <uui-icon name="icon-refresh"></uui-icon>
+                              </uui-button>
+                            `
+                          : nothing}
                       </div>
                       ${!hasSecret
                         ? html`<span class="secret-hint">Hidden for security. Regenerate to issue and view a new signing secret.</span>`
@@ -592,7 +603,7 @@ export class MerchelloWebhookDetailElement extends UmbElementMixin(LitElement) {
               }}>
               <uui-icon name="icon-eye"></uui-icon>
             </uui-button>
-            ${canRetry
+            ${canRetry && this.#permissions.has(MERCHELLO_PERMISSIONS.settingsWrite)
               ? html`
                   <uui-button
                     look="secondary"

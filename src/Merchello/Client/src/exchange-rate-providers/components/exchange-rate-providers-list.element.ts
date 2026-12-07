@@ -11,6 +11,8 @@ import { formatNumber } from "@shared/utils/formatting.js";
 import type { ExchangeRateProviderDto, ExchangeRateSnapshotDto } from '@exchange-rate-providers/types/exchange-rate-providers.types.js';
 import { MERCHELLO_EXCHANGE_RATE_PROVIDER_CONFIG_MODAL } from "@exchange-rate-providers/modals/exchange-rate-provider-config-modal.token.js";
 import { MERCHELLO_TEST_EXCHANGE_RATE_PROVIDER_MODAL } from "@exchange-rate-providers/modals/test-provider-modal.token.js";
+import { MERCHELLO_PERMISSIONS } from "@permissions/constants.js";
+import { MerchelloPermissionsController } from "@permissions/controllers/permissions.controller.js";
 import { collectionLayoutStyles } from "@shared/styles/collection-layout.styles.js";
 
 @customElement("merchello-exchange-rate-providers-list")
@@ -26,6 +28,7 @@ export class MerchelloExchangeRateProvidersListElement extends UmbElementMixin(L
 
   #modalManager?: UmbModalManagerContext;
   #notificationContext?: UmbNotificationContext;
+  #permissions = new MerchelloPermissionsController(this);
   #isConnected = false;
 
   constructor() {
@@ -170,16 +173,20 @@ export class MerchelloExchangeRateProvidersListElement extends UmbElementMixin(L
 
     return html`
       <uui-box headline="Exchange Rate Status">
-        <uui-button
-          slot="header-actions"
-          look="secondary"
-          label="Refresh Now"
-          ?disabled=${this._isRefreshing || !activeProvider}
-          @click=${this._refreshRates}
-        >
-          ${this._isRefreshing ? html`<uui-loader-circle></uui-loader-circle>` : html`<uui-icon name="icon-sync"></uui-icon>`}
-          <span>${this._isRefreshing ? "Refreshing..." : "Refresh Now"}</span>
-        </uui-button>
+        ${this.#permissions.has(MERCHELLO_PERMISSIONS.providersManage)
+          ? html`
+              <uui-button
+                slot="header-actions"
+                look="secondary"
+                label="Refresh Now"
+                ?disabled=${this._isRefreshing || !activeProvider}
+                @click=${this._refreshRates}
+              >
+                ${this._isRefreshing ? html`<uui-loader-circle></uui-loader-circle>` : html`<uui-icon name="icon-sync"></uui-icon>`}
+                <span>${this._isRefreshing ? "Refreshing..." : "Refresh Now"}</span>
+              </uui-button>
+            `
+          : nothing}
 
         <div class="status-grid">
           <div class="status-card">
@@ -301,6 +308,8 @@ export class MerchelloExchangeRateProvidersListElement extends UmbElementMixin(L
   }
 
   private _renderProvider(provider: ExchangeRateProviderDto): unknown {
+    const canManage = this.#permissions.has(MERCHELLO_PERMISSIONS.providersManage);
+
     return html`
       <div class="provider-card ${provider.isActive ? 'active' : ''}">
         <div class="provider-main">
@@ -322,31 +331,39 @@ export class MerchelloExchangeRateProvidersListElement extends UmbElementMixin(L
           <div class="provider-actions">
             ${provider.isActive
               ? html`<span class="active-badge"><uui-icon name="icon-check"></uui-icon> Active</span>`
-              : html`
+              : canManage
+                ? html`
+                    <uui-button
+                      look="secondary"
+                      label="Set Active"
+                      @click=${() => this._activateProvider(provider)}
+                    >
+                      Set Active
+                    </uui-button>
+                  `
+                : nothing}
+            ${canManage
+              ? html`
                   <uui-button
                     look="secondary"
-                    label="Set Active"
-                    @click=${() => this._activateProvider(provider)}
+                    label="Test ${provider.displayName}"
+                    title="Test this provider"
+                    @click=${() => this._openTestModal(provider)}
                   >
-                    Set Active
+                    <uui-icon name="icon-lab"></uui-icon>
+                    Test
                   </uui-button>
-                `}
-            <uui-button
-              look="secondary"
-              label="Test ${provider.displayName}"
-              title="Test this provider"
-              @click=${() => this._openTestModal(provider)}
-            >
-              <uui-icon name="icon-lab"></uui-icon>
-            </uui-button>
-            <uui-button
-              look="secondary"
-              label="Configure ${provider.displayName}"
-              title="Configure this provider"
-              @click=${() => this._openConfigModal(provider)}
-            >
-              <uui-icon name="icon-settings"></uui-icon>
-            </uui-button>
+                  <uui-button
+                    look="secondary"
+                    label="Configure ${provider.displayName}"
+                    title="Configure this provider"
+                    @click=${() => this._openConfigModal(provider)}
+                  >
+                    <uui-icon name="icon-settings"></uui-icon>
+                    Configure
+                  </uui-button>
+                `
+              : nothing}
           </div>
         </div>
 

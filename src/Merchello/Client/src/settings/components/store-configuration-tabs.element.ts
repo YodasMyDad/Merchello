@@ -28,6 +28,9 @@ import type {
 } from "@settings/types/store-configuration.types.js";
 import "@umbraco-cms/backoffice/tiptap";
 import "@settings/components/ucp-flow-tester.element.js";
+import { MERCHELLO_PERMISSIONS } from "@permissions/constants.js";
+import { MerchelloPermissionsController } from "@permissions/controllers/permissions.controller.js";
+import { MerchelloSaveShortcutController } from "@shared/controllers/save-shortcut.controller.js";
 
 type CheckoutColorField = "headerBackgroundColor" | "primaryColor" | "accentColor" | "backgroundColor" | "textColor" | "errorColor";
 type EmailThemeColorField = "primaryColor" | "textColor" | "backgroundColor" | "secondaryTextColor" | "contentBackgroundColor";
@@ -64,6 +67,8 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
   @state()
   private _isSaving = false;
 
+  #permissions = new MerchelloPermissionsController(this);
+
   @state()
   private _errorMessage: string | null = null;
 
@@ -91,6 +96,13 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
 
   constructor() {
     super();
+    new MerchelloSaveShortcutController(this, {
+      onSave: () => this._handleSave(),
+      canSave: () =>
+        Boolean(this._configuration) &&
+        !this._isSaving &&
+        this.#permissions.has(MERCHELLO_PERMISSIONS.settingsWrite),
+    });
     this.consumeContext(UMB_NOTIFICATION_CONTEXT, (context) => {
       this.#notificationContext = context;
     });
@@ -602,6 +614,9 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
       <umb-property-layout .label=${label} .description=${description ?? ""}>
         <div slot="editor" class="color-picker-field">
           <uui-color-picker .label=${label} .value=${value} @change=${onChange}></uui-color-picker>
+          ${value
+            ? html`<code class="color-hex-value">${value}</code>`
+            : html`<span class="color-hex-empty">Not set</span>`}
           ${allowClear && value && onClear
             ? html`
                 <uui-button
@@ -1040,14 +1055,26 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
                 : "Full access to Warehouses, Suppliers, multi-warehouse stock routing, and 3PL Fulfilment Providers."}
             </p>
           </div>
-          <uui-button
-            look="secondary"
-            label=${isSimple ? "Upgrade to Multi-Warehouse / Enterprise" : "Switch to Simple Mode"}
-            .state=${this._isSwitchingMode ? "waiting" : undefined}
-            ?disabled=${this._isSwitchingMode}
-            @click=${() => this._handleSwitchStoreMode(isSimple ? "advanced" : "simple")}>
-            ${isSimple ? "Upgrade to Enterprise" : "Switch to Simple Mode"}
-          </uui-button>
+          ${this.#permissions.has(MERCHELLO_PERMISSIONS.settingsWrite)
+            ? html`
+                <div class="store-mode-actions">
+                  <uui-button
+                    look="secondary"
+                    label="Open Overview & Setup"
+                    href="section/merchello/dashboard/overview">
+                    Overview &amp; Setup
+                  </uui-button>
+                  <uui-button
+                    look="secondary"
+                    label=${isSimple ? "Upgrade to Multi-Warehouse / Enterprise" : "Switch to Simple Mode"}
+                    .state=${this._isSwitchingMode ? "waiting" : undefined}
+                    ?disabled=${this._isSwitchingMode}
+                    @click=${() => this._handleSwitchStoreMode(isSimple ? "advanced" : "simple")}>
+                    ${isSimple ? "Upgrade to Enterprise" : "Switch to Simple Mode"}
+                  </uui-button>
+                </div>
+              `
+            : nothing}
         </div>
       </uui-box>
 
@@ -1361,18 +1388,22 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
             description="Show a terms and conditions checkbox before payment."
             property-editor-ui-alias="Umb.PropertyEditorUi.Toggle">
           </umb-property>
-          <umb-property
-            alias="orderTermsCheckboxText"
-            label="Order Terms Checkbox Text"
-            description="Text next to the terms checkbox. Use {terms:Link Text} and {privacy:Link Text} to insert policy links."
-            property-editor-ui-alias="Umb.PropertyEditorUi.TextArea">
-          </umb-property>
-          <umb-property
-            alias="orderTermsCheckboxRequired"
-            label="Order Terms Checkbox Required"
-            description="Require customers to accept terms before completing payment."
-            property-editor-ui-alias="Umb.PropertyEditorUi.Toggle">
-          </umb-property>
+          ${configuration.checkout.orderTerms.showCheckbox
+            ? html`
+                <umb-property
+                  alias="orderTermsCheckboxText"
+                  label="Order Terms Checkbox Text"
+                  description="Text next to the terms checkbox. Use {terms:Link Text} and {privacy:Link Text} to insert policy links."
+                  property-editor-ui-alias="Umb.PropertyEditorUi.TextArea">
+                </umb-property>
+                <umb-property
+                  alias="orderTermsCheckboxRequired"
+                  label="Order Terms Checkbox Required"
+                  description="Require customers to accept terms before completing payment."
+                  property-editor-ui-alias="Umb.PropertyEditorUi.Toggle">
+                </umb-property>
+              `
+            : nothing}
         </umb-property-dataset>
       </uui-box>
 
@@ -1542,9 +1573,13 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
 
       </umb-property-dataset>
 
-      <uui-box .headline=${this._t("merchello_settingsUcpFlowTesterHeadline", "UCP Flow Tester")}>
-        <merchello-ucp-flow-tester></merchello-ucp-flow-tester>
-      </uui-box>
+      ${this.#permissions.has(MERCHELLO_PERMISSIONS.providersManage)
+        ? html`
+            <uui-box .headline=${this._t("merchello_settingsUcpFlowTesterHeadline", "UCP Flow Tester")}>
+              <merchello-ucp-flow-tester></merchello-ucp-flow-tester>
+            </uui-box>
+          `
+        : nothing}
 
     `;
   }
@@ -1657,6 +1692,28 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
       width: 280px;
       max-width: 100%;
       flex: 0 0 auto;
+    }
+
+    .color-hex-value {
+      font-family: var(--uui-font-monospace, monospace);
+      font-size: var(--uui-type-small-size);
+      padding: 2px 8px;
+      border-radius: var(--uui-border-radius);
+      background: var(--uui-color-surface-alt);
+      border: 1px solid var(--uui-color-border);
+      color: var(--uui-color-text);
+    }
+
+    .color-hex-empty {
+      font-size: var(--uui-type-small-size);
+      color: var(--uui-color-text-alt);
+    }
+
+    .store-mode-actions {
+      display: flex;
+      align-items: center;
+      gap: var(--uui-size-space-2);
+      flex-wrap: wrap;
     }
 
     .loading {

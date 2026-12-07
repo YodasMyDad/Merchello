@@ -5,6 +5,10 @@ import { css } from "@umbraco-cms/backoffice/external/lit";
  * Import and spread into component styles: `static styles = [badgeStyles, css\`...\`]`
  */
 export const badgeStyles = css`
+  :host {
+    --merchello-color-warning-status-background: #8a6500;
+  }
+
   .badge {
     display: inline-flex;
     align-items: center;

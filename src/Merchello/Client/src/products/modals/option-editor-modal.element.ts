@@ -3,8 +3,6 @@ import { customElement, state } from "@umbraco-cms/backoffice/external/lit";
 import { UmbModalBaseElement, UMB_MODAL_MANAGER_CONTEXT, UMB_CONFIRM_MODAL } from "@umbraco-cms/backoffice/modal";
 import { UmbSorterController } from "@umbraco-cms/backoffice/sorter";
 import type { UmbModalManagerContext } from "@umbraco-cms/backoffice/modal";
-import { UMB_NOTIFICATION_CONTEXT } from "@umbraco-cms/backoffice/notification";
-import type { UmbNotificationContext } from "@umbraco-cms/backoffice/notification";
 import { UMB_MEDIA_PICKER_MODAL, UmbMediaPickerInputContext } from "@umbraco-cms/backoffice/media";
 import type { UmbPropertyDatasetElement, UmbPropertyValueData } from "@umbraco-cms/backoffice/property";
 import type { UmbPropertyEditorConfig } from "@umbraco-cms/backoffice/property-editor";
@@ -34,7 +32,6 @@ export class MerchelloOptionEditorModalElement extends UmbModalBaseElement<
   @state() private _originalIsVariant = false;
   @state() private _hasAttemptedSave = false;
 
-  #notificationContext?: UmbNotificationContext;
   #modalManager?: UmbModalManagerContext;
   #isConnected = false;
 
@@ -56,9 +53,6 @@ export class MerchelloOptionEditorModalElement extends UmbModalBaseElement<
     // Provides UMB_PICKER_INPUT_CONTEXT on this element, enabling the media picker
     // modal's interaction memory (remembers last navigated folder between opens).
     new UmbMediaPickerInputContext(this);
-    this.consumeContext(UMB_NOTIFICATION_CONTEXT, (context) => {
-      this.#notificationContext = context;
-    });
     this.consumeContext(UMB_MODAL_MANAGER_CONTEXT, (context) => {
       this.#modalManager = context;
     });
@@ -68,12 +62,31 @@ export class MerchelloOptionEditorModalElement extends UmbModalBaseElement<
     super.connectedCallback();
     this.#isConnected = true;
     if (this.data?.option) {
+      const configuredTypes = this.data?.settings?.optionTypeAliases ?? [];
+      let normalizedType = this.data.option.optionTypeAlias ?? "";
+      // Gracefully map legacy US/UK spelling alias (e.g. "color" -> "colour") when configured
+      if (
+        normalizedType &&
+        !configuredTypes.includes(normalizedType) &&
+        normalizedType.toLowerCase() === "color" &&
+        configuredTypes.includes("colour")
+      ) {
+        normalizedType = "colour";
+      }
+
       this._formData = {
         ...this.data.option,
+        optionTypeAlias: normalizedType,
+        isVariant: this.data.isDigitalProduct ? false : this.data.option.isVariant,
         isMultiSelect: this.data.option.isMultiSelect ?? !this.data.option.isVariant,
         isRequired: this.data.option.isVariant ? false : (this.data.option.isRequired ?? false),
       };
       this._originalIsVariant = this.data.option.isVariant;
+    } else if (this.data?.isDigitalProduct) {
+      this._formData = {
+        ...this._formData,
+        isVariant: false,
+      };
     }
     this.#valueSorter.setModel(this._formData.values ?? []);
   }
@@ -113,7 +126,11 @@ export class MerchelloOptionEditorModalElement extends UmbModalBaseElement<
   }
 
   private _getOptionTypePropertyConfig(): UmbPropertyEditorConfig {
-    const typeAliases = this.data?.settings?.optionTypeAliases ?? [];
+    const typeAliases = [...(this.data?.settings?.optionTypeAliases ?? [])];
+    const currentType = this._formData.optionTypeAlias;
+    if (currentType && !typeAliases.includes(currentType)) {
+      typeAliases.unshift(currentType);
+    }
     return [
       {
         alias: "items",
@@ -156,7 +173,9 @@ export class MerchelloOptionEditorModalElement extends UmbModalBaseElement<
   private _handleOptionDetailsDatasetChange(e: Event): void {
     const dataset = e.target as UmbPropertyDatasetElement;
     const values = this._toPropertyValueMap(dataset.value ?? []);
-    const isVariant = this._getBooleanFromPropertyValue(values.isVariant, false);
+    const isVariant = this.data?.isDigitalProduct
+      ? false
+      : this._getBooleanFromPropertyValue(values.isVariant, false);
 
     this._formData = {
       ...this._formData,
@@ -213,7 +232,6 @@ export class MerchelloOptionEditorModalElement extends UmbModalBaseElement<
         values: this._formData.values || [],
       },
     };
-    this.#notificationContext?.peek("positive", { data: { headline: "Option saved", message: `"${this._formData.name}" has been saved` } });
     this.modalContext?.submit();
   }
 
@@ -411,7 +429,10 @@ export class MerchelloOptionEditorModalElement extends UmbModalBaseElement<
                       step="0.01"
                       .value=${String(value.priceAdjustment)}
                       placeholder="0.00"
-                      @input=${(e: Event) => this._updateValue(index, "priceAdjustment", parseFloat((e.target as HTMLInputElement).value) || 0)}>
+                      @change=${(e: Event) => {
+                        const parsed = parseFloat((e.target as HTMLInputElement).value);
+                        this._updateValue(index, "priceAdjustment", Number.isFinite(parsed) ? parsed : 0);
+                      }}>
                     </uui-input>
                   </div>
 
@@ -423,7 +444,10 @@ export class MerchelloOptionEditorModalElement extends UmbModalBaseElement<
                       step="0.01"
                       .value=${String(value.costAdjustment)}
                       placeholder="0.00"
-                      @input=${(e: Event) => this._updateValue(index, "costAdjustment", parseFloat((e.target as HTMLInputElement).value) || 0)}>
+                      @change=${(e: Event) => {
+                        const parsed = parseFloat((e.target as HTMLInputElement).value);
+                        this._updateValue(index, "costAdjustment", Number.isFinite(parsed) ? parsed : 0);
+                      }}>
                     </uui-input>
                   </div>
 
@@ -496,7 +520,7 @@ export class MerchelloOptionEditorModalElement extends UmbModalBaseElement<
           ${this._formData.isVariant && valueCount > 0
             ? html`
                 <div class="info-banner">
-                  <uui-icon name="icon-lightbulb"></uui-icon>
+                  <uui-icon name="icon-info"></uui-icon>
                   <div>
                     <strong>Variant Generation</strong>
                     <p>${variantEstimate} (when combined with other variant options, this creates a cartesian product)</p>
@@ -551,12 +575,24 @@ export class MerchelloOptionEditorModalElement extends UmbModalBaseElement<
                 .config=${this._getOptionUiPropertyConfig()}>
               </umb-property>
 
-              <umb-property
-                alias="isVariant"
-                label="Generates Variants"
-                description="Creates all combinations (e.g., 3 sizes x 4 colors = 12 variants). If disabled, this is an add-on that modifies price."
-                property-editor-ui-alias="Umb.PropertyEditorUi.Toggle">
-              </umb-property>
+              ${this.data?.isDigitalProduct
+                ? html`
+                    <umb-property-layout
+                      label="Option Mode"
+                      description="Digital products do not support variant combinations. Options are configured as add-ons.">
+                      <div slot="editor">
+                        <uui-tag look="secondary">Add-on only</uui-tag>
+                      </div>
+                    </umb-property-layout>
+                  `
+                : html`
+                    <umb-property
+                      alias="isVariant"
+                      label="Generates Variants"
+                      description="Creates all combinations (e.g., 3 sizes x 4 colors = 12 variants). If disabled, this is an add-on that modifies price."
+                      property-editor-ui-alias="Umb.PropertyEditorUi.Toggle">
+                    </umb-property>
+                  `}
 
               ${!(this._formData.isVariant ?? false)
                 ? html`

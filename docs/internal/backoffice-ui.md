@@ -3,16 +3,17 @@
 Source of truth for building native-feeling Umbraco v17 backoffice UI in `src/Merchello/Client/src/` (TypeScript, Lit, Vite, UUI). Distilled from an audit of Umbraco CMS v17 client source and `@umbraco-ui`.
 
 ## 1. Golden Rules
-- Use Umbraco primitives first: `umb-workspace-editor`, `umb-body-layout`, `uui-box`, `umb-property-layout`, `umb-table`. Do not build custom layout wrappers when core primitives exist.
+- Use Umbraco primitives first: `umb-workspace-editor`, `umb-body-layout`, `uui-box`, `umb-property-layout`, `uui-table`. Do not build custom layout wrappers or raw HTML `<table>` elements when UUI/Umbraco primitives exist.
 - Use `umb-property` / `umb-property-type-based-property` inside `umb-property-dataset` for action-enabled business fields (mandatory for product editor fields); do not default to raw `uui-input`.
-- Construct workspace routes with `UmbPathPattern` constants, never hardcode `section/.../workspace/...` strings inline.
+- Construct workspace routes with `UmbPathPattern` constants or `@shared/utils/navigation.js` helpers, never hardcode `/section/.../workspace/...` strings inline.
 - Use Umbraco localization keys (`#general_close`, `#general_cancel`, `#buttons_save`, `#general_delete`; `this.localize.term(...)`).
 - Modal action bars: neutral Cancel/Close first, primary confirm action right-most (`look="primary"` + semantic color).
 
 ## 2. Layout & Forms
 
-- **`umb-workspace-editor`:** Entity editing shell (wraps `umb-body-layout`; handles header, action menu, tabs, footer slots; generates workspace-view routes from `workspaceView` manifests `meta.pathname` + default `''` and catch-all `**`). Use `headline`, `back-path`, and `enforceNoFooter` only when suppressing footer.
+- **`umb-workspace-editor`:** Entity editing shell (wraps `umb-body-layout`; handles header, action menu, tabs, footer slots; generates workspace-view routes from `workspaceView` manifests `meta.pathname` + default `''` and catch-all `**`). Use `headline`, `back-path`, and `.enforceNoFooter=${true}` (Lit property binding, **never** bare HTML attribute `enforceNoFooter`, which Umbraco ignores on list/read-only workspaces).
 - **`umb-body-layout`:** Section views, collection pages, complex modals. Main area scrolls (`overflow-y: auto`) with default padding. Attributes: `main-no-padding`, `header-transparent`, `header-fit-height`, `header-no-padding`.
+- **Sidebar modal footer pinning (`shared/styles/modal-layout.styles.ts`):** Every sidebar modal MUST include `modalLayoutStyles` (which enforces `:host { display: block; height: 100%; }`) so `umb-body-layout`'s `slot="actions"` footer pins to the bottom of the drawer instead of floating mid-viewport.
 - **`uui-box`:** Major content sections. Stack with `margin-top: var(--uui-size-layout-1)`.
 - **Workspace field rows (`umb-property-layout`):** Horizontal label + `slot="editor"` (auto-stacks on narrow widths; `orientation="vertical"` forces stacked; supports `mandatory`, `invalid`, UFM description). Use `uui-form-layout-item` inside `slot="editor"` only for nested grouped controls.
 - **Modal forms:** `umb-body-layout` → `uui-box` → `uui-form` → `<form id="..." @submit=...>` → `uui-form-layout-item` (`uui-label slot="label" for="..." required` + full-width input). Validate with `form.checkValidity()`. Put action buttons in `slot="actions"` with `form="..." type="submit"` on primary button; call `_submitModal()` / `_rejectModal()` via `UmbModalBaseElement`; give initial focus to primary control (e.g. `umbFocus()`).
@@ -51,28 +52,29 @@ Controls (`uui-button`, `uui-select`, `uui-toggle`, `uui-checkbox`, `uui-textare
 
 - **Entity inputs:** Prefer `umb-input-document`, `umb-input-media`, `umb-input-document-type`, `umb-input-media-type`, `umb-input-language`, `umb-user-group-input` over custom pickers.
 - **Status & loading:** `uui-badge`, `uui-tag`, `uui-loader`, `uui-loader-bar`, `uui-loader-circle`.
-- **Compact Status Badge Contrast (CRITICAL):** Warning-like compact badges/chips (`unfulfilled`, `partial`, `awaiting`, `warning`) in tables, headers, and cards MUST use background `var(--merchello-color-warning-status-background, #8a6500)` with text `#fff` consistently across list and detail views. Never use `var(--uui-color-warning-contrast)` on compact chips (can render dark low-contrast text). Larger warning callout panels may still use standard UUI warning tokens.
+- **Compact Status Badge Contrast (CRITICAL):** `--merchello-color-warning-status-background: #8a6500` is registered centrally in `entrypoints/entrypoint.ts` and `shared/styles/badge.styles.ts`. Warning-like compact badges/chips (`unfulfilled`, `partial`, `awaiting`, `warning`) in tables, headers, and cards MUST use background `var(--merchello-color-warning-status-background, #8a6500)` with text `#fff` consistently across list and detail views. Never use `var(--uui-color-warning-contrast)` on compact chips (can render dark low-contrast text). Larger warning callout panels may still use standard UUI warning tokens.
+- **Umbraco 17.8+ Token Traps (CRITICAL):**
+  - `--uui-color-current` resolves to pale pink (`#f5c1bc`) in Umbraco 17.8+. Never use `--uui-color-current` for info banners, icons, accents, or prices — use `--uui-color-interactive` or `--uui-color-selected` instead (`--uui-color-current-standalone` / `--uui-color-current-contrast` remain valid for high-contrast pills).
+  - UUI does **not** ship `--uui-color-*-rgb` variables. Never write `rgba(var(--uui-color-positive-rgb), 0.1)`; use standard CSS `color-mix(in srgb, var(--uui-color-positive) 10%, transparent)`.
 
 ## 6. Tables, Collections & Sorter
 
-- Use `umb-table` for collection/list views (`.config`, `.columns`, `.items`, `.selection`, `@selected`, `@deselected`, `@ordered`, custom column `elementName`). Use `uui-table` only for simple static tables.
+- **Standard Table Primitive (`<uui-table>`):** Merchello standardizes on `<uui-table>` across primary commerce list/collection views (Orders, Products, Customers, Discounts, Upsells, Warehouses, Feeds, etc.) and admin modals rather than `<umb-table>` or raw HTML `<table>`. Pair `<uui-table>` with UUI tokens, `font-variant-numeric: tabular-nums` on prices/counts, sortable button headers with `aria-sort`, keyboard row activation (`tabindex="0"`, `Enter`/`Space`, `:focus-visible`), and interactive-element click guards (`_isAnchorClick` / `_isInteractiveElement`) so checkboxes, links, and popovers never trigger row navigation.
 - **Collection toolbar layout (`src/Merchello/Client/src/shared/styles/collection-layout.styles.ts`):** Always keep `.search-box` (`flex: 1 1 auto`) and `.header-actions` (`margin-left: auto; flex-shrink: 0`) inside `.filters > .filters-top` on the same row (stacks vertically `< 768px`). Never place `.header-actions` as a standalone sibling above `.filters`. If search is conditional, still keep `.filters-top` around `.header-actions`.
-- **`UmbSorterController` quirk:** Keep the `containerSelector` element mounted whenever sorter is enabled; disable sorter in non-sortable modes and re-enable/reset model on return.
+- **`UmbSorterController` quirk:** Keep the `containerSelector` element mounted whenever sorter is enabled; disable sorter in non-sortable or `readonly` modes and re-enable/reset model on return.
 
-## 7. Trees (`umb-tree` / `umb-tree-item`)
+## 7. Grouped RBAC Sidebar & Trees
 
-- Selection & expansion state live in tree context managers, not ad-hoc DOM state.
-- Root controls: `hideTreeRoot`, `expandTreeRoot`, `startNode` trigger clean reset + reload. Child loading uses target pagination (default page size `50`) with automatic offset fallback.
-- **Post-mutation reload contract:** Never hand-mutate tree DOM after create/move/delete/sort; dispatch `UmbRequestReloadChildrenOfEntityEvent` (node children) or `UmbRequestReloadStructureForEntityEvent` (parent/root). Avoid deprecated `UmbRequestReloadTreeItemChildrenEvent`.
-- Preserve `ancestors` on tree models for trailing-slash-safe active-chain highlighting (avoids `/path-1` colliding with `/path-1-2`).
-- `umb-tree-picker-modal` persists expansion in `UmbTreeItemPickerExpansion` and supports `hideTreeRoot`, `expandTreeRoot`, `startNode`, `foldersOnly`, `filter`, `pickableFilter`.
+- **Grouped Section Sidebar (`src/section/manifest.ts`):** Merchello organizes navigation into 4 native Umbraco `sectionSidebarApp` (`kind: "menu"`) groups with `type: "menuItem"` children: **Sales**, **Catalog & Marketing**, **Logistics** (reactive Simple vs Enterprise swap via `Merchello.Condition.StoreMode`), and **Configuration & Developer** (including explicit **Store Settings**).
+- **Zero-Empty-Group RBAC Invariant:** Every grouped `sectionSidebarApp` MUST carry a `Merchello.Condition.Permission` condition whose `match` / `matchAny` verbs equal the **exact union** of its child `menuItem` permission verbs (enforced by `src/section/manifest.test.ts`), so restricted roles never see empty group headings.
+- **Tree & Picker Contracts:** When using `umb-tree` / `umb-tree-picker-modal`, keep selection/expansion state in tree context managers, preserve `ancestors` for trailing-slash-safe active-chain highlighting, and reload via `UmbRequestReloadChildrenOfEntityEvent` / `UmbRequestReloadStructureForEntityEvent` (never hand-mutate tree DOM).
 
 ## 8. Routing, Manifests & Workspace Edge Cases
 
 - **Manifest casing trap (CRITICAL):** `workspaceView`, `sectionView`, and `dashboard` use `meta.pathname`; `collectionView` uses `meta.pathName` (capital `N`). Never mix them.
 - **Workspace manifests:** `type: 'workspace'`, `kind: 'routable'`, `meta.entityType`; `workspaceView` (`element: () => import(...)`, sorted by descending `weight`); `workspaceAction` (`label`, `look`, `color`, `href`, `additionalOptions`).
 - **Router slot (`umb-router-slot`):** Handle `@init` (`absoluteRouterPath`) and `@change`. Always order routes: explicit routes → first-route clone at `path: ''` → catch-all `path: '**'` last. Don't mix slot fallback with routed views.
-- **Unsaved changes guard:** Entity-detail workspaces listen to `willchangestate` to trigger the discard-changes modal. Do not bypass with manual `history.pushState()`.
+- **Save shortcut & unsaved changes guard (`shared/controllers/save-shortcut.controller.ts`):** Attach `new MerchelloSaveShortcutController(this, { onSave, canSave, isDirty, sameWorkspacePrefix })` in detail workspace constructors to provide `Ctrl/Cmd+S` saving and native `beforeunload` + `willchangestate` (`UMB_DISCARD_CHANGES_MODAL`) protection without blocking intra-workspace tab switches. Do not bypass with manual `history.pushState()`.
 - **New-entity redirect:** `isNew -> false` redirects `create` to `edit/:id` with delayed timing in workspace controllers to avoid modal-route races.
 - **Split-view contract:** Variant paths use delimiter `_&_` and variant-scoped dataset/validation contexts. Do not duplicate this wiring in views.
 
@@ -88,3 +90,10 @@ Controls (`uui-button`, `uui-select`, `uui-toggle`, `uui-checkbox`, `uui-textare
 - **Content workspace surface (Products):** `MerchelloProductsWorkspaceContext` exposes `IS_CONTENT_WORKSPACE_CONTEXT = true`, `structure` (`variesByCulture: of(false)`, `variesBySegment: of(false)`, `contentTypeAliases` observable, `getContentTypeProperties`, `getPropertyStructureByAlias`), and `propertyStructureById`, allowing built-in Umbraco property editors (TipTap, Block List) and `Umbraco.AI.Prompt` to attach natively without hard coupling.
 - **Zero-coupling `uaiEntityAdapter` manifests (`src/ai/`):** Register `type: "uaiEntityAdapter"` manifests in `src/ai/manifest.ts` using local interface mirrors (`src/ai/types/uai-entity-adapter.types.ts`), never add `@umbraco-ai/*` to `package.json`. When `Umbraco.AI` is not installed, Umbraco's extension registry safely ignores the extension type.
 - **Localization (`src/localization/`):** Provide `en` localization entries including `uaiToolScope_{scopeId}Label` and `uaiToolScope_{scopeId}Description` for every Merchello AI tool scope.
+
+## 11. Backoffice Security, RBAC UI Gates & Secret Hygiene
+
+- **Reactive RBAC UI Gates (`permissions/controllers/permissions.controller.ts`):** Use `MerchelloPermissionsController` (Lit `ReactiveController`, safe in mocked Vitest hosts) to hide/disable create, edit, delete, export, and provider-management controls based on `MERCHELLO_PERMISSIONS.*` verbs. UI gating complements — never replaces — backend `MerchelloAuthorizationPolicies.*` enforcement.
+- **SVG & Icon Sanitization (`shared/utils/sanitize-svg.ts`):** Never pass raw provider `iconSvg` / `iconHtml` directly to `unsafeHTML(...)`. Always sanitize through `sanitizeSvg` / `sanitizeIconHtml` (DOMPurify with SVG profile, stripping `<script>`, event handlers, and `javascript:` URIs).
+- **Masked Provider Secrets (`shared/utils/provider-secret.ts`):** Backend config APIs return masked sentinels (`"********"`). Use `MASKED_PROVIDER_SECRET`, `isMaskedSecretPlaceholder`, and `getUpdatedSecretValue` in every provider configuration modal so saving non-secret fields never overwrites stored credentials with literal `"********"`.
+- **Untrusted HTML Previews:** Render HTML email previews in `<iframe sandbox="" .srcdoc=${...}>` (never grant `allow-same-origin` or `allow-scripts`).

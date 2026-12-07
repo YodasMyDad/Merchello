@@ -33,7 +33,12 @@ import type { ElementPropertiesChangeDetail } from "@products/components/product
 import { MERCHELLO_OPTION_EDITOR_MODAL } from "@products/modals/option-editor-modal.token.js";
 import { MERCHELLO_VARIANT_BATCH_UPDATE_MODAL } from "@products/modals/variant-batch-update-modal.token.js";
 import { badgeStyles } from "@shared/styles/badge.styles.js";
-import { getProductsListHref, getVariantDetailHref } from "@shared/utils/navigation.js";
+import {
+  getProductsListHref,
+  getVariantDetailHref,
+  navigateToProductsList,
+  navigateToVariantDetail,
+} from "@shared/utils/navigation.js";
 import { formatCurrency } from "@shared/utils/formatting.js";
 import "@shared/components/editable-text-list.element.js";
 import "@shared/components/actions-dropdown.element.js";
@@ -82,6 +87,9 @@ import "@umbraco-cms/backoffice/tiptap";
 import "@umbraco-cms/backoffice/document-type";
 import "@property-editors/collection-picker/property-editor-ui-collection-picker.element.js";
 import "@property-editors/google-shopping-category-picker/property-editor-ui-google-shopping-category-picker.element.js";
+import { MERCHELLO_PERMISSIONS } from "@permissions/constants.js";
+import { MerchelloPermissionsController } from "@permissions/controllers/permissions.controller.js";
+import { MerchelloSaveShortcutController } from "@shared/controllers/save-shortcut.controller.js";
 
 // ============================================
 // Component
@@ -108,9 +116,11 @@ export class MerchelloProductDetailElement extends UmbElementMixin(LitElement) {
   @state() private _product: ProductRootDetailDto | null = null;
   @state() private _isLoading = true;
   @state() private _isSaving = false;
+  @state() private _isDeleting = false;
   @state() private _errorMessage: string | null = null;
   @state() private _validationAttempted = false;
   @state() private _fieldErrors: Record<string, string> = {};
+  #permissions = new MerchelloPermissionsController(this);
 
   // ============================================
   // State: Tab Routing
@@ -131,6 +141,7 @@ export class MerchelloProductDetailElement extends UmbElementMixin(LitElement) {
   @state() private _variantFormData: Partial<ProductVariantDto> = {};
   @state() private _variantFieldErrors: Record<string, string> = {};
   @state() private _selectedVariantIds: string[] = [];
+  @state() private _variantSearchTerm = "";
 
   // ============================================
   // State: Reference Data (dropdowns)
@@ -208,6 +219,14 @@ export class MerchelloProductDetailElement extends UmbElementMixin(LitElement) {
 
   constructor() {
     super();
+    new MerchelloSaveShortcutController(this, {
+      onSave: () => this._handleSave(),
+      canSave: () =>
+        !this._isLoading &&
+        !this._isSaving &&
+        !this._isDeleting &&
+        this.#permissions.has(MERCHELLO_PERMISSIONS.catalogWrite),
+    });
     this.#optionSorter.disable();
     this.consumeContext(UMB_WORKSPACE_CONTEXT, (context) => {
       this.#workspaceContext = context as MerchelloProductsWorkspaceContext;
@@ -952,6 +971,59 @@ export class MerchelloProductDetailElement extends UmbElementMixin(LitElement) {
     ];
   }
 
+  private _getDigitalDeliveryMethodConfig(): UmbPropertyEditorConfig {
+    return [
+      {
+        alias: "items",
+        value: [
+          { name: "Instant Download (customer portal & confirmation)", value: "InstantDownload" },
+          { name: "Email Delivered (secure links emailed after payment)", value: "EmailDelivered" },
+        ],
+      },
+    ];
+  }
+
+  private _getDigitalDeliveryDatasetValue(): UmbPropertyValueData[] {
+    return [
+      {
+        alias: "digitalDeliveryMethod",
+        value: [this._formData.digitalDeliveryMethod || "InstantDownload"],
+      },
+      {
+        alias: "digitalFileIds",
+        value: this._createMediaPickerValue(this._formData.digitalFileIds ?? []),
+      },
+      {
+        alias: "downloadLinkExpiryDays",
+        value: this._formData.downloadLinkExpiryDays ?? 0,
+      },
+      {
+        alias: "maxDownloadsPerLink",
+        value: this._formData.maxDownloadsPerLink ?? 0,
+      },
+    ];
+  }
+
+  private _handleDigitalDeliveryDatasetChange(e: Event): void {
+    const dataset = e.target as UmbPropertyDatasetElement;
+    const values = this._toPropertyValueMap(dataset.value ?? []);
+
+    const parseOptionalNonNegativeInt = (raw: unknown): number | null => {
+      if (raw === "" || raw === null || raw === undefined) return 0;
+      const num = typeof raw === "number" ? raw : Number.parseInt(String(raw), 10);
+      return Number.isFinite(num) && num >= 0 ? Math.floor(num) : 0;
+    };
+
+    const deliveryMethod = this._getFirstDropdownValue(values.digitalDeliveryMethod) || "InstantDownload";
+    this._formData = {
+      ...this._formData,
+      digitalDeliveryMethod: deliveryMethod,
+      digitalFileIds: this._getMediaKeysFromPropertyValue(values.digitalFileIds),
+      downloadLinkExpiryDays: parseOptionalNonNegativeInt(values.downloadLinkExpiryDays),
+      maxDownloadsPerLink: parseOptionalNonNegativeInt(values.maxDownloadsPerLink),
+    };
+  }
+
   private _getSeoDatasetValue(): UmbPropertyValueData[] {
     return [
       { alias: "rootUrl", value: this._formData.rootUrl ?? "" },
@@ -1093,6 +1165,45 @@ export class MerchelloProductDetailElement extends UmbElementMixin(LitElement) {
     } finally {
       this._isSaving = false;
     }
+  }
+
+  private async _handleDeleteProduct(): Promise<void> {
+    if (!this._product?.id || this._isDeleting) return;
+
+    const modalContext = this.#modalManager?.open(this, UMB_CONFIRM_MODAL, {
+      data: {
+        headline: "Delete Product",
+        content: `Delete "${this._product.rootName}" and all of its variants? This action cannot be undone.`,
+        confirmLabel: "Delete",
+        color: "danger",
+      },
+    });
+
+    try {
+      await modalContext?.onSubmit();
+    } catch {
+      return;
+    }
+    if (!this.#isConnected || !this._product?.id) return;
+
+    this._isDeleting = true;
+    const productName = this._product.rootName;
+    const { error } = await MerchelloApi.deleteProduct(this._product.id);
+    if (!this.#isConnected) return;
+    this._isDeleting = false;
+
+    if (error) {
+      this._errorMessage = error.message;
+      this.#notificationContext?.peek("danger", {
+        data: { headline: "Failed to delete product", message: error.message },
+      });
+      return;
+    }
+
+    this.#notificationContext?.peek("positive", {
+      data: { headline: "Product deleted", message: `"${productName}" has been deleted.` },
+    });
+    navigateToProductsList();
   }
 
   private async _createProduct(): Promise<void> {
@@ -1383,6 +1494,7 @@ export class MerchelloProductDetailElement extends UmbElementMixin(LitElement) {
           ${detailsHint
             ? html`<uui-badge
                 slot="extra"
+                class=${detailsHint.color === "warning" ? "tab-warning-badge" : ""}
                 color=${detailsHint.color}
                 ?attention=${detailsHint.attention ?? false}>!</uui-badge>`
             : nothing}
@@ -1425,18 +1537,14 @@ export class MerchelloProductDetailElement extends UmbElementMixin(LitElement) {
           SEO
         </uui-tab>
 
-        ${isSingleVariant
-          ? html`
-              <uui-tab
-                label="Shopping Feed"
-                href="${this._routerPath}/tab/feed"
-                ?active=${activeTab === "feed"}>
-                Shopping Feed
-              </uui-tab>
-            `
-          : nothing}
+        <uui-tab
+          label="Shopping Feed"
+          href="${this._routerPath}/tab/feed"
+          ?active=${activeTab === "feed"}>
+          Shopping Feed
+        </uui-tab>
 
-        ${isSingleVariant
+        ${isSingleVariant && !this._formData.isDigitalProduct
           ? html`
               <uui-tab
                 label="Stock"
@@ -1543,8 +1651,9 @@ export class MerchelloProductDetailElement extends UmbElementMixin(LitElement) {
    */
   private _onElementPropertiesChange(e: CustomEvent<ElementPropertiesChangeDetail>): void {
     const { values } = e.detail;
-    this._elementPropertyValues = { ...values };
-    this.#workspaceContext?.setElementPropertyValues(values);
+    const merged = { ...this._elementPropertyValues, ...values };
+    this._elementPropertyValues = merged;
+    this.#workspaceContext?.setElementPropertyValues(merged);
   }
 
   private _renderDetailsTab(): unknown {
@@ -1556,22 +1665,11 @@ export class MerchelloProductDetailElement extends UmbElementMixin(LitElement) {
           ? html`
               <uui-box class="info-banner">
                 <div class="info-content">
-                  <uui-icon name="icon-lightbulb"></uui-icon>
+                  <uui-icon name="icon-info"></uui-icon>
                   <div>
                     <strong>Getting Started</strong>
                     <p>Fill in the basic product information below. You can add variants and options after creating the product.</p>
                   </div>
-                </div>
-              </uui-box>
-            `
-          : nothing}
-
-        ${this._errorMessage
-          ? html`
-              <uui-box class="error-box">
-                <div class="error-message">
-                  <uui-icon name="icon-alert"></uui-icon>
-                  <span>${this._errorMessage}</span>
                 </div>
               </uui-box>
             `
@@ -1668,6 +1766,48 @@ export class MerchelloProductDetailElement extends UmbElementMixin(LitElement) {
             </umb-property>
           </umb-property-dataset>
         </uui-box>
+
+        ${this._formData.isDigitalProduct
+          ? html`
+              <uui-box headline="Digital Delivery">
+                <umb-property-dataset
+                  .value=${this._getDigitalDeliveryDatasetValue()}
+                  @change=${this._handleDigitalDeliveryDatasetChange}>
+                  <umb-property
+                    alias="digitalDeliveryMethod"
+                    label="Delivery Method"
+                    description="Choose how customers receive their digital files after payment."
+                    property-editor-ui-alias="Umb.PropertyEditorUi.Dropdown"
+                    .config=${this._getDigitalDeliveryMethodConfig()}>
+                  </umb-property>
+
+                  <umb-property
+                    alias="digitalFileIds"
+                    label="Downloadable Files"
+                    description="Select one or more files from the Umbraco Media Library to deliver on purchase."
+                    property-editor-ui-alias="Umb.PropertyEditorUi.MediaPicker"
+                    .config=${[{ alias: "multiple", value: true }]}>
+                  </umb-property>
+
+                  <umb-property
+                    alias="downloadLinkExpiryDays"
+                    label="Download Link Expiry (Days)"
+                    description="Number of days before download links expire. Set to 0 for links that never expire."
+                    property-editor-ui-alias="Umb.PropertyEditorUi.Integer"
+                    .config=${[{ alias: "min", value: 0 }]}>
+                  </umb-property>
+
+                  <umb-property
+                    alias="maxDownloadsPerLink"
+                    label="Max Downloads Per Link"
+                    description="Maximum number of times each link can be downloaded. Set to 0 for unlimited."
+                    property-editor-ui-alias="Umb.PropertyEditorUi.Integer"
+                    .config=${[{ alias: "min", value: 0 }]}>
+                  </umb-property>
+                </umb-property-dataset>
+              </uui-box>
+            `
+          : nothing}
 
         ${!this._isSimpleMode && !this._formData.isDigitalProduct
           ? html`
@@ -1936,28 +2076,54 @@ export class MerchelloProductDetailElement extends UmbElementMixin(LitElement) {
   }
 
   private _renderVariantsTab(): unknown {
-    const variants = this._product?.variants ?? [];
+    const allVariants = this._product?.variants ?? [];
+    const searchQuery = this._variantSearchTerm.trim().toLowerCase();
+    const variants = searchQuery
+      ? allVariants.filter((variant) => {
+          const name = (variant.name ?? "").toLowerCase();
+          const sku = (variant.sku ?? "").toLowerCase();
+          const optionDesc = (this._getVariantOptionDescription(variant) ?? "").toLowerCase();
+          return name.includes(searchQuery) || sku.includes(searchQuery) || optionDesc.includes(searchQuery);
+        })
+      : allVariants;
     const selectedCount = this._selectedVariantIds.length;
-    const allSelected = variants.length > 0 && selectedCount === variants.length;
-    const partiallySelected = selectedCount > 0 && selectedCount < variants.length;
+    const visibleSelectedCount = variants.filter((v) => this._selectedVariantIds.includes(v.id)).length;
+    const allSelected = variants.length > 0 && visibleSelectedCount === variants.length;
+    const partiallySelected = visibleSelectedCount > 0 && visibleSelectedCount < variants.length;
 
     return html`
       <div class="tab-content">
         <div class="section-header">
           <div>
-            <h3>Product Variants</h3>
+            <h3>Product Variants (${allVariants.length})</h3>
             <p class="section-description">
               Click a row to edit variant details. Select variants, choose fields, and batch update in one save.
             </p>
           </div>
-          <uui-button
-            look="primary"
-            color="positive"
-            label="Batch Update"
-            @click=${this._openBatchUpdateModal}
-            ?disabled=${selectedCount === 0}>
-            Batch Update (${selectedCount})
-          </uui-button>
+          <div class="variants-header-actions">
+            ${allVariants.length > 5
+              ? html`
+                  <uui-input
+                    type="search"
+                    label="Filter variants"
+                    placeholder="Filter variants by name or SKU..."
+                    .value=${this._variantSearchTerm}
+                    @input=${(e: Event) => {
+                      this._variantSearchTerm = (e.target as HTMLInputElement).value;
+                    }}>
+                    <uui-icon name="icon-search" slot="prepend"></uui-icon>
+                  </uui-input>
+                `
+              : nothing}
+            <uui-button
+              look="primary"
+              color="positive"
+              label="Batch Update"
+              @click=${this._openBatchUpdateModal}
+              ?disabled=${selectedCount === 0}>
+              Batch Update (${selectedCount})
+            </uui-button>
+          </div>
         </div>
 
         <div class="table-container">
@@ -2040,6 +2206,25 @@ export class MerchelloProductDetailElement extends UmbElementMixin(LitElement) {
     await this.#workspaceContext?.reload();
   }
 
+  private _isVariantRowInteractiveTarget(e: Event): boolean {
+    const interactiveTags = new Set(["A", "BUTTON", "UUI-BUTTON", "INPUT", "UUI-CHECKBOX", "UUI-RADIO"]);
+    return e
+      .composedPath()
+      .some((node) => node instanceof HTMLElement && interactiveTags.has(node.tagName));
+  }
+
+  private _handleVariantRowClick(e: Event, variant: ProductVariantDto): void {
+    if (!this._product?.id || this._isVariantRowInteractiveTarget(e)) return;
+    navigateToVariantDetail(this._product.id, variant.id);
+  }
+
+  private _handleVariantRowKeydown(e: KeyboardEvent, variant: ProductVariantDto): void {
+    if (e.key !== "Enter" && e.key !== " ") return;
+    if (!this._product?.id || this._isVariantRowInteractiveTarget(e)) return;
+    e.preventDefault();
+    navigateToVariantDetail(this._product.id, variant.id);
+  }
+
   private _renderVariantRow(variant: ProductVariantDto, isSelected: boolean): unknown {
     const variantHref = this._product ? getVariantDetailHref(this._product.id, variant.id) : "";
     const optionDescription = this._getVariantOptionDescription(variant);
@@ -2047,8 +2232,12 @@ export class MerchelloProductDetailElement extends UmbElementMixin(LitElement) {
     const canBeDefault = variant.canBeDefault;
     const disabledTitle = !canBeDefault ? "Cannot set as default: variant is unavailable or out of stock" : "";
     return html`
-      <uui-table-row>
-        <uui-table-cell>
+      <uui-table-row
+        class="clickable"
+        tabindex="0"
+        @click=${(e: Event) => this._handleVariantRowClick(e, variant)}
+        @keydown=${(e: KeyboardEvent) => this._handleVariantRowKeydown(e, variant)}>
+        <uui-table-cell @click=${(e: Event) => e.stopPropagation()}>
           <uui-checkbox
             aria-label="Select ${variant.name || "Unnamed"} variant"
             ?checked=${isSelected}
@@ -2155,6 +2344,7 @@ export class MerchelloProductDetailElement extends UmbElementMixin(LitElement) {
    * Renders the Shopping Feed tab for single-variant products using shared component
    */
   private _renderShoppingFeedTab(): unknown {
+    const isSingleVariant = this._isSingleVariant();
     return html`
       <div class="tab-content">
         <uui-box headline="Product Feed Defaults">
@@ -2164,7 +2354,7 @@ export class MerchelloProductDetailElement extends UmbElementMixin(LitElement) {
             <umb-property
               alias="shoppingFeedBrand"
               label="Default Brand"
-              description="Used when a variant does not define a brand override."
+              description=${isSingleVariant ? "Brand used in shopping feeds for this product." : "Used when a variant does not define a brand override."}
               property-editor-ui-alias="Umb.PropertyEditorUi.TextBox"
               .config=${[{ alias: "maxChars", value: 150 }]}>
             </umb-property>
@@ -2172,7 +2362,7 @@ export class MerchelloProductDetailElement extends UmbElementMixin(LitElement) {
             <umb-property
               alias="shoppingFeedCondition"
               label="Default Condition"
-              description="Default Google condition for variants. Variants can override this."
+              description=${isSingleVariant ? "Google condition for this product in shopping feeds." : "Default Google condition for variants. Variants can override this."}
               property-editor-ui-alias="Umb.PropertyEditorUi.Dropdown"
               .config=${[{
                 alias: "items",
@@ -2186,18 +2376,38 @@ export class MerchelloProductDetailElement extends UmbElementMixin(LitElement) {
           </umb-property-dataset>
         </uui-box>
 
-        <merchello-variant-feed-settings
-          .formData=${this._variantFormData}
-          @variant-change=${(e: CustomEvent) => (this._variantFormData = e.detail)}>
-        </merchello-variant-feed-settings>
+        ${isSingleVariant
+          ? html`
+              <merchello-variant-feed-settings
+                .formData=${this._variantFormData}
+                .hideDefaultsOverrides=${true}
+                @variant-change=${(e: CustomEvent) => (this._variantFormData = e.detail)}>
+              </merchello-variant-feed-settings>
+            `
+          : nothing}
       </div>
     `;
   }
 
   /**
-   * Renders the Stock tab for single-variant products using shared component
+   * Renders the Stock tab for single-variant physical products using shared component
    */
   private _renderStockTab(): unknown {
+    if (this._formData.isDigitalProduct) {
+      return html`
+        <div class="tab-content">
+          <uui-box class="info-banner">
+            <div class="info-content">
+              <uui-icon name="icon-info"></uui-icon>
+              <div>
+                <strong>Digital Product</strong>
+                <p>Digital products do not require warehouse inventory or shipping locations.</p>
+              </div>
+            </div>
+          </uui-box>
+        </div>
+      `;
+    }
     return html`
       <div class="tab-content">
         <merchello-variant-stock-display
@@ -2225,8 +2435,13 @@ export class MerchelloProductDetailElement extends UmbElementMixin(LitElement) {
   }
 
   private _renderOptionsTab(): unknown {
-    this.#optionSorter.enable();
-    this.#optionSorter.setModel(this._formData.productOptions ?? []);
+    const canWriteCatalog = this.#permissions.has(MERCHELLO_PERMISSIONS.catalogWrite);
+    if (canWriteCatalog) {
+      this.#optionSorter.enable();
+      this.#optionSorter.setModel(this._formData.productOptions ?? []);
+    } else {
+      this.#optionSorter.disable();
+    }
     const options = this._formData.productOptions ?? [];
     const isNew = this.#workspaceContext?.isNew ?? true;
     const estimatedVariants = calculateEstimatedVariantCount(options);
@@ -2250,7 +2465,7 @@ export class MerchelloProductDetailElement extends UmbElementMixin(LitElement) {
           : html`
               <uui-box class="info-banner">
                 <div class="info-content">
-                  <uui-icon name="icon-lightbulb"></uui-icon>
+                  <uui-icon name="icon-info"></uui-icon>
                   <div>
                     <strong>About Product Options</strong>
                     <p>Options with "Generates Variants" create all combinations (for example, 3 sizes x 4 colors = 12 variants). Options without this are add-ons that modify price.</p>
@@ -2264,15 +2479,19 @@ export class MerchelloProductDetailElement extends UmbElementMixin(LitElement) {
             <h3>Product Options <span class="option-count">${options.length}/${maxOptions}</span></h3>
             ${estimatedVariants > 0 ? html`<small class="hint">Will generate ${estimatedVariants} variant${estimatedVariants !== 1 ? 's' : ''}</small>` : nothing}
           </div>
-          <uui-button
-            look="primary"
-            color="positive"
-            label="Add Option"
-            ?disabled=${isNew || isAtMaxOptions}
-            @click=${this._addNewOption}>
-            <uui-icon name="icon-add"></uui-icon>
-            Add Option
-          </uui-button>
+          ${canWriteCatalog
+            ? html`
+                <uui-button
+                  look="primary"
+                  color="positive"
+                  label="Add Option"
+                  ?disabled=${isNew || isAtMaxOptions}
+                  @click=${this._addNewOption}>
+                  <uui-icon name="icon-add"></uui-icon>
+                  Add Option
+                </uui-button>
+              `
+            : nothing}
         </div>
 
         <div class="options-list">${options.map((option) => this._renderOptionCard(option))}</div>
@@ -2310,10 +2529,14 @@ export class MerchelloProductDetailElement extends UmbElementMixin(LitElement) {
   }
 
   private _renderOptionCard(option: ProductOptionDto): unknown {
+    const canWriteCatalog = this.#permissions.has(MERCHELLO_PERMISSIONS.catalogWrite);
+
     return html`
       <uui-box class="option-card" data-option-id=${option.id}>
         <div class="option-header">
-          <uui-icon class="option-drag-handle" name="icon-navigation"></uui-icon>
+          ${canWriteCatalog
+            ? html`<uui-icon class="option-drag-handle" name="icon-navigation"></uui-icon>`
+            : nothing}
           <div class="option-info">
             <strong>${option.name}</strong>
             <span class="badge ${option.isVariant ? "badge-positive" : "badge-default"}">
@@ -2329,14 +2552,18 @@ export class MerchelloProductDetailElement extends UmbElementMixin(LitElement) {
               ? html` <span class="badge badge-default">${this._formatOptionUiAlias(option.optionUiAlias)}</span> `
               : nothing}
           </div>
-          <div class="option-actions">
-            <uui-button compact look="secondary" @click=${() => this._editOption(option)} label=${`Edit ${option.name}`}>
-              <uui-icon name="icon-edit"></uui-icon>
-            </uui-button>
-            <uui-button compact look="secondary" color="danger" @click=${() => this._deleteOption(option.id)} label=${`Delete ${option.name}`}>
-              <uui-icon name="icon-trash"></uui-icon>
-            </uui-button>
-          </div>
+          ${canWriteCatalog
+            ? html`
+                <div class="option-actions">
+                  <uui-button compact look="secondary" @click=${() => this._editOption(option)} label=${`Edit ${option.name}`}>
+                    <uui-icon name="icon-edit"></uui-icon>
+                  </uui-button>
+                  <uui-button compact look="secondary" color="danger" @click=${() => this._deleteOption(option.id)} label=${`Delete ${option.name}`}>
+                    <uui-icon name="icon-trash"></uui-icon>
+                  </uui-button>
+                </div>
+              `
+            : nothing}
         </div>
 
         <div class="option-values">
@@ -2349,10 +2576,11 @@ export class MerchelloProductDetailElement extends UmbElementMixin(LitElement) {
 
   private _renderOptionValue(value: ProductOptionValueDto, uiAlias: string | null): unknown {
     const hasAdjustments = value.priceAdjustment !== 0 || value.costAdjustment !== 0;
+    const isColourUi = uiAlias?.toLowerCase() === "colour" || uiAlias?.toLowerCase() === "color";
 
     return html`
       <div class="option-value-chip">
-        ${uiAlias === "colour" && value.hexValue
+        ${isColourUi && value.hexValue
           ? html` <span class="color-swatch" style="background-color: ${value.hexValue}"></span> `
           : nothing}
         <span>${value.name}</span>
@@ -2382,6 +2610,7 @@ export class MerchelloProductDetailElement extends UmbElementMixin(LitElement) {
       data: {
         option: undefined,
         settings: this._optionSettings,
+        isDigitalProduct: Boolean(this._formData.isDigitalProduct),
       },
     });
 
@@ -2404,6 +2633,7 @@ export class MerchelloProductDetailElement extends UmbElementMixin(LitElement) {
       data: {
         option: option,
         settings: this._optionSettings,
+        isDigitalProduct: Boolean(this._formData.isDigitalProduct),
       },
     });
 
@@ -2834,31 +3064,67 @@ export class MerchelloProductDetailElement extends UmbElementMixin(LitElement) {
             @change=${this._onRouterChange}>
           </umb-router-slot>
 
+          ${this._errorMessage
+            ? html`
+                <div class="global-error-container">
+                  <uui-box class="error-box">
+                    <div class="error-message" role="alert">
+                      <uui-icon name="icon-alert"></uui-icon>
+                      <span>${this._errorMessage}</span>
+                    </div>
+                  </uui-box>
+                </div>
+              `
+            : nothing}
+
           ${activeTab === "details" ? this._renderDetailsTab() : nothing}
           ${activeTab === "basic-info" && this._isSingleVariant() ? this._renderBasicInfoTab() : nothing}
           ${activeTab === "media" ? this._renderMediaTab() : nothing}
           ${activeTab === "shipping" ? this._renderShippingTab() : nothing}
           ${activeTab === "seo" ? this._renderSeoTab() : nothing}
-          ${activeTab === "feed" && this._isSingleVariant() ? this._renderShoppingFeedTab() : nothing}
-          ${activeTab === "stock" && this._isSingleVariant() ? this._renderStockTab() : nothing}
+          ${activeTab === "feed" ? this._renderShoppingFeedTab() : nothing}
+          ${activeTab === "stock" && this._isSingleVariant() && !this._formData.isDigitalProduct ? this._renderStockTab() : nothing}
           ${activeTab === "variants" ? this._renderVariantsTab() : nothing}
           ${activeTab === "options" ? this._renderOptionsTab() : nothing}
           ${activeTab === "filters" && this._isSingleVariant() ? this._renderFiltersTab() : nothing}
           ${this._isContentTab(activeTab) ? this._renderContentTab(activeTab) : nothing}
         </umb-body-layout>
 
-        <!-- Footer with save button -->
-        <umb-footer-layout slot="footer">
-          <uui-button
-            slot="actions"
-            look="primary"
-            color="positive"
-            @click=${this._handleSave}
-            ?disabled=${this._isSaving}
-            label=${this._isSaving ? "Saving..." : isNew ? "Create Product" : "Save Changes"}>
-            ${this._isSaving ? "Saving..." : isNew ? "Create Product" : "Save Changes"}
-          </uui-button>
-        </umb-footer-layout>
+        <!-- Footer with delete + save buttons -->
+        ${this.#permissions.has(MERCHELLO_PERMISSIONS.catalogWrite) ||
+        (!isNew && this.#permissions.has(MERCHELLO_PERMISSIONS.catalogDelete))
+          ? html`
+              <umb-footer-layout slot="footer">
+                ${!isNew && this.#permissions.has(MERCHELLO_PERMISSIONS.catalogDelete)
+                  ? html`
+                      <uui-button
+                        slot="actions"
+                        look="secondary"
+                        color="danger"
+                        @click=${this._handleDeleteProduct}
+                        ?disabled=${this._isDeleting || this._isSaving}
+                        label=${this._isDeleting ? "Deleting..." : "Delete Product"}>
+                        <uui-icon name="icon-trash"></uui-icon>
+                        ${this._isDeleting ? "Deleting..." : "Delete"}
+                      </uui-button>
+                    `
+                  : nothing}
+                ${this.#permissions.has(MERCHELLO_PERMISSIONS.catalogWrite)
+                  ? html`
+                      <uui-button
+                        slot="actions"
+                        look="primary"
+                        color="positive"
+                        @click=${this._handleSave}
+                        ?disabled=${this._isSaving || this._isDeleting}
+                        label=${this._isSaving ? "Saving..." : isNew ? "Create Product" : "Save Changes"}>
+                        ${this._isSaving ? "Saving..." : isNew ? "Create Product" : "Save Changes"}
+                      </uui-button>
+                    `
+                  : nothing}
+              </umb-footer-layout>
+            `
+          : nothing}
       </umb-body-layout>
     `;
   }
@@ -2871,6 +3137,10 @@ export class MerchelloProductDetailElement extends UmbElementMixin(LitElement) {
         width: 100%;
         height: 100%;
         --uui-tab-background: var(--uui-color-surface);
+      }
+
+      .global-error-container {
+        padding: var(--uui-size-layout-1) var(--uui-size-layout-1) 0;
       }
 
       /* Header layout */
@@ -3141,6 +3411,30 @@ export class MerchelloProductDetailElement extends UmbElementMixin(LitElement) {
 
       .data-table {
         width: 100%;
+      }
+
+      .data-table uui-table-row.clickable {
+        cursor: pointer;
+      }
+
+      .data-table uui-table-row.clickable:hover {
+        background: var(--uui-color-surface-emphasis);
+      }
+
+      .data-table uui-table-row.clickable:focus-visible {
+        outline: 2px solid var(--uui-color-interactive);
+        outline-offset: -2px;
+      }
+
+      .variants-header-actions {
+        display: flex;
+        align-items: center;
+        gap: var(--uui-size-space-3);
+        flex-wrap: wrap;
+      }
+
+      .variants-header-actions uui-input {
+        width: 240px;
       }
 
       .data-table uui-table-cell:first-child,

@@ -6,6 +6,9 @@ import type {
   ProductColumnKey,
   ProductClickEventDetail,
   ProductSelectionChangeEventDetail,
+  ProductSortBy,
+  ProductSortDir,
+  ProductSortChangeEventDetail,
 } from "@products/types/product.types.js";
 import { PRODUCT_COLUMN_LABELS, DEFAULT_PRODUCT_COLUMNS } from "@products/types/product.types.js";
 import { formatCurrency } from "@shared/utils/formatting.js";
@@ -13,9 +16,32 @@ import { getProductDetailHref } from "@shared/utils/navigation.js";
 import { badgeStyles } from "@shared/styles/badge.styles.js";
 import type { WarningItem } from "@shared/types/index.js";
 import "@shared/components/warning-popover.element.js";
+import "@shared/components/product-image.element.js";
 
 // Re-export event types for backwards compatibility
-export type { ProductClickEventDetail, ProductSelectionChangeEventDetail } from "@products/types/product.types.js";
+export type {
+  ProductClickEventDetail,
+  ProductSelectionChangeEventDetail,
+  ProductSortBy,
+  ProductSortDir,
+  ProductSortChangeEventDetail,
+} from "@products/types/product.types.js";
+
+const SORTABLE_COLUMN_MAP: Partial<Record<ProductColumnKey, ProductSortBy>> = {
+  rootName: "name",
+  price: "price",
+};
+
+const INTERACTIVE_TAGS = new Set([
+  "A",
+  "BUTTON",
+  "UUI-BUTTON",
+  "INPUT",
+  "UUI-CHECKBOX",
+  "SELECT",
+  "UUI-SELECT",
+  "MERCHELLO-WARNING-POPOVER",
+]);
 
 @customElement("merchello-product-table")
 export class MerchelloProductTableElement extends UmbElementMixin(LitElement) {
@@ -24,6 +50,9 @@ export class MerchelloProductTableElement extends UmbElementMixin(LitElement) {
   @property({ type: Boolean }) selectable = false;
   @property({ type: Array }) selectedIds: string[] = [];
   @property({ type: Boolean }) clickable = true;
+  @property({ type: Boolean }) sortable = false;
+  @property({ type: String }) sortBy: ProductSortBy = "name";
+  @property({ type: String }) sortDir: ProductSortDir = "asc";
 
   private _getEffectiveColumns(): ProductColumnKey[] {
     const cols = [...this.columns];
@@ -71,6 +100,17 @@ export class MerchelloProductTableElement extends UmbElementMixin(LitElement) {
     }));
   }
 
+  private _handleSortClick(columnSortKey: ProductSortBy): void {
+    const nextDir: ProductSortDir =
+      this.sortBy === columnSortKey && this.sortDir === "asc" ? "desc" : "asc";
+
+    this.dispatchEvent(new CustomEvent<ProductSortChangeEventDetail>("sort-change", {
+      detail: { sortBy: columnSortKey, sortDir: nextDir },
+      bubbles: true,
+      composed: true,
+    }));
+  }
+
   private _getSelectedIdSet(): Set<string> {
     return new Set(this.selectedIds);
   }
@@ -91,14 +131,29 @@ export class MerchelloProductTableElement extends UmbElementMixin(LitElement) {
     return anchor !== undefined;
   }
 
+  private _isInteractiveElement(e: Event): boolean {
+    if (this._isAnchorClick(e)) return true;
+    return e
+      .composedPath()
+      .some((node) => node instanceof HTMLElement && INTERACTIVE_TAGS.has(node.tagName));
+  }
+
   private _handleRowClick(e: Event, product: ProductListItemDto): void {
     if (!this.clickable) return;
-    if (this._isAnchorClick(e)) return;
+    if (this._isInteractiveElement(e)) return;
     this.dispatchEvent(new CustomEvent("product-click", {
       detail: { productId: product.productRootId, product } as ProductClickEventDetail,
       bubbles: true,
       composed: true,
     }));
+  }
+
+  private _handleRowKeydown(e: KeyboardEvent, product: ProductListItemDto): void {
+    if (!this.clickable) return;
+    if (e.key !== "Enter" && e.key !== " ") return;
+    if (this._isInteractiveElement(e)) return;
+    e.preventDefault();
+    this._handleRowClick(e, product);
   }
 
   private _renderHeaderCell(column: ProductColumnKey): unknown {
@@ -108,7 +163,7 @@ export class MerchelloProductTableElement extends UmbElementMixin(LitElement) {
       const partiallySelected = visibleSelectedCount > 0 && visibleSelectedCount < this.products.length;
 
       return html`
-        <uui-table-head-cell class="checkbox-col">
+        <uui-table-head-cell class="checkbox-col" @click=${(e: Event) => e.stopPropagation()}>
           <uui-checkbox
             aria-label="Select all products"
             .indeterminate=${partiallySelected}
@@ -118,14 +173,38 @@ export class MerchelloProductTableElement extends UmbElementMixin(LitElement) {
         </uui-table-head-cell>
       `;
     }
-    return html`<uui-table-head-cell>${PRODUCT_COLUMN_LABELS[column]}</uui-table-head-cell>`;
+
+    const sortKey = this.sortable ? SORTABLE_COLUMN_MAP[column] : undefined;
+    if (sortKey) {
+      const isActive = this.sortBy === sortKey;
+      const ariaSort = isActive ? (this.sortDir === "asc" ? "ascending" : "descending") : "none";
+      return html`
+        <uui-table-head-cell aria-sort=${ariaSort} class=${column === "price" ? "price-col" : ""}>
+          <button
+            type="button"
+            class="sort-header-btn ${isActive ? "active" : ""}"
+            aria-label="Sort by ${PRODUCT_COLUMN_LABELS[column]}"
+            @click=${() => this._handleSortClick(sortKey)}>
+            <span>${PRODUCT_COLUMN_LABELS[column]}</span>
+            <uui-icon
+              class="sort-icon ${isActive ? this.sortDir : "inactive"}"
+              name="icon-arrow-down">
+            </uui-icon>
+          </button>
+        </uui-table-head-cell>
+      `;
+    }
+
+    return html`<uui-table-head-cell class=${column === "price" ? "price-col" : ""}>${PRODUCT_COLUMN_LABELS[column]}</uui-table-head-cell>`;
   }
 
   private _renderCell(product: ProductListItemDto, column: ProductColumnKey): unknown {
+    const hasDedicatedWarningsColumn = this.columns.includes("warnings");
+
     switch (column) {
       case "select":
         return html`
-          <uui-table-cell class="checkbox-col">
+          <uui-table-cell class="checkbox-col" @click=${(e: Event) => e.stopPropagation()}>
             <uui-checkbox
               aria-label="Select ${product.rootName || product.id}"
               ?checked=${this.selectedIds.includes(product.id)}
@@ -133,16 +212,55 @@ export class MerchelloProductTableElement extends UmbElementMixin(LitElement) {
               @click=${(e: Event) => e.stopPropagation()}></uui-checkbox>
           </uui-table-cell>
         `;
-      case "rootName":
-        return html`<uui-table-cell class="product-name"><a href=${getProductDetailHref(product.productRootId)}>${product.rootName}</a></uui-table-cell>`;
+      case "rootName": {
+        const inlineWarnings = hasDedicatedWarningsColumn ? [] : this._getProductWarnings(product);
+        const collectionSummary = product.collectionNames?.length
+          ? product.collectionNames.slice(0, 2).join(", ") +
+            (product.collectionNames.length > 2 ? ` +${product.collectionNames.length - 2}` : "")
+          : "";
+        return html`
+          <uui-table-cell class="product-name-cell">
+            <div class="product-identity">
+              <merchello-product-image
+                class="product-thumb"
+                .mediaKey=${product.imageUrl}
+                size="small"
+                .alt=${product.rootName || "Product"}>
+              </merchello-product-image>
+              <div class="product-identity-text">
+                <div class="product-title-row">
+                  <a href=${getProductDetailHref(product.productRootId)} class="product-link">
+                    ${product.rootName}
+                  </a>
+                  ${product.isDigitalProduct
+                    ? html`<span class="digital-pill">Digital</span>`
+                    : nothing}
+                  ${inlineWarnings.length > 0
+                    ? html`<merchello-warning-popover .warnings=${inlineWarnings}></merchello-warning-popover>`
+                    : nothing}
+                </div>
+                ${collectionSummary
+                  ? html`<span class="product-meta">${collectionSummary}</span>`
+                  : nothing}
+              </div>
+            </div>
+          </uui-table-cell>
+        `;
+      }
+      case "productType":
+        return html`
+          <uui-table-cell class="type-cell">
+            ${product.productTypeName || "-"}
+          </uui-table-cell>
+        `;
       case "sku":
-        return html`<uui-table-cell>${product.sku ?? "-"}</uui-table-cell>`;
+        return html`<uui-table-cell class="sku-cell">${product.sku ?? "-"}</uui-table-cell>`;
       case "price":
-        return html`<uui-table-cell>${this._formatPriceRange(product)}</uui-table-cell>`;
+        return html`<uui-table-cell class="price-cell">${this._formatPriceRange(product)}</uui-table-cell>`;
       case "purchaseable":
         return html`<uui-table-cell><span class="badge ${product.purchaseStatusCssClass}">${product.purchaseStatusLabel}</span></uui-table-cell>`;
       case "variants":
-        return html`<uui-table-cell><span class="badge badge-default">${product.variantCount}</span></uui-table-cell>`;
+        return html`<uui-table-cell class="variants-cell"><span class="badge badge-default">${product.variantCount}</span></uui-table-cell>`;
       case "warnings":
         return this._renderWarningsCell(product);
       default:
@@ -196,7 +314,11 @@ export class MerchelloProductTableElement extends UmbElementMixin(LitElement) {
   private _renderRow(product: ProductListItemDto): unknown {
     const cols = this._getEffectiveColumns();
     return html`
-      <uui-table-row class=${this.clickable ? "clickable" : ""} @click=${(e: Event) => this._handleRowClick(e, product)}>
+      <uui-table-row
+        class=${this.clickable ? "clickable" : ""}
+        tabindex=${this.clickable ? "0" : nothing}
+        @click=${(e: Event) => this._handleRowClick(e, product)}
+        @keydown=${(e: KeyboardEvent) => this._handleRowKeydown(e, product)}>
         ${cols.map((col) => this._renderCell(product, col))}
       </uui-table-row>
     `;
@@ -218,15 +340,142 @@ export class MerchelloProductTableElement extends UmbElementMixin(LitElement) {
     badgeStyles,
     css`
       :host { display: block; }
-      .table-container { overflow-x: auto; background: var(--uui-color-surface); border: 1px solid var(--uui-color-border); border-radius: var(--uui-border-radius); }
+      .table-container {
+        overflow-x: auto;
+        background: var(--uui-color-surface);
+        border: 1px solid var(--uui-color-border);
+        border-radius: var(--uui-border-radius);
+      }
       .product-table { width: 100%; }
       uui-table-head-cell, uui-table-cell { white-space: nowrap; }
       uui-table-row.clickable { cursor: pointer; }
       uui-table-row.clickable:hover { background: var(--uui-color-surface-emphasis); }
+      uui-table-row.clickable:focus-visible {
+        outline: 2px solid var(--uui-color-interactive);
+        outline-offset: -2px;
+      }
       .checkbox-col { width: 40px; }
       .warnings-col { width: 40px; text-align: center; }
-      .product-name a { font-weight: 500; color: var(--uui-color-interactive); text-decoration: none; }
-      .product-name a:hover { text-decoration: underline; }
+
+      .sort-header-btn {
+        display: inline-flex;
+        align-items: center;
+        gap: var(--uui-size-space-1);
+        padding: 0;
+        border: none;
+        background: transparent;
+        color: inherit;
+        font: inherit;
+        font-weight: inherit;
+        cursor: pointer;
+      }
+
+      .sort-header-btn:hover,
+      .sort-header-btn.active {
+        color: var(--uui-color-interactive);
+      }
+
+      .sort-header-btn:focus-visible {
+        outline: 2px solid var(--uui-color-interactive);
+        outline-offset: 2px;
+        border-radius: 2px;
+      }
+
+      .sort-icon {
+        font-size: 0.75rem;
+        transition: transform 0.15s ease, opacity 0.15s ease;
+      }
+
+      .sort-icon.inactive {
+        opacity: 0.3;
+      }
+
+      .sort-header-btn:hover .sort-icon.inactive {
+        opacity: 0.7;
+      }
+
+      .sort-icon.asc {
+        transform: rotate(180deg);
+      }
+
+      .product-name-cell {
+        white-space: normal;
+        min-width: 240px;
+      }
+
+      .product-identity {
+        display: flex;
+        align-items: center;
+        gap: var(--uui-size-space-3);
+      }
+
+      .product-thumb {
+        flex-shrink: 0;
+      }
+
+      .product-identity-text {
+        display: flex;
+        flex-direction: column;
+        gap: 2px;
+        min-width: 0;
+      }
+
+      .product-title-row {
+        display: flex;
+        align-items: center;
+        flex-wrap: wrap;
+        gap: var(--uui-size-space-2);
+      }
+
+      .product-link {
+        font-weight: 600;
+        color: var(--uui-color-interactive);
+        text-decoration: none;
+      }
+
+      .product-link:hover {
+        text-decoration: underline;
+      }
+
+      .product-meta {
+        font-size: var(--uui-type-small-size);
+        color: var(--uui-color-text-alt);
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+        max-width: 280px;
+      }
+
+      .digital-pill {
+        display: inline-flex;
+        align-items: center;
+        padding: 1px 7px;
+        border-radius: 999px;
+        font-size: 0.7rem;
+        font-weight: 600;
+        background: color-mix(in srgb, var(--uui-color-interactive) 14%, var(--uui-color-surface));
+        color: var(--uui-color-interactive);
+      }
+
+      .type-cell {
+        color: var(--uui-color-text-alt);
+        font-size: var(--uui-type-small-size);
+      }
+
+      .sku-cell {
+        font-family: var(--uui-font-monospace, monospace);
+        font-size: var(--uui-type-small-size);
+        color: var(--uui-color-text-alt);
+      }
+
+      .price-cell {
+        font-variant-numeric: tabular-nums;
+        font-weight: 500;
+      }
+
+      .variants-cell {
+        font-variant-numeric: tabular-nums;
+      }
     `,
   ];
 }

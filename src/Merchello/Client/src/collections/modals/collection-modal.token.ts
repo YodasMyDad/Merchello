@@ -21,6 +21,6 @@ export const MERCHELLO_COLLECTION_MODAL = new UmbModalToken<
 >("Merchello.Collection.Modal", {
   modal: {
     type: "sidebar",
-    size: "medium",
+    size: "small",
   },
 });

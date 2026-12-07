@@ -9,6 +9,8 @@ import type { ProductCollectionDto } from '@products/types/product.types.js';
 import { MerchelloApi } from "@api/merchello-api.js";
 import { MERCHELLO_COLLECTION_MODAL } from "@collections/modals/collection-modal.token.js";
 import "@shared/components/merchello-empty-state.element.js";
+import { MERCHELLO_PERMISSIONS } from "@permissions/constants.js";
+import { MerchelloPermissionsController } from "@permissions/controllers/permissions.controller.js";
 import { collectionLayoutStyles } from "@shared/styles/collection-layout.styles.js";
 
 @customElement("merchello-collections-workspace")
@@ -21,6 +23,7 @@ export class MerchelloCollectionsWorkspaceElement extends UmbElementMixin(LitEle
 
   #modalManager?: UmbModalManagerContext;
   #notificationContext?: UmbNotificationContext;
+  #permissions = new MerchelloPermissionsController(this);
   #isConnected = false;
 
   constructor() {
@@ -150,7 +153,6 @@ export class MerchelloCollectionsWorkspaceElement extends UmbElementMixin(LitEle
     this._isDeletingCollectionId = null;
 
     if (error) {
-      this._errorMessage = `Failed to delete collection: ${error.message}`;
       this.#notificationContext?.peek("danger", {
         data: { headline: "Delete failed", message: error.message || "Could not delete collection." },
       });
@@ -214,6 +216,9 @@ export class MerchelloCollectionsWorkspaceElement extends UmbElementMixin(LitEle
 
   private _renderCollectionsTable(): unknown {
     const filteredCollections = this._filteredCollections;
+    const canWriteCatalog = this.#permissions.has(MERCHELLO_PERMISSIONS.catalogWrite);
+    const canDeleteCatalog = this.#permissions.has(MERCHELLO_PERMISSIONS.catalogDelete);
+    const hasRowActions = canWriteCatalog || canDeleteCatalog;
 
     return html`
       <uui-box class="table-box">
@@ -222,51 +227,72 @@ export class MerchelloCollectionsWorkspaceElement extends UmbElementMixin(LitEle
             <uui-table-head>
               <uui-table-head-cell>Collection</uui-table-head-cell>
               <uui-table-head-cell class="numeric-col">Products</uui-table-head-cell>
-              <uui-table-head-cell class="actions-col">Actions</uui-table-head-cell>
+              ${hasRowActions
+                ? html`<uui-table-head-cell class="actions-col">Actions</uui-table-head-cell>`
+                : nothing}
             </uui-table-head>
-            ${filteredCollections.map((collection) => this._renderCollectionRow(collection))}
+            ${filteredCollections.map((collection) =>
+              this._renderCollectionRow(collection, canWriteCatalog, canDeleteCatalog)
+            )}
           </uui-table>
         </div>
       </uui-box>
     `;
   }
 
-  private _renderCollectionRow(collection: ProductCollectionDto): unknown {
+  private _renderCollectionRow(
+    collection: ProductCollectionDto,
+    canWriteCatalog: boolean,
+    canDeleteCatalog: boolean
+  ): unknown {
     const isDeleting = this._isDeletingCollectionId === collection.id;
+    const hasRowActions = canWriteCatalog || canDeleteCatalog;
 
     return html`
       <uui-table-row
-        class="clickable"
-        tabindex="0"
-        @click=${() => this._handleEditCollection(collection)}
-        @keydown=${(event: KeyboardEvent) => this._handleRowKeydown(event, collection)}>
+        class=${canWriteCatalog ? "clickable" : ""}
+        tabindex=${canWriteCatalog ? "0" : "-1"}
+        @click=${canWriteCatalog ? () => this._handleEditCollection(collection) : nothing}
+        @keydown=${canWriteCatalog ? (event: KeyboardEvent) => this._handleRowKeydown(event, collection) : nothing}>
         <uui-table-cell>
           <span class="collection-name">${collection.name}</span>
         </uui-table-cell>
         <uui-table-cell class="numeric-col">${collection.productCount}</uui-table-cell>
-        <uui-table-cell class="actions-col">
-          <div class="actions-cell">
-            <uui-button
-              look="secondary"
-              compact
-              label=${`Edit collection ${collection.name}`}
-              @click=${(event: Event) => {
-                event.stopPropagation();
-                this._handleEditCollection(collection);
-              }}>
-              Edit
-            </uui-button>
-            <uui-button
-              look="secondary"
-              color="danger"
-              compact
-              label=${`Delete collection ${collection.name}`}
-              ?disabled=${isDeleting}
-              @click=${(event: Event) => this._handleDelete(event, collection)}>
-              ${isDeleting ? "Deleting..." : "Delete"}
-            </uui-button>
-          </div>
-        </uui-table-cell>
+        ${hasRowActions
+          ? html`
+              <uui-table-cell class="actions-col">
+                <div class="actions-cell">
+                  ${canWriteCatalog
+                    ? html`
+                        <uui-button
+                          look="secondary"
+                          compact
+                          label=${`Edit collection ${collection.name}`}
+                          @click=${(event: Event) => {
+                            event.stopPropagation();
+                            this._handleEditCollection(collection);
+                          }}>
+                          Edit
+                        </uui-button>
+                      `
+                    : nothing}
+                  ${canDeleteCatalog
+                    ? html`
+                        <uui-button
+                          look="secondary"
+                          color="danger"
+                          compact
+                          label=${`Delete collection ${collection.name}`}
+                          ?disabled=${isDeleting}
+                          @click=${(event: Event) => this._handleDelete(event, collection)}>
+                          ${isDeleting ? "Deleting..." : "Delete"}
+                        </uui-button>
+                      `
+                    : nothing}
+                </div>
+              </uui-table-cell>
+            `
+          : nothing}
       </uui-table-row>
     `;
   }
@@ -322,18 +348,25 @@ export class MerchelloCollectionsWorkspaceElement extends UmbElementMixin(LitEle
                     </div>
                   `
                 : nothing}
-              <div class="header-actions">
-                <uui-button look="primary" color="positive" label="Add collection" @click=${this._handleAddCollection}>
-                  Add Collection
-                </uui-button>
-              </div>
+              ${this.#permissions.has(MERCHELLO_PERMISSIONS.catalogWrite)
+                ? html`
+                    <div class="header-actions">
+                      <uui-button look="primary" color="positive" label="Add collection" @click=${this._handleAddCollection}>
+                        Add Collection
+                      </uui-button>
+                    </div>
+                  `
+                : nothing}
             </div>
           </div>
 
           <uui-box>
-            <p class="helper-text">
-              Collections group products for merchandising, filtering, and storefront browsing.
-            </p>
+            <div class="helper-banner">
+              <uui-icon name="icon-info"></uui-icon>
+              <p class="helper-text">
+                Collections group products for merchandising, filtering, and storefront browsing.
+              </p>
+            </div>
           </uui-box>
 
           ${this._renderContent()}
@@ -349,6 +382,18 @@ export class MerchelloCollectionsWorkspaceElement extends UmbElementMixin(LitEle
         display: block;
         height: 100%;
         background: var(--uui-color-background);
+      }
+
+      .helper-banner {
+        display: flex;
+        align-items: center;
+        gap: var(--uui-size-space-2);
+        color: var(--uui-color-text-alt);
+      }
+
+      .helper-banner uui-icon {
+        flex-shrink: 0;
+        color: var(--uui-color-interactive);
       }
 
       .helper-text {

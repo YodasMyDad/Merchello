@@ -20,6 +20,7 @@ import { formatCurrency, formatNumber, formatPercent } from "@shared/utils/forma
 import {
   getChecklistTargetHref,
   getOrdersListHref,
+  getOutstandingListHref,
   getProductsListHref,
   getStoreSettingsHref,
   navigateToOrderDetail,
@@ -29,6 +30,7 @@ import type {
   OrderClickEventDetail,
   OrderColumnKey,
   OrderListItemDto,
+  OrderStatsDto,
 } from "@orders/types/order.types.js";
 import type { StoreSetupStatusDto } from "@setup/types/setup.types.js";
 import type { UpgradeStatusDto } from "@upgrade/types/upgrade.types.js";
@@ -41,8 +43,10 @@ export class MerchelloOverviewDashboardElement extends UmbElementMixin(LitElemen
   @state() private _setupStatus: StoreSetupStatusDto | null = null;
   @state() private _upgradeStatus: UpgradeStatusDto | null = null;
   @state() private _stats: DashboardStatsDto | null = null;
+  @state() private _orderStats: OrderStatsDto | null = null;
   @state() private _recentOrders: OrderListItemDto[] = [];
   @state() private _isLoading = true;
+  @state() private _loadError: string | null = null;
   @state() private _showWizardOverride = false;
   @state() private _showUpgradeOverride = false;
   @state() private _isUpdatingChecklist = false;
@@ -103,6 +107,7 @@ export class MerchelloOverviewDashboardElement extends UmbElementMixin(LitElemen
 
   private async _loadAll(): Promise<void> {
     this._isLoading = true;
+    this._loadError = null;
 
     const [statusResult] = await Promise.all([
       MerchelloApi.getSetupStatus(),
@@ -111,7 +116,9 @@ export class MerchelloOverviewDashboardElement extends UmbElementMixin(LitElemen
     if (!this.#isConnected) return;
     this._syncPermissions();
 
-    if (statusResult.data) {
+    if (statusResult.error) {
+      this._loadError = statusResult.error.message || "Failed to load store overview.";
+    } else if (statusResult.data) {
       this._setupStatus = statusResult.data;
       this.#isApplyingOwnSettings = true;
       try {
@@ -158,16 +165,34 @@ export class MerchelloOverviewDashboardElement extends UmbElementMixin(LitElemen
     const statsPromise = this._canReadStats
       ? MerchelloApi.getDashboardStats()
       : Promise.resolve({ data: undefined, error: undefined });
+    const orderStatsPromise = this._canReadOrders
+      ? MerchelloApi.getOrderStats()
+      : Promise.resolve({ data: undefined, error: undefined });
     const ordersPromise = this._canReadOrders
       ? MerchelloApi.getOrders({ pageSize: 10, sortBy: "date", sortDir: "desc" })
       : Promise.resolve({ data: undefined, error: undefined });
 
-    const [statsResult, ordersResult] = await Promise.all([statsPromise, ordersPromise]);
+    const [statsResult, orderStatsResult, ordersResult] = await Promise.all([
+      statsPromise,
+      orderStatsPromise,
+      ordersPromise,
+    ]);
 
     if (!this.#isConnected) return;
 
+    if (statsResult.error || ordersResult.error) {
+      this._loadError =
+        statsResult.error?.message ||
+        ordersResult.error?.message ||
+        "Some dashboard metrics could not be loaded.";
+    }
+
     if (statsResult.data) {
       this._stats = statsResult.data;
+    }
+
+    if (orderStatsResult.data) {
+      this._orderStats = orderStatsResult.data;
     }
 
     if (ordersResult.data) {
@@ -413,6 +438,18 @@ export class MerchelloOverviewDashboardElement extends UmbElementMixin(LitElemen
               </uui-tag>
             </div>
             <div class="overview-actions">
+              ${this._canWriteSettings && status?.gettingStartedDismissed
+                ? html`
+                    <uui-button
+                      look="secondary"
+                      label="Run Setup Wizard"
+                      @click=${() => {
+                        this._showWizardOverride = true;
+                      }}>
+                      Setup Wizard
+                    </uui-button>
+                  `
+                : nothing}
               ${this._canReadSettings &&
               (this._upgradeStatus?.isV1UpgradeDetected || (this._upgradeStatus?.blockerCount ?? 0) > 0)
                 ? html`
@@ -443,9 +480,69 @@ export class MerchelloOverviewDashboardElement extends UmbElementMixin(LitElemen
             </div>
           </div>
 
+          ${this._loadError
+            ? html`
+                <div class="error-banner" role="alert">
+                  <uui-icon name="icon-alert"></uui-icon>
+                  <span>${this._loadError}</span>
+                  <uui-button look="secondary" compact label="Retry" @click=${() => void this._loadAll()}>
+                    Retry
+                  </uui-button>
+                </div>
+              `
+            : nothing}
+
           ${this._canReadSettings ? this._renderUpgradeBannerCard() : nothing}
 
-          ${this._canReadSettings ? this._renderGettingStartedCard() : nothing}
+          ${this._canReadOrders && this._orderStats
+            ? html`
+                <div class="ops-triage-grid" aria-label="Daily operations triage">
+                  <a class="ops-triage-card" href=${getOrdersListHref()}>
+                    <span class="ops-triage-icon ops-triage-icon--orders"><uui-icon name="icon-receipt-dollar"></uui-icon></span>
+                    <div class="ops-triage-body">
+                      <span class="ops-triage-value">${formatNumber(this._orderStats.ordersToday)}</span>
+                      <span class="ops-triage-label">Orders Today</span>
+                    </div>
+                  </a>
+                  <a class="ops-triage-card" href=${getOrdersListHref()}>
+                    <span class="ops-triage-icon ops-triage-icon--fulfilled"><uui-icon name="icon-truck"></uui-icon></span>
+                    <div class="ops-triage-body">
+                      <span class="ops-triage-value">${formatNumber(this._orderStats.ordersFulfilledToday)}</span>
+                      <span class="ops-triage-label">Fulfilled Today</span>
+                    </div>
+                  </a>
+                  <a class="ops-triage-card" href=${getOutstandingListHref({ accountCustomersOnly: false })}>
+                    <span class="ops-triage-icon ops-triage-icon--outstanding"><uui-icon name="icon-timer"></uui-icon></span>
+                    <div class="ops-triage-body">
+                      <span class="ops-triage-value">
+                        ${formatCurrency(
+                          this._orderStats.totalOutstandingValue,
+                          this._orderStats.currencyCode || currencyCode,
+                          currencySymbol,
+                        )}
+                      </span>
+                      <span class="ops-triage-label">
+                        Outstanding${this._orderStats.outstandingInvoiceCount ? ` (${formatNumber(this._orderStats.outstandingInvoiceCount)})` : ""}
+                        ${this._orderStats.overdueInvoiceCount ? html` · <strong class="ops-overdue">${formatNumber(this._orderStats.overdueInvoiceCount)} overdue</strong>` : nothing}
+                      </span>
+                    </div>
+                  </a>
+                  ${this._canReadCatalog
+                    ? html`
+                        <a class="ops-triage-card" href=${getProductsListHref()}>
+                          <span class="ops-triage-icon ops-triage-icon--catalog"><uui-icon name="icon-box"></uui-icon></span>
+                          <div class="ops-triage-body">
+                            <span class="ops-triage-value">${formatNumber(this._stats?.productCount ?? 0)}</span>
+                            <span class="ops-triage-label">Catalog Products</span>
+                          </div>
+                        </a>
+                      `
+                    : nothing}
+                </div>
+              `
+            : nothing}
+
+          ${this._canReadSettings && this._recentOrders.length === 0 ? this._renderGettingStartedCard() : nothing}
 
           ${this._canReadStats
             ? html`
@@ -483,7 +580,7 @@ export class MerchelloOverviewDashboardElement extends UmbElementMixin(LitElemen
                     <div class="stat-label">Unique Customers</div>
                     <div class="stat-change ${this._getChangeClass(this._stats?.customerCountChange ?? 0)}">
                       ${(this._stats?.customerCountChange ?? 0) !== 0
-                        ? `+${this._stats!.customerCountChange} new this month`
+                        ? `${this._stats!.customerCountChange > 0 ? "+" : ""}${this._stats!.customerCountChange} ${this._stats!.customerCountChange > 0 ? "new " : ""}this month`
                         : "No new customers"}
                     </div>
                   </uui-box>
@@ -510,6 +607,8 @@ export class MerchelloOverviewDashboardElement extends UmbElementMixin(LitElemen
                 </uui-box>
               `
             : nothing}
+
+          ${this._canReadSettings && this._recentOrders.length > 0 ? this._renderGettingStartedCard() : nothing}
         </div>
       </umb-body-layout>
     `;
@@ -533,6 +632,20 @@ export class MerchelloOverviewDashboardElement extends UmbElementMixin(LitElemen
       justify-content: center;
       align-items: center;
       min-height: 280px;
+    }
+
+    .error-banner {
+      display: flex;
+      align-items: center;
+      gap: var(--uui-size-space-3);
+      padding: var(--uui-size-space-3) var(--uui-size-space-4);
+      background: var(--uui-color-danger-standalone);
+      color: var(--uui-color-danger-contrast);
+      border-radius: var(--uui-border-radius);
+    }
+
+    .error-banner span {
+      flex: 1;
     }
 
     .overview-header {
@@ -561,6 +674,89 @@ export class MerchelloOverviewDashboardElement extends UmbElementMixin(LitElemen
       display: flex;
       gap: var(--uui-size-space-2);
       flex-wrap: wrap;
+    }
+
+    .ops-triage-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+      gap: var(--uui-size-space-4);
+    }
+
+    .ops-triage-card {
+      display: flex;
+      align-items: center;
+      gap: var(--uui-size-space-3);
+      padding: var(--uui-size-space-4);
+      background: var(--uui-color-surface);
+      border: 1px solid var(--uui-color-border);
+      border-radius: var(--uui-border-radius);
+      text-decoration: none;
+      color: var(--uui-color-text);
+      transition: border-color 120ms ease, box-shadow 120ms ease;
+    }
+
+    .ops-triage-card:hover {
+      border-color: var(--uui-color-interactive);
+      box-shadow: var(--uui-shadow-depth-1);
+    }
+
+    .ops-triage-card:focus-visible {
+      outline: 2px solid var(--uui-color-interactive);
+      outline-offset: 2px;
+    }
+
+    .ops-triage-icon {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      width: 40px;
+      height: 40px;
+      border-radius: var(--uui-border-radius);
+      font-size: 1.25rem;
+      flex-shrink: 0;
+    }
+
+    .ops-triage-icon--orders {
+      background: color-mix(in srgb, var(--uui-color-interactive) 12%, var(--uui-color-surface));
+      color: var(--uui-color-interactive);
+    }
+
+    .ops-triage-icon--fulfilled {
+      background: color-mix(in srgb, var(--uui-color-positive) 12%, var(--uui-color-surface));
+      color: var(--uui-color-positive);
+    }
+
+    .ops-triage-icon--outstanding {
+      background: color-mix(in srgb, var(--merchello-color-warning-status-background, #8a6500) 14%, var(--uui-color-surface));
+      color: var(--merchello-color-warning-status-background, #8a6500);
+    }
+
+    .ops-triage-icon--catalog {
+      background: var(--uui-color-surface-alt);
+      color: var(--uui-color-text-alt);
+    }
+
+    .ops-triage-body {
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+      min-width: 0;
+    }
+
+    .ops-triage-value {
+      font-size: 1.25rem;
+      font-weight: 700;
+      line-height: 1.2;
+      font-variant-numeric: tabular-nums;
+    }
+
+    .ops-triage-label {
+      font-size: 0.8125rem;
+      color: var(--uui-color-text-alt);
+    }
+
+    .ops-overdue {
+      color: var(--uui-color-danger);
     }
 
     .checklist-header {

@@ -13,6 +13,9 @@ export default {
     suppliers: "Suppliers",
     webhooks: "Webhooks",
     productFeeds: "Product Feeds",
+    settingsUcpTab: "UCP",
+    settingsUcpHeadline: "Universal Commerce Protocol (UCP)",
+    settingsUcpFlowTesterHeadline: "UCP Flow Tester",
   },
   // Localization keys consumed natively by Umbraco's User Group permissions editor
   user: {

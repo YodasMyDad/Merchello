@@ -5,7 +5,7 @@ export const manifests: Array<UmbExtensionManifest> = [
     alias: "Merchello.Providers.AddressLookupProviders.View",
     name: "Address Lookup Providers View",
     js: () => import("@address-lookup-providers/components/address-lookup-providers-list.element.js"),
-    weight: 85,
+    weight: 80,
     meta: {
       label: "Address Lookup",
       pathname: "address-lookup",

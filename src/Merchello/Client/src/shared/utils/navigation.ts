@@ -293,6 +293,13 @@ export function navigateToSegmentDetail(segmentId: string): void {
 }
 
 /**
+ * Replace current history entry with a customer segment detail URL (used after creating a new segment).
+ */
+export function replaceToSegmentDetail(segmentId: string): void {
+  history.replaceState({}, "", getSegmentDetailHref(segmentId));
+}
+
+/**
  * Navigate programmatically to create a new customer segment.
  */
 export function navigateToSegmentCreate(): void {

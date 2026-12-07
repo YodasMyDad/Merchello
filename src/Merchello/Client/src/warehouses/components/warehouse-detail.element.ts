@@ -38,6 +38,9 @@ import type { AddressDto, SelectOption } from "@shared/types/index.js";
 import type { PaginationState, PageChangeEventDetail } from "@shared/types/pagination.types.js";
 import "@products/components/product-table.element.js";
 import "@shared/components/pagination.element.js";
+import { MERCHELLO_PERMISSIONS } from "@permissions/constants.js";
+import { MerchelloPermissionsController } from "@permissions/controllers/permissions.controller.js";
+import { MerchelloSaveShortcutController } from "@shared/controllers/save-shortcut.controller.js";
 
 type TabId = "general" | "regions" | "options" | "products" | "inventory";
 
@@ -63,6 +66,7 @@ export class MerchelloWarehouseDetailElement extends UmbElementMixin(LitElement)
   @state() private _isLoading = true;
   @state() private _isSaving = false;
   @state() private _hasAttemptedSave = false;
+  #permissions = new MerchelloPermissionsController(this);
   @state() private _errorMessage: string | null = null;
 
   // Tab routing state
@@ -125,6 +129,13 @@ export class MerchelloWarehouseDetailElement extends UmbElementMixin(LitElement)
 
   constructor() {
     super();
+    new MerchelloSaveShortcutController(this, {
+      onSave: () => this._handleSave(),
+      canSave: () =>
+        !this._isLoading &&
+        !this._isSaving &&
+        this.#permissions.has(MERCHELLO_PERMISSIONS.settingsWrite),
+    });
     this.consumeContext(UMB_WORKSPACE_CONTEXT, (context) => {
       this.#workspaceContext = context as MerchelloWarehousesWorkspaceContext;
       if (this.#workspaceContext) {
@@ -1191,6 +1202,7 @@ export class MerchelloWarehouseDetailElement extends UmbElementMixin(LitElement)
   private _renderRegionsTab(): unknown {
     const regions = this._warehouse?.serviceRegions ?? [];
     const isNew = this.#workspaceContext?.isNew ?? true;
+    const canWriteSettings = this.#permissions.has(MERCHELLO_PERMISSIONS.settingsWrite);
 
     return html`
       <div class="tab-content">
@@ -1214,14 +1226,18 @@ export class MerchelloWarehouseDetailElement extends UmbElementMixin(LitElement)
 
         <div class="section-header">
           <h3>Service Regions</h3>
-          <uui-button
-            look="primary"
-            color="positive"
-            label="Add Region"
-            ?disabled=${isNew}
-            @click=${() => this._openServiceRegionModal()}>
-            Add Region
-          </uui-button>
+          ${canWriteSettings
+            ? html`
+                <uui-button
+                  look="primary"
+                  color="positive"
+                  label="Add Region"
+                  ?disabled=${isNew}
+                  @click=${() => this._openServiceRegionModal()}>
+                  Add Region
+                </uui-button>
+              `
+            : nothing}
         </div>
 
         ${regions.length > 0
@@ -1231,9 +1247,11 @@ export class MerchelloWarehouseDetailElement extends UmbElementMixin(LitElement)
                   <uui-table-head>
                     <uui-table-head-cell>Region</uui-table-head-cell>
                     <uui-table-head-cell>Mode</uui-table-head-cell>
-                    <uui-table-head-cell class="actions-header">Actions</uui-table-head-cell>
+                    ${canWriteSettings
+                      ? html`<uui-table-head-cell class="actions-header">Actions</uui-table-head-cell>`
+                      : nothing}
                   </uui-table-head>
-                  ${regions.map((region) => this._renderRegionRow(region))}
+                  ${regions.map((region) => this._renderRegionRow(region, canWriteSettings))}
                 </uui-table>
               </div>
             `
@@ -1249,7 +1267,7 @@ export class MerchelloWarehouseDetailElement extends UmbElementMixin(LitElement)
     `;
   }
 
-  private _renderRegionRow(region: ServiceRegionDto): unknown {
+  private _renderRegionRow(region: ServiceRegionDto, canWriteSettings: boolean): unknown {
     const isDeleting = this._isDeletingRegion === region.id;
     const regionLabel = region.regionDisplay || `${region.regionCode || ""} ${region.countryCode}`.trim();
 
@@ -1261,24 +1279,28 @@ export class MerchelloWarehouseDetailElement extends UmbElementMixin(LitElement)
             ${region.isExcluded ? "Exclude" : "Include"}
           </span>
         </uui-table-cell>
-        <uui-table-cell class="actions-cell">
-          <uui-button
-            look="secondary"
-            compact
-            label=${`Edit ${regionLabel}`}
-            @click=${() => this._openServiceRegionModal(region)}>
-            <uui-icon name="icon-edit"></uui-icon>
-          </uui-button>
-          <uui-button
-            look="secondary"
-            color="danger"
-            compact
-            label=${`Delete ${regionLabel}`}
-            ?disabled=${isDeleting}
-            @click=${(e: Event) => this._handleDeleteRegion(e, region)}>
-            <uui-icon name="${isDeleting ? "icon-hourglass" : "icon-trash"}"></uui-icon>
-          </uui-button>
-        </uui-table-cell>
+        ${canWriteSettings
+          ? html`
+              <uui-table-cell class="actions-cell">
+                <uui-button
+                  look="secondary"
+                  compact
+                  label=${`Edit ${regionLabel}`}
+                  @click=${() => this._openServiceRegionModal(region)}>
+                  <uui-icon name="icon-edit"></uui-icon>
+                </uui-button>
+                <uui-button
+                  look="secondary"
+                  color="danger"
+                  compact
+                  label=${`Delete ${regionLabel}`}
+                  ?disabled=${isDeleting}
+                  @click=${(e: Event) => this._handleDeleteRegion(e, region)}>
+                  <uui-icon name="${isDeleting ? "icon-hourglass" : "icon-trash"}"></uui-icon>
+                </uui-button>
+              </uui-table-cell>
+            `
+          : nothing}
       </uui-table-row>
     `;
   }
@@ -1328,14 +1350,18 @@ export class MerchelloWarehouseDetailElement extends UmbElementMixin(LitElement)
 
         <div class="section-header">
           <h3>Shipping Options</h3>
-          <uui-button
-            look="primary"
-            color="positive"
-            label="Add Shipping Option"
-            ?disabled=${isNew}
-            @click=${() => this._openShippingOptionModal()}>
-            Add Shipping Option
-          </uui-button>
+          ${this.#permissions.has(MERCHELLO_PERMISSIONS.settingsWrite)
+            ? html`
+                <uui-button
+                  look="primary"
+                  color="positive"
+                  label="Add Shipping Option"
+                  ?disabled=${isNew}
+                  @click=${() => this._openShippingOptionModal()}>
+                  Add Shipping Option
+                </uui-button>
+              `
+            : nothing}
         </div>
 
         ${this._shippingOptions.length > 0
@@ -1348,7 +1374,9 @@ export class MerchelloWarehouseDetailElement extends UmbElementMixin(LitElement)
                     <uui-table-head-cell>Delivery Time</uui-table-head-cell>
                     <uui-table-head-cell>Cost</uui-table-head-cell>
                     <uui-table-head-cell>Status</uui-table-head-cell>
-                    <uui-table-head-cell class="actions-header">Actions</uui-table-head-cell>
+                    ${this.#permissions.has(MERCHELLO_PERMISSIONS.settingsWrite)
+                      ? html`<uui-table-head-cell class="actions-header">Actions</uui-table-head-cell>`
+                      : nothing}
                   </uui-table-head>
                   ${this._shippingOptions.map((option) => this._renderOptionRow(option))}
                 </uui-table>
@@ -1390,13 +1418,14 @@ export class MerchelloWarehouseDetailElement extends UmbElementMixin(LitElement)
     }
 
     const optionLabel = option.name || "Unnamed";
+    const canWriteSettings = this.#permissions.has(MERCHELLO_PERMISSIONS.settingsWrite);
 
     return html`
       <uui-table-row
-        class="clickable"
-        tabindex="0"
-        @click=${() => this._openShippingOptionModal(option)}
-        @keydown=${(e: KeyboardEvent) => this._handleOptionRowKeydown(e, option)}>
+        class=${canWriteSettings ? "clickable" : ""}
+        tabindex=${canWriteSettings ? "0" : "-1"}
+        @click=${canWriteSettings ? () => this._openShippingOptionModal(option) : nothing}
+        @keydown=${canWriteSettings ? (e: KeyboardEvent) => this._handleOptionRowKeydown(e, option) : nothing}>
         <uui-table-cell>
           <span class="badge ${isLiveRates ? "badge-live" : "badge-default"}">
             ${option.providerDisplayName || option.providerKey || "Flat Rate"}
@@ -1413,24 +1442,28 @@ export class MerchelloWarehouseDetailElement extends UmbElementMixin(LitElement)
             ${option.isEnabled ? "Enabled" : "Disabled"}
           </span>
         </uui-table-cell>
-        <uui-table-cell class="actions-cell" @click=${(e: Event) => e.stopPropagation()}>
-          <uui-button
-            look="secondary"
-            compact
-            label=${`Edit ${optionLabel}`}
-            @click=${() => this._openShippingOptionModal(option)}>
-            <uui-icon name="icon-edit"></uui-icon>
-          </uui-button>
-          <uui-button
-            look="secondary"
-            color="danger"
-            compact
-            label=${`Delete ${optionLabel}`}
-            ?disabled=${isDeleting}
-            @click=${(e: Event) => this._handleDeleteOption(e, option)}>
-            <uui-icon name="${isDeleting ? "icon-hourglass" : "icon-trash"}"></uui-icon>
-          </uui-button>
-        </uui-table-cell>
+        ${canWriteSettings
+          ? html`
+              <uui-table-cell class="actions-cell" @click=${(e: Event) => e.stopPropagation()}>
+                <uui-button
+                  look="secondary"
+                  compact
+                  label=${`Edit ${optionLabel}`}
+                  @click=${() => this._openShippingOptionModal(option)}>
+                  <uui-icon name="icon-edit"></uui-icon>
+                </uui-button>
+                <uui-button
+                  look="secondary"
+                  color="danger"
+                  compact
+                  label=${`Delete ${optionLabel}`}
+                  ?disabled=${isDeleting}
+                  @click=${(e: Event) => this._handleDeleteOption(e, option)}>
+                  <uui-icon name="${isDeleting ? "icon-hourglass" : "icon-trash"}"></uui-icon>
+                </uui-button>
+              </uui-table-cell>
+            `
+          : nothing}
       </uui-table-row>
     `;
   }
@@ -1438,7 +1471,11 @@ export class MerchelloWarehouseDetailElement extends UmbElementMixin(LitElement)
   private _renderProductsTab(): unknown {
     const isNew = this.#workspaceContext?.isNew ?? true;
     const products = this._mapToProductTableFormat();
-    const hasSelection = this._selectedProductIds.length > 0;
+    const canManageStock = this.#permissions.hasAny([
+      MERCHELLO_PERMISSIONS.settingsWrite,
+      MERCHELLO_PERMISSIONS.catalogWrite,
+    ]);
+    const hasSelection = canManageStock && this._selectedProductIds.length > 0;
 
     return html`
       <div class="tab-content">
@@ -1453,28 +1490,32 @@ export class MerchelloWarehouseDetailElement extends UmbElementMixin(LitElement)
 
         <div class="section-header">
           <h3>Products (${this._productsTotalItems})</h3>
-          <div class="header-actions">
-            ${hasSelection
-              ? html`
+          ${canManageStock
+            ? html`
+                <div class="header-actions">
+                  ${hasSelection
+                    ? html`
+                        <uui-button
+                          look="primary"
+                          color="danger"
+                          label="Remove Selected"
+                          ?disabled=${isNew || this._isRemovingProducts}
+                          @click=${this._handleRemoveSelectedProducts}>
+                          ${this._isRemovingProducts ? "Removing..." : `Remove (${this._selectedProductIds.length})`}
+                        </uui-button>
+                      `
+                    : nothing}
                   <uui-button
                     look="primary"
-                    color="danger"
-                    label="Remove Selected"
-                    ?disabled=${isNew || this._isRemovingProducts}
-                    @click=${this._handleRemoveSelectedProducts}>
-                    ${this._isRemovingProducts ? "Removing..." : `Remove (${this._selectedProductIds.length})`}
+                    color="positive"
+                    label="Add Products"
+                    ?disabled=${isNew}
+                    @click=${this._handleAddProducts}>
+                    Add Products
                   </uui-button>
-                `
-              : nothing}
-            <uui-button
-              look="primary"
-              color="positive"
-              label="Add Products"
-              ?disabled=${isNew}
-              @click=${this._handleAddProducts}>
-              Add Products
-            </uui-button>
-          </div>
+                </div>
+              `
+            : nothing}
         </div>
 
         ${!isNew
@@ -1499,8 +1540,8 @@ export class MerchelloWarehouseDetailElement extends UmbElementMixin(LitElement)
                 <merchello-product-table
                   .products=${products}
                   .columns=${["rootName", "sku", "price", "variants"]}
-                  .selectable=${true}
-                  .selectedIds=${this._selectedProductIds}
+                  .selectable=${canManageStock}
+                  .selectedIds=${canManageStock ? this._selectedProductIds : []}
                   .clickable=${true}
                   @selection-change=${this._handleProductSelectionChange}>
                 </merchello-product-table>
@@ -1530,6 +1571,10 @@ export class MerchelloWarehouseDetailElement extends UmbElementMixin(LitElement)
   private _renderInventoryTab(): unknown {
     const isNew = this.#workspaceContext?.isNew ?? true;
     const otherWarehouses = this._allWarehouses.filter((w) => w.id !== this._warehouse?.id);
+    const canManageStock = this.#permissions.hasAny([
+      MERCHELLO_PERMISSIONS.settingsWrite,
+      MERCHELLO_PERMISSIONS.catalogWrite,
+    ]);
 
     return html`
       <div class="tab-content">
@@ -1649,7 +1694,9 @@ export class MerchelloWarehouseDetailElement extends UmbElementMixin(LitElement)
                               <uui-table-head-cell>Reserved</uui-table-head-cell>
                               <uui-table-head-cell>Available</uui-table-head-cell>
                               <uui-table-head-cell>Status</uui-table-head-cell>
-                              <uui-table-head-cell class="actions-header">Actions</uui-table-head-cell>
+                              ${canManageStock
+                                ? html`<uui-table-head-cell class="actions-header">Actions</uui-table-head-cell>`
+                                : nothing}
                             </uui-table-head>
                             ${this._inventoryItems.map(
                               (item) => html`
@@ -1668,26 +1715,30 @@ export class MerchelloWarehouseDetailElement extends UmbElementMixin(LitElement)
                                           ? html`<span class="badge badge-warning">Low Stock</span>`
                                           : html`<span class="badge badge-positive">In Stock</span>`}
                                   </uui-table-cell>
-                                  <uui-table-cell class="actions-cell">
-                                    <uui-button
-                                      look="secondary"
-                                      compact
-                                      label=${`Adjust stock for ${item.sku || item.productName || "variant"}`}
-                                      @click=${() => this._openAdjustStock(item)}>
-                                      Adjust
-                                    </uui-button>
-                                    ${otherWarehouses.length > 0 && item.availableStock > 0
-                                      ? html`
+                                  ${canManageStock
+                                    ? html`
+                                        <uui-table-cell class="actions-cell">
                                           <uui-button
                                             look="secondary"
                                             compact
-                                            label=${`Transfer stock for ${item.sku || item.productName || "variant"}`}
-                                            @click=${() => this._openTransferStock(item)}>
-                                            Transfer
+                                            label=${`Adjust stock for ${item.sku || item.productName || "variant"}`}
+                                            @click=${() => this._openAdjustStock(item)}>
+                                            Adjust
                                           </uui-button>
-                                        `
-                                      : nothing}
-                                  </uui-table-cell>
+                                          ${otherWarehouses.length > 0 && item.availableStock > 0
+                                            ? html`
+                                                <uui-button
+                                                  look="secondary"
+                                                  compact
+                                                  label=${`Transfer stock for ${item.sku || item.productName || "variant"}`}
+                                                  @click=${() => this._openTransferStock(item)}>
+                                                  Transfer
+                                                </uui-button>
+                                              `
+                                            : nothing}
+                                        </uui-table-cell>
+                                      `
+                                    : nothing}
                                 </uui-table-row>
                               `
                             )}
@@ -1921,7 +1972,7 @@ export class MerchelloWarehouseDetailElement extends UmbElementMixin(LitElement)
             <uui-breadcrumb-item>${this._formData.name || "New Warehouse"}</uui-breadcrumb-item>
           </uui-breadcrumbs>
 
-          ${!isNew
+          ${!isNew && this.#permissions.has(MERCHELLO_PERMISSIONS.settingsWrite)
             ? html`
                 <uui-button
                   slot="actions"
@@ -1933,15 +1984,19 @@ export class MerchelloWarehouseDetailElement extends UmbElementMixin(LitElement)
                 </uui-button>
               `
             : nothing}
-          <uui-button
-            slot="actions"
-            look="primary"
-            color="positive"
-            label="Save"
-            ?disabled=${this._isSaving}
-            @click=${this._handleSave}>
-            ${this._isSaving ? "Saving..." : "Save"}
-          </uui-button>
+          ${this.#permissions.has(MERCHELLO_PERMISSIONS.settingsWrite)
+            ? html`
+                <uui-button
+                  slot="actions"
+                  look="primary"
+                  color="positive"
+                  label="Save"
+                  ?disabled=${this._isSaving}
+                  @click=${this._handleSave}>
+                  ${this._isSaving ? "Saving..." : "Save"}
+                </uui-button>
+              `
+            : nothing}
         </umb-footer-layout>
       </umb-body-layout>
     `;
@@ -2210,18 +2265,27 @@ export class MerchelloWarehouseDetailElement extends UmbElementMixin(LitElement)
         width: 100%;
       }
 
+      .data-table uui-table-head-cell,
+      .data-table .badge {
+        white-space: nowrap;
+      }
+
       uui-table-row.clickable {
         cursor: pointer;
       }
 
-      uui-table-row.clickable:hover,
+      uui-table-row.clickable:hover {
+        background: var(--uui-color-surface-emphasis);
+      }
+
       uui-table-row.clickable:focus-visible {
         background: var(--uui-color-surface-emphasis);
-        outline: none;
+        outline: 2px solid var(--uui-color-interactive);
+        outline-offset: -2px;
       }
 
       uui-table-row.excluded-row {
-        background: rgba(var(--uui-color-danger-rgb, 220, 53, 69), 0.05);
+        background: color-mix(in srgb, var(--uui-color-danger) 6%, transparent);
       }
 
       .option-name {

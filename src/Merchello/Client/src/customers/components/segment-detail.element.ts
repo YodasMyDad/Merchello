@@ -15,7 +15,9 @@ import type {
 } from "@customers/types/segment.types.js";
 import type { MerchelloCustomersWorkspaceContext } from "@customers/contexts/customers-workspace.context.js";
 import { MerchelloApi } from "@api/merchello-api.js";
-import { getSegmentsListHref, navigateToSegmentDetail } from "@shared/utils/navigation.js";
+import { getSegmentsListHref, replaceToSegmentDetail } from "@shared/utils/navigation.js";
+import { MERCHELLO_PERMISSIONS } from "@permissions/constants.js";
+import { MerchelloPermissionsController } from "@permissions/controllers/permissions.controller.js";
 import "@customers/components/segment-members-table.element.js";
 import "@customers/components/segment-criteria-builder.element.js";
 import "@customers/components/segment-preview.element.js";
@@ -28,6 +30,8 @@ function stubComponent(): HTMLElement {
 @customElement("merchello-segment-detail")
 export class MerchelloSegmentDetailElement extends UmbElementMixin(LitElement) {
   @state() private _segment: CustomerSegmentDetailDto | undefined;
+  @state() private _isLoading = false;
+  @state() private _loadError: string | undefined;
   @state() private _formData: Partial<CustomerSegmentDetailDto> = {};
   @state() private _isSaving = false;
   @state() private _activePath = "tab/details";
@@ -37,6 +41,7 @@ export class MerchelloSegmentDetailElement extends UmbElementMixin(LitElement) {
 
   #workspaceContext?: MerchelloCustomersWorkspaceContext;
   #notificationContext?: UmbNotificationContext;
+  #permissions = new MerchelloPermissionsController(this);
 
   private _routes: UmbRoute[] = [
     { path: "tab/details", component: stubComponent },
@@ -59,6 +64,12 @@ export class MerchelloSegmentDetailElement extends UmbElementMixin(LitElement) {
           this._formData = { ...segment };
         }
       }, '_segment');
+      this.observe(this.#workspaceContext.isLoading, (isLoading) => {
+        this._isLoading = isLoading;
+      }, '_isLoading');
+      this.observe(this.#workspaceContext.loadError, (loadError) => {
+        this._loadError = loadError;
+      }, '_loadError');
     });
     this.consumeContext(UMB_NOTIFICATION_CONTEXT, (context) => {
       this.#notificationContext = context;
@@ -167,8 +178,8 @@ export class MerchelloSegmentDetailElement extends UmbElementMixin(LitElement) {
           this.#notificationContext?.peek("positive", {
             data: { headline: "Segment created", message: `"${data.name}" has been created.` }
           });
-          // Navigate to edit URL after create
-          navigateToSegmentDetail(data.id);
+          // Replace create URL with edit URL so browser Back returns to segments list
+          replaceToSegmentDetail(data.id);
         }
       } else {
         const updateDto: UpdateCustomerSegmentDto = {
@@ -238,6 +249,9 @@ export class MerchelloSegmentDetailElement extends UmbElementMixin(LitElement) {
   private _renderDetailsTab() {
     return html`
       <uui-box headline="Basic Information">
+        ${this._fieldErrors.name
+          ? html`<div class="error-message" role="alert">${this._fieldErrors.name}</div>`
+          : nothing}
         <umb-property-layout label="Description" description="Optional description for this segment">
           <uui-textarea
             slot="editor"
@@ -343,7 +357,30 @@ export class MerchelloSegmentDetailElement extends UmbElementMixin(LitElement) {
   }
 
   override render() {
-    if (!this._segment) {
+    if (this._loadError && !this._segment) {
+      return html`
+        <umb-body-layout header-fit-height>
+          <uui-button slot="header" compact href=${getSegmentsListHref()} label="Back to Segments" class="back-button">
+            <uui-icon name="icon-arrow-left"></uui-icon>
+          </uui-button>
+          <div class="error-state" role="alert">
+            <uui-icon name="icon-alert"></uui-icon>
+            <h3>Unable to load segment</h3>
+            <p>${this._loadError}</p>
+            <div class="error-actions">
+              <uui-button look="secondary" href=${getSegmentsListHref()} label="Back to Segments">
+                Back to Segments
+              </uui-button>
+              <uui-button look="primary" label="Retry" @click=${() => void this.#workspaceContext?.reloadSegment()}>
+                Retry
+              </uui-button>
+            </div>
+          </div>
+        </umb-body-layout>
+      `;
+    }
+
+    if (this._isLoading || !this._segment) {
       return html`<div class="loading"><uui-loader></uui-loader></div>`;
     }
 
@@ -386,17 +423,21 @@ export class MerchelloSegmentDetailElement extends UmbElementMixin(LitElement) {
         </umb-body-layout>
 
         <!-- Footer -->
-        <umb-footer-layout slot="footer">
-          <uui-button
-            slot="actions"
-            label=${this._isNew ? "Create segment" : "Save changes"}
-            look="primary"
-            color="positive"
-            @click=${this._handleSave}
-            ?disabled=${this._isSaving}>
-            ${this._isSaving ? "Saving..." : this._isNew ? "Create Segment" : "Save Changes"}
-          </uui-button>
-        </umb-footer-layout>
+        ${this.#permissions.has(MERCHELLO_PERMISSIONS.customersWrite)
+          ? html`
+              <umb-footer-layout slot="footer">
+                <uui-button
+                  slot="actions"
+                  label=${this._isNew ? "Create segment" : "Save changes"}
+                  look="primary"
+                  color="positive"
+                  @click=${this._handleSave}
+                  ?disabled=${this._isSaving}>
+                  ${this._isSaving ? "Saving..." : this._isNew ? "Create Segment" : "Save Changes"}
+                </uui-button>
+              </umb-footer-layout>
+            `
+          : nothing}
       </umb-body-layout>
     `;
   }
@@ -407,6 +448,26 @@ export class MerchelloSegmentDetailElement extends UmbElementMixin(LitElement) {
         display: block;
         height: 100%;
         --uui-tab-background: var(--uui-color-surface);
+      }
+
+      .error-state {
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        text-align: center;
+        gap: var(--uui-size-space-3);
+        padding: var(--uui-size-layout-3);
+      }
+
+      .error-state uui-icon {
+        font-size: 2rem;
+        color: var(--uui-color-danger);
+      }
+
+      .error-actions {
+        display: flex;
+        gap: var(--uui-size-space-2);
       }
 
       .back-button {

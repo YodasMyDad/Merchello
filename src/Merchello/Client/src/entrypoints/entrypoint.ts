@@ -308,6 +308,9 @@ let currentUserSubscription: { unsubscribe: () => void } | null = null;
 
 // load up the manifests here
 export const onInit: UmbEntryPointOnInit = (_host, _extensionRegistry) => {
+  if (typeof document !== "undefined") {
+    document.documentElement.style.setProperty("--merchello-color-warning-status-background", "#8a6500");
+  }
   installModalWidthStyles();
   installSelectCaretFix();
 

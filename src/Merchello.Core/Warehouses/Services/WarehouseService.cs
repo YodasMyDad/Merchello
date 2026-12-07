@@ -2122,7 +2122,8 @@ public class WarehouseService(
             var totalPages = totalItems == 0 ? 0 : (int)Math.Ceiling(totalItems / (double)pageSize);
 
             var rows = await query
-                .OrderBy(pw => pw.Product != null ? pw.Product.Name : string.Empty)
+                .OrderBy(pw => pw.Product != null && pw.Product.ProductRoot != null ? pw.Product.ProductRoot.RootName : string.Empty)
+                .ThenBy(pw => pw.Product != null ? pw.Product.Name : string.Empty)
                 .ThenBy(pw => pw.Product != null ? pw.Product.Sku : string.Empty)
                 .Skip((page - 1) * pageSize)
                 .Take(pageSize)
@@ -2130,6 +2131,7 @@ public class WarehouseService(
                 {
                     pw.ProductId,
                     ProductRootId = pw.Product != null ? pw.Product.ProductRootId : Guid.Empty,
+                    ProductRootName = pw.Product != null && pw.Product.ProductRoot != null ? pw.Product.ProductRoot.RootName : null,
                     ProductName = pw.Product != null ? pw.Product.Name : null,
                     Sku = pw.Product != null ? pw.Product.Sku : null,
                     pw.Stock,
@@ -2144,11 +2146,16 @@ public class WarehouseService(
             {
                 var available = r.TrackStock ? Math.Max(0, r.Stock - r.ReservedStock) : int.MaxValue;
                 var effectiveThreshold = r.ReorderPoint ?? fallbackThreshold;
+                var displayName = !string.IsNullOrWhiteSpace(r.ProductRootName) &&
+                                  !string.IsNullOrWhiteSpace(r.ProductName) &&
+                                  !string.Equals(r.ProductRootName, r.ProductName, StringComparison.OrdinalIgnoreCase)
+                    ? $"{r.ProductRootName} — {r.ProductName}"
+                    : r.ProductName ?? r.ProductRootName;
                 return new WarehouseInventoryItemDto
                 {
                     ProductId = r.ProductId,
                     ProductRootId = r.ProductRootId,
-                    ProductName = r.ProductName,
+                    ProductName = displayName,
                     Sku = r.Sku,
                     Stock = r.Stock,
                     ReservedStock = r.ReservedStock,

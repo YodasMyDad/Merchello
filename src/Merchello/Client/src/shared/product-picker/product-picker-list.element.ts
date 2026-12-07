@@ -255,6 +255,14 @@ export class MerchelloProductPickerListElement extends UmbElementMixin(LitElemen
 
     .product-root.selected .product-root-header {
       background-color: var(--uui-color-selected);
+      color: var(--uui-color-selected-contrast);
+    }
+
+    .product-root.selected .product-root-header .product-name,
+    .product-root.selected .product-root-header .product-meta,
+    .product-root.selected .product-root-header .price,
+    .product-root.selected .product-root-header .expand-icon {
+      color: var(--uui-color-selected-contrast);
     }
 
     .product-image {

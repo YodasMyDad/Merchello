@@ -1,4 +1,5 @@
 import { LitElement, html, css, nothing, unsafeHTML } from "@umbraco-cms/backoffice/external/lit";
+import { sanitizeSvg } from "@shared/utils/sanitize-svg.js";
 import { customElement, state } from "@umbraco-cms/backoffice/external/lit";
 import { UmbElementMixin } from "@umbraco-cms/backoffice/element-api";
 import { UMB_MODAL_MANAGER_CONTEXT, UMB_CONFIRM_MODAL } from "@umbraco-cms/backoffice/modal";
@@ -11,6 +12,8 @@ import { MERCHELLO_SHIPPING_PROVIDER_CONFIG_MODAL } from "@shipping/modals/shipp
 import { MERCHELLO_TEST_SHIPPING_PROVIDER_MODAL } from "@shipping/modals/test-provider-modal.token.js";
 import { MERCHELLO_SETUP_INSTRUCTIONS_MODAL } from "@payment-providers/modals/setup-instructions-modal.token.js";
 import { getShippingProviderIconSvg } from "@shipping/utils/brand-icons.js";
+import { MERCHELLO_PERMISSIONS } from "@permissions/constants.js";
+import { MerchelloPermissionsController } from "@permissions/controllers/permissions.controller.js";
 import { collectionLayoutStyles } from "@shared/styles/collection-layout.styles.js";
 
 @customElement("merchello-shipping-providers-list")
@@ -22,6 +25,7 @@ export class MerchelloShippingProvidersListElement extends UmbElementMixin(LitEl
 
   #modalManager?: UmbModalManagerContext;
   #notificationContext?: UmbNotificationContext;
+  #permissions = new MerchelloPermissionsController(this);
   #isConnected = false;
 
   constructor() {
@@ -188,13 +192,14 @@ export class MerchelloShippingProvidersListElement extends UmbElementMixin(LitEl
   private _renderProviderIcon(key: string, iconSvg?: string, fallbackIcon?: string): unknown {
     const svg = iconSvg ?? getShippingProviderIconSvg(key);
     if (svg) {
-      return html`<span class="provider-icon-svg">${unsafeHTML(svg)}</span>`;
+      return html`<span class="provider-icon-svg">${unsafeHTML(sanitizeSvg(svg))}</span>`;
     }
     return html`<uui-icon name="${fallbackIcon ?? 'icon-truck'}"></uui-icon>`;
   }
 
   private _renderConfiguredProvider(configuration: ShippingProviderConfigurationDto): unknown {
     const provider = configuration.provider;
+    const canManage = this.#permissions.has(MERCHELLO_PERMISSIONS.providersManage);
 
     return html`
       <div class="provider-card configured ${configuration.isEnabled ? "enabled" : "disabled"}">
@@ -207,27 +212,33 @@ export class MerchelloShippingProvidersListElement extends UmbElementMixin(LitEl
             </div>
           </div>
           <div class="provider-actions">
-            <uui-toggle
-              .checked=${configuration.isEnabled}
-              @change=${() => this._toggleProvider(configuration)}
-              label="${configuration.isEnabled ? 'Enabled' : 'Disabled'}"
-            ></uui-toggle>
-            <uui-button
-              look="secondary"
-              label="Test ${configuration.displayName}"
-              title="Test this provider with sample data"
-              @click=${() => this._openTestModal(configuration)}
-            >
-              <uui-icon name="icon-lab"></uui-icon>
-            </uui-button>
-            <uui-button
-              look="secondary"
-              label="Configure ${configuration.displayName}"
-              title="Configure this provider"
-              @click=${() => provider && this._openConfigModal(provider, configuration)}
-            >
-              <uui-icon name="icon-settings"></uui-icon>
-            </uui-button>
+            ${canManage
+              ? html`
+                  <uui-toggle
+                    .checked=${configuration.isEnabled}
+                    @change=${() => this._toggleProvider(configuration)}
+                    label="${configuration.isEnabled ? 'Enabled' : 'Disabled'}"
+                  ></uui-toggle>
+                  <uui-button
+                    look="secondary"
+                    label="Test ${configuration.displayName}"
+                    title="Test this provider with sample data"
+                    @click=${() => this._openTestModal(configuration)}
+                  >
+                    <uui-icon name="icon-lab"></uui-icon>
+                    Test
+                  </uui-button>
+                  <uui-button
+                    look="secondary"
+                    label="Configure ${configuration.displayName}"
+                    title="Configure this provider"
+                    @click=${() => provider && this._openConfigModal(provider, configuration)}
+                  >
+                    <uui-icon name="icon-settings"></uui-icon>
+                    Configure
+                  </uui-button>
+                `
+              : nothing}
             ${provider?.setupInstructions
               ? html`
                   <uui-button
@@ -240,15 +251,19 @@ export class MerchelloShippingProvidersListElement extends UmbElementMixin(LitEl
                   </uui-button>
                 `
               : nothing}
-            <uui-button
-              look="secondary"
-              color="danger"
-              label="Remove ${configuration.displayName}"
-              title="Remove this provider"
-              @click=${() => this._deleteProvider(configuration)}
-            >
-              <uui-icon name="icon-trash"></uui-icon>
-            </uui-button>
+            ${canManage
+              ? html`
+                  <uui-button
+                    look="secondary"
+                    color="danger"
+                    label="Remove ${configuration.displayName}"
+                    title="Remove this provider"
+                    @click=${() => this._deleteProvider(configuration)}
+                  >
+                    <uui-icon name="icon-trash"></uui-icon>
+                  </uui-button>
+                `
+              : nothing}
           </div>
         </div>
         ${provider?.description
@@ -278,6 +293,8 @@ export class MerchelloShippingProvidersListElement extends UmbElementMixin(LitEl
   }
 
   private _renderAvailableProvider(provider: ShippingProviderDto): unknown {
+    const canManage = this.#permissions.has(MERCHELLO_PERMISSIONS.providersManage);
+
     return html`
       <div class="provider-card available">
         <div class="provider-header">
@@ -301,14 +318,18 @@ export class MerchelloShippingProvidersListElement extends UmbElementMixin(LitEl
                   </uui-button>
                 `
               : nothing}
-            <uui-button
-              look="primary"
-              color="positive"
-              label="Install ${provider.displayName}"
-              @click=${() => this._openConfigModal(provider)}
-            >
-              Install
-            </uui-button>
+            ${canManage
+              ? html`
+                  <uui-button
+                    look="primary"
+                    color="positive"
+                    label="Install ${provider.displayName}"
+                    @click=${() => this._openConfigModal(provider)}
+                  >
+                    Install
+                  </uui-button>
+                `
+              : nothing}
           </div>
         </div>
         ${provider.description

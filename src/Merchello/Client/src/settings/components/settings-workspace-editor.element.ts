@@ -1,5 +1,7 @@
-import { html, css, customElement, state } from "@umbraco-cms/backoffice/external/lit";
+import { html, css, customElement, state, nothing } from "@umbraco-cms/backoffice/external/lit";
 import { UmbLitElement } from "@umbraco-cms/backoffice/lit-element";
+import { MERCHELLO_PERMISSIONS } from "@permissions/constants.js";
+import { MerchelloPermissionsController } from "@permissions/controllers/permissions.controller.js";
 
 @customElement("merchello-settings-workspace-editor")
 export class MerchelloSettingsWorkspaceEditorElement extends UmbLitElement {
@@ -8,6 +10,8 @@ export class MerchelloSettingsWorkspaceEditorElement extends UmbLitElement {
 
   @state()
   private _canSave = false;
+
+  #permissions = new MerchelloPermissionsController(this);
 
   override connectedCallback(): void {
     super.connectedCallback();
@@ -29,18 +33,23 @@ export class MerchelloSettingsWorkspaceEditorElement extends UmbLitElement {
   }
 
   override render() {
+    const canWriteSettings = this.#permissions.has(MERCHELLO_PERMISSIONS.settingsWrite);
     return html`
-      <umb-workspace-editor headline="Store Settings">
-        <uui-button
-          slot="actions"
-          look="primary"
-          color="positive"
-          label="Save settings"
-          .state=${this._isSaving ? "waiting" : undefined}
-          ?disabled=${this._isSaving || !this._canSave}
-          @click=${this.#handleSaveClick}>
-          ${this._isSaving ? "Saving..." : "Save settings"}
-        </uui-button>
+      <umb-workspace-editor headline="Store Settings" .enforceNoFooter=${!canWriteSettings}>
+        ${canWriteSettings
+          ? html`
+              <uui-button
+                slot="actions"
+                look="primary"
+                color="positive"
+                label="Save settings"
+                .state=${this._isSaving ? "waiting" : undefined}
+                ?disabled=${this._isSaving || !this._canSave}
+                @click=${this.#handleSaveClick}>
+                ${this._isSaving ? "Saving..." : "Save settings"}
+              </uui-button>
+            `
+          : nothing}
       </umb-workspace-editor>
     `;
   }

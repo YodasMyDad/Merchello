@@ -669,6 +669,7 @@ public class ProductService(
             ProductOrderBy.DateCreated => query.OrderByDescending(p => p.DateCreated),
             ProductOrderBy.DateUpdated => query.OrderByDescending(p => p.DateUpdated),
             ProductOrderBy.ProductRoot => query.OrderBy(p => p.ProductRoot.RootName),
+            ProductOrderBy.ProductRootDesc => query.OrderByDescending(p => p.ProductRoot.RootName),
             // Popularity is handled in QueryProducts, fallback to DateCreated for non-popularity paths
             ProductOrderBy.Popularity => query.OrderByDescending(p => p.DateCreated),
             // WarehousePriority is handled in QueryProductsSummary, fallback to ProductRoot for other paths

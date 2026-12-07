@@ -14,6 +14,8 @@ import { ShipmentStatus } from "@orders/types/order.types.js";
 import type { MerchelloOrdersWorkspaceContext } from "@orders/contexts/orders-workspace.context.js";
 import { MERCHELLO_SHIPMENT_EDIT_MODAL } from "@orders/modals/shipment-edit-modal.token.js";
 import { MERCHELLO_FULFILLMENT_MODAL } from "@orders/modals/fulfillment-modal.token.js";
+import { MERCHELLO_PERMISSIONS } from "@permissions/constants.js";
+import { MerchelloPermissionsController } from "@permissions/controllers/permissions.controller.js";
 
 // Import shared components
 import "@shared/components/line-item-identity.element.js";
@@ -51,6 +53,7 @@ export class MerchelloShipmentsViewElement extends UmbElementMixin(LitElement) {
   #workspaceContext?: MerchelloOrdersWorkspaceContext;
   #modalManager?: UmbModalManagerContext;
   #notificationContext?: UmbNotificationContext;
+  #permissions = new MerchelloPermissionsController(this);
   #isConnected = false;
   #loadRequestId = 0;
   #lastOrderSnapshotKey: string | null = null;
@@ -145,9 +148,9 @@ export class MerchelloShipmentsViewElement extends UmbElementMixin(LitElement) {
       },
     });
 
-    const result = await modal.onSubmit().catch(() => undefined);
+    const result = await modal.onSubmit().catch(() => modal.getValue());
     if (!this.#isConnected) return;
-    if (result && result.shipmentsCreated > 0) {
+    if (result && (result.shipmentsCreated > 0 || result.hasChanges)) {
       await this._loadShipments();
       await this.#workspaceContext?.load(this._invoiceId);
     }
@@ -389,32 +392,41 @@ export class MerchelloShipmentsViewElement extends UmbElementMixin(LitElement) {
               : nothing}
             <span class="shipment-date">Created ${formatShortDate(shipment.dateCreated)}</span>
           </div>
-          <div class="header-right">
-            ${shipment.status !== ShipmentStatus.Cancelled
-              ? html`
-                  <uui-button
-                    look="secondary"
-                    compact
-                    label="Edit shipment"
-                    ?disabled=${this._isUpdatingStatus || isDeleting}
-                    @click=${() => this._handleEditShipment(shipment)}
-                  >
-                    <uui-icon name="icon-edit"></uui-icon>
-                    Edit
-                  </uui-button>
-                `
-              : nothing}
-            <uui-button
-              look="secondary"
-              compact
-              label="Delete shipment"
-              color="danger"
-              ?disabled=${this._isUpdatingStatus || isDeleting}
-              @click=${() => this._handleDeleteShipment(shipment)}
-            >
-              ${isDeleting ? "Deleting..." : "Delete"}
-            </uui-button>
-          </div>
+          ${this.#permissions.has(MERCHELLO_PERMISSIONS.ordersFulfil)
+            ? html`
+                <div class="header-right">
+                  ${shipment.status !== ShipmentStatus.Cancelled
+                    ? html`
+                        <uui-button
+                          look="secondary"
+                          compact
+                          label="Edit shipment"
+                          ?disabled=${this._isUpdatingStatus || isDeleting}
+                          @click=${() => this._handleEditShipment(shipment)}
+                        >
+                          <uui-icon name="icon-edit"></uui-icon>
+                          Edit
+                        </uui-button>
+                      `
+                    : nothing}
+                  ${shipment.status === ShipmentStatus.Preparing || shipment.status === ShipmentStatus.Cancelled
+                    ? html`
+                        <uui-button
+                          look="secondary"
+                          compact
+                          label="Delete shipment"
+                          title="Permanently remove shipment record"
+                          color="danger"
+                          ?disabled=${this._isUpdatingStatus || isDeleting}
+                          @click=${() => this._handleDeleteShipment(shipment)}
+                        >
+                          ${isDeleting ? "Deleting..." : "Delete"}
+                        </uui-button>
+                      `
+                    : nothing}
+                </div>
+              `
+            : nothing}
         </div>
 
         ${this._renderStatusActions(shipment, isExpanded)}
@@ -491,6 +503,9 @@ export class MerchelloShipmentsViewElement extends UmbElementMixin(LitElement) {
   }
 
   private _renderStatusActions(shipment: ShipmentDetailDto, isExpanded: boolean): unknown {
+    if (!this.#permissions.has(MERCHELLO_PERMISSIONS.ordersFulfil)) {
+      return nothing;
+    }
     // Don't show actions for terminal states
     if (!shipment.canMarkAsShipped && !shipment.canMarkAsDelivered && !shipment.canCancel) {
       return nothing;
@@ -695,7 +710,10 @@ export class MerchelloShipmentsViewElement extends UmbElementMixin(LitElement) {
       }
     }
 
-    const canCreateShipment = !this._isCancelled && (this._canFulfill || hasRemainingItems);
+    const canCreateShipment =
+      this.#permissions.has(MERCHELLO_PERMISSIONS.ordersFulfil) &&
+      !this._isCancelled &&
+      (this._canFulfill || hasRemainingItems);
 
     if (allShipments.length === 0) {
       return html`
@@ -764,7 +782,7 @@ export class MerchelloShipmentsViewElement extends UmbElementMixin(LitElement) {
   static override readonly styles = css`
     :host {
       display: block;
-      padding: var(--uui-size-layout-1);
+      padding: 0;
     }
 
     .loading {
@@ -934,8 +952,8 @@ export class MerchelloShipmentsViewElement extends UmbElementMixin(LitElement) {
     }
 
     .shipment-status-badge.shipped {
-      background: var(--uui-color-current-standalone);
-      color: var(--uui-color-current-contrast);
+      background: var(--uui-color-selected);
+      color: var(--uui-color-selected-contrast);
     }
 
     .shipment-status-badge.delivered {

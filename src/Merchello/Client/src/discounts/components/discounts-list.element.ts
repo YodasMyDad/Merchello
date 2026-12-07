@@ -18,6 +18,8 @@ import "@shared/components/merchello-empty-state.element.js";
 import "@discounts/components/discount-table.element.js";
 import { MERCHELLO_SELECT_DISCOUNT_TYPE_MODAL } from "@discounts/modals/select-discount-type-modal.token.js";
 import { navigateToDiscountDetail, navigateToDiscountCreate } from "@shared/utils/navigation.js";
+import { MERCHELLO_PERMISSIONS } from "@permissions/constants.js";
+import { MerchelloPermissionsController } from "@permissions/controllers/permissions.controller.js";
 import { collectionLayoutStyles } from "@shared/styles/collection-layout.styles.js";
 
 @customElement("merchello-discounts-list")
@@ -37,6 +39,7 @@ export class MerchelloDiscountsListElement extends UmbElementMixin(LitElement) {
   private _searchDebounceTimer: ReturnType<typeof setTimeout> | null = null;
   #modalManager?: UmbModalManagerContext;
   #notificationContext?: UmbNotificationContext;
+  #permissions = new MerchelloPermissionsController(this);
   #isConnected = false;
   #loadRequestId = 0;
 
@@ -369,7 +372,7 @@ export class MerchelloDiscountsListElement extends UmbElementMixin(LitElement) {
                 </uui-input>
               </div>
               <div class="header-actions">
-                ${this._selectedDiscounts.size > 0
+                ${this._selectedDiscounts.size > 0 && this.#permissions.has(MERCHELLO_PERMISSIONS.discountsWrite)
                   ? html`
                       <uui-button
                         look="primary"
@@ -382,9 +385,13 @@ export class MerchelloDiscountsListElement extends UmbElementMixin(LitElement) {
                       </uui-button>
                     `
                   : ""}
-                <uui-button look="primary" color="positive" label="Create discount" @click=${this._handleCreateDiscount}>
-                  Create discount
-                </uui-button>
+                ${this.#permissions.has(MERCHELLO_PERMISSIONS.discountsWrite)
+                  ? html`
+                      <uui-button look="primary" color="positive" label="Create discount" @click=${this._handleCreateDiscount}>
+                        Create discount
+                      </uui-button>
+                    `
+                  : ""}
               </div>
             </div>
 

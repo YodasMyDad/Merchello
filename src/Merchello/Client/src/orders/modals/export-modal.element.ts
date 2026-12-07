@@ -263,7 +263,6 @@ export class MerchelloExportModalElement extends UmbModalBaseElement<
             label="Export to CSV"
             look="primary"
             color="positive"
-            @click=${this._handleExport}
             ?disabled=${this._isExporting || !this._fromDate || !this._toDate}
           >
             ${this._isExporting ? html`<uui-loader-circle></uui-loader-circle>` : nothing}
