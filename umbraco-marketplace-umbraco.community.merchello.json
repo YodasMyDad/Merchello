@@ -4,7 +4,7 @@
     "Name": "Lee Messenger",
     "ImageUrl": "https://github.com/YodasMyDad.png",
     "Url": "https://github.com/YodasMyDad",
-    "SyncContributorsFromRepository": true
+    "SyncContributorsFromRepository": false
   },
   "Category": "Commerce",
   "AlternateCategory": "Headless",
