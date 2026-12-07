@@ -8,6 +8,7 @@ using Merchello.Core.Notifications.Interfaces;
 using Merchello.Core.Settings.Services.Interfaces;
 using Merchello.Core.Shared.Models;
 using Merchello.Core.Shared.Services;
+using Merchello.Core.Shared.Services.Interfaces;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
@@ -18,6 +19,7 @@ namespace Merchello.Core.ExchangeRates.Services;
 
 public class ExchangeRateRefreshJob(
     IServiceScopeFactory serviceScopeFactory,
+    ISeedDataInstallationState seedDataInstallationState,
     IOptions<MerchelloSettings> merchelloSettings,
     IOptions<ExchangeRateOptions> options,
     IRuntimeState runtimeState,
@@ -50,11 +52,14 @@ public class ExchangeRateRefreshJob(
             {
                 try
                 {
-                    await HostedServiceRuntimeGate.ExecuteWithSqliteLockRetryAsync(
-                        () => RefreshOnceAsync(stoppingToken),
-                        logger,
-                        "exchange rate refresh",
-                        stoppingToken);
+                    if (!seedDataInstallationState.IsInstalling)
+                    {
+                        await HostedServiceRuntimeGate.ExecuteWithSqliteLockRetryAsync(
+                            () => RefreshOnceAsync(stoppingToken),
+                            logger,
+                            "exchange rate refresh",
+                            stoppingToken);
+                    }
                 }
                 catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
                 {

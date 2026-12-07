@@ -455,7 +455,6 @@ export class MerchelloUpsellsListElement extends UmbElementMixin(LitElement) {
           <uui-table-head>
             <uui-table-head-cell style="width: 40px;">
               <uui-checkbox
-                label="Select all upsells"
                 aria-label="Select all upsells"
                 .checked=${allSelected}
                 .indeterminate=${someSelected}
@@ -480,7 +479,6 @@ export class MerchelloUpsellsListElement extends UmbElementMixin(LitElement) {
               >
                 <uui-table-cell @click=${(e: Event) => e.stopPropagation()}>
                   <uui-checkbox
-                    label=${`Select ${upsell.name?.trim() || upsell.id}`}
                     aria-label=${`Select ${upsell.name?.trim() || upsell.id}`}
                     .checked=${this._selectedUpsells.has(upsell.id)}
                     @change=${(e: Event) =>

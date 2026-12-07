@@ -1,11 +1,24 @@
+using Merchello.Core.Data;
+using Merchello.Core.Notifications.Interfaces;
 using Merchello.Core.Products.Dtos;
+using Merchello.Core.Products.Factories;
 using Merchello.Core.Products.Models;
+using Merchello.Core.Products.Services;
 using Merchello.Core.Products.Services.Interfaces;
 using Merchello.Core.Products.Services.Parameters;
 using Merchello.Core.Shared.Dtos;
+using Merchello.Core.Shared.Extensions;
+using Merchello.Core.Shared.Models;
 using Merchello.Tests.TestInfrastructure;
+using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.Mvc.ApplicationParts;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Options;
+using Moq;
 using Shouldly;
+using Umbraco.Cms.Core.Services;
+using Umbraco.Cms.Persistence.EFCore.Scoping;
 using Xunit;
 
 namespace Merchello.Tests.Products;
@@ -621,6 +634,52 @@ public class ProductServiceTests
         result.Success.ShouldBeTrue();
         var variantsAfter = await GetVariants(productRootId);
         variantsAfter.Count.ShouldBe(3);
+    }
+
+    [Fact]
+    public void GetAvailableViews_ExcludesPartialViewsAndNormalizesVirtualPaths()
+    {
+        var tempRoot = Path.Combine(Path.GetTempPath(), $"merchello-views-{Guid.NewGuid():N}");
+        var viewsDir = Path.Combine(tempRoot, "Views", "Products");
+        Directory.CreateDirectory(viewsDir);
+
+        try
+        {
+            File.WriteAllText(Path.Combine(viewsDir, "Default.cshtml"), "@model object");
+            File.WriteAllText(Path.Combine(viewsDir, "Custom.cshtml"), "@model object");
+            File.WriteAllText(Path.Combine(viewsDir, "_ProductGallery.cshtml"), "@model object");
+            File.WriteAllText(Path.Combine(viewsDir, "_ViewImports.cshtml"), "@using Merchello");
+
+            var env = new Mock<IWebHostEnvironment>();
+            env.SetupGet(e => e.ContentRootPath).Returns(tempRoot);
+
+            var service = new ProductService(
+                new Mock<IEFCoreScopeProvider<MerchelloDbContext>>().Object,
+                new ProductRootFactory(),
+                new ProductFactory(new SlugHelper()),
+                new ProductOptionFactory(),
+                new SlugHelper(),
+                new Mock<IContentTypeService>().Object,
+                new ApplicationPartManager(),
+                env.Object,
+                new Mock<IMerchelloNotificationPublisher>().Object,
+                Options.Create(new MerchelloSettings { ProductViewLocations = ["~/Views/Products/"] }),
+                new Mock<ILogger<ProductService>>().Object);
+
+            var views = service.GetAvailableViews();
+
+            views.Select(v => v.Alias).ShouldBe(["Custom", "Default"]);
+            views.ShouldNotContain(v => v.Alias.StartsWith('_'));
+            views.ShouldAllBe(v => !v.VirtualPath.Contains("//"));
+            views.Single(v => v.Alias == "Default").VirtualPath.ShouldBe("~/Views/Products/Default.cshtml");
+        }
+        finally
+        {
+            if (Directory.Exists(tempRoot))
+            {
+                Directory.Delete(tempRoot, recursive: true);
+            }
+        }
     }
 
     #endregion

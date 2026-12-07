@@ -3,6 +3,7 @@ using Merchello.AI.Security;
 using Merchello.Core.Checkout.Models;
 using Merchello.Core.Checkout.Services.Interfaces;
 using Merchello.Core.Checkout.Services.Parameters;
+using Microsoft.Extensions.DependencyInjection;
 using Umbraco.AI.Core.Tools;
 
 namespace Merchello.AI.Tools;
@@ -16,8 +17,7 @@ namespace Merchello.AI.Tools;
     ScopeId = MerchelloAIConstants.ToolScopes.OrdersRead,
     Tags = ["merchello", "checkout", "abandoned", "recovery"])]
 public sealed class GetAbandonedCheckoutsTool(
-    IMerchelloAIToolAuthorizer authorizer,
-    IAbandonedCheckoutService abandonedCheckoutService) : AIToolBase<GetAbandonedCheckoutsArgs>
+    IServiceScopeFactory serviceScopeFactory) : AIToolBase<GetAbandonedCheckoutsArgs>
 {
     public override string Description =>
         "Gets Merchello abandoned checkouts with customer contact, basket value, item count, recovery status, and recovery emails sent.";
@@ -29,6 +29,8 @@ public sealed class GetAbandonedCheckoutsTool(
         GetAbandonedCheckoutsArgs args,
         CancellationToken cancellationToken = default)
     {
+        using var scope = serviceScopeFactory.CreateScope();
+        var authorizer = scope.ServiceProvider.GetRequiredService<IMerchelloAIToolAuthorizer>();
         if (!authorizer.CanAccessMerchello())
         {
             return MerchelloAIToolResults.Unauthorized();
@@ -49,6 +51,7 @@ public sealed class GetAbandonedCheckoutsTool(
         var page = Math.Max(1, args.Page);
         var pageSize = Math.Clamp(args.PageSize, 1, 50);
 
+        var abandonedCheckoutService = scope.ServiceProvider.GetRequiredService<IAbandonedCheckoutService>();
         var result = await abandonedCheckoutService.GetPagedAsync(
             new AbandonedCheckoutQueryParameters
             {

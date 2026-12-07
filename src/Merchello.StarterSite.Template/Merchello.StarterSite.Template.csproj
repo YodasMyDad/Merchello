@@ -11,17 +11,20 @@
     <RepositoryUrl>https://github.com/YodasMyDad/Merchello</RepositoryUrl>
     <RepositoryType>git</RepositoryType>
     <PackageLicenseExpression>MIT</PackageLicenseExpression>
+    <PackageReadmeFile>README.md</PackageReadmeFile>
+    <PackageIcon>merchello.png</PackageIcon>
 
     <TargetFramework>net10.0</TargetFramework>
     <IncludeContentInPack>true</IncludeContentInPack>
     <IncludeBuildOutput>false</IncludeBuildOutput>
-    <ContentTargetFolders>content</ContentTargetFolders>
     <NoDefaultExcludes>true</NoDefaultExcludes>
     <NoWarn>$(NoWarn);NU5128</NoWarn>
   </PropertyGroup>
 
   <ItemGroup>
-    <Content Include="content/**" Exclude="content/**/bin/**;content/**/obj/**" />
+    <None Include="README.md" Pack="true" PackagePath="" />
+    <None Include="..\Merchello\Client\public\img\merchello.png" Pack="true" PackagePath="" />
+    <Content Include="content/**" Exclude="content/**/bin/**;content/**/obj/**" Pack="true" PackagePath="content" />
     <Compile Remove="**" />
   </ItemGroup>
 

@@ -1,4 +1,5 @@
 using Merchello.Core.Shared.Services;
+using Merchello.Core.Shared.Services.Interfaces;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
@@ -16,6 +17,7 @@ namespace Merchello.Core.Protocols.Webhooks;
 /// </summary>
 public class UcpSigningKeyRotationJob(
     IServiceScopeFactory serviceScopeFactory,
+    ISeedDataInstallationState seedDataInstallationState,
     IOptions<ProtocolSettings> settings,
     IRuntimeState runtimeState,
     ILogger<UcpSigningKeyRotationJob> logger) : BackgroundService
@@ -66,11 +68,14 @@ public class UcpSigningKeyRotationJob(
         {
             try
             {
-                await HostedServiceRuntimeGate.ExecuteWithSqliteLockRetryAsync(
-                    () => RotateIfDueAsync(stoppingToken),
-                    logger,
-                    "UCP signing key rotation check",
-                    stoppingToken);
+                if (!seedDataInstallationState.IsInstalling)
+                {
+                    await HostedServiceRuntimeGate.ExecuteWithSqliteLockRetryAsync(
+                        () => RotateIfDueAsync(stoppingToken),
+                        logger,
+                        "UCP signing key rotation check",
+                        stoppingToken);
+                }
             }
             catch (Exception ex) when (IsDatabaseNotReadyException(ex))
             {

@@ -1,6 +1,7 @@
 using System.Text;
 using System.Text.Json;
 using Merchello.Core.Products.Services.Interfaces;
+using Microsoft.Extensions.DependencyInjection;
 using Umbraco.AI.Core.EntityAdapter;
 using MerchelloCoreConstants = Merchello.Core.Constants;
 
@@ -11,7 +12,7 @@ namespace Merchello.AI.EntityAdapters;
 /// Exposes Merchello Product Types as entity subtypes for Prompt scoping and formats
 /// product properties, options, and variants cleanly for LLM context.
 /// </summary>
-public sealed class MerchelloProductEntityAdapter(IProductTypeService productTypeService)
+public sealed class MerchelloProductEntityAdapter(IServiceScopeFactory serviceScopeFactory)
     : AIEntityAdapterBase
 {
     public override string EntityType => MerchelloCoreConstants.EntityTypes.Products;
@@ -25,6 +26,8 @@ public sealed class MerchelloProductEntityAdapter(IProductTypeService productTyp
     public override async Task<IEnumerable<AIEntitySubType>> GetEntitySubTypesAsync(
         CancellationToken cancellationToken = default)
     {
+        using var scope = serviceScopeFactory.CreateScope();
+        var productTypeService = scope.ServiceProvider.GetRequiredService<IProductTypeService>();
         var productTypes = await productTypeService.GetProductTypes(cancellationToken);
 
         return productTypes

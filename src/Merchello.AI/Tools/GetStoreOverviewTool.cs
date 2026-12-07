@@ -7,6 +7,7 @@ using Merchello.Core.Discounts.Services.Parameters;
 using Merchello.Core.Products.Services.Interfaces;
 using Merchello.Core.Settings.Services.Interfaces;
 using Merchello.Core.Warehouses.Services.Interfaces;
+using Microsoft.Extensions.DependencyInjection;
 using Umbraco.AI.Core.Tools;
 
 namespace Merchello.AI.Tools;
@@ -20,22 +21,25 @@ namespace Merchello.AI.Tools;
     ScopeId = MerchelloAIConstants.ToolScopes.AnalyticsRead,
     Tags = ["merchello", "store", "overview", "analytics"])]
 public sealed class GetStoreOverviewTool(
-    IMerchelloAIToolAuthorizer authorizer,
-    IMerchelloStoreSettingsService storeSettingsService,
-    IProductService productService,
-    ICustomerService customerService,
-    IWarehouseService warehouseService,
-    IDiscountService discountService) : AIToolBase
+    IServiceScopeFactory serviceScopeFactory) : AIToolBase
 {
     public override string Description =>
         "Gets a high-level overview of the Merchello store including store identity, currency, tax display settings, product count, customer count, warehouse count, low-stock count, and active discount count.";
 
     protected override async Task<object> ExecuteAsync(CancellationToken cancellationToken = default)
     {
+        using var scope = serviceScopeFactory.CreateScope();
+        var authorizer = scope.ServiceProvider.GetRequiredService<IMerchelloAIToolAuthorizer>();
         if (!authorizer.CanAccessMerchello())
         {
             return MerchelloAIToolResults.Unauthorized();
         }
+
+        var storeSettingsService = scope.ServiceProvider.GetRequiredService<IMerchelloStoreSettingsService>();
+        var productService = scope.ServiceProvider.GetRequiredService<IProductService>();
+        var customerService = scope.ServiceProvider.GetRequiredService<ICustomerService>();
+        var warehouseService = scope.ServiceProvider.GetRequiredService<IWarehouseService>();
+        var discountService = scope.ServiceProvider.GetRequiredService<IDiscountService>();
 
         var config = await storeSettingsService.GetStoreConfigurationAsync(cancellationToken);
         var runtime = await storeSettingsService.GetRuntimeSettingsAsync(cancellationToken);

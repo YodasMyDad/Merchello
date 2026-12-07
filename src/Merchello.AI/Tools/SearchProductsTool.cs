@@ -3,6 +3,7 @@ using Merchello.AI.Security;
 using Merchello.Core.Products.Services.Interfaces;
 using Merchello.Core.Products.Services.Parameters;
 using Merchello.Core.Settings.Services.Interfaces;
+using Microsoft.Extensions.DependencyInjection;
 using Umbraco.AI.Core.Tools;
 
 namespace Merchello.AI.Tools;
@@ -16,9 +17,7 @@ namespace Merchello.AI.Tools;
     ScopeId = MerchelloAIConstants.ToolScopes.CatalogRead,
     Tags = ["merchello", "products", "catalog", "search"])]
 public sealed class SearchProductsTool(
-    IMerchelloAIToolAuthorizer authorizer,
-    IProductService productService,
-    IMerchelloStoreSettingsService storeSettingsService) : AIToolBase<SearchProductsArgs>
+    IServiceScopeFactory serviceScopeFactory) : AIToolBase<SearchProductsArgs>
 {
     public override string Description =>
         "Searches Merchello catalog products by name or SKU with optional stock status, availability, and price range filters. Returns product IDs, names, SKUs, price ranges, variant counts, and stock/purchase status.";
@@ -32,6 +31,8 @@ public sealed class SearchProductsTool(
         SearchProductsArgs args,
         CancellationToken cancellationToken = default)
     {
+        using var scope = serviceScopeFactory.CreateScope();
+        var authorizer = scope.ServiceProvider.GetRequiredService<IMerchelloAIToolAuthorizer>();
         if (!authorizer.CanAccessMerchello())
         {
             return MerchelloAIToolResults.Unauthorized();
@@ -52,6 +53,9 @@ public sealed class SearchProductsTool(
             return MerchelloAIToolResults.InvalidArgument(
                 $"Invalid availability '{args.Availability}'. Valid values: All, Available, Unavailable.");
         }
+
+        var storeSettingsService = scope.ServiceProvider.GetRequiredService<IMerchelloStoreSettingsService>();
+        var productService = scope.ServiceProvider.GetRequiredService<IProductService>();
 
         var runtime = await storeSettingsService.GetRuntimeSettingsAsync(cancellationToken);
         var page = Math.Max(1, args.Page);

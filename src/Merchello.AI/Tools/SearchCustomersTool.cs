@@ -4,6 +4,7 @@ using Merchello.Core.Customers.Services.Interfaces;
 using Merchello.Core.Customers.Services.Parameters;
 using Merchello.Core.Settings.Services.Interfaces;
 using Merchello.Core.Shared.Models;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
 using Umbraco.AI.Core.Tools;
 
@@ -18,10 +19,7 @@ namespace Merchello.AI.Tools;
     ScopeId = MerchelloAIConstants.ToolScopes.CustomersRead,
     Tags = ["merchello", "customers", "search"])]
 public sealed class SearchCustomersTool(
-    IMerchelloAIToolAuthorizer authorizer,
-    ICustomerService customerService,
-    IOptions<MerchelloSettings>? merchelloSettings = null,
-    IMerchelloStoreSettingsService? storeSettingsService = null) : AIToolBase<SearchCustomersArgs>
+    IServiceScopeFactory serviceScopeFactory) : AIToolBase<SearchCustomersArgs>
 {
     public override string Description =>
         "Searches Merchello customers by name or email address. Returns customer IDs, names, emails, order counts, tags, marketing consent, and B2B account terms.";
@@ -35,10 +33,16 @@ public sealed class SearchCustomersTool(
         SearchCustomersArgs args,
         CancellationToken cancellationToken = default)
     {
+        using var scope = serviceScopeFactory.CreateScope();
+        var authorizer = scope.ServiceProvider.GetRequiredService<IMerchelloAIToolAuthorizer>();
         if (!authorizer.CanAccessMerchello())
         {
             return MerchelloAIToolResults.Unauthorized();
         }
+
+        var customerService = scope.ServiceProvider.GetRequiredService<ICustomerService>();
+        var storeSettingsService = scope.ServiceProvider.GetService<IMerchelloStoreSettingsService>();
+        var merchelloSettings = scope.ServiceProvider.GetService<IOptions<MerchelloSettings>>();
 
         var page = Math.Max(1, args.Page);
         var pageSize = Math.Clamp(args.PageSize, 1, 50);

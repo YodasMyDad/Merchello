@@ -26,8 +26,8 @@ public class WebhooksApiController(
     /// Get all webhook subscriptions with optional filtering.
     /// </summary>
     [HttpGet("webhooks")]
-    [ProducesResponseType<PaginatedList<WebhookSubscriptionDto>>(StatusCodes.Status200OK)]
-    public async Task<PaginatedList<WebhookSubscriptionDto>> GetSubscriptions(
+    [ProducesResponseType<WebhookSubscriptionPageDto>(StatusCodes.Status200OK)]
+    public async Task<WebhookSubscriptionPageDto> GetSubscriptions(
         [FromQuery] string? topic,
         [FromQuery] bool? isActive,
         [FromQuery] string? searchTerm,
@@ -52,7 +52,7 @@ public class WebhooksApiController(
         }, ct);
 
         var items = result.Items.Select(s => MapToDto(s));
-        return new PaginatedList<WebhookSubscriptionDto>(items, result.TotalItems, result.PageIndex, clampedPageSize);
+        return new WebhookSubscriptionPageDto(items, result.TotalItems, result.PageIndex, clampedPageSize);
     }
 
     /// <summary>
@@ -250,8 +250,8 @@ public class WebhooksApiController(
     /// Get deliveries for a subscription.
     /// </summary>
     [HttpGet("webhooks/{id:guid}/deliveries")]
-    [ProducesResponseType<PaginatedList<OutboundDeliveryDto>>(StatusCodes.Status200OK)]
-    public async Task<PaginatedList<OutboundDeliveryDto>> GetDeliveries(
+    [ProducesResponseType<OutboundDeliveryPageDto>(StatusCodes.Status200OK)]
+    public async Task<OutboundDeliveryPageDto> GetDeliveries(
         Guid id,
         [FromQuery] OutboundDeliveryStatus? status,
         [FromQuery] List<OutboundDeliveryStatus>? statuses,
@@ -279,7 +279,7 @@ public class WebhooksApiController(
         }, ct);
 
         var items = result.Items.Select(d => MapToDto(d));
-        return new PaginatedList<OutboundDeliveryDto>(items, result.TotalItems, result.PageIndex, clampedPageSize);
+        return new OutboundDeliveryPageDto(items, result.TotalItems, result.PageIndex, clampedPageSize);
     }
 
     /// <summary>

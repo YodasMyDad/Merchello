@@ -1,5 +1,6 @@
 using Merchello.Core.ProductSync.Services.Interfaces;
 using Merchello.Core.Shared.Services;
+using Merchello.Core.Shared.Services.Interfaces;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
@@ -9,6 +10,7 @@ namespace Merchello.Core.ProductSync.Services;
 
 public class ProductSyncCleanupJob(
     IServiceScopeFactory serviceScopeFactory,
+    ISeedDataInstallationState seedDataInstallationState,
     IRuntimeState runtimeState,
     ILogger<ProductSyncCleanupJob> logger) : BackgroundService
 {
@@ -61,13 +63,16 @@ public class ProductSyncCleanupJob(
 
             try
             {
-                using var scope = serviceScopeFactory.CreateScope();
-                var productSyncService = scope.ServiceProvider.GetRequiredService<IProductSyncService>();
-                await HostedServiceRuntimeGate.ExecuteWithSqliteLockRetryAsync(
-                    () => productSyncService.CleanupRunsAsync(stoppingToken),
-                    logger,
-                    "product sync cleanup",
-                    stoppingToken);
+                if (!seedDataInstallationState.IsInstalling)
+                {
+                    using var scope = serviceScopeFactory.CreateScope();
+                    var productSyncService = scope.ServiceProvider.GetRequiredService<IProductSyncService>();
+                    await HostedServiceRuntimeGate.ExecuteWithSqliteLockRetryAsync(
+                        () => productSyncService.CleanupRunsAsync(stoppingToken),
+                        logger,
+                        "product sync cleanup",
+                        stoppingToken);
+                }
             }
             catch (Exception ex) when (IsDatabaseNotReadyException(ex))
             {

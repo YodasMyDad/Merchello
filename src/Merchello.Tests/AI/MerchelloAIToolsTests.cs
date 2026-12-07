@@ -1,8 +1,11 @@
 using System.Text.Json;
 using Merchello.AI.Constants;
+using Merchello.AI.EntityAdapters;
 using Merchello.AI.Security;
 using Merchello.AI.Tools;
 using Merchello.AI.Tools.Scopes;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Options;
 using Merchello.Core.Accounting.Models;
 using Merchello.Core.Accounting.Services.Interfaces;
 using Merchello.Core.Accounting.Services.Parameters;
@@ -34,6 +37,7 @@ using Merchello.Core.Warehouses.Models;
 using Merchello.Core.Warehouses.Services.Interfaces;
 using Moq;
 using Shouldly;
+using Umbraco.AI.Core.EntityAdapter;
 using Umbraco.AI.Core.Tools;
 using Umbraco.AI.Core.Tools.Scopes;
 using Xunit;
@@ -49,8 +53,72 @@ public class MerchelloAIToolsTests
         return mock.Object;
     }
 
+    private static (ServiceProvider Provider, IServiceScopeFactory ScopeFactory) CreateScopeFactory(
+        bool allowed,
+        Action<IServiceCollection>? configure = null)
+    {
+        var services = new ServiceCollection();
+        services.AddScoped(_ => CreateAuthorizer(allowed));
+        configure?.Invoke(services);
+        var provider = services.BuildServiceProvider(new ServiceProviderOptions
+        {
+            ValidateScopes = true,
+            ValidateOnBuild = true
+        });
+        return (provider, provider.GetRequiredService<IServiceScopeFactory>());
+    }
+
     private static JsonElement SerializeResult(object result)
         => JsonSerializer.SerializeToElement(result);
+
+    [Fact]
+    public void AllToolsAndAdapters_CanBeConstructedAsSingletons_WithValidateScopesEnabled()
+    {
+        var services = new ServiceCollection();
+
+        // Register all Merchello services and authorizer with their real production Scoped lifetime
+        services.AddScoped(_ => CreateAuthorizer(true));
+        services.AddScoped(_ => new Mock<IMerchelloStoreSettingsService>().Object);
+        services.AddScoped(_ => new Mock<IProductService>().Object);
+        services.AddScoped(_ => new Mock<IProductTypeService>().Object);
+        services.AddScoped(_ => new Mock<ICustomerService>().Object);
+        services.AddScoped(_ => new Mock<IWarehouseService>().Object);
+        services.AddScoped(_ => new Mock<IDiscountService>().Object);
+        services.AddScoped(_ => new Mock<IReportingService>().Object);
+        services.AddScoped(_ => new Mock<IInvoiceService>().Object);
+        services.AddScoped(_ => new Mock<IPaymentService>().Object);
+        services.AddScoped(_ => new Mock<IAbandonedCheckoutService>().Object);
+        services.AddSingleton(Options.Create(new MerchelloSettings()));
+
+        // Discover every IAITool and IAIEntityAdapter in Merchello.AI and register as Singleton
+        // (matching Umbraco.AI's WeightedCollectionBuilderBase lifetime).
+        var aiAssembly = typeof(GetStoreOverviewTool).Assembly;
+        var toolTypes = aiAssembly.GetTypes()
+            .Where(t => !t.IsAbstract && typeof(IAITool).IsAssignableFrom(t))
+            .ToList();
+        var adapterTypes = aiAssembly.GetTypes()
+            .Where(t => !t.IsAbstract && typeof(IAIEntityAdapter).IsAssignableFrom(t))
+            .ToList();
+
+        toolTypes.Count.ShouldBe(11);
+        adapterTypes.Count.ShouldBe(6);
+
+        foreach (var type in toolTypes.Concat(adapterTypes))
+        {
+            services.AddSingleton(type);
+        }
+
+        using var provider = services.BuildServiceProvider(new ServiceProviderOptions
+        {
+            ValidateScopes = true,
+            ValidateOnBuild = true
+        });
+
+        foreach (var type in toolTypes.Concat(adapterTypes))
+        {
+            provider.GetRequiredService(type).ShouldNotBeNull();
+        }
+    }
 
     [Fact]
     public void ToolScopes_HaveExpectedIdsNonDestructiveAndGlobalAvailability()
@@ -84,7 +152,6 @@ public class MerchelloAIToolsTests
     [Fact]
     public async Task AllTools_DenyAccessAndSkipServices_WhenUserIsUnauthorized()
     {
-        var denied = CreateAuthorizer(false);
         var storeSettings = new Mock<IMerchelloStoreSettingsService>(MockBehavior.Strict);
         var products = new Mock<IProductService>(MockBehavior.Strict);
         var customers = new Mock<ICustomerService>(MockBehavior.Strict);
@@ -95,19 +162,33 @@ public class MerchelloAIToolsTests
         var payments = new Mock<IPaymentService>(MockBehavior.Strict);
         var abandoned = new Mock<IAbandonedCheckoutService>(MockBehavior.Strict);
 
+        var (provider, scopeFactory) = CreateScopeFactory(false, services =>
+        {
+            services.AddScoped(_ => storeSettings.Object);
+            services.AddScoped(_ => products.Object);
+            services.AddScoped(_ => customers.Object);
+            services.AddScoped(_ => warehouses.Object);
+            services.AddScoped(_ => discounts.Object);
+            services.AddScoped(_ => reporting.Object);
+            services.AddScoped(_ => invoices.Object);
+            services.AddScoped(_ => payments.Object);
+            services.AddScoped(_ => abandoned.Object);
+        });
+        await using var _ = provider;
+
         (IAITool Tool, object? Args)[] invocations =
         [
-            (new GetStoreOverviewTool(denied, storeSettings.Object, products.Object, customers.Object, warehouses.Object, discounts.Object), null),
-            (new GetSalesAnalyticsTool(denied, reporting.Object, storeSettings.Object), new GetSalesAnalyticsArgs()),
-            (new SearchProductsTool(denied, products.Object, storeSettings.Object), new SearchProductsArgs()),
-            (new GetProductTool(denied, products.Object, storeSettings.Object), new GetProductArgs(Guid.NewGuid())),
-            (new GetStockAlertsTool(denied, warehouses.Object), new GetStockAlertsArgs()),
-            (new SearchOrdersTool(denied, invoices.Object, payments.Object), new SearchOrdersArgs()),
-            (new GetOrderTool(denied, invoices.Object, payments.Object), new GetOrderArgs(Guid.NewGuid())),
-            (new SearchCustomersTool(denied, customers.Object), new SearchCustomersArgs()),
-            (new GetCustomerTool(denied, customers.Object, invoices.Object, payments.Object), new GetCustomerArgs(Email: "a@b.com")),
-            (new GetDiscountsTool(denied, discounts.Object), new GetDiscountsArgs()),
-            (new GetAbandonedCheckoutsTool(denied, abandoned.Object), new GetAbandonedCheckoutsArgs())
+            (new GetStoreOverviewTool(scopeFactory), null),
+            (new GetSalesAnalyticsTool(scopeFactory), new GetSalesAnalyticsArgs()),
+            (new SearchProductsTool(scopeFactory), new SearchProductsArgs()),
+            (new GetProductTool(scopeFactory), new GetProductArgs(Guid.NewGuid())),
+            (new GetStockAlertsTool(scopeFactory), new GetStockAlertsArgs()),
+            (new SearchOrdersTool(scopeFactory), new SearchOrdersArgs()),
+            (new GetOrderTool(scopeFactory), new GetOrderArgs(Guid.NewGuid())),
+            (new SearchCustomersTool(scopeFactory), new SearchCustomersArgs()),
+            (new GetCustomerTool(scopeFactory), new GetCustomerArgs(Email: "a@b.com")),
+            (new GetDiscountsTool(scopeFactory), new GetDiscountsArgs()),
+            (new GetAbandonedCheckoutsTool(scopeFactory), new GetAbandonedCheckoutsArgs())
         ];
 
         foreach (var (tool, args) in invocations)
@@ -157,13 +238,17 @@ public class MerchelloAIToolsTests
         discounts.Setup(s => s.QueryAsync(It.IsAny<DiscountQueryParameters>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(new PaginatedList<Discount>([], 3, 1, 1));
 
-        IAITool tool = new GetStoreOverviewTool(
-            CreateAuthorizer(true),
-            storeSettings.Object,
-            products.Object,
-            customers.Object,
-            warehouses.Object,
-            discounts.Object);
+        var (provider, scopeFactory) = CreateScopeFactory(true, services =>
+        {
+            services.AddScoped(_ => storeSettings.Object);
+            services.AddScoped(_ => products.Object);
+            services.AddScoped(_ => customers.Object);
+            services.AddScoped(_ => warehouses.Object);
+            services.AddScoped(_ => discounts.Object);
+        });
+        await using var _ = provider;
+
+        IAITool tool = new GetStoreOverviewTool(scopeFactory);
 
         var json = SerializeResult(await tool.ExecuteAsync(null, CancellationToken.None));
 
@@ -195,7 +280,14 @@ public class MerchelloAIToolsTests
                 1,
                 50));
 
-        IAITool tool = new SearchProductsTool(CreateAuthorizer(true), products.Object, storeSettings.Object);
+        var (provider, scopeFactory) = CreateScopeFactory(true, services =>
+        {
+            services.AddScoped(_ => products.Object);
+            services.AddScoped(_ => storeSettings.Object);
+        });
+        await using var _ = provider;
+
+        IAITool tool = new SearchProductsTool(scopeFactory);
 
         var badJson = SerializeResult(await tool.ExecuteAsync(new SearchProductsArgs(StockStatus: "Bogus"), CancellationToken.None));
         var badError = badJson.GetProperty("error").GetString();
@@ -229,7 +321,14 @@ public class MerchelloAIToolsTests
         reporting.Setup(r => r.GetSalesBreakdownAsync(It.IsAny<DateTime>(), It.IsAny<DateTime>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(new SalesBreakdownDto(5000m, 0m, 250m, 0m, 100m, 0m, 4650m, 0m, 300m, 0m, 0m, 0m, 800m, 0m, 5750m, 0m, 2000m, 0m, 2650m, 0m, 57m, 0m));
 
-        IAITool tool = new GetSalesAnalyticsTool(CreateAuthorizer(true), reporting.Object, storeSettings.Object);
+        var (provider, scopeFactory) = CreateScopeFactory(true, services =>
+        {
+            services.AddScoped(_ => reporting.Object);
+            services.AddScoped(_ => storeSettings.Object);
+        });
+        await using var _ = provider;
+
+        IAITool tool = new GetSalesAnalyticsTool(scopeFactory);
 
         var invalid = SerializeResult(await tool.ExecuteAsync(
             new GetSalesAnalyticsArgs(StartDate: "2026-05-10", EndDate: "2026-05-01"),
@@ -278,11 +377,18 @@ public class MerchelloAIToolsTests
                 BalanceDue = 0m
             });
 
-        IAITool searchTool = new SearchOrdersTool(CreateAuthorizer(true), invoices.Object, payments.Object);
+        var (provider, scopeFactory) = CreateScopeFactory(true, services =>
+        {
+            services.AddScoped(_ => invoices.Object);
+            services.AddScoped(_ => payments.Object);
+        });
+        await using var _ = provider;
+
+        IAITool searchTool = new SearchOrdersTool(scopeFactory);
         var searchJson = SerializeResult(await searchTool.ExecuteAsync(new SearchOrdersArgs(Search: "INV-2026"), CancellationToken.None));
         searchJson.GetProperty("items")[0].GetProperty("paymentStatus").GetString().ShouldBe("Paid");
 
-        IAITool getTool = new GetOrderTool(CreateAuthorizer(true), invoices.Object, payments.Object);
+        IAITool getTool = new GetOrderTool(scopeFactory);
         var detailJson = SerializeResult(await getTool.ExecuteAsync(new GetOrderArgs(invoiceId), CancellationToken.None));
         detailJson.GetProperty("invoiceNumber").GetString().ShouldBe("INV-2026-01");
         detailJson.GetProperty("payment").GetProperty("status").GetString().ShouldBe("Paid");
@@ -312,14 +418,6 @@ public class MerchelloAIToolsTests
 
         var payments = new Mock<IPaymentService>();
 
-        IAITool searchCustomers = new SearchCustomersTool(CreateAuthorizer(true), customers.Object);
-        var custListJson = SerializeResult(await searchCustomers.ExecuteAsync(new SearchCustomersArgs(Search: "ada"), CancellationToken.None));
-        custListJson.GetProperty("items")[0].GetProperty("email").GetString().ShouldBe("ada@example.com");
-
-        IAITool getCustomer = new GetCustomerTool(CreateAuthorizer(true), customers.Object, invoices.Object, payments.Object);
-        var custJson = SerializeResult(await getCustomer.ExecuteAsync(new GetCustomerArgs(Email: "ada@example.com"), CancellationToken.None));
-        custJson.GetProperty("email").GetString().ShouldBe("ada@example.com");
-
         var discounts = new Mock<IDiscountService>();
         discounts.Setup(d => d.QueryAsync(It.IsAny<DiscountQueryParameters>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(new PaginatedList<Discount>(
@@ -327,10 +425,6 @@ public class MerchelloAIToolsTests
                 1,
                 1,
                 20));
-
-        IAITool discountsTool = new GetDiscountsTool(CreateAuthorizer(true), discounts.Object);
-        var discountsJson = SerializeResult(await discountsTool.ExecuteAsync(new GetDiscountsArgs(Status: "Active"), CancellationToken.None));
-        discountsJson.GetProperty("items")[0].GetProperty("code").GetString().ShouldBe("WELCOME10");
 
         var abandoned = new Mock<IAbandonedCheckoutService>();
         abandoned.Setup(a => a.GetPagedAsync(It.IsAny<AbandonedCheckoutQueryParameters>(), It.IsAny<CancellationToken>()))
@@ -342,7 +436,29 @@ public class MerchelloAIToolsTests
                 Items = [new AbandonedCheckoutListItemDto { Id = Guid.NewGuid(), CustomerEmail = "cart@example.com", BasketTotal = 85m, StatusDisplay = "Abandoned" }]
             });
 
-        IAITool abandonedTool = new GetAbandonedCheckoutsTool(CreateAuthorizer(true), abandoned.Object);
+        var (provider, scopeFactory) = CreateScopeFactory(true, services =>
+        {
+            services.AddScoped(_ => customers.Object);
+            services.AddScoped(_ => invoices.Object);
+            services.AddScoped(_ => payments.Object);
+            services.AddScoped(_ => discounts.Object);
+            services.AddScoped(_ => abandoned.Object);
+        });
+        await using var _ = provider;
+
+        IAITool searchCustomers = new SearchCustomersTool(scopeFactory);
+        var custListJson = SerializeResult(await searchCustomers.ExecuteAsync(new SearchCustomersArgs(Search: "ada"), CancellationToken.None));
+        custListJson.GetProperty("items")[0].GetProperty("email").GetString().ShouldBe("ada@example.com");
+
+        IAITool getCustomer = new GetCustomerTool(scopeFactory);
+        var custJson = SerializeResult(await getCustomer.ExecuteAsync(new GetCustomerArgs(Email: "ada@example.com"), CancellationToken.None));
+        custJson.GetProperty("email").GetString().ShouldBe("ada@example.com");
+
+        IAITool discountsTool = new GetDiscountsTool(scopeFactory);
+        var discountsJson = SerializeResult(await discountsTool.ExecuteAsync(new GetDiscountsArgs(Status: "Active"), CancellationToken.None));
+        discountsJson.GetProperty("items")[0].GetProperty("code").GetString().ShouldBe("WELCOME10");
+
+        IAITool abandonedTool = new GetAbandonedCheckoutsTool(scopeFactory);
         var abandonedJson = SerializeResult(await abandonedTool.ExecuteAsync(new GetAbandonedCheckoutsArgs(Status: "Abandoned"), CancellationToken.None));
         abandonedJson.GetProperty("items")[0].GetProperty("customerEmail").GetString().ShouldBe("cart@example.com");
     }

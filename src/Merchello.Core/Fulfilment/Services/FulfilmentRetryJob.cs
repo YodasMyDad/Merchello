@@ -2,6 +2,7 @@ using Merchello.Core.Fulfilment.Notifications;
 using Merchello.Core.Fulfilment.Services.Interfaces;
 using Merchello.Core.Notifications.Interfaces;
 using Merchello.Core.Shared.Services;
+using Merchello.Core.Shared.Services.Interfaces;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
@@ -16,6 +17,7 @@ namespace Merchello.Core.Fulfilment.Services;
 /// </summary>
 public class FulfilmentRetryJob(
     IServiceScopeFactory serviceScopeFactory,
+    ISeedDataInstallationState seedDataInstallationState,
     IOptions<FulfilmentSettings> settings,
     IRuntimeState runtimeState,
     ILogger<FulfilmentRetryJob> logger) : BackgroundService
@@ -56,11 +58,14 @@ public class FulfilmentRetryJob(
         {
             try
             {
-                await HostedServiceRuntimeGate.ExecuteWithSqliteLockRetryAsync(
-                    () => ProcessRetryQueueAsync(stoppingToken),
-                    logger,
-                    "fulfilment retry processing",
-                    stoppingToken);
+                if (!seedDataInstallationState.IsInstalling)
+                {
+                    await HostedServiceRuntimeGate.ExecuteWithSqliteLockRetryAsync(
+                        () => ProcessRetryQueueAsync(stoppingToken),
+                        logger,
+                        "fulfilment retry processing",
+                        stoppingToken);
+                }
             }
             catch (Exception ex) when (IsDatabaseNotReadyException(ex))
             {

@@ -1,6 +1,7 @@
 using Merchello.Core.Checkout.Services.Interfaces;
 using Merchello.Core.Settings.Services.Interfaces;
 using Merchello.Core.Shared.Services;
+using Merchello.Core.Shared.Services.Interfaces;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
@@ -18,6 +19,7 @@ namespace Merchello.Core.Checkout.Services;
 /// </summary>
 public class AbandonedCheckoutDetectionJob(
     IServiceScopeFactory serviceScopeFactory,
+    ISeedDataInstallationState seedDataInstallationState,
     IOptions<AbandonedCheckoutSettings> options,
     IRuntimeState runtimeState,
     ILogger<AbandonedCheckoutDetectionJob> logger) : BackgroundService
@@ -53,6 +55,12 @@ public class AbandonedCheckoutDetectionJob(
         {
             while (!stoppingToken.IsCancellationRequested)
             {
+                if (seedDataInstallationState.IsInstalling)
+                {
+                    await Task.Delay(TimeSpan.FromSeconds(5), stoppingToken);
+                    continue;
+                }
+
                 var effectiveSettings = await GetEffectiveSettingsAsync(stoppingToken);
                 var checkInterval = TimeSpan.FromMinutes(Math.Max(5, effectiveSettings.CheckIntervalMinutes));
                 var abandonmentThreshold = TimeSpan.FromHours(Math.Max(0.5, effectiveSettings.AbandonmentThresholdHours));

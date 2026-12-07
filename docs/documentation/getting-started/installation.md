@@ -82,19 +82,21 @@ Install `Umbraco.Community.Merchello` matching your Umbraco major version. If yo
 === "Umbraco 17 LTS (v2.x)"
 
     ```bash
-    dotnet add package Umbraco.Community.Merchello --version 2.0.0
+    dotnet add package Umbraco.Community.Merchello --version 2.1.0
 
-    # Optional: Umbraco.AI integration (requires Umbraco.AI.Core >= 17.9.0)
-    dotnet add package Umbraco.Community.Merchello.AI --version 2.0.0
+    # Optional: Umbraco.AI integration (install alongside Umbraco.AI)
+    dotnet add package Umbraco.AI
+    dotnet add package Umbraco.Community.Merchello.AI --version 2.1.0
     ```
 
 === "Umbraco 18 (v3.x)"
 
     ```bash
-    dotnet add package Umbraco.Community.Merchello --version 3.0.0
+    dotnet add package Umbraco.Community.Merchello --version 3.1.0
 
-    # Optional: Umbraco.AI integration (requires Umbraco.AI.Core >= 18.9.0)
-    dotnet add package Umbraco.Community.Merchello.AI --version 3.0.0
+    # Optional: Umbraco.AI integration (install alongside Umbraco.AI)
+    dotnet add package Umbraco.AI
+    dotnet add package Umbraco.Community.Merchello.AI --version 3.1.0
     ```
 
 ### Register in `Program.cs`
@@ -102,6 +104,8 @@ Install `Umbraco.Community.Merchello` matching your Umbraco major version. If yo
 Call `.AddMerchello()` on the Umbraco builder (matches [src/Merchello.Site/Program.cs](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Site/Program.cs)):
 
 ```csharp
+using Merchello;
+
 var builder = WebApplication.CreateBuilder(args);
 
 builder.CreateUmbracoBuilder()
@@ -180,9 +184,12 @@ await app.RunAsync();
 <figcaption><strong>Merchello Overview Dashboard:</strong> Launch the Setup Wizard, track store readiness in the Getting Started checklist, and monitor monthly orders, revenue, products, and customers.</figcaption>
 </figure>
 
-4. **Import starter content (Starter Site template only):** Open the **uSync** dashboard and run an import to load the sample document types, templates, and content tree.
-5. **Install sample data (optional, dev only):** Click the **Merchello** root node and click **Install Sample Data**. The panel disappears automatically once seeding finishes (and skips safely if products already exist; see [Seed Data](./seed-data.md)).
-6. **Place a test order:** Browse your storefront, open a product page (e.g. `/classic-cotton-tee` with seed data), add an item to the basket, and head to `/checkout`. At payment, select **Purchase Order** and enter any test PO number (such as `PO-2026-0042`) to complete the order. *(The pre-enabled Manual Payment provider exposes **Purchase Order** in checkout by default, while **Manual Payment** itself is reserved for backoffice recording of cash, check, and bank transfers.)*
+4. **Import starter content (Starter Site template only):** Open **Settings > uSync** and run an import to load the sample document types, templates, and content tree (`Home`, `Clothing`, `Accessories`, `Bags & Totes`, `Digital Products`, `Basket`).
+5. **Install sample data (optional, dev only):** Check **Install sample store data** on Step 5 of the Setup Wizard, or open the **Merchello** root node (`Merchello > Settings`) and click **Install Sample Data**. The panel disappears automatically once seeding finishes (and skips safely if products already exist; see [Seed Data](./seed-data.md)). Seeded collections use deterministic IDs matching the Starter Site's uSync categories, so all category pages populate automatically.
+6. **Place a test order:** Browse your storefront, open a product page (e.g. `/classic-cotton-t-shirt` with Simple Mode seed data, or `/classic-cotton-tee` in Advanced Mode), add an item to the basket, and head to `/checkout`. At payment, select **Purchase Order** and enter any test PO number (such as `PO-2026-0042`) to complete the order. *(The pre-enabled Manual Payment provider exposes **Purchase Order** in checkout by default, while **Manual Payment** itself is reserved for backoffice recording of cash, check, and bank transfers.)*
+
+!!! info "Adding Merchello to a brand-new empty Umbraco site?"
+    Umbraco only executes custom `IContentFinder` routes (such as `/checkout` and virtual root-level product URLs) once the site has **at least one published Umbraco content node**. Until then, Umbraco displays its default *No Published Content* screen on frontend URLs (while `/umbraco` backoffice and `/api/merchello/storefront/*` REST APIs work immediately).
 
 <div class="merch-gallery" markdown="1">
 <figure class="merch-shot" markdown="1">
