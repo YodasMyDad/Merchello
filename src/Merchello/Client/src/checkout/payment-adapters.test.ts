@@ -1,7 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   extractApplePayCustomerData,
+  fetchWithTimeout,
   getPayPalDecimalPlaces,
+  resolveAbsoluteCheckoutApiUrl,
+  resolveCheckoutApiUrl,
   toStripeMinorUnits,
 } from "./adapters/_shared.js";
 import { loadScript } from "./utils/script-loader.js";
@@ -364,5 +367,36 @@ describe("Payment & Express Adapters", () => {
     expect(appended).toBeDefined();
     appended?.onload?.(new Event("load"));
     await loadPromise;
+  });
+
+  it("resolves cross-origin apiBaseUrl and defaults credentials to include in adapter fetchWithTimeout", async () => {
+    const fetchMock = vi.fn().mockResolvedValue({ ok: true, json: async () => ({ success: true }) });
+    vi.stubGlobal("fetch", fetchMock);
+
+    window.MerchelloPayment = {
+      apiBaseUrl: "https://api.store.example/",
+    } as unknown as Window["MerchelloPayment"];
+
+    expect(resolveCheckoutApiUrl("/api/merchello/checkout/process-payment")).toBe(
+      "https://api.store.example/api/merchello/checkout/process-payment",
+    );
+    expect(resolveAbsoluteCheckoutApiUrl("/api/merchello/checkout/worldpay/3ds-return")).toBe(
+      "https://api.store.example/api/merchello/checkout/worldpay/3ds-return",
+    );
+
+    await fetchWithTimeout("/api/merchello/checkout/process-payment", { method: "POST" });
+
+    expect(fetchMock).toHaveBeenCalledWith(
+      "https://api.store.example/api/merchello/checkout/process-payment",
+      expect.objectContaining({
+        method: "POST",
+        credentials: "include",
+      }),
+    );
+
+    delete window.MerchelloPayment;
+    expect(resolveCheckoutApiUrl("/api/merchello/checkout/process-payment")).toBe(
+      "/api/merchello/checkout/process-payment",
+    );
   });
 });

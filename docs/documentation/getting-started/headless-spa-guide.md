@@ -72,9 +72,9 @@ Because Merchello tracks guest baskets (`MerchBasketId`), checkout sessions (`.A
 
 ---
 
-## 2. Configure `appsettings.json`
+## 2. Configure `appsettings.json` & Backoffice Store Settings
 
-Disable Merchello's Razor route hijacking, point `Store:WebsiteUrl` at your SPA's public URL, and (for split-origin deployments) set `Cookies:SameSite`:
+Disable Merchello's Razor route hijacking in `appsettings.json`, configure `Cookies:SameSite` if running split-origin, and set your storefront's **Website URL** (e.g., `https://shop.example.com`) in **Umbraco Backoffice → Merchello → Settings → Store**:
 
 ```json
 {
@@ -82,12 +82,7 @@ Disable Merchello's Razor route hijacking, point `Store:WebsiteUrl` at your SPA'
     "EnableCheckout": false,
     "EnableProductRendering": false,
     "InstallSeedData": false,
-    "StoreCurrencyCode": "USD",
-    "DefaultShippingCountry": "US",
     "DownloadTokenSecret": "",
-    "Store": {
-      "WebsiteUrl": "https://shop.example.com"
-    },
     "Cookies": {
       "SameSite": "None",
       "Domain": null,
@@ -106,7 +101,7 @@ Disable Merchello's Razor route hijacking, point `Store:WebsiteUrl` at your SPA'
 | --- | --- |
 | `EnableCheckout: false` | Disables `CheckoutContentFinder` (`/checkout/*`) **and** `CheckoutPasswordResetController` (`/checkout/reset-password` returns `404`). All `/api/merchello/checkout/*` JSON endpoints remain active. |
 | `EnableProductRendering: false` | Disables `ProductContentFinder` virtual root product URLs. |
-| `Store:WebsiteUrl` | Used as the base origin for email links, `POST /forgot-password` `resetBaseUrl` validation, and the trusted `postMessage` origin on WorldPay 3DS return iframes. *(Remember: if you save Store Settings in the backoffice, update **Website URL** there too because backoffice settings override `appsettings.json`.)* |
+| **Backoffice → Settings → Store → Website URL** | Base origin for email links, `POST /forgot-password` `resetBaseUrl` validation, and the trusted `postMessage` origin on WorldPay 3DS return iframes. *(Managed in Backoffice `MerchelloStore`.)* |
 | `Cookies:SameSite` | Leave `null` for same-origin proxies (preserves `Lax` for basket/preferences and `Strict` for `Merchello.ConfirmationToken`). Set `"None"` for split-origin SPAs — Merchello automatically enforces `Secure = true` on all storefront/checkout cookies **and** aligns ASP.NET Core `SessionOptions.Cookie` so `CheckoutSession` persists across origins. |
 | `Cookies:Domain` | Optional shared parent domain (e.g. `".example.com"`) when SPA and API share a registrable root domain (`shop.example.com` + `api.example.com`). |
 | `AbandonedCheckout:RecoveryUrlBase` | Path appended to `Store:WebsiteUrl` in recovery emails (e.g., `https://shop.example.com/recover-cart/{token}`). Your SPA route reads `{token}` and calls `GET /api/merchello/checkout/recover/{token}`. |
@@ -595,7 +590,7 @@ const receipt = await apiFetch<OrderConfirmationDto>(
 ## 7. Headless Go-Live Checklist
 
 - [ ] `"Merchello:EnableCheckout": false` and `"Merchello:EnableProductRendering": false` set in `appsettings.json`
-- [ ] `Store:WebsiteUrl` (and backoffice **Settings → Store → Website URL**) matches your SPA's production HTTPS origin
+- [ ] Backoffice **Merchello → Settings → Store → Website URL** matches your SPA's production HTTPS origin
 - [ ] Same-origin proxy configured **or** explicit CORS (`AllowCredentials()`) + `Merchello:Cookies:SameSite = "None"` + `ConfigureApplicationCookie` configured over HTTPS
 - [ ] Every browser `fetch()` / HTTP client sends `credentials: 'include'`
 - [ ] Payment gateway webhooks point directly to your Umbraco backend (`/umbraco/merchello/webhooks/payments/{providerAlias}`)

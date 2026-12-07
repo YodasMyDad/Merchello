@@ -59,10 +59,16 @@ Start with the snippet that matches your environment and layer additional sectio
         "DefaultShippingCountry": "US",
         "Store": {
           "WebsiteUrl": "https://shop.example.com"
+        },
+        "Cookies": {
+          "SameSite": "None"
         }
       }
     }
     ```
+
+    !!! tip "Full Headless Setup"
+        Omit `"Cookies": { "SameSite": "None" }` when serving your SPA and `/api/merchello/*` behind a same-origin reverse proxy. See the [Headless & SPA Guide](./headless-spa-guide.md) for CORS, Umbraco Delivery API, and payment setup.
 
 ## Backoffice Store Settings Override Precedence
 
@@ -86,7 +92,7 @@ Bound from `"Merchello"` to [MerchelloSettings.cs](https://github.com/YodasMyDad
 
 | Setting | Type | Default | Description |
 | --- | --- | --- | --- |
-| `EnableCheckout` | `bool` | `true` | Enables integrated checkout route hijacking (`/checkout/*`). Set `false` for headless checkouts. |
+| `EnableCheckout` | `bool` | `true` | Enables integrated checkout route hijacking (`/checkout/*`) and `/checkout/reset-password`. Set `false` for headless checkouts (`/api/merchello/checkout/*` stays active). |
 | `EnableProductRendering` | `bool` | `true` | Enables virtual product routing via `ProductContentFinder`. Set `false` for headless installs. |
 | `InstallSeedData` | `bool` | `false` | Exposes the **Install Sample Data** panel in the backoffice. Essential DataTypes always install. |
 | `StoreCurrencyCode` | `string` | `"USD"` | ISO 4217 base currency code. All prices and baskets are stored in this currency (locked once orders exist). |
@@ -133,6 +139,16 @@ Bound from `"Merchello:Store"` to [StoreSettings.cs](https://github.com/YodasMyD
 | `WebsiteUrl` | Base URL for download and email links (falls back to current request host when unset). |
 | `Address` | Physical address for invoices, statements, and email footers (supports `\n`). |
 | `TermsUrl` / `PrivacyUrl` | URLs to terms and privacy policy pages. |
+
+## Storefront Cookie Settings
+
+Bound from `"Merchello:Cookies"` to [StorefrontCookieSettings.cs](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Shared/Models/StorefrontCookieSettings.cs). Configure this section for split-origin headless SPAs whose frontend runs on a different origin from Umbraco:
+
+| Setting | Type | Default | Description |
+| --- | --- | --- | --- |
+| `SameSite` | `SameSiteMode?` | `null` | Overrides `SameSite` across all storefront & checkout cookies (`MerchBasketId`, `Merchello.ShippingCountry`, `Merchello.ShippingRegion`, `Merchello.Currency`, `Merchello.ConfirmationToken`, `merchello_gad`) and aligns ASP.NET Core `SessionOptions.Cookie`. When `null`, uses Merchello defaults (`Lax`, or `Strict` for `ConfirmationToken`). Setting `"None"` automatically enforces `Secure = true`. |
+| `Domain` | `string?` | `null` | Optional cookie domain (e.g. `".example.com"`) shared across subdomains. Applied identically when deleting cookies. |
+| `Path` | `string` | `"/"` | Cookie path applied to storefront, checkout, and session cookies. |
 
 ## Checkout Settings
 
@@ -279,6 +295,7 @@ Bound from `"Merchello:Protocols"` to [ProtocolSettings.cs](https://github.com/Y
 
 ## Next Steps
 
+- [Headless & SPA Guide](./headless-spa-guide.md) — running Merchello headless with Next.js, Nuxt, React, Vue, or Vite
 - [Go-Live Checklist](./go-live-checklist.md) — production security, payment, shipping, tax, and health check verification
 - [Store Settings & Modes](../store-configuration/store-settings.md) — backoffice-persisted settings and Simple vs Advanced Mode
 - [Seed Data](./seed-data.md) — local development sample data

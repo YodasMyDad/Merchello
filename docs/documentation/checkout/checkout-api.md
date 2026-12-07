@@ -21,7 +21,8 @@ Merchello's checkout API is anonymous by default and relies on HTTP cookies + AS
   - `MerchBasketId` (`HttpOnly`) — identifies the shopper's basket.
   - ASP.NET Core session cookie — holds `CheckoutSession` (shipping selections, server-quoted rates, active `InvoiceId`).
   - `Merchello.ShippingCountry` / `Merchello.ShippingRegion` / `Merchello.Currency` — storefront location and display currency preferences.
-  - `Merchello.ConfirmationToken` (`HttpOnly`, `SameSite=Strict`) — Data Protection-signed token issued after payment to authorize confirmation and post-purchase endpoints.
+  - `Merchello.ConfirmationToken` (`HttpOnly`, `SameSite=Strict` by default) — Data Protection-signed token issued after payment to authorize confirmation and post-purchase endpoints.
+  - For split-origin SPAs (frontend and Umbraco on different origins), configure `"Merchello:Cookies": { "SameSite": "None" }` in `appsettings.json` — Merchello automatically enforces `Secure = true` and aligns ASP.NET Core `SessionOptions.Cookie`. See the [Headless & SPA Guide](../getting-started/headless-spa-guide.md).
 
 ## Step-by-Step Client Flow
 
@@ -98,18 +99,19 @@ Fetch available methods via `GET /payment-options` (returns standard methods plu
 |-------------------|-------------|
 | `Redirect` (`0`) | Call `POST /pay` with `{ providerAlias, methodAlias, returnUrl, cancelUrl }` → redirect browser to `response.redirectUrl` → handle return at `GET /return` (or cancel at `GET /cancel`). |
 | `HostedFields` (`10`) | Call `POST /pay` → mount provider SDK using `clientSecret` / `clientToken` / `sdkConfiguration` → tokenize card → submit token to `POST /process-payment`. |
-| `Widget` (`20`) | Use `POST /{providerAlias}/create-order` + `POST /{providerAlias}/capture-order` (e.g., PayPal / Shop Pay) or the [Express Checkout](./express-checkout.md) flow (`POST /express`). |
+| `Widget` (`20`) | Use `POST /{providerAlias}/create-order` (accepts optional SPA `returnUrl`/`cancelUrl` and returns `orderId` + `invoiceId`) + `POST /{providerAlias}/capture-order` (`invoiceId` optional — resolves from active session) or the [Express Checkout](./express-checkout.md) flow (`POST /express`). |
 | `DirectForm` (`30`) | Call `POST /pay` to retrieve `formFields` (invoice is **not** created yet) → render fields → submit values to `POST /process-direct-payment`. |
-| *Saved method* | Authenticated members only: create/reuse invoice via `POST /pay` (or `/{invoiceId}/pay`), then charge via `POST /process-saved-payment` with a unique `idempotencyKey`. |
+| *Saved method* | Authenticated members only: call `POST /process-saved-payment` directly with `savedPaymentMethodId` and a unique `idempotencyKey` (`invoiceId` is optional — Merchello validates basket/session and creates or reuses the unpaid invoice automatically). |
 
 On retry for an existing unpaid invoice, call `POST /{invoiceId}/pay` instead of `POST /pay` (requires matching session/basket/customer ownership).
 
 ---
 
-### Step 6: Handle Redirect Returns & Confirmation
+### Step 6: Handle Redirect Returns, Post-Purchase & Order Confirmation
 
 - After a `Redirect` gateway returns to your `returnUrl`, call `GET /api/merchello/checkout/return` with the gateway query parameters (`invoiceId`, `transactionId`, `sessionId`, `provider`). If a webhook hasn't arrived yet, poll every ~3 seconds until payment is recorded.
-- Once confirmed, redirect to `response.redirectUrl` (which routes to `/checkout/post-purchase/{invoiceId}` if eligible, or `/checkout/confirmation/{invoiceId}`).
+- Every completion response (`ProcessPaymentResultDto`, `PaymentReturnResultDto`, `ExpressCheckoutResponseDto`, `CaptureWidgetOrderResultDto`) includes `hasPostPurchaseOffers`. In a headless SPA, branch on `hasPostPurchaseOffers === true` to show your post-purchase route (`/api/merchello/checkout/post-purchase/{invoiceId}`), otherwise navigate to your order confirmation route.
+- On your confirmation page, fetch **`GET /api/merchello/checkout/confirmation/{invoiceId}`** (with `credentials: 'include'`) to retrieve the full receipt (`OrderConfirmationDto`), including display-currency totals, `currencyDecimalPlaces`, shipping groups, instant digital `downloads`, and `confirmationUpsells`.
 
 ## Rate Limits Summary
 

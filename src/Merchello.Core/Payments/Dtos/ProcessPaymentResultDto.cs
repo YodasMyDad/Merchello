@@ -36,6 +36,12 @@ public class ProcessPaymentResultDto
     public string? RedirectUrl { get; set; }
 
     /// <summary>
+    /// Whether post-purchase upsell offers are active for this invoice.
+    /// Enables headless/SPA clients to route to post-purchase without parsing RedirectUrl.
+    /// </summary>
+    public bool HasPostPurchaseOffers { get; set; }
+
+    /// <summary>
     /// Correlation ID for error tracking and support troubleshooting.
     /// Populated when Success is false.
     /// </summary>

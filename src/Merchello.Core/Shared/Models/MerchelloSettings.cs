@@ -37,6 +37,12 @@ public class MerchelloSettings
     public StoreSettings Store { get; set; } = new();
 
     /// <summary>
+    /// Cookie policy settings for storefront and checkout cookies.
+    /// Configure SameSite = None (requires HTTPS) when hosting a cross-site headless SPA.
+    /// </summary>
+    public StorefrontCookieSettings Cookies { get; set; } = new();
+
+    /// <summary>
     /// Default store currency code (ISO 4217), e.g., "GBP", "USD", "EUR".
     /// Used for displaying prices in the admin UI and as the default for transactions.
     /// </summary>

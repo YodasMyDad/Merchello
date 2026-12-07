@@ -22,6 +22,7 @@ using Merchello.Core.Notifications.CheckoutNotifications;
 using Merchello.Core.Notifications.OrderGrouping;
 using Merchello.Core.Settings.Services.Interfaces;
 using Merchello.Core.Shared.Extensions;
+using Merchello.Core.Shared.Helpers;
 using Merchello.Core.Shared.Services.Interfaces;
 using Merchello.Core.Products.Services.Interfaces;
 using Merchello.Core.Shared.Models;
@@ -312,13 +313,11 @@ public class CheckoutService(
             httpContext.Response.Cookies.Append(
                 Constants.Cookies.BasketId,
                 basket.Id.ToString(),
-                new CookieOptions
-                {
-                    Expires = DateTimeOffset.UtcNow.AddDays(30),
-                    HttpOnly = true,
-                    Secure = true,
-                    SameSite = SameSiteMode.Lax
-                });
+                StorefrontCookieHelper.BuildAppendOptions(
+                    _settings.Cookies,
+                    httpContext,
+                    expires: DateTimeOffset.UtcNow.AddDays(30),
+                    httpOnly: true));
         }
 
         if (needsRecalculationAfterMerge && basket != null)
@@ -621,16 +620,15 @@ public class CheckoutService(
         // 5. If it's a new basket and for a guest user, update the cookie
         if (isNewBasket && !parameters.CustomerId.HasValue && basket != null)
         {
-            httpContextAccessor.HttpContext?.Response.Cookies.Append(
+            var httpContext = httpContextAccessor.HttpContext;
+            httpContext?.Response.Cookies.Append(
                 Constants.Cookies.BasketId,
                 basket.Id.ToString(),
-                new CookieOptions
-                {
-                    Expires = DateTimeOffset.UtcNow.AddDays(30),
-                    HttpOnly = true,
-                    Secure = true,
-                    SameSite = SameSiteMode.Lax
-                });
+                StorefrontCookieHelper.BuildAppendOptions(
+                    _settings.Cookies,
+                    httpContext,
+                    expires: DateTimeOffset.UtcNow.AddDays(30),
+                    httpOnly: true));
         }
 
         // 6. Update the basket stored in the session for immediate reflection on the UI
@@ -1188,7 +1186,12 @@ public class CheckoutService(
                     httpContext.Items.Remove(BasketCacheKey);
                 }
 
-                httpContext.Response.Cookies.Delete(Constants.Cookies.BasketId);
+                httpContext.Response.Cookies.Delete(
+                    Constants.Cookies.BasketId,
+                    StorefrontCookieHelper.BuildDeleteOptions(
+                        _settings.Cookies,
+                        httpContext,
+                        httpOnly: true));
             }
 
             await notificationPublisher.PublishAsync(

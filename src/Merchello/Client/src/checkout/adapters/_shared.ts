@@ -150,6 +150,23 @@ export function extractApplePayCustomerData(payment: ApplePayPaymentLike): Expre
   };
 }
 
+export function resolveCheckoutApiUrl(path: string): string {
+  if (/^https?:\/\//i.test(path)) {
+    return path;
+  }
+  const normalizedPath = path.startsWith("/") ? path : `/${path}`;
+  const baseUrl = window.MerchelloPayment?.apiBaseUrl?.trim();
+  if (!baseUrl) {
+    return normalizedPath;
+  }
+  return `${baseUrl.replace(/\/+$/, "")}${normalizedPath}`;
+}
+
+export function resolveAbsoluteCheckoutApiUrl(path: string): string {
+  const resolved = resolveCheckoutApiUrl(path);
+  return new URL(resolved, window.location.origin).toString();
+}
+
 export async function requestExpressQuote(
   request: ExpressQuoteRequestDto,
   checkout?: ExpressHostApi,
@@ -158,7 +175,7 @@ export async function requestExpressQuote(
     return checkout.quoteExpressCheckout(request);
   }
 
-  const response = await fetch("/api/merchello/checkout/express/quote", {
+  const response = await fetchWithTimeout("/api/merchello/checkout/express/quote", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(request),
@@ -213,13 +230,18 @@ export async function fetchWithTimeout(
   options: RequestInit = {},
   timeoutMs = 30000,
 ): Promise<Response> {
+  const resolvedUrl = resolveCheckoutApiUrl(url);
+  const requestOptions: RequestInit = {
+    credentials: "include",
+    ...options,
+  };
   if (window.MerchelloPayment?.fetchWithTimeout) {
-    return window.MerchelloPayment.fetchWithTimeout(url, options, timeoutMs);
+    return window.MerchelloPayment.fetchWithTimeout(resolvedUrl, requestOptions, timeoutMs);
   }
   const controller = new AbortController();
   const id = window.setTimeout(() => controller.abort(), timeoutMs);
   try {
-    return await fetch(url, { ...options, signal: controller.signal });
+    return await fetch(resolvedUrl, { ...requestOptions, signal: controller.signal });
   } finally {
     window.clearTimeout(id);
   }

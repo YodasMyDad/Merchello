@@ -1,14 +1,17 @@
+using Merchello.Core.Products.Dtos;
 using Merchello.Core.Products.Models;
 using Merchello.Core.Products.Services.Interfaces;
 using Microsoft.Extensions.DependencyInjection;
 using Umbraco.Cms.Core.Models.PublishedContent;
 using Umbraco.Cms.Core.PropertyEditors;
+using Umbraco.Cms.Core.PropertyEditors.DeliveryApi;
 
 namespace Merchello.Core.Products.ValueConverters;
 
 /// <summary>
 /// Property value converter for the Merchello Product Type Picker property editor.
-/// Converts stored comma-separated GUIDs to ProductType objects.
+/// Converts stored comma-separated GUIDs to ProductType objects (and cycle-free
+/// <see cref="DeliveryApiProductTypeDto"/> instances for the Umbraco Content Delivery API).
 /// </summary>
 /// <remarks>
 /// Always returns IEnumerable&lt;ProductType&gt; for consistency.
@@ -18,7 +21,8 @@ namespace Merchello.Core.Products.ValueConverters;
 /// interface is synchronous. This is a known Umbraco platform limitation that cannot be resolved
 /// without upstream API changes.
 /// </remarks>
-public class ProductTypePickerValueConverter(IServiceScopeFactory serviceScopeFactory) : PropertyValueConverterBase
+public class ProductTypePickerValueConverter(IServiceScopeFactory serviceScopeFactory)
+    : PropertyValueConverterBase, IDeliveryApiPropertyValueConverter
 {
     private const string EditorUiAlias = "Merchello.PropertyEditorUi.ProductTypePicker";
 
@@ -30,6 +34,15 @@ public class ProductTypePickerValueConverter(IServiceScopeFactory serviceScopeFa
 
     public override PropertyCacheLevel GetPropertyCacheLevel(IPublishedPropertyType propertyType)
         => PropertyCacheLevel.Element;
+
+    public PropertyCacheLevel GetDeliveryApiPropertyCacheLevel(IPublishedPropertyType propertyType)
+        => PropertyCacheLevel.None;
+
+    public PropertyCacheLevel GetDeliveryApiPropertyCacheLevelForExpansion(IPublishedPropertyType propertyType)
+        => PropertyCacheLevel.None;
+
+    public Type GetDeliveryApiPropertyValueType(IPublishedPropertyType propertyType)
+        => typeof(IEnumerable<DeliveryApiProductTypeDto>);
 
     public override bool? IsValue(object? value, PropertyValueLevel level)
         => value is not null && !string.IsNullOrWhiteSpace(value.ToString());
@@ -48,12 +61,7 @@ public class ProductTypePickerValueConverter(IServiceScopeFactory serviceScopeFa
         object? inter,
         bool preview)
     {
-        if (string.IsNullOrWhiteSpace(inter?.ToString()))
-        {
-            return Enumerable.Empty<ProductType>();
-        }
-
-        var ids = ParseProductTypeIds(inter.ToString()!);
+        var ids = ParseProductTypeIds(inter?.ToString());
         if (ids.Count == 0)
         {
             return Enumerable.Empty<ProductType>();
@@ -61,7 +69,37 @@ public class ProductTypePickerValueConverter(IServiceScopeFactory serviceScopeFa
 
         // Value converters are singletons, so create a scope to resolve scoped IProductTypeService
         using var scope = serviceScopeFactory.CreateScope();
-        var productTypeService = scope.ServiceProvider.GetRequiredService<IProductTypeService>();
+        return LoadOrderedProductTypes(scope.ServiceProvider, ids);
+    }
+
+    public object? ConvertIntermediateToDeliveryApiObject(
+        IPublishedElement owner,
+        IPublishedPropertyType propertyType,
+        PropertyCacheLevel referenceCacheLevel,
+        object? inter,
+        bool preview,
+        bool expanding)
+    {
+        var ids = ParseProductTypeIds(inter?.ToString());
+        if (ids.Count == 0)
+        {
+            return Enumerable.Empty<DeliveryApiProductTypeDto>();
+        }
+
+        using var scope = serviceScopeFactory.CreateScope();
+        var productTypes = LoadOrderedProductTypes(scope.ServiceProvider, ids);
+
+        return productTypes.Select(t => new DeliveryApiProductTypeDto
+        {
+            Id = t.Id,
+            Name = t.Name,
+            Alias = t.Alias
+        }).ToList();
+    }
+
+    private static List<ProductType> LoadOrderedProductTypes(IServiceProvider serviceProvider, List<Guid> ids)
+    {
+        var productTypeService = serviceProvider.GetRequiredService<IProductTypeService>();
 
         // Fetch product types using batch method to avoid N+1 queries
         // Use Task.Run to avoid sync-over-async deadlocks in ASP.NET contexts
@@ -85,7 +123,7 @@ public class ProductTypePickerValueConverter(IServiceScopeFactory serviceScopeFa
         return orderedProductTypes;
     }
 
-    private static List<Guid> ParseProductTypeIds(string value)
+    private static List<Guid> ParseProductTypeIds(string? value)
     {
         if (string.IsNullOrWhiteSpace(value))
         {

@@ -1,10 +1,15 @@
+using System.Text.Json;
 using Merchello.Core.Checkout.Dtos;
 using Merchello.Core.Payments.Dtos;
+using Merchello.Core.Settings.Services.Interfaces;
+using Merchello.Core.Shared.Models;
 using Merchello.Filters;
 using Merchello.Services;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.Extensions.Options;
+using Umbraco.Cms.Api.Common.Attributes;
 
 namespace Merchello.Controllers;
 
@@ -13,10 +18,14 @@ namespace Merchello.Controllers;
 /// </summary>
 [ApiController]
 [Route("api/merchello/checkout")]
+[ApiExplorerSettings(GroupName = Core.Constants.StorefrontApiName)]
+[MapToApi(Core.Constants.StorefrontApiName)]
 [AllowAnonymous]
 [ServiceFilter(typeof(CheckoutExceptionFilter))]
 public class CheckoutPaymentsApiController(
-    ICheckoutPaymentsOrchestrationService checkoutPaymentsOrchestrationService) : ControllerBase
+    ICheckoutPaymentsOrchestrationService checkoutPaymentsOrchestrationService,
+    IOptions<MerchelloSettings>? merchelloSettings = null,
+    IMerchelloStoreSettingsService? storeSettingsService = null) : ControllerBase
 {
     [HttpGet("payment-methods")]
     [ProducesResponseType<IReadOnlyCollection<PaymentMethodDto>>(StatusCodes.Status200OK)]
@@ -154,14 +163,39 @@ public class CheckoutPaymentsApiController(
 
     /// <summary>
     /// WorldPay 3D Secure ACS challenge iframe return endpoint.
-    /// Notifies the parent checkout window via same-origin postMessage when the issuer challenge completes.
+    /// Notifies the parent checkout window via postMessage to same-origin (and configured Store.WebsiteUrl origin for headless SPAs)
+    /// when the issuer challenge completes.
     /// </summary>
     [HttpPost("worldpay/3ds-return")]
     [HttpGet("worldpay/3ds-return")]
+    [ApiExplorerSettings(IgnoreApi = true)]
     [Produces("text/html")]
-    public IActionResult WorldPayThreeDsReturn()
+    public async Task<IActionResult> WorldPayThreeDsReturn(CancellationToken cancellationToken = default)
     {
-        const string html = """
+        var websiteUrl = merchelloSettings?.Value.Store.WebsiteUrl;
+        if (storeSettingsService != null)
+        {
+            var runtime = await storeSettingsService.GetRuntimeSettingsAsync(cancellationToken);
+            if (!string.IsNullOrWhiteSpace(runtime.Merchello.Store.WebsiteUrl))
+            {
+                websiteUrl = runtime.Merchello.Store.WebsiteUrl;
+            }
+        }
+
+        string? configuredOrigin = null;
+        if (!string.IsNullOrWhiteSpace(websiteUrl) &&
+            Uri.TryCreate(websiteUrl.Trim(), UriKind.Absolute, out var uri) &&
+            (string.Equals(uri.Scheme, Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase) ||
+             string.Equals(uri.Scheme, Uri.UriSchemeHttp, StringComparison.OrdinalIgnoreCase)))
+        {
+            configuredOrigin = uri.GetLeftPart(UriPartial.Authority);
+        }
+
+        var configuredOriginJson = configuredOrigin != null
+            ? JsonSerializer.Serialize(configuredOrigin)
+            : "null";
+
+        var html = $$"""
             <!DOCTYPE html>
             <html lang="en">
             <head><meta charset="utf-8" /><title>Verification Complete</title></head>
@@ -170,7 +204,14 @@ public class CheckoutPaymentsApiController(
             (function () {
               try {
                 if (window.parent && window.parent !== window) {
-                  window.parent.postMessage({ type: "3ds-challenge-complete" }, window.location.origin);
+                  var targets = [window.location.origin];
+                  var configuredOrigin = {{configuredOriginJson}};
+                  if (configuredOrigin && targets.indexOf(configuredOrigin) === -1) {
+                    targets.push(configuredOrigin);
+                  }
+                  for (var i = 0; i < targets.length; i++) {
+                    window.parent.postMessage({ type: "3ds-challenge-complete" }, targets[i]);
+                  }
                 }
               } catch (_) {}
             })();

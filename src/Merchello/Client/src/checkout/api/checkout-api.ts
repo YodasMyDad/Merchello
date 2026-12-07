@@ -118,6 +118,7 @@ export interface PaymentReturnResponse {
   paymentId?: string | null;
   invoiceId?: string | null;
   redirectUrl?: string | null;
+  hasPostPurchaseOffers?: boolean;
   message?: string | null;
 }
 
@@ -139,6 +140,7 @@ export interface ExpressProcessResponse {
   success: boolean;
   invoiceId?: string;
   redirectUrl?: string;
+  hasPostPurchaseOffers?: boolean;
   errorMessage?: string;
   message?: string;
 }
@@ -148,6 +150,17 @@ export interface UpsellEventItem {
   productId: string;
   eventType: "Impression" | "Click";
   displayLocation: number;
+}
+
+function resolveApiUrl(url: string): string {
+  if (!url.startsWith("/")) {
+    return url;
+  }
+  const baseUrl = window.MerchelloPayment?.apiBaseUrl?.trim();
+  if (!baseUrl) {
+    return url;
+  }
+  return `${baseUrl.replace(/\/+$/, "")}${url}`;
 }
 
 export async function fetchWithTimeout(
@@ -173,7 +186,8 @@ export async function fetchWithTimeout(
   const timeoutId = window.setTimeout(() => controller.abort(new DOMException("Request timed out", "TimeoutError")), timeoutMs);
 
   try {
-    return await fetch(url, {
+    return await fetch(resolveApiUrl(url), {
+      credentials: "include",
       ...options,
       signal: controller.signal,
     });
@@ -431,7 +445,7 @@ export class CheckoutApiClient {
   }
 
   public async processSavedPayment(
-    payload: { invoiceId: string; savedPaymentMethodId: string; idempotencyKey: string },
+    payload: { invoiceId?: string | null; savedPaymentMethodId: string; idempotencyKey: string },
     signal?: AbortSignal,
   ): Promise<ProcessPaymentResultDto> {
     return fetchJson<ProcessPaymentResultDto>(`${CHECKOUT_BASE_URL}/process-saved-payment`, {

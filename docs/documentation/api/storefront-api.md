@@ -21,7 +21,7 @@ Merchello tracks shopper context across requests using cookies (or the authentic
 | `Merchello.Currency` | Explicit display currency override (basket amounts always remain stored in store currency). |
 
 !!! warning "Headless / SPA Fetch Calls Must Include Cookies"
-    Always pass `credentials: "include"` on `fetch()` requests (or `withCredentials: true` in Axios) so `MerchBasketId` and location/currency cookies persist across calls. If your storefront runs on a separate origin from Umbraco, configure ASP.NET Core CORS with explicit origins and `.AllowCredentials()` (never `AllowAnyOrigin()` with credentials).
+    Always pass `credentials: "include"` on `fetch()` requests (or `withCredentials: true` in Axios) so `MerchBasketId` and location/currency cookies persist across calls. If your storefront runs on a separate origin from Umbraco, configure ASP.NET Core CORS with explicit origins and `.AllowCredentials()` (never `AllowAnyOrigin()` with credentials) and set `"Merchello:Cookies": { "SameSite": "None" }` in `appsettings.json`. See the [Headless & SPA Guide](../getting-started/headless-spa-guide.md) for the complete setup.
 
 ## Typical 5-Step Storefront Flow
 
@@ -37,7 +37,7 @@ Merchello tracks shopper context across requests using cookies (or the authentic
 
 ### GET `/context`
 
-Bootstrap endpoint returning the customer's shipping location, currency, and basket summary in a single request (avoids separate `/shipping/country`, `/currency`, and `/basket/count` calls).
+Bootstrap endpoint returning the customer's shipping location, currency, tax-inclusive display preference, member authentication status, and multi-currency basket summary in a single request (avoids separate `/shipping/country`, `/currency`, and `/basket/count` calls).
 
 ```json
 {
@@ -45,7 +45,18 @@ Bootstrap endpoint returning the customer's shipping location, currency, and bas
   "regionCode": null,
   "regionName": null,
   "currency": { "currencyCode": "GBP", "currencySymbol": "£", "decimalPlaces": 2 },
-  "basket": { "itemCount": 3, "total": 89.97, "formattedTotal": "£89.97" }
+  "displayPricesIncTax": true,
+  "isLoggedIn": true,
+  "memberEmail": "shopper@example.com",
+  "basket": {
+    "itemCount": 3,
+    "total": 89.97,
+    "formattedTotal": "£89.97",
+    "displayTotal": 89.97,
+    "formattedDisplayTotal": "£89.97",
+    "displayCurrencyCode": "GBP",
+    "displayCurrencySymbol": "£"
+  }
 }
 ```
 
@@ -75,7 +86,11 @@ Add a product variant (and optional non-variant add-ons) to the basket. If a mat
   "message": "Added to basket",
   "itemCount": 3,
   "total": 89.97,
-  "formattedTotal": "£89.97"
+  "formattedTotal": "£89.97",
+  "displayTotal": 89.97,
+  "formattedDisplayTotal": "£89.97",
+  "displayCurrencyCode": "GBP",
+  "displayCurrencySymbol": "£"
 }
 ```
 
@@ -143,10 +158,18 @@ Get full basket line items, store-currency and display-currency totals, tax-incl
 
 ### GET `/basket/count`
 
-Lightweight badge/header summary (`BasketCountDto`):
+Lightweight badge/header summary (`BasketCountDto`, includes both store-currency and display-currency totals):
 
 ```json
-{ "itemCount": 3, "total": 89.97, "formattedTotal": "£89.97" }
+{
+  "itemCount": 3,
+  "total": 89.97,
+  "formattedTotal": "£89.97",
+  "displayTotal": 89.97,
+  "formattedDisplayTotal": "£89.97",
+  "displayCurrencyCode": "GBP",
+  "displayCurrencySymbol": "£"
+}
 ```
 
 ### POST `/basket/update`

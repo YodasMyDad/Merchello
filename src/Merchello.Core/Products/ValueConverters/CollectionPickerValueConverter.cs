@@ -1,14 +1,17 @@
+using Merchello.Core.Products.Dtos;
 using Merchello.Core.Products.Models;
 using Merchello.Core.Products.Services.Interfaces;
 using Microsoft.Extensions.DependencyInjection;
 using Umbraco.Cms.Core.Models.PublishedContent;
 using Umbraco.Cms.Core.PropertyEditors;
+using Umbraco.Cms.Core.PropertyEditors.DeliveryApi;
 
 namespace Merchello.Core.Products.ValueConverters;
 
 /// <summary>
 /// Property value converter for the Merchello Collection Picker property editor.
-/// Converts stored comma-separated GUIDs to ProductCollection objects.
+/// Converts stored comma-separated GUIDs to ProductCollection objects (and cycle-free
+/// <see cref="DeliveryApiCollectionDto"/> instances for the Umbraco Content Delivery API).
 /// </summary>
 /// <remarks>
 /// Always returns IEnumerable&lt;ProductCollection&gt; for consistency.
@@ -18,7 +21,8 @@ namespace Merchello.Core.Products.ValueConverters;
 /// interface is synchronous. This is a known Umbraco platform limitation that cannot be resolved
 /// without upstream API changes.
 /// </remarks>
-public class CollectionPickerValueConverter(IServiceScopeFactory serviceScopeFactory) : PropertyValueConverterBase
+public class CollectionPickerValueConverter(IServiceScopeFactory serviceScopeFactory)
+    : PropertyValueConverterBase, IDeliveryApiPropertyValueConverter
 {
     private const string EditorUiAlias = "Merchello.PropertyEditorUi.CollectionPicker";
 
@@ -30,6 +34,15 @@ public class CollectionPickerValueConverter(IServiceScopeFactory serviceScopeFac
 
     public override PropertyCacheLevel GetPropertyCacheLevel(IPublishedPropertyType propertyType)
         => PropertyCacheLevel.Element;
+
+    public PropertyCacheLevel GetDeliveryApiPropertyCacheLevel(IPublishedPropertyType propertyType)
+        => PropertyCacheLevel.None;
+
+    public PropertyCacheLevel GetDeliveryApiPropertyCacheLevelForExpansion(IPublishedPropertyType propertyType)
+        => PropertyCacheLevel.None;
+
+    public Type GetDeliveryApiPropertyValueType(IPublishedPropertyType propertyType)
+        => typeof(IEnumerable<DeliveryApiCollectionDto>);
 
     public override bool? IsValue(object? value, PropertyValueLevel level)
         => value is not null && !string.IsNullOrWhiteSpace(value.ToString());
@@ -48,12 +61,7 @@ public class CollectionPickerValueConverter(IServiceScopeFactory serviceScopeFac
         object? inter,
         bool preview)
     {
-        if (string.IsNullOrWhiteSpace(inter?.ToString()))
-        {
-            return Enumerable.Empty<ProductCollection>();
-        }
-
-        var ids = ParseCollectionIds(inter.ToString()!);
+        var ids = ParseCollectionIds(inter?.ToString());
         if (ids.Count == 0)
         {
             return Enumerable.Empty<ProductCollection>();
@@ -61,7 +69,36 @@ public class CollectionPickerValueConverter(IServiceScopeFactory serviceScopeFac
 
         // Value converters are singletons, so create a scope to resolve scoped IProductCollectionService
         using var scope = serviceScopeFactory.CreateScope();
-        var productCollectionService = scope.ServiceProvider.GetRequiredService<IProductCollectionService>();
+        return LoadOrderedCollections(scope.ServiceProvider, ids);
+    }
+
+    public object? ConvertIntermediateToDeliveryApiObject(
+        IPublishedElement owner,
+        IPublishedPropertyType propertyType,
+        PropertyCacheLevel referenceCacheLevel,
+        object? inter,
+        bool preview,
+        bool expanding)
+    {
+        var ids = ParseCollectionIds(inter?.ToString());
+        if (ids.Count == 0)
+        {
+            return Enumerable.Empty<DeliveryApiCollectionDto>();
+        }
+
+        using var scope = serviceScopeFactory.CreateScope();
+        var collections = LoadOrderedCollections(scope.ServiceProvider, ids);
+
+        return collections.Select(c => new DeliveryApiCollectionDto
+        {
+            Id = c.Id,
+            Name = c.Name
+        }).ToList();
+    }
+
+    private static List<ProductCollection> LoadOrderedCollections(IServiceProvider serviceProvider, List<Guid> ids)
+    {
+        var productCollectionService = serviceProvider.GetRequiredService<IProductCollectionService>();
 
         // Fetch collections using batch method to avoid N+1 queries
         // Use Task.Run to avoid sync-over-async deadlocks in ASP.NET contexts
@@ -85,7 +122,7 @@ public class CollectionPickerValueConverter(IServiceScopeFactory serviceScopeFac
         return orderedCollections;
     }
 
-    private static List<Guid> ParseCollectionIds(string value)
+    private static List<Guid> ParseCollectionIds(string? value)
     {
         if (string.IsNullOrWhiteSpace(value))
         {

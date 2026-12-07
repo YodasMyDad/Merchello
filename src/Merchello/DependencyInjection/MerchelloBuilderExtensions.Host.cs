@@ -1,6 +1,7 @@
 using System.Threading.RateLimiting;
 using Merchello.Authorization;
 using Merchello.Composers;
+using Merchello.Core.Shared.Models;
 using Merchello.Extensions;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Builder;
@@ -8,6 +9,7 @@ using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc.Razor;
 using Microsoft.AspNetCore.RateLimiting;
+using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.OpenApi;
 using Swashbuckle.AspNetCore.SwaggerGen;
@@ -63,6 +65,35 @@ internal static partial class MerchelloBuilderExtensions
 
         // Keep Merchello middleware registration internal once the host has opted in.
         builder.Services.AddTransient<IStartupFilter, MerchelloStartupFilter>();
+
+        // Align ASP.NET Core Session cookie with Merchello:Cookies when cross-site SPA cookie settings are configured.
+        // Without this, CheckoutSession state in HttpContext.Session is dropped on cross-site fetch() requests.
+        var cookieSettings = new StorefrontCookieSettings();
+        builder.Config.GetSection("Merchello:Cookies").Bind(cookieSettings);
+        if (cookieSettings.SameSite.HasValue || !string.IsNullOrWhiteSpace(cookieSettings.Domain))
+        {
+            builder.Services.PostConfigure<SessionOptions>(options =>
+            {
+                if (cookieSettings.SameSite.HasValue)
+                {
+                    options.Cookie.SameSite = cookieSettings.SameSite.Value;
+                    if (cookieSettings.SameSite.Value == SameSiteMode.None)
+                    {
+                        options.Cookie.SecurePolicy = CookieSecurePolicy.Always;
+                    }
+                }
+
+                if (!string.IsNullOrWhiteSpace(cookieSettings.Domain))
+                {
+                    options.Cookie.Domain = cookieSettings.Domain.Trim();
+                }
+
+                if (!string.IsNullOrWhiteSpace(cookieSettings.Path))
+                {
+                    options.Cookie.Path = cookieSettings.Path.Trim();
+                }
+            });
+        }
 
         // Register Merchello rate limiter (post-routing so [EnableRateLimiting] metadata is visible)
         // and SignalR hubs via Umbraco's pipeline filter (no Program.cs changes required).

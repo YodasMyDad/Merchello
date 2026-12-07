@@ -114,6 +114,7 @@ async function createStandardOrder(session: PaymentSessionResultDto): Promise<st
 
   const result = (await response.json()) as {
     success?: boolean;
+    invoiceId?: string;
     orderId?: string;
     paymentIntentId?: string;
     errorMessage?: string;
@@ -121,6 +122,9 @@ async function createStandardOrder(session: PaymentSessionResultDto): Promise<st
   const orderId = result.orderId || result.paymentIntentId;
   if (!result.success || !orderId) {
     throw new Error(result.errorMessage || "Failed to create PayPal order.");
+  }
+  if (!session.invoiceId && result.invoiceId) {
+    session.invoiceId = result.invoiceId;
   }
   return orderId;
 }

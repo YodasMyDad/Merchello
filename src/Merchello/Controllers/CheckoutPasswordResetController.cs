@@ -1,16 +1,20 @@
 using Merchello.Core.Checkout.Services.Interfaces;
+using Merchello.Core.Shared.Models;
 using Merchello.Models;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.Extensions.Options;
 
 namespace Merchello.Controllers;
 
 /// <summary>
 /// MVC controller for the password reset page.
 /// Renders the reset password form within the checkout experience.
+/// Disabled automatically when <see cref="MerchelloSettings.EnableCheckout"/> is false.
 /// </summary>
 [Route("checkout/reset-password")]
 public class CheckoutPasswordResetController(
-    ICheckoutMemberService checkoutMemberService) : Controller
+    ICheckoutMemberService checkoutMemberService,
+    IOptions<MerchelloSettings>? merchelloSettings = null) : Controller
 {
     /// <summary>
     /// Renders the password reset form.
@@ -22,6 +26,11 @@ public class CheckoutPasswordResetController(
         [FromQuery] string? token,
         CancellationToken ct)
     {
+        if (merchelloSettings?.Value.EnableCheckout == false)
+        {
+            return NotFound();
+        }
+
         var viewModel = new PasswordResetViewModel
         {
             Email = email ?? "",

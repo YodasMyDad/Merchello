@@ -8,6 +8,7 @@ using Merchello.Core.Checkout.Services.Parameters;
 using Merchello.Core.AddressLookup.Services.Interfaces;
 using Merchello.Core.Discounts.Services.Interfaces;
 using Merchello.Core.Shared.Extensions;
+using Merchello.Core.Shared.Helpers;
 using Merchello.Core.Shared.Models;
 using Merchello.Core.Shared.RateLimiting.Interfaces;
 using Merchello.Core.Shared.Services.Interfaces;
@@ -130,7 +131,12 @@ public class MerchelloCheckoutController(
             // This must happen BEFORE any redirect to ensure basket is cleared
             if (confirmation != null)
             {
-                Response.Cookies.Delete(Core.Constants.Cookies.BasketId);
+                Response.Cookies.Delete(
+                    Core.Constants.Cookies.BasketId,
+                    StorefrontCookieHelper.BuildDeleteOptions(
+                        merchelloSettings.Cookies,
+                        HttpContext,
+                        httpOnly: true));
                 HttpContext.Items.Remove("merchello:Basket");
             }
 
@@ -142,108 +148,14 @@ public class MerchelloCheckoutController(
                 return Redirect(redirectUrl);
             }
 
-            // Enrich confirmation DTO in its locked invoice currency (the currency actually charged).
-            // Never apply the storefront store->display exchange rate directly to already-converted presentment invoice amounts.
             var confirmationDecimalPlaces = 2;
             if (confirmation != null)
             {
                 var displayContext = await storefrontContext.GetDisplayContextAsync(ct);
-
-                var currency = string.IsNullOrWhiteSpace(confirmation.DisplayCurrencyCode)
-                    ? merchelloSettings.StoreCurrencyCode
-                    : confirmation.DisplayCurrencyCode;
-                var currencyInfo = currencyService.GetCurrency(currency);
-                var symbol = string.IsNullOrWhiteSpace(confirmation.CurrencySymbol)
-                    ? currencyInfo.Symbol
-                    : confirmation.CurrencySymbol;
-                confirmationDecimalPlaces = currencyInfo.DecimalPlaces;
-
-                confirmation.ExchangeRate = 1m;
-                confirmation.DisplayCurrencyCode = currency;
-                confirmation.DisplayCurrencySymbol = symbol;
-                confirmation.DisplayPricesIncTax = displayContext.DisplayPricesIncTax;
-
-                // Ensure display amounts match the locked invoice amounts directly
-                confirmation.DisplayTotal = confirmation.Total;
-                confirmation.DisplaySubTotal = confirmation.SubTotal;
-                confirmation.DisplayShipping = confirmation.Shipping;
-                confirmation.DisplayTax = confirmation.Tax;
-                confirmation.DisplayDiscount = confirmation.Discount;
-
-                confirmation.FormattedDisplayTotal = currencyService.FormatWithSymbol(confirmation.DisplayTotal, symbol, confirmationDecimalPlaces);
-                confirmation.FormattedDisplaySubTotal = currencyService.FormatWithSymbol(confirmation.DisplaySubTotal, symbol, confirmationDecimalPlaces);
-                confirmation.FormattedDisplayShipping = currencyService.FormatWithSymbol(confirmation.DisplayShipping, symbol, confirmationDecimalPlaces);
-                confirmation.FormattedDisplayTax = currencyService.FormatWithSymbol(confirmation.DisplayTax, symbol, confirmationDecimalPlaces);
-                confirmation.FormattedDisplayDiscount = currencyService.FormatWithSymbol(confirmation.DisplayDiscount, symbol, confirmationDecimalPlaces);
-
-                if (displayContext.DisplayPricesIncTax && confirmation.DisplayTax > 0)
-                {
-                    confirmation.TaxIncludedMessage = $"Including {currencyService.FormatWithSymbol(confirmation.DisplayTax, symbol, confirmationDecimalPlaces)} in taxes";
-                }
-
-                foreach (var li in confirmation.LineItems)
-                {
-                    li.DisplayUnitPrice = li.UnitPrice;
-                    li.DisplayLineTotal = li.LineTotal;
-                    li.FormattedDisplayUnitPrice = currencyService.FormatWithSymbol(li.DisplayUnitPrice, symbol, confirmationDecimalPlaces);
-                    li.FormattedDisplayLineTotal = currencyService.FormatWithSymbol(li.DisplayLineTotal, symbol, confirmationDecimalPlaces);
-                }
-
-                foreach (var li in confirmation.LineItems)
-                {
-                    var displayUnitPriceWithAddons = li.GetDisplayLineItemUnitPriceWithAddons(confirmation.LineItems);
-                    var displayLineTotalWithAddons = li.GetDisplayLineItemTotalWithAddons(confirmation.LineItems);
-                    li.DisplayUnitPriceWithAddons = displayUnitPriceWithAddons;
-                    li.DisplayLineTotalWithAddons = displayLineTotalWithAddons;
-                    li.FormattedDisplayUnitPriceWithAddons = currencyService.FormatWithSymbol(displayUnitPriceWithAddons, symbol, confirmationDecimalPlaces);
-                    li.FormattedDisplayLineTotalWithAddons = currencyService.FormatWithSymbol(displayLineTotalWithAddons, symbol, confirmationDecimalPlaces);
-                }
-
-                // Calculate tax-inclusive subtotal from line items
-                var (rawTaxInclusiveSubTotal, productItemCount) = confirmation.LineItems
-                    .GetRawTaxInclusiveSubTotal(displayContext.DisplayPricesIncTax, currencyService, currency);
-
-                // Calculate tax-inclusive shipping and discount for reconciliation
-                decimal taxInclusiveShipping = confirmation.DisplayShipping;
-                decimal taxInclusiveDiscount = confirmation.DisplayDiscount;
-
-                if (displayContext.DisplayPricesIncTax)
-                {
-                    // Prefer the invoice's own locked EffectiveShippingTaxRate over the visitor's live storefront cookie location
-                    var shippingTaxRate = confirmation.EffectiveShippingTaxRate
-                        ?? (displayContext.IsShippingTaxable ? displayContext.ShippingTaxRate : null);
-
-                    if (confirmation.DisplayShipping > 0 && shippingTaxRate.HasValue && shippingTaxRate.Value > 0)
-                    {
-                        taxInclusiveShipping = currencyService.Round(
-                            confirmation.DisplayShipping * (1 + (shippingTaxRate.Value / 100m)),
-                            currency);
-
-                        confirmation.DisplayShipping = taxInclusiveShipping;
-                        confirmation.FormattedDisplayShipping = currencyService.FormatWithSymbol(taxInclusiveShipping, symbol, confirmationDecimalPlaces);
-                    }
-
-                    taxInclusiveDiscount = DisplayCurrencyExtensions.CalculateConfirmationTaxInclusiveDiscount(
-                        confirmation.LineItems,
-                        confirmation.DisplayDiscount,
-                        currencyService,
-                        currency,
-                        isShippingTaxable: shippingTaxRate.HasValue && shippingTaxRate.Value > 0,
-                        shippingTaxRate: shippingTaxRate);
-                }
-
-                // Use centralized reconciliation method
-                var taxInclusiveSubTotal = DisplayCurrencyExtensions.ReconcileTaxInclusiveSubTotal(
-                    rawTaxInclusiveSubTotal,
-                    productItemCount,
-                    confirmation.DisplayTotal,
-                    taxInclusiveShipping,
-                    taxInclusiveDiscount);
-
-                confirmation.TaxInclusiveDisplaySubTotal = taxInclusiveSubTotal;
-                confirmation.FormattedTaxInclusiveDisplaySubTotal = currencyService.FormatWithSymbol(taxInclusiveSubTotal, symbol, confirmationDecimalPlaces);
-                confirmation.TaxInclusiveDisplayDiscount = taxInclusiveDiscount;
-                confirmation.FormattedTaxInclusiveDisplayDiscount = currencyService.FormatWithSymbol(taxInclusiveDiscount, symbol, confirmationDecimalPlaces);
+                confirmationDecimalPlaces = checkoutDtoMapper.EnrichOrderConfirmationDisplay(
+                    confirmation,
+                    displayContext,
+                    merchelloSettings.StoreCurrencyCode);
             }
 
             // Pre-serialize line items for analytics (avoid JSON in view)
@@ -278,6 +190,7 @@ public class MerchelloCheckoutController(
                         .Where(s => s.Products.Count > 0 || !string.IsNullOrWhiteSpace(s.Message))
                         .Select(MapUpsellSuggestionToDto)
                         .ToList();
+                    confirmation.ConfirmationUpsells = confirmationUpsells;
                 }
                 catch (Exception ex)
                 {
@@ -654,13 +567,11 @@ public class MerchelloCheckoutController(
         Response.Cookies.Append(
             Core.Constants.Cookies.BasketId,
             basket.Id.ToString(),
-            new CookieOptions
-            {
-                Expires = DateTimeOffset.UtcNow.AddDays(30),
-                HttpOnly = true,
-                Secure = Request.IsHttps,
-                SameSite = SameSiteMode.Lax
-            });
+            StorefrontCookieHelper.BuildAppendOptions(
+                _merchelloSettings.Cookies,
+                HttpContext,
+                expires: DateTimeOffset.UtcNow.AddDays(30),
+                httpOnly: true));
     }
 
     private UpsellSuggestionDto MapUpsellSuggestionToDto(UpsellSuggestion suggestion) => new()

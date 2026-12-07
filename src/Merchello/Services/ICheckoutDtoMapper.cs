@@ -36,4 +36,13 @@ public interface ICheckoutDtoMapper
     /// Maps a domain address to an API DTO, returning null when the address has no customer-entered data.
     /// </summary>
     AddressDto? MapAddressToDto(Address? address);
+
+    /// <summary>
+    /// Enriches an order confirmation DTO in its locked invoice currency with tax-inclusive display amounts
+    /// and formatted strings, returning the resolved currency decimal places.
+    /// </summary>
+    int EnrichOrderConfirmationDisplay(
+        OrderConfirmationDto confirmation,
+        StorefrontDisplayContext displayContext,
+        string storeCurrencyCode);
 }

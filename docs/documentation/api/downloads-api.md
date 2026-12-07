@@ -7,7 +7,7 @@ description: Authenticated Downloads API endpoints for serving HMAC-SHA256 signe
 Secure file download endpoints for purchased [digital products](../products/digital-products.md) using HMAC-SHA256 signed download tokens.
 
 **Base URL:** `/api/merchello/downloads`  
-**Authentication:** All endpoints require Umbraco member authentication (`[Authorize]`). Customers can only access their own downloads.
+**Authentication:** All endpoints enforce Umbraco member authentication explicitly and return **`401 Unauthorized` JSON** (`{ "error": "Please sign in to access your downloads." }`) rather than an HTML login redirect, making them directly usable by headless SPAs. Customers can only access their own downloads. All endpoints are included in the `merchello-storefront` OpenAPI document.
 
 ---
 

@@ -1103,6 +1103,14 @@ public class MerchelloStoreSettingsService(
                     TermsUrl = source.Store.TermsUrl,
                     PrivacyUrl = source.Store.PrivacyUrl
                 },
+            Cookies = source.Cookies == null
+                ? new StorefrontCookieSettings()
+                : new StorefrontCookieSettings
+                {
+                    SameSite = source.Cookies.SameSite,
+                    Domain = source.Cookies.Domain,
+                    Path = source.Cookies.Path
+                },
             StoreCurrencyCode = source.StoreCurrencyCode,
             DefaultShippingCountry = source.DefaultShippingCountry,
             DisplayPricesIncTax = source.DisplayPricesIncTax,

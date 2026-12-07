@@ -4,7 +4,7 @@ namespace Merchello.Core.Storefront.Dtos;
 
 /// <summary>
 /// Headless-friendly bootstrap context for storefront clients.
-/// Combines shipping location, currency, and basket summary in one response.
+/// Combines shipping location, currency, tax display preference, authentication state, and basket summary in one response.
 /// </summary>
 public class StorefrontContextDto
 {
@@ -13,4 +13,7 @@ public class StorefrontContextDto
     public string? RegionName { get; set; }
     public required StorefrontCurrencyDto Currency { get; set; }
     public required BasketCountDto Basket { get; set; }
+    public bool DisplayPricesIncTax { get; set; }
+    public bool IsLoggedIn { get; set; }
+    public string? MemberEmail { get; set; }
 }

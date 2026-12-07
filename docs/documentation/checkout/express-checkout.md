@@ -60,9 +60,9 @@ Building a custom or headless checkout? Drive the express endpoints on `Checkout
 
 ### 3. Create Payment Intent (Stripe) or Widget Orders
 
-- **`POST /express-payment-intent`** — creates a Stripe PaymentIntent (`{ "providerAlias": "stripe", "methodAlias": "applepay", "amount": null, "currency": null }`; optional amount/currency default to basket values).
-- **`POST /{providerAlias}/create-order`** — creates an external widget order (e.g., PayPal Buttons) and returns the provider order ID.
-- **`POST /{providerAlias}/capture-order`** — captures an approved widget order and creates the Merchello invoice/orders.
+- **`POST /express-payment-intent`** — creates a Stripe or PayPal express intent (`{ "providerAlias", "methodAlias", "amount": null, "currency": null, "returnUrl": null, "cancelUrl": null }`; optional `amount`/`currency` default to basket values, and optional absolute `returnUrl`/`cancelUrl` override the default built-in checkout return paths for headless SPAs).
+- **`POST /{providerAlias}/create-order`** — creates an external widget order (e.g., PayPal Buttons or Shop Pay), honors optional SPA `returnUrl`/`cancelUrl`, and returns both `orderId` and `invoiceId`.
+- **`POST /{providerAlias}/capture-order`** — captures an approved widget order (`invoiceId` is optional and resolves from the active checkout session when omitted) and returns `CaptureWidgetOrderResultDto` including `hasPostPurchaseOffers`.
 - **`POST /worldpay/apple-pay-validate`** — proxies Apple Pay `onvalidatemerchant` (`{ "validationUrl", "displayName"? }`) server-side for WorldPay (rejects any URL host not ending in `.apple.com`).
 
 ### 4. Complete Order & Capture (`POST /express`)
@@ -91,8 +91,8 @@ Submit the authorized wallet token and customer/address data to create the invoi
 // 200 OK (ExpressCheckoutResponseDto)
 {
   "success": true, "invoiceId": "...", "paymentId": "...", "transactionId": "...",
-  "redirectUrl": "/checkout/confirmation/...", "status": "completed",
-  "errorMessage": null, "errorCode": null, "correlationId": null
+  "redirectUrl": "/checkout/confirmation/...", "hasPostPurchaseOffers": false,
+  "status": "completed", "errorMessage": null, "errorCode": null, "correlationId": null
 }
 ```
 
@@ -107,7 +107,7 @@ Express adapters are written in TypeScript under **`src/Merchello/Client/src/che
 - `/App_Plugins/Merchello/js/checkout/adapters/braintree-express-adapter.js`
 - `/App_Plugins/Merchello/js/checkout/adapters/worldpay-express-adapter.js`
 
-Each adapter lazily loads its provider SDK, detects device/wallet capability, queries `POST /api/merchello/checkout/express/quote` when shipping addresses change, and submits the authorized token to `/api/merchello/checkout/express` (or `/{provider}/capture-order`).
+Each adapter lazily loads its provider SDK, detects device/wallet capability, queries `POST /api/merchello/checkout/express/quote` when shipping addresses change, and submits the authorized token to `/api/merchello/checkout/express` (or `/{provider}/capture-order`). When reusing these adapters in a split-origin SPA, set `window.MerchelloPayment = { apiBaseUrl: "https://api.example.com", ... }` — all adapter `fetch()` calls include `credentials: "include"` and prefix relative `/api/merchello/*` paths with `apiBaseUrl`.
 
 ## Next Steps
 

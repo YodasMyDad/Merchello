@@ -5,6 +5,7 @@ using Merchello.Core.Payments.Providers.Interfaces;
 using Merchello.Core.Payments.Services.Interfaces;
 using Merchello.Core.Payments.Services.Parameters;
 using Microsoft.AspNetCore.Mvc;
+using Umbraco.Cms.Api.Common.Attributes;
 using Umbraco.Cms.Core.Security;
 
 namespace Merchello.Controllers;
@@ -15,6 +16,8 @@ namespace Merchello.Controllers;
 /// </summary>
 [ApiController]
 [Route("api/merchello/storefront/payment-methods")]
+[ApiExplorerSettings(GroupName = Core.Constants.StorefrontApiName)]
+[MapToApi(Core.Constants.StorefrontApiName)]
 public class StorefrontSavedPaymentMethodsController(
     ISavedPaymentMethodService savedPaymentMethodService,
     ICustomerService customerService,

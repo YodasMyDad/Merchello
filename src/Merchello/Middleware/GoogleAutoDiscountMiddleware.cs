@@ -1,16 +1,20 @@
 using System.Text.Json;
 using Merchello.Core.ProductFeeds.Dtos;
 using Merchello.Core.ProductFeeds.Services.Interfaces;
+using Merchello.Core.Shared.Helpers;
+using Merchello.Core.Shared.Models;
 using Microsoft.AspNetCore.DataProtection;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Options;
 
 namespace Merchello.Middleware;
 
 public class GoogleAutoDiscountMiddleware(
     RequestDelegate next,
     IDataProtectionProvider dataProtectionProvider,
-    ILogger<GoogleAutoDiscountMiddleware> logger)
+    ILogger<GoogleAutoDiscountMiddleware> logger,
+    IOptions<MerchelloSettings>? merchelloSettings = null)
 {
     private const string CookieName = "merchello_gad";
     private const string HttpContextKey = "MerchelloGoogleAutoDiscount";
@@ -153,14 +157,17 @@ public class GoogleAutoDiscountMiddleware(
             var json = JsonSerializer.Serialize(dto, JsonOptions);
             var encrypted = protector.Protect(json);
 
-            context.Response.Cookies.Append(CookieName, encrypted, new CookieOptions
-            {
-                HttpOnly = true,
-                Secure = true,
-                SameSite = SameSiteMode.Lax,
-                Expires = new DateTimeOffset(dto.CheckoutExpiryUtc, TimeSpan.Zero),
-                IsEssential = true
-            });
+            context.Response.Cookies.Append(
+                CookieName,
+                encrypted,
+                StorefrontCookieHelper.BuildAppendOptions(
+                    merchelloSettings?.Value.Cookies,
+                    context,
+                    expires: new DateTimeOffset(dto.CheckoutExpiryUtc, TimeSpan.Zero),
+                    httpOnly: true,
+                    defaultSameSite: SameSiteMode.Lax,
+                    requireSecureWhenDefault: true,
+                    isEssential: true));
         }
         catch (Exception ex)
         {
@@ -168,14 +175,16 @@ public class GoogleAutoDiscountMiddleware(
         }
     }
 
-    private static void DeleteCookie(HttpContext context)
+    private void DeleteCookie(HttpContext context)
     {
-        context.Response.Cookies.Delete(CookieName, new CookieOptions
-        {
-            HttpOnly = true,
-            Secure = true,
-            SameSite = SameSiteMode.Lax
-        });
+        context.Response.Cookies.Delete(
+            CookieName,
+            StorefrontCookieHelper.BuildDeleteOptions(
+                merchelloSettings?.Value.Cookies,
+                context,
+                httpOnly: true,
+                defaultSameSite: SameSiteMode.Lax,
+                requireSecureWhenDefault: true));
     }
 
     private static string BuildUrlWithoutPv2(HttpRequest request)

@@ -84,6 +84,8 @@ For headless storefronts or sites that manage their own product routes, disable 
 
 When `false`, `ProductContentFinder` is skipped while `CheckoutContentFinder` (if `EnableCheckout` is `true`) continues to work normally.
 
+All five Merchello picker property editors (`ProductPicker`, `CollectionPicker`, `ProductTypePicker`, `FilterGroupPicker`, and `FilterValuePicker`) implement `IDeliveryApiPropertyValueConverter`, so Umbraco's Content Delivery API serializes picked products, collections, product types, and filters cleanly as public, cycle-free DTOs (`DeliveryApiProductDto`, etc.) without exposing internal fields like `CostOfGoods` or `SupplierSku`. See the [Headless & SPA Guide](../getting-started/headless-spa-guide.md) for full headless setup and a custom catalog API recipe.
+
 ## Customizing the Controller
 
 Because Umbraco route hijacking matches the controller class name to `ContentType.Alias` (`"MerchelloProduct"`), create your own `MerchelloProductController` inheriting `Merchello.Controllers.MerchelloProductController`:
