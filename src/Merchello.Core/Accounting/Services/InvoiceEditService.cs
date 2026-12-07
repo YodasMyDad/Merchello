@@ -68,9 +68,11 @@ public class InvoiceEditService(
     private readonly MerchelloSettings _settings = settings.Value;
     private readonly IMerchelloStoreSettingsService? _storeSettingsService = storeSettingsService;
 
-    private string GetEffectiveStoreCurrencyCode()
+    private async Task<string> GetEffectiveStoreCurrencyCodeAsync(CancellationToken cancellationToken)
     {
-        var runtimeCurrency = _storeSettingsService?.GetRuntimeSettings().Merchello.StoreCurrencyCode;
+        var runtimeCurrency = _storeSettingsService != null
+            ? (await _storeSettingsService.GetRuntimeSettingsAsync(cancellationToken)).Merchello.StoreCurrencyCode
+            : null;
         return !string.IsNullOrWhiteSpace(runtimeCurrency)
             ? runtimeCurrency
             : _settings.StoreCurrencyCode;
@@ -79,6 +81,8 @@ public class InvoiceEditService(
     /// <inheritdoc />
     public async Task<InvoiceForEditDto?> GetInvoiceForEditAsync(Guid invoiceId, CancellationToken cancellationToken = default)
     {
+        var effectiveStoreCurrency = await GetEffectiveStoreCurrencyCodeAsync(cancellationToken);
+
         using var scope = efCoreScopeProvider.CreateScope();
         var result = await scope.ExecuteWithContextAsync(async db =>
         {
@@ -98,7 +102,6 @@ public class InvoiceEditService(
             }
 
             var orders = invoice.Orders?.ToList() ?? [];
-            var effectiveStoreCurrency = GetEffectiveStoreCurrencyCode();
             var currencyCode = string.IsNullOrWhiteSpace(invoice.CurrencyCode) ? effectiveStoreCurrency : invoice.CurrencyCode;
             var storeCurrencyCode = string.IsNullOrWhiteSpace(invoice.StoreCurrencyCode) ? effectiveStoreCurrency : invoice.StoreCurrencyCode;
             var (canEdit, cannotEditReason) = CanEditInvoice(invoice, orders, currencyCode, storeCurrencyCode);
@@ -239,6 +242,8 @@ public class InvoiceEditService(
         EditInvoiceDto request,
         CancellationToken cancellationToken = default)
     {
+        var effectiveStoreCurrency = await GetEffectiveStoreCurrencyCodeAsync(cancellationToken);
+
         using var scope = efCoreScopeProvider.CreateScope();
         var result = await scope.ExecuteWithContextAsync(async db =>
         {
@@ -252,7 +257,6 @@ public class InvoiceEditService(
 
             if (invoice == null) return null;
 
-            var effectiveStoreCurrency = GetEffectiveStoreCurrencyCode();
             var currencyCode = string.IsNullOrWhiteSpace(invoice.CurrencyCode) ? effectiveStoreCurrency : invoice.CurrencyCode;
             var storeCurrencyCode = string.IsNullOrWhiteSpace(invoice.StoreCurrencyCode) ? effectiveStoreCurrency : invoice.StoreCurrencyCode;
             var effectiveIsTaxExempt = request.ShouldRemoveTax || IsInvoiceTaxExempt(invoice);
@@ -507,7 +511,7 @@ public class InvoiceEditService(
                         productDto.ProductId, warehouseId, cancellationToken);
                 }
 
-                var unitPrice = ConvertStoreToPresentmentCurrency(invoice, product.Price, currencyCode);
+                var unitPrice = ConvertStoreToPresentmentCurrency(invoice, product.Price, currencyCode, effectiveStoreCurrency);
 
                 // Determine tax info using the active tax provider
                 var taxRate = 0m;
@@ -552,7 +556,7 @@ public class InvoiceEditService(
 
                 foreach (var addon in normalizedAddons)
                 {
-                    var addonPrice = ConvertStoreToPresentmentCurrency(invoice, addon.PriceAdjustment, currencyCode);
+                    var addonPrice = ConvertStoreToPresentmentCurrency(invoice, addon.PriceAdjustment, currencyCode, effectiveStoreCurrency);
                     var parentSku = product.Sku ?? $"PROD-{product.Id:N}"[..20];
                     var addonSku = !string.IsNullOrWhiteSpace(addon.SkuSuffix)
                         ? $"{parentSku}-{addon.SkuSuffix}"
@@ -647,6 +651,7 @@ public class InvoiceEditService(
                     db,
                     invoice,
                     request.ProductsToAdd,
+                    effectiveStoreCurrency,
                     cancellationToken);
 
                 if (groupingResult.Success)
@@ -664,7 +669,7 @@ public class InvoiceEditService(
 
                         if (existingOrder == null)
                         {
-                            var newGroupShipping = ResolveGroupShippingCost(group, invoice);
+                            var newGroupShipping = ResolveGroupShippingCost(group, invoice, effectiveStoreCurrency);
                             shippingTotal += newGroupShipping;
                             proposedShippingOrders.Add((shippingOptionId, providerKey, newGroupShipping));
                         }
@@ -695,6 +700,7 @@ public class InvoiceEditService(
                         invoice,
                         warehouseId,
                         shippingOptionId,
+                        effectiveStoreCurrency,
                         cancellationToken);
                     shippingTotal += customShippingCost;
                     proposedShippingOrders.Add((shippingOptionId, customProviderKey, customShippingCost));
@@ -795,6 +801,7 @@ public class InvoiceEditService(
                     subTotal,
                     shippingTotal,
                     normalizedOrderDiscountCodes,
+                    effectiveStoreCurrency,
                     cancellationToken);
 
                 var virtualLineById = virtualLineItems.ToDictionary(v => v.Id);
@@ -812,7 +819,7 @@ public class InvoiceEditService(
                                 continue;
                             }
 
-                            var itemAmount = ConvertStoreToPresentmentCurrency(invoice, discountedItem.TotalDiscount, currencyCode);
+                            var itemAmount = ConvertStoreToPresentmentCurrency(invoice, discountedItem.TotalDiscount, currencyCode, effectiveStoreCurrency);
                             if (itemAmount <= 0m)
                             {
                                 continue;
@@ -845,7 +852,7 @@ public class InvoiceEditService(
 
                     if (!attachedItemLines)
                     {
-                        var promoAmount = ConvertStoreToPresentmentCurrency(invoice, calcResult.TotalDiscountAmount, currencyCode);
+                        var promoAmount = ConvertStoreToPresentmentCurrency(invoice, calcResult.TotalDiscountAmount, currencyCode, effectiveStoreCurrency);
                         if (promoAmount <= 0m)
                         {
                             continue;
@@ -1159,13 +1166,13 @@ public class InvoiceEditService(
     }
 
     /// <inheritdoc />
-    public Task<PreviewDiscountResultDto> PreviewDiscountAsync(
+    public async Task<PreviewDiscountResultDto> PreviewDiscountAsync(
         PreviewDiscountRequestDto request,
         CancellationToken cancellationToken = default)
     {
         var currencyCode = !string.IsNullOrWhiteSpace(request.CurrencyCode)
             ? request.CurrencyCode
-            : GetEffectiveStoreCurrencyCode();
+            : await GetEffectiveStoreCurrencyCodeAsync(cancellationToken);
 
         var lineTotal = Math.Max(0m, request.LineItemPrice * Math.Max(0, request.Quantity));
         var safeDiscountValue = Math.Max(0m, request.DiscountValue);
@@ -1180,12 +1187,12 @@ public class InvoiceEditService(
         var roundedLineTotal = currencyService.Round(lineTotal, currencyCode);
         var roundedDiscount = Math.Min(roundedLineTotal, currencyService.Round(discountAmount, currencyCode));
 
-        return Task.FromResult(new PreviewDiscountResultDto
+        return new PreviewDiscountResultDto
         {
             LineTotal = roundedLineTotal,
             DiscountAmount = roundedDiscount,
             DiscountedTotal = currencyService.Round(roundedLineTotal - roundedDiscount, currencyCode)
-        });
+        };
     }
 
     /// <inheritdoc />
@@ -1204,6 +1211,8 @@ public class InvoiceEditService(
             return OperationResult<EditInvoiceResultDto>.Fail(validationError);
         }
 
+        var effectiveStoreCurrency = await GetEffectiveStoreCurrencyCodeAsync(cancellationToken);
+
         List<string> changes = [];
         List<string> warnings = [];
         List<AppliedDiscountUsage> appliedDiscountUsages = [];
@@ -1211,417 +1220,161 @@ public class InvoiceEditService(
         Guid? customerId = null;
         Invoice? updatedInvoiceForNotification = null;
 
-        using var scope = efCoreScopeProvider.CreateScope();
-        var result = await scope.ExecuteWithContextAsync(async db =>
+        // Plan inventory changes and new-product grouping in a short read-only scope BEFORE opening
+        // the write scope so all IInventoryService mutations execute outside EFCoreScope transactions.
+        var plannedStockDeltas = new Dictionary<(Guid ProductId, Guid WarehouseId), (int Delta, string ProductName)>();
+        HashSet<Guid>? precomputedDigitalProductIds = null;
+        OrderGroupingResult? precomputedGroupingResult = null;
+        Dictionary<Guid, AddProductToOrderDto>? precomputedProductLineItemMap = null;
+
+        void AddPlannedStockDelta(Guid productId, Guid warehouseId, int delta, string productName)
         {
-            var invoice = await db.Invoices
-                .Include(i => i.Orders)!
-                .ThenInclude(o => o.LineItems)
-                .Include(i => i.Orders)!
-                .ThenInclude(o => o.Shipments)
-                .AsSplitQuery()
-                .FirstOrDefaultAsync(i => i.Id == invoiceId && !i.IsDeleted, cancellationToken);
-
-            if (invoice == null)
+            var key = (productId, warehouseId);
+            if (plannedStockDeltas.TryGetValue(key, out var existing))
             {
-                return OperationResult<EditInvoiceResultDto>.Fail("Invoice not found");
+                plannedStockDeltas[key] = (existing.Delta + delta, existing.ProductName);
             }
-
-            var effectiveStoreCurrency = GetEffectiveStoreCurrencyCode();
-            var currencyCode = string.IsNullOrWhiteSpace(invoice.CurrencyCode) ? effectiveStoreCurrency : invoice.CurrencyCode;
-            var storeCurrencyCode = string.IsNullOrWhiteSpace(invoice.StoreCurrencyCode) ? effectiveStoreCurrency : invoice.StoreCurrencyCode;
-
-            customerId = invoice.CustomerId;
-
-            var orders = invoice.Orders?.ToList() ?? [];
-            var (canEdit, cannotEditReason) = CanEditInvoice(invoice, orders, currencyCode, storeCurrencyCode);
-
-            if (!canEdit)
+            else
             {
-                return OperationResult<EditInvoiceResultDto>.Fail(cannotEditReason ?? "Invoice cannot be edited");
+                plannedStockDeltas[key] = (delta, productName);
             }
+        }
 
-            try
+        string? planningFailure;
+        using (var planScope = efCoreScopeProvider.CreateScope())
+        {
+            planningFailure = await planScope.ExecuteWithContextAsync(async db =>
             {
-                // Process line item updates (quantity changes, discounts)
+                var planInvoice = await db.Invoices
+                    .Include(i => i.Orders)!
+                    .ThenInclude(o => o.LineItems)
+                    .Include(i => i.Orders)!
+                    .ThenInclude(o => o.Shipments)
+                    .AsNoTracking()
+                    .AsSplitQuery()
+                    .FirstOrDefaultAsync(i => i.Id == invoiceId && !i.IsDeleted, cancellationToken);
+
+                if (planInvoice == null)
+                {
+                    return "Invoice not found";
+                }
+
+                var planCurrencyCode = string.IsNullOrWhiteSpace(planInvoice.CurrencyCode) ? effectiveStoreCurrency : planInvoice.CurrencyCode;
+                var planStoreCurrencyCode = string.IsNullOrWhiteSpace(planInvoice.StoreCurrencyCode) ? effectiveStoreCurrency : planInvoice.StoreCurrencyCode;
+                var planOrders = planInvoice.Orders?.ToList() ?? [];
+                var (canEdit, cannotEditReason) = CanEditInvoice(planInvoice, planOrders, planCurrencyCode, planStoreCurrencyCode);
+                if (!canEdit)
+                {
+                    return cannotEditReason ?? "Invoice cannot be edited";
+                }
+
+                var plannedQuantities = planOrders
+                    .SelectMany(o => o.LineItems ?? [])
+                    .ToDictionary(li => li.Id, li => li.Quantity);
+
                 foreach (var editItem in request.LineItems)
                 {
-                    var lineItem = orders
+                    var lineItem = planOrders
                         .SelectMany(o => o.LineItems ?? [])
                         .FirstOrDefault(li => li.Id == editItem.Id);
-
                     if (lineItem == null)
                     {
-                        logger.LogWarning("Line item {LineItemId} not found for edit", editItem.Id);
                         continue;
                     }
 
-                    // Update quantity with stock validation and reservation/release
-                    if (editItem.Quantity.HasValue && editItem.Quantity.Value != lineItem.Quantity)
+                    if (editItem.Quantity.HasValue && editItem.Quantity.Value != plannedQuantities[lineItem.Id])
                     {
-                        var oldQty = lineItem.Quantity;
+                        var oldQty = plannedQuantities[lineItem.Id];
                         var newQty = editItem.Quantity.Value;
                         var qtyDiff = newQty - oldQty;
 
-                        if (qtyDiff > 0 && lineItem.ProductId.HasValue)
+                        if (lineItem.ProductId.HasValue && (qtyDiff > 0 || (qtyDiff < 0 && editItem.ShouldReturnToStock)))
                         {
-                            // QUANTITY INCREASE - validate and reserve additional stock
-                            var order = orders.First(o => o.LineItems?.Contains(lineItem) == true);
-                            var isTracked = await inventoryService.IsStockTrackedAsync(
-                                lineItem.ProductId.Value, order.WarehouseId, cancellationToken);
-
-                            if (isTracked)
-                            {
-                                var availableStock = await inventoryService.GetAvailableStockAsync(
-                                    lineItem.ProductId.Value, order.WarehouseId, cancellationToken);
-
-                                if (availableStock < qtyDiff)
-                                {
-                                    // REJECT - insufficient stock
-                                    return OperationResult<EditInvoiceResultDto>.Fail(
-                                        $"Insufficient stock for '{lineItem.Name}'. Available: {availableStock}, Additional needed: {qtyDiff}");
-                                }
-
-                                // Reserve the additional stock
-                                var reserveResult = await inventoryService.ReserveStockAsync(
-                                    lineItem.ProductId.Value, order.WarehouseId, qtyDiff, cancellationToken);
-
-                                if (!reserveResult.ResultObject)
-                                {
-                                    var error = reserveResult.Messages.FirstOrDefault()?.Message ?? "Failed to reserve stock";
-                                    return OperationResult<EditInvoiceResultDto>.Fail(error);
-                                }
-
-                                changes.Add($"Reserved {qtyDiff} additional units of {lineItem.Name}");
-                            }
-                        }
-                        else if (qtyDiff < 0 && lineItem.ProductId.HasValue && editItem.ShouldReturnToStock)
-                        {
-                            // QUANTITY DECREASE - release reservation if user wants to return to stock
-                            var order = orders.First(o => o.LineItems?.Contains(lineItem) == true);
-                            var isTracked = await inventoryService.IsStockTrackedAsync(
-                                lineItem.ProductId.Value, order.WarehouseId, cancellationToken);
-
-                            if (isTracked)
-                            {
-                                var releaseQty = Math.Abs(qtyDiff);
-                                var releaseResult = await inventoryService.ReleaseReservationAsync(
-                                    lineItem.ProductId.Value, order.WarehouseId, releaseQty, cancellationToken);
-
-                                if (releaseResult.ResultObject)
-                                {
-                                    changes.Add($"Returned {releaseQty} units of {lineItem.Name} to available stock");
-                                }
-                                else
-                                {
-                                    warnings.Add($"Could not release stock reservation for {lineItem.Name}");
-                                }
-                            }
+                            var order = planOrders.First(o => o.LineItems?.Contains(lineItem) == true);
+                            AddPlannedStockDelta(lineItem.ProductId.Value, order.WarehouseId, qtyDiff, lineItem.Name ?? "Product");
                         }
 
-                        lineItem.Quantity = newQty;
-                        lineItem.DateUpdated = DateTime.UtcNow;
-                        changes.Add($"Changed quantity of {lineItem.Name} from {oldQty} to {newQty}");
-
-                        // Cascade quantity change to add-on children
-                        var addonChildren = orders
-                            .SelectMany(o => o.LineItems ?? [])
-                            .Where(li => li.IsAddonLinkedToParent(lineItem))
-                            .ToList();
-
-                        foreach (var addonChild in addonChildren)
-                        {
-                            addonChild.Quantity = newQty;
-                            addonChild.DateUpdated = DateTime.UtcNow;
-                        }
-                    }
-
-                    // Remove existing discount if explicitly requested (without replacing)
-                    if (editItem.ShouldRemoveDiscount && editItem.Discount == null)
-                    {
-                        var existingDiscounts = orders
-                            .SelectMany(o => o.LineItems ?? [])
-                            .Where(li => li.LineItemType == LineItemType.Discount && IsDiscountLinkedToLineItem(li, lineItem))
-                            .ToList();
-
-                        foreach (var existingDiscount in existingDiscounts)
-                        {
-                            var removedPromoId = TryGetLineItemDiscountId(existingDiscount);
-                            if (removedPromoId.HasValue)
-                            {
-                                removedDiscountUsageIds.Add(removedPromoId.Value);
-                            }
-
-                            var discountOrder = orders.First(o => o.LineItems?.Contains(existingDiscount) == true);
-                            discountOrder.LineItems?.Remove(existingDiscount);
-                            db.LineItems.Remove(existingDiscount);
-                            changes.Add($"Removed discount from {lineItem.Name}");
-                        }
-                    }
-
-                    // Apply discount
-                    if (editItem.Discount != null)
-                    {
-                        var itemTotal = currencyService.Round(lineItem.Amount * lineItem.Quantity, invoice.CurrencyCode);
-                        var rawDiscountAmount = CalculateDiscountAmount(editItem.Discount, lineItem.Amount, lineItem.Quantity, invoice.CurrencyCode, capAtItemTotal: false);
-                        var discountAmount = Math.Min(Math.Max(0m, rawDiscountAmount), itemTotal);
-                        if (rawDiscountAmount > itemTotal)
-                        {
-                            warnings.Add("Discount capped at item value");
-                        }
-                        if (discountAmount > 0)
-                        {
-                            // Remove any existing discount for this line item
-                            var existingDiscounts = orders
-                                .SelectMany(o => o.LineItems ?? [])
-                                .Where(li => li.LineItemType == LineItemType.Discount && IsDiscountLinkedToLineItem(li, lineItem))
-                                .ToList();
-
-                            foreach (var existingDiscount in existingDiscounts)
-                            {
-                                var removedPromoId = TryGetLineItemDiscountId(existingDiscount);
-                                if (removedPromoId.HasValue)
-                                {
-                                    removedDiscountUsageIds.Add(removedPromoId.Value);
-                                }
-
-                                var discountOrder = orders.First(o => o.LineItems?.Contains(existingDiscount) == true);
-                                discountOrder.LineItems?.Remove(existingDiscount);
-                                db.LineItems.Remove(existingDiscount);
-                            }
-
-                            // Create new discount line item
-                            var order2 = orders.First(o => o.LineItems?.Contains(lineItem) == true);
-                            var discountDisplayName = string.IsNullOrWhiteSpace(editItem.Discount.DisplayName)
-                                ? editItem.Discount.Reason?.Trim()
-                                : editItem.Discount.DisplayName.Trim();
-
-                            var discountLineItem = lineItemFactory.CreateDiscountLineItem(
-                                name: discountDisplayName ?? "Discount",
-                                sku: $"DISCOUNT-{lineItem.Sku}",
-                                amount: -discountAmount,
-                                dependantLineItemSku: lineItem.Sku,
-                                orderId: order2.Id,
-                                extendedData: new Dictionary<string, object>
-                                {
-                                    [Constants.ExtendedDataKeys.DiscountValueType] = editItem.Discount.Type.ToString(),
-                                    [Constants.ExtendedDataKeys.DiscountValue] = editItem.Discount.Value,
-                                    [Constants.ExtendedDataKeys.VisibleToCustomer] = editItem.Discount.IsVisibleToCustomer
-                                });
-                            discountLineItem.SetParentLineItemId(lineItem.Id);
-
-                            if (!string.IsNullOrWhiteSpace(editItem.Discount.Reason))
-                            {
-                                discountLineItem.ExtendedData[Constants.ExtendedDataKeys.Reason] = editItem.Discount.Reason.Trim();
-                            }
-
-                            order2.LineItems ??= [];
-                            order2.LineItems.Add(discountLineItem);
-                            db.LineItems.Add(discountLineItem);
-
-                            var discountDisplay = editItem.Discount.Type == DiscountValueType.Percentage
-                                ? $"{editItem.Discount.Value}%"
-                                : currencyService.FormatAmount(editItem.Discount.Value, invoice.CurrencyCode);
-                            changes.Add($"Applied {discountDisplay} discount to {lineItem.Name}");
-                        }
+                        plannedQuantities[lineItem.Id] = newQty;
                     }
                 }
 
-                // Process removed line items with optional stock return
                 foreach (var removal in request.RemovedLineItems)
                 {
-                    var lineItem = orders
+                    var lineItem = planOrders
                         .SelectMany(o => o.LineItems ?? [])
                         .FirstOrDefault(li => li.Id == removal.Id);
+                    if (lineItem == null)
+                    {
+                        continue;
+                    }
 
-                    if (lineItem == null) continue;
-
-                    // Release stock reservation if requested and product is stock-tracked
                     if (removal.ShouldReturnToStock && lineItem.ProductId.HasValue)
                     {
-                        var order = orders.First(o => o.LineItems?.Contains(lineItem) == true);
-                        var isTracked = await inventoryService.IsStockTrackedAsync(
-                            lineItem.ProductId.Value, order.WarehouseId, cancellationToken);
-
-                        if (isTracked)
-                        {
-                            var releaseResult = await inventoryService.ReleaseReservationAsync(
-                                lineItem.ProductId.Value, order.WarehouseId, lineItem.Quantity, cancellationToken);
-
-                            if (releaseResult.ResultObject)
-                            {
-                                changes.Add($"Returned {lineItem.Quantity} units of {lineItem.Name} to available stock");
-                            }
-                            else
-                            {
-                                warnings.Add($"Could not release stock reservation for {lineItem.Name}");
-                            }
-                        }
-                    }
-                    else if (!removal.ShouldReturnToStock && lineItem.ProductId.HasValue)
-                    {
-                        changes.Add($"Removed {lineItem.Name} (stock not returned - marked as damaged/faulty)");
-                    }
-
-                    // Remove any dependent discounts and add-ons
-                    var dependentItems = orders
-                        .SelectMany(o => o.LineItems ?? [])
-                        .Where(li =>
-                            (li.LineItemType == LineItemType.Discount && IsDiscountLinkedToLineItem(li, lineItem))
-                            || li.IsAddonLinkedToParent(lineItem))
-                        .ToList();
-
-                    foreach (var dependentItem in dependentItems)
-                    {
-                        if (dependentItem.LineItemType == LineItemType.Discount)
-                        {
-                            var removedPromoId = TryGetLineItemDiscountId(dependentItem);
-                            if (removedPromoId.HasValue)
-                            {
-                                removedDiscountUsageIds.Add(removedPromoId.Value);
-                            }
-                        }
-
-                        var dependentOrder = orders.First(o => o.LineItems?.Contains(dependentItem) == true);
-                        dependentOrder.LineItems?.Remove(dependentItem);
-                        db.LineItems.Remove(dependentItem);
-                        if (dependentItem.LineItemType == LineItemType.Addon)
-                        {
-                            changes.Add($"  - Removed add-on: {dependentItem.Name}");
-                        }
-                    }
-
-                    var itemOrder = orders.First(o => o.LineItems?.Contains(lineItem) == true);
-                    itemOrder.LineItems?.Remove(lineItem);
-                    db.LineItems.Remove(lineItem);
-                    changes.Add($"Removed {lineItem.Name}");
-                }
-
-                // Remove order-level discounts (coupons, etc.)
-                foreach (var discountId in request.RemovedOrderDiscounts)
-                {
-                    var discount = orders
-                        .SelectMany(o => o.LineItems ?? [])
-                        .FirstOrDefault(li => li.Id == discountId && li.LineItemType == LineItemType.Discount);
-
-                    if (discount != null)
-                    {
-                        var removedDiscountId = TryGetLineItemDiscountId(discount);
-                        var discountOrder = orders.First(o => o.LineItems?.Contains(discount) == true);
-                        discountOrder.LineItems?.Remove(discount);
-                        db.LineItems.Remove(discount);
-                        changes.Add($"Removed order discount: {discount.Name}");
-                        if (removedDiscountId.HasValue)
-                        {
-                            removedDiscountUsageIds.Add(removedDiscountId.Value);
-                        }
+                        var order = planOrders.First(o => o.LineItems?.Contains(lineItem) == true);
+                        var removeQty = plannedQuantities.GetValueOrDefault(lineItem.Id, lineItem.Quantity);
+                        AddPlannedStockDelta(lineItem.ProductId.Value, order.WarehouseId, -removeQty, lineItem.Name ?? "Product");
                     }
                 }
 
-                // Add products using strategy-based grouping for physical products,
-                // and handle digital products separately (bypassing warehouse/shipping grouping).
                 if (request.ProductsToAdd.Any())
                 {
                     var requestedProductIds = request.ProductsToAdd.Select(p => p.ProductId).Distinct().ToList();
-                    var digitalProductIds = (await db.Products
+                    var requestedProducts = await db.Products
                         .AsNoTracking()
                         .Include(p => p.ProductRoot)
-                        .Where(p => requestedProductIds.Contains(p.Id) && p.ProductRoot != null && p.ProductRoot.IsDigitalProduct)
+                        .Where(p => requestedProductIds.Contains(p.Id))
+                        .Select(p => new
+                        {
+                            p.Id,
+                            Name = p.Name ?? (p.ProductRoot != null ? p.ProductRoot.RootName : null) ?? "Product",
+                            IsDigital = p.ProductRoot != null && p.ProductRoot.IsDigitalProduct
+                        })
+                        .ToDictionaryAsync(p => p.Id, cancellationToken);
+
+                    precomputedDigitalProductIds = requestedProducts.Values
+                        .Where(p => p.IsDigital)
                         .Select(p => p.Id)
-                        .ToListAsync(cancellationToken))
                         .ToHashSet();
 
-                    var digitalProductsToAdd = request.ProductsToAdd
-                        .Where(p => digitalProductIds.Contains(p.ProductId))
-                        .ToList();
                     var physicalProductsToAdd = request.ProductsToAdd
-                        .Where(p => !digitalProductIds.Contains(p.ProductId))
+                        .Where(p => !precomputedDigitalProductIds.Contains(p.ProductId))
+                        .ToList();
+                    var digitalProductsToAdd = request.ProductsToAdd
+                        .Where(p => precomputedDigitalProductIds.Contains(p.ProductId))
                         .ToList();
 
+                    Guid? firstPhysicalWarehouseId = null;
                     if (physicalProductsToAdd.Count > 0)
                     {
-                        // Build grouping context and call strategy to determine order groupings
-                        var (groupingResult, productLineItemMap) = await BuildGroupingForNewItemsAsync(
+                        (precomputedGroupingResult, precomputedProductLineItemMap) = await BuildGroupingForNewItemsAsync(
                             db,
-                            invoice,
+                            planInvoice,
                             physicalProductsToAdd,
+                            effectiveStoreCurrency,
                             cancellationToken);
 
-                        if (!groupingResult.Success)
+                        if (!precomputedGroupingResult.Success)
                         {
-                            return OperationResult<EditInvoiceResultDto>.Fail(string.Join("; ", groupingResult.Errors.ToArray()));
+                            return string.Join("; ", precomputedGroupingResult.Errors.ToArray());
                         }
 
-                        // Process each group from the strategy
-                        foreach (var group in groupingResult.Groups)
+                        foreach (var group in precomputedGroupingResult.Groups)
                         {
                             var warehouseId = group.WarehouseId ?? Guid.Empty;
-                            var selectionKey = group.SelectedShippingOptionId ?? string.Empty;
+                            firstPhysicalWarehouseId ??= warehouseId != Guid.Empty ? warehouseId : null;
 
-                            // Parse SelectionKey to get ShippingOptionId (for flat-rate) or provider info (for dynamic)
-                            Shipping.Extensions.SelectionKeyExtensions.TryParse(selectionKey, out var parsedOptionId, out var providerKey, out var serviceCode);
-                            var shippingOptionId = parsedOptionId ?? Guid.Empty;
-
-                            // Find existing order for this warehouse + shipping option or create new
-                            var targetOrder = orders.FirstOrDefault(o =>
-                                IsMatchingOrderForShipping(o, warehouseId, shippingOptionId, providerKey, serviceCode));
-                            var groupShippingCost = ResolveGroupShippingCost(group, invoice);
-                            var createdNewOrder = false;
-
-                            if (targetOrder == null)
-                            {
-                                var selectedOptionInfo = group.AvailableShippingOptions
-                                    .FirstOrDefault(so => so.SelectionKey == selectionKey);
-                                var shippingOptionName = selectedOptionInfo?.ServiceName ?? selectedOptionInfo?.Name ?? "shipping";
-
-                                targetOrder = orderFactory.Create(invoice.Id, warehouseId, shippingOptionId, shippingCost: groupShippingCost);
-                                targetOrder.ShippingProviderKey = providerKey;
-                                targetOrder.ShippingServiceCode = serviceCode;
-                                if (shippingOptionId == Guid.Empty && selectedOptionInfo != null)
-                                {
-                                    targetOrder.ShippingServiceName = selectedOptionInfo.ServiceName ?? selectedOptionInfo.Name;
-                                }
-                                targetOrder.LineItems = [];
-                                db.Orders.Add(targetOrder);
-                                orders.Add(targetOrder);
-                                changes.Add($"Created new order for products with {shippingOptionName}");
-                                createdNewOrder = true;
-                            }
-
-                            if (createdNewOrder && groupShippingCost > 0)
-                            {
-                                changes.Add($"  + Shipping added: {currencyService.FormatAmount(groupShippingCost, invoice.CurrencyCode)}");
-                            }
-
-                            targetOrder.LineItems ??= [];
-
-                            // Add products from this group using the allocated group quantity and unique line item mapping
                             foreach (var groupLineItem in group.LineItems)
                             {
-                                if (!productLineItemMap.TryGetValue(groupLineItem.LineItemId, out var productDto))
+                                if (!precomputedProductLineItemMap.TryGetValue(groupLineItem.LineItemId, out var productDto))
                                 {
                                     productDto = physicalProductsToAdd.FirstOrDefault(p => p.ProductId == groupLineItem.LineItemId);
                                 }
 
-                                if (productDto != null)
+                                if (productDto != null && requestedProducts.TryGetValue(productDto.ProductId, out var prodInfo))
                                 {
                                     var allocatedWarehouseId = warehouseId != Guid.Empty ? warehouseId : productDto.WarehouseId;
                                     var allocatedQuantity = groupLineItem.Quantity > 0 ? groupLineItem.Quantity : productDto.Quantity;
-                                    var addProductResult = await AddProductLineItemAsync(
-                                        db,
-                                        invoice,
-                                        targetOrder,
-                                        productDto,
-                                        allocatedWarehouseId,
-                                        allocatedQuantity,
-                                        invoice.ShippingAddress,
-                                        invoice.CurrencyCode,
-                                        changes,
-                                        cancellationToken);
-                                    if (!addProductResult.Success)
-                                    {
-                                        return OperationResult<EditInvoiceResultDto>.Fail(addProductResult.ErrorMessage!);
-                                    }
+                                    AddPlannedStockDelta(productDto.ProductId, allocatedWarehouseId, allocatedQuantity, prodInfo.Name);
                                 }
                             }
                         }
@@ -1629,390 +1382,896 @@ public class InvoiceEditService(
 
                     if (digitalProductsToAdd.Count > 0)
                     {
-                        var targetDigitalOrder = orders.FirstOrDefault(o =>
+                        var targetDigitalOrder = planOrders.FirstOrDefault(o =>
                                 string.Equals(o.ShippingProviderKey, "digital", StringComparison.OrdinalIgnoreCase))
-                            ?? orders.FirstOrDefault();
+                            ?? planOrders.FirstOrDefault();
 
-                        if (targetDigitalOrder == null)
+                        var digitalWarehouseId = targetDigitalOrder?.WarehouseId ?? firstPhysicalWarehouseId ?? Guid.Empty;
+                        if (digitalWarehouseId == Guid.Empty)
                         {
-                            var fallbackWarehouseId = await db.Warehouses
+                            digitalWarehouseId = await db.Warehouses
                                 .AsNoTracking()
                                 .Select(w => w.Id)
                                 .FirstOrDefaultAsync(cancellationToken);
 
-                            if (fallbackWarehouseId == Guid.Empty)
+                            if (digitalWarehouseId == Guid.Empty)
                             {
-                                return OperationResult<EditInvoiceResultDto>.Fail("No warehouse available for digital order creation.");
+                                return "No warehouse available for digital order creation.";
                             }
-
-                            targetDigitalOrder = orderFactory.Create(invoice.Id, fallbackWarehouseId, Guid.Empty, shippingCost: 0m);
-                            targetDigitalOrder.ShippingProviderKey = "digital";
-                            targetDigitalOrder.ShippingServiceCode = "digital";
-                            targetDigitalOrder.ShippingServiceName = "Digital delivery";
-                            targetDigitalOrder.LineItems = [];
-                            db.Orders.Add(targetDigitalOrder);
-                            orders.Add(targetDigitalOrder);
-                            changes.Add("Created digital delivery order");
                         }
 
-                        targetDigitalOrder.LineItems ??= [];
                         foreach (var digitalProductDto in digitalProductsToAdd)
                         {
-                            var addDigitalResult = await AddProductLineItemAsync(
-                                db,
-                                invoice,
-                                targetDigitalOrder,
-                                digitalProductDto,
-                                targetDigitalOrder.WarehouseId,
-                                digitalProductDto.Quantity,
-                                invoice.ShippingAddress,
-                                invoice.CurrencyCode,
-                                changes,
-                                cancellationToken);
-                            if (!addDigitalResult.Success)
+                            if (requestedProducts.TryGetValue(digitalProductDto.ProductId, out var prodInfo))
                             {
-                                return OperationResult<EditInvoiceResultDto>.Fail(addDigitalResult.ErrorMessage!);
+                                AddPlannedStockDelta(digitalProductDto.ProductId, digitalWarehouseId, digitalProductDto.Quantity, prodInfo.Name);
                             }
                         }
                     }
                 }
 
-                // Add custom items - group physical items by warehouse + shipping option directly
-                // Custom items don't go through the strategy since they have explicit user selections
-                if (request.CustomItems.Any())
+                return (string?)null;
+            });
+
+            planScope.Complete();
+        }
+
+        if (!string.IsNullOrWhiteSpace(planningFailure))
+        {
+            return OperationResult<EditInvoiceResultDto>.Fail(planningFailure);
+        }
+
+        // Reserve net stock increases OUTSIDE any EFCoreScope so inventory mutations never nest inside a write scope.
+        HashSet<(Guid ProductId, Guid WarehouseId)> trackedStockKeys = [];
+        List<(Guid ProductId, Guid WarehouseId, int Quantity)> reservedBeforeScope = [];
+        List<(Guid ProductId, Guid WarehouseId, int Quantity, string ProductName)> pendingStockReleases = [];
+
+        async Task CompensatePreScopeReservationsAsync()
+        {
+            foreach (var reserved in reservedBeforeScope)
+            {
+                try
                 {
-                    // Separate physical items (warehouse-based grouping) from non-physical items
-                    var physicalItems = request.CustomItems
-                        .Where(c => c.IsPhysicalProduct && c.WarehouseId.HasValue)
-                        .ToList();
-                    var nonPhysicalItems = request.CustomItems
-                        .Where(c => !c.IsPhysicalProduct || !c.WarehouseId.HasValue)
-                        .ToList();
+                    await inventoryService.ReleaseReservationAsync(
+                        reserved.ProductId,
+                        reserved.WarehouseId,
+                        reserved.Quantity,
+                        CancellationToken.None);
+                }
+                catch (Exception compEx)
+                {
+                    logger.LogError(
+                        compEx,
+                        "Failed to compensate pre-scope stock reservation for product {ProductId} at warehouse {WarehouseId} (qty {Quantity}) during invoice {InvoiceId} edit",
+                        reserved.ProductId,
+                        reserved.WarehouseId,
+                        reserved.Quantity,
+                        invoiceId);
+                }
+            }
+        }
 
-                    // Process physical items - group by warehouse + shipping option (Guid.Empty = no shipping)
-                    var physicalItemGroups = physicalItems.GroupBy(c => (c.WarehouseId!.Value, c.ShippingOptionId ?? Guid.Empty));
-                    foreach (var group in physicalItemGroups)
+        var editCommitted = false;
+        OperationResult<EditInvoiceResultDto> result;
+
+        try
+        {
+            foreach (var ((productId, warehouseId), (delta, productName)) in plannedStockDeltas)
+            {
+                var isTracked = await inventoryService.IsStockTrackedAsync(productId, warehouseId, cancellationToken);
+                if (!isTracked)
+                {
+                    continue;
+                }
+
+                trackedStockKeys.Add((productId, warehouseId));
+
+                if (delta > 0)
+                {
+                    var availableStock = await inventoryService.GetAvailableStockAsync(productId, warehouseId, cancellationToken);
+                    if (availableStock < delta)
                     {
-                        var warehouseId = group.Key.Item1;
-                        var shippingOptionId = group.Key.Item2;
+                        await CompensatePreScopeReservationsAsync();
+                        return OperationResult<EditInvoiceResultDto>.Fail(
+                            $"Insufficient stock for '{productName}'. Available: {availableStock}, Additional needed: {delta}");
+                    }
 
-                        // Find existing order for this warehouse + shipping option or create new one
-                        var targetOrder = orders.FirstOrDefault(o =>
-                            IsMatchingOrderForShipping(o, warehouseId, shippingOptionId, providerKey: null, serviceCode: null));
+                    var reserveResult = await inventoryService.ReserveStockAsync(productId, warehouseId, delta, cancellationToken);
+                    if (!reserveResult.ResultObject)
+                    {
+                        await CompensatePreScopeReservationsAsync();
+                        var error = reserveResult.Messages.FirstOrDefault()?.Message ?? "Failed to reserve stock";
+                        return OperationResult<EditInvoiceResultDto>.Fail(error);
+                    }
 
-                        if (targetOrder == null)
+                    reservedBeforeScope.Add((productId, warehouseId, delta));
+                }
+                else if (delta < 0)
+                {
+                    pendingStockReleases.Add((productId, warehouseId, Math.Abs(delta), productName));
+                }
+            }
+
+            using (var scope = efCoreScopeProvider.CreateScope())
+            {
+                result = await scope.ExecuteWithContextAsync(async db =>
+                {
+                    var invoice = await db.Invoices
+                        .Include(i => i.Orders)!
+                        .ThenInclude(o => o.LineItems)
+                        .Include(i => i.Orders)!
+                        .ThenInclude(o => o.Shipments)
+                        .AsSplitQuery()
+                        .FirstOrDefaultAsync(i => i.Id == invoiceId && !i.IsDeleted, cancellationToken);
+
+                    if (invoice == null)
+                    {
+                        return OperationResult<EditInvoiceResultDto>.Fail("Invoice not found");
+                    }
+
+                    var currencyCode = string.IsNullOrWhiteSpace(invoice.CurrencyCode) ? effectiveStoreCurrency : invoice.CurrencyCode;
+                    var storeCurrencyCode = string.IsNullOrWhiteSpace(invoice.StoreCurrencyCode) ? effectiveStoreCurrency : invoice.StoreCurrencyCode;
+
+                    customerId = invoice.CustomerId;
+
+                    var orders = invoice.Orders?.ToList() ?? [];
+                    var (canEdit, cannotEditReason) = CanEditInvoice(invoice, orders, currencyCode, storeCurrencyCode);
+
+                    if (!canEdit)
+                    {
+                        return OperationResult<EditInvoiceResultDto>.Fail(cannotEditReason ?? "Invoice cannot be edited");
+                    }
+
+                    try
+                    {
+                        // Process line item updates (quantity changes, discounts)
+                        foreach (var editItem in request.LineItems)
                         {
-                            decimal resolvedShippingCost = 0m;
-                            string? resolvedProviderKey = null;
-                            string? resolvedServiceName = null;
+                            var lineItem = orders
+                                .SelectMany(o => o.LineItems ?? [])
+                                .FirstOrDefault(li => li.Id == editItem.Id);
 
-                            if (shippingOptionId != Guid.Empty)
+                            if (lineItem == null)
                             {
-                                var shippingOption = await db.ShippingOptions
-                                    .Where(so => so.Id == shippingOptionId && so.WarehouseId == warehouseId)
-                                    .FirstOrDefaultAsync(cancellationToken);
+                                logger.LogWarning("Line item {LineItemId} not found for edit", editItem.Id);
+                                continue;
+                            }
 
-                                if (shippingOption == null)
+                            // Update quantity (stock reservations were executed pre-scope; releases execute post-commit)
+                            if (editItem.Quantity.HasValue && editItem.Quantity.Value != lineItem.Quantity)
+                            {
+                                var oldQty = lineItem.Quantity;
+                                var newQty = editItem.Quantity.Value;
+                                var qtyDiff = newQty - oldQty;
+
+                                if (qtyDiff > 0 && lineItem.ProductId.HasValue)
                                 {
-                                    return OperationResult<EditInvoiceResultDto>.Fail("Shipping option not found for warehouse");
+                                    var order = orders.First(o => o.LineItems?.Contains(lineItem) == true);
+                                    if (trackedStockKeys.Contains((lineItem.ProductId.Value, order.WarehouseId)))
+                                    {
+                                        changes.Add($"Reserved {qtyDiff} additional units of {lineItem.Name}");
+                                    }
+                                }
+                                else if (qtyDiff < 0 && lineItem.ProductId.HasValue && editItem.ShouldReturnToStock)
+                                {
+                                    var order = orders.First(o => o.LineItems?.Contains(lineItem) == true);
+                                    if (trackedStockKeys.Contains((lineItem.ProductId.Value, order.WarehouseId)))
+                                    {
+                                        var releaseQty = Math.Abs(qtyDiff);
+                                        changes.Add($"Returned {releaseQty} units of {lineItem.Name} to available stock");
+                                    }
                                 }
 
-                                resolvedProviderKey = shippingOption.ProviderKey;
-                                resolvedServiceName = shippingOption.Name;
-                                (resolvedShippingCost, _) = await ResolvePhysicalCustomItemShippingCostAsync(
-                                    db,
-                                    invoice,
-                                    warehouseId,
-                                    shippingOptionId,
-                                    cancellationToken,
-                                    shippingOption);
+                                lineItem.Quantity = newQty;
+                                lineItem.DateUpdated = DateTime.UtcNow;
+                                changes.Add($"Changed quantity of {lineItem.Name} from {oldQty} to {newQty}");
+
+                                // Cascade quantity change to add-on children
+                                var addonChildren = orders
+                                    .SelectMany(o => o.LineItems ?? [])
+                                    .Where(li => li.IsAddonLinkedToParent(lineItem))
+                                    .ToList();
+
+                                foreach (var addonChild in addonChildren)
+                                {
+                                    addonChild.Quantity = newQty;
+                                    addonChild.DateUpdated = DateTime.UtcNow;
+                                }
                             }
 
-                            targetOrder = orderFactory.Create(invoice.Id, warehouseId, shippingOptionId, shippingCost: resolvedShippingCost);
-                            targetOrder.ShippingProviderKey = resolvedProviderKey;
-                            targetOrder.ShippingServiceName = resolvedServiceName;
-                            targetOrder.LineItems = [];
-                            db.Orders.Add(targetOrder);
-                            orders.Add(targetOrder);
+                            // Remove existing discount if explicitly requested (without replacing)
+                            if (editItem.ShouldRemoveDiscount && editItem.Discount == null)
+                            {
+                                var existingDiscounts = orders
+                                    .SelectMany(o => o.LineItems ?? [])
+                                    .Where(li => li.LineItemType == LineItemType.Discount && IsDiscountLinkedToLineItem(li, lineItem))
+                                    .ToList();
 
-                            if (shippingOptionId == Guid.Empty)
-                            {
-                                changes.Add("Created new order for custom items with no shipping");
+                                foreach (var existingDiscount in existingDiscounts)
+                                {
+                                    var removedPromoId = TryGetLineItemDiscountId(existingDiscount);
+                                    if (removedPromoId.HasValue)
+                                    {
+                                        removedDiscountUsageIds.Add(removedPromoId.Value);
+                                    }
+
+                                    var discountOrder = orders.First(o => o.LineItems?.Contains(existingDiscount) == true);
+                                    discountOrder.LineItems?.Remove(existingDiscount);
+                                    db.LineItems.Remove(existingDiscount);
+                                    changes.Add($"Removed discount from {lineItem.Name}");
+                                }
                             }
-                            else
+
+                            // Apply discount
+                            if (editItem.Discount != null)
                             {
-                                changes.Add($"Created new order for custom items with {resolvedServiceName} shipping");
+                                var itemTotal = currencyService.Round(lineItem.Amount * lineItem.Quantity, invoice.CurrencyCode);
+                                var rawDiscountAmount = CalculateDiscountAmount(editItem.Discount, lineItem.Amount, lineItem.Quantity, invoice.CurrencyCode, capAtItemTotal: false);
+                                var discountAmount = Math.Min(Math.Max(0m, rawDiscountAmount), itemTotal);
+                                if (rawDiscountAmount > itemTotal)
+                                {
+                                    warnings.Add("Discount capped at item value");
+                                }
+                                if (discountAmount > 0)
+                                {
+                                    // Remove any existing discount for this line item
+                                    var existingDiscounts = orders
+                                        .SelectMany(o => o.LineItems ?? [])
+                                        .Where(li => li.LineItemType == LineItemType.Discount && IsDiscountLinkedToLineItem(li, lineItem))
+                                        .ToList();
+
+                                    foreach (var existingDiscount in existingDiscounts)
+                                    {
+                                        var removedPromoId = TryGetLineItemDiscountId(existingDiscount);
+                                        if (removedPromoId.HasValue)
+                                        {
+                                            removedDiscountUsageIds.Add(removedPromoId.Value);
+                                        }
+
+                                        var discountOrder = orders.First(o => o.LineItems?.Contains(existingDiscount) == true);
+                                        discountOrder.LineItems?.Remove(existingDiscount);
+                                        db.LineItems.Remove(existingDiscount);
+                                    }
+
+                                    // Create new discount line item
+                                    var order2 = orders.First(o => o.LineItems?.Contains(lineItem) == true);
+                                    var discountDisplayName = string.IsNullOrWhiteSpace(editItem.Discount.DisplayName)
+                                        ? editItem.Discount.Reason?.Trim()
+                                        : editItem.Discount.DisplayName.Trim();
+
+                                    var discountLineItem = lineItemFactory.CreateDiscountLineItem(
+                                        name: discountDisplayName ?? "Discount",
+                                        sku: $"DISCOUNT-{lineItem.Sku}",
+                                        amount: -discountAmount,
+                                        dependantLineItemSku: lineItem.Sku,
+                                        orderId: order2.Id,
+                                        extendedData: new Dictionary<string, object>
+                                        {
+                                            [Constants.ExtendedDataKeys.DiscountValueType] = editItem.Discount.Type.ToString(),
+                                            [Constants.ExtendedDataKeys.DiscountValue] = editItem.Discount.Value,
+                                            [Constants.ExtendedDataKeys.VisibleToCustomer] = editItem.Discount.IsVisibleToCustomer
+                                        });
+                                    discountLineItem.SetParentLineItemId(lineItem.Id);
+
+                                    if (!string.IsNullOrWhiteSpace(editItem.Discount.Reason))
+                                    {
+                                        discountLineItem.ExtendedData[Constants.ExtendedDataKeys.Reason] = editItem.Discount.Reason.Trim();
+                                    }
+
+                                    order2.LineItems ??= [];
+                                    order2.LineItems.Add(discountLineItem);
+                                    db.LineItems.Add(discountLineItem);
+
+                                    var discountDisplay = editItem.Discount.Type == DiscountValueType.Percentage
+                                        ? $"{editItem.Discount.Value}%"
+                                        : currencyService.FormatAmount(editItem.Discount.Value, invoice.CurrencyCode);
+                                    changes.Add($"Applied {discountDisplay} discount to {lineItem.Name}");
+                                }
                             }
                         }
 
-                        targetOrder.LineItems ??= [];
-
-                        foreach (var customItem in group)
+                        // Process removed line items (stock releases execute post-commit outside EFCoreScope)
+                        foreach (var removal in request.RemovedLineItems)
                         {
-                            var lineItem = await CreateCustomLineItemAsync(db, targetOrder.Id, customItem, invoice.ShippingAddress, cancellationToken);
-                            targetOrder.LineItems.Add(lineItem);
-                            db.LineItems.Add(lineItem);
-                            changes.Add($"Added custom item: {customItem.Name}");
+                            var lineItem = orders
+                                .SelectMany(o => o.LineItems ?? [])
+                                .FirstOrDefault(li => li.Id == removal.Id);
 
-                            var addonLineItems = CreateCustomAddonLineItems(
-                                targetOrder.Id,
-                                lineItem.Sku ?? string.Empty,
-                                lineItem.Id,
-                                customItem,
-                                lineItem.IsTaxable,
-                                lineItem.TaxRate,
-                                lineItem.TaxGroupId);
-                            foreach (var addonLineItem in addonLineItems)
+                            if (lineItem == null) continue;
+
+                            if (removal.ShouldReturnToStock && lineItem.ProductId.HasValue)
                             {
-                                targetOrder.LineItems.Add(addonLineItem);
-                                db.LineItems.Add(addonLineItem);
-                                changes.Add($"  + Add-on: {addonLineItem.Name}");
+                                var order = orders.First(o => o.LineItems?.Contains(lineItem) == true);
+                                if (trackedStockKeys.Contains((lineItem.ProductId.Value, order.WarehouseId)))
+                                {
+                                    changes.Add($"Returned {lineItem.Quantity} units of {lineItem.Name} to available stock");
+                                }
                             }
-                        }
-                    }
-
-                    // Process non-physical items - add to first available order
-                    if (nonPhysicalItems.Any())
-                    {
-                        var targetOrder = orders.FirstOrDefault();
-
-                        if (targetOrder == null)
-                        {
-                            var warehouse = await db.Warehouses
-                                .Include(w => w.ShippingOptions)
-                                .OrderBy(w => w.Id)
-                                .FirstOrDefaultAsync(cancellationToken);
-
-                            if (warehouse == null || !warehouse.ShippingOptions.Any())
+                            else if (!removal.ShouldReturnToStock && lineItem.ProductId.HasValue)
                             {
-                                return OperationResult<EditInvoiceResultDto>.Fail("No warehouse or shipping option configured");
+                                changes.Add($"Removed {lineItem.Name} (stock not returned - marked as damaged/faulty)");
                             }
 
-                            targetOrder = orderFactory.Create(
-                                invoice.Id, warehouse.Id, warehouse.ShippingOptions.First().Id, shippingCost: 0);
-                            targetOrder.LineItems = [];
-                            db.Orders.Add(targetOrder);
-                            orders.Add(targetOrder);
-                            changes.Add("Created new order for non-physical custom items");
+                            // Remove any dependent discounts and add-ons
+                            var dependentItems = orders
+                                .SelectMany(o => o.LineItems ?? [])
+                                .Where(li =>
+                                    (li.LineItemType == LineItemType.Discount && IsDiscountLinkedToLineItem(li, lineItem))
+                                    || li.IsAddonLinkedToParent(lineItem))
+                                .ToList();
+
+                            foreach (var dependentItem in dependentItems)
+                            {
+                                if (dependentItem.LineItemType == LineItemType.Discount)
+                                {
+                                    var removedPromoId = TryGetLineItemDiscountId(dependentItem);
+                                    if (removedPromoId.HasValue)
+                                    {
+                                        removedDiscountUsageIds.Add(removedPromoId.Value);
+                                    }
+                                }
+
+                                var dependentOrder = orders.First(o => o.LineItems?.Contains(dependentItem) == true);
+                                dependentOrder.LineItems?.Remove(dependentItem);
+                                db.LineItems.Remove(dependentItem);
+                                if (dependentItem.LineItemType == LineItemType.Addon)
+                                {
+                                    changes.Add($"  - Removed add-on: {dependentItem.Name}");
+                                }
+                            }
+
+                            var itemOrder = orders.First(o => o.LineItems?.Contains(lineItem) == true);
+                            itemOrder.LineItems?.Remove(lineItem);
+                            db.LineItems.Remove(lineItem);
+                            changes.Add($"Removed {lineItem.Name}");
                         }
 
-                        targetOrder.LineItems ??= [];
-
-                        foreach (var customItem in nonPhysicalItems)
+                        // Remove order-level discounts (coupons, etc.)
+                        foreach (var discountId in request.RemovedOrderDiscounts)
                         {
-                            var lineItem = await CreateCustomLineItemAsync(db, targetOrder.Id, customItem, invoice.ShippingAddress, cancellationToken);
-                            targetOrder.LineItems.Add(lineItem);
-                            db.LineItems.Add(lineItem);
-                            changes.Add($"Added custom item: {customItem.Name}");
+                            var discount = orders
+                                .SelectMany(o => o.LineItems ?? [])
+                                .FirstOrDefault(li => li.Id == discountId && li.LineItemType == LineItemType.Discount);
 
-                            var addonLineItems = CreateCustomAddonLineItems(
-                                targetOrder.Id,
-                                lineItem.Sku ?? string.Empty,
-                                lineItem.Id,
-                                customItem,
-                                lineItem.IsTaxable,
-                                lineItem.TaxRate,
-                                lineItem.TaxGroupId);
-                            foreach (var addonLineItem in addonLineItems)
+                            if (discount != null)
                             {
-                                targetOrder.LineItems.Add(addonLineItem);
-                                db.LineItems.Add(addonLineItem);
-                                changes.Add($"  + Add-on: {addonLineItem.Name}");
+                                var removedDiscountId = TryGetLineItemDiscountId(discount);
+                                var discountOrder = orders.First(o => o.LineItems?.Contains(discount) == true);
+                                discountOrder.LineItems?.Remove(discount);
+                                db.LineItems.Remove(discount);
+                                changes.Add($"Removed order discount: {discount.Name}");
+                                if (removedDiscountId.HasValue)
+                                {
+                                    removedDiscountUsageIds.Add(removedDiscountId.Value);
+                                }
                             }
                         }
-                    }
-                }
 
-                // Add new order-level discounts
-                if (request.OrderDiscounts.Any())
-                {
-                    // Get the first order to attach discounts to (or use custom order if it exists)
-                    var targetOrder = orders.FirstOrDefault();
-                    if (targetOrder == null)
-                    {
-                        return OperationResult<EditInvoiceResultDto>.Fail("No order found to attach discount to");
-                    }
-
-                    // Calculate subtotal for percentage discounts
-                    var currentSubTotal = orders
-                        .SelectMany(o => o.LineItems ?? [])
-                        .Where(li => li.LineItemType == LineItemType.Product || li.LineItemType == LineItemType.Custom || li.LineItemType == LineItemType.Addon)
-                        .Sum(li => li.Amount * li.Quantity);
-
-                    foreach (var orderDiscount in request.OrderDiscounts)
-                    {
-                        // Calculate the discount amount
-                        var discountAmount = orderDiscount.Type == DiscountValueType.Percentage
-                            ? currencyService.Round(currentSubTotal * (orderDiscount.Value / 100m), invoice.CurrencyCode)
-                            : orderDiscount.Type == DiscountValueType.Free
-                                ? currencyService.Round(currentSubTotal, invoice.CurrencyCode)
-                                : currencyService.Round(orderDiscount.Value, invoice.CurrencyCode);
-
-                        var discountDisplayName = string.IsNullOrWhiteSpace(orderDiscount.DisplayName)
-                            ? orderDiscount.Reason?.Trim()
-                            : orderDiscount.DisplayName.Trim();
-
-                        var discountLineItem = lineItemFactory.CreateDiscountLineItem(
-                            name: discountDisplayName ?? "Order Discount",
-                            sku: $"ORDERDISCOUNT-{DateTime.UtcNow.Ticks}",
-                            amount: -discountAmount,
-                            orderId: targetOrder.Id,
-                            extendedData: new Dictionary<string, object>
-                            {
-                                [Constants.ExtendedDataKeys.DiscountValueType] = orderDiscount.Type.ToString(),
-                                [Constants.ExtendedDataKeys.DiscountValue] = orderDiscount.Value,
-                                [Constants.ExtendedDataKeys.VisibleToCustomer] = orderDiscount.IsVisibleToCustomer
-                            });
-
-                        if (!string.IsNullOrWhiteSpace(orderDiscount.Reason))
+                        // Add products using precomputed strategy grouping for physical products,
+                        // and handle digital products separately (bypassing warehouse/shipping grouping).
+                        if (request.ProductsToAdd.Any())
                         {
-                            discountLineItem.ExtendedData[Constants.ExtendedDataKeys.Reason] = orderDiscount.Reason.Trim();
-                        }
+                            var digitalProductIds = precomputedDigitalProductIds ?? [];
+                            var digitalProductsToAdd = request.ProductsToAdd
+                                .Where(p => digitalProductIds.Contains(p.ProductId))
+                                .ToList();
+                            var physicalProductsToAdd = request.ProductsToAdd
+                                .Where(p => !digitalProductIds.Contains(p.ProductId))
+                                .ToList();
 
-                        targetOrder.LineItems ??= [];
-                        targetOrder.LineItems.Add(discountLineItem);
-                        db.LineItems.Add(discountLineItem);
-
-                        var discountDisplay = orderDiscount.Type == DiscountValueType.Percentage
-                            ? $"{orderDiscount.Value}%"
-                            : currencyService.FormatAmount(discountAmount, invoice.CurrencyCode);
-                        changes.Add($"Added order discount: {(discountDisplayName ?? "Order Discount")} ({discountDisplay} off)");
-                    }
-                }
-
-                // Update per-order shipping costs
-                foreach (var shippingUpdate in request.OrderShippingUpdates)
-                {
-                    var order = orders.FirstOrDefault(o => o.Id == shippingUpdate.OrderId);
-                    var roundedShippingCost = currencyService.Round(shippingUpdate.ShippingCost, invoice.CurrencyCode);
-                    if (order != null && order.ShippingCost != roundedShippingCost)
-                    {
-                        var oldCost = order.ShippingCost;
-                        order.ShippingCost = roundedShippingCost;
-                        changes.Add($"Changed shipping for order from {currencyService.FormatAmount(oldCost, invoice.CurrencyCode)} to {currencyService.FormatAmount(roundedShippingCost, invoice.CurrencyCode)}");
-                    }
-                }
-
-                // Apply promotional discount codes using checkout discount validation/calculation rules
-                var normalizedOrderDiscountCodes = NormalizeDiscountCodes(request.OrderDiscountCodes);
-                if (normalizedOrderDiscountCodes.Count > 0)
-                {
-                    var (success, errorMessage) = await ApplyPromotionalDiscountCodesAsync(
-                        db,
-                        invoice,
-                        orders,
-                        normalizedOrderDiscountCodes,
-                        changes,
-                        appliedDiscountUsages,
-                        cancellationToken);
-
-                    if (!success)
-                    {
-                        return OperationResult<EditInvoiceResultDto>.Fail(errorMessage ?? "Failed to apply discount code.");
-                    }
-                }
-
-                // Handle tax removal (VAT exemption)
-                var effectiveIsTaxExempt = request.ShouldRemoveTax || IsInvoiceTaxExempt(invoice);
-                if (request.ShouldRemoveTax)
-                {
-                    foreach (var order in orders)
-                    {
-                        if (order.LineItems is null) continue;
-                        foreach (var lineItem in order.LineItems.Where(li => li.LineItemType != LineItemType.Discount))
-                        {
-                            if (lineItem.IsTaxable)
+                            if (physicalProductsToAdd.Count > 0)
                             {
-                                lineItem.IsTaxable = false;
-                                lineItem.TaxRate = 0;
+                                var groupingResult = precomputedGroupingResult ?? new OrderGroupingResult { Groups = [] };
+                                var productLineItemMap = precomputedProductLineItemMap ?? [];
+
+                                // Process each group from the strategy
+                                foreach (var group in groupingResult.Groups)
+                                {
+                                    var warehouseId = group.WarehouseId ?? Guid.Empty;
+                                    var selectionKey = group.SelectedShippingOptionId ?? string.Empty;
+
+                                    // Parse SelectionKey to get ShippingOptionId (for flat-rate) or provider info (for dynamic)
+                                    Shipping.Extensions.SelectionKeyExtensions.TryParse(selectionKey, out var parsedOptionId, out var providerKey, out var serviceCode);
+                                    var shippingOptionId = parsedOptionId ?? Guid.Empty;
+
+                                    // Find existing order for this warehouse + shipping option or create new
+                                    var targetOrder = orders.FirstOrDefault(o =>
+                                        IsMatchingOrderForShipping(o, warehouseId, shippingOptionId, providerKey, serviceCode));
+                                    var groupShippingCost = ResolveGroupShippingCost(group, invoice, effectiveStoreCurrency);
+                                    var createdNewOrder = false;
+
+                                    if (targetOrder == null)
+                                    {
+                                        var selectedOptionInfo = group.AvailableShippingOptions
+                                            .FirstOrDefault(so => so.SelectionKey == selectionKey);
+                                        var shippingOptionName = selectedOptionInfo?.ServiceName ?? selectedOptionInfo?.Name ?? "shipping";
+
+                                        targetOrder = orderFactory.Create(invoice.Id, warehouseId, shippingOptionId, shippingCost: groupShippingCost);
+                                        targetOrder.ShippingProviderKey = providerKey;
+                                        targetOrder.ShippingServiceCode = serviceCode;
+                                        if (shippingOptionId == Guid.Empty && selectedOptionInfo != null)
+                                        {
+                                            targetOrder.ShippingServiceName = selectedOptionInfo.ServiceName ?? selectedOptionInfo.Name;
+                                        }
+                                        targetOrder.LineItems = [];
+                                        db.Orders.Add(targetOrder);
+                                        orders.Add(targetOrder);
+                                        changes.Add($"Created new order for products with {shippingOptionName}");
+                                        createdNewOrder = true;
+                                    }
+
+                                    if (createdNewOrder && groupShippingCost > 0)
+                                    {
+                                        changes.Add($"  + Shipping added: {currencyService.FormatAmount(groupShippingCost, invoice.CurrencyCode)}");
+                                    }
+
+                                    targetOrder.LineItems ??= [];
+
+                                    // Add products from this group using the allocated group quantity and unique line item mapping
+                                    foreach (var groupLineItem in group.LineItems)
+                                    {
+                                        if (!productLineItemMap.TryGetValue(groupLineItem.LineItemId, out var productDto))
+                                        {
+                                            productDto = physicalProductsToAdd.FirstOrDefault(p => p.ProductId == groupLineItem.LineItemId);
+                                        }
+
+                                        if (productDto != null)
+                                        {
+                                            var allocatedQuantity = groupLineItem.Quantity > 0 ? groupLineItem.Quantity : productDto.Quantity;
+                                            var addProductResult = await AddProductLineItemAsync(
+                                                db,
+                                                invoice,
+                                                targetOrder,
+                                                productDto,
+                                                allocatedQuantity,
+                                                invoice.ShippingAddress,
+                                                invoice.CurrencyCode,
+                                                effectiveStoreCurrency,
+                                                changes,
+                                                cancellationToken);
+                                            if (!addProductResult.Success)
+                                            {
+                                                return OperationResult<EditInvoiceResultDto>.Fail(addProductResult.ErrorMessage!);
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+
+                            if (digitalProductsToAdd.Count > 0)
+                            {
+                                var targetDigitalOrder = orders.FirstOrDefault(o =>
+                                        string.Equals(o.ShippingProviderKey, "digital", StringComparison.OrdinalIgnoreCase))
+                                    ?? orders.FirstOrDefault();
+
+                                if (targetDigitalOrder == null)
+                                {
+                                    var fallbackWarehouseId = await db.Warehouses
+                                        .AsNoTracking()
+                                        .Select(w => w.Id)
+                                        .FirstOrDefaultAsync(cancellationToken);
+
+                                    if (fallbackWarehouseId == Guid.Empty)
+                                    {
+                                        return OperationResult<EditInvoiceResultDto>.Fail("No warehouse available for digital order creation.");
+                                    }
+
+                                    targetDigitalOrder = orderFactory.Create(invoice.Id, fallbackWarehouseId, Guid.Empty, shippingCost: 0m);
+                                    targetDigitalOrder.ShippingProviderKey = "digital";
+                                    targetDigitalOrder.ShippingServiceCode = "digital";
+                                    targetDigitalOrder.ShippingServiceName = "Digital delivery";
+                                    targetDigitalOrder.LineItems = [];
+                                    db.Orders.Add(targetDigitalOrder);
+                                    orders.Add(targetDigitalOrder);
+                                    changes.Add("Created digital delivery order");
+                                }
+
+                                targetDigitalOrder.LineItems ??= [];
+                                foreach (var digitalProductDto in digitalProductsToAdd)
+                                {
+                                    var addDigitalResult = await AddProductLineItemAsync(
+                                        db,
+                                        invoice,
+                                        targetDigitalOrder,
+                                        digitalProductDto,
+                                        digitalProductDto.Quantity,
+                                        invoice.ShippingAddress,
+                                        invoice.CurrencyCode,
+                                        effectiveStoreCurrency,
+                                        changes,
+                                        cancellationToken);
+                                    if (!addDigitalResult.Success)
+                                    {
+                                        return OperationResult<EditInvoiceResultDto>.Fail(addDigitalResult.ErrorMessage!);
+                                    }
+                                }
                             }
                         }
+
+                        // Add custom items - group physical items by warehouse + shipping option directly
+                        // Custom items don't go through the strategy since they have explicit user selections
+                        if (request.CustomItems.Any())
+                        {
+                            // Separate physical items (warehouse-based grouping) from non-physical items
+                            var physicalItems = request.CustomItems
+                                .Where(c => c.IsPhysicalProduct && c.WarehouseId.HasValue)
+                                .ToList();
+                            var nonPhysicalItems = request.CustomItems
+                                .Where(c => !c.IsPhysicalProduct || !c.WarehouseId.HasValue)
+                                .ToList();
+
+                            // Process physical items - group by warehouse + shipping option (Guid.Empty = no shipping)
+                            var physicalItemGroups = physicalItems.GroupBy(c => (c.WarehouseId!.Value, c.ShippingOptionId ?? Guid.Empty));
+                            foreach (var group in physicalItemGroups)
+                            {
+                                var warehouseId = group.Key.Item1;
+                                var shippingOptionId = group.Key.Item2;
+
+                                // Find existing order for this warehouse + shipping option or create new one
+                                var targetOrder = orders.FirstOrDefault(o =>
+                                    IsMatchingOrderForShipping(o, warehouseId, shippingOptionId, providerKey: null, serviceCode: null));
+
+                                if (targetOrder == null)
+                                {
+                                    decimal resolvedShippingCost = 0m;
+                                    string? resolvedProviderKey = null;
+                                    string? resolvedServiceName = null;
+
+                                    if (shippingOptionId != Guid.Empty)
+                                    {
+                                        var shippingOption = await db.ShippingOptions
+                                            .Where(so => so.Id == shippingOptionId && so.WarehouseId == warehouseId)
+                                            .FirstOrDefaultAsync(cancellationToken);
+
+                                        if (shippingOption == null)
+                                        {
+                                            return OperationResult<EditInvoiceResultDto>.Fail("Shipping option not found for warehouse");
+                                        }
+
+                                        resolvedProviderKey = shippingOption.ProviderKey;
+                                        resolvedServiceName = shippingOption.Name;
+                                        (resolvedShippingCost, _) = await ResolvePhysicalCustomItemShippingCostAsync(
+                                            db,
+                                            invoice,
+                                            warehouseId,
+                                            shippingOptionId,
+                                            effectiveStoreCurrency,
+                                            cancellationToken,
+                                            shippingOption);
+                                    }
+
+                                    targetOrder = orderFactory.Create(invoice.Id, warehouseId, shippingOptionId, shippingCost: resolvedShippingCost);
+                                    targetOrder.ShippingProviderKey = resolvedProviderKey;
+                                    targetOrder.ShippingServiceName = resolvedServiceName;
+                                    targetOrder.LineItems = [];
+                                    db.Orders.Add(targetOrder);
+                                    orders.Add(targetOrder);
+
+                                    if (shippingOptionId == Guid.Empty)
+                                    {
+                                        changes.Add("Created new order for custom items with no shipping");
+                                    }
+                                    else
+                                    {
+                                        changes.Add($"Created new order for custom items with {resolvedServiceName} shipping");
+                                    }
+                                }
+
+                                targetOrder.LineItems ??= [];
+
+                                foreach (var customItem in group)
+                                {
+                                    var lineItem = await CreateCustomLineItemAsync(db, targetOrder.Id, customItem, invoice.ShippingAddress, cancellationToken);
+                                    targetOrder.LineItems.Add(lineItem);
+                                    db.LineItems.Add(lineItem);
+                                    changes.Add($"Added custom item: {customItem.Name}");
+
+                                    var addonLineItems = CreateCustomAddonLineItems(
+                                        targetOrder.Id,
+                                        lineItem.Sku ?? string.Empty,
+                                        lineItem.Id,
+                                        customItem,
+                                        lineItem.IsTaxable,
+                                        lineItem.TaxRate,
+                                        lineItem.TaxGroupId);
+                                    foreach (var addonLineItem in addonLineItems)
+                                    {
+                                        targetOrder.LineItems.Add(addonLineItem);
+                                        db.LineItems.Add(addonLineItem);
+                                        changes.Add($"  + Add-on: {addonLineItem.Name}");
+                                    }
+                                }
+                            }
+
+                            // Process non-physical items - add to first available order
+                            if (nonPhysicalItems.Any())
+                            {
+                                var targetOrder = orders.FirstOrDefault();
+
+                                if (targetOrder == null)
+                                {
+                                    var warehouse = await db.Warehouses
+                                        .Include(w => w.ShippingOptions)
+                                        .OrderBy(w => w.Id)
+                                        .FirstOrDefaultAsync(cancellationToken);
+
+                                    if (warehouse == null || !warehouse.ShippingOptions.Any())
+                                    {
+                                        return OperationResult<EditInvoiceResultDto>.Fail("No warehouse or shipping option configured");
+                                    }
+
+                                    targetOrder = orderFactory.Create(
+                                        invoice.Id, warehouse.Id, warehouse.ShippingOptions.First().Id, shippingCost: 0);
+                                    targetOrder.LineItems = [];
+                                    db.Orders.Add(targetOrder);
+                                    orders.Add(targetOrder);
+                                    changes.Add("Created new order for non-physical custom items");
+                                }
+
+                                targetOrder.LineItems ??= [];
+
+                                foreach (var customItem in nonPhysicalItems)
+                                {
+                                    var lineItem = await CreateCustomLineItemAsync(db, targetOrder.Id, customItem, invoice.ShippingAddress, cancellationToken);
+                                    targetOrder.LineItems.Add(lineItem);
+                                    db.LineItems.Add(lineItem);
+                                    changes.Add($"Added custom item: {customItem.Name}");
+
+                                    var addonLineItems = CreateCustomAddonLineItems(
+                                        targetOrder.Id,
+                                        lineItem.Sku ?? string.Empty,
+                                        lineItem.Id,
+                                        customItem,
+                                        lineItem.IsTaxable,
+                                        lineItem.TaxRate,
+                                        lineItem.TaxGroupId);
+                                    foreach (var addonLineItem in addonLineItems)
+                                    {
+                                        targetOrder.LineItems.Add(addonLineItem);
+                                        db.LineItems.Add(addonLineItem);
+                                        changes.Add($"  + Add-on: {addonLineItem.Name}");
+                                    }
+                                }
+                            }
+                        }
+
+                        // Add new order-level discounts
+                        if (request.OrderDiscounts.Any())
+                        {
+                            // Get the first order to attach discounts to (or use custom order if it exists)
+                            var targetOrder = orders.FirstOrDefault();
+                            if (targetOrder == null)
+                            {
+                                return OperationResult<EditInvoiceResultDto>.Fail("No order found to attach discount to");
+                            }
+
+                            // Calculate subtotal for percentage discounts
+                            var currentSubTotal = orders
+                                .SelectMany(o => o.LineItems ?? [])
+                                .Where(li => li.LineItemType == LineItemType.Product || li.LineItemType == LineItemType.Custom || li.LineItemType == LineItemType.Addon)
+                                .Sum(li => li.Amount * li.Quantity);
+
+                            foreach (var orderDiscount in request.OrderDiscounts)
+                            {
+                                // Calculate the discount amount
+                                var discountAmount = orderDiscount.Type == DiscountValueType.Percentage
+                                    ? currencyService.Round(currentSubTotal * (orderDiscount.Value / 100m), invoice.CurrencyCode)
+                                    : orderDiscount.Type == DiscountValueType.Free
+                                        ? currencyService.Round(currentSubTotal, invoice.CurrencyCode)
+                                        : currencyService.Round(orderDiscount.Value, invoice.CurrencyCode);
+
+                                var discountDisplayName = string.IsNullOrWhiteSpace(orderDiscount.DisplayName)
+                                    ? orderDiscount.Reason?.Trim()
+                                    : orderDiscount.DisplayName.Trim();
+
+                                var discountLineItem = lineItemFactory.CreateDiscountLineItem(
+                                    name: discountDisplayName ?? "Order Discount",
+                                    sku: $"ORDERDISCOUNT-{DateTime.UtcNow.Ticks}",
+                                    amount: -discountAmount,
+                                    orderId: targetOrder.Id,
+                                    extendedData: new Dictionary<string, object>
+                                    {
+                                        [Constants.ExtendedDataKeys.DiscountValueType] = orderDiscount.Type.ToString(),
+                                        [Constants.ExtendedDataKeys.DiscountValue] = orderDiscount.Value,
+                                        [Constants.ExtendedDataKeys.VisibleToCustomer] = orderDiscount.IsVisibleToCustomer
+                                    });
+
+                                if (!string.IsNullOrWhiteSpace(orderDiscount.Reason))
+                                {
+                                    discountLineItem.ExtendedData[Constants.ExtendedDataKeys.Reason] = orderDiscount.Reason.Trim();
+                                }
+
+                                targetOrder.LineItems ??= [];
+                                targetOrder.LineItems.Add(discountLineItem);
+                                db.LineItems.Add(discountLineItem);
+
+                                var discountDisplay = orderDiscount.Type == DiscountValueType.Percentage
+                                    ? $"{orderDiscount.Value}%"
+                                    : currencyService.FormatAmount(discountAmount, invoice.CurrencyCode);
+                                changes.Add($"Added order discount: {(discountDisplayName ?? "Order Discount")} ({discountDisplay} off)");
+                            }
+                        }
+
+                        // Update per-order shipping costs
+                        foreach (var shippingUpdate in request.OrderShippingUpdates)
+                        {
+                            var order = orders.FirstOrDefault(o => o.Id == shippingUpdate.OrderId);
+                            var roundedShippingCost = currencyService.Round(shippingUpdate.ShippingCost, invoice.CurrencyCode);
+                            if (order != null && order.ShippingCost != roundedShippingCost)
+                            {
+                                var oldCost = order.ShippingCost;
+                                order.ShippingCost = roundedShippingCost;
+                                changes.Add($"Changed shipping for order from {currencyService.FormatAmount(oldCost, invoice.CurrencyCode)} to {currencyService.FormatAmount(roundedShippingCost, invoice.CurrencyCode)}");
+                            }
+                        }
+
+                        // Apply promotional discount codes using checkout discount validation/calculation rules
+                        var normalizedOrderDiscountCodes = NormalizeDiscountCodes(request.OrderDiscountCodes);
+                        if (normalizedOrderDiscountCodes.Count > 0)
+                        {
+                            var (success, errorMessage) = await ApplyPromotionalDiscountCodesAsync(
+                                db,
+                                invoice,
+                                orders,
+                                normalizedOrderDiscountCodes,
+                                effectiveStoreCurrency,
+                                changes,
+                                appliedDiscountUsages,
+                                cancellationToken);
+
+                            if (!success)
+                            {
+                                return OperationResult<EditInvoiceResultDto>.Fail(errorMessage ?? "Failed to apply discount code.");
+                            }
+                        }
+
+                        // Handle tax removal (VAT exemption)
+                        var effectiveIsTaxExempt = request.ShouldRemoveTax || IsInvoiceTaxExempt(invoice);
+                        if (request.ShouldRemoveTax)
+                        {
+                            foreach (var order in orders)
+                            {
+                                if (order.LineItems is null) continue;
+                                foreach (var lineItem in order.LineItems.Where(li => li.LineItemType != LineItemType.Discount))
+                                {
+                                    if (lineItem.IsTaxable)
+                                    {
+                                        lineItem.IsTaxable = false;
+                                        lineItem.TaxRate = 0;
+                                    }
+                                }
+                            }
+                            invoice.ExtendedData[Constants.ExtendedDataKeys.IsTaxExempt] = true;
+                            changes.Add("Removed tax (VAT exemption)");
+                        }
+
+                        // Recalculate totals using stored line item tax rates (including shipping tax)
+                        // Pass isTaxExempt when VAT exemption was requested or persisted so shipping tax and external providers also return zero tax.
+                        var recalcError = await RecalculateInvoiceTotalsAsync(
+                            invoice,
+                            orders,
+                            effectiveStoreCurrency,
+                            cancellationToken,
+                            isTaxExempt: effectiveIsTaxExempt);
+                        if (!string.IsNullOrWhiteSpace(recalcError))
+                        {
+                            return OperationResult<EditInvoiceResultDto>.Fail(recalcError);
+                        }
+                        ApplyPricingRateToStoreAmounts(invoice, orders);
+
+                        // Add edit note to timeline
+                        var noteText = BuildEditNote(changes, request.EditReason);
+                        invoice.Notes.Add(new InvoiceNote
+                        {
+                            DateCreated = DateTime.UtcNow,
+                            AuthorId = authorId,
+                            Author = authorName,
+                            Description = noteText,
+                            VisibleToCustomer = false
+                        });
+
+                        invoice.DateUpdated = DateTime.UtcNow;
+
+                        await db.SaveChangesAsync(cancellationToken);
+                        updatedInvoiceForNotification = invoice;
+
+                        // Only remove DiscountUsage for discounts that no longer have ANY remaining line items on this invoice
+                        if (removedDiscountUsageIds.Count > 0)
+                        {
+                            var remainingDiscountIdsOnInvoice = orders
+                                .SelectMany(o => o.LineItems ?? [])
+                                .Where(li => li.LineItemType == LineItemType.Discount)
+                                .Select(TryGetLineItemDiscountId)
+                                .Where(id => id.HasValue)
+                                .Select(id => id!.Value)
+                                .ToHashSet();
+
+                            removedDiscountUsageIds.RemoveAll(id => remainingDiscountIdsOnInvoice.Contains(id));
+                        }
+
+                        logger.LogInformation("Invoice {InvoiceId} edited: {Changes}", invoiceId, string.Join("; ", changes));
+
+                        return OperationResult<EditInvoiceResultDto>.Ok(new EditInvoiceResultDto
+                        {
+                            IsSuccessful = true,
+                            Warnings = warnings
+                        });
                     }
-                    invoice.ExtendedData[Constants.ExtendedDataKeys.IsTaxExempt] = true;
-                    changes.Add("Removed tax (VAT exemption)");
-                }
-
-                // Recalculate totals using stored line item tax rates (including shipping tax)
-                // Pass isTaxExempt when VAT exemption was requested or persisted so shipping tax and external providers also return zero tax.
-                var recalcError = await RecalculateInvoiceTotalsAsync(
-                    invoice,
-                    orders,
-                    cancellationToken,
-                    isTaxExempt: effectiveIsTaxExempt);
-                if (!string.IsNullOrWhiteSpace(recalcError))
-                {
-                    return OperationResult<EditInvoiceResultDto>.Fail(recalcError);
-                }
-                ApplyPricingRateToStoreAmounts(invoice, orders);
-
-                // Add edit note to timeline
-                var noteText = BuildEditNote(changes, request.EditReason);
-                invoice.Notes.Add(new InvoiceNote
-                {
-                    DateCreated = DateTime.UtcNow,
-                    AuthorId = authorId,
-                    Author = authorName,
-                    Description = noteText,
-                    VisibleToCustomer = false
+                    catch (Exception ex)
+                    {
+                        logger.LogError(ex, "Failed to edit invoice {InvoiceId}", invoiceId);
+                        return OperationResult<EditInvoiceResultDto>.Fail($"Failed to edit invoice: {ex.Message}");
+                    }
                 });
 
-                invoice.DateUpdated = DateTime.UtcNow;
-
-                await db.SaveChangesAsync(cancellationToken);
-                updatedInvoiceForNotification = invoice;
-
-                // Only remove DiscountUsage for discounts that no longer have ANY remaining line items on this invoice
-                if (removedDiscountUsageIds.Count > 0)
+                // ONLY complete the ambient scope transaction when the edit succeeded.
+                if (result.Success && result.Data?.IsSuccessful == true)
                 {
-                    var remainingDiscountIdsOnInvoice = orders
-                        .SelectMany(o => o.LineItems ?? [])
-                        .Where(li => li.LineItemType == LineItemType.Discount)
-                        .Select(TryGetLineItemDiscountId)
-                        .Where(id => id.HasValue)
-                        .Select(id => id!.Value)
-                        .ToHashSet();
-
-                    removedDiscountUsageIds.RemoveAll(id => remainingDiscountIdsOnInvoice.Contains(id));
+                    scope.Complete();
+                    editCommitted = true;
                 }
-
-                logger.LogInformation("Invoice {InvoiceId} edited: {Changes}", invoiceId, string.Join("; ", changes));
-
-                return OperationResult<EditInvoiceResultDto>.Ok(new EditInvoiceResultDto
-                {
-                    IsSuccessful = true,
-                    Warnings = warnings
-                });
             }
-            catch (Exception ex)
+
+            if (!editCommitted)
             {
-                logger.LogError(ex, "Failed to edit invoice {InvoiceId}", invoiceId);
-                return OperationResult<EditInvoiceResultDto>.Fail($"Failed to edit invoice: {ex.Message}");
+                await CompensatePreScopeReservationsAsync();
+                return result;
             }
-        });
-
-        // ONLY complete the ambient scope transaction when the edit succeeded so failed edits
-        // or exceptions roll back any partial stock reservations/releases cleanly.
-        if (result.Success && result.Data?.IsSuccessful == true)
+        }
+        catch
         {
-            scope.Complete();
-
-            await SyncPromotionalDiscountUsageAsync(
-                invoiceId,
-                customerId,
-                removedDiscountUsageIds,
-                appliedDiscountUsages,
-                cancellationToken);
-
-            if (notificationPublisher != null && updatedInvoiceForNotification != null)
+            if (!editCommitted)
             {
-                await notificationPublisher.PublishAsync(
-                    new InvoiceAggregateChangedNotification(
-                        updatedInvoiceForNotification,
-                        AggregateChangeType.Updated,
-                        AggregateChangeSource.Invoice,
-                        updatedInvoiceForNotification),
-                    cancellationToken);
+                await CompensatePreScopeReservationsAsync();
             }
+
+            throw;
+        }
+
+        // Release net stock reductions AFTER the write scope has committed and disposed.
+        foreach (var release in pendingStockReleases)
+        {
+            try
+            {
+                var releaseResult = await inventoryService.ReleaseReservationAsync(
+                    release.ProductId,
+                    release.WarehouseId,
+                    release.Quantity,
+                    cancellationToken);
+
+                if (!releaseResult.ResultObject)
+                {
+                    warnings.Add($"Could not release stock reservation for {release.ProductName}");
+                }
+            }
+            catch (Exception releaseEx)
+            {
+                logger.LogWarning(
+                    releaseEx,
+                    "Failed to release stock reservation for product {ProductId} at warehouse {WarehouseId} after invoice {InvoiceId} edit",
+                    release.ProductId,
+                    release.WarehouseId,
+                    invoiceId);
+                warnings.Add($"Could not release stock reservation for {release.ProductName}");
+            }
+        }
+
+        await SyncPromotionalDiscountUsageAsync(
+            invoiceId,
+            customerId,
+            removedDiscountUsageIds,
+            appliedDiscountUsages,
+            cancellationToken);
+
+        if (notificationPublisher != null && updatedInvoiceForNotification != null)
+        {
+            await notificationPublisher.PublishAsync(
+                new InvoiceAggregateChangedNotification(
+                    updatedInvoiceForNotification,
+                    AggregateChangeType.Updated,
+                    AggregateChangeSource.Invoice,
+                    updatedInvoiceForNotification),
+                cancellationToken);
         }
 
         return result;
@@ -2287,6 +2546,7 @@ public class InvoiceEditService(
         Invoice invoice,
         Guid warehouseId,
         Guid shippingOptionId,
+        string effectiveStoreCurrency,
         CancellationToken cancellationToken,
         ShippingOption? loadedOption = null)
     {
@@ -2316,7 +2576,7 @@ public class InvoiceEditService(
             storeBaseCost = shippingOption.FixedCost ?? 0m;
         }
 
-        var presentmentCost = ConvertStoreToPresentmentCurrency(invoice, Math.Max(0m, storeBaseCost), invoice.CurrencyCode);
+        var presentmentCost = ConvertStoreToPresentmentCurrency(invoice, Math.Max(0m, storeBaseCost), invoice.CurrencyCode, effectiveStoreCurrency);
         return (presentmentCost, shippingOption.ProviderKey);
     }
 
@@ -2429,6 +2689,7 @@ public class InvoiceEditService(
         decimal subTotal,
         decimal shippingTotal,
         List<string> orderDiscountCodes,
+        string effectiveStoreCurrency,
         CancellationToken cancellationToken)
     {
         List<(Discount Discount, DiscountCalculationResult Calculation)> appliedDiscounts = [];
@@ -2462,6 +2723,7 @@ public class InvoiceEditService(
             subTotal,
             shippingTotal,
             appliedDiscountIds,
+            effectiveStoreCurrency,
             cancellationToken);
 
         var storeCurrency = baseContext.CurrencyCode;
@@ -2470,7 +2732,7 @@ public class InvoiceEditService(
         var remainingShipping = Math.Max(0m, baseContext.ShippingTotal);
 
         // Deduct existing unremoved discounts already in proposedLineItems + virtualLineItems
-        var invoiceCurrency = string.IsNullOrWhiteSpace(invoice.CurrencyCode) ? GetEffectiveStoreCurrencyCode() : invoice.CurrencyCode;
+        var invoiceCurrency = string.IsNullOrWhiteSpace(invoice.CurrencyCode) ? effectiveStoreCurrency : invoice.CurrencyCode;
         DeductExistingDiscountsFromRemaining(
             invoice,
             invoiceCurrency,
@@ -2544,6 +2806,7 @@ public class InvoiceEditService(
         Invoice invoice,
         List<Order> orders,
         List<string> orderDiscountCodes,
+        string effectiveStoreCurrency,
         List<string> changes,
         List<AppliedDiscountUsage> appliedDiscountUsages,
         CancellationToken cancellationToken)
@@ -2576,7 +2839,6 @@ public class InvoiceEditService(
             : [];
         var activePromos = new List<Discount>(existingPromos);
 
-        var effectiveStoreCurrency = GetEffectiveStoreCurrencyCode();
         var currencyCode = string.IsNullOrWhiteSpace(invoice.CurrencyCode) ? effectiveStoreCurrency : invoice.CurrencyCode;
         var storeCurrency = string.IsNullOrWhiteSpace(invoice.StoreCurrencyCode) ? effectiveStoreCurrency : invoice.StoreCurrencyCode;
         var subTotal = orders
@@ -2592,6 +2854,7 @@ public class InvoiceEditService(
             subTotal,
             shippingTotal,
             appliedDiscountIds,
+            effectiveStoreCurrency,
             cancellationToken);
 
         var remainingLineTotals = baseContext.LineItems.ToDictionary(li => li.LineItemId, li => Math.Max(0m, li.LineTotal));
@@ -2681,7 +2944,7 @@ public class InvoiceEditService(
                     }
 
                     var itemStoreAmount = currencyService.Round(discountedItem.TotalDiscount, storeCurrency);
-                    var itemPresentmentAmount = ConvertStoreToPresentmentCurrency(invoice, itemStoreAmount, currencyCode);
+                    var itemPresentmentAmount = ConvertStoreToPresentmentCurrency(invoice, itemStoreAmount, currencyCode, effectiveStoreCurrency);
                     if (itemPresentmentAmount <= 0m)
                     {
                         continue;
@@ -2722,7 +2985,7 @@ public class InvoiceEditService(
             {
                 // Convert engine result (store currency) back to invoice presentment currency
                 var storeDiscountAmount = currencyService.Round(capped.TotalDiscountAmount, storeCurrency);
-                var discountAmount = ConvertStoreToPresentmentCurrency(invoice, storeDiscountAmount, currencyCode);
+                var discountAmount = ConvertStoreToPresentmentCurrency(invoice, storeDiscountAmount, currencyCode, effectiveStoreCurrency);
 
                 var discountLineItem = lineItemFactory.CreateDiscountLineItem(
                     name: discount.Name,
@@ -2774,10 +3037,11 @@ public class InvoiceEditService(
         decimal subTotal,
         decimal shippingTotal,
         List<Guid> appliedDiscountIds,
+        string effectiveStoreCurrency,
         CancellationToken cancellationToken)
     {
         var storeCurrency = string.IsNullOrWhiteSpace(invoice.StoreCurrencyCode)
-            ? GetEffectiveStoreCurrencyCode()
+            ? effectiveStoreCurrency
             : invoice.StoreCurrencyCode;
 
         var productIds = virtualLineItems
@@ -2832,7 +3096,7 @@ public class InvoiceEditService(
             }
 
             var effectiveProductId = lineItem.ProductId ?? parentLineItem?.ProductId;
-            var unitPriceStore = ConvertPresentmentToStoreCurrency(invoice, lineItem.Amount);
+            var unitPriceStore = ConvertPresentmentToStoreCurrency(invoice, lineItem.Amount, storeCurrency);
             var ctxLineItem = new DiscountContextLineItem
             {
                 LineItemId = lineItem.Id,
@@ -2870,8 +3134,8 @@ public class InvoiceEditService(
         {
             CustomerId = invoice.CustomerId,
             CustomerEmail = invoice.BillingAddress?.Email,
-            SubTotal = ConvertPresentmentToStoreCurrency(invoice, subTotal),
-            ShippingTotal = ConvertPresentmentToStoreCurrency(invoice, shippingTotal),
+            SubTotal = ConvertPresentmentToStoreCurrency(invoice, subTotal, storeCurrency),
+            ShippingTotal = ConvertPresentmentToStoreCurrency(invoice, shippingTotal, storeCurrency),
             CurrencyCode = storeCurrency,
             ShippingAddress = invoice.ShippingAddress,
             SelectedShippingOptionId = selectedShippingOptionIds.Count > 0 ? selectedShippingOptionIds[0] : null,
@@ -2888,10 +3152,11 @@ public class InvoiceEditService(
         decimal subTotal,
         decimal shippingTotal,
         List<Guid> appliedDiscountIds,
+        string effectiveStoreCurrency,
         CancellationToken cancellationToken)
     {
         var storeCurrency = string.IsNullOrWhiteSpace(invoice.StoreCurrencyCode)
-            ? GetEffectiveStoreCurrencyCode()
+            ? effectiveStoreCurrency
             : invoice.StoreCurrencyCode;
 
         var editableLineItems = orders
@@ -2949,7 +3214,7 @@ public class InvoiceEditService(
             }
 
             var effectiveProductId = lineItem.ProductId ?? parentLineItem?.ProductId;
-            var unitPriceStore = lineItem.AmountInStoreCurrency ?? ConvertPresentmentToStoreCurrency(invoice, lineItem.Amount);
+            var unitPriceStore = lineItem.AmountInStoreCurrency ?? ConvertPresentmentToStoreCurrency(invoice, lineItem.Amount, storeCurrency);
             var ctxLineItem = new DiscountContextLineItem
             {
                 LineItemId = lineItem.Id,
@@ -2987,8 +3252,8 @@ public class InvoiceEditService(
         {
             CustomerId = invoice.CustomerId,
             CustomerEmail = invoice.BillingAddress?.Email,
-            SubTotal = ConvertPresentmentToStoreCurrency(invoice, subTotal),
-            ShippingTotal = ConvertPresentmentToStoreCurrency(invoice, shippingTotal),
+            SubTotal = ConvertPresentmentToStoreCurrency(invoice, subTotal, storeCurrency),
+            ShippingTotal = ConvertPresentmentToStoreCurrency(invoice, shippingTotal, storeCurrency),
             CurrencyCode = storeCurrency,
             ShippingAddress = invoice.ShippingAddress,
             SelectedShippingOptionId = selectedShippingOptionIds.Count > 0 ? selectedShippingOptionIds[0] : null,
@@ -3028,7 +3293,7 @@ public class InvoiceEditService(
 
             if (itemDiscountInvoice > 0m)
             {
-                var itemDiscountStore = ConvertPresentmentToStoreCurrency(invoice, Math.Min(itemDiscountInvoice, itemTotalInvoice));
+                var itemDiscountStore = ConvertPresentmentToStoreCurrency(invoice, Math.Min(itemDiscountInvoice, itemTotalInvoice), storeCurrency);
                 var capped = Math.Min(itemDiscountStore, remaining);
                 remainingLineTotals[item.Id] = Math.Max(0m, remaining - capped);
                 runningSubTotal = Math.Max(0m, runningSubTotal - capped);
@@ -3037,7 +3302,7 @@ public class InvoiceEditService(
 
         foreach (var discountLine in existingOrderLevelDiscounts)
         {
-            var amountStore = Math.Abs(discountLine.AmountInStoreCurrency ?? ConvertPresentmentToStoreCurrency(invoice, discountLine.Amount));
+            var amountStore = Math.Abs(discountLine.AmountInStoreCurrency ?? ConvertPresentmentToStoreCurrency(invoice, discountLine.Amount, storeCurrency));
             if (discountLine.IsShippingDiscount())
             {
                 remainingShipping = Math.Max(0m, remainingShipping - amountStore);
@@ -3060,7 +3325,7 @@ public class InvoiceEditService(
     {
         foreach (var existing in existingDiscounts)
         {
-            var amountStore = Math.Abs(existing.AmountInStoreCurrency ?? ConvertPresentmentToStoreCurrency(invoice, existing.Amount));
+            var amountStore = Math.Abs(existing.AmountInStoreCurrency ?? ConvertPresentmentToStoreCurrency(invoice, existing.Amount, storeCurrency));
             if (existing.IsShippingDiscount())
             {
                 remainingShipping = Math.Max(0m, remainingShipping - amountStore);
@@ -3275,6 +3540,7 @@ public class InvoiceEditService(
 
         return await db.Products
             .AsNoTracking()
+            .AsSplitQuery()
             .Include(p => p.ProductRoot!)
                 .ThenInclude(pr => pr.Collections)
             .Include(p => p.Filters)
@@ -3504,10 +3770,11 @@ public class InvoiceEditService(
     private async Task<string?> RecalculateInvoiceTotalsAsync(
         Invoice invoice,
         List<Order> orders,
+        string effectiveStoreCurrency,
         CancellationToken ct,
         bool isTaxExempt = false)
     {
-        var currencyCode = string.IsNullOrWhiteSpace(invoice.CurrencyCode) ? GetEffectiveStoreCurrencyCode() : invoice.CurrencyCode;
+        var currencyCode = string.IsNullOrWhiteSpace(invoice.CurrencyCode) ? effectiveStoreCurrency : invoice.CurrencyCode;
         var allLineItems = orders.SelectMany(o => o.LineItems ?? []).ToList();
         var shippingTotal = orders.Sum(o => o.ShippingCost);
         var taxableShippingTotal = !isTaxExempt && shippingTotal > 0
@@ -3827,7 +4094,7 @@ public class InvoiceEditService(
         return Math.Max(0, shippingTotal - taxInclusiveShipping);
     }
 
-    private decimal ResolveGroupShippingCost(OrderGroup group, Invoice invoice)
+    private decimal ResolveGroupShippingCost(OrderGroup group, Invoice invoice, string effectiveStoreCurrency)
     {
         if (group.AvailableShippingOptions == null || group.AvailableShippingOptions.Count == 0)
         {
@@ -3845,7 +4112,7 @@ public class InvoiceEditService(
             return 0m;
         }
 
-        return ConvertStoreToPresentmentCurrency(invoice, option.Cost, invoice.CurrencyCode);
+        return ConvertStoreToPresentmentCurrency(invoice, option.Cost, invoice.CurrencyCode, effectiveStoreCurrency);
     }
 
     private static bool IsMatchingOrderForShipping(
@@ -3878,10 +4145,10 @@ public class InvoiceEditService(
                string.IsNullOrWhiteSpace(order.ShippingServiceCode);
     }
 
-    private decimal ConvertPresentmentToStoreCurrency(Invoice invoice, decimal presentmentAmount)
+    private decimal ConvertPresentmentToStoreCurrency(Invoice invoice, decimal presentmentAmount, string effectiveStoreCurrency)
     {
         var storeCurrency = string.IsNullOrWhiteSpace(invoice.StoreCurrencyCode)
-            ? GetEffectiveStoreCurrencyCode()
+            ? effectiveStoreCurrency
             : invoice.StoreCurrencyCode;
 
         if (string.IsNullOrWhiteSpace(invoice.CurrencyCode) ||
@@ -3898,10 +4165,10 @@ public class InvoiceEditService(
         return currencyService.Round(presentmentAmount * invoice.PricingExchangeRate.Value, storeCurrency);
     }
 
-    private decimal ConvertStoreToPresentmentCurrency(Invoice invoice, decimal storeAmount, string? currencyCode)
+    private decimal ConvertStoreToPresentmentCurrency(Invoice invoice, decimal storeAmount, string? currencyCode, string effectiveStoreCurrency)
     {
         var presentmentCurrency = string.IsNullOrWhiteSpace(currencyCode)
-            ? GetEffectiveStoreCurrencyCode()
+            ? effectiveStoreCurrency
             : currencyCode;
 
         if (string.IsNullOrWhiteSpace(invoice.CurrencyCode) ||
@@ -4166,6 +4433,7 @@ public class InvoiceEditService(
         MerchelloDbContext db,
         Invoice invoice,
         List<AddProductToOrderDto> productsToAdd,
+        string effectiveStoreCurrency,
         CancellationToken cancellationToken)
     {
         var lineItemMap = new Dictionary<Guid, AddProductToOrderDto>();
@@ -4260,7 +4528,7 @@ public class InvoiceEditService(
 
         // Build the virtual basket
         var storeCurrency = string.IsNullOrWhiteSpace(invoice.StoreCurrencyCode)
-            ? GetEffectiveStoreCurrencyCode()
+            ? effectiveStoreCurrency
             : invoice.StoreCurrencyCode;
 
         var currencySymbol = currencyService.GetCurrency(storeCurrency).Symbol;
@@ -4292,17 +4560,18 @@ public class InvoiceEditService(
     }
 
     /// <summary>
-    /// Adds a product line item to an order using the allocated warehouse and quantity, including stock validation and add-ons.
+    /// Adds a product line item to an order using the allocated quantity, including add-on validation.
+    /// Stock validation and reservation are handled outside the write scope prior to calling this method.
     /// </summary>
     private async Task<(bool Success, string? ErrorMessage)> AddProductLineItemAsync(
         MerchelloDbContext db,
         Invoice invoice,
         Order targetOrder,
         AddProductToOrderDto productDto,
-        Guid allocatedWarehouseId,
         int allocatedQuantity,
         Address? shippingAddress,
         string currencyCode,
+        string effectiveStoreCurrency,
         List<string> changes,
         CancellationToken cancellationToken)
     {
@@ -4325,39 +4594,14 @@ public class InvoiceEditService(
             return (false, addonValidationError);
         }
 
-        var warehouseId = allocatedWarehouseId;
         var quantity = allocatedQuantity;
-
-        // Validate and reserve stock
-        var isTracked = await inventoryService.IsStockTrackedAsync(
-            productDto.ProductId, warehouseId, cancellationToken);
-
-        if (isTracked)
-        {
-            var availableStock = await inventoryService.GetAvailableStockAsync(
-                productDto.ProductId, warehouseId, cancellationToken);
-
-            if (availableStock < quantity)
-            {
-                return (false, $"Insufficient stock for '{product.Name}'. Available: {availableStock}, Requested: {quantity}");
-            }
-
-            var reserveResult = await inventoryService.ReserveStockAsync(
-                productDto.ProductId, warehouseId, quantity, cancellationToken);
-
-            if (!reserveResult.ResultObject)
-            {
-                var error = reserveResult.Messages.FirstOrDefault()?.Message ?? "Failed to reserve stock";
-                return (false, error);
-            }
-        }
 
         // Determine tax info using the active tax provider
         var taxRate = 0m;
         var isTaxable = false;
         var taxGroupId = product.ProductRoot?.TaxGroupId;
 
-        var unitPrice = ConvertStoreToPresentmentCurrency(invoice, product.Price, currencyCode);
+        var unitPrice = ConvertStoreToPresentmentCurrency(invoice, product.Price, currencyCode, effectiveStoreCurrency);
 
         if (taxGroupId.HasValue && !string.IsNullOrEmpty(shippingAddress?.CountryCode))
         {
@@ -4399,7 +4643,7 @@ public class InvoiceEditService(
             extendedData: parentExtendedData,
             unitPriceOverride: unitPrice,
             originalAmountOverride: unitPrice);
-        parentLineItem.Cost = ConvertStoreToPresentmentCurrency(invoice, product.CostOfGoods, currencyCode);
+        parentLineItem.Cost = ConvertStoreToPresentmentCurrency(invoice, product.CostOfGoods, currencyCode, effectiveStoreCurrency);
 
         targetOrder.LineItems!.Add(parentLineItem);
         db.LineItems.Add(parentLineItem);
@@ -4410,7 +4654,7 @@ public class InvoiceEditService(
         foreach (var addon in normalizedAddons)
         {
             var addonSku = $"{parentSku}{addon.SkuSuffix ?? $"-ADDON-{addon.OptionValueId:N}"[..15]}";
-            var addonPrice = ConvertStoreToPresentmentCurrency(invoice, addon.PriceAdjustment, currencyCode);
+            var addonPrice = ConvertStoreToPresentmentCurrency(invoice, addon.PriceAdjustment, currencyCode, effectiveStoreCurrency);
             var addonLineItem = LineItemFactory.CreateAddonForOrderEdit(
                 orderId: targetOrder.Id,
                 parentSku: parentSku,
@@ -4433,7 +4677,7 @@ public class InvoiceEditService(
                     ["HeightCm"] = addon.HeightCm ?? 0m
                 },
                 taxGroupId: addonTaxGroupId);
-            addonLineItem.Cost = ConvertStoreToPresentmentCurrency(invoice, addon.CostAdjustment, currencyCode);
+            addonLineItem.Cost = ConvertStoreToPresentmentCurrency(invoice, addon.CostAdjustment, currencyCode, effectiveStoreCurrency);
 
             targetOrder.LineItems.Add(addonLineItem);
             db.LineItems.Add(addonLineItem);

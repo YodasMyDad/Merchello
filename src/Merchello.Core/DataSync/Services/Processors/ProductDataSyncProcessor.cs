@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Runtime.CompilerServices;
 using System.Text.Json;
 using Merchello.Core.Accounting.Models;
 using Merchello.Core.Accounting.Services.Interfaces;
@@ -53,6 +54,8 @@ public class ProductDataSyncProcessor(
 
     public DataSyncEntityType EntityType => DataSyncEntityType.Products;
 
+    internal int ExportBatchSize { get; set; } = 500;
+
     public async Task<DataSyncProcessingResult> ImportAsync(DataSyncProcessingContext context)
     {
         var result = new DataSyncProcessingResult();
@@ -94,6 +97,7 @@ public class ProductDataSyncProcessor(
 
         var folderCache = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
         var mediaCache = new Dictionary<string, Guid?>(StringComparer.OrdinalIgnoreCase);
+        var rootIdsByShopifyHandle = await LoadExistingRootsByShopifyHandleAsync(ct);
         var localizedBodyImagesTotal = 0;
         var variantsSyncedTotal = 0;
 
@@ -118,6 +122,7 @@ public class ProductDataSyncProcessor(
                     taxGroupByName,
                     folderCache,
                     mediaCache,
+                    rootIdsByShopifyHandle,
                     result,
                     ct);
 
@@ -178,7 +183,46 @@ public class ProductDataSyncProcessor(
         var storeSettings = await storeSettingsService.GetRuntimeSettingsAsync(cancellationToken);
         var websiteUrl = storeSettings.Merchello.Store?.WebsiteUrl;
         var extended = string.Equals(request.SourceAdapterAlias, "merchello-extended-csv", StringComparison.OrdinalIgnoreCase);
+        var headers = BuildExportHeaders(extended);
 
+        var rows = new List<Dictionary<string, string?>>();
+        var itemCount = 0;
+        await foreach (var root in StreamProductRootsForExportAsync(cancellationToken))
+        {
+            itemCount++;
+            foreach (var row in MapProductRootExportRows(root, websiteUrl, extended))
+            {
+                rows.Add(row);
+            }
+        }
+
+        return (itemCount, headers, rows);
+    }
+
+    public async Task<(int ItemCount, int RowCount)> ExportStreamAsync(
+        StartDataSyncExportDto request,
+        Stream outputStream,
+        IDataSyncCsvEngine csvEngine,
+        CancellationToken cancellationToken = default)
+    {
+        var storeSettings = await storeSettingsService.GetRuntimeSettingsAsync(cancellationToken);
+        var websiteUrl = storeSettings.Merchello.Store?.WebsiteUrl;
+        var extended = string.Equals(request.SourceAdapterAlias, "merchello-extended-csv", StringComparison.OrdinalIgnoreCase);
+        var headers = BuildExportHeaders(extended);
+        var itemCounter = new int[1];
+
+        var rowCount = await csvEngine.WriteCsvAsync(
+            outputStream,
+            headers,
+            StreamExportRowsAsync(websiteUrl, extended, itemCounter, cancellationToken),
+            sanitizeFormulas: true,
+            cancellationToken);
+
+        return (itemCounter[0], rowCount);
+    }
+
+    private static List<string> BuildExportHeaders(bool extended)
+    {
         var headers = new List<string>
         {
             "Handle", "Title", "Body (HTML)", "Vendor", "Product Category", "Type", "Collection", "Tags",
@@ -197,148 +241,202 @@ public class ProductDataSyncProcessor(
             headers.AddRange(["Merchello:AddonOptionsJson", "Merchello:OptionTypeMapJson", "Merchello:RootExtendedDataJson"]);
         }
 
-        List<ProductRoot> roots;
-        using (var scope = efCoreScopeProvider.CreateScope())
-        {
-            roots = await scope.ExecuteWithContextAsync(async db =>
-                await db.RootProducts
-                    .AsNoTracking()
-                    .Include(r => r.Products)
-                        .ThenInclude(p => p.ProductWarehouses)
-                    .Include(r => r.ProductType)
-                    .Include(r => r.Collections)
-                    .Include(r => r.TaxGroup)
-                    .OrderBy(r => r.RootName)
-                    .ToListAsync(cancellationToken));
-            scope.Complete();
-        }
+        return headers;
+    }
 
-        var rows = new List<Dictionary<string, string?>>();
-        foreach (var root in roots)
+    private async IAsyncEnumerable<IReadOnlyDictionary<string, string?>> StreamExportRowsAsync(
+        string? websiteUrl,
+        bool extended,
+        int[] itemCounter,
+        [EnumeratorCancellation] CancellationToken cancellationToken)
+    {
+        await foreach (var root in StreamProductRootsForExportAsync(cancellationToken))
         {
-            var handle = root.ExtendedData.TryGetValue(ShopifyHandleKey, out var hObj)
-                ? hObj.UnwrapJsonElement()?.ToString()
-                : null;
-            if (string.IsNullOrWhiteSpace(handle))
+            itemCounter[0]++;
+            foreach (var row in MapProductRootExportRows(root, websiteUrl, extended))
             {
-                handle = (root.RootUrl ?? root.RootName ?? string.Empty).Trim('/');
-                var slash = handle.LastIndexOf('/');
-                if (slash >= 0 && slash < handle.Length - 1)
+                yield return row;
+            }
+        }
+    }
+
+    private async IAsyncEnumerable<ProductRoot> StreamProductRootsForExportAsync(
+        [EnumeratorCancellation] CancellationToken cancellationToken)
+    {
+        var batchSize = Math.Max(1, ExportBatchSize);
+        Guid? lastId = null;
+
+        while (true)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+
+            List<ProductRoot> batch;
+            using (var scope = efCoreScopeProvider.CreateScope())
+            {
+                batch = await scope.ExecuteWithContextAsync(async db =>
                 {
-                    handle = handle[(slash + 1)..];
-                }
+                    var query = db.RootProducts
+                        .AsNoTracking()
+                        .Include(r => r.Products)
+                            .ThenInclude(p => p.ProductWarehouses)
+                        .Include(r => r.ProductType)
+                        .Include(r => r.Collections)
+                        .Include(r => r.TaxGroup)
+                        .AsSplitQuery();
+
+                    if (lastId.HasValue)
+                    {
+                        var cursor = lastId.Value;
+                        query = query.Where(r => r.Id.CompareTo(cursor) > 0);
+                    }
+
+                    return await query
+                        .OrderBy(r => r.Id)
+                        .Take(batchSize)
+                        .ToListAsync(cancellationToken);
+                });
+                scope.Complete();
             }
 
-            var variantOptions = root.ProductOptions.Where(o => o.IsVariant).OrderBy(o => o.SortOrder).Take(3).ToList();
-            var optionValueById = variantOptions
-                .SelectMany(o => o.ProductOptionValues)
-                .ToDictionary(v => v.Id, v => v.Name ?? string.Empty);
-
-            var variants = root.Products.OrderByDescending(p => p.Default).ThenBy(p => p.Sku).ToList();
-            var rootImages = root.RootImages
-                .Select(img => mediaService.ResolveMediaPublicUrl(img, websiteUrl))
-                .Where(url => !string.IsNullOrWhiteSpace(url))
-                .Cast<string>()
-                .ToList();
-
-            var rowCount = Math.Max(1, Math.Max(variants.Count, rootImages.Count));
-            var vendor = root.ShoppingFeedBrand ?? GetExtendedString(root.ExtendedData, ShopifyVendorKey);
-            var tags = GetExtendedString(root.ExtendedData, ShopifyTagsKey);
-            var collections = string.Join(", ", root.Collections.Select(c => c.Name).Where(n => !string.IsNullOrWhiteSpace(n)));
-
-            for (var i = 0; i < rowCount; i++)
+            if (batch.Count == 0)
             {
-                var row = new Dictionary<string, string?>(StringComparer.OrdinalIgnoreCase)
-                {
-                    ["Handle"] = handle
-                };
+                yield break;
+            }
 
-                if (i == 0)
-                {
-                    var anyAvailable = variants.Any(v => v.AvailableForPurchase);
-                    row["Title"] = root.RootName;
-                    row["Body (HTML)"] = ExtractTipTapMarkup(root.Description);
-                    row["Vendor"] = vendor;
-                    row["Product Category"] = GetExtendedString(root.ExtendedData, ShopifyProductCategoryKey);
-                    row["Type"] = root.ProductType?.Name;
-                    row["Collection"] = collections;
-                    row["Tags"] = tags;
-                    row["Published"] = anyAvailable ? "true" : "false";
-                    row["Status"] = anyAvailable ? "active" : "draft";
-                    row["SEO Title"] = root.PageTitle;
-                    row["SEO Description"] = root.MetaDescription;
-                    row["Google Shopping / Google Product Category"] = root.GoogleShoppingFeedCategory;
-                    row["Google Shopping / Condition"] = root.ShoppingFeedCondition;
+            foreach (var root in batch)
+            {
+                yield return root;
+            }
 
-                    if (extended)
-                    {
-                        var addons = root.ProductOptions.Where(o => !o.IsVariant).ToList();
-                        if (addons.Count > 0)
-                        {
-                            row["Merchello:AddonOptionsJson"] = JsonSerializer.Serialize(addons, JsonOptions);
-                        }
+            lastId = batch[^1].Id;
+            if (batch.Count < batchSize)
+            {
+                yield break;
+            }
+        }
+    }
 
-                        if (root.ExtendedData.Count > 0)
-                        {
-                            row["Merchello:RootExtendedDataJson"] = JsonSerializer.Serialize(root.ExtendedData, JsonOptions);
-                        }
-                    }
-                }
-
-                if (i < variants.Count)
-                {
-                    var v = variants[i];
-                    var keyIds = (v.VariantOptionsKey ?? string.Empty)
-                        .Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
-                        .Select(s => Guid.TryParse(s, out var g) ? g : Guid.Empty)
-                        .Where(g => g != Guid.Empty)
-                        .ToList();
-
-                    for (var o = 0; o < variantOptions.Count; o++)
-                    {
-                        if (i == 0)
-                        {
-                            row[$"Option{o + 1} Name"] = variantOptions[o].Name;
-                        }
-
-                        var matchedValue = variantOptions[o].ProductOptionValues
-                            .FirstOrDefault(ov => keyIds.Contains(ov.Id))?.Name;
-                        row[$"Option{o + 1} Value"] = matchedValue;
-                    }
-
-                    var pkg = v.PackageConfigurations.FirstOrDefault() ?? root.DefaultPackageConfigurations.FirstOrDefault();
-                    var totalStock = v.ProductWarehouses.Sum(pw => pw.Stock);
-                    var tracked = v.ProductWarehouses.Any(pw => pw.TrackStock);
-
-                    row["Variant SKU"] = v.Sku;
-                    row["Variant Grams"] = pkg is { Weight: > 0 } ? Math.Round(pkg.Weight * 1000m, 2).ToString(CultureInfo.InvariantCulture) : "0";
-                    row["Variant Weight Unit"] = "g";
-                    row["Variant Inventory Tracker"] = tracked ? "merchello" : string.Empty;
-                    row["Variant Inventory Qty"] = totalStock.ToString(CultureInfo.InvariantCulture);
-                    row["Variant Price"] = v.Price.ToString("0.00", CultureInfo.InvariantCulture);
-                    row["Variant Compare At Price"] = v.OnSale && v.PreviousPrice.HasValue
-                        ? v.PreviousPrice.Value.ToString("0.00", CultureInfo.InvariantCulture)
-                        : null;
-                    row["Variant Requires Shipping"] = root.IsDigitalProduct ? "false" : "true";
-                    row["Variant Taxable"] = (root.TaxGroup?.TaxPercentage ?? 0m) > 0m ? "true" : "false";
-                    row["Variant Barcode"] = v.Gtin;
-                    row["Variant Tax Code"] = root.TaxGroup?.Name;
-                    row["Cost per item"] = v.CostOfGoods > 0 ? v.CostOfGoods.ToString("0.00", CultureInfo.InvariantCulture) : null;
-                    row["HS Code"] = v.HsCode;
-                    row["Variant Image"] = v.Images.Count > 0 ? mediaService.ResolveMediaPublicUrl(v.Images[0], websiteUrl) : null;
-                }
-
-                if (i < rootImages.Count)
-                {
-                    row["Image Src"] = rootImages[i];
-                    row["Image Position"] = (i + 1).ToString(CultureInfo.InvariantCulture);
-                }
-
-                rows.Add(row);
+    private IEnumerable<Dictionary<string, string?>> MapProductRootExportRows(
+        ProductRoot root,
+        string? websiteUrl,
+        bool extended)
+    {
+        var handle = root.ExtendedData.TryGetValue(ShopifyHandleKey, out var hObj)
+            ? hObj.UnwrapJsonElement()?.ToString()
+            : null;
+        if (string.IsNullOrWhiteSpace(handle))
+        {
+            handle = (root.RootUrl ?? root.RootName ?? string.Empty).Trim('/');
+            var slash = handle.LastIndexOf('/');
+            if (slash >= 0 && slash < handle.Length - 1)
+            {
+                handle = handle[(slash + 1)..];
             }
         }
 
-        return (roots.Count, headers, rows);
+        var variantOptions = root.ProductOptions.Where(o => o.IsVariant).OrderBy(o => o.SortOrder).Take(3).ToList();
+        var variants = root.Products.OrderByDescending(p => p.Default).ThenBy(p => p.Sku).ToList();
+        var rootImages = root.RootImages
+            .Select(img => mediaService.ResolveMediaPublicUrl(img, websiteUrl))
+            .Where(url => !string.IsNullOrWhiteSpace(url))
+            .Cast<string>()
+            .ToList();
+
+        var rowCount = Math.Max(1, Math.Max(variants.Count, rootImages.Count));
+        var vendor = root.ShoppingFeedBrand ?? GetExtendedString(root.ExtendedData, ShopifyVendorKey);
+        var tags = GetExtendedString(root.ExtendedData, ShopifyTagsKey);
+        var collections = string.Join(", ", root.Collections.Select(c => c.Name).Where(n => !string.IsNullOrWhiteSpace(n)));
+
+        for (var i = 0; i < rowCount; i++)
+        {
+            var row = new Dictionary<string, string?>(StringComparer.OrdinalIgnoreCase)
+            {
+                ["Handle"] = handle
+            };
+
+            if (i == 0)
+            {
+                var anyAvailable = variants.Any(v => v.AvailableForPurchase);
+                row["Title"] = root.RootName;
+                row["Body (HTML)"] = ExtractTipTapMarkup(root.Description);
+                row["Vendor"] = vendor;
+                row["Product Category"] = GetExtendedString(root.ExtendedData, ShopifyProductCategoryKey);
+                row["Type"] = root.ProductType?.Name;
+                row["Collection"] = collections;
+                row["Tags"] = tags;
+                row["Published"] = anyAvailable ? "true" : "false";
+                row["Status"] = anyAvailable ? "active" : "draft";
+                row["SEO Title"] = root.PageTitle;
+                row["SEO Description"] = root.MetaDescription;
+                row["Google Shopping / Google Product Category"] = root.GoogleShoppingFeedCategory;
+                row["Google Shopping / Condition"] = root.ShoppingFeedCondition;
+
+                if (extended)
+                {
+                    var addons = root.ProductOptions.Where(o => !o.IsVariant).ToList();
+                    if (addons.Count > 0)
+                    {
+                        row["Merchello:AddonOptionsJson"] = JsonSerializer.Serialize(addons, JsonOptions);
+                    }
+
+                    if (root.ExtendedData.Count > 0)
+                    {
+                        row["Merchello:RootExtendedDataJson"] = JsonSerializer.Serialize(root.ExtendedData, JsonOptions);
+                    }
+                }
+            }
+
+            if (i < variants.Count)
+            {
+                var v = variants[i];
+                var keyIds = (v.VariantOptionsKey ?? string.Empty)
+                    .Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+                    .Select(s => Guid.TryParse(s, out var g) ? g : Guid.Empty)
+                    .Where(g => g != Guid.Empty)
+                    .ToList();
+
+                for (var o = 0; o < variantOptions.Count; o++)
+                {
+                    if (i == 0)
+                    {
+                        row[$"Option{o + 1} Name"] = variantOptions[o].Name;
+                    }
+
+                    var matchedValue = variantOptions[o].ProductOptionValues
+                        .FirstOrDefault(ov => keyIds.Contains(ov.Id))?.Name;
+                    row[$"Option{o + 1} Value"] = matchedValue;
+                }
+
+                var pkg = v.PackageConfigurations.FirstOrDefault() ?? root.DefaultPackageConfigurations.FirstOrDefault();
+                var totalStock = v.ProductWarehouses.Sum(pw => pw.Stock);
+                var tracked = v.ProductWarehouses.Any(pw => pw.TrackStock);
+
+                row["Variant SKU"] = v.Sku;
+                row["Variant Grams"] = pkg is { Weight: > 0 } ? Math.Round(pkg.Weight * 1000m, 2).ToString(CultureInfo.InvariantCulture) : "0";
+                row["Variant Weight Unit"] = "g";
+                row["Variant Inventory Tracker"] = tracked ? "merchello" : string.Empty;
+                row["Variant Inventory Qty"] = totalStock.ToString(CultureInfo.InvariantCulture);
+                row["Variant Price"] = v.Price.ToString("0.00", CultureInfo.InvariantCulture);
+                row["Variant Compare At Price"] = v.OnSale && v.PreviousPrice.HasValue
+                    ? v.PreviousPrice.Value.ToString("0.00", CultureInfo.InvariantCulture)
+                    : null;
+                row["Variant Requires Shipping"] = root.IsDigitalProduct ? "false" : "true";
+                row["Variant Taxable"] = (root.TaxGroup?.TaxPercentage ?? 0m) > 0m ? "true" : "false";
+                row["Variant Barcode"] = v.Gtin;
+                row["Variant Tax Code"] = root.TaxGroup?.Name;
+                row["Cost per item"] = v.CostOfGoods > 0 ? v.CostOfGoods.ToString("0.00", CultureInfo.InvariantCulture) : null;
+                row["HS Code"] = v.HsCode;
+                row["Variant Image"] = v.Images.Count > 0 ? mediaService.ResolveMediaPublicUrl(v.Images[0], websiteUrl) : null;
+            }
+
+            if (i < rootImages.Count)
+            {
+                row["Image Src"] = rootImages[i];
+                row["Image Position"] = (i + 1).ToString(CultureInfo.InvariantCulture);
+            }
+
+            yield return row;
+        }
     }
 
     private async Task<(int LocalizedHtmlImages, int VariantsSynced)> ProcessProductHandleAsync(
@@ -354,6 +452,7 @@ public class ProductDataSyncProcessor(
         Dictionary<string, TaxGroup> taxGroupByName,
         Dictionary<string, int> folderCache,
         Dictionary<string, Guid?> mediaCache,
+        Dictionary<string, Guid> rootIdsByShopifyHandle,
         DataSyncProcessingResult result,
         CancellationToken ct)
     {
@@ -362,7 +461,7 @@ public class ProductDataSyncProcessor(
         var targetUrl = DataSyncHelpers.BuildTargetProductUrl(handle, opts);
 
         // Locate existing ProductRoot
-        var existingRoot = await FindExistingRootAsync(handle, targetUrl, ct);
+        var existingRoot = await FindExistingRootAsync(handle, targetUrl, rootIdsByShopifyHandle, ct);
 
         if (existingRoot != null && opts.UpdateMode == DataSyncUpdateMode.CreateOnly)
         {
@@ -529,6 +628,7 @@ public class ProductDataSyncProcessor(
             }
 
             productRootId = createRes.ResultObject.Id;
+            rootIdsByShopifyHandle[handle] = productRootId;
             finalRootUrl = targetUrl;
             result.ItemsCreated++;
             result.Records.Add(recordFactory.Create(context.Run.Id, "ProductRoot", productRootId, DataSyncRecordAction.Created, handle));
@@ -1002,37 +1102,56 @@ public class ProductDataSyncProcessor(
         };
     }
 
-    private async Task<ProductRoot?> FindExistingRootAsync(string handle, string targetUrl, CancellationToken ct)
+    private async Task<Dictionary<string, Guid>> LoadExistingRootsByShopifyHandleAsync(CancellationToken ct)
     {
         using var scope = efCoreScopeProvider.CreateScope();
-        var rootId = await scope.ExecuteWithContextAsync(async db =>
+        var map = await scope.ExecuteWithContextAsync(async db =>
         {
-            var byUrl = await db.RootProducts.AsNoTracking()
-                .Where(r => r.RootUrl == targetUrl || r.RootUrl == handle)
-                .Select(r => (Guid?)r.Id)
-                .FirstOrDefaultAsync(ct);
-
-            if (byUrl.HasValue)
-            {
-                return byUrl;
-            }
-
-            var allRoots = await db.RootProducts.AsNoTracking()
+            var existingRoots = await db.RootProducts
+                .AsNoTracking()
                 .Select(r => new { r.Id, r.ExtendedData })
                 .ToListAsync(ct);
 
-            foreach (var r in allRoots)
+            var lookup = new Dictionary<string, Guid>(StringComparer.OrdinalIgnoreCase);
+            foreach (var r in existingRoots)
             {
-                if (r.ExtendedData.TryGetValue(ShopifyHandleKey, out var hObj) &&
-                    string.Equals(hObj.UnwrapJsonElement()?.ToString(), handle, StringComparison.OrdinalIgnoreCase))
+                if (r.ExtendedData.TryGetValue(ShopifyHandleKey, out var hObj))
                 {
-                    return (Guid?)r.Id;
+                    var handleValue = hObj.UnwrapJsonElement()?.ToString();
+                    if (!string.IsNullOrWhiteSpace(handleValue))
+                    {
+                        lookup.TryAdd(handleValue, r.Id);
+                    }
                 }
             }
 
-            return null;
+            return lookup;
         });
         scope.Complete();
+        return map;
+    }
+
+    private async Task<ProductRoot?> FindExistingRootAsync(
+        string handle,
+        string targetUrl,
+        Dictionary<string, Guid> rootIdsByShopifyHandle,
+        CancellationToken ct)
+    {
+        Guid? rootId;
+        using (var scope = efCoreScopeProvider.CreateScope())
+        {
+            rootId = await scope.ExecuteWithContextAsync(async db =>
+                await db.RootProducts.AsNoTracking()
+                    .Where(r => r.RootUrl == targetUrl || r.RootUrl == handle)
+                    .Select(r => (Guid?)r.Id)
+                    .FirstOrDefaultAsync(ct));
+            scope.Complete();
+        }
+
+        if (!rootId.HasValue && rootIdsByShopifyHandle.TryGetValue(handle, out var cachedRootId))
+        {
+            rootId = cachedRootId;
+        }
 
         if (!rootId.HasValue)
         {

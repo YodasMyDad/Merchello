@@ -23,6 +23,11 @@ public class PaymentResult
     public string? ErrorCode { get; init; }
 
     /// <summary>
+    /// Invoice ID associated with this payment result when hydrated from persisted idempotency records.
+    /// </summary>
+    public Guid? InvoiceId { get; init; }
+
+    /// <summary>
     /// Provider's transaction/payment ID.
     /// </summary>
     public string? TransactionId { get; init; }

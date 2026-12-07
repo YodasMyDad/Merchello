@@ -360,14 +360,14 @@ public class WorldPayPaymentProvider(
     // =====================================================
 
     /// <inheritdoc />
-    public override Task<PaymentSessionResult> CreatePaymentSessionAsync(
+    public override async Task<PaymentSessionResult> CreatePaymentSessionAsync(
         PaymentRequest request,
         CancellationToken cancellationToken = default)
     {
         if (!IsConfigured || string.IsNullOrEmpty(_merchantId))
         {
-            return Task.FromResult(PaymentSessionResult.Failed(
-                "WorldPay is not configured. Please add your API credentials."));
+            return PaymentSessionResult.Failed(
+                "WorldPay is not configured. Please add your API credentials.");
         }
 
         var methodAlias = request.MethodAlias ?? "cards";
@@ -375,7 +375,7 @@ public class WorldPayPaymentProvider(
         // For cards, return hosted fields configuration
         if (methodAlias == "cards")
         {
-            return Task.FromResult(PaymentSessionResult.HostedFields(
+            return PaymentSessionResult.HostedFields(
                 providerAlias: Metadata.Alias,
                 methodAlias: methodAlias,
                 adapterUrl: WorldPayPaymentAdapterUrl,
@@ -390,11 +390,13 @@ public class WorldPayPaymentProvider(
                     ["currency"] = request.Currency,
                     ["invoiceId"] = request.InvoiceId.ToString()
                 },
-                sessionId: request.InvoiceId.ToString()));
+                sessionId: request.InvoiceId.ToString());
         }
 
+        var countryCode = await ResolveMerchantCountryCodeAsync(cancellationToken);
+
         // For wallet methods, return widget configuration
-        return Task.FromResult(PaymentSessionResult.Widget(
+        return PaymentSessionResult.Widget(
             providerAlias: Metadata.Alias,
             methodAlias: methodAlias,
             adapterUrl: WorldPayExpressAdapterUrl,
@@ -411,11 +413,11 @@ public class WorldPayPaymentProvider(
                 ["amount"] = request.Amount,
                 ["currency"] = request.Currency.ToUpperInvariant(),
                 ["invoiceId"] = request.InvoiceId.ToString(),
-                ["countryCode"] = ResolveMerchantCountryCode(),
+                ["countryCode"] = countryCode,
                 ["returnUrl"] = request.ReturnUrl ?? "",
                 ["cancelUrl"] = request.CancelUrl ?? ""
             },
-            sessionId: request.InvoiceId.ToString()));
+            sessionId: request.InvoiceId.ToString());
     }
 
     /// <inheritdoc />
@@ -780,7 +782,7 @@ public class WorldPayPaymentProvider(
     // =====================================================
 
     /// <inheritdoc />
-    public override Task<ExpressCheckoutClientConfig?> GetExpressCheckoutClientConfigAsync(
+    public override async Task<ExpressCheckoutClientConfig?> GetExpressCheckoutClientConfigAsync(
         string methodAlias,
         decimal amount,
         string currency,
@@ -788,7 +790,7 @@ public class WorldPayPaymentProvider(
     {
         if (!IsConfigured || string.IsNullOrEmpty(_merchantId))
         {
-            return Task.FromResult<ExpressCheckoutClientConfig?>(null);
+            return null;
         }
 
         var method = GetAvailablePaymentMethods()
@@ -796,19 +798,21 @@ public class WorldPayPaymentProvider(
 
         if (method is not { IsExpressCheckout: true })
         {
-            return Task.FromResult<ExpressCheckoutClientConfig?>(null);
+            return null;
         }
 
         // Check if wallet is configured
         if (methodAlias == "applepay" && string.IsNullOrEmpty(_appleMerchantId))
         {
-            return Task.FromResult<ExpressCheckoutClientConfig?>(null);
+            return null;
         }
 
         if (methodAlias == "googlepay" && string.IsNullOrEmpty(_googleMerchantId))
         {
-            return Task.FromResult<ExpressCheckoutClientConfig?>(null);
+            return null;
         }
+
+        var countryCode = await ResolveMerchantCountryCodeAsync(cancellationToken);
 
         var config = new ExpressCheckoutClientConfig
         {
@@ -829,13 +833,13 @@ public class WorldPayPaymentProvider(
                 ["environment"] = IsTestMode ? "TEST" : "PRODUCTION",
                 ["amount"] = amount,
                 ["currency"] = currency.ToUpperInvariant(),
-                ["countryCode"] = ResolveMerchantCountryCode(),
+                ["countryCode"] = countryCode,
                 ["displayName"] = _narrativeLine1 ?? "Store"
             },
             IsAvailable = true
         };
 
-        return Task.FromResult<ExpressCheckoutClientConfig?>(config);
+        return config;
     }
 
     /// <summary>
@@ -864,7 +868,7 @@ public class WorldPayPaymentProvider(
             return null;
         }
 
-        var initiativeContext = ResolveMerchantDomain(merchantDomain);
+        var initiativeContext = await ResolveMerchantDomainAsync(merchantDomain, cancellationToken);
         if (string.IsNullOrWhiteSpace(initiativeContext))
         {
             logger.LogWarning(
@@ -1443,7 +1447,7 @@ public class WorldPayPaymentProvider(
         return minorUnits / 100m;
     }
 
-    private string ResolveMerchantCountryCode()
+    private async Task<string> ResolveMerchantCountryCodeAsync(CancellationToken ct)
     {
         var configured = Configuration?.GetValue("countryCode");
         if (!string.IsNullOrWhiteSpace(configured))
@@ -1451,13 +1455,13 @@ public class WorldPayPaymentProvider(
             return configured.Trim().ToUpperInvariant();
         }
 
-        var storeCountry = GetEffectiveMerchelloSettings()?.DefaultShippingCountry;
+        var storeCountry = (await GetEffectiveMerchelloSettingsAsync(ct))?.DefaultShippingCountry;
         return !string.IsNullOrWhiteSpace(storeCountry)
             ? storeCountry.Trim().ToUpperInvariant()
             : "GB";
     }
 
-    private string? ResolveMerchantDomain(string? explicitDomain)
+    private async Task<string?> ResolveMerchantDomainAsync(string? explicitDomain, CancellationToken ct)
     {
         var candidate = !string.IsNullOrWhiteSpace(explicitDomain)
             ? explicitDomain
@@ -1473,7 +1477,7 @@ public class WorldPayPaymentProvider(
             return candidate.Trim().TrimEnd('/');
         }
 
-        var websiteUrl = GetEffectiveMerchelloSettings()?.Store?.WebsiteUrl;
+        var websiteUrl = (await GetEffectiveMerchelloSettingsAsync(ct))?.Store?.WebsiteUrl;
         if (!string.IsNullOrWhiteSpace(websiteUrl) &&
             Uri.TryCreate(websiteUrl, UriKind.Absolute, out var storeUri) &&
             !string.IsNullOrWhiteSpace(storeUri.Host))
@@ -1484,13 +1488,13 @@ public class WorldPayPaymentProvider(
         return null;
     }
 
-    private MerchelloSettings? GetEffectiveMerchelloSettings()
+    private async Task<MerchelloSettings?> GetEffectiveMerchelloSettingsAsync(CancellationToken ct)
     {
         if (storeSettingsService != null)
         {
             try
             {
-                return storeSettingsService.GetRuntimeSettings().Merchello;
+                return (await storeSettingsService.GetRuntimeSettingsAsync(ct)).Merchello;
             }
             catch (Exception ex)
             {

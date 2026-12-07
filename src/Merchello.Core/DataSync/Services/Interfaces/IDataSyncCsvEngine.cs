@@ -29,5 +29,12 @@ public interface IDataSyncCsvEngine
         bool sanitizeFormulas = true,
         CancellationToken cancellationToken = default);
 
+    Task<int> WriteCsvAsync(
+        Stream output,
+        IReadOnlyList<string> headers,
+        IAsyncEnumerable<IReadOnlyDictionary<string, string?>> rows,
+        bool sanitizeFormulas = true,
+        CancellationToken cancellationToken = default);
+
     string FormatCsvCell(string? value, bool sanitizeFormulas = true);
 }

@@ -42,9 +42,11 @@ public class PaymentService(
     private readonly ICurrencyService _currencyService = currencyService;
     private readonly IMerchelloStoreSettingsService? _storeSettingsService = storeSettingsService;
 
-    private string GetEffectiveStoreCurrencyCode()
+    private async Task<string> GetEffectiveStoreCurrencyCodeAsync(CancellationToken cancellationToken)
     {
-        var runtimeCurrency = _storeSettingsService?.GetRuntimeSettings().Merchello.StoreCurrencyCode;
+        var runtimeCurrency = _storeSettingsService != null
+            ? (await _storeSettingsService.GetRuntimeSettingsAsync(cancellationToken)).Merchello.StoreCurrencyCode
+            : null;
         return !string.IsNullOrWhiteSpace(runtimeCurrency)
             ? runtimeCurrency
             : _settings.StoreCurrencyCode;
@@ -199,63 +201,112 @@ public class PaymentService(
         CancellationToken cancellationToken = default)
     {
         var result = new CrudResult<Payment>();
+        var invoiceLock = InvoicePaymentLocks.GetLock(request.InvoiceId);
+        await invoiceLock.WaitAsync(cancellationToken);
+        var hasProcessingMarker = false;
 
-        // Check idempotency if key provided
-        if (!string.IsNullOrEmpty(request.IdempotencyKey))
+        try
         {
-            var cachedResult = await idempotencyService.GetCachedPaymentResultAsync(request.IdempotencyKey, cancellationToken);
-            if (cachedResult != null)
+            // Check idempotency if key provided
+            if (!string.IsNullOrEmpty(request.IdempotencyKey))
             {
-                logger.LogInformation(
-                    "Returning cached payment result for idempotency key {Key}",
-                    request.IdempotencyKey);
-
-                if (cachedResult.Success)
+                var cachedResult = await idempotencyService.GetCachedPaymentResultAsync(request.IdempotencyKey, cancellationToken);
+                if (cachedResult != null)
                 {
+                    if (cachedResult.InvoiceId.HasValue && cachedResult.InvoiceId.Value != request.InvoiceId)
+                    {
+                        logger.LogWarning(
+                            "Idempotency key {Key} is already associated with invoice {ExistingInvoiceId}; rejecting payment attempt for invoice {RequestedInvoiceId}.",
+                            request.IdempotencyKey, cachedResult.InvoiceId.Value, request.InvoiceId);
+                        result.AddErrorMessage("Idempotency key has already been used for a different invoice.");
+                        return result;
+                    }
+
                     var existingPayment = await GetPaymentByIdempotencyKeyAsync(
                         request.IdempotencyKey,
                         cancellationToken,
                         PaymentType.Payment);
 
-                    if (existingPayment != null)
+                    if (existingPayment != null && existingPayment.InvoiceId != request.InvoiceId)
                     {
-                        existingPayment.PaymentResult = cachedResult;
-                        result.ResultObject = existingPayment;
+                        logger.LogWarning(
+                            "Idempotency key {Key} belongs to invoice {ExistingInvoiceId}; rejecting payment attempt for invoice {RequestedInvoiceId}.",
+                            request.IdempotencyKey, existingPayment.InvoiceId, request.InvoiceId);
+                        result.AddErrorMessage("Idempotency key has already been used for a different invoice.");
+                        return result;
                     }
 
-                    result.AddSuccessMessage("Payment already processed (idempotent request).");
+                    logger.LogInformation(
+                        "Returning cached payment result for idempotency key {Key}",
+                        request.IdempotencyKey);
+
+                    if (cachedResult.Success)
+                    {
+                        if (existingPayment != null)
+                        {
+                            existingPayment.PaymentResult = cachedResult;
+                            result.ResultObject = existingPayment;
+                        }
+
+                        result.AddSuccessMessage("Payment already processed (idempotent request).");
+                    }
+                    else
+                    {
+                        result.AddErrorMessage(cachedResult.ErrorMessage ?? "Payment previously failed.");
+                    }
+                    return result;
                 }
-                else
+
+                // Fail closed if the idempotency key already belongs to another invoice or payment type in DB
+                var existingAnyByKey = await GetAnyPaymentByIdempotencyKeyAsync(request.IdempotencyKey, cancellationToken);
+                if (existingAnyByKey != null)
                 {
-                    result.AddErrorMessage(cachedResult.ErrorMessage ?? "Payment previously failed.");
+                    if (existingAnyByKey.InvoiceId != request.InvoiceId || existingAnyByKey.PaymentType != PaymentType.Payment)
+                    {
+                        logger.LogWarning(
+                            "Idempotency key {Key} is already associated with invoice {ExistingInvoiceId} ({PaymentType}); rejecting payment attempt for invoice {RequestedInvoiceId}.",
+                            request.IdempotencyKey, existingAnyByKey.InvoiceId, existingAnyByKey.PaymentType, request.InvoiceId);
+                        result.AddErrorMessage("Idempotency key has already been used for a different invoice.");
+                        return result;
+                    }
+
+                    result.ResultObject = existingAnyByKey;
+                    result.AddSuccessMessage("Payment already processed (idempotent request).");
+                    return result;
                 }
+
+                // Mark as processing to prevent concurrent duplicates
+                if (!await idempotencyService.TryMarkAsProcessingAsync(request.IdempotencyKey, cancellationToken))
+                {
+                    result.AddErrorMessage("Payment is already being processed. Please wait.");
+                    return result;
+                }
+
+                hasProcessingMarker = true;
+            }
+
+            // Inside the per-invoice lock, ensure concurrent requests cannot charge an already-settled invoice
+            if (request.InvoiceId != Guid.Empty)
+            {
+                var payableError = await CheckInvoicePayableInsideLockAsync(request.InvoiceId, cancellationToken);
+                if (payableError != null)
+                {
+                    logger.LogWarning(
+                        "Blocking payment attempt for invoice {InvoiceId}: {Reason}",
+                        request.InvoiceId, payableError);
+                    result.AddErrorMessage(payableError);
+                    return result;
+                }
+            }
+
+            // Get the provider
+            var registeredProvider = await providerManager.GetProviderAsync(request.ProviderAlias, requireEnabled: true, cancellationToken);
+            if (registeredProvider == null)
+            {
+                result.AddErrorMessage($"Payment provider '{request.ProviderAlias}' is not available or not enabled.");
                 return result;
             }
 
-            // Mark as processing to prevent concurrent duplicates
-            if (!await idempotencyService.TryMarkAsProcessingAsync(request.IdempotencyKey, cancellationToken))
-            {
-                result.AddErrorMessage("Payment is already being processed. Please wait.");
-                return result;
-            }
-        }
-
-        // Get the provider
-        var registeredProvider = await providerManager.GetProviderAsync(request.ProviderAlias, requireEnabled: true, cancellationToken);
-        if (registeredProvider == null)
-        {
-            // Clear processing marker since we're returning early
-            if (!string.IsNullOrEmpty(request.IdempotencyKey))
-            {
-                idempotencyService.ClearProcessingMarker(request.IdempotencyKey);
-            }
-
-            result.AddErrorMessage($"Payment provider '{request.ProviderAlias}' is not available or not enabled.");
-            return result;
-        }
-
-        try
-        {
             // Process the payment with the provider
             var paymentResult = await registeredProvider.Provider.ProcessPaymentAsync(request, cancellationToken);
 
@@ -263,12 +314,7 @@ public class PaymentService(
             {
                 if (paymentResult.Status == PaymentResultStatus.RequiresAction && paymentResult.ActionRequired != null)
                 {
-                    // Clear processing marker (never cache) so customer can complete 3DS challenge and resubmit
-                    if (!string.IsNullOrEmpty(request.IdempotencyKey))
-                    {
-                        idempotencyService.ClearProcessingMarker(request.IdempotencyKey);
-                    }
-
+                    // Processing marker cleared in finally (never cache) so customer can complete 3DS challenge and resubmit
                     // Attach unpersisted Payment carrier holding ActionRequired while keeping result.Success == false
                     // so existing callers remain fail-closed while orchestration can surface the challenge to the adapter.
                     result.ResultObject = paymentFactory.CreateNonPersistedResultCarrier(
@@ -282,6 +328,7 @@ public class PaymentService(
                 if (!string.IsNullOrEmpty(request.IdempotencyKey))
                 {
                     idempotencyService.CachePaymentResult(request.IdempotencyKey, paymentResult);
+                    hasProcessingMarker = false;
                 }
 
                 result.AddErrorMessage(paymentResult.ErrorMessage ?? "Payment processing failed.");
@@ -294,6 +341,7 @@ public class PaymentService(
                 if (!string.IsNullOrEmpty(request.IdempotencyKey))
                 {
                     idempotencyService.CachePaymentResult(request.IdempotencyKey, paymentResult);
+                    hasProcessingMarker = false;
                 }
 
                 logger.LogInformation(
@@ -331,14 +379,11 @@ public class PaymentService(
                     },
                     cancellationToken);
 
-                if (!recordResult.Success && !string.IsNullOrEmpty(request.IdempotencyKey))
+                if (recordResult.Success && recordResult.ResultObject != null)
                 {
-                    idempotencyService.ClearProcessingMarker(request.IdempotencyKey);
-                }
-
-                // Attach the PaymentResult to the Payment so controller can access VaultedMethodDetails
-                if (recordResult.ResultObject != null)
-                {
+                    // RecordPaymentAsync already cached/cleared the idempotency marker
+                    hasProcessingMarker = false;
+                    // Attach the PaymentResult to the Payment so controller can access VaultedMethodDetails
                     recordResult.ResultObject.PaymentResult = paymentResult;
                 }
 
@@ -347,11 +392,6 @@ public class PaymentService(
 
             if (paymentResult.Status == PaymentResultStatus.Pending)
             {
-                if (!string.IsNullOrEmpty(request.IdempotencyKey))
-                {
-                    idempotencyService.ClearProcessingMarker(request.IdempotencyKey);
-                }
-
                 logger.LogInformation(
                     "Payment is pending external confirmation for invoice {InvoiceId} via {Provider}. Skipping payment recording until confirmed. TransactionId: {TransactionId}",
                     request.InvoiceId, request.ProviderAlias, paymentResult.TransactionId);
@@ -364,11 +404,6 @@ public class PaymentService(
                 return result;
             }
 
-            if (!string.IsNullOrEmpty(request.IdempotencyKey))
-            {
-                idempotencyService.ClearProcessingMarker(request.IdempotencyKey);
-            }
-
             result.AddErrorMessage(
                 paymentResult.ErrorMessage ??
                 $"Payment requires additional action or did not complete (status: {paymentResult.Status}).");
@@ -378,14 +413,17 @@ public class PaymentService(
         {
             logger.LogError(ex, "Failed to process payment for invoice {InvoiceId} via {Provider}", request.InvoiceId, request.ProviderAlias);
 
-            // Clear processing marker on exception (don't cache exception results to allow retry)
-            if (!string.IsNullOrEmpty(request.IdempotencyKey))
+            result.AddErrorMessage($"Payment processing failed: {ex.Message}");
+            return result;
+        }
+        finally
+        {
+            if (hasProcessingMarker && !string.IsNullOrEmpty(request.IdempotencyKey))
             {
                 idempotencyService.ClearProcessingMarker(request.IdempotencyKey);
             }
 
-            result.AddErrorMessage($"Payment processing failed: {ex.Message}");
-            return result;
+            invoiceLock.Release();
         }
     }
 
@@ -455,6 +493,16 @@ public class PaymentService(
                     .FirstOrDefaultAsync(p => p.WebhookEventId == parameters.WebhookEventId, cancellationToken);
                 if (existingByWebhook != null)
                 {
+                    if (existingByWebhook.InvoiceId != parameters.InvoiceId)
+                    {
+                        logger.LogWarning(
+                            "Webhook event {WebhookEventId} is already associated with invoice {ExistingInvoiceId}; rejecting payment recording for invoice {RequestedInvoiceId}.",
+                            parameters.WebhookEventId, existingByWebhook.InvoiceId, parameters.InvoiceId);
+                        result.ResultObject = null;
+                        result.AddErrorMessage("Payment identifier is already associated with a different invoice.");
+                        return false;
+                    }
+
                     logger.LogWarning(
                         "Duplicate webhook event {WebhookEventId} for invoice {InvoiceId}. Ignoring.",
                         parameters.WebhookEventId, parameters.InvoiceId);
@@ -472,6 +520,16 @@ public class PaymentService(
                     .FirstOrDefaultAsync(p => p.IdempotencyKey == parameters.IdempotencyKey, cancellationToken);
                 if (existingByIdempotency != null)
                 {
+                    if (existingByIdempotency.InvoiceId != parameters.InvoiceId)
+                    {
+                        logger.LogWarning(
+                            "Idempotency key {IdempotencyKey} is already associated with invoice {ExistingInvoiceId}; rejecting payment recording for invoice {RequestedInvoiceId}.",
+                            parameters.IdempotencyKey, existingByIdempotency.InvoiceId, parameters.InvoiceId);
+                        result.ResultObject = null;
+                        result.AddErrorMessage("Payment identifier is already associated with a different invoice.");
+                        return false;
+                    }
+
                     logger.LogWarning(
                         "Duplicate idempotency key {IdempotencyKey} for invoice {InvoiceId}. Ignoring.",
                         parameters.IdempotencyKey, parameters.InvoiceId);
@@ -487,6 +545,16 @@ public class PaymentService(
                 .FirstOrDefaultAsync(p => p.TransactionId == parameters.TransactionId, cancellationToken);
             if (existingPayment != null)
             {
+                if (existingPayment.InvoiceId != parameters.InvoiceId)
+                {
+                    logger.LogWarning(
+                        "Transaction {TransactionId} is already associated with invoice {ExistingInvoiceId}; rejecting payment recording for invoice {RequestedInvoiceId}.",
+                        parameters.TransactionId, existingPayment.InvoiceId, parameters.InvoiceId);
+                    result.ResultObject = null;
+                    result.AddErrorMessage("Payment identifier is already associated with a different invoice.");
+                    return false;
+                }
+
                 // Backfill missing settlement or risk data (e.g., webhook arriving after sync capture)
                 var updated = BackfillSettlementAndRisk(existingPayment, parameters);
                 if (updated)
@@ -579,6 +647,16 @@ public class PaymentService(
 
                 if (concurrentPayment != null)
                 {
+                    if (concurrentPayment.InvoiceId != parameters.InvoiceId)
+                    {
+                        logger.LogWarning(
+                            "Concurrent duplicate payment identifier detected for invoice {RequestedInvoiceId}, but existing payment {PaymentId} belongs to invoice {ExistingInvoiceId}.",
+                            parameters.InvoiceId, concurrentPayment.Id, concurrentPayment.InvoiceId);
+                        result.ResultObject = null;
+                        result.AddErrorMessage("Payment identifier is already associated with a different invoice.");
+                        return false;
+                    }
+
                     logger.LogWarning(
                         "Concurrent duplicate payment detected for invoice {InvoiceId}. Returning existing payment.",
                         parameters.InvoiceId);
@@ -610,7 +688,8 @@ public class PaymentService(
                 parameters.IdempotencyKey,
                 new PaymentResult
                 {
-                    Success = result.ResultObject.PaymentSuccess
+                    Success = result.ResultObject.PaymentSuccess,
+                    InvoiceId = result.ResultObject.InvoiceId
                 });
         }
 
@@ -632,26 +711,8 @@ public class PaymentService(
         // Check idempotency if key provided
         if (!string.IsNullOrEmpty(idempotencyKey))
         {
-            var cachedResult = await idempotencyService.GetCachedRefundResultAsync(idempotencyKey, cancellationToken);
-            if (cachedResult != null)
+            if (await TryHandleExistingRefundIdempotencyAsync(idempotencyKey, paymentId, expectedInvoiceId: null, result, cancellationToken))
             {
-                logger.LogInformation(
-                    "Returning cached refund result for idempotency key {Key}",
-                    idempotencyKey);
-
-                if (cachedResult.Success)
-                {
-                    result.ResultObject = await GetPaymentByIdempotencyKeyAsync(
-                        idempotencyKey,
-                        cancellationToken,
-                        PaymentType.Refund,
-                        PaymentType.PartialRefund);
-                    result.AddSuccessMessage("Refund already processed (idempotent request).");
-                }
-                else
-                {
-                    result.AddErrorMessage(cachedResult.ErrorMessage ?? "Refund previously failed.");
-                }
                 return result;
             }
         }
@@ -662,6 +723,9 @@ public class PaymentService(
             result.AddErrorMessage("Refund reason is required.");
             return result;
         }
+
+        // Resolve effective store currency BEFORE acquiring locks or opening DB scopes.
+        var effectiveStoreCurrency = await GetEffectiveStoreCurrencyCodeAsync(cancellationToken);
 
         // Serialize concurrent refunds against the same original payment so refundableAmount cannot race
         var refundLock = GetRefundLock(paymentId);
@@ -674,22 +738,8 @@ public class PaymentService(
             // Re-check idempotency and acquire in-flight marker inside the payment lock
             if (!string.IsNullOrEmpty(idempotencyKey))
             {
-                var cachedResult = await idempotencyService.GetCachedRefundResultAsync(idempotencyKey, cancellationToken);
-                if (cachedResult != null)
+                if (await TryHandleExistingRefundIdempotencyAsync(idempotencyKey, paymentId, expectedInvoiceId: null, result, cancellationToken))
                 {
-                    if (cachedResult.Success)
-                    {
-                        result.ResultObject = await GetPaymentByIdempotencyKeyAsync(
-                            idempotencyKey,
-                            cancellationToken,
-                            PaymentType.Refund,
-                            PaymentType.PartialRefund);
-                        result.AddSuccessMessage("Refund already processed (idempotent request).");
-                    }
-                    else
-                    {
-                        result.AddErrorMessage(cachedResult.ErrorMessage ?? "Refund previously failed.");
-                    }
                     return result;
                 }
 
@@ -733,7 +783,7 @@ public class PaymentService(
 
             // Calculate refundable amount using currency-aware rounding
             var paymentCurrency = string.IsNullOrWhiteSpace(originalPayment.CurrencyCode)
-                ? GetEffectiveStoreCurrencyCode()
+                ? effectiveStoreCurrency
                 : originalPayment.CurrencyCode;
             var existingRefunds = _currencyService.Round(
                 originalPayment.Refunds?.Where(r => r.PaymentSuccess).Sum(r => Math.Abs(r.Amount)) ?? 0m,
@@ -842,8 +892,8 @@ public class PaymentService(
 
                     var invoiceCurrency = !string.IsNullOrWhiteSpace(originalPayment.CurrencyCode)
                         ? originalPayment.CurrencyCode
-                        : (invoice?.CurrencyCode ?? GetEffectiveStoreCurrencyCode());
-                    var storeCurrency = invoice?.StoreCurrencyCode ?? GetEffectiveStoreCurrencyCode();
+                        : (invoice?.CurrencyCode ?? effectiveStoreCurrency);
+                    var storeCurrency = invoice?.StoreCurrencyCode ?? effectiveStoreCurrency;
                     var recordedRefundAmount = refundResult.AmountRefunded.HasValue && refundResult.AmountRefunded.Value > 0m
                         ? _currencyService.Round(refundResult.AmountRefunded.Value, invoiceCurrency)
                         : refundAmount;
@@ -1055,7 +1105,7 @@ public class PaymentService(
 
             if (invoice == null)
             {
-                return (Found: false, InvoiceTotal: 0m, CurrencyCode: GetEffectiveStoreCurrencyCode(), Payments: (List<Payment>)[]);
+                return (Found: false, InvoiceTotal: 0m, CurrencyCode: string.Empty, Payments: (List<Payment>)[]);
             }
 
             var payments = await db.Payments
@@ -1236,12 +1286,20 @@ public class PaymentService(
 
         if (!string.IsNullOrWhiteSpace(parameters.IdempotencyKey))
         {
-            var existingByKey = await GetPaymentByIdempotencyKeyAsync(
+            var existingByKey = await GetAnyPaymentByIdempotencyKeyAsync(
                 parameters.IdempotencyKey,
-                cancellationToken,
-                PaymentType.Payment);
+                cancellationToken);
             if (existingByKey != null)
             {
+                if (existingByKey.InvoiceId != parameters.InvoiceId || existingByKey.PaymentType != PaymentType.Payment)
+                {
+                    logger.LogWarning(
+                        "Manual payment idempotency key {Key} is already associated with invoice {ExistingInvoiceId} ({PaymentType}); rejecting for invoice {RequestedInvoiceId}.",
+                        parameters.IdempotencyKey, existingByKey.InvoiceId, existingByKey.PaymentType, parameters.InvoiceId);
+                    result.AddErrorMessage("Idempotency key has already been used for a different invoice.");
+                    return result;
+                }
+
                 result.ResultObject = existingByKey;
                 return result;
             }
@@ -1360,25 +1418,14 @@ public class PaymentService(
             return result;
         }
 
+        // Resolve effective store currency BEFORE acquiring locks or opening DB scopes.
+        var effectiveStoreCurrency = await GetEffectiveStoreCurrencyCodeAsync(cancellationToken);
+
         Payment? originalPayment = null;
         var refundLock = GetRefundLock(paymentId);
         await refundLock.WaitAsync(cancellationToken);
         try
         {
-            if (!string.IsNullOrWhiteSpace(parameters.IdempotencyKey))
-            {
-                var existingRefund = await GetPaymentByIdempotencyKeyAsync(
-                    parameters.IdempotencyKey,
-                    cancellationToken,
-                    PaymentType.Refund,
-                    PaymentType.PartialRefund);
-                if (existingRefund != null)
-                {
-                    result.ResultObject = existingRefund;
-                    return result;
-                }
-            }
-
             using (var readScope = efCoreScopeProvider.CreateScope())
             {
                 originalPayment = await readScope.ExecuteWithContextAsync(async db =>
@@ -1387,6 +1434,32 @@ public class PaymentService(
                         .Include(p => p.Refunds)
                         .FirstOrDefaultAsync(p => p.Id == paymentId, cancellationToken));
                 readScope.Complete();
+            }
+
+            if (!string.IsNullOrWhiteSpace(parameters.IdempotencyKey))
+            {
+                var existingByKey = await GetAnyPaymentByIdempotencyKeyAsync(
+                    parameters.IdempotencyKey,
+                    cancellationToken);
+                if (existingByKey != null)
+                {
+                    var isMatchingRefund =
+                        (existingByKey.PaymentType == PaymentType.Refund || existingByKey.PaymentType == PaymentType.PartialRefund) &&
+                        existingByKey.ParentPaymentId == paymentId &&
+                        (originalPayment == null || existingByKey.InvoiceId == originalPayment.InvoiceId);
+
+                    if (!isMatchingRefund)
+                    {
+                        logger.LogWarning(
+                            "Manual refund idempotency key {Key} is already associated with payment {ExistingParentPaymentId} / invoice {ExistingInvoiceId}; rejecting for payment {RequestedPaymentId}.",
+                            parameters.IdempotencyKey, existingByKey.ParentPaymentId, existingByKey.InvoiceId, paymentId);
+                        result.AddErrorMessage("Idempotency key has already been used for a different payment or invoice.");
+                        return result;
+                    }
+
+                    result.ResultObject = existingByKey;
+                    return result;
+                }
             }
 
             if (originalPayment == null)
@@ -1409,7 +1482,7 @@ public class PaymentService(
 
             // Calculate refundable amount using currency-aware rounding
             var paymentCurrency = string.IsNullOrWhiteSpace(originalPayment.CurrencyCode)
-                ? GetEffectiveStoreCurrencyCode()
+                ? effectiveStoreCurrency
                 : originalPayment.CurrencyCode;
             var roundedAmount = _currencyService.Round(amount, paymentCurrency);
             if (roundedAmount <= 0m)
@@ -1449,8 +1522,8 @@ public class PaymentService(
 
                     var invoiceCurrency = !string.IsNullOrWhiteSpace(originalPayment.CurrencyCode)
                         ? originalPayment.CurrencyCode
-                        : (invoice?.CurrencyCode ?? GetEffectiveStoreCurrencyCode());
-                    var storeCurrency = invoice?.StoreCurrencyCode ?? GetEffectiveStoreCurrencyCode();
+                        : (invoice?.CurrencyCode ?? effectiveStoreCurrency);
+                    var storeCurrency = invoice?.StoreCurrencyCode ?? effectiveStoreCurrency;
 
                     var refundPayment = paymentFactory.CreateManualRefund(
                         originalPayment: originalPayment,
@@ -1529,6 +1602,170 @@ public class PaymentService(
         return await QuerySinglePaymentAsync(
             query => query.Where(p => p.IdempotencyKey == idempotencyKey && paymentTypes.Contains(p.PaymentType)),
             cancellationToken);
+    }
+
+    private async Task<Payment?> GetAnyPaymentByIdempotencyKeyAsync(
+        string idempotencyKey,
+        CancellationToken cancellationToken)
+    {
+        return await QuerySinglePaymentAsync(
+            query => query.Where(p => p.IdempotencyKey == idempotencyKey),
+            cancellationToken);
+    }
+
+    private async Task<Guid?> GetPaymentInvoiceIdAsync(
+        Guid paymentId,
+        CancellationToken cancellationToken)
+    {
+        using var scope = efCoreScopeProvider.CreateScope();
+        var invoiceId = await scope.ExecuteWithContextAsync(async db =>
+            await db.Payments
+                .AsNoTracking()
+                .Where(p => p.Id == paymentId)
+                .Select(p => (Guid?)p.InvoiceId)
+                .FirstOrDefaultAsync(cancellationToken));
+        scope.Complete();
+        return invoiceId;
+    }
+
+    private async Task<bool> TryHandleExistingRefundIdempotencyAsync(
+        string idempotencyKey,
+        Guid paymentId,
+        Guid? expectedInvoiceId,
+        CrudResult<Payment> result,
+        CancellationToken cancellationToken)
+    {
+        var cachedResult = await idempotencyService.GetCachedRefundResultAsync(idempotencyKey, cancellationToken);
+        if (cachedResult != null)
+        {
+            var targetInvoiceId = expectedInvoiceId ?? await GetPaymentInvoiceIdAsync(paymentId, cancellationToken);
+
+            if ((cachedResult.ParentPaymentId.HasValue && cachedResult.ParentPaymentId.Value != paymentId) ||
+                (cachedResult.InvoiceId.HasValue && targetInvoiceId.HasValue && cachedResult.InvoiceId.Value != targetInvoiceId.Value))
+            {
+                logger.LogWarning(
+                    "Refund idempotency key {Key} is already associated with payment {ExistingParentPaymentId} / invoice {ExistingInvoiceId}; rejecting refund for payment {RequestedPaymentId}.",
+                    idempotencyKey, cachedResult.ParentPaymentId, cachedResult.InvoiceId, paymentId);
+                result.AddErrorMessage("Idempotency key has already been used for a different payment or invoice.");
+                return true;
+            }
+
+            var existingRefund = await GetPaymentByIdempotencyKeyAsync(
+                idempotencyKey,
+                cancellationToken,
+                PaymentType.Refund,
+                PaymentType.PartialRefund);
+
+            if (existingRefund != null &&
+                (existingRefund.ParentPaymentId != paymentId ||
+                 (targetInvoiceId.HasValue && existingRefund.InvoiceId != targetInvoiceId.Value)))
+            {
+                logger.LogWarning(
+                    "Refund idempotency key {Key} belongs to payment {ExistingParentPaymentId} / invoice {ExistingInvoiceId}; rejecting refund for payment {RequestedPaymentId}.",
+                    idempotencyKey, existingRefund.ParentPaymentId, existingRefund.InvoiceId, paymentId);
+                result.AddErrorMessage("Idempotency key has already been used for a different payment or invoice.");
+                return true;
+            }
+
+            logger.LogInformation(
+                "Returning cached refund result for idempotency key {Key}",
+                idempotencyKey);
+
+            if (cachedResult.Success)
+            {
+                result.ResultObject = existingRefund;
+                result.AddSuccessMessage("Refund already processed (idempotent request).");
+            }
+            else
+            {
+                result.AddErrorMessage(cachedResult.ErrorMessage ?? "Refund previously failed.");
+            }
+
+            return true;
+        }
+
+        var existingAnyByKey = await GetAnyPaymentByIdempotencyKeyAsync(idempotencyKey, cancellationToken);
+        if (existingAnyByKey != null)
+        {
+            var targetInvoiceId = expectedInvoiceId ?? await GetPaymentInvoiceIdAsync(paymentId, cancellationToken);
+            var isMatchingRefund =
+                (existingAnyByKey.PaymentType == PaymentType.Refund || existingAnyByKey.PaymentType == PaymentType.PartialRefund) &&
+                existingAnyByKey.ParentPaymentId == paymentId &&
+                (!targetInvoiceId.HasValue || existingAnyByKey.InvoiceId == targetInvoiceId.Value);
+
+            if (!isMatchingRefund)
+            {
+                logger.LogWarning(
+                    "Refund idempotency key {Key} is already associated with payment {ExistingParentPaymentId} / invoice {ExistingInvoiceId} ({PaymentType}); rejecting refund for payment {RequestedPaymentId}.",
+                    idempotencyKey, existingAnyByKey.ParentPaymentId, existingAnyByKey.InvoiceId, existingAnyByKey.PaymentType, paymentId);
+                result.AddErrorMessage("Idempotency key has already been used for a different payment or invoice.");
+                return true;
+            }
+
+            result.ResultObject = existingAnyByKey;
+            result.AddSuccessMessage("Refund already processed (idempotent request).");
+            return true;
+        }
+
+        return false;
+    }
+
+    private async Task<string?> CheckInvoicePayableInsideLockAsync(
+        Guid invoiceId,
+        CancellationToken cancellationToken)
+    {
+        using var scope = efCoreScopeProvider.CreateScope();
+        var state = await scope.ExecuteWithContextAsync(async db =>
+        {
+            var invoice = await db.Invoices
+                .AsNoTracking()
+                .Where(i => i.Id == invoiceId)
+                .Select(i => new { i.IsDeleted, i.IsCancelled, i.Total, i.CurrencyCode })
+                .FirstOrDefaultAsync(cancellationToken);
+
+            if (invoice == null)
+            {
+                return (Found: false, IsDeleted: false, IsCancelled: false, Total: 0m, CurrencyCode: string.Empty, Payments: (List<Payment>)[]);
+            }
+
+            var payments = await db.Payments
+                .AsNoTracking()
+                .Where(p => p.InvoiceId == invoiceId && p.PaymentSuccess)
+                .ToListAsync(cancellationToken);
+
+            return (Found: true, invoice.IsDeleted, invoice.IsCancelled, invoice.Total, invoice.CurrencyCode, Payments: payments);
+        });
+        scope.Complete();
+
+        if (!state.Found)
+        {
+            return null;
+        }
+
+        if (state.IsDeleted || state.IsCancelled)
+        {
+            return "Cannot process payment for a cancelled or deleted invoice.";
+        }
+
+        var details = CalculatePaymentStatus(new CalculatePaymentStatusParameters
+        {
+            Payments = state.Payments,
+            InvoiceTotal = state.Total,
+            CurrencyCode = state.CurrencyCode
+        });
+
+        if (details.Status == InvoicePaymentStatus.Refunded)
+        {
+            return "This invoice has been refunded and cannot accept new payments.";
+        }
+
+        if (details.Status == InvoicePaymentStatus.Paid &&
+            (state.Total > 0m || state.Payments.Count > 0))
+        {
+            return "This invoice has already been paid.";
+        }
+
+        return null;
     }
 
     private async Task<Payment?> QuerySinglePaymentAsync(

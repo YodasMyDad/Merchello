@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Runtime.CompilerServices;
 using System.Text.Json;
 using Merchello.Core.Data;
 using Merchello.Core.DataSync.Dtos;
@@ -215,47 +216,131 @@ public class InventoryDataSyncProcessor(
         return result;
     }
 
+    internal int ExportBatchSize { get; set; } = 500;
+
     public async Task<(int ItemCount, IReadOnlyList<string> Headers, List<Dictionary<string, string?>> Rows)> ExportAsync(
         StartDataSyncExportDto request,
         CancellationToken cancellationToken = default)
     {
-        string[] headers = ["Handle", "Title", "SKU", "HS Code", "Location", "Available", "On hand", "Committed"];
+        var headers = BuildExportHeaders();
+        var rows = new List<Dictionary<string, string?>>();
+        var itemCounter = new int[1];
 
-        using var scope = efCoreScopeProvider.CreateScope();
-        var items = await scope.ExecuteWithContextAsync(async db =>
-            await db.ProductWarehouses
-                .AsNoTracking()
-                .Include(pw => pw.Product)
-                    .ThenInclude(p => p.ProductRoot)
-                .Include(pw => pw.Warehouse)
-                .OrderBy(pw => pw.Product.Sku)
-                .Select(pw => new
-                {
-                    Handle = pw.Product.ProductRoot.RootUrl ?? pw.Product.ProductRoot.RootName,
-                    Title = pw.Product.ProductRoot.RootName,
-                    pw.Product.Sku,
-                    pw.Product.HsCode,
-                    WarehouseName = pw.Warehouse.Name,
-                    pw.Stock,
-                    pw.ReservedStock
-                })
-                .ToListAsync(cancellationToken));
-        scope.Complete();
-
-        var rows = items.Select(item => new Dictionary<string, string?>(StringComparer.OrdinalIgnoreCase)
+        await foreach (var row in StreamExportRowsAsync(itemCounter, cancellationToken))
         {
-            ["Handle"] = item.Handle,
-            ["Title"] = item.Title,
-            ["SKU"] = item.Sku,
-            ["HS Code"] = item.HsCode,
-            ["Location"] = item.WarehouseName,
-            ["Available"] = Math.Max(0, item.Stock - item.ReservedStock).ToString(CultureInfo.InvariantCulture),
-            ["On hand"] = item.Stock.ToString(CultureInfo.InvariantCulture),
-            ["Committed"] = item.ReservedStock.ToString(CultureInfo.InvariantCulture)
-        }).ToList();
+            rows.Add((Dictionary<string, string?>)row);
+        }
 
-        return (rows.Count, headers, rows);
+        return (itemCounter[0], headers, rows);
     }
+
+    public async Task<(int ItemCount, int RowCount)> ExportStreamAsync(
+        StartDataSyncExportDto request,
+        Stream outputStream,
+        IDataSyncCsvEngine csvEngine,
+        CancellationToken cancellationToken = default)
+    {
+        var headers = BuildExportHeaders();
+        var itemCounter = new int[1];
+
+        var rowCount = await csvEngine.WriteCsvAsync(
+            outputStream,
+            headers,
+            StreamExportRowsAsync(itemCounter, cancellationToken),
+            sanitizeFormulas: true,
+            cancellationToken);
+
+        return (itemCounter[0], rowCount);
+    }
+
+    private static string[] BuildExportHeaders() =>
+        ["Handle", "Title", "SKU", "HS Code", "Location", "Available", "On hand", "Committed"];
+
+    private async IAsyncEnumerable<IReadOnlyDictionary<string, string?>> StreamExportRowsAsync(
+        int[] itemCounter,
+        [EnumeratorCancellation] CancellationToken cancellationToken)
+    {
+        var batchSize = Math.Max(1, ExportBatchSize);
+        (Guid ProductId, Guid WarehouseId)? lastKey = null;
+
+        while (true)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+
+            List<InventoryExportBatchRow> batch;
+            using (var scope = efCoreScopeProvider.CreateScope())
+            {
+                batch = await scope.ExecuteWithContextAsync(async db =>
+                {
+                    var query = db.ProductWarehouses.AsNoTracking();
+                    if (lastKey.HasValue)
+                    {
+                        var lastProductId = lastKey.Value.ProductId;
+                        var lastWarehouseId = lastKey.Value.WarehouseId;
+                        query = query.Where(pw =>
+                            pw.ProductId.CompareTo(lastProductId) > 0 ||
+                            (pw.ProductId == lastProductId && pw.WarehouseId.CompareTo(lastWarehouseId) > 0));
+                    }
+
+                    return await query
+                        .OrderBy(pw => pw.ProductId)
+                        .ThenBy(pw => pw.WarehouseId)
+                        .Take(batchSize)
+                        .Select(pw => new InventoryExportBatchRow(
+                            pw.ProductId,
+                            pw.WarehouseId,
+                            pw.Product.ProductRoot.RootUrl ?? pw.Product.ProductRoot.RootName,
+                            pw.Product.ProductRoot.RootName,
+                            pw.Product.Sku,
+                            pw.Product.HsCode,
+                            pw.Warehouse.Name,
+                            pw.Stock,
+                            pw.ReservedStock))
+                        .ToListAsync(cancellationToken);
+                });
+                scope.Complete();
+            }
+
+            if (batch.Count == 0)
+            {
+                yield break;
+            }
+
+            foreach (var item in batch)
+            {
+                itemCounter[0]++;
+                yield return new Dictionary<string, string?>(StringComparer.OrdinalIgnoreCase)
+                {
+                    ["Handle"] = item.Handle,
+                    ["Title"] = item.Title,
+                    ["SKU"] = item.Sku,
+                    ["HS Code"] = item.HsCode,
+                    ["Location"] = item.WarehouseName,
+                    ["Available"] = Math.Max(0, item.Stock - item.ReservedStock).ToString(CultureInfo.InvariantCulture),
+                    ["On hand"] = item.Stock.ToString(CultureInfo.InvariantCulture),
+                    ["Committed"] = item.ReservedStock.ToString(CultureInfo.InvariantCulture)
+                };
+            }
+
+            var tail = batch[^1];
+            lastKey = (tail.ProductId, tail.WarehouseId);
+            if (batch.Count < batchSize)
+            {
+                yield break;
+            }
+        }
+    }
+
+    private sealed record InventoryExportBatchRow(
+        Guid ProductId,
+        Guid WarehouseId,
+        string? Handle,
+        string? Title,
+        string? Sku,
+        string? HsCode,
+        string? WarehouseName,
+        int Stock,
+        int ReservedStock);
 
     private static Guid ResolveWarehouseId(
         string? locationName,

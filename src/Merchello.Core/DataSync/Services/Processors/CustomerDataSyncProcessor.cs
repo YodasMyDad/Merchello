@@ -1,3 +1,4 @@
+using System.Runtime.CompilerServices;
 using System.Text.Json;
 using Merchello.Core.Customers.Factories;
 using Merchello.Core.Customers.Models;
@@ -286,77 +287,146 @@ public class CustomerDataSyncProcessor(
         return result;
     }
 
+    internal int ExportBatchSize { get; set; } = 500;
+
     public async Task<(int ItemCount, IReadOnlyList<string> Headers, List<Dictionary<string, string?>> Rows)> ExportAsync(
         StartDataSyncExportDto request,
         CancellationToken cancellationToken = default)
     {
-        string[] headers =
-        [
-            "Customer ID", "First Name", "Last Name", "Email", "Phone",
-            "Accepts Email Marketing", "Tax Exempt", "Tags", "Note",
-            "Default Address Company", "Default Address Address1", "Default Address Address2",
-            "Default Address City", "Default Address Province Code", "Default Address Country Code",
-            "Default Address Zip", "Default Address Phone"
-        ];
+        var headers = BuildExportHeaders();
+        var rows = new List<Dictionary<string, string?>>();
+        var itemCounter = new int[1];
 
-        List<Customer> customers;
-        Dictionary<Guid, CustomerAddress> defaultAddresses;
-
-        using (var scope = efCoreScopeProvider.CreateScope())
+        await foreach (var row in StreamExportRowsAsync(itemCounter, cancellationToken))
         {
-            (customers, defaultAddresses) = await scope.ExecuteWithContextAsync(async db =>
+            rows.Add((Dictionary<string, string?>)row);
+        }
+
+        return (itemCounter[0], headers, rows);
+    }
+
+    public async Task<(int ItemCount, int RowCount)> ExportStreamAsync(
+        StartDataSyncExportDto request,
+        Stream outputStream,
+        IDataSyncCsvEngine csvEngine,
+        CancellationToken cancellationToken = default)
+    {
+        var headers = BuildExportHeaders();
+        var itemCounter = new int[1];
+
+        var rowCount = await csvEngine.WriteCsvAsync(
+            outputStream,
+            headers,
+            StreamExportRowsAsync(itemCounter, cancellationToken),
+            sanitizeFormulas: true,
+            cancellationToken);
+
+        return (itemCounter[0], rowCount);
+    }
+
+    private static string[] BuildExportHeaders() =>
+    [
+        "Customer ID", "First Name", "Last Name", "Email", "Phone",
+        "Accepts Email Marketing", "Tax Exempt", "Tags", "Note",
+        "Default Address Company", "Default Address Address1", "Default Address Address2",
+        "Default Address City", "Default Address Province Code", "Default Address Country Code",
+        "Default Address Zip", "Default Address Phone"
+    ];
+
+    private async IAsyncEnumerable<IReadOnlyDictionary<string, string?>> StreamExportRowsAsync(
+        int[] itemCounter,
+        [EnumeratorCancellation] CancellationToken cancellationToken)
+    {
+        var batchSize = Math.Max(1, ExportBatchSize);
+        Guid? lastId = null;
+
+        while (true)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+
+            List<Customer> customers;
+            Dictionary<Guid, CustomerAddress> defaultAddresses;
+
+            using (var scope = efCoreScopeProvider.CreateScope())
             {
-                var list = await db.Customers.AsNoTracking()
-                    .OrderBy(c => c.Email)
-                    .ToListAsync(cancellationToken);
-
-                var addrs = await db.CustomerAddresses.AsNoTracking()
-                    .OrderByDescending(a => a.IsDefault)
-                    .ThenByDescending(a => a.DateUpdated)
-                    .ToListAsync(cancellationToken);
-
-                var addrMap = new Dictionary<Guid, CustomerAddress>();
-                foreach (var a in addrs)
+                (customers, defaultAddresses) = await scope.ExecuteWithContextAsync(async db =>
                 {
-                    addrMap.TryAdd(a.CustomerId, a);
-                }
+                    var query = db.Customers.AsNoTracking();
+                    if (lastId.HasValue)
+                    {
+                        var cursor = lastId.Value;
+                        query = query.Where(c => c.Id.CompareTo(cursor) > 0);
+                    }
 
-                return (list, addrMap);
-            });
-            scope.Complete();
-        }
+                    var batch = await query
+                        .OrderBy(c => c.Id)
+                        .Take(batchSize)
+                        .ToListAsync(cancellationToken);
 
-        var rows = new List<Dictionary<string, string?>>(customers.Count);
-        foreach (var c in customers)
-        {
-            defaultAddresses.TryGetValue(c.Id, out var addr);
-            var externalId = c.ExtendedData.TryGetValue(ShopifyCustomerIdKey, out var extObj)
-                ? extObj.UnwrapJsonElement()?.ToString()
-                : c.Id.ToString();
+                    if (batch.Count == 0)
+                    {
+                        return (batch, new Dictionary<Guid, CustomerAddress>());
+                    }
 
-            rows.Add(new Dictionary<string, string?>(StringComparer.OrdinalIgnoreCase)
+                    var customerIds = batch.Select(c => c.Id).ToList();
+                    var addrs = await db.CustomerAddresses.AsNoTracking()
+                        .Where(a => customerIds.Contains(a.CustomerId))
+                        .OrderByDescending(a => a.IsDefault)
+                        .ThenByDescending(a => a.DateUpdated)
+                        .ToListAsync(cancellationToken);
+
+                    var addrMap = new Dictionary<Guid, CustomerAddress>();
+                    foreach (var a in addrs)
+                    {
+                        addrMap.TryAdd(a.CustomerId, a);
+                    }
+
+                    return (batch, addrMap);
+                });
+                scope.Complete();
+            }
+
+            if (customers.Count == 0)
             {
-                ["Customer ID"] = externalId,
-                ["First Name"] = c.FirstName,
-                ["Last Name"] = c.LastName,
-                ["Email"] = c.Email,
-                ["Phone"] = c.Phone,
-                ["Accepts Email Marketing"] = c.AcceptsMarketing ? "yes" : "no",
-                ["Tax Exempt"] = c.TaxExempt ? "yes" : "no",
-                ["Tags"] = string.Join(", ", c.Tags),
-                ["Note"] = c.Notes,
-                ["Default Address Company"] = addr?.Company,
-                ["Default Address Address1"] = addr?.AddressOne,
-                ["Default Address Address2"] = addr?.AddressTwo,
-                ["Default Address City"] = addr?.TownCity,
-                ["Default Address Province Code"] = addr?.CountyStateCode ?? addr?.CountyState,
-                ["Default Address Country Code"] = addr?.CountryCode,
-                ["Default Address Zip"] = addr?.PostalCode,
-                ["Default Address Phone"] = addr?.Phone
-            });
-        }
+                yield break;
+            }
 
-        return (customers.Count, headers, rows);
+            foreach (var c in customers)
+            {
+                itemCounter[0]++;
+                defaultAddresses.TryGetValue(c.Id, out var addr);
+                var externalId = c.ExtendedData.TryGetValue(ShopifyCustomerIdKey, out var extObj)
+                    ? extObj.UnwrapJsonElement()?.ToString()
+                    : c.Id.ToString();
+
+                yield return new Dictionary<string, string?>(StringComparer.OrdinalIgnoreCase)
+                {
+                    ["Customer ID"] = externalId,
+                    ["First Name"] = c.FirstName,
+                    ["Last Name"] = c.LastName,
+                    ["Email"] = c.Email,
+                    ["Phone"] = c.Phone,
+                    ["Accepts Email Marketing"] = c.AcceptsMarketing ? "yes" : "no",
+                    ["Tax Exempt"] = c.TaxExempt ? "yes" : "no",
+                    ["Tags"] = string.Join(", ", c.Tags),
+                    ["Note"] = c.Notes,
+                    ["Default Address Company"] = addr?.Company,
+                    ["Default Address Address1"] = addr?.AddressOne,
+                    ["Default Address Address2"] = addr?.AddressTwo,
+                    ["Default Address City"] = addr?.TownCity,
+                    ["Default Address Province Code"] = addr?.CountyStateCode ?? addr?.CountyState,
+                    ["Default Address Country Code"] = addr?.CountryCode,
+                    ["Default Address Zip"] = addr?.PostalCode,
+                    ["Default Address Phone"] = addr?.Phone
+                };
+            }
+
+            lastId = customers[^1].Id;
+            if (customers.Count < batchSize)
+            {
+                yield break;
+            }
+        }
     }
 
     private int AddCustomerAddresses(

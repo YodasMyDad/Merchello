@@ -849,6 +849,7 @@ public class DataSyncService(
                 foreach (var chunk in createdInvoiceIds.Chunk(100))
                 {
                     var invoices = await db.Invoices
+                        .AsSplitQuery()
                         .Include(i => i.Orders!)
                             .ThenInclude(o => o.LineItems)
                         .Include(i => i.Orders!)
@@ -1700,22 +1701,26 @@ public class DataSyncService(
             SourceAdapterAlias = run.SourceAdapterAlias
         };
 
-        var (itemCount, headers, rows) = await processor.ExportAsync(exportReq, ct);
         var suggestedName = $"merchello-{run.EntityType.ToString().ToLowerInvariant()}-export-{DateTime.UtcNow:yyyyMMddHHmmss}.csv";
         var (fileName, filePath, stream) = await artifactService.CreateArtifactAsync("exports", suggestedName, ct);
-        await using (stream)
+        int itemCount;
+        int rowCount;
+        try
         {
-            await csvEngine.WriteCsvAsync(
-                stream,
-                headers,
-                rows.Select(r => (IReadOnlyDictionary<string, string?>)r),
-                sanitizeFormulas: true,
-                ct);
+            await using (stream)
+            {
+                (itemCount, rowCount) = await processor.ExportStreamAsync(exportReq, stream, csvEngine, ct);
+            }
+        }
+        catch
+        {
+            await artifactService.DeleteIfExistsAsync(filePath, CancellationToken.None);
+            throw;
         }
 
         var summary = new DataSyncRunSummaryDto
         {
-            VerificationMessage = $"Exported {itemCount} {run.EntityType.ToString().ToLowerInvariant()} ({rows.Count} CSV rows)."
+            VerificationMessage = $"Exported {itemCount} {run.EntityType.ToString().ToLowerInvariant()} ({rowCount} CSV rows)."
         };
 
         using (var saveScope = efCoreScopeProvider.CreateScope())

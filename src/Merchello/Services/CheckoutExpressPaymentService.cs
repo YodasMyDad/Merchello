@@ -810,6 +810,40 @@ public class CheckoutExpressPaymentService(
             }
 
             var payment = paymentResult.ResultObject;
+            if (payment.InvoiceId != invoice.Id)
+            {
+                logger.LogError(
+                    "Recorded express payment {PaymentId} belongs to invoice {ActualInvoiceId} rather than expected invoice {ExpectedInvoiceId}.",
+                    payment.Id,
+                    payment.InvoiceId,
+                    invoice.Id);
+
+                return CheckoutApiResult.Ok(new ExpressCheckoutResponseDto
+                {
+                    Success = false,
+                    InvoiceId = invoice.Id,
+                    ErrorMessage = "Payment could not be verified for this order. Please contact support."
+                });
+            }
+
+            var postExpressPaymentStatus = await paymentService.GetInvoicePaymentStatusAsync(invoice.Id, cancellationToken);
+            if (postExpressPaymentStatus != InvoicePaymentStatus.Paid)
+            {
+                logger.LogWarning(
+                    "Express checkout payment {PaymentId} for invoice {InvoiceId} did not settle full invoice total (Status={Status}, Recorded={Amount}, InvoiceTotal={InvoiceTotal}).",
+                    payment.Id,
+                    invoice.Id,
+                    postExpressPaymentStatus,
+                    payment.Amount,
+                    invoice.Total);
+
+                return CheckoutApiResult.Ok(new ExpressCheckoutResponseDto
+                {
+                    Success = false,
+                    InvoiceId = invoice.Id,
+                    ErrorMessage = "Payment did not cover the order total. Please contact support."
+                });
+            }
 
             logger.LogInformation(
                 "Express checkout completed for invoice {InvoiceId}, PaymentId: {PaymentId}, TransactionId: {TransactionId}",
@@ -877,6 +911,7 @@ public class CheckoutExpressPaymentService(
             : existingSession.ShippingAddress;
 
         var estimatedShipping = 0m;
+        var taxableShipping = 0m;
         var tempSession = new CheckoutSession
         {
             BasketId = basket.Id,
@@ -900,16 +935,11 @@ public class CheckoutExpressPaymentService(
             estimatedShipping = ShippingAutoSelector.CalculateCombinedTotal(
                 groupingResult.Groups,
                 shippingSelections);
+            taxableShipping = await CalculateTaxableShippingStoreTotalAsync(
+                groupingResult.Groups,
+                shippingSelections,
+                cancellationToken);
         }
-
-        await checkoutService.CalculateBasketAsync(
-            new CalculateBasketParameters
-            {
-                Basket = basket,
-                CountryCode = shippingAddress.CountryCode ?? countryCode,
-                ShippingAmountOverride = estimatedShipping
-            },
-            cancellationToken);
 
         var currencyCtx = await storefrontContextService.GetCurrencyContextAsync(cancellationToken);
         if (currencyCtx != null && !string.IsNullOrWhiteSpace(currencyCtx.CurrencyCode))
@@ -922,7 +952,25 @@ public class CheckoutExpressPaymentService(
             }, cancellationToken);
         }
 
-        var amounts = await GetPresentmentAmountsAsync(basket, cancellationToken);
+        var resolvedCountryCode = shippingAddress.CountryCode ?? countryCode;
+        var resolvedRegionCode = shippingAddress.CountyState?.RegionCode;
+
+        await checkoutService.CalculateBasketAsync(
+            new CalculateBasketParameters
+            {
+                Basket = basket,
+                CountryCode = resolvedCountryCode,
+                RegionCode = resolvedRegionCode,
+                ShippingAmountOverride = estimatedShipping,
+                TaxableShippingAmountOverride = taxableShipping
+            },
+            cancellationToken);
+
+        var amounts = await GetPresentmentAmountsAsync(
+            basket,
+            cancellationToken,
+            fallbackShippingCountryCode: resolvedCountryCode,
+            fallbackShippingRegionCode: resolvedRegionCode);
 
         var config = new ExpressCheckoutConfigDto
         {
@@ -1112,16 +1160,6 @@ public class CheckoutExpressPaymentService(
                 cancellationToken);
         }
 
-        await checkoutService.CalculateBasketAsync(
-            new CalculateBasketParameters
-            {
-                Basket = basket,
-                CountryCode = shippingAddress.CountryCode ?? countryCode,
-                ShippingAmountOverride = estimatedShipping,
-                TaxableShippingAmountOverride = taxableShipping
-            },
-            cancellationToken);
-
         var currencyCtx2 = await storefrontContextService.GetCurrencyContextAsync(cancellationToken);
         if (currencyCtx2 != null && !string.IsNullOrWhiteSpace(currencyCtx2.CurrencyCode))
         {
@@ -1132,6 +1170,17 @@ public class CheckoutExpressPaymentService(
                 CurrencySymbol = currencyCtx2.CurrencySymbol
             }, cancellationToken);
         }
+
+        await checkoutService.CalculateBasketAsync(
+            new CalculateBasketParameters
+            {
+                Basket = basket,
+                CountryCode = shippingAddress.CountryCode ?? countryCode,
+                RegionCode = shippingAddress.CountyState?.RegionCode,
+                ShippingAmountOverride = estimatedShipping,
+                TaxableShippingAmountOverride = taxableShipping
+            },
+            cancellationToken);
 
         var storeCurrency = await GetEffectiveStoreCurrencyCodeAsync(cancellationToken);
         var presentmentCurrency = !string.IsNullOrWhiteSpace(currencyCtx2?.CurrencyCode)
@@ -1792,7 +1841,11 @@ public class CheckoutExpressPaymentService(
     }
 
     private async Task<(decimal Total, decimal SubTotal, decimal Shipping, decimal Tax, string Currency, int DecimalPlaces)>
-        GetPresentmentAmountsAsync(Basket basket, CancellationToken cancellationToken)
+        GetPresentmentAmountsAsync(
+            Basket basket,
+            CancellationToken cancellationToken,
+            string? fallbackShippingCountryCode = null,
+            string? fallbackShippingRegionCode = null)
     {
         var currencyCtx = await storefrontContextService.GetCurrencyContextAsync(cancellationToken);
         var presentmentCurrency = currencyCtx.CurrencyCode;
@@ -1813,12 +1866,20 @@ public class CheckoutExpressPaymentService(
             pricingRate = pricingQuote.Rate;
         }
 
+        var taxableShippingStore = Math.Clamp(basket.TaxableShipping ?? basket.Shipping, 0m, basket.Shipping);
+        var shippingCountryCode = !string.IsNullOrWhiteSpace(basket.ShippingAddress?.CountryCode)
+            ? basket.ShippingAddress.CountryCode
+            : fallbackShippingCountryCode;
+        var shippingRegionCode = !string.IsNullOrWhiteSpace(basket.ShippingAddress?.CountyState?.RegionCode)
+            ? basket.ShippingAddress.CountyState.RegionCode
+            : fallbackShippingRegionCode;
+
         var (subTotal, _, shipping, tax, total) = await CalculateInvoiceParityPresentmentTotalsAsync(
             basket,
             basket.Shipping,
-            basket.Shipping,
-            basket.ShippingAddress?.CountryCode,
-            basket.ShippingAddress?.CountyState?.RegionCode,
+            taxableShippingStore,
+            shippingCountryCode,
+            shippingRegionCode,
             presentmentCurrency,
             storeCurrency,
             pricingRate,

@@ -736,6 +736,7 @@ public class CustomerService(
                 .AsNoTracking()
                 .Where(c => c.TagsJson != null && c.TagsJson != "")
                 .Select(c => c.TagsJson!)
+                .Distinct()
                 .ToListAsync(ct);
 
             var uniqueTags = new HashSet<string>(StringComparer.OrdinalIgnoreCase);

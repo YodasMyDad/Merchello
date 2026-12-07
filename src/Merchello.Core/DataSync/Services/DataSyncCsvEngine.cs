@@ -424,6 +424,48 @@ public partial class DataSyncCsvEngine : IDataSyncCsvEngine
         await writer.FlushAsync(cancellationToken);
     }
 
+    public async Task<int> WriteCsvAsync(
+        Stream output,
+        IReadOnlyList<string> headers,
+        IAsyncEnumerable<IReadOnlyDictionary<string, string?>> rows,
+        bool sanitizeFormulas = true,
+        CancellationToken cancellationToken = default)
+    {
+        await using var writer = new StreamWriter(output, new UTF8Encoding(encoderShouldEmitUTF8Identifier: true), bufferSize: 16384, leaveOpen: true);
+
+        await writer.WriteLineAsync(string.Join(',', headers.Select(h => FormatCsvCell(h, sanitizeFormulas))));
+
+        var sb = new StringBuilder(512);
+        var rowCount = 0;
+        await foreach (var row in rows.WithCancellation(cancellationToken))
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            sb.Clear();
+
+            for (var i = 0; i < headers.Count; i++)
+            {
+                if (i > 0)
+                {
+                    sb.Append(',');
+                }
+
+                row.TryGetValue(headers[i], out var value);
+                sb.Append(FormatCsvCell(value, sanitizeFormulas));
+            }
+
+            await writer.WriteLineAsync(sb.ToString());
+            rowCount++;
+
+            if (rowCount % 500 == 0)
+            {
+                await writer.FlushAsync(cancellationToken);
+            }
+        }
+
+        await writer.FlushAsync(cancellationToken);
+        return rowCount;
+    }
+
     public string FormatCsvCell(string? value, bool sanitizeFormulas = true)
     {
         if (string.IsNullOrEmpty(value))

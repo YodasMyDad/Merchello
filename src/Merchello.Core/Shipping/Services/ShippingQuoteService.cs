@@ -53,23 +53,6 @@ public class ShippingQuoteService(
         return runtime.Merchello.StoreCurrencyCode;
     }
 
-    private string GetStoreCurrencyCodeSync()
-    {
-        if (_storeSettingsService == null)
-        {
-            return _settings.StoreCurrencyCode;
-        }
-
-        try
-        {
-            return _storeSettingsService.GetRuntimeSettings().Merchello.StoreCurrencyCode;
-        }
-        catch
-        {
-            return _settings.StoreCurrencyCode;
-        }
-    }
-
     public async Task<IReadOnlyCollection<ShippingRateQuote>> GetQuotesAsync(
         Basket basket,
         string countryCode,
@@ -305,7 +288,7 @@ public class ShippingQuoteService(
             destination = $"{destination}-{postalCode}";
         }
 
-        var currency = string.IsNullOrWhiteSpace(currencyCode) ? GetStoreCurrencyCodeSync() : currencyCode;
+        var currency = string.IsNullOrWhiteSpace(currencyCode) ? _settings.StoreCurrencyCode : currencyCode;
 
         // Hash the product and addon IDs to keep key under HybridCache's 1024 char limit
         var contentHash = Convert.ToHexString(
@@ -427,6 +410,10 @@ public class ShippingQuoteService(
 
         var configByWarehouse = configs.ToDictionary(c => c.WarehouseId);
 
+        var fallbackStoreCurrency = string.IsNullOrWhiteSpace(request.CurrencyCode)
+            ? await GetStoreCurrencyCodeAsync(cancellationToken)
+            : request.CurrencyCode;
+
         // Filter and apply markup to each service level
         List<ShippingServiceLevel> filteredLevels = [];
         foreach (var sl in quote.ServiceLevels)
@@ -462,9 +449,7 @@ public class ShippingQuoteService(
                 var markedUpCost = Math.Max(0m, sl.TotalCost * (1m + (markup / 100m)));
                 var roundingCurrency = !string.IsNullOrWhiteSpace(sl.CurrencyCode)
                     ? sl.CurrencyCode
-                    : !string.IsNullOrWhiteSpace(request.CurrencyCode)
-                        ? request.CurrencyCode
-                        : GetStoreCurrencyCodeSync();
+                    : fallbackStoreCurrency;
                 filteredLevels.Add(new ShippingServiceLevel
                 {
                     ServiceCode = sl.ServiceCode,

@@ -375,7 +375,8 @@ public class CheckoutDiscountService(
             discount,
             calculationResult,
             isAutomatic: false,
-            discountCode: discount.Code);
+            discountCode: discount.Code,
+            storeCurrencyCode: context.CurrencyCode);
 
         if (errors.Count > 0)
         {
@@ -581,7 +582,8 @@ public class CheckoutDiscountService(
                 discount,
                 cappedResult,
                 isAutomatic,
-                code);
+                code,
+                baseContext.CurrencyCode);
             if (addErrors.Count > 0)
             {
                 result.AddWarningMessage(addErrors.First());
@@ -921,7 +923,8 @@ public class CheckoutDiscountService(
         Discount discount,
         DiscountCalculationResult calculationResult,
         bool isAutomatic,
-        string? discountCode)
+        string? discountCode,
+        string storeCurrencyCode)
     {
         var lineItemsById = basket.LineItems
             .Where(li => li.LineItemType is LineItemType.Product or LineItemType.Custom or LineItemType.Addon)
@@ -972,7 +975,7 @@ public class CheckoutDiscountService(
                     LineItems = basket.LineItems,
                     Amount = amount,
                     DiscountValueType = lineItemDiscountType,
-                    CurrencyCode = GetEffectiveStoreCurrencyCodeSync(),
+                    CurrencyCode = storeCurrencyCode,
                     LinkedSku = basketLineItem.Sku,
                     ParentLineItemId = basketLineItem.Id,
                     Name = discount.Name,
@@ -1001,7 +1004,7 @@ public class CheckoutDiscountService(
                 LineItems = basket.LineItems,
                 Amount = amount,
                 DiscountValueType = lineItemDiscountType,
-                CurrencyCode = GetEffectiveStoreCurrencyCodeSync(),
+                CurrencyCode = storeCurrencyCode,
                 LinkedSku = null,
                 Name = discount.Name,
                 Reason = isAutomatic ? "Automatic discount" : discountCode,
@@ -1320,26 +1323,6 @@ public class CheckoutDiscountService(
         try
         {
             var runtime = await storeSettingsService.GetRuntimeSettingsAsync(ct);
-            return string.IsNullOrWhiteSpace(runtime.Merchello.StoreCurrencyCode)
-                ? _settings.StoreCurrencyCode
-                : runtime.Merchello.StoreCurrencyCode;
-        }
-        catch
-        {
-            return _settings.StoreCurrencyCode;
-        }
-    }
-
-    private string GetEffectiveStoreCurrencyCodeSync()
-    {
-        if (storeSettingsService == null)
-        {
-            return _settings.StoreCurrencyCode;
-        }
-
-        try
-        {
-            var runtime = storeSettingsService.GetRuntimeSettings();
             return string.IsNullOrWhiteSpace(runtime.Merchello.StoreCurrencyCode)
                 ? _settings.StoreCurrencyCode
                 : runtime.Merchello.StoreCurrencyCode;

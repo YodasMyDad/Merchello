@@ -16,6 +16,12 @@ public class ProductFeedsPublicController(
     [Produces("application/xml")]
     public async Task<IActionResult> GetProductsFeed(string slug, CancellationToken ct)
     {
+        var filePath = await productFeedService.GetProductsXmlFilePathAsync(slug, ct);
+        if (!string.IsNullOrWhiteSpace(filePath) && System.IO.File.Exists(filePath))
+        {
+            return PhysicalFile(filePath, "application/xml; charset=utf-8");
+        }
+
         var xml = await productFeedService.GetProductsXmlAsync(slug, ct);
         if (string.IsNullOrWhiteSpace(xml))
         {
@@ -29,6 +35,12 @@ public class ProductFeedsPublicController(
     [Produces("application/xml")]
     public async Task<IActionResult> GetPromotionsFeed(string slug, CancellationToken ct)
     {
+        var filePath = await productFeedService.GetPromotionsXmlFilePathAsync(slug, ct);
+        if (!string.IsNullOrWhiteSpace(filePath) && System.IO.File.Exists(filePath))
+        {
+            return PhysicalFile(filePath, "application/xml; charset=utf-8");
+        }
+
         var xml = await productFeedService.GetPromotionsXmlAsync(slug, ct);
         if (string.IsNullOrWhiteSpace(xml))
         {

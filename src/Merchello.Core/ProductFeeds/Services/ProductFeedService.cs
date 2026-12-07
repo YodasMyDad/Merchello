@@ -1,5 +1,6 @@
 using System.Security.Cryptography;
 using System.Globalization;
+using System.Text;
 using System.Text.Json;
 using System.Xml.Linq;
 using Merchello.Core.Caching.Services.Interfaces;
@@ -35,6 +36,9 @@ public class ProductFeedService(
     private const int FeedSlugMaxLength = 200;
     private const int FeedSlugPrefixLength = 8;
     private const int FeedSlugCreateMaxAttempts = 10;
+    private const long MaxInlineDbFallbackBytes = 1024 * 1024; // 1 MB cap for inline DB fallback snapshots
+
+    internal string FeedArtifactDirectory { get; set; } = Path.Combine(Path.GetTempPath(), "merchello", "product-feeds");
 
     private static readonly char[] SlugPrefixAlphabet = "abcdefghijklmnopqrstuvwxyz0123456789".ToCharArray();
 
@@ -296,6 +300,8 @@ public class ProductFeedService(
 
         await InvalidateFeedCacheAsync(id, cancellationToken);
         await InvalidateAutoDiscountMerchantIdsCacheAsync(cancellationToken);
+        CleanupFeedArtifacts(id, "products", keepFilePath: null);
+        CleanupFeedArtifacts(id, "promotions", keepFilePath: null);
         result.ResultObject = true;
         return result;
     }
@@ -319,8 +325,16 @@ public class ProductFeedService(
 
         try
         {
-            var productResult = await productFeedGenerator.GenerateAsync(feed, cancellationToken);
+            var (productResult, productsFilePath, productFileBytes) = await GenerateProductsArtifactAsync(feed, cancellationToken);
             var promotionResult = await promotionFeedGenerator.GenerateAsync(feed, productResult, cancellationToken);
+            if (!string.IsNullOrWhiteSpace(promotionResult.Xml))
+            {
+                await WriteTextArtifactAtomicallyAsync(feed.Id, "promotions", promotionResult.Xml, cancellationToken);
+            }
+
+            var inlineProductXml = productFileBytes <= MaxInlineDbFallbackBytes
+                ? await File.ReadAllTextAsync(productsFilePath, Encoding.UTF8, cancellationToken)
+                : null;
             var generatedAtUtc = DateTime.UtcNow;
 
             using (var writeScope = efCoreScopeProvider.CreateScope())
@@ -333,7 +347,11 @@ public class ProductFeedService(
                         return false;
                     }
 
-                    tracked.LastSuccessfulProductFeedXml = productResult.Xml;
+                    if (inlineProductXml != null)
+                    {
+                        tracked.LastSuccessfulProductFeedXml = inlineProductXml;
+                    }
+
                     tracked.LastSuccessfulPromotionsFeedXml = promotionResult.Xml;
                     tracked.LastGeneratedUtc = generatedAtUtc;
                     tracked.LastGenerationError = null;
@@ -640,7 +658,7 @@ public class ProductFeedService(
         }
     }
 
-    public async Task<string?> GetProductsXmlAsync(string slug, CancellationToken cancellationToken = default)
+    public async Task<string?> GetProductsXmlFilePathAsync(string slug, CancellationToken cancellationToken = default)
     {
         var feed = await GetFeedBySlugAsync(slug, cancellationToken);
         if (feed == null || !feed.IsEnabled)
@@ -648,37 +666,76 @@ public class ProductFeedService(
             return null;
         }
 
-        var cacheKey = BuildCacheKey(feed.Id, "products");
+        var cacheKey = BuildCacheKey(feed.Id, "products-file");
         var cacheTag = BuildCacheTag(feed.Id);
 
-        var xml = await cacheService.GetOrCreateAsync<string?>(
+        var filePath = await cacheService.GetOrCreateAsync<string?>(
             cacheKey,
-            async ct => await GenerateProductsWithFallbackAsync(feed.Id, ct),
+            async ct => await GenerateProductsFileWithFallbackAsync(feed.Id, ct),
             ttl: TimeSpan.FromHours(1),
             tags: [cacheTag],
             cancellationToken: cancellationToken);
 
+        if (!string.IsNullOrWhiteSpace(filePath) && File.Exists(filePath))
+        {
+            return filePath;
+        }
+
+        // File was purged externally (e.g., temp directory cleanup); regenerate once
+        await cacheService.RemoveAsync(cacheKey, cancellationToken);
+        filePath = await GenerateProductsFileWithFallbackAsync(feed.Id, cancellationToken);
+        return !string.IsNullOrWhiteSpace(filePath) && File.Exists(filePath) ? filePath : null;
+    }
+
+    public async Task<string?> GetPromotionsXmlFilePathAsync(string slug, CancellationToken cancellationToken = default)
+    {
+        var feed = await GetFeedBySlugAsync(slug, cancellationToken);
+        if (feed == null || !feed.IsEnabled)
+        {
+            return null;
+        }
+
+        var cacheKey = BuildCacheKey(feed.Id, "promotions-file");
+        var cacheTag = BuildCacheTag(feed.Id);
+
+        var filePath = await cacheService.GetOrCreateAsync<string?>(
+            cacheKey,
+            async ct => await GeneratePromotionsFileWithFallbackAsync(feed.Id, ct),
+            ttl: TimeSpan.FromHours(1),
+            tags: [cacheTag],
+            cancellationToken: cancellationToken);
+
+        if (!string.IsNullOrWhiteSpace(filePath) && File.Exists(filePath))
+        {
+            return filePath;
+        }
+
+        await cacheService.RemoveAsync(cacheKey, cancellationToken);
+        filePath = await GeneratePromotionsFileWithFallbackAsync(feed.Id, cancellationToken);
+        return !string.IsNullOrWhiteSpace(filePath) && File.Exists(filePath) ? filePath : null;
+    }
+
+    public async Task<string?> GetProductsXmlAsync(string slug, CancellationToken cancellationToken = default)
+    {
+        var filePath = await GetProductsXmlFilePathAsync(slug, cancellationToken);
+        if (string.IsNullOrWhiteSpace(filePath) || !File.Exists(filePath))
+        {
+            return null;
+        }
+
+        var xml = await File.ReadAllTextAsync(filePath, Encoding.UTF8, cancellationToken);
         return string.IsNullOrWhiteSpace(xml) ? null : xml;
     }
 
     public async Task<string?> GetPromotionsXmlAsync(string slug, CancellationToken cancellationToken = default)
     {
-        var feed = await GetFeedBySlugAsync(slug, cancellationToken);
-        if (feed == null || !feed.IsEnabled)
+        var filePath = await GetPromotionsXmlFilePathAsync(slug, cancellationToken);
+        if (string.IsNullOrWhiteSpace(filePath) || !File.Exists(filePath))
         {
             return null;
         }
 
-        var cacheKey = BuildCacheKey(feed.Id, "promotions");
-        var cacheTag = BuildCacheTag(feed.Id);
-
-        var xml = await cacheService.GetOrCreateAsync<string?>(
-            cacheKey,
-            async ct => await GeneratePromotionsWithFallbackAsync(feed.Id, ct),
-            ttl: TimeSpan.FromHours(1),
-            tags: [cacheTag],
-            cancellationToken: cancellationToken);
-
+        var xml = await File.ReadAllTextAsync(filePath, Encoding.UTF8, cancellationToken);
         return string.IsNullOrWhiteSpace(xml) ? null : xml;
     }
 
@@ -703,7 +760,7 @@ public class ProductFeedService(
         return Task.FromResult(resolvers);
     }
 
-    private async Task<string?> GenerateProductsWithFallbackAsync(Guid feedId, CancellationToken cancellationToken)
+    private async Task<string?> GenerateProductsFileWithFallbackAsync(Guid feedId, CancellationToken cancellationToken)
     {
         ProductFeed? feed;
         using (var readScope = efCoreScopeProvider.CreateScope())
@@ -722,7 +779,10 @@ public class ProductFeedService(
 
         try
         {
-            var productResult = await productFeedGenerator.GenerateAsync(feed, cancellationToken);
+            var (_, filePath, fileBytes) = await GenerateProductsArtifactAsync(feed, cancellationToken);
+            var inlineProductXml = fileBytes <= MaxInlineDbFallbackBytes
+                ? await File.ReadAllTextAsync(filePath, Encoding.UTF8, cancellationToken)
+                : null;
             var generatedAtUtc = DateTime.UtcNow;
 
             using (var writeScope = efCoreScopeProvider.CreateScope())
@@ -735,7 +795,11 @@ public class ProductFeedService(
                         return false;
                     }
 
-                    tracked.LastSuccessfulProductFeedXml = productResult.Xml;
+                    if (inlineProductXml != null)
+                    {
+                        tracked.LastSuccessfulProductFeedXml = inlineProductXml;
+                    }
+
                     tracked.LastGeneratedUtc = generatedAtUtc;
                     tracked.LastGenerationError = null;
                     tracked.DateUpdated = generatedAtUtc;
@@ -745,7 +809,7 @@ public class ProductFeedService(
                 writeScope.Complete();
             }
 
-            return string.IsNullOrWhiteSpace(productResult.Xml) ? null : productResult.Xml;
+            return filePath;
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
@@ -755,13 +819,23 @@ public class ProductFeedService(
         {
             logger.LogError(ex, "Product feed generation failed for feed {FeedId}", feedId);
             await PersistGenerationErrorAsync(feedId, TruncateError(ex.Message));
-            return string.IsNullOrWhiteSpace(feed.LastSuccessfulProductFeedXml)
-                ? null
-                : feed.LastSuccessfulProductFeedXml;
+
+            var latestFile = FindLatestArtifactFile(feedId, "products");
+            if (latestFile != null)
+            {
+                return latestFile;
+            }
+
+            if (!string.IsNullOrWhiteSpace(feed.LastSuccessfulProductFeedXml))
+            {
+                return await WriteTextArtifactAtomicallyAsync(feedId, "products", feed.LastSuccessfulProductFeedXml, CancellationToken.None);
+            }
+
+            return null;
         }
     }
 
-    private async Task<string?> GeneratePromotionsWithFallbackAsync(Guid feedId, CancellationToken cancellationToken)
+    private async Task<string?> GeneratePromotionsFileWithFallbackAsync(Guid feedId, CancellationToken cancellationToken)
     {
         ProductFeed? feed;
         using (var readScope = efCoreScopeProvider.CreateScope())
@@ -780,8 +854,14 @@ public class ProductFeedService(
 
         try
         {
-            var productResult = await productFeedGenerator.GenerateAsync(feed, cancellationToken);
+            var (productResult, productsFilePath, productFileBytes) = await GenerateProductsArtifactAsync(feed, cancellationToken);
             var promotionResult = await promotionFeedGenerator.GenerateAsync(feed, productResult, cancellationToken);
+            var promotionsFilePath = !string.IsNullOrWhiteSpace(promotionResult.Xml)
+                ? await WriteTextArtifactAtomicallyAsync(feed.Id, "promotions", promotionResult.Xml, cancellationToken)
+                : null;
+            var inlineProductXml = productFileBytes <= MaxInlineDbFallbackBytes
+                ? await File.ReadAllTextAsync(productsFilePath, Encoding.UTF8, cancellationToken)
+                : null;
             var generatedAtUtc = DateTime.UtcNow;
 
             using (var writeScope = efCoreScopeProvider.CreateScope())
@@ -794,7 +874,11 @@ public class ProductFeedService(
                         return false;
                     }
 
-                    tracked.LastSuccessfulProductFeedXml = productResult.Xml;
+                    if (inlineProductXml != null)
+                    {
+                        tracked.LastSuccessfulProductFeedXml = inlineProductXml;
+                    }
+
                     tracked.LastSuccessfulPromotionsFeedXml = promotionResult.Xml;
                     tracked.LastGeneratedUtc = generatedAtUtc;
                     tracked.LastGenerationError = null;
@@ -805,7 +889,7 @@ public class ProductFeedService(
                 writeScope.Complete();
             }
 
-            return string.IsNullOrWhiteSpace(promotionResult.Xml) ? null : promotionResult.Xml;
+            return promotionsFilePath;
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
@@ -815,9 +899,149 @@ public class ProductFeedService(
         {
             logger.LogError(ex, "Promotion feed generation failed for feed {FeedId}", feedId);
             await PersistGenerationErrorAsync(feedId, TruncateError(ex.Message));
-            return string.IsNullOrWhiteSpace(feed.LastSuccessfulPromotionsFeedXml)
-                ? null
-                : feed.LastSuccessfulPromotionsFeedXml;
+
+            var latestFile = FindLatestArtifactFile(feedId, "promotions");
+            if (latestFile != null)
+            {
+                return latestFile;
+            }
+
+            if (!string.IsNullOrWhiteSpace(feed.LastSuccessfulPromotionsFeedXml))
+            {
+                return await WriteTextArtifactAtomicallyAsync(feedId, "promotions", feed.LastSuccessfulPromotionsFeedXml, CancellationToken.None);
+            }
+
+            return null;
+        }
+    }
+
+    private async Task<(ProductFeedGenerationResult Result, string FilePath, long FileBytes)> GenerateProductsArtifactAsync(
+        ProductFeed feed,
+        CancellationToken cancellationToken)
+    {
+        Directory.CreateDirectory(FeedArtifactDirectory);
+        var finalPath = BuildVersionedArtifactPath(feed.Id, "products");
+        var tempPath = $"{finalPath}.{Guid.NewGuid():N}.tmp";
+
+        try
+        {
+            ProductFeedGenerationResult generationResult;
+            long fileBytes;
+            await using (var fs = new FileStream(tempPath, FileMode.Create, FileAccess.Write, FileShare.None, bufferSize: 65536, useAsync: true))
+            {
+                generationResult = await productFeedGenerator.GenerateToStreamAsync(feed, fs, cancellationToken);
+                await fs.FlushAsync(cancellationToken);
+                fileBytes = fs.Length;
+            }
+
+            File.Move(tempPath, finalPath, overwrite: true);
+            CleanupFeedArtifacts(feed.Id, "products", keepFilePath: finalPath);
+            return (generationResult, finalPath, fileBytes);
+        }
+        catch
+        {
+            TryDeleteFile(tempPath);
+            throw;
+        }
+    }
+
+    private async Task<string> WriteTextArtifactAtomicallyAsync(
+        Guid feedId,
+        string kind,
+        string xmlContent,
+        CancellationToken cancellationToken)
+    {
+        Directory.CreateDirectory(FeedArtifactDirectory);
+        var finalPath = BuildVersionedArtifactPath(feedId, kind);
+        var tempPath = $"{finalPath}.{Guid.NewGuid():N}.tmp";
+
+        try
+        {
+            await File.WriteAllTextAsync(tempPath, xmlContent, new UTF8Encoding(encoderShouldEmitUTF8Identifier: false), cancellationToken);
+            File.Move(tempPath, finalPath, overwrite: true);
+            CleanupFeedArtifacts(feedId, kind, keepFilePath: finalPath);
+            return finalPath;
+        }
+        catch
+        {
+            TryDeleteFile(tempPath);
+            throw;
+        }
+    }
+
+    private string BuildVersionedArtifactPath(Guid feedId, string kind) =>
+        Path.Combine(FeedArtifactDirectory, $"{feedId:N}-{kind}-{DateTime.UtcNow.Ticks:D19}-{Guid.NewGuid():N}.xml");
+
+    private string? FindLatestArtifactFile(Guid feedId, string kind)
+    {
+        if (!Directory.Exists(FeedArtifactDirectory))
+        {
+            return null;
+        }
+
+        try
+        {
+            return Directory
+                .EnumerateFiles(FeedArtifactDirectory, $"{feedId:N}-{kind}-*.xml")
+                .OrderByDescending(Path.GetFileName, StringComparer.Ordinal)
+                .FirstOrDefault();
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
+    private static readonly TimeSpan SupersededArtifactRetention = TimeSpan.FromMinutes(5);
+
+    private void CleanupFeedArtifacts(Guid feedId, string kind, string? keepFilePath)
+    {
+        if (!Directory.Exists(FeedArtifactDirectory))
+        {
+            return;
+        }
+
+        try
+        {
+            var deleteBeforeUtc = DateTime.UtcNow - SupersededArtifactRetention;
+            foreach (var file in Directory.EnumerateFiles(FeedArtifactDirectory, $"{feedId:N}-{kind}-*.xml"))
+            {
+                if (!string.IsNullOrEmpty(keepFilePath))
+                {
+                    if (string.Equals(file, keepFilePath, StringComparison.OrdinalIgnoreCase))
+                    {
+                        continue;
+                    }
+
+                    // Retain recently superseded artifacts briefly so concurrent PhysicalFile responses
+                    // that received the previous path from cache never race with immediate deletion.
+                    if (File.GetLastWriteTimeUtc(file) > deleteBeforeUtc)
+                    {
+                        continue;
+                    }
+                }
+
+                TryDeleteFile(file);
+            }
+        }
+        catch
+        {
+            // Best-effort cleanup of superseded feed artifacts; active readers may hold a file lock on Windows.
+        }
+    }
+
+    private static void TryDeleteFile(string path)
+    {
+        try
+        {
+            if (File.Exists(path))
+            {
+                File.Delete(path);
+            }
+        }
+        catch
+        {
+            // Ignore transient sharing violations on superseded temp/feed files.
         }
     }
 

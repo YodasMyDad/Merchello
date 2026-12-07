@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Runtime.CompilerServices;
 using Merchello.Core.Accounting.Factories;
 using Merchello.Core.Accounting.Models;
 using Merchello.Core.Accounting.Services.Parameters;
@@ -628,119 +629,206 @@ public class OrderDataSyncProcessor(
         return result;
     }
 
+    internal int ExportBatchSize { get; set; } = 500;
+
     public async Task<(int ItemCount, IReadOnlyList<string> Headers, List<Dictionary<string, string?>> Rows)> ExportAsync(
         StartDataSyncExportDto request,
         CancellationToken cancellationToken = default)
     {
-        string[] headers =
-        [
-            "Name", "Email", "Created at", "Financial Status", "Fulfillment Status", "Cancelled at",
-            "Currency", "Subtotal", "Shipping", "Taxes", "Total", "Discount Amount", "Refunded Amount",
-            "Payment Method", "Shipping Method", "Tracking Number", "Tracking Company",
-            "Lineitem quantity", "Lineitem name", "Lineitem price", "Lineitem sku",
-            "Billing Name", "Billing Address1", "Billing City", "Billing Province", "Billing Country", "Billing Zip",
-            "Shipping Name", "Shipping Address1", "Shipping City", "Shipping Province", "Shipping Country", "Shipping Zip",
-            "Source"
-        ];
-
-        List<Invoice> invoices;
-        using (var scope = efCoreScopeProvider.CreateScope())
-        {
-            invoices = await scope.ExecuteWithContextAsync(async db =>
-                await db.Invoices.AsNoTracking()
-                    .Include(i => i.Orders!)
-                        .ThenInclude(o => o.LineItems)
-                    .Include(i => i.Orders!)
-                        .ThenInclude(o => o.Shipments)
-                    .Include(i => i.Payments)
-                    .OrderByDescending(i => i.DateCreated)
-                    .ToListAsync(cancellationToken));
-            scope.Complete();
-        }
-
+        var headers = BuildExportHeaders();
         var rows = new List<Dictionary<string, string?>>();
-        foreach (var inv in invoices)
+        var itemCount = 0;
+
+        await foreach (var inv in StreamInvoicesForExportAsync(cancellationToken))
         {
-            var primaryOrder = inv.Orders?.FirstOrDefault();
-            var productLines = inv.Orders?
-                .SelectMany(o => o.LineItems ?? [])
-                .Where(li => li.LineItemType is LineItemType.Product or LineItemType.Custom)
-                .ToList() ?? [];
-
-            var paidTotal = inv.Payments?.Where(p => p.PaymentSuccess && p.Amount > 0).Sum(p => p.Amount) ?? 0m;
-            var refundedTotal = inv.Payments?.Where(p => p.PaymentSuccess && p.Amount < 0).Sum(p => Math.Abs(p.Amount)) ?? 0m;
-            var financialStatus = refundedTotal >= inv.Total && inv.Total > 0 ? "refunded"
-                : refundedTotal > 0 ? "partially_refunded"
-                : paidTotal >= inv.Total ? "paid"
-                : paidTotal > 0 ? "partially_paid"
-                : "pending";
-
-            var fulfillmentStatus = primaryOrder?.Status switch
+            itemCount++;
+            foreach (var row in MapInvoiceExportRows(inv))
             {
-                OrderStatus.Completed or OrderStatus.Shipped => "fulfilled",
-                OrderStatus.PartiallyShipped => "partial",
-                _ => "unfulfilled"
-            };
-
-            var firstShipment = primaryOrder?.Shipments?.FirstOrDefault();
-            var firstPayment = inv.Payments?.FirstOrDefault(p => p.PaymentSuccess && p.Amount > 0);
-            var shippingTotal = inv.Orders?.Sum(o => o.ShippingCost) ?? 0m;
-            var rowCount = Math.Max(1, productLines.Count);
-
-            for (var i = 0; i < rowCount; i++)
-            {
-                var row = new Dictionary<string, string?>(StringComparer.OrdinalIgnoreCase)
-                {
-                    ["Name"] = inv.InvoiceNumber
-                };
-
-                if (i == 0)
-                {
-                    row["Email"] = inv.BillingAddress?.Email;
-                    row["Created at"] = inv.DateCreated.ToString("O", CultureInfo.InvariantCulture);
-                    row["Financial Status"] = financialStatus;
-                    row["Fulfillment Status"] = fulfillmentStatus;
-                    row["Cancelled at"] = inv.DateCancelled?.ToString("O", CultureInfo.InvariantCulture);
-                    row["Currency"] = inv.CurrencyCode;
-                    row["Subtotal"] = inv.AdjustedSubTotal.ToString("0.00", CultureInfo.InvariantCulture);
-                    row["Shipping"] = shippingTotal.ToString("0.00", CultureInfo.InvariantCulture);
-                    row["Taxes"] = inv.Tax.ToString("0.00", CultureInfo.InvariantCulture);
-                    row["Total"] = inv.Total.ToString("0.00", CultureInfo.InvariantCulture);
-                    row["Discount Amount"] = inv.Discount.ToString("0.00", CultureInfo.InvariantCulture);
-                    row["Refunded Amount"] = refundedTotal.ToString("0.00", CultureInfo.InvariantCulture);
-                    row["Payment Method"] = firstPayment?.PaymentMethod;
-                    row["Shipping Method"] = primaryOrder?.ShippingServiceName;
-                    row["Tracking Number"] = firstShipment?.TrackingNumber;
-                    row["Tracking Company"] = firstShipment?.Carrier;
-                    row["Billing Name"] = inv.BillingAddress?.Name;
-                    row["Billing Address1"] = inv.BillingAddress?.AddressOne;
-                    row["Billing City"] = inv.BillingAddress?.TownCity;
-                    row["Billing Province"] = inv.BillingAddress?.CountyState?.RegionCode ?? inv.BillingAddress?.CountyState?.Name;
-                    row["Billing Country"] = inv.BillingAddress?.CountryCode;
-                    row["Billing Zip"] = inv.BillingAddress?.PostalCode;
-                    row["Shipping Name"] = inv.ShippingAddress?.Name;
-                    row["Shipping Address1"] = inv.ShippingAddress?.AddressOne;
-                    row["Shipping City"] = inv.ShippingAddress?.TownCity;
-                    row["Shipping Province"] = inv.ShippingAddress?.CountyState?.RegionCode ?? inv.ShippingAddress?.CountyState?.Name;
-                    row["Shipping Country"] = inv.ShippingAddress?.CountryCode;
-                    row["Shipping Zip"] = inv.ShippingAddress?.PostalCode;
-                    row["Source"] = inv.Channel;
-                }
-
-                if (i < productLines.Count)
-                {
-                    var li = productLines[i];
-                    row["Lineitem quantity"] = li.Quantity.ToString(CultureInfo.InvariantCulture);
-                    row["Lineitem name"] = li.Name;
-                    row["Lineitem price"] = li.Amount.ToString("0.00", CultureInfo.InvariantCulture);
-                    row["Lineitem sku"] = li.Sku;
-                }
-
                 rows.Add(row);
             }
         }
 
-        return (invoices.Count, headers, rows);
+        return (itemCount, headers, rows);
+    }
+
+    public async Task<(int ItemCount, int RowCount)> ExportStreamAsync(
+        StartDataSyncExportDto request,
+        Stream outputStream,
+        IDataSyncCsvEngine csvEngine,
+        CancellationToken cancellationToken = default)
+    {
+        var headers = BuildExportHeaders();
+        var itemCounter = new int[1];
+
+        var rowCount = await csvEngine.WriteCsvAsync(
+            outputStream,
+            headers,
+            StreamExportRowsAsync(itemCounter, cancellationToken),
+            sanitizeFormulas: true,
+            cancellationToken);
+
+        return (itemCounter[0], rowCount);
+    }
+
+    private static string[] BuildExportHeaders() =>
+    [
+        "Name", "Email", "Created at", "Financial Status", "Fulfillment Status", "Cancelled at",
+        "Currency", "Subtotal", "Shipping", "Taxes", "Total", "Discount Amount", "Refunded Amount",
+        "Payment Method", "Shipping Method", "Tracking Number", "Tracking Company",
+        "Lineitem quantity", "Lineitem name", "Lineitem price", "Lineitem sku",
+        "Billing Name", "Billing Address1", "Billing City", "Billing Province", "Billing Country", "Billing Zip",
+        "Shipping Name", "Shipping Address1", "Shipping City", "Shipping Province", "Shipping Country", "Shipping Zip",
+        "Source"
+    ];
+
+    private async IAsyncEnumerable<IReadOnlyDictionary<string, string?>> StreamExportRowsAsync(
+        int[] itemCounter,
+        [EnumeratorCancellation] CancellationToken cancellationToken)
+    {
+        await foreach (var inv in StreamInvoicesForExportAsync(cancellationToken))
+        {
+            itemCounter[0]++;
+            foreach (var row in MapInvoiceExportRows(inv))
+            {
+                yield return row;
+            }
+        }
+    }
+
+    private async IAsyncEnumerable<Invoice> StreamInvoicesForExportAsync(
+        [EnumeratorCancellation] CancellationToken cancellationToken)
+    {
+        var batchSize = Math.Max(1, ExportBatchSize);
+        Guid? lastId = null;
+
+        while (true)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+
+            List<Invoice> batch;
+            using (var scope = efCoreScopeProvider.CreateScope())
+            {
+                batch = await scope.ExecuteWithContextAsync(async db =>
+                {
+                    var query = db.Invoices.AsNoTracking()
+                        .Include(i => i.Orders!)
+                            .ThenInclude(o => o.LineItems)
+                        .Include(i => i.Orders!)
+                            .ThenInclude(o => o.Shipments)
+                        .Include(i => i.Payments)
+                        .AsSplitQuery();
+
+                    if (lastId.HasValue)
+                    {
+                        var cursor = lastId.Value;
+                        query = query.Where(i => i.Id.CompareTo(cursor) > 0);
+                    }
+
+                    return await query
+                        .OrderBy(i => i.Id)
+                        .Take(batchSize)
+                        .ToListAsync(cancellationToken);
+                });
+                scope.Complete();
+            }
+
+            if (batch.Count == 0)
+            {
+                yield break;
+            }
+
+            foreach (var inv in batch)
+            {
+                yield return inv;
+            }
+
+            lastId = batch[^1].Id;
+            if (batch.Count < batchSize)
+            {
+                yield break;
+            }
+        }
+    }
+
+    private static IEnumerable<Dictionary<string, string?>> MapInvoiceExportRows(Invoice inv)
+    {
+        var primaryOrder = inv.Orders?.FirstOrDefault();
+        var productLines = inv.Orders?
+            .SelectMany(o => o.LineItems ?? [])
+            .Where(li => li.LineItemType is LineItemType.Product or LineItemType.Custom)
+            .ToList() ?? [];
+
+        var paidTotal = inv.Payments?.Where(p => p.PaymentSuccess && p.Amount > 0).Sum(p => p.Amount) ?? 0m;
+        var refundedTotal = inv.Payments?.Where(p => p.PaymentSuccess && p.Amount < 0).Sum(p => Math.Abs(p.Amount)) ?? 0m;
+        var financialStatus = refundedTotal >= inv.Total && inv.Total > 0 ? "refunded"
+            : refundedTotal > 0 ? "partially_refunded"
+            : paidTotal >= inv.Total ? "paid"
+            : paidTotal > 0 ? "partially_paid"
+            : "pending";
+
+        var fulfillmentStatus = primaryOrder?.Status switch
+        {
+            OrderStatus.Completed or OrderStatus.Shipped => "fulfilled",
+            OrderStatus.PartiallyShipped => "partial",
+            _ => "unfulfilled"
+        };
+
+        var firstShipment = primaryOrder?.Shipments?.FirstOrDefault();
+        var firstPayment = inv.Payments?.FirstOrDefault(p => p.PaymentSuccess && p.Amount > 0);
+        var shippingTotal = inv.Orders?.Sum(o => o.ShippingCost) ?? 0m;
+        var rowCount = Math.Max(1, productLines.Count);
+
+        for (var i = 0; i < rowCount; i++)
+        {
+            var row = new Dictionary<string, string?>(StringComparer.OrdinalIgnoreCase)
+            {
+                ["Name"] = inv.InvoiceNumber
+            };
+
+            if (i == 0)
+            {
+                row["Email"] = inv.BillingAddress?.Email;
+                row["Created at"] = inv.DateCreated.ToString("O", CultureInfo.InvariantCulture);
+                row["Financial Status"] = financialStatus;
+                row["Fulfillment Status"] = fulfillmentStatus;
+                row["Cancelled at"] = inv.DateCancelled?.ToString("O", CultureInfo.InvariantCulture);
+                row["Currency"] = inv.CurrencyCode;
+                row["Subtotal"] = inv.AdjustedSubTotal.ToString("0.00", CultureInfo.InvariantCulture);
+                row["Shipping"] = shippingTotal.ToString("0.00", CultureInfo.InvariantCulture);
+                row["Taxes"] = inv.Tax.ToString("0.00", CultureInfo.InvariantCulture);
+                row["Total"] = inv.Total.ToString("0.00", CultureInfo.InvariantCulture);
+                row["Discount Amount"] = inv.Discount.ToString("0.00", CultureInfo.InvariantCulture);
+                row["Refunded Amount"] = refundedTotal.ToString("0.00", CultureInfo.InvariantCulture);
+                row["Payment Method"] = firstPayment?.PaymentMethod;
+                row["Shipping Method"] = primaryOrder?.ShippingServiceName;
+                row["Tracking Number"] = firstShipment?.TrackingNumber;
+                row["Tracking Company"] = firstShipment?.Carrier;
+                row["Billing Name"] = inv.BillingAddress?.Name;
+                row["Billing Address1"] = inv.BillingAddress?.AddressOne;
+                row["Billing City"] = inv.BillingAddress?.TownCity;
+                row["Billing Province"] = inv.BillingAddress?.CountyState?.RegionCode ?? inv.BillingAddress?.CountyState?.Name;
+                row["Billing Country"] = inv.BillingAddress?.CountryCode;
+                row["Billing Zip"] = inv.BillingAddress?.PostalCode;
+                row["Shipping Name"] = inv.ShippingAddress?.Name;
+                row["Shipping Address1"] = inv.ShippingAddress?.AddressOne;
+                row["Shipping City"] = inv.ShippingAddress?.TownCity;
+                row["Shipping Province"] = inv.ShippingAddress?.CountyState?.RegionCode ?? inv.ShippingAddress?.CountyState?.Name;
+                row["Shipping Country"] = inv.ShippingAddress?.CountryCode;
+                row["Shipping Zip"] = inv.ShippingAddress?.PostalCode;
+                row["Source"] = inv.Channel;
+            }
+
+            if (i < productLines.Count)
+            {
+                var li = productLines[i];
+                row["Lineitem quantity"] = li.Quantity.ToString(CultureInfo.InvariantCulture);
+                row["Lineitem name"] = li.Name;
+                row["Lineitem price"] = li.Amount.ToString("0.00", CultureInfo.InvariantCulture);
+                row["Lineitem sku"] = li.Sku;
+            }
+
+            yield return row;
+        }
     }
 
     private List<Payment> BuildHistoricalPayments(

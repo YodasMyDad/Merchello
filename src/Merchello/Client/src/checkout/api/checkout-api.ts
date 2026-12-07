@@ -461,6 +461,7 @@ export class CheckoutApiClient {
       providerAlias: string;
       methodAlias?: string | null;
       formData: Record<string, string>;
+      idempotencyKey?: string;
     },
     signal?: AbortSignal,
   ): Promise<ProcessPaymentResultDto> {

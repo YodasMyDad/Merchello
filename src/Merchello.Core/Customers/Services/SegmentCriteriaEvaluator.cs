@@ -480,8 +480,12 @@ public class SegmentCriteriaEvaluator(
             // Fast path: tag-only criteria do not need invoice aggregate LEFT JOINs
             if (tagCriteria.Count > 0 && nonTagCriteria.Criteria.Count == 0)
             {
-                var tagOnlyCandidates = await db.Customers
-                    .AsNoTracking()
+                var tagOnlyQuery = ApplyCoarseTagPreFilter(
+                    db.Customers.AsNoTracking(),
+                    tagCriteria,
+                    criteriaSet.MatchMode);
+
+                var tagOnlyCandidates = await tagOnlyQuery
                     .OrderBy(c => c.DateCreated)
                     .ThenBy(c => c.Id)
                     .Select(c => new CustomerWithMetrics
@@ -520,8 +524,12 @@ public class SegmentCriteriaEvaluator(
                         .Select(c => new { c.Id, c.DateCreated })
                         .ToListAsync(ct);
 
-                    var tagCandidates = await db.Customers
-                        .AsNoTracking()
+                    var tagCandidateQuery = ApplyCoarseTagPreFilter(
+                        db.Customers.AsNoTracking(),
+                        tagCriteria,
+                        SegmentMatchMode.Any);
+
+                    var tagCandidates = await tagCandidateQuery
                         .Select(c => new CustomerWithMetrics
                         {
                             Id = c.Id,
@@ -563,7 +571,12 @@ public class SegmentCriteriaEvaluator(
                     return new PaginatedList<Guid>(unionIds, unionCount, page, pageSize);
                 }
 
-                var candidates = await filteredQuery
+                var preFilteredCandidatesQuery = ApplyCoarseTagPreFilter(
+                    filteredQuery,
+                    tagCriteria,
+                    SegmentMatchMode.All);
+
+                var candidates = await preFilteredCandidatesQuery
                     .OrderBy(c => c.DateCreated)
                     .ThenBy(c => c.Id)
                     .Select(c => new CustomerWithMetrics
@@ -624,8 +637,12 @@ public class SegmentCriteriaEvaluator(
             // Fast path: tag-only criteria do not need invoice aggregate LEFT JOINs
             if (tagCriteria.Count > 0 && nonTagCriteria.Criteria.Count == 0)
             {
-                var tagOnlyCandidates = await db.Customers
-                    .AsNoTracking()
+                var tagOnlyQuery = ApplyCoarseTagPreFilter(
+                    db.Customers.AsNoTracking(),
+                    tagCriteria,
+                    criteriaSet.MatchMode);
+
+                var tagOnlyCandidates = await tagOnlyQuery
                     .Select(c => new CustomerWithMetrics { Id = c.Id, TagsJson = c.TagsJson })
                     .ToListAsync(ct);
 
@@ -649,8 +666,12 @@ public class SegmentCriteriaEvaluator(
             {
                 var nonTagMatches = await filteredQuery.Select(c => c.Id).ToListAsync(ct);
 
-                var tagCandidates = await db.Customers
-                    .AsNoTracking()
+                var tagCandidateQuery = ApplyCoarseTagPreFilter(
+                    db.Customers.AsNoTracking(),
+                    tagCriteria,
+                    SegmentMatchMode.Any);
+
+                var tagCandidates = await tagCandidateQuery
                     .Select(c => new CustomerWithMetrics { Id = c.Id, TagsJson = c.TagsJson })
                     .ToListAsync(ct);
 
@@ -666,7 +687,12 @@ public class SegmentCriteriaEvaluator(
                 return nonTagMatches.Union(tagMatches).Count();
             }
 
-            var candidates = await filteredQuery
+            var preFilteredCountQuery = ApplyCoarseTagPreFilter(
+                filteredQuery,
+                tagCriteria,
+                SegmentMatchMode.All);
+
+            var candidates = await preFilteredCountQuery
                 .Select(c => new CustomerWithMetrics { Id = c.Id, TagsJson = c.TagsJson })
                 .ToListAsync(ct);
             foreach (var c in candidates)
@@ -821,6 +847,110 @@ public class SegmentCriteriaEvaluator(
         {
             return [];
         }
+    }
+
+    private static IQueryable<Customer> ApplyCoarseTagPreFilter(
+        IQueryable<Customer> query,
+        List<SegmentCriteria> tagCriteria,
+        SegmentMatchMode matchMode)
+        => ApplyCoarseTagPreFilterCore(query, c => c.TagsJson, tagCriteria, matchMode);
+
+    private static IQueryable<CustomerWithMetrics> ApplyCoarseTagPreFilter(
+        IQueryable<CustomerWithMetrics> query,
+        List<SegmentCriteria> tagCriteria,
+        SegmentMatchMode matchMode)
+        => ApplyCoarseTagPreFilterCore(query, c => c.TagsJson, tagCriteria, matchMode);
+
+    /// <summary>
+    /// Applies a coarse SQL pre-filter over <c>TagsJson</c> for positive tag criteria
+    /// (<see cref="SegmentCriteriaOperator.Contains"/> and <see cref="SegmentCriteriaOperator.IsNotEmpty"/>)
+    /// using <c>ToLower().Contains(...)</c> so matching remains case-insensitive on both SQLite and SQL Server.
+    /// Exact JSON array tag equality is still enforced in memory via <see cref="ApplyTagCriteria"/>.
+    /// </summary>
+    private static IQueryable<T> ApplyCoarseTagPreFilterCore<T>(
+        IQueryable<T> query,
+        Expression<Func<T, string?>> tagsJsonSelector,
+        List<SegmentCriteria> tagCriteria,
+        SegmentMatchMode matchMode)
+    {
+        if (tagCriteria.Count == 0)
+        {
+            return query;
+        }
+
+        var param = tagsJsonSelector.Parameters[0];
+        var tagsJsonExpr = tagsJsonSelector.Body;
+        var toLowerMethod = typeof(string).GetMethod(nameof(string.ToLower), Type.EmptyTypes)!;
+        var containsMethod = typeof(string).GetMethod(nameof(string.Contains), [typeof(string)])!;
+        var nullConst = Expression.Constant(null, typeof(string));
+        var emptyConst = Expression.Constant(string.Empty, typeof(string));
+        var emptyArrayConst = Expression.Constant("[]", typeof(string));
+
+        Expression? BuildPositiveSqlPredicate(SegmentCriteria criterion)
+        {
+            if (criterion.Operator == SegmentCriteriaOperator.Contains)
+            {
+                var rawTag = criterion.Value.UnwrapJsonElement()?.ToString();
+                if (string.IsNullOrWhiteSpace(rawTag))
+                {
+                    return null;
+                }
+
+                // Skip coarse SQL pre-filter if the tag contains characters that System.Text.Json
+                // may escape as \uXXXX in TagsJson (e.g., quotes, backslashes, <, >, &, +, non-ASCII).
+                if (rawTag.Any(ch => ch > 127 || ch is '"' or '\\' or '<' or '>' or '&' or '+'))
+                {
+                    return null;
+                }
+
+                var loweredTag = Expression.Constant(rawTag.ToLowerInvariant(), typeof(string));
+                var notNull = Expression.NotEqual(tagsJsonExpr, nullConst);
+                var loweredCol = Expression.Call(tagsJsonExpr, toLowerMethod);
+                var containsCall = Expression.Call(loweredCol, containsMethod, loweredTag);
+                return Expression.AndAlso(notNull, containsCall);
+            }
+
+            if (criterion.Operator == SegmentCriteriaOperator.IsNotEmpty)
+            {
+                var notNull = Expression.NotEqual(tagsJsonExpr, nullConst);
+                var notEmpty = Expression.NotEqual(tagsJsonExpr, emptyConst);
+                var notEmptyArray = Expression.NotEqual(tagsJsonExpr, emptyArrayConst);
+                return Expression.AndAlso(Expression.AndAlso(notNull, notEmpty), notEmptyArray);
+            }
+
+            return null;
+        }
+
+        if (matchMode == SegmentMatchMode.All)
+        {
+            foreach (var criterion in tagCriteria)
+            {
+                var predicate = BuildPositiveSqlPredicate(criterion);
+                if (predicate != null)
+                {
+                    query = query.Where(Expression.Lambda<Func<T, bool>>(predicate, param));
+                }
+            }
+
+            return query;
+        }
+
+        // MatchMode.Any: only pre-filter when EVERY criterion in the OR group has a safe positive SQL pre-filter
+        Expression? combined = null;
+        foreach (var criterion in tagCriteria)
+        {
+            var predicate = BuildPositiveSqlPredicate(criterion);
+            if (predicate == null)
+            {
+                return query;
+            }
+
+            combined = combined == null ? predicate : Expression.OrElse(combined, predicate);
+        }
+
+        return combined != null
+            ? query.Where(Expression.Lambda<Func<T, bool>>(combined, param))
+            : query;
     }
 
     private static List<CustomerWithMetrics> ApplyTagCriteria(
