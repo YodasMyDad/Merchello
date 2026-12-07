@@ -3,6 +3,7 @@ using Merchello.Core.Caching.Models;
 using Merchello.Core.Checkout;
 using Merchello.Core.Checkout.Models;
 using Merchello.Core.Data;
+using Merchello.Core.DataSync;
 using Merchello.Core.Email;
 using Merchello.Core.ExchangeRates.Models;
 using Merchello.Core.ProductFeeds;
@@ -61,6 +62,8 @@ internal static partial class MerchelloBuilderExtensions
         builder.Services.Configure<ProductFeedSettings>(builder.Config.GetSection("Merchello:ProductFeeds"));
         // Product import/export sync settings (worker interval, retention, file/image limits)
         builder.Services.Configure<ProductSyncSettings>(builder.Config.GetSection("Merchello:ProductSync"));
+        // Unified store migration & data sync settings
+        builder.Services.Configure<DataSyncSettings>(builder.Config.GetSection("Merchello:DataSync"));
         // Outbound webhook delivery settings (retries, timeouts)
         builder.Services.Configure<WebhookSettings>(builder.Config.GetSection("Merchello:Webhooks"));
         builder.Services.PostConfigure<WebhookSettings>(options =>

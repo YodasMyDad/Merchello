@@ -1084,7 +1084,7 @@ public class ProductSyncService(
             productRootId = existingRoot.Id;
         }
 
-        var variantOptions = BuildVariantOptions(rows, optionTypeMap);
+        var variantOptions = BuildVariantOptions(rows, optionTypeMap, existingRoot);
         List<SaveProductOptionDto> addonOptions;
         if (run.Profile == ProductSyncProfile.ShopifyStrict)
         {
@@ -1197,11 +1197,11 @@ public class ProductSyncService(
 
             var variantName = BuildVariantName(row, safeTitle);
             var sku = Normalize(row[ShopifyCsvSchema.VariantSku]);
-            var gtin = Normalize(row[ShopifyCsvSchema.VariantBarcode]);
+            var gtin = Normalize(row[ShopifyCsvSchema.VariantBarcode]) ?? Normalize(row[ShopifyCsvSchema.VariantBarcodes]);
             var price = ParseDecimal(row[ShopifyCsvSchema.VariantPrice]);
             var compareAt = ParseDecimal(row[ShopifyCsvSchema.VariantCompareAtPrice]);
             var cost = ParseDecimal(row[ShopifyCsvSchema.CostPerItem]);
-            var published = ParsePublished(row[ShopifyCsvSchema.Published], fallback: true);
+            var published = ParsePublished(row[ShopifyCsvSchema.Published], fallback: publishedDefault);
 
             var resolvedPrice = price ?? variant.Price;
             var isOnSale = compareAt.HasValue && compareAt.Value > resolvedPrice;
@@ -1220,6 +1220,7 @@ public class ProductSyncService(
                     CanPurchase = published,
                     OnSale = isOnSale,
                     PreviousPrice = isOnSale ? compareAt : null,
+                    ClearPreviousPrice = !isOnSale,
                     Images = variantImageByRowNumber.TryGetValue(row.RowNumber, out var imageKeys)
                         ? imageKeys
                         : null
@@ -1860,8 +1861,12 @@ public class ProductSyncService(
         return createResult.ResultObject;
     }
 
-    private List<SaveProductOptionDto> BuildVariantOptions(List<ProductSyncCsvRow> rows, Dictionary<string, string> optionTypeMap)
+    private List<SaveProductOptionDto> BuildVariantOptions(
+        List<ProductSyncCsvRow> rows,
+        Dictionary<string, string> optionTypeMap,
+        ProductRoot? existingRoot)
     {
+        var existingVariantOptions = existingRoot?.ProductOptions?.Where(o => o.IsVariant).ToList() ?? [];
         var options = new List<SaveProductOptionDto>();
         for (var optionIndex = 1; optionIndex <= 3; optionIndex++)
         {
@@ -1889,6 +1894,15 @@ public class ProductSyncService(
                 continue;
             }
 
+            if (string.Equals(optionName, "Title", StringComparison.OrdinalIgnoreCase) &&
+                values.All(v => string.Equals(v, "Default Title", StringComparison.OrdinalIgnoreCase)))
+            {
+                continue;
+            }
+
+            var existingOption = existingVariantOptions.FirstOrDefault(o =>
+                string.Equals(o.Name, optionName, StringComparison.OrdinalIgnoreCase));
+
             var optionTypeAlias = optionTypeMap.TryGetValue(optionName, out var mappedType)
                 ? mappedType
                 : InferOptionTypeAlias(optionName);
@@ -1899,20 +1913,30 @@ public class ProductSyncService(
 
             options.Add(new SaveProductOptionDto
             {
+                Id = existingOption?.Id,
                 Name = optionName,
-                Alias = optionName.ToLowerInvariant().Replace(" ", "-"),
+                Alias = existingOption?.Alias ?? optionName.ToLowerInvariant().Replace(" ", "-"),
                 SortOrder = optionIndex - 1,
-                OptionTypeAlias = optionTypeAlias,
-                OptionUiAlias = optionUiAlias,
+                OptionTypeAlias = existingOption?.OptionTypeAlias ?? optionTypeAlias,
+                OptionUiAlias = existingOption?.OptionUiAlias ?? optionUiAlias,
                 IsVariant = true,
                 IsMultiSelect = false,
                 IsRequired = false,
                 Values = values
-                    .Select((valueName, valueIndex) => new SaveOptionValueDto
+                    .Select((valueName, valueIndex) =>
                     {
-                        Name = valueName,
-                        FullName = $"{optionName}: {valueName}",
-                        SortOrder = valueIndex
+                        var existingValue = existingOption?.ProductOptionValues?.FirstOrDefault(v =>
+                            string.Equals(v.Name, valueName, StringComparison.OrdinalIgnoreCase));
+
+                        return new SaveOptionValueDto
+                        {
+                            Id = existingValue?.Id,
+                            Name = valueName,
+                            FullName = $"{optionName}: {valueName}",
+                            SortOrder = valueIndex,
+                            HexValue = existingValue?.HexValue,
+                            MediaKey = existingValue?.MediaKey
+                        };
                     })
                     .ToList()
             });

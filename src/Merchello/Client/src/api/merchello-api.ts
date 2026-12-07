@@ -256,6 +256,33 @@ async function apiPut<T>(endpoint: string, body?: unknown): Promise<{ data?: T; 
   }
 }
 
+async function apiPatch<T>(endpoint: string, body?: unknown): Promise<{ data?: T; error?: Error }> {
+  try {
+    const headers = await getHeaders();
+    const baseUrl = apiConfig.baseUrl || '';
+    const response = await fetch(`${baseUrl}${API_BASE}/${endpoint}`, {
+      method: 'PATCH',
+      credentials: apiConfig.credentials,
+      headers,
+      body: body ? JSON.stringify(body) : undefined,
+    });
+
+    if (!response.ok) {
+      const message = await extractApiErrorMessage(response);
+      return { error: new Error(message) };
+    }
+
+    const contentType = response.headers.get('content-type') || '';
+    if (contentType.includes('application/json')) {
+      const data = await response.json();
+      return { data };
+    }
+    return { data: undefined };
+  } catch (error) {
+    return { error: error instanceof Error ? error : new Error(String(error)) };
+  }
+}
+
 async function apiDelete<T = void>(endpoint: string, body?: unknown): Promise<{ data?: T; error?: Error }> {
   try {
     const headers = await getHeaders();
@@ -475,11 +502,33 @@ import type {
 
 // Import customer types
 import type {
+  CustomerAddressDto,
   CustomerListItemDto,
   CustomerPageDto,
   CustomerListParams,
   UpdateCustomerDto,
 } from '@customers/types/customer.types.js';
+
+// Import DataSync (Migration Studio) types
+import type {
+  DataSyncEntityType,
+  DataSyncDirection,
+  DataSyncRunStatus,
+  DataSyncIssueSeverity,
+  DataSyncMigrationOverviewDto,
+  DataSyncSourceAdapterDto,
+  DataSyncSessionDto,
+  DataSyncGridPageDto,
+  DataSyncRunDto,
+  DataSyncRunPageDto,
+  DataSyncIssuePageDto,
+  DataSyncMappingPresetDto,
+  UpdateDataSyncSessionDto,
+  PatchDataSyncCellsDto,
+  SaveDataSyncMappingPresetDto,
+  StartDataSyncExportDto,
+  ShopifyGraphQlPullRequestDto,
+} from '@product-import-export/types/data-sync.types.js';
 
 // Import customer segment types
 import type {
@@ -1869,6 +1918,165 @@ export const MerchelloApi = {
   },
 
   // ============================================
+  // DataSync (Store Migration & Import Studio) API
+  // ============================================
+
+  getDataSyncOverview: () =>
+    apiGet<DataSyncMigrationOverviewDto>('data-sync/overview'),
+
+  getDataSyncAdapters: () =>
+    apiGet<DataSyncSourceAdapterDto[]>('data-sync/adapters'),
+
+  uploadDataSyncSession: (
+    file: File,
+    entityType?: DataSyncEntityType | null,
+    sourceAdapterAlias?: string | null
+  ) => {
+    const formData = new FormData();
+    formData.append('file', file);
+    if (entityType !== null && entityType !== undefined) {
+      formData.append('entityType', String(entityType));
+    }
+    if (sourceAdapterAlias) {
+      formData.append('sourceAdapterAlias', sourceAdapterAlias);
+    }
+    return apiPostMultipart<DataSyncSessionDto>('data-sync/sessions/upload', formData);
+  },
+
+  pullShopifyApiSession: (request: ShopifyGraphQlPullRequestDto) =>
+    apiPost<DataSyncSessionDto>('data-sync/sessions/shopify-api', request),
+
+  getDataSyncSession: (sessionId: string) =>
+    apiGet<DataSyncSessionDto>(`data-sync/sessions/${sessionId}`),
+
+  updateDataSyncSession: (sessionId: string, request: UpdateDataSyncSessionDto) =>
+    apiPut<DataSyncSessionDto>(`data-sync/sessions/${sessionId}`, request),
+
+  patchDataSyncCells: (sessionId: string, request: PatchDataSyncCellsDto) =>
+    apiPatch<DataSyncSessionDto>(`data-sync/sessions/${sessionId}/cells`, request),
+
+  applyDataSyncAutoFix: (sessionId: string, autoFixCode: string) =>
+    apiPost<DataSyncSessionDto>(`data-sync/sessions/${sessionId}/auto-fix/${encodeURIComponent(autoFixCode)}`),
+
+  getDataSyncGrid: (
+    sessionId: string,
+    params?: { filter?: string; search?: string; page?: number; pageSize?: number }
+  ) => {
+    const queryString = buildQueryString(params as Record<string, unknown>);
+    return apiGet<DataSyncGridPageDto>(`data-sync/sessions/${sessionId}/grid${queryString ? `?${queryString}` : ''}`);
+  },
+
+  commitDataSyncSession: (sessionId: string) =>
+    apiPost<DataSyncRunDto>(`data-sync/sessions/${sessionId}/commit`),
+
+  startDataSyncExport: (request: StartDataSyncExportDto) =>
+    apiPost<DataSyncRunDto>('data-sync/exports/start', request),
+
+  getDataSyncRuns: (params?: {
+    entityType?: DataSyncEntityType;
+    direction?: DataSyncDirection;
+    status?: DataSyncRunStatus;
+    page?: number;
+    pageSize?: number;
+  }) => {
+    const queryString = buildQueryString(params as Record<string, unknown>);
+    return apiGet<DataSyncRunPageDto>(`data-sync/runs${queryString ? `?${queryString}` : ''}`);
+  },
+
+  getDataSyncRun: (runId: string) =>
+    apiGet<DataSyncRunDto>(`data-sync/runs/${runId}`),
+
+  getDataSyncRunIssues: (
+    runId: string,
+    params?: { severity?: DataSyncIssueSeverity; page?: number; pageSize?: number }
+  ) => {
+    const queryString = buildQueryString(params as Record<string, unknown>);
+    return apiGet<DataSyncIssuePageDto>(`data-sync/runs/${runId}/issues${queryString ? `?${queryString}` : ''}`);
+  },
+
+  cancelDataSyncRun: (runId: string) =>
+    apiPost<DataSyncRunDto>(`data-sync/runs/${runId}/cancel`),
+
+  revertDataSyncRun: (runId: string) =>
+    apiPost<DataSyncRunDto>(`data-sync/runs/${runId}/revert`),
+
+  downloadDataSyncArtifact: async (
+    runId: string,
+    artifactKind: 'export' | 'errors' | 'redirects'
+  ): Promise<{ blob?: Blob; fileName?: string; error?: Error }> => {
+    try {
+      const headers = await getHeaders();
+      const requestHeaders = { ...(headers as Record<string, string>) };
+      delete requestHeaders['Content-Type'];
+      delete requestHeaders['content-type'];
+
+      const baseUrl = apiConfig.baseUrl || '';
+      const response = await fetch(`${baseUrl}${API_BASE}/data-sync/runs/${runId}/artifacts/${artifactKind}`, {
+        method: 'GET',
+        credentials: apiConfig.credentials,
+        headers: requestHeaders,
+      });
+
+      if (!response.ok) {
+        const message = await extractApiErrorMessage(response);
+        return { error: new Error(message) };
+      }
+
+      const blob = await response.blob();
+      const fileName = extractFilenameFromContentDisposition(
+        response.headers.get('content-disposition'),
+        `merchello-${artifactKind}-${runId}.csv`
+      );
+      return { blob, fileName };
+    } catch (error) {
+      return { error: error instanceof Error ? error : new Error(String(error)) };
+    }
+  },
+
+  getDataSyncPresets: (entityType?: DataSyncEntityType) => {
+    const queryString = entityType !== undefined ? `?entityType=${entityType}` : '';
+    return apiGet<DataSyncMappingPresetDto[]>(`data-sync/presets${queryString}`);
+  },
+
+  saveDataSyncPreset: (request: SaveDataSyncMappingPresetDto) =>
+    apiPost<DataSyncMappingPresetDto>('data-sync/presets', request),
+
+  deleteDataSyncPreset: (presetId: string) =>
+    apiDelete<void>(`data-sync/presets/${presetId}`),
+
+  downloadDataSyncTemplate: async (
+    entityType: DataSyncEntityType
+  ): Promise<{ blob?: Blob; fileName?: string; error?: Error }> => {
+    try {
+      const headers = await getHeaders();
+      const requestHeaders = { ...(headers as Record<string, string>) };
+      delete requestHeaders['Content-Type'];
+      delete requestHeaders['content-type'];
+
+      const baseUrl = apiConfig.baseUrl || '';
+      const response = await fetch(`${baseUrl}${API_BASE}/data-sync/templates/${entityType}`, {
+        method: 'GET',
+        credentials: apiConfig.credentials,
+        headers: requestHeaders,
+      });
+
+      if (!response.ok) {
+        const message = await extractApiErrorMessage(response);
+        return { error: new Error(message) };
+      }
+
+      const blob = await response.blob();
+      const fileName = extractFilenameFromContentDisposition(
+        response.headers.get('content-disposition'),
+        `merchello-template-${entityType}.csv`
+      );
+      return { blob, fileName };
+    } catch (error) {
+      return { error: error instanceof Error ? error : new Error(String(error)) };
+    }
+  },
+
+  // ============================================
   // Shipping Options API
   // ============================================
 
@@ -2044,6 +2252,10 @@ export const MerchelloApi = {
   /** Update an existing customer */
   updateCustomer: (id: string, data: UpdateCustomerDto) =>
     apiPut<CustomerListItemDto>(`customers/${id}`, data),
+
+  /** Get saved addresses for a customer */
+  getCustomerAddresses: (id: string) =>
+    apiGet<CustomerAddressDto[]>(`customers/${id}/addresses`),
 
   /** Get segments that a customer belongs to (by email) */
   getCustomerSegmentBadges: (email: string) =>

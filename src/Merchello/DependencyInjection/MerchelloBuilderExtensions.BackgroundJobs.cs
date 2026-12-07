@@ -1,5 +1,6 @@
 using Merchello.Core.Accounting.Services;
 using Merchello.Core.Checkout.Services;
+using Merchello.Core.DataSync.Services;
 using Merchello.Core.Discounts.Services;
 using Merchello.Core.Email.Services;
 using Merchello.Core.ExchangeRates.Services;
@@ -33,6 +34,8 @@ internal static partial class MerchelloBuilderExtensions
         builder.Services.AddHostedService<ProductFeedRefreshJob>();
         builder.Services.AddHostedService<ProductSyncWorkerJob>();
         builder.Services.AddHostedService<ProductSyncCleanupJob>();
+        builder.Services.AddHostedService<DataSyncWorkerJob>();
+        builder.Services.AddHostedService<DataSyncCleanupJob>();
         builder.Services.AddHostedService<Presence.Services.PresenceCleanupHostedService>();
 
         return builder;

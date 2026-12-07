@@ -12,6 +12,8 @@ namespace Merchello.Routing;
 /// <summary>
 /// Content finder that intercepts product URLs and creates virtual IPublishedContent for Merchello products.
 /// Registered after Umbraco's default ContentFinderByUrl so Umbraco content is checked first.
+/// Supports both root-level URLs ("/black-belt-ryujin") and multi-segment URLs ("/products/black-belt-ryujin")
+/// as well as "{rootUrl}/{variantUrl}" paths.
 /// </summary>
 public class ProductContentFinder(
     IServiceScopeFactory scopeFactory,
@@ -25,27 +27,37 @@ public class ProductContentFinder(
         var path = request.AbsolutePathDecoded.Trim('/');
         if (string.IsNullOrEmpty(path)) return false;
 
-        var segments = path.Split('/', 2);
-        var rootUrl = segments[0];
-
         // Create scope to access scoped services (IProductService and MerchelloPublishedElementFactory use DbContext)
         using var scope = scopeFactory.CreateScope();
         var productService = scope.ServiceProvider.GetRequiredService<IProductService>();
         var elementFactory = scope.ServiceProvider.GetRequiredService<MerchelloPublishedElementFactory>();
 
-        // Look up ProductRoot by RootUrl
-        var productRoot = await productService.GetByRootUrlAsync(rootUrl);
+        // Check full path first (handles both "black-belt-ryujin" and "products/black-belt-ryujin"),
+        // then split on the last slash to match "{rootUrl}/{variantUrl}".
+        var productRoot = await productService.GetByRootUrlAsync(path);
+        string? variantUrl = null;
+
         if (productRoot is null)
         {
-            logger.LogDebug("No ProductRoot found for URL: {RootUrl}", rootUrl);
+            var lastSlashIndex = path.LastIndexOf('/');
+            if (lastSlashIndex > 0 && lastSlashIndex < path.Length - 1)
+            {
+                var rootCandidate = path[..lastSlashIndex];
+                variantUrl = path[(lastSlashIndex + 1)..];
+                productRoot = await productService.GetByRootUrlAsync(rootCandidate);
+            }
+        }
+
+        if (productRoot is null)
+        {
+            logger.LogDebug("No ProductRoot found for URL path: {Path}", path);
             return false;
         }
 
         // Resolve variant
         Product? selectedVariant = null;
-        if (segments.Length > 1)
+        if (!string.IsNullOrEmpty(variantUrl))
         {
-            var variantUrl = segments[1];
             selectedVariant = productRoot.Products
                 .FirstOrDefault(p => string.Equals(p.Url, variantUrl, StringComparison.OrdinalIgnoreCase));
 

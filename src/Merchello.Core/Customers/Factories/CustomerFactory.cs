@@ -49,6 +49,38 @@ public class CustomerFactory
         };
     }
 
+    /// <summary>
+    /// Creates a new Customer record during historical data import.
+    /// </summary>
+    public Customer CreateForImport(ImportCustomerCreationParameters parameters)
+    {
+        var createdAtUtc = parameters.DateCreatedUtc ?? DateTime.UtcNow;
+        var customer = new Customer
+        {
+            Id = GuidExtensions.NewSequentialGuid,
+            Email = parameters.Email.Trim().ToLowerInvariant(),
+            FirstName = parameters.FirstName,
+            LastName = parameters.LastName,
+            Phone = parameters.Phone,
+            Notes = parameters.Notes,
+            TaxExempt = parameters.TaxExempt,
+            AcceptsMarketing = parameters.AcceptsMarketing,
+            IsFlagged = parameters.IsFlagged,
+            DateCreated = createdAtUtc,
+            DateUpdated = parameters.DateUpdatedUtc ?? createdAtUtc,
+            ExtendedData = parameters.ExtendedData != null
+                ? new Dictionary<string, object>(parameters.ExtendedData, StringComparer.OrdinalIgnoreCase)
+                : []
+        };
+
+        if (parameters.Tags is { Count: > 0 })
+        {
+            customer.SetTags(parameters.Tags);
+        }
+
+        return customer;
+    }
+
     private static string? ExtractFirstName(string? fullName)
     {
         if (string.IsNullOrWhiteSpace(fullName)) return null;

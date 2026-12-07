@@ -292,6 +292,9 @@ public class CustomerService(
 
         if (parameters.FirstName != null) existing.FirstName = parameters.FirstName;
         if (parameters.LastName != null) existing.LastName = parameters.LastName;
+        if (parameters.Phone != null) existing.Phone = string.IsNullOrWhiteSpace(parameters.Phone) ? null : parameters.Phone.Trim();
+        if (parameters.Notes != null) existing.Notes = string.IsNullOrWhiteSpace(parameters.Notes) ? null : parameters.Notes.Trim();
+        if (parameters.TaxExempt.HasValue) existing.TaxExempt = parameters.TaxExempt.Value;
         if (parameters.IsFlagged.HasValue) existing.IsFlagged = parameters.IsFlagged.Value;
         if (parameters.AcceptsMarketing.HasValue) existing.AcceptsMarketing = parameters.AcceptsMarketing.Value;
 
@@ -380,6 +383,9 @@ public class CustomerService(
                 // Copy all finalized fields (including any CustomerSavingNotification handler edits and tags)
                 toUpdate.FirstName = existing.FirstName;
                 toUpdate.LastName = existing.LastName;
+                toUpdate.Phone = existing.Phone;
+                toUpdate.Notes = existing.Notes;
+                toUpdate.TaxExempt = existing.TaxExempt;
                 toUpdate.IsFlagged = existing.IsFlagged;
                 toUpdate.AcceptsMarketing = existing.AcceptsMarketing;
                 toUpdate.MemberKey = existing.MemberKey;
@@ -857,7 +863,7 @@ public class CustomerService(
                     CustomerId = customer.Id,
                     Name = $"{customer.FirstName} {customer.LastName}".Trim(),
                     Email = customer.Email,
-                    Phone = mostRecentInvoice?.BillingAddress.Phone,
+                    Phone = customer.Phone ?? mostRecentInvoice?.BillingAddress.Phone,
                     PastShippingAddresses = customerInvoices
                         .Select(i => i.ShippingAddress)
                         .Where(a => !string.IsNullOrWhiteSpace(a.AddressOne))
@@ -988,6 +994,9 @@ public class CustomerService(
             Email = customer.Email,
             FirstName = customer.FirstName,
             LastName = customer.LastName,
+            Phone = customer.Phone,
+            Notes = customer.Notes,
+            TaxExempt = customer.TaxExempt,
             MemberKey = customer.MemberKey,
             DateCreated = customer.DateCreated,
             OrderCount = orderCount,

@@ -487,6 +487,54 @@ public class LineItemFactory(ICurrencyService currencyService)
         };
     }
 
+    /// <summary>
+    /// Creates a line item during historical order import.
+    /// </summary>
+    public LineItem CreateForImport(
+        Guid orderId,
+        Guid? productId,
+        string name,
+        string? sku,
+        LineItemType lineItemType,
+        int quantity,
+        decimal amount,
+        decimal? amountInStoreCurrency,
+        decimal cost,
+        decimal? costInStoreCurrency,
+        decimal? originalAmount,
+        decimal? originalAmountInStoreCurrency,
+        bool isTaxable,
+        decimal taxRate,
+        Guid? taxGroupId,
+        DateTime dateCreatedUtc,
+        Dictionary<string, object>? extendedData = null)
+    {
+        return new LineItem
+        {
+            Id = GuidExtensions.NewSequentialGuid,
+            OrderId = orderId,
+            ProductId = productId,
+            Name = name,
+            Sku = sku,
+            LineItemType = lineItemType,
+            Quantity = quantity,
+            Amount = amount,
+            AmountInStoreCurrency = amountInStoreCurrency,
+            Cost = cost,
+            CostInStoreCurrency = costInStoreCurrency,
+            OriginalAmount = originalAmount,
+            OriginalAmountInStoreCurrency = originalAmountInStoreCurrency,
+            IsTaxable = isTaxable,
+            TaxRate = taxRate,
+            TaxGroupId = taxGroupId,
+            DateCreated = dateCreatedUtc,
+            DateUpdated = dateCreatedUtc,
+            ExtendedData = extendedData != null
+                ? new Dictionary<string, object>(extendedData, StringComparer.OrdinalIgnoreCase)
+                : []
+        };
+    }
+
     private static Dictionary<string, object> BuildAddonExtendedData(
         Dictionary<string, object>? extendedData,
         Guid? parentLineItemId)

@@ -1,4 +1,5 @@
 using Merchello.Core.Accounting.Models;
+using Merchello.Core.Accounting.Services.Parameters;
 using Merchello.Core.Checkout.Models;
 using Merchello.Core.Locality.Models;
 using Merchello.Core.Shared.Extensions;
@@ -152,6 +153,64 @@ public class InvoiceFactory(ICurrencyService currencyService)
                     VisibleToCustomer = false
                 }
             ]
+        };
+    }
+
+    /// <summary>
+    /// Creates an invoice record during historical data import.
+    /// BasketId and DueDate remain null so expiration and reminder jobs never touch imported history.
+    /// </summary>
+    public Invoice CreateForImport(ImportInvoiceCreationParameters parameters)
+    {
+        var currencyInfo = currencyService.GetCurrency(parameters.CurrencyCode);
+        return new Invoice
+        {
+            Id = GuidExtensions.NewSequentialGuid,
+            InvoiceNumber = parameters.InvoiceNumber,
+            CustomerId = parameters.CustomerId,
+            BasketId = null,
+            DueDate = null,
+            BillingAddress = parameters.BillingAddress,
+            ShippingAddress = parameters.ShippingAddress,
+            Channel = parameters.Channel,
+            CurrencyCode = parameters.CurrencyCode,
+            CurrencySymbol = currencyInfo.Symbol,
+            StoreCurrencyCode = parameters.StoreCurrencyCode,
+            PricingExchangeRate = parameters.PricingExchangeRate,
+            PricingExchangeRateSource = parameters.PricingExchangeRateSource,
+            PricingExchangeRateTimestampUtc = parameters.PricingExchangeRateTimestampUtc,
+            SubTotal = currencyService.Round(parameters.SubTotal, parameters.CurrencyCode),
+            Discount = currencyService.Round(parameters.Discount, parameters.CurrencyCode),
+            AdjustedSubTotal = currencyService.Round(parameters.AdjustedSubTotal, parameters.CurrencyCode),
+            Tax = currencyService.Round(parameters.Tax, parameters.CurrencyCode),
+            Total = currencyService.Round(parameters.Total, parameters.CurrencyCode),
+            SubTotalInStoreCurrency = parameters.SubTotalInStoreCurrency.HasValue
+                ? currencyService.Round(parameters.SubTotalInStoreCurrency.Value, parameters.StoreCurrencyCode)
+                : null,
+            DiscountInStoreCurrency = parameters.DiscountInStoreCurrency.HasValue
+                ? currencyService.Round(parameters.DiscountInStoreCurrency.Value, parameters.StoreCurrencyCode)
+                : null,
+            TaxInStoreCurrency = parameters.TaxInStoreCurrency.HasValue
+                ? currencyService.Round(parameters.TaxInStoreCurrency.Value, parameters.StoreCurrencyCode)
+                : null,
+            TotalInStoreCurrency = parameters.TotalInStoreCurrency.HasValue
+                ? currencyService.Round(parameters.TotalInStoreCurrency.Value, parameters.StoreCurrencyCode)
+                : null,
+            DateCreated = parameters.DateCreatedUtc,
+            DateUpdated = parameters.DateCreatedUtc,
+            IsCancelled = parameters.IsCancelled,
+            DateCancelled = parameters.DateCancelledUtc,
+            CancellationReason = parameters.CancellationReason,
+            Source = parameters.Source ?? new InvoiceSource
+            {
+                Type = Constants.InvoiceSources.Import,
+                DisplayName = "Import",
+                RecordedAtUtc = DateTime.UtcNow
+            },
+            Notes = parameters.Notes ?? [],
+            ExtendedData = parameters.ExtendedData != null
+                ? new Dictionary<string, object>(parameters.ExtendedData, StringComparer.OrdinalIgnoreCase)
+                : []
         };
     }
 }

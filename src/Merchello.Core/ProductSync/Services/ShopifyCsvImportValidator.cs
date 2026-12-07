@@ -50,6 +50,7 @@ public class ShopifyCsvImportValidator : IShopifyCsvImportValidator
 
         var optionNamesByHandle = BuildOptionNameLookup(document.Rows);
         var seenHandles = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var hostValidationCache = new Dictionary<string, (bool Valid, string Error)>(StringComparer.OrdinalIgnoreCase);
 
         foreach (var row in document.Rows)
         {
@@ -80,8 +81,8 @@ public class ShopifyCsvImportValidator : IShopifyCsvImportValidator
             ValidateDecimal(tracker, row, handle, ShopifyCsvSchema.CostPerItem);
 
             ValidatePublished(tracker, row, handle);
-            ValidateImageUrl(tracker, row, handle, ShopifyCsvSchema.ImageSrc);
-            ValidateImageUrl(tracker, row, handle, ShopifyCsvSchema.VariantImage);
+            ValidateImageUrl(tracker, row, handle, ShopifyCsvSchema.ImageSrc, hostValidationCache);
+            ValidateImageUrl(tracker, row, handle, ShopifyCsvSchema.VariantImage, hostValidationCache);
 
             if (!string.IsNullOrWhiteSpace(Normalize(row[ShopifyCsvSchema.Collection])))
             {
@@ -214,10 +215,18 @@ public class ShopifyCsvImportValidator : IShopifyCsvImportValidator
             return;
         }
 
-        if (!decimal.TryParse(value, NumberStyles.Number, CultureInfo.InvariantCulture, out _))
+        if (!decimal.TryParse(value, NumberStyles.Number, CultureInfo.InvariantCulture, out var parsed))
         {
             tracker.Add(ProductSyncIssueSeverity.Error, ProductSyncStage.Validation, "invalid_decimal",
                 $"Column '{column}' value '{value}' is not a valid decimal.",
+                row.RowNumber,
+                handle: handle,
+                field: column);
+        }
+        else if (parsed < 0m)
+        {
+            tracker.Add(ProductSyncIssueSeverity.Error, ProductSyncStage.Validation, "negative_decimal",
+                $"Column '{column}' value '{value}' cannot be negative.",
                 row.RowNumber,
                 handle: handle,
                 field: column);
@@ -261,7 +270,8 @@ public class ShopifyCsvImportValidator : IShopifyCsvImportValidator
         ValidationIssueTracker tracker,
         ProductSyncCsvRow row,
         string handle,
-        string column)
+        string column,
+        Dictionary<string, (bool Valid, string Error)> hostCache)
     {
         var value = Normalize(row[column]);
         if (string.IsNullOrWhiteSpace(value))
@@ -269,13 +279,33 @@ public class ShopifyCsvImportValidator : IShopifyCsvImportValidator
             return;
         }
 
-        if (UrlSecurityValidator.TryValidatePublicHttpUrl(value, requireHttps: false, out _, out var error))
+        if (!Uri.TryCreate(value, UriKind.Absolute, out var parsed) ||
+            (!parsed.Scheme.Equals(Uri.UriSchemeHttp, StringComparison.OrdinalIgnoreCase) &&
+             !parsed.Scheme.Equals(Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase)))
+        {
+            tracker.Add(ProductSyncIssueSeverity.Error, ProductSyncStage.Validation, "invalid_image_url",
+                $"Column '{column}' URL '{value}' is invalid: URL must be an absolute HTTP/HTTPS URI.",
+                row.RowNumber,
+                handle: handle,
+                field: column);
+            return;
+        }
+
+        var host = parsed.DnsSafeHost;
+        if (!hostCache.TryGetValue(host, out var cached))
+        {
+            var valid = UrlSecurityValidator.TryValidatePublicHttpUrl(value, requireHttps: false, out _, out var error);
+            cached = (valid, error);
+            hostCache[host] = cached;
+        }
+
+        if (cached.Valid)
         {
             return;
         }
 
         tracker.Add(ProductSyncIssueSeverity.Error, ProductSyncStage.Validation, "invalid_image_url",
-            $"Column '{column}' URL '{value}' is invalid: {error}",
+            $"Column '{column}' URL '{value}' is invalid: {cached.Error}",
             row.RowNumber,
             handle: handle,
             field: column);

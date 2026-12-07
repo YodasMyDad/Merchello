@@ -35,20 +35,15 @@ import {
 } from "@tree/types/tree.types.js";
 
 describe("tree data source", () => {
-  it("adds Import & Export as a child under Products", async () => {
+  it("adds Import & Export as a top-level root item", async () => {
     const dataSource = new MerchelloTreeDataSource({} as never);
 
-    const result = await dataSource.getChildrenOf({
-      parent: {
-        unique: "products",
-        entityType: "merchello-products",
-      },
-    } as never);
+    const result = await dataSource.getRootItems({} as never);
 
-    const child = result.data?.items.find((item) => item.unique === "import-export");
-    expect(child).toBeDefined();
-    expect(child?.name).toBe("Import & Export");
-    expect(child?.entityType).toBe(MERCHELLO_PRODUCT_IMPORT_EXPORT_ENTITY_TYPE);
+    const item = result.data?.items.find((entry) => entry.unique === "import-export");
+    expect(item).toBeDefined();
+    expect(item?.name).toBe("Import & Export");
+    expect(item?.entityType).toBe(MERCHELLO_PRODUCT_IMPORT_EXPORT_ENTITY_TYPE);
   });
 
   it("root items have empty ancestors array", async () => {

@@ -1,3 +1,4 @@
+using Merchello.DataSync;
 using Merchello.Presence;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Routing;
@@ -12,5 +13,6 @@ public static class MerchelloEndpointExtensions
     public static void MapMerchelloHubs(this IEndpointRouteBuilder endpoints)
     {
         endpoints.MapHub<MerchelloPresenceHub>("/umbraco/merchello/presenceHub");
+        endpoints.MapHub<MerchelloDataSyncHub>("/umbraco/merchello/dataSyncHub");
     }
 }
