@@ -167,6 +167,7 @@ export class CheckoutEngine extends EventTarget {
   private _postalDebounceTimer: number | null = null;
   private _paymentReinitTimer: number | null = null;
   private _passwordDebounceTimer: number | null = null;
+  private _announceTimer: number | null = null;
   private _lookupDebounceTimers: Record<"shipping" | "billing", number | null> = {
     shipping: null,
     billing: null,
@@ -522,6 +523,10 @@ export class CheckoutEngine extends EventTarget {
     if (this._postalDebounceTimer !== null) window.clearTimeout(this._postalDebounceTimer);
     if (this._paymentReinitTimer !== null) window.clearTimeout(this._paymentReinitTimer);
     if (this._passwordDebounceTimer !== null) window.clearTimeout(this._passwordDebounceTimer);
+    if (this._announceTimer !== null) {
+      window.clearTimeout(this._announceTimer);
+      this._announceTimer = null;
+    }
     if (this._lookupDebounceTimers.shipping !== null) window.clearTimeout(this._lookupDebounceTimers.shipping);
     if (this._lookupDebounceTimers.billing !== null) window.clearTimeout(this._lookupDebounceTimers.billing);
     void this._paymentHost.teardownCurrentAdapter(true);
@@ -2258,8 +2263,15 @@ export class CheckoutEngine extends EventTarget {
   }
 
   public announce(message: string): void {
+    if (this._isDisposed) {
+      return;
+    }
     this._patch({ announcement: "" });
-    window.setTimeout(() => {
+    if (this._announceTimer !== null) {
+      window.clearTimeout(this._announceTimer);
+    }
+    this._announceTimer = window.setTimeout(() => {
+      this._announceTimer = null;
       if (!this._isDisposed) {
         this._patch({ announcement: message });
       }
@@ -2533,7 +2545,7 @@ export class CheckoutEngine extends EventTarget {
 
     this._paymentReinitTimer = window.setTimeout(() => {
       this._paymentReinitTimer = null;
-      if (this._state.phase !== "submitting" && this._state.phase !== "redirecting") {
+      if (!this._isDisposed && this._state.phase !== "submitting" && this._state.phase !== "redirecting") {
         void this.initializeSelectedPaymentForm();
       }
     }, 300);

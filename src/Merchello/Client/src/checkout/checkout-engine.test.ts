@@ -192,12 +192,28 @@ function createPayload(overrides: Partial<CheckoutStateDto> = {}): CheckoutIniti
 
 describe("CheckoutEngine", () => {
   let api: CheckoutApiClient;
+  let engines: CheckoutEngine[];
+
+  const createEngine = (
+    payload: CheckoutInitialPayload = createPayload(),
+    client: CheckoutApiClient = api,
+    host: PaymentHost = new PaymentHost(),
+  ): CheckoutEngine => {
+    const engine = new CheckoutEngine(payload, client, host);
+    engines.push(engine);
+    return engine;
+  };
 
   beforeEach(() => {
     api = new CheckoutApiClient();
+    engines = [];
   });
 
   afterEach(() => {
+    for (const engine of engines) {
+      engine.dispose();
+    }
+    engines = [];
     vi.restoreAllMocks();
   });
 
@@ -214,7 +230,7 @@ describe("CheckoutEngine", () => {
     });
 
     const host = new PaymentHost();
-    const engine = new CheckoutEngine(createPayload(), api, host);
+    const engine = createEngine(createPayload(), api, host);
 
     engine.updateAddressField("shipping", "name", "Jane Doe");
     engine.updateAddressField("shipping", "addressOne", "123 Main St");
@@ -255,7 +271,7 @@ describe("CheckoutEngine", () => {
     });
     vi.spyOn(api, "getRegions").mockResolvedValue([]);
 
-    const engine = new CheckoutEngine(createPayload(), api, new PaymentHost());
+    const engine = createEngine(createPayload(), api, new PaymentHost());
     engine.updateAddressField("shipping", "countryCode", "GB");
     engine.updateAddressField("shipping", "countryCode", "US");
 
@@ -283,7 +299,7 @@ describe("CheckoutEngine", () => {
 
   it("persists delivery date selections and rejects dates before minDeliveryDays", async () => {
     const saveShippingSpy = vi.spyOn(api, "saveShipping").mockResolvedValue({ success: true });
-    const engine = new CheckoutEngine(createPayload(), api, new PaymentHost());
+    const engine = createEngine(createPayload(), api, new PaymentHost());
 
     // Yesterday should fail validation
     await engine.selectDeliveryDate("group-1", "2020-01-01");
@@ -314,7 +330,7 @@ describe("CheckoutEngine", () => {
       shippingGroups: [],
       selectedShippingOptions: {},
     });
-    const engine = new CheckoutEngine(payload, api, new PaymentHost());
+    const engine = createEngine(payload, api, new PaymentHost());
 
     engine.updateAddressField("billing", "name", "Alex Digital");
     engine.updateAddressField("billing", "addressOne", "10 Cloud Way");
@@ -337,7 +353,7 @@ describe("CheckoutEngine", () => {
       { id: "disc-code", name: "SAVE10", code: "SAVE10", amount: 4, formattedAmount: "$4.00", isAutomatic: false },
     ];
 
-    const engine = new CheckoutEngine(payload, api, new PaymentHost());
+    const engine = createEngine(payload, api, new PaymentHost());
     await engine.removeDiscount("disc-auto");
     expect(removeSpy).not.toHaveBeenCalled();
 
@@ -369,7 +385,7 @@ describe("CheckoutEngine", () => {
       ],
     });
 
-    const engine = new CheckoutEngine(payload, api, new PaymentHost());
+    const engine = createEngine(payload, api, new PaymentHost());
 
     // Select purchaseorder -> credit check runs
     const poMethod = engine.state.paymentMethods.find((m) => m.methodAlias === "purchaseorder")!;
@@ -423,7 +439,7 @@ describe("CheckoutEngine", () => {
       success: true,
       html: '<h2>Terms</h2><script>window.__xss=1</script><p onclick="alert(1)">Safe text</p>',
     });
-    const engine = new CheckoutEngine(createPayload(), api, new PaymentHost());
+    const engine = createEngine(createPayload(), api, new PaymentHost());
     await engine.openTermsModal("terms");
 
     expect(engine.state.isTermsModalOpen).toBe(true);
@@ -473,7 +489,7 @@ describe("CheckoutEngine", () => {
     container.id = "direct-form-container";
     document.body.appendChild(container);
 
-    const engine = new CheckoutEngine(payload, api, new PaymentHost());
+    const engine = createEngine(payload, api, new PaymentHost());
     expect(engine.canInitializePaymentForm()).toBe(true);
     await engine.initializeSelectedPaymentForm();
 
@@ -501,7 +517,7 @@ describe("CheckoutEngine", () => {
       integrationType: IntegrationType.HostedFields,
     });
 
-    const engine = new CheckoutEngine(payload, api, new PaymentHost());
+    const engine = createEngine(payload, api, new PaymentHost());
     engine.setEmail("buyer@example.com");
     await engine.onEmailBlur();
 
@@ -549,7 +565,7 @@ describe("CheckoutEngine", () => {
       shippingGroups: createPayload().state.shippingGroups,
     });
 
-    const engine = new CheckoutEngine(createPayload(), api, new PaymentHost());
+    const engine = createEngine(createPayload(), api, new PaymentHost());
     await engine.selectShippingOption("group-1", engine.state.shippingGroups[0].shippingOptions[1]);
     expect(engine.state.shippingError).toBe(
       "UK Exclusive Vintage Tee: Not available for shipping to United States",
@@ -605,7 +621,7 @@ describe("CheckoutEngine", () => {
         },
       ],
     });
-    const engine = new CheckoutEngine(payload, api, new PaymentHost());
+    const engine = createEngine(payload, api, new PaymentHost());
     engine.updateAddressField("shipping", "name", "Jane Doe");
     engine.updateAddressField("shipping", "addressOne", "123 Main St");
     engine.updateAddressField("shipping", "townCity", "Los Angeles");
@@ -659,7 +675,7 @@ describe("CheckoutEngine", () => {
 
     const payload = createPayload({ defaultRegionCode: "" });
     payload.state.basket.errors = [{ message: "Unshippable to US", isShippingError: true, isStockError: false }];
-    const engine = new CheckoutEngine(payload, api, new PaymentHost());
+    const engine = createEngine(payload, api, new PaymentHost());
     // Seed US shippingRegions so regionCode validation error triggers on blank submit
     (engine as unknown as { _state: { shippingRegions: { regionCode: string; name: string }[] } })._state.shippingRegions = [
       { regionCode: "CA", name: "California" },
@@ -728,7 +744,7 @@ describe("CheckoutEngine", () => {
       },
     });
 
-    const engine = new CheckoutEngine(payload, api, new PaymentHost());
+    const engine = createEngine(payload, api, new PaymentHost());
     expect(engine.showInterstitial).toBe(true);
     expect(engine.canInitializePaymentForm()).toBe(false);
 
@@ -754,7 +770,7 @@ describe("CheckoutEngine", () => {
 
   it("shows discount rejection warnings instead of false green success when a code is stripped", async () => {
     const payload = createPayload();
-    const engine = new CheckoutEngine(payload, api, new PaymentHost());
+    const engine = createEngine(payload, api, new PaymentHost());
     vi.spyOn(api, "applyDiscount").mockResolvedValue({
       success: true,
       basket: {
@@ -829,7 +845,7 @@ describe("CheckoutEngine", () => {
       },
     });
 
-    const engine = new CheckoutEngine(payload, api, new PaymentHost());
+    const engine = createEngine(payload, api, new PaymentHost());
     await engine.toggleOrderBump(bumpProduct, "rule-bump", true);
     expect(addSpy).toHaveBeenCalledWith("prod-bump-1", 1);
     expect(engine.findMatchingBasketLineItem(bumpProduct)?.id).toBe("li-bump-1");
@@ -863,7 +879,7 @@ describe("CheckoutEngine", () => {
       basket: { ...payload.state.basket, appliedDiscounts: [] },
     });
 
-    const engine = new CheckoutEngine(payload, api, new PaymentHost());
+    const engine = createEngine(payload, api, new PaymentHost());
     const unsub = window.MerchelloCheckout?.onAny((name, data) => {
       events.push({ name, payload: data });
     });
@@ -911,7 +927,7 @@ describe("CheckoutEngine", () => {
       },
     });
     const host = new PaymentHost();
-    const engine = new CheckoutEngine(payload, api, host);
+    const engine = createEngine(payload, api, host);
     engine.setAcceptedTerms(true);
 
     let resolveInitPayment!: (value: unknown) => void;
@@ -995,7 +1011,7 @@ describe("CheckoutEngine", () => {
         phone: "",
       },
     });
-    const engine = new CheckoutEngine(payload, api, new PaymentHost());
+    const engine = createEngine(payload, api, new PaymentHost());
     engine.setAcceptedTerms(true);
 
     let resolveShipping!: (value: InitializeCheckoutResponse) => void;
@@ -1032,7 +1048,7 @@ describe("CheckoutEngine", () => {
   it("HTML-escapes fallback response.message in openTermsModal (FE-04)", async () => {
     const api = new CheckoutApiClient();
     const payload = createPayload();
-    const engine = new CheckoutEngine(payload, api, new PaymentHost());
+    const engine = createEngine(payload, api, new PaymentHost());
 
     vi.spyOn(api, "getTermsContent").mockResolvedValue({
       success: false,
