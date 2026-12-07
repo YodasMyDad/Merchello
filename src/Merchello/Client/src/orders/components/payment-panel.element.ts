@@ -11,6 +11,12 @@ import type { PaymentDto, PaymentStatusDto, PaymentRecordedDetail, RefundProcess
 import { PaymentCaptureStatus, PaymentType } from "@orders/types/order.types.js";
 import { MERCHELLO_MANUAL_PAYMENT_MODAL } from "@orders/modals/manual-payment-modal.token.js";
 import { MERCHELLO_REFUND_MODAL } from "@orders/modals/refund-modal.token.js";
+import { MERCHELLO_PERMISSIONS } from "@permissions/constants.js";
+import {
+  getCurrentUserPermissions,
+  hasPermission,
+  subscribePermissions,
+} from "@permissions/services/permissions.store.js";
 
 @customElement("merchello-payment-panel")
 export class MerchelloPaymentPanelElement extends UmbElementMixin(LitElement) {
@@ -25,6 +31,8 @@ export class MerchelloPaymentPanelElement extends UmbElementMixin(LitElement) {
   @state() private _processingPaymentId: string | null = null;
   @state() private _capturingPaymentId: string | null = null;
   @state() private _captureAmountInput: string = "";
+  @state() private _canWriteOrders: boolean = false;
+  @state() private _canRefund: boolean = false;
 
   #modalManager?: UmbModalManagerContext;
   #notificationContext?: UmbNotificationContext;
@@ -32,6 +40,7 @@ export class MerchelloPaymentPanelElement extends UmbElementMixin(LitElement) {
   #loadedInvoiceId?: string;
   #loadRequestId = 0;
   #copyTimer?: ReturnType<typeof setTimeout>;
+  #unsubscribePermissions?: () => void;
 
   constructor() {
     super();
@@ -46,6 +55,15 @@ export class MerchelloPaymentPanelElement extends UmbElementMixin(LitElement) {
   override connectedCallback(): void {
     super.connectedCallback();
     this.#isConnected = true;
+    this._syncPermissions();
+    this.#unsubscribePermissions = subscribePermissions(() => {
+      this._syncPermissions();
+    });
+    void getCurrentUserPermissions().then(() => {
+      if (this.#isConnected) {
+        this._syncPermissions();
+      }
+    });
     if (this.invoiceId && this.#loadedInvoiceId !== this.invoiceId) {
       this.#loadedInvoiceId = this.invoiceId;
       void this._loadPayments();
@@ -56,10 +74,17 @@ export class MerchelloPaymentPanelElement extends UmbElementMixin(LitElement) {
     super.disconnectedCallback();
     this.#isConnected = false;
     this.#loadedInvoiceId = undefined;
+    this.#unsubscribePermissions?.();
+    this.#unsubscribePermissions = undefined;
     if (this.#copyTimer) {
       clearTimeout(this.#copyTimer);
       this.#copyTimer = undefined;
     }
+  }
+
+  private _syncPermissions(): void {
+    this._canWriteOrders = hasPermission(MERCHELLO_PERMISSIONS.ordersWrite);
+    this._canRefund = hasPermission(MERCHELLO_PERMISSIONS.paymentsRefund);
   }
 
   override updated(changedProperties: Map<string, unknown>): void {
@@ -417,7 +442,7 @@ export class MerchelloPaymentPanelElement extends UmbElementMixin(LitElement) {
               : nothing}
           </div>
           <div class="payment-actions">
-            ${isAuthorized && !isCapturingInline
+            ${this._canWriteOrders && isAuthorized && !isCapturingInline
               ? html`
                   <uui-button
                     look="primary"
@@ -439,7 +464,7 @@ export class MerchelloPaymentPanelElement extends UmbElementMixin(LitElement) {
                   </uui-button>
                 `
               : nothing}
-            ${!isRefund && payment.isPaymentSuccessful && payment.refundableAmount > 0
+            ${this._canRefund && !isRefund && payment.isPaymentSuccessful && payment.refundableAmount > 0
               ? html`
                   <uui-button
                     look="secondary"
@@ -563,7 +588,7 @@ export class MerchelloPaymentPanelElement extends UmbElementMixin(LitElement) {
                   </span>`
                 : nothing}
             </div>
-            ${status?.balanceStatusCssClass === 'underpaid' && !status.isCancelled
+            ${this._canWriteOrders && status?.balanceStatusCssClass === 'underpaid' && !status.isCancelled
               ? html`
                 <uui-button
                   look="primary"

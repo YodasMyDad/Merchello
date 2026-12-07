@@ -37,20 +37,39 @@ public class CustomerFactory
     public Customer Create(CreateCustomerParameters parameters)
     {
         var now = DateTime.UtcNow;
-        return new Customer
+        var customer = new Customer
         {
             Id = GuidExtensions.NewSequentialGuid,
             Email = parameters.Email.Trim().ToLowerInvariant(),
             MemberKey = parameters.MemberKey,
-            FirstName = parameters.FirstName,
-            LastName = parameters.LastName,
+            FirstName = string.IsNullOrWhiteSpace(parameters.FirstName) ? null : parameters.FirstName.Trim(),
+            LastName = string.IsNullOrWhiteSpace(parameters.LastName) ? null : parameters.LastName.Trim(),
+            Phone = string.IsNullOrWhiteSpace(parameters.Phone) ? null : parameters.Phone.Trim(),
+            Notes = string.IsNullOrWhiteSpace(parameters.Notes) ? null : parameters.Notes.Trim(),
             TaxExempt = parameters.TaxExempt,
             TaxExemptionNumber = string.IsNullOrWhiteSpace(parameters.TaxExemptionNumber)
                 ? null
                 : parameters.TaxExemptionNumber.Trim(),
+            IsFlagged = parameters.IsFlagged,
+            AcceptsMarketing = parameters.AcceptsMarketing,
+            HasAccountTerms = parameters.HasAccountTerms,
+            PaymentTermsDays = parameters.PaymentTermsDays,
+            CreditLimit = parameters.CreditLimit,
             DateCreated = now,
             DateUpdated = now
         };
+
+        if (parameters.Tags is { Count: > 0 })
+        {
+            var normalizedTags = parameters.Tags
+                .Select(t => t.Trim())
+                .Where(t => !string.IsNullOrEmpty(t))
+                .Distinct(StringComparer.OrdinalIgnoreCase)
+                .ToList();
+            customer.SetTags(normalizedTags);
+        }
+
+        return customer;
     }
 
     /// <summary>

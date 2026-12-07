@@ -1,8 +1,12 @@
 using Asp.Versioning;
+using Merchello.Authorization;
+using Merchello.Authorization.Services.Interfaces;
 using Merchello.Core;
 using Merchello.Core.Accounting.Extensions;
 using Merchello.Core.Accounting.Models;
 using Merchello.Core.Accounting.Services.Interfaces;
+using Merchello.Core.Authorization.Services.Interfaces;
+using Merchello.Core.Authorization.Services.Parameters;
 using Merchello.Core.Payments.Dtos;
 using Merchello.Core.Payments.Models;
 using Merchello.Core.Payments.Providers.Interfaces;
@@ -11,6 +15,7 @@ using Merchello.Core.Payments.Services.Parameters;
 using Merchello.Core.Shared.Dtos;
 using Merchello.Core.Shared.Services.Interfaces;
 using Merchello.Core.Shared.Providers;
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
 
@@ -25,7 +30,9 @@ public class PaymentsApiController(
     IPaymentService paymentService,
     IInvoiceService invoiceService,
     ICurrencyService currencyService,
-    IPaymentProviderManager paymentProviderManager) : MerchelloApiControllerBase
+    IPaymentProviderManager paymentProviderManager,
+    IRefundAuthorizationService? refundAuthorizationService = null,
+    IMerchelloCurrentUserPermissionService? currentUserPermissionService = null) : MerchelloApiControllerBase
 {
     private readonly ICurrencyService _currencyService = currencyService;
     private readonly IPaymentProviderManager _paymentProviderManager = paymentProviderManager;
@@ -33,6 +40,7 @@ public class PaymentsApiController(
     /// Get all payments for an invoice
     /// </summary>
     [HttpGet("invoices/{invoiceId:guid}/payments")]
+    [Authorize(Policy = MerchelloAuthorizationPolicies.OrdersRead)]
     [ProducesResponseType<List<PaymentDto>>(StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
     public async Task<IActionResult> GetInvoicePayments(Guid invoiceId, CancellationToken cancellationToken = default)
@@ -64,6 +72,7 @@ public class PaymentsApiController(
     /// Get a specific payment by ID
     /// </summary>
     [HttpGet("payments/{id:guid}")]
+    [Authorize(Policy = MerchelloAuthorizationPolicies.OrdersRead)]
     [ProducesResponseType<PaymentDto>(StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
     public async Task<IActionResult> GetPayment(Guid id, CancellationToken cancellationToken = default)
@@ -81,6 +90,7 @@ public class PaymentsApiController(
     /// Get payment status for an invoice
     /// </summary>
     [HttpGet("invoices/{invoiceId:guid}/payment-status")]
+    [Authorize(Policy = MerchelloAuthorizationPolicies.OrdersRead)]
     [ProducesResponseType<PaymentStatusDto>(StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
     public async Task<IActionResult> GetPaymentStatus(Guid invoiceId, CancellationToken cancellationToken = default)
@@ -175,6 +185,7 @@ public class PaymentsApiController(
     /// Used by backoffice modals to get payment method options from the provider.
     /// </summary>
     [HttpGet("payments/manual/form-fields")]
+    [Authorize(Policy = MerchelloAuthorizationPolicies.OrdersRead)]
     [ProducesResponseType<List<CheckoutFormFieldDto>>(StatusCodes.Status200OK)]
     public IActionResult GetManualPaymentFormFields()
     {
@@ -223,6 +234,7 @@ public class PaymentsApiController(
     /// Record a manual/offline payment
     /// </summary>
     [HttpPost("invoices/{invoiceId:guid}/payments/manual")]
+    [Authorize(Policy = MerchelloAuthorizationPolicies.OrdersWrite)]
     [ProducesResponseType<PaymentDto>(StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
@@ -260,8 +272,10 @@ public class PaymentsApiController(
     /// Process a refund for a payment
     /// </summary>
     [HttpPost("payments/{id:guid}/refund")]
+    [Authorize(Policy = MerchelloAuthorizationPolicies.PaymentsRefund)]
     [ProducesResponseType<PaymentDto>(StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status403Forbidden)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
     public async Task<IActionResult> ProcessRefund(
         Guid id,
@@ -271,6 +285,36 @@ public class PaymentsApiController(
         if (request.Amount.HasValue && request.Amount.Value <= 0)
         {
             return BadRequest("Refund amount must be greater than zero.");
+        }
+
+        // Enforce per-group refund cap (in store currency) before touching any payment provider.
+        if (refundAuthorizationService != null && currentUserPermissionService?.GetCurrentUser() is { } currentUser)
+        {
+            var decision = await refundAuthorizationService.AuthorizeRefundAsync(
+                new AuthorizeRefundParameters
+                {
+                    User = currentUser,
+                    PaymentId = id,
+                    RequestedAmount = request.Amount
+                },
+                cancellationToken);
+
+            if (!decision.IsAllowed)
+            {
+                var problem = new ProblemDetails
+                {
+                    Status = StatusCodes.Status403Forbidden,
+                    Title = "Refund limit exceeded",
+                    Detail = decision.DenialReason ?? "You are not authorized to issue a refund of this amount."
+                };
+                problem.Extensions["requestedAmountInStoreCurrency"] = decision.RequestedAmountInStoreCurrency;
+                problem.Extensions["existingRefundedInStoreCurrency"] = decision.ExistingRefundedInStoreCurrency;
+                problem.Extensions["maxRefundAmount"] = decision.EffectiveCap.MaxRefundAmount;
+                problem.Extensions["storeCurrencyCode"] = decision.StoreCurrencyCode;
+                problem.Extensions["enforcePerInvoiceCumulative"] = decision.EffectiveCap.EnforcePerInvoiceCumulative;
+
+                return StatusCode(StatusCodes.Status403Forbidden, problem);
+            }
         }
 
         // Reason validation is handled by PaymentService (business rule - single source of truth)
@@ -326,6 +370,7 @@ public class PaymentsApiController(
     /// Returns calculated amounts and provider capabilities for UI preview.
     /// </summary>
     [HttpPost("payments/{id:guid}/preview-refund")]
+    [Authorize(Policy = MerchelloAuthorizationPolicies.PaymentsRefund)]
     [ProducesResponseType<RefundPreviewDto>(StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
@@ -343,13 +388,36 @@ public class PaymentsApiController(
 
         if (CrudError(result) is { } error) return error;
 
-        return Ok(result.ResultObject);
+        var preview = result.ResultObject!;
+        if (refundAuthorizationService != null && currentUserPermissionService?.GetCurrentUser() is { } currentUser)
+        {
+            var decision = await refundAuthorizationService.AuthorizeRefundAsync(
+                new AuthorizeRefundParameters
+                {
+                    User = currentUser,
+                    PaymentId = id,
+                    RequestedAmount = preview.RequestedAmount
+                },
+                cancellationToken);
+
+            preview.RequestedAmountInStoreCurrency = decision.RequestedAmountInStoreCurrency;
+            preview.StoreCurrencyCode = decision.StoreCurrencyCode;
+            preview.StoreCurrencySymbol = decision.StoreCurrencySymbol;
+            preview.UserMaxRefundAmount = decision.EffectiveCap.IsUnlimited ? null : decision.EffectiveCap.MaxRefundAmount;
+            preview.EnforceRefundCapPerInvoice = decision.EffectiveCap.EnforcePerInvoiceCumulative;
+            preview.ExistingRefundedInStoreCurrency = decision.ExistingRefundedInStoreCurrency;
+            preview.IsRefundLimitExceeded = !decision.IsAllowed;
+            preview.RefundLimitExceededReason = decision.IsAllowed ? null : decision.DenialReason;
+        }
+
+        return Ok(preview);
     }
 
     /// <summary>
     /// Capture an authorized payment (full or partial) via its payment provider or locally as a manual capture.
     /// </summary>
     [HttpPost("payments/{id:guid}/capture")]
+    [Authorize(Policy = MerchelloAuthorizationPolicies.OrdersWrite)]
     [ProducesResponseType<PaymentDto>(StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
@@ -380,6 +448,7 @@ public class PaymentsApiController(
     /// Void/release an authorized payment prior to capture.
     /// </summary>
     [HttpPost("payments/{id:guid}/void")]
+    [Authorize(Policy = MerchelloAuthorizationPolicies.OrdersWrite)]
     [ProducesResponseType<PaymentDto>(StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]

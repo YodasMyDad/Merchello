@@ -50,6 +50,7 @@ public class MerchelloAIToolsTests
     {
         var mock = new Mock<IMerchelloAIToolAuthorizer>();
         mock.Setup(a => a.CanAccessMerchello()).Returns(allowed);
+        mock.Setup(a => a.HasPermission(It.IsAny<string>())).Returns(allowed);
         return mock.Object;
     }
 
@@ -461,5 +462,45 @@ public class MerchelloAIToolsTests
         IAITool abandonedTool = new GetAbandonedCheckoutsTool(scopeFactory);
         var abandonedJson = SerializeResult(await abandonedTool.ExecuteAsync(new GetAbandonedCheckoutsArgs(Status: "Abandoned"), CancellationToken.None));
         abandonedJson.GetProperty("items")[0].GetProperty("customerEmail").GetString().ShouldBe("cart@example.com");
+    }
+
+    [Fact]
+    public async Task GranularPermissions_DenyUnauthorizedTool_AndOmitRecentOrdersOnCustomerTool()
+    {
+        var customerId = Guid.NewGuid();
+        var customers = new Mock<ICustomerService>();
+        customers.Setup(s => s.GetByEmailAsync("ada@example.com", It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new Customer { Id = customerId, Email = "ada@example.com", FirstName = "Ada" });
+
+        var invoices = new Mock<IInvoiceService>();
+
+        // User has Merchello section + Customers.Read ONLY (no Orders.Read, no Catalog.Read)
+        var authorizer = new Mock<IMerchelloAIToolAuthorizer>();
+        authorizer.Setup(a => a.CanAccessMerchello()).Returns(true);
+        authorizer.Setup(a => a.HasPermission(It.IsAny<string>())).Returns(false);
+        authorizer.Setup(a => a.HasPermission(Merchello.Core.Authorization.MerchelloPermissions.Customers.Read)).Returns(true);
+
+        var services = new ServiceCollection();
+        services.AddScoped(_ => authorizer.Object);
+        services.AddScoped(_ => customers.Object);
+        services.AddScoped(_ => invoices.Object);
+        services.AddScoped(_ => new Mock<IPaymentService>().Object);
+        services.AddScoped(_ => new Mock<IProductService>().Object);
+
+        await using var provider = services.BuildServiceProvider();
+        var scopeFactory = provider.GetRequiredService<IServiceScopeFactory>();
+
+        // SearchProductsTool must be denied without Catalog.Read
+        IAITool searchProducts = new SearchProductsTool(scopeFactory);
+        var deniedJson = SerializeResult(await searchProducts.ExecuteAsync(new SearchProductsArgs("shirt"), CancellationToken.None));
+        deniedJson.GetProperty("error").GetString().ShouldNotBeNullOrWhiteSpace();
+
+        // GetCustomerTool succeeds with Customers.Read, but omits recentOrders and never queries invoices without Orders.Read
+        IAITool getCustomer = new GetCustomerTool(scopeFactory);
+        var custJson = SerializeResult(await getCustomer.ExecuteAsync(new GetCustomerArgs(Email: "ada@example.com"), CancellationToken.None));
+        custJson.GetProperty("email").GetString().ShouldBe("ada@example.com");
+        custJson.TryGetProperty("recentOrders", out var recentOrders).ShouldBeTrue();
+        recentOrders.GetArrayLength().ShouldBe(0);
+        invoices.Verify(i => i.QueryInvoices(It.IsAny<InvoiceQueryParameters>(), It.IsAny<CancellationToken>()), Times.Never);
     }
 }

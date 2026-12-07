@@ -305,6 +305,8 @@ public static class Constants
         public const string CustomerCreated = "customer.created";
         public const string CustomerUpdated = "customer.updated";
         public const string CustomerDeleted = "customer.deleted";
+        public const string CustomerMerged = "customer.merged";
+        public const string CustomerErased = "customer.erased";
 
         // Shipments
         public const string ShipmentCreated = "shipment.created";

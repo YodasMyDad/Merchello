@@ -102,5 +102,7 @@ public class OutboundDeliveryDbMapping : IEntityTypeConfiguration<OutboundDelive
         builder.HasIndex(x => x.NextRetryUtc);
         builder.HasIndex(x => new { x.Status, x.NextRetryUtc });
         builder.HasIndex(x => new { x.DeliveryType, x.Status });
+        builder.HasIndex(x => new { x.EntityType, x.EntityId })
+            .HasFilter("[EntityId] IS NOT NULL");
     }
 }

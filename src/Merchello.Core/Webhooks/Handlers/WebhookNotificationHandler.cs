@@ -50,6 +50,8 @@ public class WebhookNotificationHandler(
       INotificationAsyncHandler<CustomerCreatedNotification>,
       INotificationAsyncHandler<CustomerSavedNotification>,
       INotificationAsyncHandler<CustomerDeletedNotification>,
+      INotificationAsyncHandler<CustomersMergedNotification>,
+      INotificationAsyncHandler<CustomerErasedNotification>,
       INotificationAsyncHandler<ShipmentCreatedNotification>,
       INotificationAsyncHandler<ShipmentSavedNotification>,
       INotificationAsyncHandler<ShipmentStatusChangedNotification>,
@@ -257,6 +259,24 @@ public class WebhookNotificationHandler(
             notification.Customer.Id,
             notification.Customer.Email
         }, notification.Customer.Id, "Customer", ct);
+
+    public Task HandleAsync(CustomersMergedNotification notification, CancellationToken ct)
+        => DispatchAsync(Constants.WebhookTopics.CustomerMerged, new
+        {
+            notification.SourceCustomerId,
+            TargetCustomerId = notification.TargetCustomer.Id,
+            notification.Result.InvoicesTransferred,
+            notification.Result.MergedAtUtc
+        }, notification.TargetCustomer.Id, "Customer", ct);
+
+    public Task HandleAsync(CustomerErasedNotification notification, CancellationToken ct)
+        => DispatchAsync(Constants.WebhookTopics.CustomerErased, new
+        {
+            notification.CustomerId,
+            notification.AnonymizedAtUtc,
+            notification.LinkedMemberDeleted,
+            notification.InvoicesPreservedAndScrubbed
+        }, notification.CustomerId, "Customer", ct);
 
     #endregion
 

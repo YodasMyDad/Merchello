@@ -1,8 +1,10 @@
 using Asp.Versioning;
+using Merchello.Authorization;
 using Merchello.Core.ProductSync.Dtos;
 using Merchello.Core.ProductSync.Models;
 using Merchello.Core.ProductSync.Services.Interfaces;
 using Merchello.Core.Shared.Models.Enums;
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
 using Umbraco.Cms.Core.Security;
@@ -16,6 +18,7 @@ public class ProductSyncApiController(
     IBackOfficeSecurityAccessor backOfficeSecurityAccessor) : MerchelloApiControllerBase
 {
     [HttpPost("product-sync/imports/validate")]
+    [Authorize(Policy = MerchelloAuthorizationPolicies.CatalogRead)]
     [ProducesResponseType<ProductImportValidationDto>(StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
     public async Task<IActionResult> ValidateImport(
@@ -51,6 +54,7 @@ public class ProductSyncApiController(
     }
 
     [HttpPost("product-sync/imports/start")]
+    [Authorize(Policy = MerchelloAuthorizationPolicies.CatalogWrite)]
     [ProducesResponseType<ProductSyncRunDto>(StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
     [ProducesResponseType(StatusCodes.Status409Conflict)]
@@ -111,6 +115,7 @@ public class ProductSyncApiController(
     }
 
     [HttpPost("product-sync/exports/start")]
+    [Authorize(Policy = MerchelloAuthorizationPolicies.CatalogWrite)]
     [ProducesResponseType<ProductSyncRunDto>(StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
     public async Task<IActionResult> StartExport(
@@ -142,6 +147,7 @@ public class ProductSyncApiController(
     }
 
     [HttpGet("product-sync/runs")]
+    [Authorize(Policy = MerchelloAuthorizationPolicies.CatalogRead)]
     [ProducesResponseType<ProductSyncRunPageDto>(StatusCodes.Status200OK)]
     public async Task<ProductSyncRunPageDto> GetRuns(
         [FromQuery] ProductSyncDirection? direction,
@@ -159,6 +165,7 @@ public class ProductSyncApiController(
     }
 
     [HttpGet("product-sync/runs/{id:guid}")]
+    [Authorize(Policy = MerchelloAuthorizationPolicies.CatalogRead)]
     [ProducesResponseType<ProductSyncRunDto>(StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
     public async Task<IActionResult> GetRun(Guid id, CancellationToken cancellationToken = default)
@@ -173,6 +180,7 @@ public class ProductSyncApiController(
     }
 
     [HttpGet("product-sync/runs/{id:guid}/issues")]
+    [Authorize(Policy = MerchelloAuthorizationPolicies.CatalogRead)]
     [ProducesResponseType<ProductSyncIssuePageDto>(StatusCodes.Status200OK)]
     public async Task<ProductSyncIssuePageDto> GetRunIssues(
         Guid id,
@@ -185,6 +193,7 @@ public class ProductSyncApiController(
     }
 
     [HttpGet("product-sync/runs/{id:guid}/download")]
+    [Authorize(Policy = MerchelloAuthorizationPolicies.CatalogWrite)]
     [ProducesResponseType(StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
     public async Task<IActionResult> DownloadExport(Guid id, CancellationToken cancellationToken = default)

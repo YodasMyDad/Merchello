@@ -30,6 +30,7 @@ export default defineConfig({
       "@orders": resolve(__dirname, "src/orders"),
       "@outstanding": resolve(__dirname, "src/outstanding"),
       "@payment-providers": resolve(__dirname, "src/payment-providers"),
+      "@permissions": resolve(__dirname, "src/permissions"),
       "@product-feed": resolve(__dirname, "src/product-feed"),
       "@product-import-export": resolve(__dirname, "src/product-import-export"),
       "@property-editors": resolve(__dirname, "src/property-editors"),

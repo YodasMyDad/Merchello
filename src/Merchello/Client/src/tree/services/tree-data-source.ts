@@ -6,6 +6,12 @@ import type {
 } from "@umbraco-cms/backoffice/tree";
 import { UmbControllerBase } from "@umbraco-cms/backoffice/class-api";
 import { getStoreSettings } from "@api/store-settings.js";
+import { MERCHELLO_PERMISSIONS } from "@permissions/constants.js";
+import {
+  getCurrentUserPermissions,
+  hasAnyPermission,
+  hasPermission,
+} from "@permissions/services/permissions.store.js";
 import type { MerchelloTreeItemModel } from '@tree/types/tree.types.js';
 import {
   MERCHELLO_ROOT_ENTITY_TYPE,
@@ -43,47 +49,68 @@ const PRODUCTS_ANCESTORS: MerchelloTreeItemModel["ancestors"] = [
 
 export class MerchelloTreeDataSource extends UmbControllerBase implements UmbTreeDataSource<MerchelloTreeItemModel> {
   async getRootItems(_args: UmbTreeRootItemsRequestArgs) {
-    const settings = await getStoreSettings();
+    const [settings] = await Promise.all([
+      getStoreSettings(),
+      getCurrentUserPermissions(),
+    ]);
     const simpleMode = settings.isSimpleMode;
 
-    const logisticsItems: Array<MerchelloTreeItemModel> = simpleMode
-      ? [
-          {
-            entityType: MERCHELLO_SHIPPING_ENTITY_TYPE,
-            unique: "shipping",
-            name: "Shipping",
-            hasChildren: false,
-            isFolder: false,
-            icon: "icon-truck",
-            parent: { unique: null, entityType: MERCHELLO_ROOT_ENTITY_TYPE },
-            ancestors: [],
-          },
-        ]
-      : [
-          {
-            entityType: MERCHELLO_SUPPLIERS_ENTITY_TYPE,
-            unique: "suppliers",
-            name: "Suppliers",
-            hasChildren: false,
-            isFolder: false,
-            icon: "icon-truck",
-            parent: { unique: null, entityType: MERCHELLO_ROOT_ENTITY_TYPE },
-            ancestors: [],
-          },
-          {
-            entityType: MERCHELLO_WAREHOUSES_ENTITY_TYPE,
-            unique: "warehouses",
-            name: "Warehouses",
-            hasChildren: false,
-            isFolder: false,
-            icon: "icon-store",
-            parent: { unique: null, entityType: MERCHELLO_ROOT_ENTITY_TYPE },
-            ancestors: [],
-          },
-        ];
+    const canReadOrders = hasPermission(MERCHELLO_PERMISSIONS.ordersRead);
+    const canReadCatalog = hasPermission(MERCHELLO_PERMISSIONS.catalogRead);
+    const canReadCustomers = hasPermission(MERCHELLO_PERMISSIONS.customersRead);
+    const canReadReports = hasPermission(MERCHELLO_PERMISSIONS.reportsRead);
+    const canReadDiscounts = hasPermission(MERCHELLO_PERMISSIONS.discountsRead);
+    const canReadSettings = hasPermission(MERCHELLO_PERMISSIONS.settingsRead);
+    const canManageProviders = hasPermission(MERCHELLO_PERMISSIONS.providersManage);
+    const canAccessImportExport = hasAnyPermission([
+      MERCHELLO_PERMISSIONS.catalogRead,
+      MERCHELLO_PERMISSIONS.catalogWrite,
+      MERCHELLO_PERMISSIONS.customersExport,
+      MERCHELLO_PERMISSIONS.customersWrite,
+    ]);
 
-    const rootItems: Array<MerchelloTreeItemModel> = [
-      {
+    const logisticsItems: Array<MerchelloTreeItemModel> = !canReadSettings
+      ? []
+      : simpleMode
+        ? [
+            {
+              entityType: MERCHELLO_SHIPPING_ENTITY_TYPE,
+              unique: "shipping",
+              name: "Shipping",
+              hasChildren: false,
+              isFolder: false,
+              icon: "icon-truck",
+              parent: { unique: null, entityType: MERCHELLO_ROOT_ENTITY_TYPE },
+              ancestors: [],
+            },
+          ]
+        : [
+            {
+              entityType: MERCHELLO_SUPPLIERS_ENTITY_TYPE,
+              unique: "suppliers",
+              name: "Suppliers",
+              hasChildren: false,
+              isFolder: false,
+              icon: "icon-truck",
+              parent: { unique: null, entityType: MERCHELLO_ROOT_ENTITY_TYPE },
+              ancestors: [],
+            },
+            {
+              entityType: MERCHELLO_WAREHOUSES_ENTITY_TYPE,
+              unique: "warehouses",
+              name: "Warehouses",
+              hasChildren: false,
+              isFolder: false,
+              icon: "icon-store",
+              parent: { unique: null, entityType: MERCHELLO_ROOT_ENTITY_TYPE },
+              ancestors: [],
+            },
+          ];
+
+    const rootItems: Array<MerchelloTreeItemModel> = [];
+
+    if (canReadOrders) {
+      rootItems.push({
         entityType: MERCHELLO_ORDERS_ENTITY_TYPE,
         unique: "orders",
         name: "Orders",
@@ -92,18 +119,24 @@ export class MerchelloTreeDataSource extends UmbControllerBase implements UmbTre
         icon: "icon-receipt-dollar",
         parent: { unique: null, entityType: MERCHELLO_ROOT_ENTITY_TYPE },
         ancestors: [],
-      },
-      {
+      });
+    }
+
+    if (canReadCatalog) {
+      rootItems.push({
         entityType: MERCHELLO_PRODUCTS_ENTITY_TYPE,
         unique: "products",
         name: "Products",
-        hasChildren: true,
+        hasChildren: canReadDiscounts,
         isFolder: false,
         icon: "icon-box",
         parent: { unique: null, entityType: MERCHELLO_ROOT_ENTITY_TYPE },
         ancestors: [],
-      },
-      {
+      });
+    }
+
+    if (canReadCustomers) {
+      rootItems.push({
         entityType: MERCHELLO_CUSTOMERS_ENTITY_TYPE,
         unique: "customers",
         name: "Customers",
@@ -112,48 +145,56 @@ export class MerchelloTreeDataSource extends UmbControllerBase implements UmbTre
         icon: "icon-users",
         parent: { unique: null, entityType: MERCHELLO_ROOT_ENTITY_TYPE },
         ancestors: [],
-      },
-      {
-        entityType: MERCHELLO_COLLECTIONS_ENTITY_TYPE,
-        unique: "collections",
-        name: "Collections",
-        hasChildren: false,
-        isFolder: false,
-        icon: "icon-tag",
-        parent: { unique: null, entityType: MERCHELLO_ROOT_ENTITY_TYPE },
-        ancestors: [],
-      },
-      {
-        entityType: MERCHELLO_FILTERS_ENTITY_TYPE,
-        unique: "filters",
-        name: "Filters",
-        hasChildren: false,
-        isFolder: false,
-        icon: "icon-filter",
-        parent: { unique: null, entityType: MERCHELLO_ROOT_ENTITY_TYPE },
-        ancestors: [],
-      },
-      {
-        entityType: MERCHELLO_PRODUCT_TYPES_ENTITY_TYPE,
-        unique: "product-types",
-        name: "Product Types",
-        hasChildren: false,
-        isFolder: false,
-        icon: "icon-tags",
-        parent: { unique: null, entityType: MERCHELLO_ROOT_ENTITY_TYPE },
-        ancestors: [],
-      },
-      {
-        entityType: MERCHELLO_PRODUCT_FEED_ENTITY_TYPE,
-        unique: "product-feeds",
-        name: "Product Feed",
-        hasChildren: false,
-        isFolder: false,
-        icon: "icon-rss",
-        parent: { unique: null, entityType: MERCHELLO_ROOT_ENTITY_TYPE },
-        ancestors: [],
-      },
-      {
+      });
+    }
+
+    if (canReadCatalog) {
+      rootItems.push(
+        {
+          entityType: MERCHELLO_COLLECTIONS_ENTITY_TYPE,
+          unique: "collections",
+          name: "Collections",
+          hasChildren: false,
+          isFolder: false,
+          icon: "icon-tag",
+          parent: { unique: null, entityType: MERCHELLO_ROOT_ENTITY_TYPE },
+          ancestors: [],
+        },
+        {
+          entityType: MERCHELLO_FILTERS_ENTITY_TYPE,
+          unique: "filters",
+          name: "Filters",
+          hasChildren: false,
+          isFolder: false,
+          icon: "icon-filter",
+          parent: { unique: null, entityType: MERCHELLO_ROOT_ENTITY_TYPE },
+          ancestors: [],
+        },
+        {
+          entityType: MERCHELLO_PRODUCT_TYPES_ENTITY_TYPE,
+          unique: "product-types",
+          name: "Product Types",
+          hasChildren: false,
+          isFolder: false,
+          icon: "icon-tags",
+          parent: { unique: null, entityType: MERCHELLO_ROOT_ENTITY_TYPE },
+          ancestors: [],
+        },
+        {
+          entityType: MERCHELLO_PRODUCT_FEED_ENTITY_TYPE,
+          unique: "product-feeds",
+          name: "Product Feed",
+          hasChildren: false,
+          isFolder: false,
+          icon: "icon-rss",
+          parent: { unique: null, entityType: MERCHELLO_ROOT_ENTITY_TYPE },
+          ancestors: [],
+        },
+      );
+    }
+
+    if (canReadReports) {
+      rootItems.push({
         entityType: MERCHELLO_ANALYTICS_ENTITY_TYPE,
         unique: "analytics",
         name: "Analytics",
@@ -162,8 +203,11 @@ export class MerchelloTreeDataSource extends UmbControllerBase implements UmbTre
         icon: "icon-chart-curve",
         parent: { unique: null, entityType: MERCHELLO_ROOT_ENTITY_TYPE },
         ancestors: [],
-      },
-      {
+      });
+    }
+
+    if (canAccessImportExport) {
+      rootItems.push({
         entityType: MERCHELLO_PRODUCT_IMPORT_EXPORT_ENTITY_TYPE,
         unique: "import-export",
         name: "Import & Export",
@@ -172,8 +216,11 @@ export class MerchelloTreeDataSource extends UmbControllerBase implements UmbTre
         icon: "icon-page-up",
         parent: { unique: null, entityType: MERCHELLO_ROOT_ENTITY_TYPE },
         ancestors: [],
-      },
-      {
+      });
+    }
+
+    if (canReadDiscounts) {
+      rootItems.push({
         entityType: MERCHELLO_DISCOUNTS_ENTITY_TYPE,
         unique: "discounts",
         name: "Discounts",
@@ -182,9 +229,13 @@ export class MerchelloTreeDataSource extends UmbControllerBase implements UmbTre
         icon: "icon-megaphone",
         parent: { unique: null, entityType: MERCHELLO_ROOT_ENTITY_TYPE },
         ancestors: [],
-      },
-      ...logisticsItems,
-      {
+      });
+    }
+
+    rootItems.push(...logisticsItems);
+
+    if (canReadSettings) {
+      rootItems.push({
         entityType: MERCHELLO_EMAILS_ENTITY_TYPE,
         unique: "emails",
         name: "Emails",
@@ -193,8 +244,11 @@ export class MerchelloTreeDataSource extends UmbControllerBase implements UmbTre
         icon: "icon-mailbox",
         parent: { unique: null, entityType: MERCHELLO_ROOT_ENTITY_TYPE },
         ancestors: [],
-      },
-      {
+      });
+    }
+
+    if (canReadSettings || canManageProviders) {
+      rootItems.push({
         entityType: MERCHELLO_PROVIDERS_ENTITY_TYPE,
         unique: "providers",
         name: "Providers",
@@ -203,34 +257,45 @@ export class MerchelloTreeDataSource extends UmbControllerBase implements UmbTre
         icon: "icon-nodes",
         parent: { unique: null, entityType: MERCHELLO_ROOT_ENTITY_TYPE },
         ancestors: [],
-      },
-      {
-        entityType: MERCHELLO_WEBHOOKS_ENTITY_TYPE,
-        unique: "webhooks",
-        name: "Webhooks",
-        hasChildren: false,
-        isFolder: false,
-        icon: "icon-link",
-        parent: { unique: null, entityType: MERCHELLO_ROOT_ENTITY_TYPE },
-        ancestors: [],
-      },
-      {
-        entityType: MERCHELLO_NOTIFICATIONS_ENTITY_TYPE,
-        unique: "notifications",
-        name: "Notifications",
-        hasChildren: false,
-        isFolder: false,
-        icon: "icon-bell",
-        parent: { unique: null, entityType: MERCHELLO_ROOT_ENTITY_TYPE },
-        ancestors: [],
-      },
-    ];
+      });
+    }
+
+    if (canReadSettings) {
+      rootItems.push(
+        {
+          entityType: MERCHELLO_WEBHOOKS_ENTITY_TYPE,
+          unique: "webhooks",
+          name: "Webhooks",
+          hasChildren: false,
+          isFolder: false,
+          icon: "icon-link",
+          parent: { unique: null, entityType: MERCHELLO_ROOT_ENTITY_TYPE },
+          ancestors: [],
+        },
+        {
+          entityType: MERCHELLO_NOTIFICATIONS_ENTITY_TYPE,
+          unique: "notifications",
+          name: "Notifications",
+          hasChildren: false,
+          isFolder: false,
+          icon: "icon-bell",
+          parent: { unique: null, entityType: MERCHELLO_ROOT_ENTITY_TYPE },
+          ancestors: [],
+        },
+      );
+    }
 
     return { data: { items: rootItems, total: rootItems.length } };
   }
 
   async getChildrenOf(args: UmbTreeChildrenOfRequestArgs) {
+    await getCurrentUserPermissions();
+
     if (args.parent.unique === "orders") {
+      if (!hasPermission(MERCHELLO_PERMISSIONS.ordersRead)) {
+        return { data: { items: [], total: 0 } };
+      }
+
       const children: MerchelloTreeItemModel[] = [
         {
           entityType: MERCHELLO_OUTSTANDING_ENTITY_TYPE,
@@ -256,6 +321,10 @@ export class MerchelloTreeDataSource extends UmbControllerBase implements UmbTre
       return { data: { items: children, total: children.length } };
     }
     if (args.parent.unique === "products") {
+      if (!hasPermission(MERCHELLO_PERMISSIONS.discountsRead)) {
+        return { data: { items: [], total: 0 } };
+      }
+
       const children: MerchelloTreeItemModel[] = [
         {
           entityType: MERCHELLO_UPSELLS_ENTITY_TYPE,

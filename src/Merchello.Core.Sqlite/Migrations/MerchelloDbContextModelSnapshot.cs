@@ -910,6 +910,9 @@ namespace Merchello.Core.Sqlite.Migrations
 
                     b.HasKey("Id");
 
+                    b.HasIndex("CustomerId")
+                        .HasFilter("[CustomerId] IS NOT NULL");
+
                     b.ToTable("merchelloBaskets", (string)null);
                 });
 
@@ -922,8 +925,15 @@ namespace Merchello.Core.Sqlite.Migrations
                     b.Property<bool>("AcceptsMarketing")
                         .HasColumnType("INTEGER");
 
+                    b.Property<string>("AnonymizedBy")
+                        .HasMaxLength(255)
+                        .HasColumnType("TEXT");
+
                     b.Property<decimal?>("CreditLimit")
                         .HasPrecision(18, 4)
+                        .HasColumnType("TEXT");
+
+                    b.Property<DateTime?>("DateAnonymizedUtc")
                         .HasColumnType("TEXT");
 
                     b.Property<DateTime>("DateCreated")
@@ -946,6 +956,11 @@ namespace Merchello.Core.Sqlite.Migrations
                         .HasColumnType("TEXT");
 
                     b.Property<bool>("HasAccountTerms")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("INTEGER")
+                        .HasDefaultValue(false);
+
+                    b.Property<bool>("IsAnonymized")
                         .ValueGeneratedOnAdd()
                         .HasColumnType("INTEGER")
                         .HasDefaultValue(false);
@@ -989,6 +1004,8 @@ namespace Merchello.Core.Sqlite.Migrations
 
                     b.HasIndex("Email")
                         .IsUnique();
+
+                    b.HasIndex("IsAnonymized");
 
                     b.HasIndex("MemberKey")
                         .HasFilter("[MemberKey] IS NOT NULL");
@@ -3900,6 +3917,10 @@ namespace Merchello.Core.Sqlite.Migrations
 
                     b.HasKey("Id");
 
+                    b.HasIndex("CustomerId")
+                        .HasDatabaseName("IX_merchelloUpsellEvents_CustomerId")
+                        .HasFilter("[CustomerId] IS NOT NULL");
+
                     b.HasIndex("DateCreated")
                         .HasDatabaseName("IX_merchelloUpsellEvents_DateCreated");
 
@@ -4169,6 +4190,9 @@ namespace Merchello.Core.Sqlite.Migrations
                     b.HasIndex("Status");
 
                     b.HasIndex("DeliveryType", "Status");
+
+                    b.HasIndex("EntityType", "EntityId")
+                        .HasFilter("[EntityId] IS NOT NULL");
 
                     b.HasIndex("Status", "NextRetryUtc");
 

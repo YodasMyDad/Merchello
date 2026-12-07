@@ -1,9 +1,11 @@
 using Asp.Versioning;
+using Merchello.Authorization;
 using Merchello.Core.Customers.Services.Interfaces;
 using Merchello.Core.Payments.Dtos;
 using Merchello.Core.Payments.Models;
 using Merchello.Core.Payments.Providers.Interfaces;
 using Merchello.Core.Payments.Services.Interfaces;
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
 
@@ -23,6 +25,7 @@ public class SavedPaymentMethodsApiController(
     /// Get all saved payment methods for a customer.
     /// </summary>
     [HttpGet("customers/{customerId:guid}/saved-payment-methods")]
+    [Authorize(Policy = MerchelloAuthorizationPolicies.CustomersRead)]
     [ProducesResponseType<List<SavedPaymentMethodListItemDto>>(StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
     public async Task<IActionResult> GetCustomerPaymentMethods(Guid customerId, CancellationToken ct = default)
@@ -43,6 +46,7 @@ public class SavedPaymentMethodsApiController(
     /// Get a specific saved payment method by ID.
     /// </summary>
     [HttpGet("saved-payment-methods/{id:guid}")]
+    [Authorize(Policy = MerchelloAuthorizationPolicies.CustomersRead)]
     [ProducesResponseType<SavedPaymentMethodDetailDto>(StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
     public async Task<IActionResult> GetPaymentMethod(Guid id, CancellationToken ct = default)
@@ -61,6 +65,7 @@ public class SavedPaymentMethodsApiController(
     /// Delete a saved payment method.
     /// </summary>
     [HttpDelete("saved-payment-methods/{id:guid}")]
+    [Authorize(Policy = MerchelloAuthorizationPolicies.CustomersErase)]
     [ProducesResponseType(StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
@@ -85,6 +90,7 @@ public class SavedPaymentMethodsApiController(
     /// Set a payment method as the customer's default.
     /// </summary>
     [HttpPost("saved-payment-methods/{id:guid}/set-default")]
+    [Authorize(Policy = MerchelloAuthorizationPolicies.CustomersWrite)]
     [ProducesResponseType<SavedPaymentMethodDetailDto>(StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]

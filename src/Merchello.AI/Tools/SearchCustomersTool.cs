@@ -1,5 +1,6 @@
 using Merchello.AI.Constants;
 using Merchello.AI.Security;
+using Merchello.Core.Authorization;
 using Merchello.Core.Customers.Services.Interfaces;
 using Merchello.Core.Customers.Services.Parameters;
 using Merchello.Core.Settings.Services.Interfaces;
@@ -35,9 +36,9 @@ public sealed class SearchCustomersTool(
     {
         using var scope = serviceScopeFactory.CreateScope();
         var authorizer = scope.ServiceProvider.GetRequiredService<IMerchelloAIToolAuthorizer>();
-        if (!authorizer.CanAccessMerchello())
+        if (!authorizer.HasPermission(MerchelloPermissions.Customers.Read))
         {
-            return MerchelloAIToolResults.Unauthorized();
+            return MerchelloAIToolResults.Unauthorized(MerchelloPermissions.Customers.Read);
         }
 
         var customerService = scope.ServiceProvider.GetRequiredService<ICustomerService>();

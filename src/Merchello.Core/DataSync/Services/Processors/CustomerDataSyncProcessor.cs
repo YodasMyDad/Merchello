@@ -356,7 +356,7 @@ public class CustomerDataSyncProcessor(
             {
                 (customers, defaultAddresses) = await scope.ExecuteWithContextAsync(async db =>
                 {
-                    var query = db.Customers.AsNoTracking();
+                    var query = db.Customers.AsNoTracking().Where(c => !c.IsAnonymized);
                     if (lastId.HasValue)
                     {
                         var cursor = lastId.Value;

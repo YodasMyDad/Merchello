@@ -219,6 +219,22 @@ export interface RefundPreviewDto {
   formattedRefundableAmount?: string | null;
   /** Formatted requested amount for display */
   formattedRequestedAmount?: string | null;
+  /** Requested refund amount converted to canonical store currency */
+  requestedAmountInStoreCurrency?: number | null;
+  /** Canonical store currency code */
+  storeCurrencyCode?: string | null;
+  /** Canonical store currency symbol */
+  storeCurrencySymbol?: string | null;
+  /** Current user's effective maximum refund amount in store currency (null when unlimited) */
+  userMaxRefundAmount?: number | null;
+  /** Whether the user's refund cap is enforced cumulatively per invoice */
+  enforceRefundCapPerInvoice?: boolean;
+  /** Existing refunded total on the invoice in store currency */
+  existingRefundedInStoreCurrency?: number | null;
+  /** True when the requested refund exceeds the current user's effective cap */
+  isRefundLimitExceeded?: boolean;
+  /** Human-readable reason when the refund cap is exceeded */
+  refundLimitExceededReason?: string | null;
 }
 
 /** Custom event detail for payment-recorded event */

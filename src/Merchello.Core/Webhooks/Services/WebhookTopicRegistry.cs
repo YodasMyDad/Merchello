@@ -163,6 +163,22 @@ public class WebhookTopicRegistry : IWebhookTopicRegistry
             Category = "Customers",
             SamplePayload = """{"id":"0194f2b0-0000-7000-8000-000000000020","email":"customer@example.com"}"""
         },
+        [Constants.WebhookTopics.CustomerMerged] = new WebhookTopic
+        {
+            Key = Constants.WebhookTopics.CustomerMerged,
+            DisplayName = "Customer Merged",
+            Description = "Triggered when a duplicate customer account is merged into a canonical customer",
+            Category = "Customers",
+            SamplePayload = """{"sourceCustomerId":"0194f2b0-0000-7000-8000-000000000021","targetCustomerId":"0194f2b0-0000-7000-8000-000000000020","invoicesTransferred":3,"mergedAtUtc":"2026-01-15T12:15:00Z"}"""
+        },
+        [Constants.WebhookTopics.CustomerErased] = new WebhookTopic
+        {
+            Key = Constants.WebhookTopics.CustomerErased,
+            DisplayName = "Customer Erased (GDPR)",
+            Description = "Triggered when customer PII is erased and anonymized under GDPR (payload contains zero PII)",
+            Category = "Customers",
+            SamplePayload = """{"customerId":"0194f2b0-0000-7000-8000-000000000020","anonymizedAtUtc":"2026-01-15T12:20:00Z","linkedMemberDeleted":false,"invoicesPreservedAndScrubbed":2}"""
+        },
 
         // Shipments
         [Constants.WebhookTopics.ShipmentCreated] = new WebhookTopic

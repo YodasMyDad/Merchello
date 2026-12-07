@@ -1,3 +1,4 @@
+using Merchello.Core.Authorization;
 using Microsoft.Extensions.Logging;
 using Umbraco.Cms.Core;
 using Umbraco.Cms.Core.Events;
@@ -7,7 +8,8 @@ using Umbraco.Cms.Core.Services;
 namespace Merchello.Composers;
 
 /// <summary>
-/// Grants the built-in Administrators user group access to the Merchello section once on first install.
+/// Grants the built-in Administrators user group access to the Merchello section and initial
+/// Merchello granular permissions once on first install.
 /// Uses Umbraco's key-value store so manually revoking access later is respected.
 /// </summary>
 public class EnsureAdminSectionAccessHandler(
@@ -40,9 +42,24 @@ public class EnsureAdminSectionAccessHandler(
                 return;
             }
 
+            var updated = false;
             if (!adminGroup.AllowedSections.Contains(Core.Constants.Sections.Merchello, StringComparer.OrdinalIgnoreCase))
             {
                 adminGroup.AddAllowedSection(Core.Constants.Sections.Merchello);
+                updated = true;
+            }
+
+            if (!adminGroup.Permissions.Any(MerchelloPermissions.IsMerchelloPermission))
+            {
+                foreach (var permission in MerchelloPermissions.All)
+                {
+                    adminGroup.Permissions.Add(permission);
+                }
+                updated = true;
+            }
+
+            if (updated)
+            {
                 var updateAttempt = await userGroupService.UpdateAsync(
                     adminGroup,
                     Umbraco.Cms.Core.Constants.Security.SuperUserKey);
@@ -55,7 +72,7 @@ public class EnsureAdminSectionAccessHandler(
                     return;
                 }
 
-                logger.LogInformation("Granted Merchello section access to Administrators user group.");
+                logger.LogInformation("Granted Merchello section access and permissions to Administrators user group.");
             }
 
             keyValueService.SetValue(KeyValueKey, "true");

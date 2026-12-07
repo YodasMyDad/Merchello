@@ -4,6 +4,7 @@ import { UmbModalBaseElement } from "@umbraco-cms/backoffice/modal";
 import { MerchelloApi } from "@api/merchello-api.js";
 import { getStoreSettings } from "@api/store-settings.js";
 import { formatCurrency, formatShortDate, getCurrencyStep } from "@shared/utils/formatting.js";
+import type { RefundPreviewDto } from "@orders/types/order.types.js";
 import type { RefundModalData, RefundModalValue } from "@orders/modals/refund-modal.token.js";
 import { modalLayoutStyles } from "@shared/styles/modal-layout.styles.js";
 
@@ -23,8 +24,10 @@ export class MerchelloRefundModalElement extends UmbModalBaseElement<
   @state() private _isSaving: boolean = false;
   @state() private _errorMessage: string | null = null;
   @state() private _quickAmountPercentages: number[] = [50];
+  @state() private _preview: RefundPreviewDto | null = null;
 
   #previewRequestId = 0;
+  #amountPreviewTimer?: ReturnType<typeof setTimeout>;
   #idempotencyKey = typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
     ? `refund-${crypto.randomUUID()}`
     : `refund-${Date.now()}-${Math.random().toString(36).slice(2)}`;
@@ -48,6 +51,19 @@ export class MerchelloRefundModalElement extends UmbModalBaseElement<
 
     // Load quick amount percentages from settings
     this._loadSettings();
+
+    // Fetch initial refund preview to surface server-evaluated cap and store-currency conversion
+    if (payment?.id && defaultAmount > 0) {
+      void this._previewRefundAmount(payment.id, defaultAmount, false);
+    }
+  }
+
+  override disconnectedCallback(): void {
+    super.disconnectedCallback();
+    if (this.#amountPreviewTimer) {
+      clearTimeout(this.#amountPreviewTimer);
+      this.#amountPreviewTimer = undefined;
+    }
   }
 
   /** Whether the payment has a non-manual provider alias */
@@ -78,9 +94,13 @@ export class MerchelloRefundModalElement extends UmbModalBaseElement<
   }
 
   /**
-   * Preview refund calculation using backend API for proper currency rounding.
+   * Preview refund calculation using backend API for proper currency rounding and cap evaluation.
    */
   private async _previewRefund(paymentId: string, percentage?: number): Promise<void> {
+    if (this.#amountPreviewTimer) {
+      clearTimeout(this.#amountPreviewTimer);
+      this.#amountPreviewTimer = undefined;
+    }
     const requestId = ++this.#previewRequestId;
     this._isPreviewing = true;
     const { data, error } = await MerchelloApi.previewRefund(paymentId, { percentage });
@@ -94,20 +114,52 @@ export class MerchelloRefundModalElement extends UmbModalBaseElement<
     }
 
     this._errorMessage = null;
+    this._preview = data;
     this._effectiveRefundableAmount = data.refundableAmount;
     this._amount = data.requestedAmount;
     this._amountInput = String(data.requestedAmount);
+  }
+
+  private async _previewRefundAmount(paymentId: string, amount: number, showBusy: boolean): Promise<void> {
+    const requestId = ++this.#previewRequestId;
+    if (showBusy) {
+      this._isPreviewing = true;
+    }
+
+    const { data } = await MerchelloApi.previewRefund(paymentId, { amount });
+    if (!this.isConnected || requestId !== this.#previewRequestId) return;
+    if (showBusy) {
+      this._isPreviewing = false;
+    }
+
+    if (data) {
+      this._preview = data;
+      this._effectiveRefundableAmount = data.refundableAmount;
+    }
   }
 
   private _handleAmountInput(e: Event): void {
     // Cancel any in-flight preview so slow responses never overwrite manual input
     this.#previewRequestId++;
     this._isPreviewing = false;
+    if (this.#amountPreviewTimer) {
+      clearTimeout(this.#amountPreviewTimer);
+      this.#amountPreviewTimer = undefined;
+    }
+
     const raw = (e.target as HTMLInputElement).value;
     this._amountInput = raw;
     const parsed = raw.trim() === "" ? 0 : Number(raw);
     this._amount = Number.isFinite(parsed) ? parsed : 0;
     this._errorMessage = null;
+
+    const paymentId = this.data?.payment?.id;
+    if (paymentId && Number.isFinite(this._amount) && this._amount > 0) {
+      const targetAmount = this._amount;
+      this.#amountPreviewTimer = setTimeout(() => {
+        void this._previewRefundAmount(paymentId, targetAmount, false);
+      }, 250);
+    }
   }
 
   private _handleManualRefundToggle(checked: boolean): void {
@@ -145,6 +197,13 @@ export class MerchelloRefundModalElement extends UmbModalBaseElement<
 
     if (this._amount > this._effectiveRefundableAmount) {
       this._errorMessage = `Refund amount cannot exceed refundable amount (${formatCurrency(this._effectiveRefundableAmount, payment.currencyCode, payment.currencySymbol)}).`;
+      return;
+    }
+
+    if (this._preview?.isRefundLimitExceeded) {
+      this._errorMessage =
+        this._preview.refundLimitExceededReason ||
+        "This refund exceeds your configured refund limit.";
       return;
     }
 
@@ -189,6 +248,10 @@ export class MerchelloRefundModalElement extends UmbModalBaseElement<
     const refundableAmount = this._effectiveRefundableAmount;
     const alreadyRefunded = Math.max(0, payment.amount - refundableAmount);
     const exceedsRefundable = Number.isFinite(this._amount) && this._amount > refundableAmount;
+    const preview = this._preview;
+    const isRefundLimitExceeded = Boolean(preview?.isRefundLimitExceeded);
+    const previewStoreCurrencyCode = preview?.storeCurrencyCode ?? storeCurrencyCode ?? payment.currencyCode;
+    const previewStoreCurrencySymbol = preview?.storeCurrencySymbol ?? storeCurrencySymbol ?? payment.currencySymbol;
     const submitLabel = this._isManualRefund
       ? "Record Manual Refund"
       : `Refund via ${payment.paymentProviderAlias ?? "Provider"}`;
@@ -289,7 +352,38 @@ export class MerchelloRefundModalElement extends UmbModalBaseElement<
                   </div>
                 `
               : nothing}
+            ${preview?.userMaxRefundAmount != null
+              ? html`
+                  <div class="info-row">
+                    <span>Your Refund Limit:</span>
+                    <strong>
+                      ${formatCurrency(preview.userMaxRefundAmount, previewStoreCurrencyCode, previewStoreCurrencySymbol)}
+                      ${preview.enforceRefundCapPerInvoice ? " (cumulative per invoice)" : " (per refund)"}
+                    </strong>
+                  </div>
+                `
+              : nothing}
+            ${isMultiCurrency && preview?.requestedAmountInStoreCurrency != null
+              ? html`
+                  <div class="info-row">
+                    <span>Requested Store Equivalent:</span>
+                    <span>≈ ${formatCurrency(preview.requestedAmountInStoreCurrency, previewStoreCurrencyCode, previewStoreCurrencySymbol)}</span>
+                  </div>
+                `
+              : nothing}
           </div>
+
+          ${isRefundLimitExceeded
+            ? html`
+                <div class="provider-warning" role="alert">
+                  <uui-icon name="icon-alert"></uui-icon>
+                  <div class="warning-content">
+                    <strong>Refund limit exceeded</strong>
+                    <p>${preview?.refundLimitExceededReason || "This refund exceeds your user group's configured refund limit."}</p>
+                  </div>
+                </div>
+              `
+            : nothing}
 
           <!-- Refund Form -->
           <uui-box>
@@ -424,7 +518,7 @@ export class MerchelloRefundModalElement extends UmbModalBaseElement<
           label=${submitLabel}
           look="primary"
           color="danger"
-          ?disabled=${this._isSaving || this._isPreviewing || !Number.isFinite(this._amount) || this._amount <= 0 || exceedsRefundable || !this._reason.trim()}
+          ?disabled=${this._isSaving || this._isPreviewing || !Number.isFinite(this._amount) || this._amount <= 0 || exceedsRefundable || isRefundLimitExceeded || !this._reason.trim()}
         >
           ${this._isSaving ? html`<uui-loader-circle></uui-loader-circle>` : nothing}
           ${submitLabel}

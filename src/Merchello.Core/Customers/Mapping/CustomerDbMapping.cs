@@ -47,6 +47,12 @@ public class CustomerDbMapping : IEntityTypeConfiguration<Customer>
         builder.Property(x => x.PaymentTermsDays);
         builder.Property(x => x.CreditLimit).HasPrecision(18, 4);
 
+        // GDPR / Privacy compliance anonymization metadata
+        builder.Property(x => x.IsAnonymized).HasDefaultValue(false);
+        builder.Property(x => x.DateAnonymizedUtc);
+        builder.Property(x => x.AnonymizedBy).HasMaxLength(255);
+        builder.HasIndex(x => x.IsAnonymized);
+
         // Navigation: One Customer -> Many Invoices
         builder.HasMany(x => x.Invoices)
             .WithOne()

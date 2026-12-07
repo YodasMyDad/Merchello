@@ -2,6 +2,7 @@ using Merchello.AI.Constants;
 using Merchello.AI.Security;
 using Merchello.Core.Accounting.Services.Interfaces;
 using Merchello.Core.Accounting.Services.Parameters;
+using Merchello.Core.Authorization;
 using Merchello.Core.Customers.Models;
 using Merchello.Core.Customers.Services.Interfaces;
 using Merchello.Core.Payments.Services.Interfaces;
@@ -39,9 +40,9 @@ public sealed class GetCustomerTool(
     {
         using var scope = serviceScopeFactory.CreateScope();
         var authorizer = scope.ServiceProvider.GetRequiredService<IMerchelloAIToolAuthorizer>();
-        if (!authorizer.CanAccessMerchello())
+        if (!authorizer.HasPermission(MerchelloPermissions.Customers.Read))
         {
-            return MerchelloAIToolResults.Unauthorized();
+            return MerchelloAIToolResults.Unauthorized(MerchelloPermissions.Customers.Read);
         }
 
         var customerService = scope.ServiceProvider.GetRequiredService<ICustomerService>();
@@ -64,22 +65,26 @@ public sealed class GetCustomerTool(
             return MerchelloAIToolResults.NotFound("Customer was not found.");
         }
 
-        var invoiceService = scope.ServiceProvider.GetRequiredService<IInvoiceService>();
-        var paymentService = scope.ServiceProvider.GetRequiredService<IPaymentService>();
+        var canReadOrders = authorizer.HasPermission(MerchelloPermissions.Orders.Read);
         var storeSettingsService = scope.ServiceProvider.GetService<IMerchelloStoreSettingsService>();
         var merchelloSettings = scope.ServiceProvider.GetService<IOptions<MerchelloSettings>>();
 
         var limit = Math.Clamp(args.RecentOrdersLimit, 0, 20);
-        var invoices = limit > 0
-            ? await invoiceService.QueryInvoices(
+        Core.Shared.Models.PaginatedList<Core.Accounting.Models.Invoice>? invoices = null;
+        IPaymentService? paymentService = null;
+        if (canReadOrders && limit > 0)
+        {
+            var invoiceService = scope.ServiceProvider.GetRequiredService<IInvoiceService>();
+            paymentService = scope.ServiceProvider.GetRequiredService<IPaymentService>();
+            invoices = await invoiceService.QueryInvoices(
                 new InvoiceQueryParameters
                 {
                     CustomerId = customer.Id,
                     CurrentPage = 1,
                     AmountPerPage = limit
                 },
-                cancellationToken)
-            : null;
+                cancellationToken);
+        }
 
         var storeCurrencyCode = storeSettingsService != null
             ? (await storeSettingsService.GetRuntimeSettingsAsync(cancellationToken)).Merchello.StoreCurrencyCode
@@ -101,31 +106,33 @@ public sealed class GetCustomerTool(
             creditLimitCurrencyCode = storeCurrencyCode,
             storeCurrencyCode,
             dateCreatedUtc = customer.DateCreated,
-            totalOrders = invoices?.TotalItems ?? 0,
-            recentOrders = invoices?.Items.Select(inv =>
-            {
-                var payment = paymentService.CalculatePaymentStatus(new CalculatePaymentStatusParameters
+            totalOrders = canReadOrders ? invoices?.TotalItems ?? 0 : 0,
+            recentOrders = canReadOrders && paymentService != null
+                ? invoices?.Items.Select(inv =>
                 {
-                    Payments = inv.Payments ?? [],
-                    InvoiceTotal = inv.Total,
-                    CurrencyCode = inv.CurrencyCode,
-                    InvoiceTotalInStoreCurrency = inv.TotalInStoreCurrency,
-                    StoreCurrencyCode = inv.StoreCurrencyCode
-                });
+                    var payment = paymentService.CalculatePaymentStatus(new CalculatePaymentStatusParameters
+                    {
+                        Payments = inv.Payments ?? [],
+                        InvoiceTotal = inv.Total,
+                        CurrencyCode = inv.CurrencyCode,
+                        InvoiceTotalInStoreCurrency = inv.TotalInStoreCurrency,
+                        StoreCurrencyCode = inv.StoreCurrencyCode
+                    });
 
-                return new
-                {
-                    invoiceId = inv.Id,
-                    invoiceNumber = inv.InvoiceNumber,
-                    dateCreatedUtc = inv.DateCreated,
-                    currencyCode = inv.CurrencyCode,
-                    storeCurrencyCode = inv.StoreCurrencyCode,
-                    total = inv.Total,
-                    totalInStoreCurrency = inv.TotalInStoreCurrency,
-                    paymentStatus = payment.StatusDisplay,
-                    isCancelled = inv.IsCancelled
-                };
-            }).ToList() ?? []
+                    return new
+                    {
+                        invoiceId = inv.Id,
+                        invoiceNumber = inv.InvoiceNumber,
+                        dateCreatedUtc = inv.DateCreated,
+                        currencyCode = inv.CurrencyCode,
+                        storeCurrencyCode = inv.StoreCurrencyCode,
+                        total = inv.Total,
+                        totalInStoreCurrency = inv.TotalInStoreCurrency,
+                        paymentStatus = payment.StatusDisplay,
+                        isCancelled = inv.IsCancelled
+                    };
+                }).ToList() ?? []
+                : []
         };
     }
 }

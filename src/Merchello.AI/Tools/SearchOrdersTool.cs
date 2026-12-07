@@ -3,6 +3,7 @@ using Merchello.AI.Constants;
 using Merchello.AI.Security;
 using Merchello.Core.Accounting.Services.Interfaces;
 using Merchello.Core.Accounting.Services.Parameters;
+using Merchello.Core.Authorization;
 using Merchello.Core.Payments.Services.Interfaces;
 using Merchello.Core.Payments.Services.Parameters;
 using Microsoft.Extensions.DependencyInjection;
@@ -35,9 +36,9 @@ public sealed class SearchOrdersTool(
     {
         using var scope = serviceScopeFactory.CreateScope();
         var authorizer = scope.ServiceProvider.GetRequiredService<IMerchelloAIToolAuthorizer>();
-        if (!authorizer.CanAccessMerchello())
+        if (!authorizer.HasPermission(MerchelloPermissions.Orders.Read))
         {
-            return MerchelloAIToolResults.Unauthorized();
+            return MerchelloAIToolResults.Unauthorized(MerchelloPermissions.Orders.Read);
         }
 
         InvoicePaymentStatusFilter? paymentFilter = null;

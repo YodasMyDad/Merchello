@@ -1,5 +1,6 @@
 using System.Text.Json;
 using Asp.Versioning;
+using Merchello.Authorization;
 using Merchello.Core;
 using Merchello.Core.Accounting.Extensions;
 using Merchello.Core.Accounting.Models;
@@ -16,6 +17,7 @@ using Merchello.Core.Settings.Services.Interfaces;
 using Merchello.Core.Shared.Extensions;
 using Merchello.Core.Shared.Models;
 using Merchello.Core.Shared.Services.Interfaces;
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.Extensions.Options;
@@ -39,6 +41,7 @@ public class AbandonedCheckoutApiController(
     /// Gets a paginated list of abandoned checkouts.
     /// </summary>
     [HttpGet("abandoned-checkouts")]
+    [Authorize(Policy = MerchelloAuthorizationPolicies.OrdersRead)]
     [ProducesResponseType<AbandonedCheckoutPageDto>(StatusCodes.Status200OK)]
     public async Task<AbandonedCheckoutPageDto> GetAbandonedCheckouts(
         [FromQuery] int page = 1,
@@ -75,6 +78,7 @@ public class AbandonedCheckoutApiController(
     /// Gets an abandoned checkout by ID.
     /// </summary>
     [HttpGet("abandoned-checkouts/{id:guid}")]
+    [Authorize(Policy = MerchelloAuthorizationPolicies.OrdersRead)]
     [ProducesResponseType<AbandonedCheckoutDetailDto>(StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
     public async Task<IActionResult> GetAbandonedCheckout(Guid id, CancellationToken ct)
@@ -175,6 +179,7 @@ public class AbandonedCheckoutApiController(
     /// Gets statistics for abandoned checkouts.
     /// </summary>
     [HttpGet("abandoned-checkouts/stats")]
+    [Authorize(Policy = MerchelloAuthorizationPolicies.OrdersReadOrReportsRead)]
     [ProducesResponseType<AbandonedCheckoutStatsDto>(StatusCodes.Status200OK)]
     public async Task<AbandonedCheckoutStatsDto> GetStats(
         [FromQuery] DateTime? fromDate = null,
@@ -188,6 +193,7 @@ public class AbandonedCheckoutApiController(
     /// Manually triggers a recovery email for an abandoned checkout.
     /// </summary>
     [HttpPost("abandoned-checkouts/{id:guid}/resend-email")]
+    [Authorize(Policy = MerchelloAuthorizationPolicies.OrdersWrite)]
     [ProducesResponseType(StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
@@ -236,6 +242,7 @@ public class AbandonedCheckoutApiController(
     /// Regenerates the recovery link for an abandoned checkout.
     /// </summary>
     [HttpPost("abandoned-checkouts/{id:guid}/regenerate-link")]
+    [Authorize(Policy = MerchelloAuthorizationPolicies.OrdersWrite)]
     [ProducesResponseType<RegenerateRecoveryLinkResultDto>(StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
     public async Task<IActionResult> RegenerateRecoveryLink(Guid id, CancellationToken ct)

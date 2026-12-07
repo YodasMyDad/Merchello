@@ -8,6 +8,10 @@ using Merchello.Core.Accounting.Handlers;
 using Merchello.Core.Accounting.Handlers.Interfaces;
 using Merchello.Core.Accounting.Services;
 using Merchello.Core.Accounting.Services.Interfaces;
+using Merchello.Core.Auditing.Factories;
+using Merchello.Core.Authorization.Models;
+using Merchello.Core.Authorization.Services;
+using Merchello.Core.Authorization.Services.Interfaces;
 using Merchello.Core.Caching.Services.Interfaces;
 using Merchello.Core.Protocols;
 using Merchello.Core.Protocols.Interfaces;
@@ -74,6 +78,8 @@ using Merchello.Core.Products.Models;
 using Merchello.Core.ProductFeeds.Models;
 using Merchello.Core.Products.Services;
 using Merchello.Core.Products.Services.Interfaces;
+using Merchello.Core.Reporting.Services;
+using Merchello.Core.Reporting.Services.Interfaces;
 using Merchello.Core.Settings.Models;
 using Merchello.Core.Shared.Extensions;
 using Merchello.Core.Shared.Models;
@@ -474,6 +480,15 @@ public class ServiceTestFixture : IDisposable
         services.AddSingleton<InventoryMovementFactory>();
         services.AddSingleton<DiscountFactory>();
         services.AddSingleton<DownloadLinkFactory>();
+        services.AddSingleton<AuditTrailEntryFactory>();
+
+        // Authorization & refund cap evaluation
+        services.AddSingleton(Options.Create(new MerchelloAuthorizationOptions()));
+        services.AddSingleton<IOptionsMonitor<MerchelloAuthorizationOptions>>(
+            _ => Mock.Of<IOptionsMonitor<MerchelloAuthorizationOptions>>(
+                m => m.CurrentValue == new MerchelloAuthorizationOptions()));
+        services.AddSingleton<IMerchelloPermissionEvaluator, MerchelloPermissionEvaluator>();
+        services.AddScoped<IRefundAuthorizationService, RefundAuthorizationService>();
 
         // DataSync (Store Migration & Import Studio)
         var runtimeSettings = new MerchelloStoreRuntimeSettings
@@ -519,6 +534,9 @@ public class ServiceTestFixture : IDisposable
         services.AddScoped<IBasketCleanupService, BasketCleanupService>();
         services.AddScoped<ICustomerService, CustomerService>();
         services.AddScoped<ICustomerAddressService, CustomerAddressService>();
+        services.AddScoped<ICustomerMergeService, CustomerMergeService>();
+        services.AddScoped<ICustomerPrivacyService, CustomerPrivacyService>();
+        services.AddScoped<IReportingService, ReportingService>();
         services.AddScoped<IDiscountService, DiscountService>();
         services.AddScoped<IDiscountEngine, DiscountEngine>();
         services.AddScoped<IBuyXGetYCalculator, BuyXGetYCalculator>();

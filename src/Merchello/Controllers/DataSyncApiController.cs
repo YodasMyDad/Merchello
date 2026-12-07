@@ -1,4 +1,6 @@
 using Asp.Versioning;
+using Merchello.Authorization.Services.Interfaces;
+using Merchello.Core.Authorization;
 using Merchello.Core.DataSync.Dtos;
 using Merchello.Core.DataSync.Models;
 using Merchello.Core.DataSync.Services.Interfaces;
@@ -14,33 +16,55 @@ namespace Merchello.Controllers;
 [ApiExplorerSettings(GroupName = "Merchello")]
 public class DataSyncApiController(
     IDataSyncService dataSyncService,
-    IBackOfficeSecurityAccessor backOfficeSecurityAccessor) : MerchelloApiControllerBase
+    IBackOfficeSecurityAccessor backOfficeSecurityAccessor,
+    IMerchelloCurrentUserPermissionService? currentUserPermissionService = null) : MerchelloApiControllerBase
 {
     private const long MaxUploadRequestBytes = 60_000_000;
 
     [HttpGet("data-sync/overview")]
     [ProducesResponseType<DataSyncMigrationOverviewDto>(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status403Forbidden)]
     public async Task<IActionResult> GetOverview(CancellationToken cancellationToken = default)
     {
+        if (!HasAnyDataSyncReadPermission())
+        {
+            return Forbid();
+        }
+
         var overview = await dataSyncService.GetOverviewAsync(cancellationToken);
         return Ok(overview);
     }
 
     [HttpGet("data-sync/adapters")]
     [ProducesResponseType<List<DataSyncSourceAdapterDto>>(StatusCodes.Status200OK)]
-    public IActionResult GetAdapters() => Ok(dataSyncService.GetAdapters());
+    [ProducesResponseType(StatusCodes.Status403Forbidden)]
+    public IActionResult GetAdapters()
+    {
+        if (!HasAnyDataSyncReadPermission())
+        {
+            return Forbid();
+        }
+
+        return Ok(dataSyncService.GetAdapters());
+    }
 
     [HttpPost("data-sync/sessions/upload")]
     [RequestSizeLimit(MaxUploadRequestBytes)]
     [RequestFormLimits(MultipartBodyLengthLimit = MaxUploadRequestBytes)]
     [ProducesResponseType<DataSyncSessionDto>(StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status403Forbidden)]
     public async Task<IActionResult> UploadSession(
         IFormFile? file,
         [FromForm] DataSyncEntityType? entityType = null,
         [FromForm] string? sourceAdapterAlias = null,
         CancellationToken cancellationToken = default)
     {
+        if (entityType.HasValue ? !CanImportEntityType(entityType.Value) : !HasAnyDataSyncWritePermission())
+        {
+            return Forbid();
+        }
+
         if (file == null || file.Length == 0)
         {
             return BadRequest("A CSV/TSV file is required.");
@@ -61,16 +85,27 @@ public class DataSyncApiController(
             },
             cancellationToken);
 
+        if (result.Success && result.ResultObject != null && !CanImportEntityType(result.ResultObject.EntityType))
+        {
+            return Forbid();
+        }
+
         return MapCrudResult(result);
     }
 
     [HttpPost("data-sync/sessions/shopify-api")]
     [ProducesResponseType<DataSyncSessionDto>(StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status403Forbidden)]
     public async Task<IActionResult> PullFromShopifyApi(
         [FromBody] ShopifyGraphQlPullRequestDto request,
         CancellationToken cancellationToken = default)
     {
+        if (!CanImportEntityType(request.EntityType))
+        {
+            return Forbid();
+        }
+
         var (userId, userName) = GetCurrentUser();
         var result = await dataSyncService.CreateSessionFromShopifyApiAsync(request, userId, userName, cancellationToken);
         return MapCrudResult(result);
@@ -78,21 +113,45 @@ public class DataSyncApiController(
 
     [HttpGet("data-sync/sessions/{sessionId:guid}")]
     [ProducesResponseType<DataSyncSessionDto>(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status403Forbidden)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
     public async Task<IActionResult> GetSession(Guid sessionId, CancellationToken cancellationToken = default)
     {
         var session = await dataSyncService.GetSessionAsync(sessionId, cancellationToken);
-        return session == null ? NotFound() : Ok(session);
+        if (session == null)
+        {
+            return NotFound();
+        }
+
+        if (!CanReadEntityType(session.EntityType))
+        {
+            return Forbid();
+        }
+
+        return Ok(session);
     }
 
     [HttpPut("data-sync/sessions/{sessionId:guid}")]
     [ProducesResponseType<DataSyncSessionDto>(StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status403Forbidden)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
     public async Task<IActionResult> UpdateSession(
         Guid sessionId,
         [FromBody] UpdateDataSyncSessionDto request,
         CancellationToken cancellationToken = default)
     {
+        var session = await dataSyncService.GetSessionAsync(sessionId, cancellationToken);
+        if (session == null)
+        {
+            return NotFound();
+        }
+
+        if (!CanImportEntityType(session.EntityType))
+        {
+            return Forbid();
+        }
+
         var result = await dataSyncService.UpdateSessionAsync(sessionId, request, cancellationToken);
         return MapCrudResult(result);
     }
@@ -100,11 +159,24 @@ public class DataSyncApiController(
     [HttpPatch("data-sync/sessions/{sessionId:guid}/cells")]
     [ProducesResponseType<DataSyncSessionDto>(StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status403Forbidden)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
     public async Task<IActionResult> PatchSessionCells(
         Guid sessionId,
         [FromBody] PatchDataSyncCellsDto request,
         CancellationToken cancellationToken = default)
     {
+        var session = await dataSyncService.GetSessionAsync(sessionId, cancellationToken);
+        if (session == null)
+        {
+            return NotFound();
+        }
+
+        if (!CanImportEntityType(session.EntityType))
+        {
+            return Forbid();
+        }
+
         var result = await dataSyncService.PatchSessionCellsAsync(sessionId, request, cancellationToken);
         return MapCrudResult(result);
     }
@@ -112,17 +184,31 @@ public class DataSyncApiController(
     [HttpPost("data-sync/sessions/{sessionId:guid}/auto-fix/{autoFixCode}")]
     [ProducesResponseType<DataSyncSessionDto>(StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status403Forbidden)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
     public async Task<IActionResult> ApplyAutoFix(
         Guid sessionId,
         string autoFixCode,
         CancellationToken cancellationToken = default)
     {
+        var session = await dataSyncService.GetSessionAsync(sessionId, cancellationToken);
+        if (session == null)
+        {
+            return NotFound();
+        }
+
+        if (!CanImportEntityType(session.EntityType))
+        {
+            return Forbid();
+        }
+
         var result = await dataSyncService.ApplyAutoFixAsync(sessionId, autoFixCode, cancellationToken);
         return MapCrudResult(result);
     }
 
     [HttpGet("data-sync/sessions/{sessionId:guid}/grid")]
     [ProducesResponseType<DataSyncGridPageDto>(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status403Forbidden)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
     public async Task<IActionResult> GetSessionGrid(
         Guid sessionId,
@@ -132,6 +218,17 @@ public class DataSyncApiController(
         [FromQuery] int pageSize = 50,
         CancellationToken cancellationToken = default)
     {
+        var session = await dataSyncService.GetSessionAsync(sessionId, cancellationToken);
+        if (session == null)
+        {
+            return NotFound();
+        }
+
+        if (!CanReadEntityType(session.EntityType))
+        {
+            return Forbid();
+        }
+
         var grid = await dataSyncService.GetSessionGridPageAsync(
             new DataSyncGridQueryParameters
             {
@@ -149,8 +246,21 @@ public class DataSyncApiController(
     [HttpPost("data-sync/sessions/{sessionId:guid}/commit")]
     [ProducesResponseType<DataSyncRunDto>(StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status403Forbidden)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
     public async Task<IActionResult> CommitSession(Guid sessionId, CancellationToken cancellationToken = default)
     {
+        var session = await dataSyncService.GetSessionAsync(sessionId, cancellationToken);
+        if (session == null)
+        {
+            return NotFound();
+        }
+
+        if (!CanImportEntityType(session.EntityType))
+        {
+            return Forbid();
+        }
+
         var (userId, userName) = GetCurrentUser();
         var result = await dataSyncService.CommitSessionAsync(sessionId, userId, userName, cancellationToken);
         return MapCrudResult(result);
@@ -159,10 +269,16 @@ public class DataSyncApiController(
     [HttpPost("data-sync/exports/start")]
     [ProducesResponseType<DataSyncRunDto>(StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status403Forbidden)]
     public async Task<IActionResult> StartExport(
         [FromBody] StartDataSyncExportDto request,
         CancellationToken cancellationToken = default)
     {
+        if (!CanExportEntityType(request.EntityType))
+        {
+            return Forbid();
+        }
+
         var (userId, userName) = GetCurrentUser();
         var result = await dataSyncService.StartExportAsync(request, userId, userName, cancellationToken);
         return MapCrudResult(result);
@@ -170,6 +286,7 @@ public class DataSyncApiController(
 
     [HttpGet("data-sync/runs")]
     [ProducesResponseType<DataSyncRunPageDto>(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status403Forbidden)]
     public async Task<IActionResult> GetRuns(
         [FromQuery] DataSyncEntityType? entityType = null,
         [FromQuery] DataSyncDirection? direction = null,
@@ -178,6 +295,11 @@ public class DataSyncApiController(
         [FromQuery] int pageSize = 20,
         CancellationToken cancellationToken = default)
     {
+        if (entityType.HasValue ? !CanReadEntityType(entityType.Value) : !HasAnyDataSyncReadPermission())
+        {
+            return Forbid();
+        }
+
         var runs = await dataSyncService.GetRunsAsync(
             new DataSyncRunQueryParameters
             {
@@ -188,20 +310,40 @@ public class DataSyncApiController(
                 PageSize = pageSize
             },
             cancellationToken);
+
+        // When querying across all entity types, filter out runs belonging to domains the user cannot read.
+        if (!entityType.HasValue && currentUserPermissionService != null)
+        {
+            runs.Items = runs.Items.Where(r => CanReadEntityType(r.EntityType)).ToList();
+        }
+
         return Ok(runs);
     }
 
     [HttpGet("data-sync/runs/{runId:guid}")]
     [ProducesResponseType<DataSyncRunDto>(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status403Forbidden)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
     public async Task<IActionResult> GetRun(Guid runId, CancellationToken cancellationToken = default)
     {
         var run = await dataSyncService.GetRunAsync(runId, cancellationToken);
-        return run == null ? NotFound() : Ok(run);
+        if (run == null)
+        {
+            return NotFound();
+        }
+
+        if (!CanReadEntityType(run.EntityType))
+        {
+            return Forbid();
+        }
+
+        return Ok(run);
     }
 
     [HttpGet("data-sync/runs/{runId:guid}/issues")]
     [ProducesResponseType<DataSyncIssuePageDto>(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status403Forbidden)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
     public async Task<IActionResult> GetRunIssues(
         Guid runId,
         [FromQuery] DataSyncIssueSeverity? severity = null,
@@ -209,6 +351,17 @@ public class DataSyncApiController(
         [FromQuery] int pageSize = 100,
         CancellationToken cancellationToken = default)
     {
+        var run = await dataSyncService.GetRunAsync(runId, cancellationToken);
+        if (run == null)
+        {
+            return NotFound();
+        }
+
+        if (!CanReadEntityType(run.EntityType))
+        {
+            return Forbid();
+        }
+
         var issues = await dataSyncService.GetRunIssuesAsync(
             new DataSyncIssueQueryParameters
             {
@@ -224,8 +377,24 @@ public class DataSyncApiController(
     [HttpPost("data-sync/runs/{runId:guid}/cancel")]
     [ProducesResponseType<DataSyncRunDto>(StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status403Forbidden)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
     public async Task<IActionResult> CancelRun(Guid runId, CancellationToken cancellationToken = default)
     {
+        var run = await dataSyncService.GetRunAsync(runId, cancellationToken);
+        if (run == null)
+        {
+            return NotFound();
+        }
+
+        var allowed = run.Direction == DataSyncDirection.Export
+            ? CanExportEntityType(run.EntityType)
+            : CanImportEntityType(run.EntityType);
+        if (!allowed)
+        {
+            return Forbid();
+        }
+
         var result = await dataSyncService.CancelRunAsync(runId, cancellationToken);
         return MapCrudResult(result);
     }
@@ -233,18 +402,46 @@ public class DataSyncApiController(
     [HttpPost("data-sync/runs/{runId:guid}/revert")]
     [ProducesResponseType<DataSyncRunDto>(StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status403Forbidden)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
     public async Task<IActionResult> RevertRun(Guid runId, CancellationToken cancellationToken = default)
     {
+        var run = await dataSyncService.GetRunAsync(runId, cancellationToken);
+        if (run == null)
+        {
+            return NotFound();
+        }
+
+        if (!CanRevertEntityType(run.EntityType))
+        {
+            return Forbid();
+        }
+
         var result = await dataSyncService.RevertRunAsync(runId, cancellationToken);
         return MapCrudResult(result);
     }
 
     [HttpGet("data-sync/runs/{runId:guid}/artifacts/{artifactKind}")]
+    [ProducesResponseType(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status403Forbidden)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
     public async Task<IActionResult> DownloadRunArtifact(
         Guid runId,
         string artifactKind,
         CancellationToken cancellationToken = default)
     {
+        var run = await dataSyncService.GetRunAsync(runId, cancellationToken);
+        if (run == null)
+        {
+            return NotFound("Run not found.");
+        }
+
+        // Downloading any run artifact for Customers or Orders exposes PII and requires export permission.
+        if (!CanExportEntityType(run.EntityType))
+        {
+            return Forbid();
+        }
+
         var artifact = await dataSyncService.OpenRunArtifactAsync(runId, artifactKind, cancellationToken);
         if (artifact == null)
         {
@@ -256,40 +453,150 @@ public class DataSyncApiController(
 
     [HttpGet("data-sync/presets")]
     [ProducesResponseType<List<DataSyncMappingPresetDto>>(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status403Forbidden)]
     public async Task<IActionResult> GetPresets(
         [FromQuery] DataSyncEntityType? entityType = null,
         CancellationToken cancellationToken = default)
     {
+        if (entityType.HasValue ? !CanReadEntityType(entityType.Value) : !HasAnyDataSyncReadPermission())
+        {
+            return Forbid();
+        }
+
         var presets = await dataSyncService.GetMappingPresetsAsync(entityType, cancellationToken);
+        if (!entityType.HasValue && currentUserPermissionService != null)
+        {
+            presets = presets.Where(p => CanReadEntityType(p.EntityType)).ToList();
+        }
+
         return Ok(presets);
     }
 
     [HttpPost("data-sync/presets")]
     [ProducesResponseType<DataSyncMappingPresetDto>(StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status403Forbidden)]
     public async Task<IActionResult> SavePreset(
         [FromBody] SaveDataSyncMappingPresetDto request,
         CancellationToken cancellationToken = default)
     {
+        if (!CanImportEntityType(request.EntityType))
+        {
+            return Forbid();
+        }
+
         var result = await dataSyncService.SaveMappingPresetAsync(request, cancellationToken);
         return MapCrudResult(result);
     }
 
     [HttpDelete("data-sync/presets/{presetId:guid}")]
     [ProducesResponseType(StatusCodes.Status204NoContent)]
+    [ProducesResponseType(StatusCodes.Status403Forbidden)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
     public async Task<IActionResult> DeletePreset(Guid presetId, CancellationToken cancellationToken = default)
     {
+        if (!HasAnyDataSyncWritePermission())
+        {
+            return Forbid();
+        }
+
+        var presets = await dataSyncService.GetMappingPresetsAsync(entityType: null, cancellationToken);
+        var preset = presets.FirstOrDefault(p => p.Id == presetId);
+        if (preset == null)
+        {
+            return NotFound("Mapping preset not found.");
+        }
+
+        if (!CanImportEntityType(preset.EntityType))
+        {
+            return Forbid();
+        }
+
         var result = await dataSyncService.DeleteMappingPresetAsync(presetId, cancellationToken);
         return result.Success ? NoContent() : NotFound(string.Join("; ", result.Messages.Select(m => m.Message)));
     }
 
     [HttpGet("data-sync/templates/{entityType}")]
+    [ProducesResponseType(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status403Forbidden)]
     public IActionResult DownloadTemplate(DataSyncEntityType entityType)
     {
+        if (!CanReadEntityType(entityType))
+        {
+            return Forbid();
+        }
+
         var (bytes, fileName) = dataSyncService.GenerateTemplateCsv(entityType);
         return File(bytes, "text/csv; charset=utf-8", fileName);
     }
+
+    private bool HasAnyDataSyncReadPermission() =>
+        currentUserPermissionService == null ||
+        currentUserPermissionService.HasAnyPermission(
+            MerchelloPermissions.Catalog.Read,
+            MerchelloPermissions.Customers.Read,
+            MerchelloPermissions.Orders.Read);
+
+    private bool HasAnyDataSyncWritePermission() =>
+        currentUserPermissionService == null ||
+        currentUserPermissionService.HasAnyPermission(
+            MerchelloPermissions.Catalog.Write,
+            MerchelloPermissions.Customers.Write,
+            MerchelloPermissions.Orders.Write);
+
+    private bool CanReadEntityType(DataSyncEntityType entityType) =>
+        currentUserPermissionService == null ||
+        entityType switch
+        {
+            DataSyncEntityType.Products or DataSyncEntityType.Inventory =>
+                currentUserPermissionService.HasPermission(MerchelloPermissions.Catalog.Read),
+            DataSyncEntityType.Customers =>
+                currentUserPermissionService.HasPermission(MerchelloPermissions.Customers.Read),
+            DataSyncEntityType.Orders =>
+                currentUserPermissionService.HasPermission(MerchelloPermissions.Orders.Read),
+            _ => false
+        };
+
+    private bool CanImportEntityType(DataSyncEntityType entityType) =>
+        currentUserPermissionService == null ||
+        entityType switch
+        {
+            DataSyncEntityType.Products or DataSyncEntityType.Inventory =>
+                currentUserPermissionService.HasPermission(MerchelloPermissions.Catalog.Write),
+            DataSyncEntityType.Customers =>
+                currentUserPermissionService.HasPermission(MerchelloPermissions.Customers.Write),
+            DataSyncEntityType.Orders =>
+                currentUserPermissionService.HasPermission(MerchelloPermissions.Orders.Write),
+            _ => false
+        };
+
+    private bool CanExportEntityType(DataSyncEntityType entityType) =>
+        currentUserPermissionService == null ||
+        entityType switch
+        {
+            DataSyncEntityType.Products or DataSyncEntityType.Inventory =>
+                currentUserPermissionService.HasPermission(MerchelloPermissions.Catalog.Write),
+            DataSyncEntityType.Customers =>
+                currentUserPermissionService.HasPermission(MerchelloPermissions.Customers.Export),
+            DataSyncEntityType.Orders =>
+                currentUserPermissionService.HasAllPermissions(
+                    MerchelloPermissions.Orders.Read,
+                    MerchelloPermissions.Customers.Export),
+            _ => false
+        };
+
+    private bool CanRevertEntityType(DataSyncEntityType entityType) =>
+        currentUserPermissionService == null ||
+        entityType switch
+        {
+            DataSyncEntityType.Products or DataSyncEntityType.Inventory =>
+                currentUserPermissionService.HasPermission(MerchelloPermissions.Catalog.Delete),
+            DataSyncEntityType.Customers =>
+                currentUserPermissionService.HasPermission(MerchelloPermissions.Customers.Erase),
+            DataSyncEntityType.Orders =>
+                currentUserPermissionService.HasPermission(MerchelloPermissions.Orders.Delete),
+            _ => false
+        };
 
     private (string? UserId, string? UserName) GetCurrentUser()
     {

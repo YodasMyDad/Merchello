@@ -1,5 +1,6 @@
 using System.Text.Json;
 using Asp.Versioning;
+using Merchello.Authorization;
 using Merchello.Core.Discounts.Dtos;
 using Merchello.Core.Discounts.Extensions;
 using Merchello.Core.Discounts.Models;
@@ -8,6 +9,7 @@ using Merchello.Core.Discounts.Services.Parameters;
 using Merchello.Core.Settings.Services.Interfaces;
 using Merchello.Core.Shared.Models;
 using Merchello.Core.Shared.Services.Interfaces;
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.Extensions.Options;
@@ -33,6 +35,7 @@ public class DiscountsApiController(
     /// Get discounts with filtering and pagination
     /// </summary>
     [HttpGet("discounts")]
+    [Authorize(Policy = MerchelloAuthorizationPolicies.DiscountsRead)]
     [ProducesResponseType<DiscountPageDto>(StatusCodes.Status200OK)]
     public async Task<DiscountPageDto> GetDiscounts(
         [FromQuery] DiscountStatus? status,
@@ -80,6 +83,7 @@ public class DiscountsApiController(
     /// Get a discount by ID
     /// </summary>
     [HttpGet("discounts/{id:guid}")]
+    [Authorize(Policy = MerchelloAuthorizationPolicies.DiscountsRead)]
     [ProducesResponseType<DiscountDetailDto>(StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
     public async Task<IActionResult> GetDiscount(Guid id, CancellationToken ct)
@@ -94,6 +98,7 @@ public class DiscountsApiController(
     /// Create a new discount
     /// </summary>
     [HttpPost("discounts")]
+    [Authorize(Policy = MerchelloAuthorizationPolicies.DiscountsWrite)]
     [ProducesResponseType<DiscountDetailDto>(StatusCodes.Status201Created)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
     public async Task<IActionResult> CreateDiscount([FromBody] CreateDiscountDto dto, CancellationToken ct)
@@ -119,6 +124,7 @@ public class DiscountsApiController(
     /// Update a discount
     /// </summary>
     [HttpPut("discounts/{id:guid}")]
+    [Authorize(Policy = MerchelloAuthorizationPolicies.DiscountsWrite)]
     [ProducesResponseType<DiscountDetailDto>(StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
@@ -149,6 +155,7 @@ public class DiscountsApiController(
     /// Delete a discount
     /// </summary>
     [HttpDelete("discounts/{id:guid}")]
+    [Authorize(Policy = MerchelloAuthorizationPolicies.DiscountsWrite)]
     [ProducesResponseType(StatusCodes.Status204NoContent)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
     public async Task<IActionResult> DeleteDiscount(Guid id, CancellationToken ct)
@@ -168,6 +175,7 @@ public class DiscountsApiController(
     /// </summary>
     [HttpPost("discounts/{id:guid}/activate")]
     [HttpPut("discounts/{id:guid}/activate")]
+    [Authorize(Policy = MerchelloAuthorizationPolicies.DiscountsWrite)]
     [ProducesResponseType<DiscountDetailDto>(StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
     public async Task<IActionResult> ActivateDiscount(Guid id, CancellationToken ct)
@@ -183,6 +191,7 @@ public class DiscountsApiController(
     /// </summary>
     [HttpPost("discounts/{id:guid}/deactivate")]
     [HttpPut("discounts/{id:guid}/deactivate")]
+    [Authorize(Policy = MerchelloAuthorizationPolicies.DiscountsWrite)]
     [ProducesResponseType<DiscountDetailDto>(StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
     public async Task<IActionResult> DeactivateDiscount(Guid id, CancellationToken ct)
@@ -201,6 +210,7 @@ public class DiscountsApiController(
     /// Generate a unique discount code
     /// </summary>
     [HttpGet("discounts/generate-code")]
+    [Authorize(Policy = MerchelloAuthorizationPolicies.DiscountsRead)]
     [ProducesResponseType<object>(StatusCodes.Status200OK)]
     public async Task<IActionResult> GenerateCode([FromQuery] int length = 8, CancellationToken ct = default)
     {
@@ -214,6 +224,7 @@ public class DiscountsApiController(
     /// </summary>
     [HttpGet("discounts/validate-code")]
     [HttpGet("discounts/check-code")]
+    [Authorize(Policy = MerchelloAuthorizationPolicies.DiscountsRead)]
     [ProducesResponseType<object>(StatusCodes.Status200OK)]
     public async Task<IActionResult> ValidateCode(
         [FromQuery] string? code,
@@ -237,6 +248,7 @@ public class DiscountsApiController(
     /// Get performance metrics for a discount
     /// </summary>
     [HttpGet("discounts/{id:guid}/performance")]
+    [Authorize(Policy = MerchelloAuthorizationPolicies.DiscountsRead)]
     [ProducesResponseType<DiscountPerformanceDto>(StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
     public async Task<IActionResult> GetPerformance(
@@ -262,6 +274,7 @@ public class DiscountsApiController(
     /// Get aggregated usage summary for multiple discounts
     /// </summary>
     [HttpGet("discounts/usage-report")]
+    [Authorize(Policy = MerchelloAuthorizationPolicies.DiscountsReadOrReportsRead)]
     [ProducesResponseType<List<DiscountUsageSummaryDto>>(StatusCodes.Status200OK)]
     public async Task<IActionResult> GetUsageReport(
         [FromQuery] DiscountReportParameters parameters,

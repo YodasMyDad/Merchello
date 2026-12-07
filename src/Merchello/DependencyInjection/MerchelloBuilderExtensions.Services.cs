@@ -1,3 +1,5 @@
+using Merchello.Authorization.Services;
+using Merchello.Authorization.Services.Interfaces;
 using Merchello.Core.Accounting.Factories;
 using Merchello.Core.Accounting.Handlers;
 using Merchello.Core.Accounting.Handlers.Interfaces;
@@ -9,6 +11,9 @@ using Merchello.Core.AddressLookup.Providers;
 using Merchello.Core.AddressLookup.Providers.Interfaces;
 using Merchello.Core.AddressLookup.Services;
 using Merchello.Core.AddressLookup.Services.Interfaces;
+using Merchello.Core.Auditing.Factories;
+using Merchello.Core.Authorization.Services;
+using Merchello.Core.Authorization.Services.Interfaces;
 using Merchello.Core.Caching.Refreshers;
 using Merchello.Core.Caching.Services;
 using Merchello.Core.Caching.Services.Interfaces;
@@ -149,6 +154,11 @@ internal static partial class MerchelloBuilderExtensions
         // Real-time editing presence (SignalR)
         builder.Services.AddSingleton<Presence.Services.Interfaces.IPresenceTrackingService, Presence.Services.PresenceTrackingService>();
 
+        // Authorization & RBAC
+        builder.Services.AddSingleton<IMerchelloPermissionEvaluator, MerchelloPermissionEvaluator>();
+        builder.Services.AddScoped<IRefundAuthorizationService, RefundAuthorizationService>();
+        builder.Services.AddScoped<IMerchelloCurrentUserPermissionService, MerchelloCurrentUserPermissionService>();
+
         // =====================================================
         // Factories (Singletons - stateless object creators)
         // =====================================================
@@ -179,6 +189,7 @@ internal static partial class MerchelloBuilderExtensions
         builder.Services.AddSingleton<CustomerFactory>();
         builder.Services.AddSingleton<CustomerAddressFactory>();
         builder.Services.AddSingleton<CustomerSegmentFactory>();
+        builder.Services.AddSingleton<AuditTrailEntryFactory>();
 
         // DataSync (Store Migration & Import Studio)
         builder.Services.AddSingleton<DataSyncSessionFactory>();
@@ -233,6 +244,9 @@ internal static partial class MerchelloBuilderExtensions
         builder.Services.AddScoped<ICustomerAddressService, CustomerAddressService>();
         builder.Services.AddScoped<ICustomerSegmentService, CustomerSegmentService>();
         builder.Services.AddScoped<ISegmentCriteriaEvaluator, SegmentCriteriaEvaluator>();
+        builder.Services.AddScoped<ICustomerMergeService, CustomerMergeService>();
+        builder.Services.AddScoped<ICustomerPrivacyService, CustomerPrivacyService>();
+        builder.Services.AddScoped<ICustomerMemberPrivacyService, CustomerMemberPrivacyService>();
 
         // Discounts
         builder.Services.AddScoped<IDiscountService, DiscountService>();

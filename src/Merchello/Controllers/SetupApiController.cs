@@ -1,6 +1,8 @@
 using Asp.Versioning;
+using Merchello.Authorization;
 using Merchello.Core.Settings.Dtos;
 using Merchello.Core.Settings.Services.Interfaces;
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
 
@@ -29,6 +31,7 @@ public class SetupApiController(
     /// Completes initial store setup (store identity, mode, currency, tax, location/shipping, optional sample data).
     /// </summary>
     [HttpPost("setup/complete")]
+    [Authorize(Policy = MerchelloAuthorizationPolicies.SettingsWrite)]
     [ProducesResponseType<CompleteStoreSetupResultDto>(StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
     public async Task<IActionResult> CompleteSetup(
@@ -48,6 +51,7 @@ public class SetupApiController(
     /// Skips the initial setup wizard while keeping the Getting Started checklist available on the dashboard.
     /// </summary>
     [HttpPost("setup/skip")]
+    [Authorize(Policy = MerchelloAuthorizationPolicies.SettingsWrite)]
     [ProducesResponseType<StoreSettingsDto>(StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
     public async Task<IActionResult> SkipSetup(CancellationToken ct)
@@ -65,6 +69,7 @@ public class SetupApiController(
     /// Dismisses or restores the Getting Started checklist card on the Overview dashboard.
     /// </summary>
     [HttpPost("setup/getting-started")]
+    [Authorize(Policy = MerchelloAuthorizationPolicies.SettingsWrite)]
     [ProducesResponseType<bool>(StatusCodes.Status200OK)]
     public async Task<IActionResult> SetGettingStartedDismissed(
         [FromBody] DismissGettingStartedDto request,

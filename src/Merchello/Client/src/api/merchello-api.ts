@@ -508,12 +508,23 @@ import type {
   UpdateSupplierDto,
 } from '@suppliers/types/suppliers.types.js';
 
+// Import permissions types
+import type { CurrentUserPermissionsDto } from '@permissions/types/permissions.types.js';
+
 // Import customer types
 import type {
+  CreateCustomerDto,
   CustomerAddressDto,
+  CustomerErasureResultDto,
   CustomerListItemDto,
+  CustomerMergePreviewDto,
+  CustomerMergeResultDto,
   CustomerPageDto,
   CustomerListParams,
+  CustomerPrivacySummaryDto,
+  EraseCustomerDto,
+  MergeCustomersDto,
+  MergeCustomersPreviewRequestDto,
   UpdateCustomerDto,
 } from '@customers/types/customer.types.js';
 
@@ -2295,6 +2306,14 @@ export const MerchelloApi = {
     apiPost<TestSupplierFtpConnectionResultDto>('suppliers/test-ftp-connection', data),
 
   // ============================================
+  // Permissions API
+  // ============================================
+
+  /** Get current backoffice user's effective Merchello permissions and refund cap */
+  getCurrentUserPermissions: () =>
+    apiGet<CurrentUserPermissionsDto>('permissions/current'),
+
+  // ============================================
   // Customers API
   // ============================================
 
@@ -2304,12 +2323,80 @@ export const MerchelloApi = {
     return apiGet<CustomerPageDto>(`customers${queryString ? `?${queryString}` : ''}`);
   },
 
+  /** Manually create a new customer */
+  createCustomer: (data: CreateCustomerDto) =>
+    apiPost<CustomerListItemDto>('customers', data),
+
   /** Get a single customer by ID */
   getCustomer: (id: string) => apiGet<CustomerListItemDto>(`customers/${id}`),
 
   /** Update an existing customer */
   updateCustomer: (id: string, data: UpdateCustomerDto) =>
     apiPut<CustomerListItemDto>(`customers/${id}`, data),
+
+  /** Permanently delete a customer with zero financial or legal history */
+  deleteCustomer: (id: string) => apiDelete(`customers/${id}`),
+
+  /** Preview merging a source customer into a surviving target customer */
+  previewCustomerMerge: (data: MergeCustomersPreviewRequestDto) =>
+    apiPost<CustomerMergePreviewDto>('customers/merge/preview', data),
+
+  /** Execute an atomic merge of a source customer into a surviving target customer */
+  mergeCustomers: (data: MergeCustomersDto) =>
+    apiPost<CustomerMergeResultDto>('customers/merge', data),
+
+  /** Get GDPR privacy footprint summary and delete/erasure eligibility */
+  getCustomerPrivacySummary: (id: string) =>
+    apiGet<CustomerPrivacySummaryDto>(`customers/${id}/privacy-summary`),
+
+  /** Download a GDPR Art. 15 / Art. 20 DSAR JSON data export package */
+  downloadCustomerDsarExport: async (
+    id: string,
+    includeOperationalLogs = true,
+    includeInternalNotes = false,
+  ): Promise<{ blob?: Blob; filename?: string; error?: Error }> => {
+    try {
+      const headers = await getHeaders();
+      const requestHeaders = { ...(headers as Record<string, string>) };
+      delete requestHeaders['Content-Type'];
+      delete requestHeaders['content-type'];
+      const baseUrl = apiConfig.baseUrl || '';
+      const params = new URLSearchParams({
+        includeOperationalLogs: String(includeOperationalLogs),
+        includeInternalNotes: String(includeInternalNotes),
+      });
+      const url = `${baseUrl}${API_BASE}/customers/${id}/dsar-export?${params.toString()}`;
+
+      const response = await fetch(url, {
+        method: 'GET',
+        credentials: apiConfig.credentials,
+        headers: requestHeaders,
+      });
+
+      if (!response.ok) {
+        const message = await extractApiErrorMessage(response);
+        return { error: new Error(message) };
+      }
+
+      const blob = await response.blob();
+      if (blob.size === 0) {
+        return { error: new Error('Empty DSAR export response received from server.') };
+      }
+
+      const filename = extractFilenameFromContentDisposition(
+        response.headers.get('content-disposition'),
+        `dsar-customer-${id}.json`,
+      );
+
+      return { blob, filename };
+    } catch (error) {
+      return { error: error instanceof Error ? error : new Error(String(error)) };
+    }
+  },
+
+  /** Execute GDPR Right-to-Erasure / PII anonymization for a customer */
+  eraseCustomer: (id: string, data: EraseCustomerDto) =>
+    apiPost<CustomerErasureResultDto>(`customers/${id}/erase`, data),
 
   /** Get saved addresses for a customer */
   getCustomerAddresses: (id: string) =>

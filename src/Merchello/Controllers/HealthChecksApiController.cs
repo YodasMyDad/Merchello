@@ -1,7 +1,9 @@
 using Asp.Versioning;
+using Merchello.Authorization;
 using Merchello.Core.HealthChecks;
 using Merchello.Core.HealthChecks.Dtos;
 using Merchello.Core.HealthChecks.Services.Interfaces;
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
 
@@ -9,6 +11,7 @@ namespace Merchello.Controllers;
 
 [ApiVersion("1.0")]
 [ApiExplorerSettings(GroupName = "Merchello")]
+[Authorize(Policy = MerchelloAuthorizationPolicies.SettingsRead)]
 public class HealthChecksApiController(IHealthCheckService healthCheckService) : MerchelloApiControllerBase
 {
     private const int DefaultPageSize = 25;

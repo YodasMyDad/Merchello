@@ -1,7 +1,9 @@
 using Asp.Versioning;
+using Merchello.Authorization.Services.Interfaces;
 using Merchello.Core.Actions.Dtos;
 using Merchello.Core.Actions.Interfaces;
 using Merchello.Core.Actions.Models;
+using Merchello.Core.Authorization;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
 using ActionContext = Merchello.Core.Actions.Models.ActionContext;
@@ -10,10 +12,12 @@ namespace Merchello.Controllers;
 
 [ApiVersion("1.0")]
 [ApiExplorerSettings(GroupName = "Merchello")]
-public class ActionsApiController(IActionResolver actionResolver) : MerchelloApiControllerBase
+public class ActionsApiController(
+    IActionResolver actionResolver,
+    IMerchelloCurrentUserPermissionService? currentUserPermissionService = null) : MerchelloApiControllerBase
 {
     /// <summary>
-    /// Lists available actions for a category.
+    /// Lists available actions for a category that the current user is authorized to run.
     /// </summary>
     [HttpGet("actions")]
     [ProducesResponseType<List<ActionDto>>(StatusCodes.Status200OK)]
@@ -24,7 +28,8 @@ public class ActionsApiController(IActionResolver actionResolver) : MerchelloApi
             return BadRequest($"Invalid category: {category}");
         }
 
-        var actions = actionResolver.GetActionsForCategory(actionCategory);
+        var actions = actionResolver.GetActionsForCategory(actionCategory)
+            .Where(CanExecuteAction);
 
         var dtos = actions.Select(a => new ActionDto
         {
@@ -49,6 +54,7 @@ public class ActionsApiController(IActionResolver actionResolver) : MerchelloApi
     [HttpPost("actions/execute")]
     [ProducesResponseType<ExecuteActionResultDto>(StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status403Forbidden)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
     public async Task<IActionResult> ExecuteAction(
         [FromBody] ExecuteActionDto dto,
@@ -58,6 +64,11 @@ public class ActionsApiController(IActionResolver actionResolver) : MerchelloApi
         if (action == null)
         {
             return NotFound($"Action '{dto.ActionKey}' not found.");
+        }
+
+        if (!CanExecuteAction(action))
+        {
+            return Forbid();
         }
 
         if (action.Metadata.Behavior != ActionBehavior.ServerSide)
@@ -81,6 +92,7 @@ public class ActionsApiController(IActionResolver actionResolver) : MerchelloApi
     [HttpPost("actions/download")]
     [ProducesResponseType(StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status403Forbidden)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
     public async Task<IActionResult> DownloadAction(
         [FromBody] ExecuteActionDto dto,
@@ -90,6 +102,11 @@ public class ActionsApiController(IActionResolver actionResolver) : MerchelloApi
         if (action == null)
         {
             return NotFound($"Action '{dto.ActionKey}' not found.");
+        }
+
+        if (!CanExecuteAction(action))
+        {
+            return Forbid();
         }
 
         if (action.Metadata.Behavior != ActionBehavior.Download)
@@ -110,6 +127,39 @@ public class ActionsApiController(IActionResolver actionResolver) : MerchelloApi
             result.ContentType ?? "application/octet-stream",
             result.FileName ?? "download");
     }
+
+    private bool CanExecuteAction(IMerchelloAction action)
+    {
+        if (currentUserPermissionService == null)
+        {
+            return true;
+        }
+
+        var requiredPermission = !string.IsNullOrWhiteSpace(action.Metadata.RequiredPermission)
+            ? action.Metadata.RequiredPermission
+            : ResolveDefaultPermission(action.Metadata.Category, action.Metadata.Behavior);
+
+        return currentUserPermissionService.HasPermission(requiredPermission);
+    }
+
+    private static string ResolveDefaultPermission(ActionCategory category, ActionBehavior behavior) =>
+        (category, behavior) switch
+        {
+            (ActionCategory.Customer, ActionBehavior.Download) => MerchelloPermissions.Customers.Export,
+            (ActionCategory.Customer, ActionBehavior.Sidebar) => MerchelloPermissions.Customers.Read,
+            (ActionCategory.Customer, _) => MerchelloPermissions.Customers.Write,
+            (ActionCategory.Order, ActionBehavior.Download) => MerchelloPermissions.Orders.Read,
+            (ActionCategory.Order, ActionBehavior.Sidebar) => MerchelloPermissions.Orders.Read,
+            (ActionCategory.Order, _) => MerchelloPermissions.Orders.Write,
+            (ActionCategory.Product, ActionBehavior.Download) => MerchelloPermissions.Catalog.Read,
+            (ActionCategory.Product, ActionBehavior.Sidebar) => MerchelloPermissions.Catalog.Read,
+            (ActionCategory.Product, _) => MerchelloPermissions.Catalog.Write,
+            (ActionCategory.Warehouse, ActionBehavior.Download or ActionBehavior.Sidebar) => MerchelloPermissions.Settings.Read,
+            (ActionCategory.Warehouse, _) => MerchelloPermissions.Settings.Write,
+            (ActionCategory.Supplier, ActionBehavior.Download or ActionBehavior.Sidebar) => MerchelloPermissions.Settings.Read,
+            (ActionCategory.Supplier, _) => MerchelloPermissions.Settings.Write,
+            _ => MerchelloPermissions.Settings.Write
+        };
 
     private static ActionContext BuildContext(ExecuteActionDto dto, ActionCategory category) => new()
     {

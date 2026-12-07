@@ -1,7 +1,9 @@
 using Asp.Versioning;
+using Merchello.Authorization;
 using Merchello.Core.Payments.Dtos;
 using Merchello.Core.Payments.Models;
 using Merchello.Core.Payments.Services.Interfaces;
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
 using Umbraco.Cms.Core.Security;
@@ -25,6 +27,7 @@ public class PaymentLinksApiController(
     /// <param name="cancellationToken">Cancellation token.</param>
     /// <returns>The created payment link info.</returns>
     [HttpPost("payment-links")]
+    [Authorize(Policy = MerchelloAuthorizationPolicies.OrdersWrite)]
     [ProducesResponseType<PaymentLinkInfoDto>(StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
@@ -64,6 +67,7 @@ public class PaymentLinksApiController(
     /// <param name="cancellationToken">Cancellation token.</param>
     /// <returns>The payment link info, or empty response if no link exists.</returns>
     [HttpGet("invoices/{invoiceId:guid}/payment-link")]
+    [Authorize(Policy = MerchelloAuthorizationPolicies.OrdersRead)]
     [ProducesResponseType<PaymentLinkInfoDto>(StatusCodes.Status200OK)]
     public async Task<IActionResult> GetPaymentLink(
         Guid invoiceId,
@@ -90,6 +94,7 @@ public class PaymentLinksApiController(
     /// <param name="cancellationToken">Cancellation token.</param>
     /// <returns>Success status.</returns>
     [HttpPost("invoices/{invoiceId:guid}/payment-link/deactivate")]
+    [Authorize(Policy = MerchelloAuthorizationPolicies.OrdersWrite)]
     [ProducesResponseType(StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
@@ -110,6 +115,7 @@ public class PaymentLinksApiController(
     /// <param name="cancellationToken">Cancellation token.</param>
     /// <returns>List of providers that support payment links.</returns>
     [HttpGet("payment-links/providers")]
+    [Authorize(Policy = MerchelloAuthorizationPolicies.OrdersRead)]
     [ProducesResponseType<List<PaymentLinkProviderDto>>(StatusCodes.Status200OK)]
     public async Task<IActionResult> GetPaymentLinkProviders(CancellationToken cancellationToken = default)
     {

@@ -74,6 +74,8 @@ internal static partial class MerchelloBuilderExtensions
         builder.AddNotificationAsyncHandler<CustomerCreatedNotification, WebhookNotificationHandler>();
         builder.AddNotificationAsyncHandler<CustomerSavedNotification, WebhookNotificationHandler>();
         builder.AddNotificationAsyncHandler<CustomerDeletedNotification, WebhookNotificationHandler>();
+        builder.AddNotificationAsyncHandler<CustomersMergedNotification, WebhookNotificationHandler>();
+        builder.AddNotificationAsyncHandler<CustomerErasedNotification, WebhookNotificationHandler>();
         // Shipments
         builder.AddNotificationAsyncHandler<ShipmentCreatedNotification, WebhookNotificationHandler>();
         builder.AddNotificationAsyncHandler<ShipmentSavedNotification, WebhookNotificationHandler>();
@@ -194,11 +196,13 @@ internal static partial class MerchelloBuilderExtensions
         builder.AddNotificationAsyncHandler<BasketItemRemovedNotification, AutoAddRemovalTracker>();
 
         // =====================================================
-        // Startup Handlers
+        // Startup & Umbraco Security Handlers
         // =====================================================
         builder.AddNotificationAsyncHandler<UmbracoApplicationStartedNotification, RunMerchMigration>();
         builder.AddNotificationAsyncHandler<UmbracoApplicationStartedNotification, EnsureBuiltInPaymentProvidersHandler>();
         builder.AddNotificationAsyncHandler<UmbracoApplicationStartedNotification, EnsureAdminSectionAccessHandler>();
+        builder.AddNotificationAsyncHandler<UmbracoApplicationStartedNotification, EnsureMerchelloPermissionsHandler>();
+        builder.AddNotificationAsyncHandler<UserGroupSavingNotification, MerchelloUserGroupPrivilegeGuardHandler>();
         builder.Services.AddSingleton<MerchelloDataTypeInitializer>();
         builder.AddNotificationAsyncHandler<UmbracoApplicationStartedNotification, InitializeMerchelloDataTypesHandler>();
         builder.AddNotificationAsyncHandler<UmbracoApplicationStartedNotification, LogStoreConfigurationDiagnosticsHandler>();

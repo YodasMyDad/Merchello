@@ -1,9 +1,11 @@
 using Asp.Versioning;
+using Merchello.Authorization;
 using Merchello.Core.Email.Dtos;
 using Merchello.Core.Email.Models;
 using Merchello.Core.Email.Services.Interfaces;
 using Merchello.Core.Email.Services.Parameters;
 using Merchello.Core.Shared.Models;
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
 
@@ -23,6 +25,7 @@ public class EmailConfigurationApiController(
     /// Get all email configurations with optional filtering.
     /// </summary>
     [HttpGet("emails")]
+    [Authorize(Policy = MerchelloAuthorizationPolicies.SettingsRead)]
     [ProducesResponseType<EmailConfigurationPageDto>(StatusCodes.Status200OK)]
     public async Task<EmailConfigurationPageDto> GetConfigurations(
         [FromQuery] string? topic,
@@ -55,6 +58,7 @@ public class EmailConfigurationApiController(
     /// Get an email configuration by ID.
     /// </summary>
     [HttpGet("emails/{id:guid}")]
+    [Authorize(Policy = MerchelloAuthorizationPolicies.SettingsRead)]
     [ProducesResponseType<EmailConfigurationDetailDto>(StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
     public async Task<IActionResult> GetConfiguration(Guid id, CancellationToken ct)
@@ -72,6 +76,7 @@ public class EmailConfigurationApiController(
     /// Create a new email configuration.
     /// </summary>
     [HttpPost("emails")]
+    [Authorize(Policy = MerchelloAuthorizationPolicies.SettingsWrite)]
     [ProducesResponseType<EmailConfigurationDto>(StatusCodes.Status201Created)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
     public async Task<IActionResult> CreateConfiguration(
@@ -106,6 +111,7 @@ public class EmailConfigurationApiController(
     /// Update an existing email configuration.
     /// </summary>
     [HttpPut("emails/{id:guid}")]
+    [Authorize(Policy = MerchelloAuthorizationPolicies.SettingsWrite)]
     [ProducesResponseType<EmailConfigurationDto>(StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
@@ -145,6 +151,7 @@ public class EmailConfigurationApiController(
     /// Delete an email configuration.
     /// </summary>
     [HttpDelete("emails/{id:guid}")]
+    [Authorize(Policy = MerchelloAuthorizationPolicies.SettingsWrite)]
     [ProducesResponseType(StatusCodes.Status204NoContent)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
     public async Task<IActionResult> DeleteConfiguration(Guid id, CancellationToken ct)
@@ -162,6 +169,7 @@ public class EmailConfigurationApiController(
     /// Toggle the enabled status of an email configuration.
     /// </summary>
     [HttpPost("emails/{id:guid}/toggle")]
+    [Authorize(Policy = MerchelloAuthorizationPolicies.SettingsWrite)]
     [ProducesResponseType<EmailConfigurationDto>(StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
     public async Task<IActionResult> ToggleEnabled(Guid id, CancellationToken ct)
@@ -179,6 +187,7 @@ public class EmailConfigurationApiController(
     /// Preview an email without sending.
     /// </summary>
     [HttpGet("emails/{id:guid}/preview")]
+    [Authorize(Policy = MerchelloAuthorizationPolicies.SettingsRead)]
     [ProducesResponseType<EmailPreviewDto>(StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
     public async Task<IActionResult> Preview(Guid id, CancellationToken ct)
@@ -197,6 +206,7 @@ public class EmailConfigurationApiController(
     /// Send a test email.
     /// </summary>
     [HttpPost("emails/{id:guid}/test")]
+    [Authorize(Policy = MerchelloAuthorizationPolicies.SettingsWrite)]
     [ProducesResponseType<EmailSendTestResultDto>(StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
