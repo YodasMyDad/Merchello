@@ -1,0 +1,962 @@
+using System.Globalization;
+using System.Net.Http.Headers;
+using System.Text;
+using System.Text.Json;
+using Merchello.Core.DataSync.Dtos;
+using Merchello.Core.DataSync.Models;
+using Merchello.Core.Shared.Security;
+using Microsoft.Extensions.Logging;
+
+namespace Merchello.Core.DataSync.Adapters;
+
+public class ShopifyAdminApiSourceAdapter(
+    IHttpClientFactory httpClientFactory,
+    ILogger<ShopifyAdminApiSourceAdapter> logger) : ShopifyCsvSourceAdapter
+{
+    public new const string AdapterAlias = "shopify-admin-api";
+    public const string HttpClientName = "ShopifyAdminApi";
+    private const string ApiVersion = "2025-10";
+
+    public override string Alias => AdapterAlias;
+    public override string DisplayName => "Shopify Admin GraphQL API";
+    public override string Description => "Connect directly to a Shopify store using a read-only Admin API token to pull Products, Inventory, Customers (all addresses), and Orders (including tracking numbers & carriers) into the staged workbench.";
+    public override bool SupportsApiPull => true;
+    public override bool SupportsExport => false;
+
+    public override bool CanDetect(
+        IReadOnlyList<string> headers,
+        out DataSyncEntityType? detectedEntityType,
+        out double confidence)
+    {
+        // API adapter is selected explicitly via API pull, not CSV upload auto-detection
+        detectedEntityType = null;
+        confidence = 0;
+        return false;
+    }
+
+    public override async Task<DataSyncTableDocument?> PullFromApiAsync(
+        ShopifyGraphQlPullRequestDto request,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+
+        if (string.IsNullOrWhiteSpace(request.StoreDomain))
+        {
+            throw new InvalidOperationException("Shopify store domain is required (e.g. your-store.myshopify.com).");
+        }
+
+        if (string.IsNullOrWhiteSpace(request.AccessToken))
+        {
+            throw new InvalidOperationException("Shopify Admin API access token is required.");
+        }
+
+        var endpoint = BuildValidatedEndpoint(request.StoreDomain);
+        var maxItems = request.MaxItems is > 0 ? request.MaxItems.Value : int.MaxValue;
+
+        return request.EntityType switch
+        {
+            DataSyncEntityType.Products => await PullProductsAsync(endpoint, request.AccessToken, request.IncludeArchived, maxItems, cancellationToken),
+            DataSyncEntityType.Inventory => await PullInventoryAsync(endpoint, request.AccessToken, maxItems, cancellationToken),
+            DataSyncEntityType.Customers => await PullCustomersAsync(endpoint, request.AccessToken, maxItems, cancellationToken),
+            DataSyncEntityType.Orders => await PullOrdersAsync(endpoint, request.AccessToken, maxItems, cancellationToken),
+            _ => throw new InvalidOperationException($"Unsupported entity type '{request.EntityType}'.")
+        };
+    }
+
+    internal static Uri BuildValidatedEndpoint(string rawDomain)
+    {
+        var domain = rawDomain.Trim();
+        if (domain.StartsWith("https://", StringComparison.OrdinalIgnoreCase))
+        {
+            domain = domain["https://".Length..];
+        }
+        else if (domain.StartsWith("http://", StringComparison.OrdinalIgnoreCase))
+        {
+            domain = domain["http://".Length..];
+        }
+
+        var slashIdx = domain.IndexOf('/');
+        if (slashIdx >= 0)
+        {
+            domain = domain[..slashIdx];
+        }
+
+        if (string.IsNullOrWhiteSpace(domain) ||
+            domain.Equals("localhost", StringComparison.OrdinalIgnoreCase) ||
+            domain.EndsWith(".localhost", StringComparison.OrdinalIgnoreCase) ||
+            domain.EndsWith(".local", StringComparison.OrdinalIgnoreCase) ||
+            domain.EndsWith(".internal", StringComparison.OrdinalIgnoreCase))
+        {
+            throw new InvalidOperationException("Invalid Shopify store domain: loopback and local hostnames are not allowed.");
+        }
+
+        if (!domain.Contains('.'))
+        {
+            domain += ".myshopify.com";
+        }
+
+        var url = $"https://{domain}/admin/api/{ApiVersion}/graphql.json";
+        if (!UrlSecurityValidator.TryValidatePublicHttpUrl(url, requireHttps: true, out var uri, out var error) || uri == null)
+        {
+            throw new InvalidOperationException($"Invalid Shopify store domain: {error}");
+        }
+
+        return uri;
+    }
+
+    private async Task<JsonDocument> ExecuteGraphQlAsync(
+        Uri endpoint,
+        string accessToken,
+        string query,
+        object? variables,
+        CancellationToken cancellationToken)
+    {
+        var client = httpClientFactory.CreateClient(HttpClientName);
+        var payload = JsonSerializer.Serialize(new { query, variables });
+
+        for (var attempt = 0; attempt < 3; attempt++)
+        {
+            using var req = new HttpRequestMessage(HttpMethod.Post, endpoint)
+            {
+                Content = new StringContent(payload, Encoding.UTF8, "application/json")
+            };
+            req.Headers.Add("X-Shopify-Access-Token", accessToken);
+            req.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("application/json"));
+
+            using var resp = await client.SendAsync(req, cancellationToken);
+            var body = await resp.Content.ReadAsStringAsync(cancellationToken);
+
+            if ((int)resp.StatusCode == 429 && attempt < 2)
+            {
+                await Task.Delay(TimeSpan.FromSeconds(2 * (attempt + 1)), cancellationToken);
+                continue;
+            }
+
+            if (!resp.IsSuccessStatusCode)
+            {
+                throw new InvalidOperationException(
+                    $"Shopify Admin API returned HTTP {(int)resp.StatusCode}. Verify the store domain and Admin API token scopes.");
+            }
+
+            var doc = JsonDocument.Parse(body);
+
+            // Check GraphQL-level errors
+            if (doc.RootElement.TryGetProperty("errors", out var errorsEl) &&
+                errorsEl.ValueKind == JsonValueKind.Array &&
+                errorsEl.GetArrayLength() > 0)
+            {
+                var firstMsg = errorsEl[0].TryGetProperty("message", out var msgEl) ? msgEl.GetString() : "Unknown GraphQL error";
+                var isThrottled = firstMsg?.Contains("Throttled", StringComparison.OrdinalIgnoreCase) == true;
+                if (isThrottled && attempt < 2)
+                {
+                    doc.Dispose();
+                    await Task.Delay(TimeSpan.FromSeconds(2 * (attempt + 1)), cancellationToken);
+                    continue;
+                }
+
+                doc.Dispose();
+                throw new InvalidOperationException($"Shopify GraphQL error: {firstMsg}");
+            }
+
+            // Respect GraphQL leaky-bucket cost throttle
+            if (doc.RootElement.TryGetProperty("extensions", out var ext) &&
+                ext.TryGetProperty("cost", out var cost) &&
+                cost.TryGetProperty("throttleStatus", out var throttle) &&
+                throttle.TryGetProperty("currentlyAvailable", out var availEl) &&
+                availEl.TryGetDouble(out var available) &&
+                available < 150)
+            {
+                logger.LogDebug("Shopify GraphQL throttle low ({Available}), pausing briefly", available);
+                await Task.Delay(TimeSpan.FromMilliseconds(800), cancellationToken);
+            }
+
+            return doc;
+        }
+
+        throw new InvalidOperationException("Shopify Admin API request was throttled after retries.");
+    }
+
+    private async Task<DataSyncTableDocument> PullProductsAsync(
+        Uri endpoint,
+        string accessToken,
+        bool includeArchived,
+        int maxItems,
+        CancellationToken cancellationToken)
+    {
+        const string query = """
+            query ($cursor: String, $queryFilter: String) {
+              products(first: 50, after: $cursor, query: $queryFilter) {
+                pageInfo { hasNextPage endCursor }
+                nodes {
+                  handle
+                  title
+                  descriptionHtml
+                  vendor
+                  productType
+                  status
+                  tags
+                  seo { title description }
+                  collections(first: 10) { nodes { title } }
+                  options(first: 3) { name }
+                  media(first: 30) {
+                    nodes {
+                      ... on MediaImage {
+                        alt
+                        image { url }
+                      }
+                    }
+                  }
+                  variants(first: 100) {
+                    nodes {
+                      sku
+                      barcode
+                      price
+                      compareAtPrice
+                      taxable
+                      inventoryQuantity
+                      image { url }
+                      selectedOptions { name value }
+                      inventoryItem {
+                        tracked
+                        requiresShipping
+                        harmonizedSystemCode
+                        unitCost { amount }
+                        measurement {
+                          weight { value unit }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+            """;
+
+        string[] headers =
+        [
+            "Handle", "Title", "Body (HTML)", "Vendor", "Type", "Collection", "Tags",
+            "Published", "Status",
+            "Option1 Name", "Option1 Value", "Option2 Name", "Option2 Value", "Option3 Name", "Option3 Value",
+            "Variant SKU", "Variant Barcode", "Variant Price", "Variant Compare At Price", "Cost per item",
+            "Variant Taxable", "Variant Inventory Tracker", "Variant Inventory Qty",
+            "Variant Requires Shipping", "Variant Grams", "Variant Weight Unit", "HS Code",
+            "Image Src", "Image Position", "Image Alt Text", "Variant Image",
+            "SEO Title", "SEO Description"
+        ];
+
+        var rows = new List<DataSyncTableRow>();
+        string? cursor = null;
+        var fetched = 0;
+        var rowNum = 2;
+        var queryFilter = includeArchived ? null : "status:active OR status:draft";
+
+        while (fetched < maxItems)
+        {
+            using var doc = await ExecuteGraphQlAsync(endpoint, accessToken, query, new { cursor, queryFilter }, cancellationToken);
+            var productsEl = doc.RootElement.GetProperty("data").GetProperty("products");
+            var nodes = productsEl.GetProperty("nodes");
+
+            foreach (var product in nodes.EnumerateArray())
+            {
+                if (fetched >= maxItems)
+                {
+                    break;
+                }
+
+                fetched++;
+                var handle = GetStr(product, "handle") ?? string.Empty;
+                var title = GetStr(product, "title") ?? string.Empty;
+                var bodyHtml = GetStr(product, "descriptionHtml") ?? string.Empty;
+                var vendor = GetStr(product, "vendor") ?? string.Empty;
+                var productType = GetStr(product, "productType") ?? string.Empty;
+                var statusRaw = GetStr(product, "status") ?? "ACTIVE";
+                var status = statusRaw.ToLowerInvariant();
+                var published = status == "active" ? "true" : "false";
+                var tags = JoinStringArray(product, "tags");
+                var seoTitle = product.TryGetProperty("seo", out var seoEl) ? GetStr(seoEl, "title") : null;
+                var seoDesc = seoEl.ValueKind == JsonValueKind.Object ? GetStr(seoEl, "description") : null;
+
+                var collections = new List<string>();
+                if (product.TryGetProperty("collections", out var colEl) &&
+                    colEl.TryGetProperty("nodes", out var colNodes))
+                {
+                    foreach (var c in colNodes.EnumerateArray())
+                    {
+                        var colTitle = GetStr(c, "title");
+                        if (!string.IsNullOrWhiteSpace(colTitle))
+                        {
+                            collections.Add(colTitle);
+                        }
+                    }
+                }
+
+                var mediaList = new List<(string Url, string? Alt)>();
+                if (product.TryGetProperty("media", out var mediaEl) &&
+                    mediaEl.TryGetProperty("nodes", out var mediaNodes))
+                {
+                    foreach (var m in mediaNodes.EnumerateArray())
+                    {
+                        if (m.TryGetProperty("image", out var imgEl) && imgEl.ValueKind == JsonValueKind.Object)
+                        {
+                            var imgUrl = GetStr(imgEl, "url");
+                            if (!string.IsNullOrWhiteSpace(imgUrl))
+                            {
+                                mediaList.Add((imgUrl, GetStr(m, "alt")));
+                            }
+                        }
+                    }
+                }
+
+                var variants = product.GetProperty("variants").GetProperty("nodes").EnumerateArray().ToList();
+                var rowCount = Math.Max(variants.Count, mediaList.Count);
+                if (rowCount == 0)
+                {
+                    rowCount = 1;
+                }
+
+                for (var i = 0; i < rowCount; i++)
+                {
+                    var values = new Dictionary<string, string?>(StringComparer.OrdinalIgnoreCase)
+                    {
+                        ["Handle"] = handle
+                    };
+
+                    if (i == 0)
+                    {
+                        values["Title"] = title;
+                        values["Body (HTML)"] = bodyHtml;
+                        values["Vendor"] = vendor;
+                        values["Type"] = productType;
+                        values["Collection"] = string.Join(", ", collections);
+                        values["Tags"] = tags;
+                        values["Published"] = published;
+                        values["Status"] = status;
+                        values["SEO Title"] = seoTitle;
+                        values["SEO Description"] = seoDesc;
+                    }
+
+                    if (i < variants.Count)
+                    {
+                        var v = variants[i];
+                        var selectedOptions = v.TryGetProperty("selectedOptions", out var optEl)
+                            ? optEl.EnumerateArray().ToList()
+                            : [];
+
+                        for (var o = 0; o < Math.Min(3, selectedOptions.Count); o++)
+                        {
+                            if (i == 0)
+                            {
+                                values[$"Option{o + 1} Name"] = GetStr(selectedOptions[o], "name");
+                            }
+
+                            values[$"Option{o + 1} Value"] = GetStr(selectedOptions[o], "value");
+                        }
+
+                        values["Variant SKU"] = GetStr(v, "sku");
+                        values["Variant Barcode"] = GetStr(v, "barcode");
+                        values["Variant Price"] = GetStr(v, "price");
+                        values["Variant Compare At Price"] = GetStr(v, "compareAtPrice");
+                        values["Variant Taxable"] = v.TryGetProperty("taxable", out var taxEl) && taxEl.ValueKind is JsonValueKind.True or JsonValueKind.False
+                            ? (taxEl.GetBoolean() ? "true" : "false")
+                            : "true";
+                        values["Variant Inventory Qty"] = v.TryGetProperty("inventoryQuantity", out var qtyEl) && qtyEl.TryGetInt32(out var qty)
+                            ? qty.ToString(CultureInfo.InvariantCulture)
+                            : "0";
+                        if (v.TryGetProperty("image", out var vImgEl) && vImgEl.ValueKind == JsonValueKind.Object)
+                        {
+                            values["Variant Image"] = GetStr(vImgEl, "url");
+                        }
+
+                        if (v.TryGetProperty("inventoryItem", out var invEl) && invEl.ValueKind == JsonValueKind.Object)
+                        {
+                            var tracked = invEl.TryGetProperty("tracked", out var trEl) && trEl.ValueKind == JsonValueKind.True;
+                            values["Variant Inventory Tracker"] = tracked ? "shopify" : string.Empty;
+                            values["Variant Requires Shipping"] = invEl.TryGetProperty("requiresShipping", out var rsEl) && rsEl.ValueKind == JsonValueKind.False
+                                ? "false"
+                                : "true";
+                            values["HS Code"] = GetStr(invEl, "harmonizedSystemCode");
+
+                            if (invEl.TryGetProperty("unitCost", out var ucEl) && ucEl.ValueKind == JsonValueKind.Object)
+                            {
+                                values["Cost per item"] = GetStr(ucEl, "amount");
+                            }
+
+                            if (invEl.TryGetProperty("measurement", out var mEl) &&
+                                mEl.ValueKind == JsonValueKind.Object &&
+                                mEl.TryGetProperty("weight", out var wEl) &&
+                                wEl.ValueKind == JsonValueKind.Object)
+                            {
+                                var wVal = wEl.TryGetProperty("value", out var vEl) && vEl.TryGetDecimal(out var dec) ? dec : 0m;
+                                var wUnit = GetStr(wEl, "unit") ?? "GRAMS";
+                                values["Variant Grams"] = ConvertWeightToGrams(wVal, wUnit).ToString(CultureInfo.InvariantCulture);
+                                values["Variant Weight Unit"] = "g";
+                            }
+                        }
+                    }
+
+                    if (i < mediaList.Count)
+                    {
+                        values["Image Src"] = mediaList[i].Url;
+                        values["Image Position"] = (i + 1).ToString(CultureInfo.InvariantCulture);
+                        values["Image Alt Text"] = mediaList[i].Alt;
+                    }
+
+                    rows.Add(new DataSyncTableRow(rowNum++, values));
+                }
+            }
+
+            if (!TryAdvanceCursor(productsEl, out cursor))
+            {
+                break;
+            }
+        }
+
+        return BuildApiDocument(headers, rows);
+    }
+
+    private async Task<DataSyncTableDocument> PullInventoryAsync(
+        Uri endpoint,
+        string accessToken,
+        int maxItems,
+        CancellationToken cancellationToken)
+    {
+        const string query = """
+            query ($cursor: String) {
+              productVariants(first: 100, after: $cursor) {
+                pageInfo { hasNextPage endCursor }
+                nodes {
+                  sku
+                  product { handle title }
+                  selectedOptions { value }
+                  inventoryItem {
+                    harmonizedSystemCode
+                    countryCodeOfOrigin
+                    inventoryLevels(first: 10) {
+                      nodes {
+                        location { name }
+                        quantities(names: ["available", "on_hand", "committed"]) { name quantity }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+            """;
+
+        string[] headers =
+        [
+            "Handle", "Title", "Option1 Value", "Option2 Value", "Option3 Value",
+            "SKU", "HS Code", "COO", "Location", "Available (not editable)", "On hand (current)", "Committed (not editable)"
+        ];
+
+        var rows = new List<DataSyncTableRow>();
+        string? cursor = null;
+        var fetched = 0;
+        var rowNum = 2;
+
+        while (fetched < maxItems)
+        {
+            using var doc = await ExecuteGraphQlAsync(endpoint, accessToken, query, new { cursor }, cancellationToken);
+            var variantsEl = doc.RootElement.GetProperty("data").GetProperty("productVariants");
+
+            foreach (var v in variantsEl.GetProperty("nodes").EnumerateArray())
+            {
+                if (fetched >= maxItems)
+                {
+                    break;
+                }
+
+                fetched++;
+                var sku = GetStr(v, "sku");
+                var prodEl = v.GetProperty("product");
+                var handle = GetStr(prodEl, "handle");
+                var title = GetStr(prodEl, "title");
+                var opts = v.TryGetProperty("selectedOptions", out var optEl)
+                    ? optEl.EnumerateArray().Select(o => GetStr(o, "value")).ToList()
+                    : [];
+
+                var invItem = v.GetProperty("inventoryItem");
+                var hsCode = GetStr(invItem, "harmonizedSystemCode");
+                var coo = GetStr(invItem, "countryCodeOfOrigin");
+
+                var levels = invItem.TryGetProperty("inventoryLevels", out var lvEl)
+                    ? lvEl.GetProperty("nodes").EnumerateArray().ToList()
+                    : [];
+
+                foreach (var level in levels)
+                {
+                    var location = level.GetProperty("location").GetProperty("name").GetString();
+                    var qtyMap = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+                    foreach (var q in level.GetProperty("quantities").EnumerateArray())
+                    {
+                        var qName = GetStr(q, "name");
+                        if (!string.IsNullOrEmpty(qName) && q.TryGetProperty("quantity", out var qVal) && qVal.TryGetInt32(out var intVal))
+                        {
+                            qtyMap[qName] = intVal;
+                        }
+                    }
+
+                    var values = new Dictionary<string, string?>(StringComparer.OrdinalIgnoreCase)
+                    {
+                        ["Handle"] = handle,
+                        ["Title"] = title,
+                        ["Option1 Value"] = opts.Count > 0 ? opts[0] : null,
+                        ["Option2 Value"] = opts.Count > 1 ? opts[1] : null,
+                        ["Option3 Value"] = opts.Count > 2 ? opts[2] : null,
+                        ["SKU"] = sku,
+                        ["HS Code"] = hsCode,
+                        ["COO"] = coo,
+                        ["Location"] = location,
+                        ["Available (not editable)"] = qtyMap.GetValueOrDefault("available").ToString(CultureInfo.InvariantCulture),
+                        ["On hand (current)"] = qtyMap.GetValueOrDefault("on_hand").ToString(CultureInfo.InvariantCulture),
+                        ["Committed (not editable)"] = qtyMap.GetValueOrDefault("committed").ToString(CultureInfo.InvariantCulture)
+                    };
+
+                    rows.Add(new DataSyncTableRow(rowNum++, values));
+                }
+            }
+
+            if (!TryAdvanceCursor(variantsEl, out cursor))
+            {
+                break;
+            }
+        }
+
+        return BuildApiDocument(headers, rows);
+    }
+
+    private async Task<DataSyncTableDocument> PullCustomersAsync(
+        Uri endpoint,
+        string accessToken,
+        int maxItems,
+        CancellationToken cancellationToken)
+    {
+        const string query = """
+            query ($cursor: String) {
+              customers(first: 100, after: $cursor) {
+                pageInfo { hasNextPage endCursor }
+                nodes {
+                  id
+                  firstName
+                  lastName
+                  email
+                  phone
+                  taxExempt
+                  note
+                  tags
+                  emailMarketingConsent { marketingState }
+                  smsMarketingConsent { marketingState }
+                  defaultAddress {
+                    company
+                    address1
+                    address2
+                    city
+                    provinceCode
+                    countryCodeV2
+                    zip
+                    phone
+                  }
+                  addresses(first: 20) {
+                    name
+                    company
+                    address1
+                    address2
+                    city
+                    provinceCode
+                    countryCodeV2
+                    zip
+                    phone
+                  }
+                }
+              }
+            }
+            """;
+
+        string[] headers =
+        [
+            "Customer ID", "First Name", "Last Name", "Email", "Phone",
+            "Accepts Email Marketing", "Accepts SMS Marketing", "Tax Exempt", "Tags", "Note",
+            "Default Address Company", "Default Address Address1", "Default Address Address2",
+            "Default Address City", "Default Address Province Code", "Default Address Country Code",
+            "Default Address Zip", "Default Address Phone", "Merchello:AdditionalAddressesJson"
+        ];
+
+        var rows = new List<DataSyncTableRow>();
+        string? cursor = null;
+        var fetched = 0;
+        var rowNum = 2;
+
+        while (fetched < maxItems)
+        {
+            using var doc = await ExecuteGraphQlAsync(endpoint, accessToken, query, new { cursor }, cancellationToken);
+            var customersEl = doc.RootElement.GetProperty("data").GetProperty("customers");
+
+            foreach (var c in customersEl.GetProperty("nodes").EnumerateArray())
+            {
+                if (fetched >= maxItems)
+                {
+                    break;
+                }
+
+                fetched++;
+                var emailMarketing = c.TryGetProperty("emailMarketingConsent", out var emEl) && emEl.ValueKind == JsonValueKind.Object
+                    ? string.Equals(GetStr(emEl, "marketingState"), "SUBSCRIBED", StringComparison.OrdinalIgnoreCase)
+                    : false;
+                var smsMarketing = c.TryGetProperty("smsMarketingConsent", out var smEl) && smEl.ValueKind == JsonValueKind.Object
+                    ? string.Equals(GetStr(smEl, "marketingState"), "SUBSCRIBED", StringComparison.OrdinalIgnoreCase)
+                    : false;
+
+                var hasDefAddr = c.TryGetProperty("defaultAddress", out var defAddr) && defAddr.ValueKind == JsonValueKind.Object;
+
+                string? additionalAddressesJson = null;
+                if (c.TryGetProperty("addresses", out var addrsEl) && addrsEl.ValueKind == JsonValueKind.Array && addrsEl.GetArrayLength() > 1)
+                {
+                    additionalAddressesJson = addrsEl.GetRawText();
+                }
+
+                var values = new Dictionary<string, string?>(StringComparer.OrdinalIgnoreCase)
+                {
+                    ["Customer ID"] = ExtractNumericGid(GetStr(c, "id")),
+                    ["First Name"] = GetStr(c, "firstName"),
+                    ["Last Name"] = GetStr(c, "lastName"),
+                    ["Email"] = GetStr(c, "email"),
+                    ["Phone"] = GetStr(c, "phone"),
+                    ["Accepts Email Marketing"] = emailMarketing ? "yes" : "no",
+                    ["Accepts SMS Marketing"] = smsMarketing ? "yes" : "no",
+                    ["Tax Exempt"] = c.TryGetProperty("taxExempt", out var teEl) && teEl.ValueKind == JsonValueKind.True ? "yes" : "no",
+                    ["Tags"] = JoinStringArray(c, "tags"),
+                    ["Note"] = GetStr(c, "note"),
+                    ["Default Address Company"] = hasDefAddr ? GetStr(defAddr, "company") : null,
+                    ["Default Address Address1"] = hasDefAddr ? GetStr(defAddr, "address1") : null,
+                    ["Default Address Address2"] = hasDefAddr ? GetStr(defAddr, "address2") : null,
+                    ["Default Address City"] = hasDefAddr ? GetStr(defAddr, "city") : null,
+                    ["Default Address Province Code"] = hasDefAddr ? GetStr(defAddr, "provinceCode") : null,
+                    ["Default Address Country Code"] = hasDefAddr ? GetStr(defAddr, "countryCodeV2") : null,
+                    ["Default Address Zip"] = hasDefAddr ? GetStr(defAddr, "zip") : null,
+                    ["Default Address Phone"] = hasDefAddr ? GetStr(defAddr, "phone") : null,
+                    ["Merchello:AdditionalAddressesJson"] = additionalAddressesJson
+                };
+
+                rows.Add(new DataSyncTableRow(rowNum++, values));
+            }
+
+            if (!TryAdvanceCursor(customersEl, out cursor))
+            {
+                break;
+            }
+        }
+
+        return BuildApiDocument(headers, rows);
+    }
+
+    private async Task<DataSyncTableDocument> PullOrdersAsync(
+        Uri endpoint,
+        string accessToken,
+        int maxItems,
+        CancellationToken cancellationToken)
+    {
+        const string query = """
+            query ($cursor: String) {
+              orders(first: 50, after: $cursor, sortKey: CREATED_AT) {
+                pageInfo { hasNextPage endCursor }
+                nodes {
+                  id
+                  name
+                  email
+                  phone
+                  createdAt
+                  cancelledAt
+                  displayFinancialStatus
+                  displayFulfillmentStatus
+                  currencyCode
+                  note
+                  tags
+                  sourceName
+                  discountCodes
+                  subtotalPriceSet { shopMoney { amount } }
+                  totalShippingPriceSet { shopMoney { amount } }
+                  totalTaxSet { shopMoney { amount } }
+                  totalDiscountsSet { shopMoney { amount } }
+                  totalPriceSet { shopMoney { amount } }
+                  totalRefundedSet { shopMoney { amount } }
+                  totalOutstandingSet { shopMoney { amount } }
+                  shippingLine { title }
+                  billingAddress {
+                    name company address1 address2 city provinceCode province countryCodeV2 zip phone
+                  }
+                  shippingAddress {
+                    name company address1 address2 city provinceCode province countryCodeV2 zip phone
+                  }
+                  transactions(first: 10) {
+                    gateway
+                    kind
+                    status
+                    processedAt
+                    authorizationCode
+                  }
+                  fulfillments(first: 10) {
+                    createdAt
+                    status
+                    trackingInfo(first: 3) {
+                      number
+                      company
+                      url
+                    }
+                  }
+                  lineItems(first: 100) {
+                    nodes {
+                      name
+                      sku
+                      quantity
+                      taxable
+                      requiresShipping
+                      fulfillmentStatus
+                      originalUnitPriceSet { shopMoney { amount } }
+                      totalDiscountSet { shopMoney { amount } }
+                    }
+                  }
+                }
+              }
+            }
+            """;
+
+        string[] headers =
+        [
+            "Name", "Id", "Email", "Phone", "Created at", "Financial Status", "Paid at",
+            "Fulfillment Status", "Fulfilled at", "Cancelled at", "Source", "Currency",
+            "Subtotal", "Shipping", "Taxes", "Total", "Discount Code", "Discount Amount",
+            "Refunded Amount", "Outstanding Balance", "Payment Method", "Payment Reference",
+            "Shipping Method", "Tracking Number", "Tracking Company", "Tracking URL",
+            "Lineitem quantity", "Lineitem name", "Lineitem price", "Lineitem sku",
+            "Lineitem discount", "Lineitem taxable", "Lineitem requires shipping", "Lineitem fulfillment status",
+            "Billing Name", "Billing Company", "Billing Address1", "Billing Address2", "Billing City",
+            "Billing Province", "Billing Province Name", "Billing Country", "Billing Zip", "Billing Phone",
+            "Shipping Name", "Shipping Company", "Shipping Address1", "Shipping Address2", "Shipping City",
+            "Shipping Province", "Shipping Province Name", "Shipping Country", "Shipping Zip", "Shipping Phone",
+            "Notes", "Tags"
+        ];
+
+        var rows = new List<DataSyncTableRow>();
+        string? cursor = null;
+        var fetched = 0;
+        var rowNum = 2;
+
+        while (fetched < maxItems)
+        {
+            using var doc = await ExecuteGraphQlAsync(endpoint, accessToken, query, new { cursor }, cancellationToken);
+            var ordersEl = doc.RootElement.GetProperty("data").GetProperty("orders");
+
+            foreach (var o in ordersEl.GetProperty("nodes").EnumerateArray())
+            {
+                if (fetched >= maxItems)
+                {
+                    break;
+                }
+
+                fetched++;
+                var orderName = GetStr(o, "name") ?? string.Empty;
+                var lineItems = o.GetProperty("lineItems").GetProperty("nodes").EnumerateArray().ToList();
+                var transactions = o.TryGetProperty("transactions", out var txEl) ? txEl.EnumerateArray().ToList() : [];
+                var fulfillments = o.TryGetProperty("fulfillments", out var fulEl) ? fulEl.EnumerateArray().ToList() : [];
+
+                var paidTx = transactions.FirstOrDefault(t =>
+                    string.Equals(GetStr(t, "status"), "SUCCESS", StringComparison.OrdinalIgnoreCase) &&
+                    GetStr(t, "kind") is "SALE" or "CAPTURE");
+
+                string? trackingNumber = null;
+                string? trackingCompany = null;
+                string? trackingUrl = null;
+                string? fulfilledAt = null;
+                if (fulfillments.Count > 0)
+                {
+                    fulfilledAt = GetStr(fulfillments[0], "createdAt");
+                    if (fulfillments[0].TryGetProperty("trackingInfo", out var tiEl) && tiEl.GetArrayLength() > 0)
+                    {
+                        var firstTrack = tiEl[0];
+                        trackingNumber = GetStr(firstTrack, "number");
+                        trackingCompany = GetStr(firstTrack, "company");
+                        trackingUrl = GetStr(firstTrack, "url");
+                    }
+                }
+
+                var hasBilling = o.TryGetProperty("billingAddress", out var bill) && bill.ValueKind == JsonValueKind.Object;
+                var hasShipping = o.TryGetProperty("shippingAddress", out var ship) && ship.ValueKind == JsonValueKind.Object;
+                var count = Math.Max(1, lineItems.Count);
+
+                for (var i = 0; i < count; i++)
+                {
+                    var values = new Dictionary<string, string?>(StringComparer.OrdinalIgnoreCase)
+                    {
+                        ["Name"] = orderName
+                    };
+
+                    if (i == 0)
+                    {
+                        values["Id"] = ExtractNumericGid(GetStr(o, "id"));
+                        values["Email"] = GetStr(o, "email");
+                        values["Phone"] = GetStr(o, "phone");
+                        values["Created at"] = GetStr(o, "createdAt");
+                        values["Financial Status"] = (GetStr(o, "displayFinancialStatus") ?? "pending").ToLowerInvariant();
+                        values["Paid at"] = paidTx.ValueKind == JsonValueKind.Object ? GetStr(paidTx, "processedAt") : null;
+                        values["Fulfillment Status"] = (GetStr(o, "displayFulfillmentStatus") ?? "unfulfilled").ToLowerInvariant();
+                        values["Fulfilled at"] = fulfilledAt;
+                        values["Cancelled at"] = GetStr(o, "cancelledAt");
+                        values["Source"] = GetStr(o, "sourceName");
+                        values["Currency"] = GetStr(o, "currencyCode");
+                        values["Subtotal"] = GetMoneyAmount(o, "subtotalPriceSet");
+                        values["Shipping"] = GetMoneyAmount(o, "totalShippingPriceSet");
+                        values["Taxes"] = GetMoneyAmount(o, "totalTaxSet");
+                        values["Total"] = GetMoneyAmount(o, "totalPriceSet");
+                        values["Discount Code"] = JoinStringArray(o, "discountCodes");
+                        values["Discount Amount"] = GetMoneyAmount(o, "totalDiscountsSet");
+                        values["Refunded Amount"] = GetMoneyAmount(o, "totalRefundedSet");
+                        values["Outstanding Balance"] = GetMoneyAmount(o, "totalOutstandingSet");
+                        values["Payment Method"] = paidTx.ValueKind == JsonValueKind.Object ? GetStr(paidTx, "gateway") : null;
+                        values["Payment Reference"] = paidTx.ValueKind == JsonValueKind.Object ? GetStr(paidTx, "authorizationCode") : null;
+                        values["Shipping Method"] = o.TryGetProperty("shippingLine", out var slEl) && slEl.ValueKind == JsonValueKind.Object
+                            ? GetStr(slEl, "title")
+                            : null;
+                        values["Tracking Number"] = trackingNumber;
+                        values["Tracking Company"] = trackingCompany;
+                        values["Tracking URL"] = trackingUrl;
+                        values["Notes"] = GetStr(o, "note");
+                        values["Tags"] = JoinStringArray(o, "tags");
+
+                        if (hasBilling)
+                        {
+                            values["Billing Name"] = GetStr(bill, "name");
+                            values["Billing Company"] = GetStr(bill, "company");
+                            values["Billing Address1"] = GetStr(bill, "address1");
+                            values["Billing Address2"] = GetStr(bill, "address2");
+                            values["Billing City"] = GetStr(bill, "city");
+                            values["Billing Province"] = GetStr(bill, "provinceCode");
+                            values["Billing Province Name"] = GetStr(bill, "province");
+                            values["Billing Country"] = GetStr(bill, "countryCodeV2");
+                            values["Billing Zip"] = GetStr(bill, "zip");
+                            values["Billing Phone"] = GetStr(bill, "phone");
+                        }
+
+                        if (hasShipping)
+                        {
+                            values["Shipping Name"] = GetStr(ship, "name");
+                            values["Shipping Company"] = GetStr(ship, "company");
+                            values["Shipping Address1"] = GetStr(ship, "address1");
+                            values["Shipping Address2"] = GetStr(ship, "address2");
+                            values["Shipping City"] = GetStr(ship, "city");
+                            values["Shipping Province"] = GetStr(ship, "provinceCode");
+                            values["Shipping Province Name"] = GetStr(ship, "province");
+                            values["Shipping Country"] = GetStr(ship, "countryCodeV2");
+                            values["Shipping Zip"] = GetStr(ship, "zip");
+                            values["Shipping Phone"] = GetStr(ship, "phone");
+                        }
+                    }
+
+                    if (i < lineItems.Count)
+                    {
+                        var li = lineItems[i];
+                        values["Lineitem quantity"] = li.TryGetProperty("quantity", out var qEl) && qEl.TryGetInt32(out var qty)
+                            ? qty.ToString(CultureInfo.InvariantCulture)
+                            : "1";
+                        values["Lineitem name"] = GetStr(li, "name");
+                        values["Lineitem price"] = GetMoneyAmount(li, "originalUnitPriceSet");
+                        values["Lineitem sku"] = GetStr(li, "sku");
+                        values["Lineitem discount"] = GetMoneyAmount(li, "totalDiscountSet");
+                        values["Lineitem taxable"] = li.TryGetProperty("taxable", out var txFlag) && txFlag.ValueKind == JsonValueKind.False ? "false" : "true";
+                        values["Lineitem requires shipping"] = li.TryGetProperty("requiresShipping", out var rsFlag) && rsFlag.ValueKind == JsonValueKind.False ? "false" : "true";
+                        values["Lineitem fulfillment status"] = (GetStr(li, "fulfillmentStatus") ?? "unfulfilled").ToLowerInvariant();
+                    }
+
+                    rows.Add(new DataSyncTableRow(rowNum++, values));
+                }
+            }
+
+            if (!TryAdvanceCursor(ordersEl, out cursor))
+            {
+                break;
+            }
+        }
+
+        return BuildApiDocument(headers, rows);
+    }
+
+    private static DataSyncTableDocument BuildApiDocument(string[] headers, List<DataSyncTableRow> rows) =>
+        new()
+        {
+            Headers = [.. headers],
+            Rows = rows,
+            FileHealth = new DataSyncFileHealthDto
+            {
+                DetectedEncoding = "UTF-8",
+                IsValidUtf8 = true,
+                DetectedDelimiter = ","
+            }
+        };
+
+    private static bool TryAdvanceCursor(JsonElement connectionEl, out string? cursor)
+    {
+        cursor = null;
+        if (!connectionEl.TryGetProperty("pageInfo", out var pageInfo))
+        {
+            return false;
+        }
+
+        if (!pageInfo.TryGetProperty("hasNextPage", out var hasNext) || hasNext.ValueKind != JsonValueKind.True)
+        {
+            return false;
+        }
+
+        cursor = GetStr(pageInfo, "endCursor");
+        return !string.IsNullOrWhiteSpace(cursor);
+    }
+
+    private static string? GetStr(JsonElement element, string property) =>
+        element.TryGetProperty(property, out var prop) && prop.ValueKind == JsonValueKind.String
+            ? prop.GetString()
+            : null;
+
+    private static string? GetMoneyAmount(JsonElement element, string setName)
+    {
+        if (element.TryGetProperty(setName, out var setEl) &&
+            setEl.ValueKind == JsonValueKind.Object &&
+            setEl.TryGetProperty("shopMoney", out var smEl) &&
+            smEl.ValueKind == JsonValueKind.Object)
+        {
+            return GetStr(smEl, "amount");
+        }
+
+        return null;
+    }
+
+    private static string JoinStringArray(JsonElement element, string property)
+    {
+        if (!element.TryGetProperty(property, out var arr) || arr.ValueKind != JsonValueKind.Array)
+        {
+            return string.Empty;
+        }
+
+        return string.Join(", ", arr.EnumerateArray()
+            .Where(x => x.ValueKind == JsonValueKind.String)
+            .Select(x => x.GetString())
+            .Where(x => !string.IsNullOrWhiteSpace(x)));
+    }
+
+    private static string? ExtractNumericGid(string? gid)
+    {
+        if (string.IsNullOrWhiteSpace(gid))
+        {
+            return gid;
+        }
+
+        var idx = gid.LastIndexOf('/');
+        return idx >= 0 && idx < gid.Length - 1 ? gid[(idx + 1)..] : gid;
+    }
+
+    private static decimal ConvertWeightToGrams(decimal value, string unit) =>
+        unit.ToUpperInvariant() switch
+        {
+            "KILOGRAMS" => Math.Round(value * 1000m, 2, MidpointRounding.AwayFromZero),
+            "POUNDS" => Math.Round(value * 453.59237m, 2, MidpointRounding.AwayFromZero),
+            "OUNCES" => Math.Round(value * 28.349523m, 2, MidpointRounding.AwayFromZero),
+            _ => Math.Round(value, 2, MidpointRounding.AwayFromZero)
+        };
+}

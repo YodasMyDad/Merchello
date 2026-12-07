@@ -106,7 +106,7 @@ export class MerchelloCreateUpsellModalElement extends UmbModalBaseElement<
                 ${umbFocus()}
                 .value=${this._name}
                 @input=${this._handleNameInput}
-                placeholder="e.g. Bed to Pillow Upsell"
+                placeholder="e.g. Accessories Upsell"
                 label="Upsell name"
                 required
               ></uui-input>
@@ -122,7 +122,7 @@ export class MerchelloCreateUpsellModalElement extends UmbModalBaseElement<
                 name="upsell-heading"
                 .value=${this._heading}
                 @input=${this._handleHeadingInput}
-                placeholder="e.g. Complete your bedroom"
+                placeholder="e.g. Frequently bought together"
                 label="Upsell heading"
               ></uui-input>
             </uui-form-layout-item>

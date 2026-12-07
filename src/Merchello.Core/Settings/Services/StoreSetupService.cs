@@ -128,7 +128,7 @@ public class StoreSetupService(
                 Key = "first-product",
                 Title = "Add your first product",
                 Description = productCount > 0
-                    ? $"{productCount} product{(productCount == 1 ? "" : "s")} in your catalog."
+                    ? $"{productCount} product variant{(productCount == 1 ? "" : "s")} in your catalog."
                     : "Create a physical or digital product to start selling.",
                 IsCompleted = productCount > 0,
                 ActionLabel = "Go to Products",

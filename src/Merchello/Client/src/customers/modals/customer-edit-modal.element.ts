@@ -1,6 +1,7 @@
 import { html, css, nothing } from "@umbraco-cms/backoffice/external/lit";
 import { customElement, state } from "@umbraco-cms/backoffice/external/lit";
 import { UmbModalBaseElement } from "@umbraco-cms/backoffice/modal";
+import type { CustomerAddressDto } from "@customers/types/customer.types.js";
 import type { CustomerEditModalData, CustomerEditModalValue } from "@customers/modals/customer-edit-modal.token.js";
 import { MerchelloApi } from "@api/merchello-api.js";
 import { getCurrencyCode } from "@api/store-settings.js";
@@ -20,6 +21,11 @@ export class MerchelloCustomerEditModalElement extends UmbModalBaseElement<
   @state() private _email = "";
   @state() private _firstName = "";
   @state() private _lastName = "";
+  @state() private _phone = "";
+  @state() private _notes = "";
+  @state() private _taxExempt = false;
+  @state() private _addresses: CustomerAddressDto[] = [];
+  @state() private _isLoadingAddresses = false;
   @state() private _memberKey = "";
   @state() private _originalMemberKey = "";
   @state() private _tags: string[] = [];
@@ -44,6 +50,9 @@ export class MerchelloCustomerEditModalElement extends UmbModalBaseElement<
       this._email = this.data.customer.email ?? "";
       this._firstName = this.data.customer.firstName ?? "";
       this._lastName = this.data.customer.lastName ?? "";
+      this._phone = this.data.customer.phone ?? "";
+      this._notes = this.data.customer.notes ?? "";
+      this._taxExempt = this.data.customer.taxExempt ?? false;
       this._memberKey = this.data.customer.memberKey ?? "";
       this._originalMemberKey = this.data.customer.memberKey ?? "";
       this._tags = this.data.customer.tags ?? [];
@@ -57,6 +66,7 @@ export class MerchelloCustomerEditModalElement extends UmbModalBaseElement<
     }
 
     this._loadAllTags();
+    this._loadAddresses();
   }
 
   protected override firstUpdated(): void {
@@ -75,6 +85,16 @@ export class MerchelloCustomerEditModalElement extends UmbModalBaseElement<
     const { data } = await MerchelloApi.getAllCustomerTags();
     if (!this.#isConnected) return;
     this._allTags = data ?? [];
+  }
+
+  private async _loadAddresses(): Promise<void> {
+    const customerId = this.data?.customer?.id;
+    if (!customerId) return;
+    this._isLoadingAddresses = true;
+    const { data } = await MerchelloApi.getCustomerAddresses(customerId);
+    if (!this.#isConnected) return;
+    this._addresses = data ?? [];
+    this._isLoadingAddresses = false;
   }
 
   private _validateEmail(email: string): boolean {
@@ -145,6 +165,9 @@ export class MerchelloCustomerEditModalElement extends UmbModalBaseElement<
       email: this._email.trim(),
       firstName: this._firstName.trim() || null,
       lastName: this._lastName.trim() || null,
+      phone: this._phone.trim() || null,
+      notes: this._notes.trim() || null,
+      taxExempt: this._taxExempt,
       memberKey: memberKeyChanged && this._memberKey ? this._memberKey : undefined,
       clearMemberKey,
       tags: this._tags,
@@ -272,6 +295,51 @@ export class MerchelloCustomerEditModalElement extends UmbModalBaseElement<
                 </uui-form-layout-item>
 
                 <uui-form-layout-item>
+                  <uui-label slot="label" for="customer-phone">Phone</uui-label>
+                  <uui-input
+                    id="customer-phone"
+                    name="customer-phone"
+                    type="tel"
+                    maxlength="50"
+                    .value=${this._phone}
+                    @input=${(e: Event) => {
+                      this._phone = (e.target as HTMLInputElement).value;
+                    }}
+                    placeholder="+44 7700 900123"
+                    label="Phone number">
+                  </uui-input>
+                </uui-form-layout-item>
+
+                <uui-form-layout-item>
+                  <uui-label slot="label" for="customer-notes">Notes</uui-label>
+                  <uui-textarea
+                    id="customer-notes"
+                    name="customer-notes"
+                    rows="3"
+                    .value=${this._notes}
+                    @input=${(e: Event) => {
+                      this._notes = (e.target as HTMLTextAreaElement).value;
+                    }}
+                    placeholder="Internal merchant notes about this customer"
+                    label="Customer notes">
+                  </uui-textarea>
+                </uui-form-layout-item>
+
+                <uui-form-layout-item>
+                  <uui-label slot="label" for="customer-tax-exempt">Tax exempt</uui-label>
+                  <uui-toggle
+                    id="customer-tax-exempt"
+                    label="Tax exempt"
+                    .checked=${this._taxExempt}
+                    @change=${(e: Event) => {
+                      this._taxExempt = (e.target as HTMLInputElement).checked;
+                    }}>
+                    <uui-visually-hidden>Tax exempt</uui-visually-hidden>
+                  </uui-toggle>
+                  <div slot="description" class="hint">Exempt this customer from tax calculation where supported.</div>
+                </uui-form-layout-item>
+
+                <uui-form-layout-item>
                   <uui-label slot="label">Linked member</uui-label>
                   <umb-input-member
                     max="1"
@@ -386,6 +454,40 @@ export class MerchelloCustomerEditModalElement extends UmbModalBaseElement<
                     `
                   : nothing}
               </uui-box>
+
+              <uui-box headline="Saved addresses">
+                ${this._isLoadingAddresses
+                  ? html`<uui-loader></uui-loader>`
+                  : this._addresses.length === 0
+                    ? html`<p class="hint">No saved addresses recorded for this customer.</p>`
+                    : html`
+                        <div class="address-list">
+                          ${this._addresses.map(
+                            (addr) => html`
+                              <div class="address-card">
+                                <div class="address-card-header">
+                                  <strong>${addr.label || addr.addressTypeLabel || "Address"}</strong>
+                                  ${addr.isDefault ? html`<uui-tag color="positive" look="primary">Default</uui-tag>` : nothing}
+                                </div>
+                                <div class="address-lines">
+                                  ${addr.name ? html`<div>${addr.name}</div>` : nothing}
+                                  ${addr.company ? html`<div>${addr.company}</div>` : nothing}
+                                  ${addr.addressOne ? html`<div>${addr.addressOne}</div>` : nothing}
+                                  ${addr.addressTwo ? html`<div>${addr.addressTwo}</div>` : nothing}
+                                  <div>
+                                    ${[addr.townCity, addr.countyStateCode || addr.countyState, addr.postalCode]
+                                      .filter(Boolean)
+                                      .join(", ")}
+                                  </div>
+                                  ${addr.countryCode || addr.country ? html`<div>${addr.countryCode || addr.country}</div>` : nothing}
+                                  ${addr.phone ? html`<div class="hint">${addr.phone}</div>` : nothing}
+                                </div>
+                              </div>
+                            `
+                          )}
+                        </div>
+                      `}
+              </uui-box>
             </form>
           </uui-form>
         </div>
@@ -436,9 +538,36 @@ export class MerchelloCustomerEditModalElement extends UmbModalBaseElement<
     }
 
     uui-input,
+    uui-textarea,
     umb-input-member,
     merchello-tag-input {
       width: 100%;
+    }
+
+    .address-list {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+      gap: var(--uui-size-space-3);
+    }
+
+    .address-card {
+      padding: var(--uui-size-space-3);
+      border: 1px solid var(--uui-color-border);
+      border-radius: var(--uui-border-radius);
+      background: var(--uui-color-surface-alt);
+    }
+
+    .address-card-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: var(--uui-size-space-2);
+      margin-bottom: var(--uui-size-space-2);
+    }
+
+    .address-lines {
+      font-size: var(--uui-type-small-size);
+      line-height: 1.45;
     }
 
     .hint {

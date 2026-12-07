@@ -107,6 +107,22 @@ public sealed class MerchelloCacheRefresher(
             return "merchello:protocols:";
         }
 
+        if (tag.StartsWith("protocol:", StringComparison.OrdinalIgnoreCase) && tag.Length > "protocol:".Length)
+        {
+            var alias = tag["protocol:".Length..].ToLowerInvariant();
+            return $"merchello:protocols:manifest:{alias}";
+        }
+
+        if (string.Equals(tag, "locations", StringComparison.OrdinalIgnoreCase))
+        {
+            return "merchello:AvailableCountries";
+        }
+
+        if (string.Equals(tag, "upsells", StringComparison.OrdinalIgnoreCase))
+        {
+            return "merchello:upsells:";
+        }
+
         return null;
     }
 }

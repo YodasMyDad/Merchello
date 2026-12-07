@@ -11,7 +11,11 @@ import type { PageChangeEventDetail, PaginationState } from "@shared/types/pagin
 import { MerchelloApi } from "@api/merchello-api.js";
 import { getStoreSettings } from "@api/store-settings.js";
 import { formatRelativeDate } from "@shared/utils/formatting.js";
-import { getProductFeedCreateHref, getProductFeedDetailHref } from "@shared/utils/navigation.js";
+import {
+  getProductFeedCreateHref,
+  getProductFeedDetailHref,
+  navigateToProductFeedDetail,
+} from "@shared/utils/navigation.js";
 import "@shared/components/merchello-empty-state.element.js";
 import "@shared/components/pagination.element.js";
 import { collectionLayoutStyles } from "@shared/styles/collection-layout.styles.js";
@@ -189,10 +193,12 @@ export class MerchelloProductFeedsListElement extends UmbElementMixin(LitElement
         },
       });
     } else {
+      const productLabel = data.productItemCount === 1 ? "product" : "products";
+      const promotionLabel = data.promotionCount === 1 ? "promotion" : "promotions";
       this.#notificationContext?.peek("positive", {
         data: {
           headline: "Feed rebuilt",
-          message: `${data.productItemCount} products and ${data.promotionCount} promotions generated.`,
+          message: `${data.productItemCount} ${productLabel} and ${data.promotionCount} ${promotionLabel} generated.`,
         },
       });
     }
@@ -281,15 +287,26 @@ export class MerchelloProductFeedsListElement extends UmbElementMixin(LitElement
     await modal.onSubmit().catch(() => undefined);
   }
 
+  private _handleRowKeydown(event: KeyboardEvent, feed: ProductFeedListItemDto): void {
+    if (event.key !== "Enter" && event.key !== " ") {
+      return;
+    }
+    event.preventDefault();
+    navigateToProductFeedDetail(feed.id);
+  }
+
   private _renderLoading(): unknown {
     return html`<div class="loading"><uui-loader></uui-loader></div>`;
   }
 
   private _renderError(): unknown {
     return html`
-      <div class="error-banner">
+      <div class="error-banner" role="alert">
         <uui-icon name="icon-alert"></uui-icon>
         <span>${this._errorMessage}</span>
+        <uui-button look="secondary" label="Retry loading product feeds" @click=${() => this._loadFeeds()}>
+          Retry
+        </uui-button>
       </div>
     `;
   }
@@ -312,9 +329,6 @@ export class MerchelloProductFeedsListElement extends UmbElementMixin(LitElement
         icon="icon-rss"
         headline="No product feeds created"
         message="Create a feed to publish Google Shopping product and promotion XML.">
-        <uui-button slot="action" look="primary" color="positive" href=${getProductFeedCreateHref()}>
-          Create Feed
-        </uui-button>
       </merchello-empty-state>
     `;
   }
@@ -354,10 +368,19 @@ export class MerchelloProductFeedsListElement extends UmbElementMixin(LitElement
     const feedPath = this._getFeedEndpointPath(feed);
 
     return html`
-      <uui-table-row class="clickable" href=${getProductFeedDetailHref(feed.id)}>
+      <uui-table-row
+        class="clickable"
+        tabindex="0"
+        @click=${() => navigateToProductFeedDetail(feed.id)}
+        @keydown=${(event: KeyboardEvent) => this._handleRowKeydown(event, feed)}>
         <uui-table-cell>
           <div class="feed-name-block">
-            <a class="feed-name" href=${getProductFeedDetailHref(feed.id)}>${feed.name}</a>
+            <a
+              class="feed-name"
+              href=${getProductFeedDetailHref(feed.id)}
+              @click=${(event: Event) => event.stopPropagation()}>
+              ${feed.name}
+            </a>
             <span class="feed-slug">${feedPath}</span>
           </div>
         </uui-table-cell>
@@ -397,7 +420,9 @@ export class MerchelloProductFeedsListElement extends UmbElementMixin(LitElement
               compact
               look="secondary"
               href=${getProductFeedDetailHref(feed.id)}
-              label="Edit">
+              title="Edit feed"
+              label=${`Edit ${feed.name}`}
+              @click=${(event: Event) => event.stopPropagation()}>
               <uui-icon name="icon-edit"></uui-icon>
             </uui-button>
             <uui-button
@@ -405,14 +430,16 @@ export class MerchelloProductFeedsListElement extends UmbElementMixin(LitElement
               look="secondary"
               ?disabled=${isRebuilding}
               @click=${(event: Event) => this._rebuildFeed(feed, event)}
-              label="Rebuild">
+              title="Rebuild feed"
+              label=${`Rebuild ${feed.name}`}>
               <uui-icon name=${isRebuilding ? "icon-hourglass" : "icon-sync"}></uui-icon>
             </uui-button>
             <uui-button
               compact
               look="secondary"
               @click=${(event: Event) => this._validateFeed(feed, event)}
-              label="Validate">
+              title="Validate feed"
+              label=${`Validate ${feed.name}`}>
               <uui-icon name="icon-search"></uui-icon>
             </uui-button>
             <uui-button
@@ -421,7 +448,8 @@ export class MerchelloProductFeedsListElement extends UmbElementMixin(LitElement
               color="danger"
               ?disabled=${isDeleting}
               @click=${(event: Event) => this._deleteFeed(feed, event)}
-              label="Delete">
+              title="Delete feed"
+              label=${`Delete ${feed.name}`}>
               <uui-icon name=${isDeleting ? "icon-hourglass" : "icon-trash"}></uui-icon>
             </uui-button>
           </div>
@@ -449,7 +477,7 @@ export class MerchelloProductFeedsListElement extends UmbElementMixin(LitElement
             <uui-table-head-cell>Last Generated</uui-table-head-cell>
             <uui-table-head-cell>Snapshots</uui-table-head-cell>
             <uui-table-head-cell>Health</uui-table-head-cell>
-            <uui-table-head-cell>Actions</uui-table-head-cell>
+            <uui-table-head-cell class="actions-header">Actions</uui-table-head-cell>
           </uui-table-head>
           ${pageFeeds.map((feed) => this._renderFeedRow(feed))}
         </uui-table>
@@ -467,7 +495,7 @@ export class MerchelloProductFeedsListElement extends UmbElementMixin(LitElement
             <div class="filters-top">
               <div class="search-box">
                 <uui-input
-                  type="text"
+                  type="search"
                   label="Search feeds"
                   .value=${this._search}
                   placeholder="Search by name, slug, country, or currency"
@@ -488,8 +516,7 @@ export class MerchelloProductFeedsListElement extends UmbElementMixin(LitElement
                 </uui-input>
               </div>
               <div class="header-actions">
-                <uui-button look="primary" color="positive" href=${getProductFeedCreateHref()}>
-                  <uui-icon name="icon-add" slot="icon"></uui-icon>
+                <uui-button look="primary" color="positive" label="Create Feed" href=${getProductFeedCreateHref()}>
                   Create Feed
                 </uui-button>
               </div>
@@ -572,6 +599,20 @@ export class MerchelloProductFeedsListElement extends UmbElementMixin(LitElement
       vertical-align: middle;
     }
 
+    uui-table-row.clickable {
+      cursor: pointer;
+    }
+
+    uui-table-row.clickable:hover,
+    uui-table-row.clickable:focus-visible {
+      background: var(--uui-color-surface-emphasis);
+      outline: none;
+    }
+
+    .actions-header {
+      text-align: right;
+    }
+
     .feed-name-block {
       display: flex;
       flex-direction: column;
@@ -582,6 +623,10 @@ export class MerchelloProductFeedsListElement extends UmbElementMixin(LitElement
       color: var(--uui-color-interactive);
       font-weight: 600;
       text-decoration: none;
+    }
+
+    .feed-name:hover {
+      text-decoration: underline;
     }
 
     .feed-slug {
@@ -617,11 +662,15 @@ export class MerchelloProductFeedsListElement extends UmbElementMixin(LitElement
       display: flex;
       gap: var(--uui-size-space-3);
       align-items: center;
+      flex-wrap: wrap;
       padding: var(--uui-size-space-4);
       background: var(--uui-color-danger-standalone);
       color: var(--uui-color-danger-contrast);
       border-radius: var(--uui-border-radius);
-      margin-bottom: var(--uui-size-space-4);
+    }
+
+    .error-banner span {
+      flex: 1;
     }
 
     @media (max-width: 900px) {

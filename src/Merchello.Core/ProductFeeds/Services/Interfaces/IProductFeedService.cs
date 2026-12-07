@@ -19,6 +19,8 @@ public interface IProductFeedService
 
     Task<string?> GetProductsXmlAsync(string slug, CancellationToken cancellationToken = default);
     Task<string?> GetPromotionsXmlAsync(string slug, CancellationToken cancellationToken = default);
+    Task<string?> GetProductsXmlFilePathAsync(string slug, CancellationToken cancellationToken = default) => Task.FromResult<string?>(null);
+    Task<string?> GetPromotionsXmlFilePathAsync(string slug, CancellationToken cancellationToken = default) => Task.FromResult<string?>(null);
 
     Task<List<ProductFeedResolverDescriptorDto>> GetResolversAsync(CancellationToken cancellationToken = default);
 

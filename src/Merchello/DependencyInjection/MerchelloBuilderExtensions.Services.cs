@@ -22,6 +22,13 @@ using Merchello.Core.Customers.Services;
 using Merchello.Core.Customers.Services.Interfaces;
 using Merchello.Core.Data;
 using Merchello.Core.Data.Seeding;
+using Merchello.Core.DataSync.Adapters;
+using Merchello.Core.DataSync.Adapters.Interfaces;
+using Merchello.Core.DataSync.Factories;
+using Merchello.Core.DataSync.Services;
+using Merchello.Core.DataSync.Services.Interfaces;
+using Merchello.Core.DataSync.Services.Processors;
+using Merchello.DataSync;
 using Merchello.Core.Developer.Services;
 using Merchello.Core.Developer.Services.Interfaces;
 using Merchello.Core.Discounts.Factories;
@@ -169,7 +176,18 @@ internal static partial class MerchelloBuilderExtensions
 
         // Customers
         builder.Services.AddSingleton<CustomerFactory>();
+        builder.Services.AddSingleton<CustomerAddressFactory>();
         builder.Services.AddSingleton<CustomerSegmentFactory>();
+
+        // DataSync (Store Migration & Import Studio)
+        builder.Services.AddSingleton<DataSyncSessionFactory>();
+        builder.Services.AddSingleton<DataSyncRunFactory>();
+        builder.Services.AddSingleton<DataSyncIssueFactory>();
+        builder.Services.AddSingleton<DataSyncRunRecordFactory>();
+        builder.Services.AddSingleton<DataSyncMappingPresetFactory>();
+        builder.Services.AddSingleton<IDataSyncQueueSignal, DataSyncQueueSignal>();
+        builder.Services.AddSingleton<IDataSyncCsvEngine, DataSyncCsvEngine>();
+        builder.Services.AddSingleton<IDataSyncProgressNotifier, DataSyncSignalRProgressNotifier>();
 
         // Discounts
         builder.Services.AddSingleton<DiscountFactory>();
@@ -210,6 +228,7 @@ internal static partial class MerchelloBuilderExtensions
 
         // Customers
         builder.Services.AddScoped<ICustomerService, CustomerService>();
+        builder.Services.AddScoped<ICustomerAddressService, CustomerAddressService>();
         builder.Services.AddScoped<ICustomerSegmentService, CustomerSegmentService>();
         builder.Services.AddScoped<ISegmentCriteriaEvaluator, SegmentCriteriaEvaluator>();
 
@@ -249,6 +268,20 @@ internal static partial class MerchelloBuilderExtensions
         builder.Services.AddScoped<IShopifyCsvImportValidator, ShopifyCsvImportValidator>();
         builder.Services.AddScoped<IProductSyncArtifactService, ProductSyncArtifactService>();
         builder.Services.AddScoped<IProductSyncService, ProductSyncService>();
+
+        // DataSync (Store Migration & Import Studio)
+        builder.Services.AddScoped<IDataSyncArtifactService, DataSyncArtifactService>();
+        builder.Services.AddScoped<IDataSyncMediaService, DataSyncMediaService>();
+        builder.Services.AddScoped<IDataSyncValidator, DataSyncValidator>();
+        builder.Services.AddScoped<IImportSourceAdapter, ShopifyCsvSourceAdapter>();
+        builder.Services.AddScoped<IImportSourceAdapter, MerchelloExtendedCsvSourceAdapter>();
+        builder.Services.AddScoped<IImportSourceAdapter, GenericCsvSourceAdapter>();
+        builder.Services.AddScoped<IImportSourceAdapter, ShopifyAdminApiSourceAdapter>();
+        builder.Services.AddScoped<IDataSyncEntityProcessor, ProductDataSyncProcessor>();
+        builder.Services.AddScoped<IDataSyncEntityProcessor, InventoryDataSyncProcessor>();
+        builder.Services.AddScoped<IDataSyncEntityProcessor, CustomerDataSyncProcessor>();
+        builder.Services.AddScoped<IDataSyncEntityProcessor, OrderDataSyncProcessor>();
+        builder.Services.AddScoped<IDataSyncService, DataSyncService>();
 
         // Digital Products
         builder.Services.AddSingleton<Core.DigitalProducts.Factories.DownloadLinkFactory>();

@@ -404,7 +404,7 @@ public class ProductService(
                     .ThenInclude(prw => prw.Warehouse);
         }
 
-        if (includeDetailIncludes)
+        if (includeProducts || includeWarehouses || includeDetailIncludes)
         {
             query = query.AsSplitQuery();
         }
@@ -1341,11 +1341,25 @@ public class ProductService(
                     ;
             }
 
-            // Note: Cannot use NoTracking with circular references (ProductRoot->Products creates a cycle)
-            // Only apply NoTracking if we're not including sibling variants
-            if (parameters.NoTracking && !parameters.IncludeSiblingVariants)
+            var hasMultipleCollectionIncludes =
+                parameters.IncludeProductFilters ||
+                parameters.FilterKeys?.Any() == true ||
+                parameters.IncludeProductWarehouses ||
+                parameters.IncludeSiblingVariants ||
+                parameters.IncludeProductRootWarehouses;
+
+            if (hasMultipleCollectionIncludes)
             {
-                itemsQuery = itemsQuery.AsNoTracking();
+                itemsQuery = itemsQuery.AsSplitQuery();
+            }
+
+            // Use identity resolution when NoTracking + IncludeSiblingVariants so circular ProductRoot <-> Products
+            // references fix up cleanly without paying full change-tracker snapshot overhead.
+            if (parameters.NoTracking)
+            {
+                itemsQuery = parameters.IncludeSiblingVariants
+                    ? itemsQuery.AsNoTrackingWithIdentityResolution()
+                    : itemsQuery.AsNoTracking();
             }
 
             var materializedItems = await itemsQuery.ToListAsync(cancellationToken: cancellationToken);
@@ -1792,6 +1806,7 @@ public class ProductService(
                 .Include(pr => pr.ProductRootWarehouses)
                 .Include(pr => pr.Products)
                     .ThenInclude(p => p.ProductWarehouses)
+                .AsSplitQuery()
                 .FirstOrDefaultAsync(pr => pr.Id == productRootId, cancellationToken);
 
             if (productRoot == null)
@@ -2666,6 +2681,7 @@ public class ProductService(
         await scope.ExecuteWithContextAsync<bool>(async db =>
         {
             var productRoot = await db.RootProducts
+                .AsSplitQuery()
                 .Include(pr => pr.Products)
                     .ThenInclude(p => p.ProductWarehouses)
                 .FirstOrDefaultAsync(pr => pr.Id == productRootId, cancellationToken);
@@ -2876,6 +2892,7 @@ public class ProductService(
         await scope.ExecuteWithContextAsync<bool>(async db =>
         {
             var productRoot = await db.RootProducts
+                .AsSplitQuery()
                 .Include(pr => pr.Products)
                     .ThenInclude(p => p.ProductWarehouses)
                 .FirstOrDefaultAsync(pr => pr.Id == productRootId, cancellationToken);

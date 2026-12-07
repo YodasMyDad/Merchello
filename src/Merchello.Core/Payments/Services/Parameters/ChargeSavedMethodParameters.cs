@@ -29,4 +29,10 @@ public class ChargeSavedMethodParameters
     /// Idempotency key to prevent duplicate charges.
     /// </summary>
     public string? IdempotencyKey { get; init; }
+
+    /// <summary>
+    /// When true, allows charging an invoice that is already marked as paid
+    /// (for example, post-purchase upsell add-on charges before the invoice edit is persisted).
+    /// </summary>
+    public bool AllowAlreadyPaidInvoice { get; init; }
 }

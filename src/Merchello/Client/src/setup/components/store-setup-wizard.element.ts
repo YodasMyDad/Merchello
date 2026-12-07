@@ -495,11 +495,40 @@ export class MerchelloStoreSetupWizardElement extends UmbElementMixin(LitElement
     `;
   }
 
+  private _getPhonePlaceholder(): string {
+    switch (this._countryCode.toUpperCase()) {
+      case "GB":
+        return "+44 20 7946 0958";
+      case "US":
+      case "CA":
+        return "+1 (555) 014-8920";
+      case "AU":
+        return "+61 2 9000 0123";
+      default:
+        return "+1 555 010 1234";
+    }
+  }
+
+  private _getAddressPlaceholder(): string {
+    switch (this._countryCode.toUpperCase()) {
+      case "GB":
+        return "12 High Street\nLondon, SW1A 1AA\nUnited Kingdom";
+      case "US":
+        return "100 Main Street\nAustin, TX 78701\nUnited States";
+      case "CA":
+        return "100 King Street West\nToronto, ON M5X 1A9\nCanada";
+      case "AU":
+        return "100 George Street\nSydney, NSW 2000\nAustralia";
+      default:
+        return "Street address\nCity, Postal Code\nCountry";
+    }
+  }
+
   private _renderStep1StoreMode() {
     const multiWarehouseLocked = (this.setupStatus?.warehouseCount ?? 0) > 1;
 
     return html`
-      <uui-box headline="Choose how your store operates">
+      <uui-box headline="Choose How Your Store Operates">
         <p class="step-intro">
           Start simple and focus on selling. You can switch to Multi-Warehouse / Enterprise mode at any time without migrating data.
         </p>
@@ -532,11 +561,11 @@ export class MerchelloStoreSetupWizardElement extends UmbElementMixin(LitElement
               Ideal for most Umbraco stores. Ship everything from a single location with a clean, Shopify-like backoffice experience.
             </p>
             <ul class="mode-features">
-              <li><uui-icon name="icon-check"></uui-icon> One managed shipping location behind the scenes</li>
-              <li><uui-icon name="icon-check"></uui-icon> Simple product &amp; variant stock tracking</li>
-              <li><uui-icon name="icon-check"></uui-icon> Clean <strong>Shipping</strong> section for destinations &amp; rates</li>
-              <li><uui-icon name="icon-check"></uui-icon> <strong>Full split-shipment support</strong> (send multiple parcels per order)</li>
-              <li><uui-icon name="icon-check"></uui-icon> Upgrade to Multi-Warehouse anytime in Settings</li>
+              <li><uui-icon name="icon-check"></uui-icon><span>One managed shipping location behind the scenes</span></li>
+              <li><uui-icon name="icon-check"></uui-icon><span>Simple product &amp; variant stock tracking</span></li>
+              <li><uui-icon name="icon-check"></uui-icon><span>Clean <strong>Shipping</strong> section for destinations &amp; rates</span></li>
+              <li><uui-icon name="icon-check"></uui-icon><span><strong>Full split-shipment support</strong> (send multiple parcels per order)</span></li>
+              <li><uui-icon name="icon-check"></uui-icon><span>Upgrade to Multi-Warehouse anytime in Settings</span></li>
             </ul>
             ${multiWarehouseLocked
               ? html`<p class="mode-lock-note">Unavailable while multiple warehouses exist.</p>`
@@ -566,11 +595,11 @@ export class MerchelloStoreSetupWizardElement extends UmbElementMixin(LitElement
               Built for multi-region distribution, drop-shipping suppliers, and third-party fulfilment (3PL) integrations.
             </p>
             <ul class="mode-features">
-              <li><uui-icon name="icon-check"></uui-icon> Multiple warehouses with priority &amp; regional routing</li>
-              <li><uui-icon name="icon-check"></uui-icon> Per-warehouse inventory allocation &amp; stock splitting</li>
-              <li><uui-icon name="icon-check"></uui-icon> Suppliers &amp; Supplier Direct release workflows</li>
-              <li><uui-icon name="icon-check"></uui-icon> 3PL Fulfilment Providers (ShipBob, custom 3PLs)</li>
-              <li><uui-icon name="icon-check"></uui-icon> All Merchello enterprise capabilities enabled</li>
+              <li><uui-icon name="icon-check"></uui-icon><span>Multiple warehouses with priority &amp; regional routing</span></li>
+              <li><uui-icon name="icon-check"></uui-icon><span>Per-warehouse inventory allocation &amp; stock splitting</span></li>
+              <li><uui-icon name="icon-check"></uui-icon><span>Suppliers &amp; Supplier Direct release workflows</span></li>
+              <li><uui-icon name="icon-check"></uui-icon><span>3PL Fulfilment Providers (ShipBob, custom 3PLs)</span></li>
+              <li><uui-icon name="icon-check"></uui-icon><span>All Merchello enterprise capabilities enabled</span></li>
             </ul>
           </div>
         </div>
@@ -595,7 +624,7 @@ export class MerchelloStoreSetupWizardElement extends UmbElementMixin(LitElement
     }));
 
     return html`
-      <uui-box headline="Store identity &amp; region">
+      <uui-box headline="Store Identity &amp; Region">
         <p class="step-intro">
           Tell us about your store. Selecting your country automatically pre-fills sensible currency, tax, and shipping defaults.
         </p>
@@ -657,7 +686,7 @@ export class MerchelloStoreSetupWizardElement extends UmbElementMixin(LitElement
           <div slot="editor">
             <uui-input
               label="Phone"
-              placeholder="+44 20 7946 0958"
+              placeholder=${this._getPhonePlaceholder()}
               .value=${this._storePhone}
               @input=${(e: Event) => (this._storePhone = (e.target as HTMLInputElement).value)}>
             </uui-input>
@@ -669,7 +698,7 @@ export class MerchelloStoreSetupWizardElement extends UmbElementMixin(LitElement
             <uui-textarea
               label="Store Address"
               rows="3"
-              placeholder="12 High Street&#10;London, SW1A 1AA&#10;United Kingdom"
+              placeholder=${this._getAddressPlaceholder()}
               .value=${this._storeAddress}
               @input=${(e: Event) => (this._storeAddress = (e.target as HTMLTextAreaElement).value)}>
             </uui-textarea>
@@ -683,7 +712,7 @@ export class MerchelloStoreSetupWizardElement extends UmbElementMixin(LitElement
     const existingTaxGroups = this.setupStatus?.taxGroupCount ?? 0;
 
     return html`
-      <uui-box headline="Tax configuration">
+      <uui-box headline="Tax Configuration">
         <div class="info-callout">
           <uui-icon name="icon-info"></uui-icon>
           <div>
@@ -707,6 +736,7 @@ export class MerchelloStoreSetupWizardElement extends UmbElementMixin(LitElement
                     label="Create starter tax group"
                     .checked=${this._configureTax}
                     @change=${(e: Event) => (this._configureTax = (e.target as HTMLInputElement).checked)}>
+                    <uui-visually-hidden>Create starter tax group</uui-visually-hidden>
                   </uui-toggle>
                 </div>
               </umb-property-layout>
@@ -751,6 +781,7 @@ export class MerchelloStoreSetupWizardElement extends UmbElementMixin(LitElement
               label="Display prices including tax"
               .checked=${this._displayPricesIncTax}
               @change=${(e: Event) => (this._displayPricesIncTax = (e.target as HTMLInputElement).checked)}>
+              <uui-visually-hidden>Display prices including tax</uui-visually-hidden>
             </uui-toggle>
           </div>
         </umb-property-layout>
@@ -765,6 +796,7 @@ export class MerchelloStoreSetupWizardElement extends UmbElementMixin(LitElement
                     label="Tax shipping costs"
                     .checked=${this._isShippingTaxable}
                     @change=${(e: Event) => (this._isShippingTaxable = (e.target as HTMLInputElement).checked)}>
+                    <uui-visually-hidden>Tax shipping costs</uui-visually-hidden>
                   </uui-toggle>
                 </div>
               </umb-property-layout>
@@ -782,7 +814,7 @@ export class MerchelloStoreSetupWizardElement extends UmbElementMixin(LitElement
 
     if (hasExistingWarehouses) {
       return html`
-        <uui-box headline=${isSimple ? "Shipping & delivery" : "Warehouse & shipping"}>
+        <uui-box headline=${isSimple ? "Shipping & Delivery" : "Warehouse & Shipping"}>
           <div class="info-callout">
             <uui-icon name="icon-check"></uui-icon>
             <div>
@@ -810,7 +842,7 @@ export class MerchelloStoreSetupWizardElement extends UmbElementMixin(LitElement
       <div class="step-stack">
         ${!isSimple
           ? html`
-              <uui-box headline="First warehouse">
+              <uui-box headline="First Warehouse">
                 <umb-property-layout label="Warehouse Name" description="Name of your primary fulfilment warehouse.">
                   <div slot="editor">
                     <uui-input
@@ -847,7 +879,7 @@ export class MerchelloStoreSetupWizardElement extends UmbElementMixin(LitElement
             `
           : nothing}
 
-        <uui-box headline="Where do you ship?">
+        <uui-box headline="Where Do You Ship?">
           <p class="step-intro">
             ${isSimple
               ? "Choose which countries customers can ship to. You can fine-tune state exclusions, weight tiers, and postcode rules later under Shipping."
@@ -857,6 +889,8 @@ export class MerchelloStoreSetupWizardElement extends UmbElementMixin(LitElement
           <div class="region-modes" role="radiogroup" aria-label="Shipping destination scope">
             <button
               type="button"
+              role="radio"
+              aria-checked=${this._shippingRegionMode === "domestic" ? "true" : "false"}
               class="region-pill ${this._shippingRegionMode === "domestic" ? "active" : ""}"
               @click=${() => (this._shippingRegionMode = "domestic")}>
               <uui-icon name="icon-home"></uui-icon>
@@ -865,6 +899,8 @@ export class MerchelloStoreSetupWizardElement extends UmbElementMixin(LitElement
 
             <button
               type="button"
+              role="radio"
+              aria-checked=${this._shippingRegionMode === "worldwide" ? "true" : "false"}
               class="region-pill ${this._shippingRegionMode === "worldwide" ? "active" : ""}"
               @click=${() => (this._shippingRegionMode = "worldwide")}>
               <uui-icon name="icon-globe"></uui-icon>
@@ -873,6 +909,8 @@ export class MerchelloStoreSetupWizardElement extends UmbElementMixin(LitElement
 
             <button
               type="button"
+              role="radio"
+              aria-checked=${this._shippingRegionMode === "custom" ? "true" : "false"}
               class="region-pill ${this._shippingRegionMode === "custom" ? "active" : ""}"
               @click=${() => (this._shippingRegionMode = "custom")}>
               <uui-icon name="icon-map-location"></uui-icon>
@@ -893,14 +931,14 @@ export class MerchelloStoreSetupWizardElement extends UmbElementMixin(LitElement
                     ${filteredCountries.map((country) => {
                       const checked = this._shippingCountryCodes.includes(country.code.toUpperCase());
                       return html`
-                        <label class="country-option">
+                        <div class="country-option">
                           <uui-checkbox
                             label=${country.name}
                             .checked=${checked}
                             @change=${(e: Event) =>
                               this._toggleCustomCountry(country.code, (e.target as HTMLInputElement).checked)}>
                           </uui-checkbox>
-                        </label>
+                        </div>
                       `;
                     })}
                   </div>
@@ -909,7 +947,7 @@ export class MerchelloStoreSetupWizardElement extends UmbElementMixin(LitElement
             : nothing}
         </uui-box>
 
-        <uui-box headline="Starter shipping rates">
+        <uui-box headline="Starter Shipping Rates">
           <p class="step-intro">
             Add flat-rate shipping methods customers can choose at checkout. Live carrier rates (FedEx, UPS) can also be enabled under Providers &gt; Shipping.
           </p>
@@ -1001,38 +1039,55 @@ export class MerchelloStoreSetupWizardElement extends UmbElementMixin(LitElement
               look="secondary"
               label="Add free shipping"
               @click=${() => this._addShippingOption({ name: "Free Shipping", cost: 0, daysFrom: 5, daysTo: 7, isNextDay: false })}>
-              + Free Shipping
+              <uui-icon name="icon-add"></uui-icon>
+              Free Shipping
             </uui-button>
           </div>
         </uui-box>
 
-        <uui-box headline=${isSimple ? "Dispatch address (optional)" : "Warehouse origin address (optional)"}>
+        <uui-box headline=${isSimple ? "Dispatch Address (Optional)" : "Warehouse Origin Address (Optional)"}>
           <p class="step-intro">Used for shipping labels and carrier rate calculations. Can be completed later.</p>
           <div class="address-grid">
-            <uui-input
-              label="Street address"
-              placeholder="Street address"
-              .value=${this._shipFromAddressOne}
-              @input=${(e: Event) => (this._shipFromAddressOne = (e.target as HTMLInputElement).value)}>
-            </uui-input>
-            <uui-input
-              label="Town or city"
-              placeholder="Town / City"
-              .value=${this._shipFromTownCity}
-              @input=${(e: Event) => (this._shipFromTownCity = (e.target as HTMLInputElement).value)}>
-            </uui-input>
-            <uui-input
-              label="State or region code"
-              placeholder="State / County (optional)"
-              .value=${this._shipFromRegionCode}
-              @input=${(e: Event) => (this._shipFromRegionCode = (e.target as HTMLInputElement).value)}>
-            </uui-input>
-            <uui-input
-              label="Postal code"
-              placeholder="Postcode / ZIP"
-              .value=${this._shipFromPostalCode}
-              @input=${(e: Event) => (this._shipFromPostalCode = (e.target as HTMLInputElement).value)}>
-            </uui-input>
+            <div class="address-field">
+              <uui-label for="ship-from-address">Street Address</uui-label>
+              <uui-input
+                id="ship-from-address"
+                label="Street address"
+                placeholder="Street address"
+                .value=${this._shipFromAddressOne}
+                @input=${(e: Event) => (this._shipFromAddressOne = (e.target as HTMLInputElement).value)}>
+              </uui-input>
+            </div>
+            <div class="address-field">
+              <uui-label for="ship-from-city">Town / City</uui-label>
+              <uui-input
+                id="ship-from-city"
+                label="Town or city"
+                placeholder="Town / City"
+                .value=${this._shipFromTownCity}
+                @input=${(e: Event) => (this._shipFromTownCity = (e.target as HTMLInputElement).value)}>
+              </uui-input>
+            </div>
+            <div class="address-field">
+              <uui-label for="ship-from-region">State / County</uui-label>
+              <uui-input
+                id="ship-from-region"
+                label="State or region code"
+                placeholder="Optional"
+                .value=${this._shipFromRegionCode}
+                @input=${(e: Event) => (this._shipFromRegionCode = (e.target as HTMLInputElement).value)}>
+              </uui-input>
+            </div>
+            <div class="address-field">
+              <uui-label for="ship-from-postal">Postcode / ZIP</uui-label>
+              <uui-input
+                id="ship-from-postal"
+                label="Postal code"
+                placeholder="Postcode / ZIP"
+                .value=${this._shipFromPostalCode}
+                @input=${(e: Event) => (this._shipFromPostalCode = (e.target as HTMLInputElement).value)}>
+              </uui-input>
+            </div>
           </div>
         </uui-box>
       </div>
@@ -1055,7 +1110,7 @@ export class MerchelloStoreSetupWizardElement extends UmbElementMixin(LitElement
 
     return html`
       <div class="step-stack">
-        <uui-box headline="Review your setup">
+        <uui-box headline="Review Your Setup">
           <div class="summary-grid">
             <div class="summary-item">
               <span class="summary-label">Store Mode</span>
@@ -1125,7 +1180,7 @@ export class MerchelloStoreSetupWizardElement extends UmbElementMixin(LitElement
 
         ${canInstallSeedData
           ? html`
-              <uui-box headline="Sample store data (optional)">
+              <uui-box headline="Sample Store Data (Optional)">
                 <umb-property-layout
                   label="Install Sample Data"
                   description=${isSimple
@@ -1136,6 +1191,7 @@ export class MerchelloStoreSetupWizardElement extends UmbElementMixin(LitElement
                       label="Install sample store data"
                       .checked=${this._installSampleData}
                       @change=${(e: Event) => (this._installSampleData = (e.target as HTMLInputElement).checked)}>
+                      <uui-visually-hidden>Install sample store data</uui-visually-hidden>
                     </uui-toggle>
                   </div>
                 </umb-property-layout>
@@ -1348,6 +1404,18 @@ export class MerchelloStoreSetupWizardElement extends UmbElementMixin(LitElement
       transition: border-color 120ms ease, background 120ms ease;
     }
 
+    .step-item:hover:not(:disabled) {
+      border-color: var(--uui-color-interactive);
+      color: var(--uui-color-text);
+    }
+
+    .step-item:focus-visible,
+    .mode-card:focus-visible,
+    .region-pill:focus-visible {
+      outline: 2px solid var(--uui-color-focus);
+      outline-offset: 2px;
+    }
+
     .step-item:disabled {
       cursor: default;
       opacity: 0.6;
@@ -1557,6 +1625,10 @@ export class MerchelloStoreSetupWizardElement extends UmbElementMixin(LitElement
       cursor: pointer;
     }
 
+    .region-pill:hover {
+      border-color: var(--uui-color-interactive);
+    }
+
     .region-pill.active {
       border-color: var(--uui-color-selected);
       background: color-mix(in srgb, var(--uui-color-selected) 8%, var(--uui-color-surface));
@@ -1599,7 +1671,7 @@ export class MerchelloStoreSetupWizardElement extends UmbElementMixin(LitElement
 
     .rate-row {
       display: grid;
-      grid-template-columns: 2fr 1fr 1.2fr auto;
+      grid-template-columns: minmax(0, 2fr) minmax(110px, 1fr) auto auto;
       gap: var(--uui-size-space-3);
       align-items: end;
       padding: var(--uui-size-space-3);
@@ -1624,6 +1696,10 @@ export class MerchelloStoreSetupWizardElement extends UmbElementMixin(LitElement
       gap: var(--uui-size-space-2);
     }
 
+    .days-pair uui-input {
+      width: 72px;
+    }
+
     .rate-quick-actions {
       display: flex;
       gap: var(--uui-size-space-3);
@@ -1631,10 +1707,20 @@ export class MerchelloStoreSetupWizardElement extends UmbElementMixin(LitElement
       flex-wrap: wrap;
     }
 
+    .rate-quick-actions uui-icon {
+      margin-right: var(--uui-size-space-1);
+    }
+
     .address-grid {
       display: grid;
       grid-template-columns: repeat(2, minmax(0, 1fr));
-      gap: var(--uui-size-space-3);
+      gap: var(--uui-size-space-4);
+    }
+
+    .address-field {
+      display: flex;
+      flex-direction: column;
+      gap: var(--uui-size-space-1);
     }
 
     .address-grid uui-input {

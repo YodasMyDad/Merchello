@@ -1,0 +1,599 @@
+import { LitElement, css, html, nothing } from "@umbraco-cms/backoffice/external/lit";
+import { customElement, state } from "@umbraco-cms/backoffice/external/lit";
+import { UmbElementMixin } from "@umbraco-cms/backoffice/element-api";
+import { UMB_NOTIFICATION_CONTEXT } from "@umbraco-cms/backoffice/notification";
+import type { UmbNotificationContext } from "@umbraco-cms/backoffice/notification";
+import { MerchelloApi } from "@api/merchello-api.js";
+import { formatNumber } from "@shared/utils/formatting.js";
+import {
+  MERCHELLO_DATA_SYNC_STUDIO_CONTEXT,
+  type MerchelloProductImportExportWorkspaceContext,
+} from "@product-import-export/contexts/product-import-export-workspace.context.js";
+import {
+  DataSyncEntityType,
+  type DataSyncMigrationOverviewDto,
+} from "@product-import-export/types/data-sync.types.js";
+import {
+  getEntityLabel,
+  getMigrationPipelineSteps,
+  triggerBlobDownload,
+} from "@product-import-export/utils/data-sync-helpers.js";
+
+@customElement("merchello-data-sync-migration-hub")
+export class MerchelloDataSyncMigrationHubElement extends UmbElementMixin(LitElement) {
+  @state() private _overview: DataSyncMigrationOverviewDto | null = null;
+  @state() private _isLoading = true;
+  @state() private _errorMessage: string | null = null;
+
+  // Shopify Admin GraphQL API direct pull state (token kept in memory only)
+  @state() private _shopifyDomain = "";
+  @state() private _shopifyToken = "";
+  @state() private _shopifyEntity: DataSyncEntityType = DataSyncEntityType.Products;
+  @state() private _shopifyIncludeArchived = true;
+  @state() private _isPullingShopify = false;
+  @state() private _shopifyPullError: string | null = null;
+
+  #studioContext?: MerchelloProductImportExportWorkspaceContext;
+  #notificationContext?: UmbNotificationContext;
+  #isConnected = false;
+
+  constructor() {
+    super();
+    this.consumeContext(MERCHELLO_DATA_SYNC_STUDIO_CONTEXT, (ctx) => {
+      this.#studioContext = ctx;
+    });
+    this.consumeContext(UMB_NOTIFICATION_CONTEXT, (ctx) => {
+      this.#notificationContext = ctx;
+    });
+  }
+
+  override connectedCallback(): void {
+    super.connectedCallback();
+    this.#isConnected = true;
+    this._loadOverview();
+  }
+
+  override disconnectedCallback(): void {
+    super.disconnectedCallback();
+    this.#isConnected = false;
+  }
+
+  private async _loadOverview(): Promise<void> {
+    this._isLoading = true;
+    this._errorMessage = null;
+    const { data, error } = await MerchelloApi.getDataSyncOverview();
+    if (!this.#isConnected) return;
+
+    if (error || !data) {
+      this._errorMessage = error?.message ?? "Failed to load migration overview.";
+      this._isLoading = false;
+      return;
+    }
+
+    this._overview = data;
+    this._isLoading = false;
+  }
+
+  private _openEntityImport(entityType: DataSyncEntityType): void {
+    this.#studioContext?.openWorkbenchForEntity(entityType);
+  }
+
+  private async _downloadTemplate(entityType: DataSyncEntityType): Promise<void> {
+    const { blob, fileName, error } = await MerchelloApi.downloadDataSyncTemplate(entityType);
+    if (!this.#isConnected) return;
+
+    if (error || !blob) {
+      this.#notificationContext?.peek("danger", {
+        data: { headline: "Template download failed", message: error?.message ?? "Unable to download template." },
+      });
+      return;
+    }
+
+    triggerBlobDownload(blob, fileName ?? `merchello-${getEntityLabel(entityType).toLowerCase()}-template.csv`);
+  }
+
+  private async _handleShopifyPull(event: SubmitEvent): Promise<void> {
+    event.preventDefault();
+    if (!this._shopifyDomain.trim() || !this._shopifyToken.trim()) {
+      this._shopifyPullError = "Enter both your Shopify store domain and read-only Admin API access token.";
+      return;
+    }
+
+    this._isPullingShopify = true;
+    this._shopifyPullError = null;
+
+    const { data, error } = await MerchelloApi.pullShopifyApiSession({
+      storeDomain: this._shopifyDomain.trim(),
+      accessToken: this._shopifyToken.trim(),
+      entityType: this._shopifyEntity,
+      includeArchived: this._shopifyIncludeArchived,
+    });
+
+    if (!this.#isConnected) return;
+    this._isPullingShopify = false;
+
+    if (error || !data) {
+      this._shopifyPullError = error?.message ?? "Failed to pull records from Shopify Admin API.";
+      return;
+    }
+
+    // Clear token from memory once staged into workbench
+    this._shopifyToken = "";
+    this.#notificationContext?.peek("positive", {
+      data: {
+        headline: "Pulled from Shopify",
+        message: `Staged ${formatNumber(data.distinctEntityCount, 0)} ${data.entityTypeLabel.toLowerCase()} into the Import Workbench for review.`,
+      },
+    });
+    this.#studioContext?.openWorkbenchWithSession(data);
+  }
+
+  override render() {
+    if (this._isLoading) {
+      return html`
+        <div class="hub-page">
+          <div class="loading-state">
+            <uui-loader></uui-loader>
+            <span>Loading Store Migration Studio...</span>
+          </div>
+        </div>
+      `;
+    }
+
+    if (this._errorMessage || !this._overview) {
+      return html`
+        <div class="hub-page">
+          <uui-box headline="Unable to load overview" role="alert">
+            <p class="error-text">${this._errorMessage ?? "Unexpected error."}</p>
+            <uui-button label="Retry" look="secondary" @click=${this._loadOverview}>Retry</uui-button>
+          </uui-box>
+        </div>
+      `;
+    }
+
+    const overview = this._overview;
+    const steps = getMigrationPipelineSteps(overview);
+
+    return html`
+      <div class="hub-page">
+        <div class="hero-header">
+          <div>
+            <h2>Store Migration Studio</h2>
+            <p class="subtitle">
+              Move products, inventory, customers, and complete historical orders from Shopify or any CSV source
+              with pre-flight encoding &amp; data hygiene checks, inline repair, dry-run diff previews, and one-click rollback.
+            </p>
+          </div>
+          <div class="hero-actions">
+            <uui-button
+              label="Refresh overview"
+              look="secondary"
+              @click=${this._loadOverview}>
+              <uui-icon name="icon-refresh"></uui-icon>
+              Refresh
+            </uui-button>
+            <uui-button
+              label="Open Import Workbench"
+              look="primary"
+              color="positive"
+              @click=${() => this._openEntityImport(DataSyncEntityType.Products)}>
+              <uui-icon name="icon-page-up"></uui-icon>
+              Open Import Workbench
+            </uui-button>
+          </div>
+        </div>
+
+        <div class="kpi-strip">
+          <div class="kpi-card">
+            <span class="kpi-label">Catalog</span>
+            <strong class="kpi-value">${formatNumber(overview.productRootCount, 0)}</strong>
+            <span class="kpi-sub">${formatNumber(overview.variantCount, 0)} ${overview.variantCount === 1 ? "variant" : "variants"}</span>
+          </div>
+          <div class="kpi-card">
+            <span class="kpi-label">Customers</span>
+            <strong class="kpi-value">${formatNumber(overview.customerCount, 0)}</strong>
+            <span class="kpi-sub">${formatNumber(overview.customerAddressCount, 0)} saved ${overview.customerAddressCount === 1 ? "address" : "addresses"}</span>
+          </div>
+          <div class="kpi-card">
+            <span class="kpi-label">Orders</span>
+            <strong class="kpi-value">${formatNumber(overview.totalInvoiceCount, 0)}</strong>
+            <span class="kpi-sub">${formatNumber(overview.importedInvoiceCount, 0)} imported via studio</span>
+          </div>
+          <div class="kpi-card">
+            <span class="kpi-label">Store Defaults</span>
+            <strong class="kpi-value">${overview.storeCurrencyCode}</strong>
+            <span class="kpi-sub">Invoice prefix: ${overview.invoiceNumberPrefix}</span>
+          </div>
+        </div>
+
+        <uui-box headline="Guided 4-Step Migration Order">
+          <p class="box-intro">
+            Import in this exact order so inventory links to variants, customers link to saved addresses,
+            and historical orders link 100% to both customers and your catalog.
+          </p>
+          <div class="pipeline-grid">
+            ${steps.map(
+              (step) => html`
+                <div class="step-card ${step.isRecommendedNext ? "recommended" : ""}">
+                  <div class="step-card-top">
+                    <span class="step-number">Step ${step.stepNumber}</span>
+                    ${step.isComplete
+                      ? html`<uui-tag color="positive" look="primary">Data Present</uui-tag>`
+                      : step.isRecommendedNext
+                        ? html`<uui-tag color="default" look="primary">Recommended Next</uui-tag>`
+                        : html`<uui-tag look="secondary">Ready</uui-tag>`}
+                  </div>
+                  <div class="step-title-row">
+                    <uui-icon name=${step.icon}></uui-icon>
+                    <h3>${step.title}</h3>
+                  </div>
+                  <p class="step-desc">${step.subtitle}</p>
+                  <div class="step-count">${step.countLabel}</div>
+                  <div class="step-actions">
+                    <uui-button
+                      label="Import ${step.title}"
+                      look=${step.isRecommendedNext ? "primary" : "secondary"}
+                      color=${step.isRecommendedNext ? "positive" : "default"}
+                      @click=${() => this._openEntityImport(step.entityType)}>
+                      Import ${getEntityLabel(step.entityType)}
+                    </uui-button>
+                    <uui-button
+                      label="Download ${step.title} CSV template"
+                      look="outline"
+                      compact
+                      @click=${() => this._downloadTemplate(step.entityType)}>
+                      Template CSV
+                    </uui-button>
+                  </div>
+                </div>
+              `
+            )}
+          </div>
+        </uui-box>
+
+        <div class="two-col">
+          <uui-box headline="Direct Shopify Admin API Pull (Optional)">
+            <p class="box-intro">
+              Pull live data directly via Shopify's Admin GraphQL API (including order tracking numbers, carrier URLs,
+              HS codes, and all secondary customer addresses) straight into the staged Import Workbench.
+              Your token is used in memory only and never saved to disk or database.
+            </p>
+            ${this._shopifyPullError
+              ? html`<div class="alert-danger" role="alert">${this._shopifyPullError}</div>`
+              : nothing}
+            <form class="shopify-form" @submit=${this._handleShopifyPull}>
+              <div class="form-row">
+                <uui-label for="shopify-domain" required>Shopify store domain</uui-label>
+                <uui-input
+                  id="shopify-domain"
+                  label="Shopify store domain"
+                  placeholder="your-store.myshopify.com"
+                  .value=${this._shopifyDomain}
+                  @input=${(e: Event) => {
+                    this._shopifyDomain = (e.target as HTMLInputElement).value;
+                  }}>
+                </uui-input>
+              </div>
+              <div class="form-row">
+                <uui-label for="shopify-token" required>Admin API access token</uui-label>
+                <uui-input
+                  id="shopify-token"
+                  type="password"
+                  label="Shopify Admin API access token"
+                  placeholder="shpat_..."
+                  .value=${this._shopifyToken}
+                  @input=${(e: Event) => {
+                    this._shopifyToken = (e.target as HTMLInputElement).value;
+                  }}>
+                </uui-input>
+              </div>
+              <div class="form-grid-2">
+                <div class="form-row">
+                  <uui-label for="shopify-entity">Entity to pull</uui-label>
+                  <select
+                    id="shopify-entity"
+                    class="native-select"
+                    aria-label="Entity to pull from Shopify"
+                    .value=${String(this._shopifyEntity)}
+                    @change=${(e: Event) => {
+                      this._shopifyEntity = Number((e.target as HTMLSelectElement).value) as DataSyncEntityType;
+                    }}>
+                    <option value=${DataSyncEntityType.Products}>Products &amp; Media</option>
+                    <option value=${DataSyncEntityType.Inventory}>Warehouse Inventory</option>
+                    <option value=${DataSyncEntityType.Customers}>Customers &amp; All Addresses</option>
+                    <option value=${DataSyncEntityType.Orders}>Orders, Payments &amp; Tracking</option>
+                  </select>
+                </div>
+                <div class="form-row toggle-align">
+                  <uui-toggle
+                    label="Include draft &amp; archived products"
+                    .checked=${this._shopifyIncludeArchived}
+                    @change=${(e: Event) => {
+                      this._shopifyIncludeArchived = (e.target as HTMLInputElement).checked;
+                    }}>
+                    Include archived
+                  </uui-toggle>
+                </div>
+              </div>
+              <div class="form-actions">
+                <uui-button
+                  type="submit"
+                  label="Pull from Shopify into Workbench"
+                  look="primary"
+                  ?disabled=${this._isPullingShopify}>
+                  ${this._isPullingShopify ? "Pulling from Shopify..." : "Pull into Workbench"}
+                </uui-button>
+              </div>
+            </form>
+          </uui-box>
+
+          <uui-box headline="Shopify CSV Export Checklist">
+            <ul class="checklist">
+              <li>
+                <strong>1. Products CSV:</strong> Shopify Admin &rarr; Products &rarr; Export &rarr; <em>All products (Plain CSV)</em>.
+                Merchello automatically recognizes 2025/2026 Shopify headers (<code>Variant Barcodes</code>, packed dimensions,
+                Markets columns, and metafields) and downloads embedded <code>cdn.shopify.com</code> images inside HTML descriptions.
+              </li>
+              <li>
+                <strong>2. Inventory CSV:</strong> Products &rarr; Inventory &rarr; Export &rarr; <em>All variants / All locations</em>.
+              </li>
+              <li>
+                <strong>3. Customers CSV:</strong> Customers &rarr; Export &rarr; <em>All customers (Plain CSV)</em>.
+                Avoid opening CSVs in Excel before upload so EAN barcodes and international phone numbers stay intact.
+              </li>
+              <li>
+                <strong>4. Orders CSV:</strong> Orders &rarr; Export &rarr; <em>All orders (Plain CSV)</em>.
+                Historical orders preserve original order numbers, never email customers, never decrement stock, and reconcile FX rounding cleanly.
+              </li>
+            </ul>
+            <div class="checklist-tip">
+              <strong>URL Preservation Tip:</strong> Merchello routes <code>/products/your-handle</code> natively when
+              <em>Preserve Source Prefix</em> is selected — keeping 100% of your existing Google SEO URLs intact with zero broken links.
+            </div>
+          </uui-box>
+        </div>
+      </div>
+    `;
+  }
+
+  static override readonly styles = css`
+    :host {
+      display: block;
+    }
+
+    .hub-page {
+      padding: var(--uui-size-layout-1);
+      display: flex;
+      flex-direction: column;
+      gap: var(--uui-size-space-5);
+      max-width: 1440px;
+    }
+
+    .loading-state {
+      display: flex;
+      align-items: center;
+      gap: var(--uui-size-space-3);
+      padding: var(--uui-size-space-6);
+      color: var(--uui-color-text-alt);
+    }
+
+    .hero-header {
+      display: flex;
+      align-items: flex-start;
+      justify-content: space-between;
+      gap: var(--uui-size-space-4);
+      flex-wrap: wrap;
+    }
+
+    .hero-header h2 {
+      margin: 0 0 var(--uui-size-space-1) 0;
+      font-size: var(--uui-type-h4-size);
+    }
+
+    .subtitle {
+      margin: 0;
+      color: var(--uui-color-text-alt);
+      max-width: 780px;
+      line-height: 1.5;
+    }
+
+    .hero-actions {
+      display: flex;
+      gap: var(--uui-size-space-2);
+      flex-wrap: wrap;
+    }
+
+    .kpi-strip {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(190px, 1fr));
+      gap: var(--uui-size-space-4);
+    }
+
+    .kpi-card {
+      padding: var(--uui-size-space-4);
+      border: 1px solid var(--uui-color-border);
+      border-radius: var(--uui-border-radius);
+      background: var(--uui-color-surface);
+      display: flex;
+      flex-direction: column;
+      gap: var(--uui-size-space-1);
+    }
+
+    .kpi-label {
+      font-size: var(--uui-type-small-size);
+      color: var(--uui-color-text-alt);
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+    }
+
+    .kpi-value {
+      font-size: 1.6rem;
+      line-height: 1.2;
+    }
+
+    .kpi-sub {
+      font-size: var(--uui-type-small-size);
+      color: var(--uui-color-text-alt);
+    }
+
+    .box-intro {
+      margin: 0 0 var(--uui-size-space-4) 0;
+      color: var(--uui-color-text-alt);
+      line-height: 1.5;
+    }
+
+    .pipeline-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+      gap: var(--uui-size-space-4);
+    }
+
+    .step-card {
+      padding: var(--uui-size-space-4);
+      border: 1px solid var(--uui-color-border);
+      border-radius: var(--uui-border-radius);
+      background: var(--uui-color-surface-alt);
+      display: flex;
+      flex-direction: column;
+      gap: var(--uui-size-space-3);
+    }
+
+    .step-card.recommended {
+      border-color: var(--uui-color-positive);
+      box-shadow: inset 0 0 0 1px var(--uui-color-positive);
+    }
+
+    .step-card-top {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: var(--uui-size-space-2);
+    }
+
+    .step-number {
+      font-size: var(--uui-type-small-size);
+      font-weight: 700;
+      color: var(--uui-color-text-alt);
+      text-transform: uppercase;
+    }
+
+    .step-title-row {
+      display: flex;
+      align-items: center;
+      gap: var(--uui-size-space-2);
+    }
+
+    .step-title-row h3 {
+      margin: 0;
+      font-size: var(--uui-type-h5-size);
+    }
+
+    .step-desc {
+      margin: 0;
+      font-size: var(--uui-type-small-size);
+      color: var(--uui-color-text-alt);
+      line-height: 1.45;
+      flex: 1;
+    }
+
+    .step-count {
+      font-size: var(--uui-type-small-size);
+      font-weight: 600;
+    }
+
+    .step-actions {
+      display: flex;
+      gap: var(--uui-size-space-2);
+      flex-wrap: wrap;
+    }
+
+    .two-col {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(400px, 1fr));
+      gap: var(--uui-size-space-5);
+      align-items: start;
+    }
+
+    .shopify-form {
+      display: flex;
+      flex-direction: column;
+      gap: var(--uui-size-space-3);
+    }
+
+    .form-row {
+      display: flex;
+      flex-direction: column;
+      gap: var(--uui-size-space-1);
+    }
+
+    .form-row uui-input {
+      width: 100%;
+    }
+
+    .form-grid-2 {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: var(--uui-size-space-3);
+      align-items: end;
+    }
+
+    .toggle-align {
+      padding-bottom: var(--uui-size-space-1);
+    }
+
+    .native-select {
+      width: 100%;
+      padding: 8px 10px;
+      border: 1px solid var(--uui-color-border-standalone);
+      border-radius: var(--uui-border-radius);
+      background: var(--uui-color-surface);
+      color: var(--uui-color-text);
+      font: inherit;
+    }
+
+    .form-actions {
+      margin-top: var(--uui-size-space-2);
+    }
+
+    .alert-danger {
+      padding: var(--uui-size-space-3);
+      margin-bottom: var(--uui-size-space-3);
+      border-radius: var(--uui-border-radius);
+      background: var(--uui-color-danger-standalone);
+      color: var(--uui-color-danger-contrast);
+      font-size: var(--uui-type-small-size);
+    }
+
+    .checklist {
+      margin: 0;
+      padding-left: 1.25rem;
+      display: flex;
+      flex-direction: column;
+      gap: var(--uui-size-space-3);
+      line-height: 1.5;
+      font-size: var(--uui-type-small-size);
+    }
+
+    .checklist-tip {
+      margin-top: var(--uui-size-space-4);
+      padding: var(--uui-size-space-3);
+      border-radius: var(--uui-border-radius);
+      background: var(--uui-color-surface-alt);
+      border-left: 3px solid var(--uui-color-positive);
+      font-size: var(--uui-type-small-size);
+      line-height: 1.5;
+    }
+
+    .error-text {
+      color: var(--uui-color-danger);
+    }
+  `;
+}
+
+export default MerchelloDataSyncMigrationHubElement;
+
+declare global {
+  interface HTMLElementTagNameMap {
+    "merchello-data-sync-migration-hub": MerchelloDataSyncMigrationHubElement;
+  }
+}

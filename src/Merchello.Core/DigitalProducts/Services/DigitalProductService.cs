@@ -97,7 +97,7 @@ public class DigitalProductService(
 
         if (existingLinks.Count > 0)
         {
-            var configError = ValidateConfiguration();
+            var configError = await ValidateConfigurationAsync(ct);
             if (configError != null)
             {
                 result.Messages.Add(new ResultMessage
@@ -108,7 +108,7 @@ public class DigitalProductService(
                 return result;
             }
 
-            PopulateDownloadUrls(existingLinks);
+            await PopulateDownloadUrlsAsync(existingLinks, ct);
             result.ResultObject = new CreateDownloadLinksResult
             {
                 Links = existingLinks,
@@ -155,7 +155,7 @@ public class DigitalProductService(
             writeScope.Complete();
         }
 
-        PopulateDownloadUrls(links);
+        await PopulateDownloadUrlsAsync(links, ct);
         result.ResultObject = new CreateDownloadLinksResult
         {
             Links = links,
@@ -278,7 +278,7 @@ public class DigitalProductService(
             return result;
         }
 
-        PopulateDownloadUrls([link]);
+        await PopulateDownloadUrlsAsync([link], ct);
         result.ResultObject = link;
         result.Messages.Add(new ResultMessage
         {
@@ -450,7 +450,7 @@ public class DigitalProductService(
                 invalidatedCount, parameters.InvoiceId);
         }
 
-        PopulateDownloadUrls(newLinks);
+        await PopulateDownloadUrlsAsync(newLinks, ct);
         result.ResultObject = newLinks;
         result.Messages.Add(new ResultMessage
         {
@@ -535,7 +535,7 @@ public class DigitalProductService(
         }
 
         // Validate configuration BEFORE generating HMAC tokens or persisting anything
-        var linkConfigError = ValidateConfiguration();
+        var linkConfigError = await ValidateConfigurationAsync(ct);
         if (linkConfigError != null)
         {
             result.Messages.Add(new ResultMessage
@@ -609,16 +609,16 @@ public class DigitalProductService(
         });
         scope.Complete();
 
-        PopulateDownloadUrls(links);
+        await PopulateDownloadUrlsAsync(links, ct);
         return links;
     }
 
     /// <summary>
     /// Populates the DownloadUrl property on download links using the configured WebsiteUrl.
     /// </summary>
-    private void PopulateDownloadUrls(IEnumerable<DownloadLink> links)
+    private async Task PopulateDownloadUrlsAsync(IEnumerable<DownloadLink> links, CancellationToken ct)
     {
-        var baseUrl = (GetWebsiteUrl() ?? string.Empty).TrimEnd('/');
+        var baseUrl = (await GetWebsiteUrlAsync(ct) ?? string.Empty).TrimEnd('/');
         foreach (var link in links)
         {
             link.DownloadUrl = $"{baseUrl}/api/merchello/downloads/{link.Token}";
@@ -676,9 +676,9 @@ public class DigitalProductService(
     /// Validates that digital product configuration is complete.
     /// Returns an error message if configuration is missing, null if valid.
     /// </summary>
-    private string? ValidateConfiguration()
+    private async Task<string?> ValidateConfigurationAsync(CancellationToken ct)
     {
-        if (string.IsNullOrEmpty(GetWebsiteUrl()))
+        if (string.IsNullOrEmpty(await GetWebsiteUrlAsync(ct)))
         {
             logger.LogError(
                 "Digital products require Merchello:Store:WebsiteUrl to be configured (e.g., \"https://shop.example.com\")");
@@ -695,8 +695,10 @@ public class DigitalProductService(
         return null;
     }
 
-    private string? GetWebsiteUrl() =>
-        _storeSettingsService?.GetRuntimeSettings().Merchello.Store.WebsiteUrl ?? _settings.Store.WebsiteUrl;
+    private async Task<string?> GetWebsiteUrlAsync(CancellationToken ct) =>
+        _storeSettingsService != null
+            ? (await _storeSettingsService.GetRuntimeSettingsAsync(ct)).Merchello.Store.WebsiteUrl
+            : _settings.Store.WebsiteUrl;
 
     private static async Task<IDisposable> AcquireInvoiceLockAsync(Guid invoiceId, CancellationToken ct)
     {

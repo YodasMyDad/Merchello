@@ -346,6 +346,7 @@ const braintreePaymentAdapter: IMerchelloPaymentAdapter = {
           providerAlias: currentSession?.providerAlias || "braintree",
           methodAlias: currentSession?.methodAlias || "cards",
           paymentMethodToken: verifiedNonce,
+          idempotencyKey: options.idempotencyKey,
           formData: {
             deviceData: dataCollectorInstance?.deviceData ?? "",
             type: tokenResult.type ?? "",

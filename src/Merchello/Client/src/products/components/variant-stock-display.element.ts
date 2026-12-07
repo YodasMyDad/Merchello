@@ -95,6 +95,7 @@ export class MerchelloVariantStockDisplayElement extends UmbElementMixin(LitElem
               label="Track inventory"
               .checked=${primary.trackStock}
               @change=${(e: Event) => this._handleTrackStockChange(primary.warehouseId, (e.target as HTMLInputElement).checked)}>
+              <uui-visually-hidden>Track inventory</uui-visually-hidden>
             </uui-toggle>
           </div>
         </umb-property-layout>
@@ -166,7 +167,7 @@ export class MerchelloVariantStockDisplayElement extends UmbElementMixin(LitElem
         ${this.warehouseStock.length > 0
           ? html`
               <div class="stock-summary">
-                <strong>Available Stock:</strong> ${this.totalAvailableStock} units
+                <strong>Available Stock:</strong> ${this.totalAvailableStock} ${this.totalAvailableStock === 1 ? "unit" : "units"}
                 ${this.totalReservedStock > 0 ? html`<span class="reserved-info">(${this.totalReservedStock} reserved)</span>` : ""}
               </div>
               <div class="table-container">
@@ -206,9 +207,10 @@ export class MerchelloVariantStockDisplayElement extends UmbElementMixin(LitElem
                         </uui-table-cell>
                         <uui-table-cell>
                           <uui-toggle
-                            label="Track stock"
+                            label=${`Track stock for ${ws.warehouseName}`}
                             .checked=${ws.trackStock}
                             @change=${(e: Event) => this._handleTrackStockChange(ws.warehouseId, (e.target as HTMLInputElement).checked)}>
+                            <uui-visually-hidden>Track stock for ${ws.warehouseName}</uui-visually-hidden>
                           </uui-toggle>
                         </uui-table-cell>
                       </uui-table-row>

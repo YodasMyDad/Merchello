@@ -188,24 +188,19 @@ export class MerchelloSuppliersListElement extends UmbElementMixin(LitElement) {
         headline="No suppliers configured"
         message="Add suppliers to track where your inventory comes from and link them to warehouses.">
       </merchello-empty-state>
-      <div class="empty-action">
-        <uui-button
-          look="primary"
-          color="positive"
-          label="Add Supplier"
-          @click=${this._handleAddSupplier}>
-          Add Supplier
-        </uui-button>
-      </div>
     `;
   }
 
   private _renderNoSearchResultsState(): unknown {
     return html`
-      <p class="empty-state">
-        No suppliers match
-        <strong>${this._searchTerm.trim()}</strong>.
-      </p>
+      <merchello-empty-state
+        icon="icon-search"
+        headline="No suppliers found"
+        message=${`No suppliers match "${this._searchTerm.trim()}".`}>
+        <uui-button slot="actions" look="secondary" label="Clear search" @click=${this._handleSearchClear}>
+          Clear Search
+        </uui-button>
+      </merchello-empty-state>
     `;
   }
 
@@ -230,7 +225,7 @@ export class MerchelloSuppliersListElement extends UmbElementMixin(LitElement) {
             <uui-button
               look="secondary"
               compact
-              label="Edit"
+              label=${`Edit ${supplier.name}`}
               @click=${(e: Event) => {
                 e.stopPropagation();
                 this._handleEditSupplier(supplier);
@@ -238,10 +233,10 @@ export class MerchelloSuppliersListElement extends UmbElementMixin(LitElement) {
               <uui-icon name="icon-edit"></uui-icon>
             </uui-button>
             <uui-button
-              look="primary"
+              look="secondary"
               color="danger"
               compact
-              label="Delete"
+              label=${`Delete ${supplier.name}`}
               ?disabled=${isDeleting}
               @click=${(e: Event) => this._handleDelete(e, supplier)}>
               <uui-icon name="${isDeleting ? "icon-hourglass" : "icon-trash"}"></uui-icon>
@@ -339,9 +334,7 @@ export class MerchelloSuppliersListElement extends UmbElementMixin(LitElement) {
             </div>
           </uui-box>
 
-          <uui-box>
-            ${this._renderContent()}
-          </uui-box>
+          ${this._renderContent()}
         </div>
       </umb-body-layout>
     `;
@@ -377,7 +370,7 @@ export class MerchelloSuppliersListElement extends UmbElementMixin(LitElement) {
       .results-summary {
         color: var(--uui-color-text-alt);
         font-size: 0.8125rem;
-        align-self: flex-end;
+        align-self: center;
       }
 
       .table-container {
@@ -446,17 +439,8 @@ export class MerchelloSuppliersListElement extends UmbElementMixin(LitElement) {
         border-radius: var(--uui-border-radius);
       }
 
-      .empty-state {
-        margin: 0;
-        color: var(--uui-color-text-alt);
-        text-align: center;
-        padding: var(--uui-size-space-6);
-      }
-
-      .empty-action {
-        display: flex;
-        justify-content: center;
-        margin-top: var(--uui-size-space-4);
+      .error-banner span {
+        flex: 1;
       }
     `,
   ];

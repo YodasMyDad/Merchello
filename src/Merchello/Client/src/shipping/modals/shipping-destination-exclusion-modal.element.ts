@@ -216,10 +216,10 @@ export class MerchelloShippingDestinationExclusionModalElement extends UmbModalB
         </div>
 
         <div slot="actions">
-          <uui-button label="Cancel" @click=${this._close}>Cancel</uui-button>
+          <uui-button look="secondary" label="Cancel" @click=${this._close}>Cancel</uui-button>
           <uui-button
             look="primary"
-            color="danger"
+            color="positive"
             label="${isEditing ? "Save Exclusion" : "Add Exclusion"}"
             ?disabled=${this._isSaving || !this._countryCode}
             @click=${this._save}

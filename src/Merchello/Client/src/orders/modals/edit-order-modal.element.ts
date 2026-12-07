@@ -1934,7 +1934,7 @@ export class MerchelloEditOrderModalElement extends UmbModalBaseElement<
     }
 
     .cannot-edit uui-icon {
-      color: var(--uui-color-warning);
+      color: var(--merchello-color-warning-status-background, #8a6500);
     }
 
     .cannot-edit h3 {
@@ -2611,8 +2611,10 @@ export class MerchelloEditOrderModalElement extends UmbModalBaseElement<
     }
 
     .preview-warnings {
-      background: var(--uui-color-warning-standalone);
-      color: var(--uui-color-warning-contrast);
+      background: color-mix(in srgb, var(--uui-color-warning) 14%, var(--uui-color-surface));
+      color: var(--uui-color-text);
+      border: 1px solid var(--merchello-color-warning-status-background, #8a6500);
+      border-left: 4px solid var(--merchello-color-warning-status-background, #8a6500);
       border-radius: var(--uui-border-radius);
       padding: var(--uui-size-space-3) var(--uui-size-space-4);
     }

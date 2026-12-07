@@ -12,6 +12,9 @@ public class UpdateCustomerDto
 
     public string? FirstName { get; set; }
     public string? LastName { get; set; }
+    public string? Phone { get; set; }
+    public string? Notes { get; set; }
+    public bool? TaxExempt { get; set; }
 
     /// <summary>
     /// Optional Umbraco Member key to link to this customer.

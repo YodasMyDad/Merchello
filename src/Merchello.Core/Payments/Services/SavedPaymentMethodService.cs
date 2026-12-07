@@ -1,3 +1,4 @@
+using Merchello.Core.Accounting.Models;
 using Merchello.Core.Customers.Services.Interfaces;
 using Merchello.Core.Data;
 using Merchello.Core.Notifications.Interfaces;
@@ -25,7 +26,8 @@ public class SavedPaymentMethodService(
     SavedPaymentMethodFactory factory,
     IMerchelloNotificationPublisher notificationPublisher,
     IPaymentIdempotencyService idempotencyService,
-    ILogger<SavedPaymentMethodService> logger) : ISavedPaymentMethodService
+    ILogger<SavedPaymentMethodService> logger,
+    IPaymentService? paymentService = null) : ISavedPaymentMethodService
 {
     // =====================================================
     // Query
@@ -459,76 +461,115 @@ public class SavedPaymentMethodService(
             return result;
         }
 
-        // Apply idempotency guard for off-session/vaulted charges.
-        // This provides consistent duplicate protection across all providers.
-        if (!string.IsNullOrEmpty(parameters.IdempotencyKey))
-        {
-            var cachedResult = await idempotencyService.GetCachedPaymentResultAsync(
-                parameters.IdempotencyKey,
-                cancellationToken);
-
-            if (cachedResult != null)
-            {
-                result.ResultObject = cachedResult;
-                if (cachedResult.Success)
-                    result.AddSuccessMessage("Payment already processed (idempotent request).");
-                else
-                    result.AddErrorMessage(cachedResult.ErrorMessage ?? "Payment previously failed.");
-                return result;
-            }
-
-            if (!await idempotencyService.TryMarkAsProcessingAsync(parameters.IdempotencyKey, cancellationToken))
-            {
-                result.AddErrorMessage("Payment is already being processed. Please wait.");
-                return result;
-            }
-        }
-
-        var chargeRequest = new ChargeVaultedMethodRequest
-        {
-            InvoiceId = parameters.InvoiceId,
-            CustomerId = savedMethod.CustomerId,
-            ProviderMethodId = savedMethod.ProviderMethodId,
-            ProviderCustomerId = savedMethod.ProviderCustomerId,
-            Amount = amount,
-            CurrencyCode = invoice.CurrencyCode,
-            Description = parameters.Description,
-            IdempotencyKey = parameters.IdempotencyKey
-        };
+        var invoiceLock = InvoicePaymentLocks.GetLock(parameters.InvoiceId);
+        await invoiceLock.WaitAsync(cancellationToken);
+        var hasProcessingMarker = false;
 
         try
         {
+            // Apply idempotency guard for off-session/vaulted charges inside the per-invoice lock.
+            // This provides consistent duplicate protection across all providers.
+            if (!string.IsNullOrEmpty(parameters.IdempotencyKey))
+            {
+                var cachedResult = await idempotencyService.GetCachedPaymentResultAsync(
+                    parameters.IdempotencyKey,
+                    cancellationToken);
+
+                if (cachedResult != null)
+                {
+                    var cachedInvoiceId = cachedResult.InvoiceId
+                        ?? await GetExistingPaymentInvoiceIdByIdempotencyKeyAsync(parameters.IdempotencyKey, cancellationToken);
+
+                    if (cachedInvoiceId.HasValue && cachedInvoiceId.Value != parameters.InvoiceId)
+                    {
+                        logger.LogWarning(
+                            "Vaulted payment idempotency key {Key} is already associated with invoice {ExistingInvoiceId}; rejecting charge for invoice {RequestedInvoiceId}.",
+                            parameters.IdempotencyKey, cachedInvoiceId.Value, parameters.InvoiceId);
+                        result.AddErrorMessage("Idempotency key has already been used for a different invoice.");
+                        return result;
+                    }
+
+                    result.ResultObject = cachedResult;
+                    if (cachedResult.Success)
+                        result.AddSuccessMessage("Payment already processed (idempotent request).");
+                    else
+                        result.AddErrorMessage(cachedResult.ErrorMessage ?? "Payment previously failed.");
+                    return result;
+                }
+
+                var existingInvoiceId = await GetExistingPaymentInvoiceIdByIdempotencyKeyAsync(
+                    parameters.IdempotencyKey,
+                    cancellationToken);
+                if (existingInvoiceId.HasValue && existingInvoiceId.Value != parameters.InvoiceId)
+                {
+                    logger.LogWarning(
+                        "Vaulted payment idempotency key {Key} is already associated with invoice {ExistingInvoiceId}; rejecting charge for invoice {RequestedInvoiceId}.",
+                        parameters.IdempotencyKey, existingInvoiceId.Value, parameters.InvoiceId);
+                    result.AddErrorMessage("Idempotency key has already been used for a different invoice.");
+                    return result;
+                }
+
+                if (!await idempotencyService.TryMarkAsProcessingAsync(parameters.IdempotencyKey, cancellationToken))
+                {
+                    result.AddErrorMessage("Payment is already being processed. Please wait.");
+                    return result;
+                }
+
+                hasProcessingMarker = true;
+            }
+
+            if (!parameters.AllowAlreadyPaidInvoice)
+            {
+                var payableError = await CheckInvoicePayableInsideLockAsync(parameters.InvoiceId, cancellationToken);
+                if (payableError != null)
+                {
+                    logger.LogWarning(
+                        "Blocking vaulted charge for invoice {InvoiceId}: {Reason}",
+                        parameters.InvoiceId, payableError);
+                    result.AddErrorMessage(payableError);
+                    return result;
+                }
+            }
+
+            var chargeRequest = new ChargeVaultedMethodRequest
+            {
+                InvoiceId = parameters.InvoiceId,
+                CustomerId = savedMethod.CustomerId,
+                ProviderMethodId = savedMethod.ProviderMethodId,
+                ProviderCustomerId = savedMethod.ProviderCustomerId,
+                Amount = amount,
+                CurrencyCode = invoice.CurrencyCode,
+                Description = parameters.Description,
+                IdempotencyKey = parameters.IdempotencyKey
+            };
+
             var paymentResult = await registeredProvider.Provider.ChargeVaultedMethodAsync(
                 chargeRequest, cancellationToken);
 
             result.ResultObject = paymentResult;
 
-            if (paymentResult.Success)
+            if (paymentResult.Success && paymentResult.Status == PaymentResultStatus.Completed)
             {
+                // Completed vaulted charge will be durably recorded by caller via RecordPaymentAsync,
+                // which clears/caches the processing marker. Keep marker active until that write completes.
+                hasProcessingMarker = false;
+
                 // Update last used date
                 await UpdateLastUsedAsync(savedMethod.Id, cancellationToken);
             }
-            else
+            else if (!paymentResult.Success)
             {
-                if (!string.IsNullOrEmpty(parameters.IdempotencyKey))
-                {
-                    // Failed charges are not durably recorded, so release the in-flight marker
-                    // to allow a retry with the same key.
-                    idempotencyService.ClearProcessingMarker(parameters.IdempotencyKey);
-                }
-
+                // Failed/cancelled/requires-action charges are not durably recorded;
+                // finally block releases the processing marker so retries are not blocked.
                 result.AddErrorMessage(paymentResult.ErrorMessage ?? "Payment failed.");
             }
+            // Note: when paymentResult.Success == true with non-Completed status (RequiresAction / Pending),
+            // hasProcessingMarker remains true so finally clears it immediately rather than leaving a 5-minute lock.
 
             return result;
         }
         catch (Exception ex)
         {
-            if (!string.IsNullOrEmpty(parameters.IdempotencyKey))
-            {
-                idempotencyService.ClearProcessingMarker(parameters.IdempotencyKey);
-            }
-
             logger.LogError(
                 ex,
                 "Failed to charge saved payment method {SavedPaymentMethodId} for invoice {InvoiceId}",
@@ -538,6 +579,112 @@ public class SavedPaymentMethodService(
             result.AddErrorMessage($"Payment processing failed: {ex.Message}");
             return result;
         }
+        finally
+        {
+            if (hasProcessingMarker && !string.IsNullOrEmpty(parameters.IdempotencyKey))
+            {
+                idempotencyService.ClearProcessingMarker(parameters.IdempotencyKey);
+            }
+
+            invoiceLock.Release();
+        }
+    }
+
+    private async Task<Guid?> GetExistingPaymentInvoiceIdByIdempotencyKeyAsync(
+        string idempotencyKey,
+        CancellationToken cancellationToken)
+    {
+        using var scope = efCoreScopeProvider.CreateScope();
+        var existingInvoiceId = await scope.ExecuteWithContextAsync(async db =>
+            await db.Payments
+                .AsNoTracking()
+                .Where(p => p.IdempotencyKey == idempotencyKey)
+                .Select(p => (Guid?)p.InvoiceId)
+                .FirstOrDefaultAsync(cancellationToken));
+        scope.Complete();
+        return existingInvoiceId;
+    }
+
+    private async Task<string?> CheckInvoicePayableInsideLockAsync(
+        Guid invoiceId,
+        CancellationToken cancellationToken)
+    {
+        using var scope = efCoreScopeProvider.CreateScope();
+        var state = await scope.ExecuteWithContextAsync(async db =>
+        {
+            var inv = await db.Invoices
+                .AsNoTracking()
+                .Where(i => i.Id == invoiceId)
+                .Select(i => new { i.IsDeleted, i.IsCancelled, i.Total, i.CurrencyCode })
+                .FirstOrDefaultAsync(cancellationToken);
+
+            if (inv == null)
+            {
+                return (Found: false, IsDeleted: false, IsCancelled: false, Total: 0m, CurrencyCode: string.Empty, Payments: (List<Payment>)[]);
+            }
+
+            var payments = await db.Payments
+                .AsNoTracking()
+                .Where(p => p.InvoiceId == invoiceId && p.PaymentSuccess)
+                .ToListAsync(cancellationToken);
+
+            return (Found: true, inv.IsDeleted, inv.IsCancelled, inv.Total, inv.CurrencyCode, Payments: payments);
+        });
+        scope.Complete();
+
+        if (!state.Found)
+        {
+            return "Invoice not found.";
+        }
+
+        if (state.IsDeleted || state.IsCancelled)
+        {
+            return "Cannot process payment for a cancelled or deleted invoice.";
+        }
+
+        if (paymentService != null)
+        {
+            var statusDetails = paymentService.CalculatePaymentStatus(new CalculatePaymentStatusParameters
+            {
+                Payments = state.Payments,
+                InvoiceTotal = state.Total,
+                CurrencyCode = state.CurrencyCode
+            });
+
+            if (statusDetails.Status == InvoicePaymentStatus.Refunded)
+            {
+                return "This invoice has been refunded and cannot accept new payments.";
+            }
+
+            if (statusDetails.Status == InvoicePaymentStatus.Paid &&
+                (state.Total > 0m || state.Payments.Count > 0))
+            {
+                return "This invoice has already been paid.";
+            }
+
+            return null;
+        }
+
+        // Fallback when unit tests instantiate SavedPaymentMethodService without IPaymentService
+        var totalPaid = state.Payments
+            .Where(p => p.PaymentType == PaymentType.Payment)
+            .Sum(p => p.Amount);
+        var totalRefunded = state.Payments
+            .Where(p => p.PaymentType == PaymentType.Refund || p.PaymentType == PaymentType.PartialRefund)
+            .Sum(p => Math.Abs(p.Amount));
+        var netPayment = totalPaid - totalRefunded;
+
+        if (totalRefunded > 0m && netPayment <= 0m)
+        {
+            return "This invoice has been refunded and cannot accept new payments.";
+        }
+
+        if (netPayment >= state.Total && (state.Total > 0m || state.Payments.Count > 0))
+        {
+            return "This invoice has already been paid.";
+        }
+
+        return null;
     }
 
     /// <summary>

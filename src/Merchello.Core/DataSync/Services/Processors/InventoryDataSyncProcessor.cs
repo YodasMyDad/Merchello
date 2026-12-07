@@ -1,0 +1,366 @@
+using System.Globalization;
+using System.Runtime.CompilerServices;
+using System.Text.Json;
+using Merchello.Core.Data;
+using Merchello.Core.DataSync.Dtos;
+using Merchello.Core.DataSync.Factories;
+using Merchello.Core.DataSync.Models;
+using Merchello.Core.DataSync.Services.Interfaces;
+using Merchello.Core.Products.Dtos;
+using Merchello.Core.Products.Services.Interfaces;
+using Merchello.Core.Warehouses.Services.Interfaces;
+using Merchello.Core.Warehouses.Services.Parameters;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Logging;
+using Umbraco.Cms.Persistence.EFCore.Scoping;
+
+namespace Merchello.Core.DataSync.Services.Processors;
+
+public class InventoryDataSyncProcessor(
+    IEFCoreScopeProvider<MerchelloDbContext> efCoreScopeProvider,
+    IProductService productService,
+    IWarehouseService warehouseService,
+    DataSyncIssueFactory issueFactory,
+    DataSyncRunRecordFactory recordFactory,
+    ILogger<InventoryDataSyncProcessor> logger) : IDataSyncEntityProcessor
+{
+    public DataSyncEntityType EntityType => DataSyncEntityType.Inventory;
+
+    public async Task<DataSyncProcessingResult> ImportAsync(DataSyncProcessingContext context)
+    {
+        var result = new DataSyncProcessingResult();
+        var ct = context.CancellationToken;
+        var opts = context.Options;
+
+        var mappedRows = context.Document.Rows
+            .Select(r => new DataSyncMappedRow(r, context.TargetToSourceMap))
+            .ToList();
+
+        var warehouses = await warehouseService.GetWarehouses(ct);
+        var warehousesByName = warehouses
+            .Where(w => !string.IsNullOrWhiteSpace(w.Name))
+            .GroupBy(w => w.Name!, StringComparer.OrdinalIgnoreCase)
+            .ToDictionary(g => g.Key, g => g.First().Id, StringComparer.OrdinalIgnoreCase);
+
+        var defaultWarehouseId = opts.DefaultWarehouseId ?? warehouses.FirstOrDefault()?.Id;
+        if (!defaultWarehouseId.HasValue)
+        {
+            result.Issues.Add(issueFactory.Create(context.Run.Id, DataSyncIssueSeverity.Error, DataSyncStage.Import,
+                "no_warehouse_configured", "No warehouse is configured in Merchello. Create a warehouse before importing inventory."));
+            return result;
+        }
+
+        // Preload SKU -> (ProductId, ProductRootId, ExistingStockByWarehouse)
+        Dictionary<string, (Guid ProductId, Guid ProductRootId, Dictionary<Guid, int> WarehouseStocks)> skuLookup;
+        using (var scope = efCoreScopeProvider.CreateScope())
+        {
+            skuLookup = await scope.ExecuteWithContextAsync(async db =>
+            {
+                var products = await db.Products.AsNoTracking()
+                    .Include(p => p.ProductWarehouses)
+                    .Where(p => p.Sku != null && p.Sku != "")
+                    .Select(p => new
+                    {
+                        p.Id,
+                        p.ProductRootId,
+                        Sku = p.Sku!,
+                        Stocks = p.ProductWarehouses.Select(pw => new { pw.WarehouseId, pw.Stock }).ToList()
+                    })
+                    .ToListAsync(ct);
+
+                var dict = new Dictionary<string, (Guid, Guid, Dictionary<Guid, int>)>(StringComparer.OrdinalIgnoreCase);
+                foreach (var p in products)
+                {
+                    dict.TryAdd(p.Sku, (p.Id, p.ProductRootId, p.Stocks.ToDictionary(s => s.WarehouseId, s => s.Stock)));
+                }
+
+                return dict;
+            });
+            scope.Complete();
+        }
+
+        var ensuredRootWarehouses = new HashSet<(Guid RootId, Guid WarehouseId)>();
+
+        for (var i = 0; i < mappedRows.Count; i++)
+        {
+            ct.ThrowIfCancellationRequested();
+            var row = mappedRows[i];
+            var sku = row.Get("Sku");
+
+            if (string.IsNullOrWhiteSpace(sku))
+            {
+                result.ItemsSkipped++;
+                result.ItemsProcessed = i + 1;
+                continue;
+            }
+
+            if (!skuLookup.TryGetValue(sku, out var productInfo))
+            {
+                result.ItemsSkipped++;
+                result.Issues.Add(issueFactory.Create(context.Run.Id, DataSyncIssueSeverity.Warning, DataSyncStage.Import,
+                    "inventory_sku_not_found",
+                    $"SKU '{sku}' was not found in the Merchello catalog and was skipped.",
+                    row.RowNumber, sku, field: "Sku", rawValue: sku));
+                result.ItemsProcessed = i + 1;
+                continue;
+            }
+
+            var locationName = row.Get("Location");
+            var warehouseId = ResolveWarehouseId(locationName, opts, warehousesByName, defaultWarehouseId.Value);
+
+            var stockQty = opts.InventoryStockSource == DataSyncInventoryStockSource.OnHand
+                ? (row.GetInt("OnHand") ?? row.GetInt("Available"))
+                : (row.GetInt("Available") ?? row.GetInt("OnHand"));
+
+            if (!stockQty.HasValue)
+            {
+                result.ItemsSkipped++;
+                result.ItemsProcessed = i + 1;
+                continue;
+            }
+
+            try
+            {
+                if (ensuredRootWarehouses.Add((productInfo.ProductRootId, warehouseId)))
+                {
+                    await warehouseService.AddWarehouseToProductRoot(new AddWarehouseToProductRootParameters
+                    {
+                        ProductRootId = productInfo.ProductRootId,
+                        WarehouseId = warehouseId,
+                        PriorityOrder = 1
+                    }, ct);
+                }
+
+                var previousStock = productInfo.WarehouseStocks.GetValueOrDefault(warehouseId, 0);
+                var clampedStock = Math.Max(0, stockQty.Value);
+
+                var dimUnit = row.Get("PackedDimensionUnit");
+                var len = DataSyncHelpers.ConvertDimensionToCm(row.GetDecimal("PackedLength"), dimUnit);
+                var wid = DataSyncHelpers.ConvertDimensionToCm(row.GetDecimal("PackedWidth"), dimUnit);
+                var hgt = DataSyncHelpers.ConvertDimensionToCm(row.GetDecimal("PackedHeight"), dimUnit);
+                List<ProductPackageDto>? packages = len.HasValue || wid.HasValue || hgt.HasValue
+                    ? [new ProductPackageDto { Weight = 0m, LengthCm = len, WidthCm = wid, HeightCm = hgt }]
+                    : null;
+
+                var hsCode = DataSyncHelpers.Truncate(row.Get("HsCode"), 10);
+
+                // Update stock strictly via IProductService.UpdateVariant (never direct ProductWarehouse.Stock mutation)
+                var updateRes = await productService.UpdateVariant(productInfo.ProductRootId, productInfo.ProductId, new UpdateVariantDto
+                {
+                    HsCode = !string.IsNullOrWhiteSpace(hsCode) ? hsCode : null,
+                    PackageConfigurations = packages,
+                    WarehouseStock =
+                    [
+                        new UpdateWarehouseStockDto
+                        {
+                            WarehouseId = warehouseId,
+                            Stock = clampedStock,
+                            TrackStock = true
+                        }
+                    ]
+                }, ct);
+
+                if (updateRes.Success)
+                {
+                    result.ItemsUpdated++;
+                    result.Records.Add(recordFactory.Create(
+                        context.Run.Id,
+                        "InventoryStock",
+                        productInfo.ProductId,
+                        DataSyncRecordAction.Updated,
+                        $"stock:{productInfo.ProductRootId:N}:{warehouseId:N}:{previousStock}"));
+                }
+                else
+                {
+                    result.Issues.Add(issueFactory.Create(context.Run.Id, DataSyncIssueSeverity.Warning, DataSyncStage.Import,
+                        "inventory_update_failed",
+                        $"Failed updating inventory for SKU '{sku}': {string.Join("; ", updateRes.Messages.Select(m => m.Message))}",
+                        row.RowNumber, sku));
+                }
+            }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested)
+            {
+                throw;
+            }
+            catch (Exception ex)
+            {
+                logger.LogError(ex, "Inventory import failed for SKU '{Sku}'", sku);
+                result.Issues.Add(issueFactory.Create(context.Run.Id, DataSyncIssueSeverity.Error, DataSyncStage.Import,
+                    "inventory_import_exception", $"Failed to import inventory for SKU '{sku}': {ex.Message}", row.RowNumber, sku));
+            }
+
+            result.ItemsProcessed = i + 1;
+
+            if (context.ReportProgressAsync != null && (i % 20 == 0 || i == mappedRows.Count - 1))
+            {
+                await context.ReportProgressAsync(new DataSyncProgressUpdate
+                {
+                    RunId = context.Run.Id,
+                    EntityType = DataSyncEntityType.Inventory,
+                    Direction = DataSyncDirection.Import,
+                    Status = DataSyncRunStatus.Running,
+                    StatusLabel = DataSyncHelpers.GetRunStatusLabel(DataSyncRunStatus.Running),
+                    StatusCssClass = DataSyncHelpers.GetRunStatusCssClass(DataSyncRunStatus.Running),
+                    Stage = $"Updating stock {i + 1}/{mappedRows.Count}",
+                    ProcessedItems = result.ItemsProcessed,
+                    TotalItems = mappedRows.Count,
+                    CreatedCount = result.ItemsCreated,
+                    UpdatedCount = result.ItemsUpdated,
+                    SkippedCount = result.ItemsSkipped,
+                    WarningCount = result.WarningCount,
+                    ErrorCount = result.ErrorCount
+                }, ct);
+            }
+        }
+
+        return result;
+    }
+
+    internal int ExportBatchSize { get; set; } = 500;
+
+    public async Task<(int ItemCount, IReadOnlyList<string> Headers, List<Dictionary<string, string?>> Rows)> ExportAsync(
+        StartDataSyncExportDto request,
+        CancellationToken cancellationToken = default)
+    {
+        var headers = BuildExportHeaders();
+        var rows = new List<Dictionary<string, string?>>();
+        var itemCounter = new int[1];
+
+        await foreach (var row in StreamExportRowsAsync(itemCounter, cancellationToken))
+        {
+            rows.Add((Dictionary<string, string?>)row);
+        }
+
+        return (itemCounter[0], headers, rows);
+    }
+
+    public async Task<(int ItemCount, int RowCount)> ExportStreamAsync(
+        StartDataSyncExportDto request,
+        Stream outputStream,
+        IDataSyncCsvEngine csvEngine,
+        CancellationToken cancellationToken = default)
+    {
+        var headers = BuildExportHeaders();
+        var itemCounter = new int[1];
+
+        var rowCount = await csvEngine.WriteCsvAsync(
+            outputStream,
+            headers,
+            StreamExportRowsAsync(itemCounter, cancellationToken),
+            sanitizeFormulas: true,
+            cancellationToken);
+
+        return (itemCounter[0], rowCount);
+    }
+
+    private static string[] BuildExportHeaders() =>
+        ["Handle", "Title", "SKU", "HS Code", "Location", "Available", "On hand", "Committed"];
+
+    private async IAsyncEnumerable<IReadOnlyDictionary<string, string?>> StreamExportRowsAsync(
+        int[] itemCounter,
+        [EnumeratorCancellation] CancellationToken cancellationToken)
+    {
+        var batchSize = Math.Max(1, ExportBatchSize);
+        (Guid ProductId, Guid WarehouseId)? lastKey = null;
+
+        while (true)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+
+            List<InventoryExportBatchRow> batch;
+            using (var scope = efCoreScopeProvider.CreateScope())
+            {
+                batch = await scope.ExecuteWithContextAsync(async db =>
+                {
+                    var query = db.ProductWarehouses.AsNoTracking();
+                    if (lastKey.HasValue)
+                    {
+                        var lastProductId = lastKey.Value.ProductId;
+                        var lastWarehouseId = lastKey.Value.WarehouseId;
+                        query = query.Where(pw =>
+                            pw.ProductId.CompareTo(lastProductId) > 0 ||
+                            (pw.ProductId == lastProductId && pw.WarehouseId.CompareTo(lastWarehouseId) > 0));
+                    }
+
+                    return await query
+                        .OrderBy(pw => pw.ProductId)
+                        .ThenBy(pw => pw.WarehouseId)
+                        .Take(batchSize)
+                        .Select(pw => new InventoryExportBatchRow(
+                            pw.ProductId,
+                            pw.WarehouseId,
+                            pw.Product.ProductRoot.RootUrl ?? pw.Product.ProductRoot.RootName,
+                            pw.Product.ProductRoot.RootName,
+                            pw.Product.Sku,
+                            pw.Product.HsCode,
+                            pw.Warehouse.Name,
+                            pw.Stock,
+                            pw.ReservedStock))
+                        .ToListAsync(cancellationToken);
+                });
+                scope.Complete();
+            }
+
+            if (batch.Count == 0)
+            {
+                yield break;
+            }
+
+            foreach (var item in batch)
+            {
+                itemCounter[0]++;
+                yield return new Dictionary<string, string?>(StringComparer.OrdinalIgnoreCase)
+                {
+                    ["Handle"] = item.Handle,
+                    ["Title"] = item.Title,
+                    ["SKU"] = item.Sku,
+                    ["HS Code"] = item.HsCode,
+                    ["Location"] = item.WarehouseName,
+                    ["Available"] = Math.Max(0, item.Stock - item.ReservedStock).ToString(CultureInfo.InvariantCulture),
+                    ["On hand"] = item.Stock.ToString(CultureInfo.InvariantCulture),
+                    ["Committed"] = item.ReservedStock.ToString(CultureInfo.InvariantCulture)
+                };
+            }
+
+            var tail = batch[^1];
+            lastKey = (tail.ProductId, tail.WarehouseId);
+            if (batch.Count < batchSize)
+            {
+                yield break;
+            }
+        }
+    }
+
+    private sealed record InventoryExportBatchRow(
+        Guid ProductId,
+        Guid WarehouseId,
+        string? Handle,
+        string? Title,
+        string? Sku,
+        string? HsCode,
+        string? WarehouseName,
+        int Stock,
+        int ReservedStock);
+
+    private static Guid ResolveWarehouseId(
+        string? locationName,
+        DataSyncImportOptionsDto opts,
+        Dictionary<string, Guid> warehousesByName,
+        Guid fallbackWarehouseId)
+    {
+        if (!string.IsNullOrWhiteSpace(locationName))
+        {
+            if (opts.LocationWarehouseMap.TryGetValue(locationName, out var mappedId))
+            {
+                return mappedId;
+            }
+
+            if (warehousesByName.TryGetValue(locationName, out var exactId))
+            {
+                return exactId;
+            }
+        }
+
+        return fallbackWarehouseId;
+    }
+}

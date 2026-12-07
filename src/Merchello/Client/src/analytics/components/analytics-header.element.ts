@@ -329,14 +329,13 @@ export class MerchelloAnalyticsHeader extends UmbElementMixin(LitElement) {
         </div>
 
         <div class="compare-row">
-          <label class="compare-toggle">
-            <uui-toggle
-              .checked=${this._compareEnabled}
-              @change=${this._handleCompareToggle}
-              label="Compare">
-            </uui-toggle>
-            <span class="compare-label">Compare</span>
-          </label>
+          <uui-toggle
+            class="compare-toggle"
+            .checked=${this._compareEnabled}
+            @change=${this._handleCompareToggle}
+            label="Compare">
+            Compare
+          </uui-toggle>
 
           ${this._compareEnabled
             ? html`
@@ -403,7 +402,6 @@ export class MerchelloAnalyticsHeader extends UmbElementMixin(LitElement) {
       display: flex;
       flex-direction: column;
       gap: var(--uui-size-space-3);
-      margin-bottom: var(--uui-size-space-5);
     }
 
     .controls {
@@ -457,16 +455,8 @@ export class MerchelloAnalyticsHeader extends UmbElementMixin(LitElement) {
     }
 
     .compare-toggle {
-      display: flex;
-      align-items: center;
-      gap: var(--uui-size-space-2);
-      cursor: pointer;
-    }
-
-    .compare-label {
       font-size: var(--uui-type-small-size);
       color: var(--uui-color-text);
-      user-select: none;
     }
 
     .compare-options {

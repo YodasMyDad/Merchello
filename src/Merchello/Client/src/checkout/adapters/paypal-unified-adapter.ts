@@ -17,6 +17,7 @@ import {
   formatFixedSdkAmount,
   getPayPalDecimalPlaces,
   getVaultSettings,
+  parseJsonResponse,
   renderAdapterError,
   requestExpressQuote,
   safeAdapterRedirect,
@@ -112,16 +113,17 @@ async function createStandardOrder(session: PaymentSessionResultDto): Promise<st
     }),
   });
 
-  const result = (await response.json()) as {
+  const parsed = await parseJsonResponse<{
     success?: boolean;
     invoiceId?: string;
     orderId?: string;
     paymentIntentId?: string;
     errorMessage?: string;
-  };
-  const orderId = result.orderId || result.paymentIntentId;
-  if (!result.success || !orderId) {
-    throw new Error(result.errorMessage || "Failed to create PayPal order.");
+  }>(response, `Failed to create PayPal order (${response.status}).`);
+  const result = parsed.data;
+  const orderId = result?.orderId || result?.paymentIntentId;
+  if (!parsed.ok || !result?.success || !orderId) {
+    throw new Error(parsed.errorMessage || result?.errorMessage || "Failed to create PayPal order.");
   }
   if (!session.invoiceId && result.invoiceId) {
     session.invoiceId = result.invoiceId;
@@ -144,15 +146,15 @@ async function createExpressOrder(
     }),
   });
 
-  const data = (await response.json()) as {
+  const parsed = await parseJsonResponse<{
     orderId?: string;
     paymentIntentId?: string;
     errorMessage?: string;
-  };
+  }>(response, `Failed to create PayPal order (${response.status}).`);
   // Backend returns paymentIntentId (and/or orderId) for PayPal express intents
-  const orderId = data.orderId || data.paymentIntentId;
-  if (!orderId) {
-    throw new Error(data.errorMessage || "Failed to create PayPal order.");
+  const orderId = parsed.data?.orderId || parsed.data?.paymentIntentId;
+  if (!parsed.ok || !orderId) {
+    throw new Error(parsed.errorMessage || parsed.data?.errorMessage || "Failed to create PayPal order.");
   }
   return orderId;
 }
@@ -164,25 +166,42 @@ async function handleStandardApproval(
   const providerAlias = session.providerAlias || "paypal";
   const vault = getVaultSettings();
 
-  const response = await fetchWithTimeout(`/api/merchello/checkout/${providerAlias}/capture-order`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({
-      orderId: data.orderID,
-      sessionId: session.sessionId,
-      invoiceId: session.invoiceId,
-      savePaymentMethod: vault.savePaymentMethod,
-      setAsDefaultMethod: vault.setAsDefaultMethod,
-    }),
-  });
+  try {
+    const response = await fetchWithTimeout(`/api/merchello/checkout/${providerAlias}/capture-order`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        orderId: data.orderID,
+        sessionId: session.sessionId,
+        invoiceId: session.invoiceId,
+        savePaymentMethod: vault.savePaymentMethod,
+        setAsDefaultMethod: vault.setAsDefaultMethod,
+      }),
+    });
 
-  const result = (await response.json()) as ProcessPaymentResultDto;
-  if (result.success) {
-    safeAdapterRedirect(result.redirectUrl || `/checkout/confirmation/${result.invoiceId || session.invoiceId}`);
-  } else {
-    showInlineError(result.errorMessage || "PayPal payment capture failed.");
+    const parsed = await parseJsonResponse<ProcessPaymentResultDto>(
+      response,
+      `PayPal payment capture failed (${response.status}).`,
+    );
+
+    if (!parsed.ok || !parsed.data) {
+      const msg = parsed.errorMessage || "PayPal payment capture failed.";
+      showInlineError(msg);
+      return { success: false, error: msg, errorMessage: msg };
+    }
+
+    const result = parsed.data;
+    if (result.success) {
+      safeAdapterRedirect(result.redirectUrl || `/checkout/confirmation/${result.invoiceId || session.invoiceId}`);
+    } else {
+      showInlineError(result.errorMessage || "PayPal payment capture failed.");
+    }
+    return result;
+  } catch (error) {
+    const msg = error instanceof Error ? error.message : "PayPal payment capture failed.";
+    showInlineError(msg);
+    return { success: false, error: msg, errorMessage: msg };
   }
-  return result;
 }
 
 const paypalUnifiedAdapter: IMerchelloPaymentAdapter & IMerchelloExpressAdapter = {

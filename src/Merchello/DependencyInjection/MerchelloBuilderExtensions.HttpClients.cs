@@ -1,4 +1,6 @@
 using System.Net;
+using Merchello.Core.DataSync.Adapters;
+using Merchello.Core.DataSync.Services;
 using Merchello.Core.ProductSync.Services;
 using Merchello.Core.Shared.Security;
 using Microsoft.Extensions.DependencyInjection;
@@ -16,6 +18,20 @@ internal static partial class MerchelloBuilderExtensions
             // Keep client timeout uncapped and disable auto-redirect to revalidate each hop.
             client.Timeout = Timeout.InfiniteTimeSpan;
             client.DefaultRequestHeaders.UserAgent.ParseAdd("Merchello-ProductSync/1.0");
+        }).ConfigurePrimaryHttpMessageHandler(() => UrlSecurityValidator.CreateSafeSocketsHttpHandler(
+            DecompressionMethods.GZip | DecompressionMethods.Deflate | DecompressionMethods.Brotli));
+
+        builder.Services.AddHttpClient(DataSyncMediaService.HttpClientName, client =>
+        {
+            client.Timeout = Timeout.InfiniteTimeSpan;
+            client.DefaultRequestHeaders.UserAgent.ParseAdd("Merchello-DataSync/1.0");
+        }).ConfigurePrimaryHttpMessageHandler(() => UrlSecurityValidator.CreateSafeSocketsHttpHandler(
+            DecompressionMethods.GZip | DecompressionMethods.Deflate | DecompressionMethods.Brotli));
+
+        builder.Services.AddHttpClient(ShopifyAdminApiSourceAdapter.HttpClientName, client =>
+        {
+            client.Timeout = TimeSpan.FromSeconds(45);
+            client.DefaultRequestHeaders.UserAgent.ParseAdd("Merchello-DataSync-Shopify/1.0");
         }).ConfigurePrimaryHttpMessageHandler(() => UrlSecurityValidator.CreateSafeSocketsHttpHandler(
             DecompressionMethods.GZip | DecompressionMethods.Deflate | DecompressionMethods.Brotli));
 

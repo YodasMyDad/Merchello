@@ -192,12 +192,28 @@ function createPayload(overrides: Partial<CheckoutStateDto> = {}): CheckoutIniti
 
 describe("CheckoutEngine", () => {
   let api: CheckoutApiClient;
+  let engines: CheckoutEngine[];
+
+  const createEngine = (
+    payload: CheckoutInitialPayload = createPayload(),
+    client: CheckoutApiClient = api,
+    host: PaymentHost = new PaymentHost(),
+  ): CheckoutEngine => {
+    const engine = new CheckoutEngine(payload, client, host);
+    engines.push(engine);
+    return engine;
+  };
 
   beforeEach(() => {
     api = new CheckoutApiClient();
+    engines = [];
   });
 
   afterEach(() => {
+    for (const engine of engines) {
+      engine.dispose();
+    }
+    engines = [];
     vi.restoreAllMocks();
   });
 
@@ -214,7 +230,7 @@ describe("CheckoutEngine", () => {
     });
 
     const host = new PaymentHost();
-    const engine = new CheckoutEngine(createPayload(), api, host);
+    const engine = createEngine(createPayload(), api, host);
 
     engine.updateAddressField("shipping", "name", "Jane Doe");
     engine.updateAddressField("shipping", "addressOne", "123 Main St");
@@ -255,7 +271,7 @@ describe("CheckoutEngine", () => {
     });
     vi.spyOn(api, "getRegions").mockResolvedValue([]);
 
-    const engine = new CheckoutEngine(createPayload(), api, new PaymentHost());
+    const engine = createEngine(createPayload(), api, new PaymentHost());
     engine.updateAddressField("shipping", "countryCode", "GB");
     engine.updateAddressField("shipping", "countryCode", "US");
 
@@ -283,7 +299,7 @@ describe("CheckoutEngine", () => {
 
   it("persists delivery date selections and rejects dates before minDeliveryDays", async () => {
     const saveShippingSpy = vi.spyOn(api, "saveShipping").mockResolvedValue({ success: true });
-    const engine = new CheckoutEngine(createPayload(), api, new PaymentHost());
+    const engine = createEngine(createPayload(), api, new PaymentHost());
 
     // Yesterday should fail validation
     await engine.selectDeliveryDate("group-1", "2020-01-01");
@@ -314,7 +330,7 @@ describe("CheckoutEngine", () => {
       shippingGroups: [],
       selectedShippingOptions: {},
     });
-    const engine = new CheckoutEngine(payload, api, new PaymentHost());
+    const engine = createEngine(payload, api, new PaymentHost());
 
     engine.updateAddressField("billing", "name", "Alex Digital");
     engine.updateAddressField("billing", "addressOne", "10 Cloud Way");
@@ -337,7 +353,7 @@ describe("CheckoutEngine", () => {
       { id: "disc-code", name: "SAVE10", code: "SAVE10", amount: 4, formattedAmount: "$4.00", isAutomatic: false },
     ];
 
-    const engine = new CheckoutEngine(payload, api, new PaymentHost());
+    const engine = createEngine(payload, api, new PaymentHost());
     await engine.removeDiscount("disc-auto");
     expect(removeSpy).not.toHaveBeenCalled();
 
@@ -369,7 +385,7 @@ describe("CheckoutEngine", () => {
       ],
     });
 
-    const engine = new CheckoutEngine(payload, api, new PaymentHost());
+    const engine = createEngine(payload, api, new PaymentHost());
 
     // Select purchaseorder -> credit check runs
     const poMethod = engine.state.paymentMethods.find((m) => m.methodAlias === "purchaseorder")!;
@@ -423,7 +439,7 @@ describe("CheckoutEngine", () => {
       success: true,
       html: '<h2>Terms</h2><script>window.__xss=1</script><p onclick="alert(1)">Safe text</p>',
     });
-    const engine = new CheckoutEngine(createPayload(), api, new PaymentHost());
+    const engine = createEngine(createPayload(), api, new PaymentHost());
     await engine.openTermsModal("terms");
 
     expect(engine.state.isTermsModalOpen).toBe(true);
@@ -473,7 +489,7 @@ describe("CheckoutEngine", () => {
     container.id = "direct-form-container";
     document.body.appendChild(container);
 
-    const engine = new CheckoutEngine(payload, api, new PaymentHost());
+    const engine = createEngine(payload, api, new PaymentHost());
     expect(engine.canInitializePaymentForm()).toBe(true);
     await engine.initializeSelectedPaymentForm();
 
@@ -501,7 +517,7 @@ describe("CheckoutEngine", () => {
       integrationType: IntegrationType.HostedFields,
     });
 
-    const engine = new CheckoutEngine(payload, api, new PaymentHost());
+    const engine = createEngine(payload, api, new PaymentHost());
     engine.setEmail("buyer@example.com");
     await engine.onEmailBlur();
 
@@ -549,7 +565,7 @@ describe("CheckoutEngine", () => {
       shippingGroups: createPayload().state.shippingGroups,
     });
 
-    const engine = new CheckoutEngine(createPayload(), api, new PaymentHost());
+    const engine = createEngine(createPayload(), api, new PaymentHost());
     await engine.selectShippingOption("group-1", engine.state.shippingGroups[0].shippingOptions[1]);
     expect(engine.state.shippingError).toBe(
       "UK Exclusive Vintage Tee: Not available for shipping to United States",
@@ -605,7 +621,7 @@ describe("CheckoutEngine", () => {
         },
       ],
     });
-    const engine = new CheckoutEngine(payload, api, new PaymentHost());
+    const engine = createEngine(payload, api, new PaymentHost());
     engine.updateAddressField("shipping", "name", "Jane Doe");
     engine.updateAddressField("shipping", "addressOne", "123 Main St");
     engine.updateAddressField("shipping", "townCity", "Los Angeles");
@@ -659,7 +675,7 @@ describe("CheckoutEngine", () => {
 
     const payload = createPayload({ defaultRegionCode: "" });
     payload.state.basket.errors = [{ message: "Unshippable to US", isShippingError: true, isStockError: false }];
-    const engine = new CheckoutEngine(payload, api, new PaymentHost());
+    const engine = createEngine(payload, api, new PaymentHost());
     // Seed US shippingRegions so regionCode validation error triggers on blank submit
     (engine as unknown as { _state: { shippingRegions: { regionCode: string; name: string }[] } })._state.shippingRegions = [
       { regionCode: "CA", name: "California" },
@@ -728,7 +744,7 @@ describe("CheckoutEngine", () => {
       },
     });
 
-    const engine = new CheckoutEngine(payload, api, new PaymentHost());
+    const engine = createEngine(payload, api, new PaymentHost());
     expect(engine.showInterstitial).toBe(true);
     expect(engine.canInitializePaymentForm()).toBe(false);
 
@@ -754,7 +770,7 @@ describe("CheckoutEngine", () => {
 
   it("shows discount rejection warnings instead of false green success when a code is stripped", async () => {
     const payload = createPayload();
-    const engine = new CheckoutEngine(payload, api, new PaymentHost());
+    const engine = createEngine(payload, api, new PaymentHost());
     vi.spyOn(api, "applyDiscount").mockResolvedValue({
       success: true,
       basket: {
@@ -829,7 +845,7 @@ describe("CheckoutEngine", () => {
       },
     });
 
-    const engine = new CheckoutEngine(payload, api, new PaymentHost());
+    const engine = createEngine(payload, api, new PaymentHost());
     await engine.toggleOrderBump(bumpProduct, "rule-bump", true);
     expect(addSpy).toHaveBeenCalledWith("prod-bump-1", 1);
     expect(engine.findMatchingBasketLineItem(bumpProduct)?.id).toBe("li-bump-1");
@@ -863,7 +879,7 @@ describe("CheckoutEngine", () => {
       basket: { ...payload.state.basket, appliedDiscounts: [] },
     });
 
-    const engine = new CheckoutEngine(payload, api, new PaymentHost());
+    const engine = createEngine(payload, api, new PaymentHost());
     const unsub = window.MerchelloCheckout?.onAny((name, data) => {
       events.push({ name, payload: data });
     });
@@ -877,5 +893,173 @@ describe("CheckoutEngine", () => {
 
     const removedEvent = events.find((e) => e.name === "checkout:coupon_removed");
     expect(removedEvent?.payload.coupon).toBe("SAVE10");
+  });
+
+  it("FE-01: resolving initializeSelectedPaymentForm mid-submit preserves phase submitting and does not tear down active adapter", async () => {
+    const payload = createPayload({
+      shippingAddress: {
+        name: "Jane Doe",
+        company: "",
+        addressOne: "123 Main St",
+        addressTwo: "",
+        townCity: "Los Angeles",
+        countyState: "California",
+        regionCode: "CA",
+        postalCode: "90001",
+        country: "United States",
+        countryCode: "US",
+        email: "shopper@example.com",
+        phone: "",
+      },
+      billingAddress: {
+        name: "Jane Doe",
+        company: "",
+        addressOne: "123 Main St",
+        addressTwo: "",
+        townCity: "Los Angeles",
+        countyState: "California",
+        regionCode: "CA",
+        postalCode: "90001",
+        country: "United States",
+        countryCode: "US",
+        email: "shopper@example.com",
+        phone: "",
+      },
+    });
+    const host = new PaymentHost();
+    const engine = createEngine(payload, api, host);
+    engine.setAcceptedTerms(true);
+
+    let resolveInitPayment!: (value: unknown) => void;
+    const initPaymentPromise = new Promise((resolve) => {
+      resolveInitPayment = resolve;
+    });
+
+    vi.spyOn(api, "captureEmail").mockResolvedValue({ success: true });
+    vi.spyOn(api, "captureAddress").mockResolvedValue({ success: true });
+    vi.spyOn(api, "initiatePayment").mockReturnValue(initPaymentPromise as ReturnType<CheckoutApiClient["initiatePayment"]>);
+
+    let resolveSaveAddresses!: (value: unknown) => void;
+    const saveAddressesPromise = new Promise((resolve) => {
+      resolveSaveAddresses = resolve;
+    });
+    const saveAddressesSpy = vi
+      .spyOn(api, "saveAddresses")
+      .mockReturnValue(saveAddressesPromise as ReturnType<CheckoutApiClient["saveAddresses"]>);
+
+    const handleFlowSpy = vi.spyOn(host, "handlePaymentFlow");
+    const teardownSpy = vi.spyOn(host, "teardownCurrentAdapter");
+
+    // 1. Start payment form initialization (pending)
+    const pendingInit = engine.initializeSelectedPaymentForm();
+
+    // 2. Submit order while init is still in-flight
+    const submitPromise = engine.submitOrder();
+    expect(engine.state.phase).toBe("submitting");
+
+    // 3. Resolve payment init mid-submit
+    resolveInitPayment({
+      success: true,
+      invoiceId: "inv-stale",
+      providerAlias: "stripe",
+      methodAlias: "cards",
+      integrationType: IntegrationType.HostedFields,
+    });
+    await pendingInit;
+
+    // 4. Phase must stay "submitting", active adapter must not be torn down / re-initialized, and duplicate submit is ignored
+    expect(engine.state.phase).toBe("submitting");
+    expect(handleFlowSpy).not.toHaveBeenCalled();
+    expect(teardownSpy).not.toHaveBeenCalled();
+
+    await engine.submitOrder();
+    expect(saveAddressesSpy).toHaveBeenCalledTimes(1);
+
+    // Cleanly settle submitOrder
+    resolveSaveAddresses({ success: false, errorMessage: "stop" });
+    await submitPromise;
+  });
+
+  it("FE-01: resolving or rejecting recalculateShipping mid-submit preserves phase submitting", async () => {
+    const payload = createPayload({
+      shippingAddress: {
+        name: "Jane Doe",
+        company: "",
+        addressOne: "123 Main St",
+        addressTwo: "",
+        townCity: "Los Angeles",
+        countyState: "California",
+        regionCode: "CA",
+        postalCode: "90001",
+        country: "United States",
+        countryCode: "US",
+        email: "shopper@example.com",
+        phone: "",
+      },
+      billingAddress: {
+        name: "Jane Doe",
+        company: "",
+        addressOne: "123 Main St",
+        addressTwo: "",
+        townCity: "Los Angeles",
+        countyState: "California",
+        regionCode: "CA",
+        postalCode: "90001",
+        country: "United States",
+        countryCode: "US",
+        email: "shopper@example.com",
+        phone: "",
+      },
+    });
+    const engine = createEngine(payload, api, new PaymentHost());
+    engine.setAcceptedTerms(true);
+
+    let resolveShipping!: (value: InitializeCheckoutResponse) => void;
+    const shippingPromise = new Promise<InitializeCheckoutResponse>((resolve) => {
+      resolveShipping = resolve;
+    });
+    vi.spyOn(api, "initialize").mockReturnValue(shippingPromise);
+
+    let resolveSaveAddresses!: (value: unknown) => void;
+    const saveAddressesPromise = new Promise((resolve) => {
+      resolveSaveAddresses = resolve;
+    });
+    vi.spyOn(api, "saveAddresses").mockReturnValue(saveAddressesPromise as ReturnType<CheckoutApiClient["saveAddresses"]>);
+
+    // Start shipping recalculation, then submit order before shipping resolves
+    const pendingShipping = engine.recalculateShipping();
+    const submitPromise = engine.submitOrder();
+    expect(engine.state.phase).toBe("submitting");
+
+    // Resolve shipping mid-submit
+    resolveShipping({
+      success: true,
+      shippingGroups: payload.state.shippingGroups,
+      basket: payload.state.basket,
+    });
+    await pendingShipping;
+
+    expect(engine.state.phase).toBe("submitting");
+
+    resolveSaveAddresses({ success: false, errorMessage: "stop" });
+    await submitPromise;
+  });
+
+  it("HTML-escapes fallback response.message in openTermsModal (FE-04)", async () => {
+    const api = new CheckoutApiClient();
+    const payload = createPayload();
+    const engine = createEngine(payload, api, new PaymentHost());
+
+    vi.spyOn(api, "getTermsContent").mockResolvedValue({
+      success: false,
+      message: "<img src=x onerror=alert(1)>",
+    });
+
+    await engine.openTermsModal("terms");
+
+    expect(engine.state.isTermsModalOpen).toBe(true);
+    expect(engine.state.isTermsLoading).toBe(false);
+    expect(engine.state.termsModalHtml).toContain("&lt;img src=x onerror=alert(1)&gt;");
+    expect(engine.state.termsModalHtml).not.toContain("<img");
   });
 });

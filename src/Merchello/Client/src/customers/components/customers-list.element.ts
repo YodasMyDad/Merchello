@@ -9,6 +9,7 @@ import type { CustomerListItemDto, CustomerListParams } from "@customers/types/c
 import type { PaginationState, PageChangeEventDetail } from "@shared/types/pagination.types.js";
 import { MerchelloApi } from "@api/merchello-api.js";
 import { getStoreSettings } from "@api/store-settings.js";
+import { formatShortDate } from "@shared/utils/formatting.js";
 import { MERCHELLO_CUSTOMER_EDIT_MODAL } from "@customers/modals/customer-edit-modal.token.js";
 import { MERCHELLO_CUSTOMER_ORDERS_MODAL } from "@orders/modals/customer-orders-modal.token.js";
 import "@shared/components/pagination.element.js";
@@ -169,15 +170,6 @@ export class MerchelloCustomersListElement extends UmbElementMixin(LitElement) {
     }
   }
 
-  private _formatDate(dateString: string): string {
-    const date = new Date(dateString);
-    return date.toLocaleDateString(undefined, {
-      year: "numeric",
-      month: "short",
-      day: "numeric",
-    });
-  }
-
   private _getCustomerName(customer: CustomerListItemDto): string {
     const name = [customer.firstName, customer.lastName].filter(Boolean).join(" ");
     return name || "N/A";
@@ -228,7 +220,7 @@ export class MerchelloCustomersListElement extends UmbElementMixin(LitElement) {
         <div class="filters-top">
           <div class="search-box">
             <uui-input
-              type="text"
+              type="search"
               placeholder="Search by name or email"
               .value=${this._searchTerm}
               @input=${this._handleSearchInput}
@@ -260,19 +252,18 @@ export class MerchelloCustomersListElement extends UmbElementMixin(LitElement) {
       <uui-table-row>
         <uui-table-cell>
           <div class="customer-info">
-            <uui-button
+            <button
+              type="button"
               class="customer-name-link"
-              look="placeholder"
-              compact
-              label=${`Edit ${customerName}`}
+              aria-label=${`Edit ${customerName}`}
               @click=${() => this._handleEditCustomer(customer)}>
               ${customerName}
-            </uui-button>
+            </button>
           </div>
         </uui-table-cell>
         <uui-table-cell>${customer.email}</uui-table-cell>
         <uui-table-cell class="center">${customer.orderCount}</uui-table-cell>
-        <uui-table-cell>${this._formatDate(customer.dateCreated)}</uui-table-cell>
+        <uui-table-cell>${formatShortDate(customer.dateCreated)}</uui-table-cell>
         <uui-table-cell>
           <div class="actions-cell">
             <uui-button
@@ -367,7 +358,6 @@ export class MerchelloCustomersListElement extends UmbElementMixin(LitElement) {
         background: var(--uui-color-surface);
         border: 1px solid var(--uui-color-border);
         border-radius: var(--uui-border-radius);
-        margin-bottom: var(--uui-size-space-4);
       }
 
       .customers-table {
@@ -391,10 +381,25 @@ export class MerchelloCustomersListElement extends UmbElementMixin(LitElement) {
       }
 
       .customer-name-link {
-        justify-content: flex-start;
+        background: none;
+        border: none;
         padding: 0;
+        font: inherit;
         font-weight: 500;
         color: var(--uui-color-interactive);
+        cursor: pointer;
+        text-align: left;
+        align-self: flex-start;
+      }
+
+      .customer-name-link:hover {
+        text-decoration: underline;
+      }
+
+      .customer-name-link:focus-visible {
+        outline: 2px solid var(--uui-color-focus);
+        outline-offset: 2px;
+        border-radius: var(--uui-border-radius);
       }
 
       .actions-header {

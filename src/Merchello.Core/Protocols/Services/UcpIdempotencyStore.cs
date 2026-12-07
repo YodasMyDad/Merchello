@@ -202,22 +202,40 @@ public class UcpIdempotencyStore(
 
     public async Task<int> PruneExpiredAsync(CancellationToken ct = default)
     {
+        const int deleteChunkSize = 500;
         var now = DateTimeOffset.UtcNow;
 
         using var scope = efCoreScopeProvider.CreateScope();
         var deleted = await scope.ExecuteWithContextAsync(async db =>
         {
-            // Filter DateTimeOffset in memory for SQLite provider compatibility
-            var all = await db.ProtocolIdempotencyRecords.ToListAsync(ct);
-            var expired = all.Where(x => x.ExpiresAtUtc <= now).ToList();
-            if (expired.Count == 0)
+            // Project only Id + ExpiresAtUtc without tracking (skips ResponseBodyJson payloads),
+            // filter DateTimeOffset in memory for SQLite provider compatibility,
+            // and delete in 500-ID chunks via ExecuteDeleteAsync.
+            var candidates = await db.ProtocolIdempotencyRecords
+                .AsNoTracking()
+                .Select(x => new { x.Id, x.ExpiresAtUtc })
+                .ToListAsync(ct);
+
+            var expiredIds = candidates
+                .Where(x => x.ExpiresAtUtc <= now)
+                .Select(x => x.Id)
+                .ToList();
+
+            if (expiredIds.Count == 0)
             {
                 return 0;
             }
 
-            db.ProtocolIdempotencyRecords.RemoveRange(expired);
-            await db.SaveChangesAsync(ct);
-            return expired.Count;
+            var totalDeleted = 0;
+            foreach (var chunk in expiredIds.Chunk(deleteChunkSize))
+            {
+                var ids = chunk.ToList();
+                totalDeleted += await db.ProtocolIdempotencyRecords
+                    .Where(x => ids.Contains(x.Id))
+                    .ExecuteDeleteAsync(ct);
+            }
+
+            return totalDeleted;
         });
         scope.Complete();
         return deleted;

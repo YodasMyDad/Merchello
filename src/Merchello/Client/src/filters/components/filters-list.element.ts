@@ -437,9 +437,12 @@ export class MerchelloFiltersListElement extends UmbElementMixin(LitElement) {
 
   private _renderErrorState(): unknown {
     return html`
-      <div class="error-banner">
+      <div class="error-banner" role="alert">
         <uui-icon name="icon-alert"></uui-icon>
         <span>${this._errorMessage}</span>
+        <uui-button look="secondary" label="Retry loading filter groups" @click=${() => this._loadFilterGroups()}>
+          Retry
+        </uui-button>
       </div>
     `;
   }
@@ -451,11 +454,6 @@ export class MerchelloFiltersListElement extends UmbElementMixin(LitElement) {
         headline="No filter groups configured"
         message="Create filter groups to organize product attributes like Color, Size, or Material. Then add filter values that can be assigned to products.">
       </merchello-empty-state>
-      <div class="empty-action">
-        <uui-button look="primary" color="positive" label="Add filter group" @click=${this._handleAddFilterGroup}>
-          Add Filter Group
-        </uui-button>
-      </div>
     `;
   }
 
@@ -465,12 +463,10 @@ export class MerchelloFiltersListElement extends UmbElementMixin(LitElement) {
         icon="icon-search"
         headline="No filters match your search"
         message="Try a different search term or clear the search to view all filter groups.">
-      </merchello-empty-state>
-      <div class="empty-action">
-        <uui-button look="secondary" label="Clear search" @click=${this._clearSearch}>
+        <uui-button slot="actions" look="secondary" label="Clear search" @click=${this._clearSearch}>
           Clear search
         </uui-button>
-      </div>
+      </merchello-empty-state>
     `;
   }
 
@@ -705,7 +701,6 @@ export class MerchelloFiltersListElement extends UmbElementMixin(LitElement) {
       background: var(--uui-color-surface-alt);
       border: 1px solid var(--uui-color-border);
       border-radius: var(--uui-border-radius);
-      margin-bottom: var(--uui-size-space-4);
       font-size: 0.875rem;
       color: var(--uui-color-text-alt);
     }
@@ -917,17 +912,15 @@ export class MerchelloFiltersListElement extends UmbElementMixin(LitElement) {
       display: flex;
       gap: var(--uui-size-space-3);
       align-items: center;
+      flex-wrap: wrap;
       padding: var(--uui-size-space-4);
       background: var(--uui-color-danger-standalone);
       color: var(--uui-color-danger-contrast);
       border-radius: var(--uui-border-radius);
-      margin-bottom: var(--uui-size-space-4);
     }
 
-    .empty-action {
-      display: flex;
-      justify-content: center;
-      margin-top: var(--uui-size-space-4);
+    .error-banner span {
+      flex: 1;
     }
   `,
   ];

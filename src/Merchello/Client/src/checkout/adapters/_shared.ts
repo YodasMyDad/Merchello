@@ -167,6 +167,56 @@ export function resolveAbsoluteCheckoutApiUrl(path: string): string {
   return new URL(resolved, window.location.origin).toString();
 }
 
+export interface ParsedJsonResponse<T> {
+  ok: boolean;
+  status: number;
+  data: T | null;
+  errorMessage?: string;
+}
+
+export async function parseJsonResponse<T>(
+  response: Response,
+  fallbackError: string,
+): Promise<ParsedJsonResponse<T>> {
+  let data: T | null = null;
+  try {
+    data = (await response.json()) as T;
+  } catch {
+    data = null;
+  }
+
+  if (!response.ok) {
+    const record = data && typeof data === "object" ? (data as Record<string, unknown>) : null;
+    const errorMessage =
+      (typeof record?.errorMessage === "string" && record.errorMessage.trim()) ||
+      (typeof record?.message === "string" && record.message.trim()) ||
+      (typeof record?.detail === "string" && record.detail.trim()) ||
+      (typeof record?.title === "string" && record.title.trim()) ||
+      fallbackError;
+    return {
+      ok: false,
+      status: response.status,
+      data,
+      errorMessage,
+    };
+  }
+
+  if (data === null) {
+    return {
+      ok: false,
+      status: response.status,
+      data: null,
+      errorMessage: fallbackError,
+    };
+  }
+
+  return {
+    ok: true,
+    status: response.status,
+    data,
+  };
+}
+
 export async function requestExpressQuote(
   request: ExpressQuoteRequestDto,
   checkout?: ExpressHostApi,
@@ -181,12 +231,16 @@ export async function requestExpressQuote(
     body: JSON.stringify(request),
   });
 
-  if (!response.ok) {
-    const errorData = (await response.json().catch(() => null)) as { errorMessage?: string; message?: string } | null;
+  const parsed = await parseJsonResponse<ExpressQuoteResponseDto>(
+    response,
+    "Unable to calculate shipping for this address.",
+  );
+
+  if (!parsed.ok || !parsed.data) {
     return {
       success: false,
       isShippable: false,
-      errorMessage: errorData?.errorMessage || errorData?.message || "Unable to calculate shipping for this address.",
+      errorMessage: parsed.errorMessage || "Unable to calculate shipping for this address.",
       errorCode: "QUOTE_FAILED",
       currencyCode: "USD",
       decimalPlaces: 2,
@@ -201,7 +255,7 @@ export async function requestExpressQuote(
     };
   }
 
-  return (await response.json()) as ExpressQuoteResponseDto;
+  return parsed.data;
 }
 
 export function getVaultSettings(): VaultSettings {

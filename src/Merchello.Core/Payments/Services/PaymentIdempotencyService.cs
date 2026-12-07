@@ -62,6 +62,7 @@ public class PaymentIdempotencyService(
         return new PaymentResult
         {
             Success = payment.PaymentSuccess,
+            InvoiceId = payment.InvoiceId,
             TransactionId = payment.TransactionId,
             Amount = payment.Amount,
             Status = payment.PaymentSuccess ? PaymentResultStatus.Completed : PaymentResultStatus.Failed,
@@ -108,6 +109,8 @@ public class PaymentIdempotencyService(
         return new RefundResult
         {
             Success = payment.PaymentSuccess,
+            ParentPaymentId = payment.ParentPaymentId,
+            InvoiceId = payment.InvoiceId,
             RefundTransactionId = payment.TransactionId,
             AmountRefunded = Math.Abs(payment.Amount)
         };

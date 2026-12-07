@@ -3,6 +3,7 @@ using Merchello.Core.Actions.Interfaces;
 using Merchello.Core.AddressLookup.Providers.Interfaces;
 using Merchello.Core.Checkout.Strategies.Interfaces;
 using Merchello.Core.Data;
+using Merchello.Core.DataSync.Adapters.Interfaces;
 using Merchello.Core.Email.Interfaces;
 using Merchello.Core.ExchangeRates.Providers.Interfaces;
 using Merchello.Core.Fulfilment.Providers.Interfaces;
@@ -88,6 +89,7 @@ public static class Startup
         var productFeedResolverType = typeof(IProductFeedValueResolver);
         var healthCheckType = typeof(IHealthCheck);
         var merchelloActionType = typeof(IMerchelloAction);
+        var importSourceAdapterType = typeof(IImportSourceAdapter);
 
         HashSet<Assembly> discoveredAssemblies = [];
 
@@ -119,7 +121,8 @@ public static class Startup
                      commerceProtocolAdapterType.IsAssignableFrom(t) ||
                      productFeedResolverType.IsAssignableFrom(t) ||
                      healthCheckType.IsAssignableFrom(t) ||
-                     merchelloActionType.IsAssignableFrom(t)));
+                     merchelloActionType.IsAssignableFrom(t) ||
+                     importSourceAdapterType.IsAssignableFrom(t)));
 
                 if (hasProviders)
                 {

@@ -305,7 +305,9 @@ export class MerchelloAbandonedCheckoutDetailModalElement extends UmbModalBaseEl
             `,
           )}
           <uui-table-row class="total-row">
-            <uui-table-cell colspan="3" style="text-align:right;font-weight:600">Total:</uui-table-cell>
+            <uui-table-cell></uui-table-cell>
+            <uui-table-cell></uui-table-cell>
+            <uui-table-cell style="text-align:right;font-weight:600">Total:</uui-table-cell>
             <uui-table-cell style="text-align:right;font-weight:600">${this._detail.formattedTotal}</uui-table-cell>
           </uui-table-row>
         </uui-table>

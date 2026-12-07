@@ -23,9 +23,10 @@ public class DiscountsApiController(
     IOptions<MerchelloSettings> merchelloSettings,
     IMerchelloStoreSettingsService? storeSettingsService = null) : MerchelloApiControllerBase
 {
-    private string GetStoreCurrencyCode() =>
-        storeSettingsService?.GetRuntimeSettings().Merchello.StoreCurrencyCode
-        ?? merchelloSettings.Value.StoreCurrencyCode;
+    private async Task<string> GetStoreCurrencyCodeAsync(CancellationToken ct) =>
+        storeSettingsService != null
+            ? (await storeSettingsService.GetRuntimeSettingsAsync(ct)).Merchello.StoreCurrencyCode
+            : merchelloSettings.Value.StoreCurrencyCode;
     #region Discount CRUD
 
     /// <summary>
@@ -61,10 +62,11 @@ public class DiscountsApiController(
         // Get usage counts for all discounts on this page in a single query
         var discountIds = result.Items.Select(d => d.Id).ToList();
         var usageCounts = await discountService.GetUsageCountsAsync(discountIds, ct);
+        var storeCurrencyCode = await GetStoreCurrencyCodeAsync(ct);
 
         return new DiscountPageDto
         {
-            Items = result.Items.Select(d => MapToListItemDto(d, usageCounts.GetValueOrDefault(d.Id, 0))).ToList(),
+            Items = result.Items.Select(d => MapToListItemDto(d, usageCounts.GetValueOrDefault(d.Id, 0), storeCurrencyCode)).ToList(),
             Page = result.PageIndex,
             PageSize = pageSize,
             TotalItems = result.TotalItems,
@@ -282,7 +284,8 @@ public class DiscountsApiController(
     private async Task<DiscountDetailDto> BuildDiscountDetailAsync(Discount discount, CancellationToken ct)
     {
         var usageCount = await discountService.GetUsageCountAsync(discount.Id, ct);
-        var dto = MapToDetailDto(discount, usageCount);
+        var storeCurrencyCode = await GetStoreCurrencyCodeAsync(ct);
+        var dto = MapToDetailDto(discount, usageCount, storeCurrencyCode);
         await ruleNameResolver.ResolveTargetRuleNamesAsync(dto.TargetRules, ct);
         await ruleNameResolver.ResolveEligibilityRuleNamesAsync(dto.EligibilityRules, ct);
         await ruleNameResolver.ResolveBuyXGetYTargetNamesAsync(dto.BuyXGetYConfig, ct);
@@ -302,7 +305,7 @@ public class DiscountsApiController(
         }
     }
 
-    private DiscountListItemDto MapToListItemDto(Discount discount, int usageCount)
+    private DiscountListItemDto MapToListItemDto(Discount discount, int usageCount, string storeCurrencyCode)
     {
         return new DiscountListItemDto
         {
@@ -319,7 +322,7 @@ public class DiscountsApiController(
             Method = discount.Method,
             ValueType = discount.ValueType,
             Value = discount.Value,
-            FormattedValue = discount.GetFormattedValue(currencyService, GetStoreCurrencyCode()),
+            FormattedValue = discount.GetFormattedValue(currencyService, storeCurrencyCode),
             StartsAt = discount.StartsAt,
             EndsAt = discount.EndsAt,
             CurrentUsageCount = usageCount,
@@ -332,7 +335,7 @@ public class DiscountsApiController(
         };
     }
 
-    private DiscountDetailDto MapToDetailDto(Discount discount, int usageCount)
+    private DiscountDetailDto MapToDetailDto(Discount discount, int usageCount, string storeCurrencyCode)
     {
         return new DiscountDetailDto
         {
@@ -350,7 +353,7 @@ public class DiscountsApiController(
             Code = discount.Code,
             ValueType = discount.ValueType,
             Value = discount.Value,
-            FormattedValue = discount.GetFormattedValue(currencyService, GetStoreCurrencyCode()),
+            FormattedValue = discount.GetFormattedValue(currencyService, storeCurrencyCode),
             StartsAt = discount.StartsAt,
             EndsAt = discount.EndsAt,
             Timezone = discount.Timezone,

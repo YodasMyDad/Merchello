@@ -1454,7 +1454,7 @@ export class MerchelloProductDetailElement extends UmbElementMixin(LitElement) {
                 href="${this._routerPath}/tab/variants"
                 ?active=${activeTab === "variants"}>
                 Variants (${variantCount})
-                ${variantsHint ? html`<uui-badge slot="extra" color="warning">!</uui-badge>` : nothing}
+                ${variantsHint ? html`<uui-badge slot="extra" class="tab-warning-badge" color="warning">!</uui-badge>` : nothing}
               </uui-tab>
             `
           : nothing}
@@ -1465,7 +1465,7 @@ export class MerchelloProductDetailElement extends UmbElementMixin(LitElement) {
           href="${this._routerPath}/tab/options"
           ?active=${activeTab === "options"}>
           Options (${optionCount})
-          ${optionsHint ? html`<uui-badge slot="extra" color="warning">!</uui-badge>` : nothing}
+          ${optionsHint ? html`<uui-badge slot="extra" class="tab-warning-badge" color="warning">!</uui-badge>` : nothing}
         </uui-tab>
 
         ${isSingleVariant
@@ -1714,7 +1714,7 @@ export class MerchelloProductDetailElement extends UmbElementMixin(LitElement) {
     const warnings: string[] = [];
     if (summary.selectedNeedsSetupCount > 0) {
       warnings.push(
-        `${summary.selectedNeedsSetupCount} selected warehouse${summary.selectedNeedsSetupCount === 1 ? "" : "s"} are missing regions or shipping options`
+        `${summary.selectedNeedsSetupCount} selected warehouse${summary.selectedNeedsSetupCount === 1 ? " is" : "s are"} missing regions or shipping options`
       );
     }
     if (summary.missingSelectedIdsCount > 0) {
@@ -2290,6 +2290,25 @@ export class MerchelloProductDetailElement extends UmbElementMixin(LitElement) {
     `;
   }
 
+  private _formatOptionUiAlias(alias: string): string {
+    switch (alias.toLowerCase()) {
+      case "colour":
+      case "color":
+        return "Colour";
+      case "dropdown":
+        return "Dropdown";
+      case "radiobutton":
+      case "radio":
+        return "Radio Buttons";
+      case "checkbox":
+        return "Checkboxes";
+      case "image":
+        return "Image";
+      default:
+        return alias.charAt(0).toUpperCase() + alias.slice(1);
+    }
+  }
+
   private _renderOptionCard(option: ProductOptionDto): unknown {
     return html`
       <uui-box class="option-card" data-option-id=${option.id}>
@@ -2307,14 +2326,14 @@ export class MerchelloProductDetailElement extends UmbElementMixin(LitElement) {
               ? html` <span class="badge badge-default">${option.isRequired ? "Required" : "Optional"}</span> `
               : nothing}
             ${option.optionUiAlias
-              ? html` <span class="badge badge-default">${option.optionUiAlias}</span> `
+              ? html` <span class="badge badge-default">${this._formatOptionUiAlias(option.optionUiAlias)}</span> `
               : nothing}
           </div>
           <div class="option-actions">
-            <uui-button compact look="secondary" @click=${() => this._editOption(option)} label="Edit option" aria-label="Edit ${option.name}">
+            <uui-button compact look="secondary" @click=${() => this._editOption(option)} label=${`Edit ${option.name}`}>
               <uui-icon name="icon-edit"></uui-icon>
             </uui-button>
-            <uui-button compact look="primary" color="danger" @click=${() => this._deleteOption(option.id)} label="Delete option" aria-label="Delete ${option.name}">
+            <uui-button compact look="secondary" color="danger" @click=${() => this._deleteOption(option.id)} label=${`Delete ${option.name}`}>
               <uui-icon name="icon-trash"></uui-icon>
             </uui-button>
           </div>
@@ -2589,10 +2608,11 @@ export class MerchelloProductDetailElement extends UmbElementMixin(LitElement) {
 
     // Removing all variant options (collapse to single variant)
     if (currentVariantCount > 1 && variantOptions.length === 0) {
+      const removedVariantCount = currentVariantCount - 1;
       const modalContext = this.#modalManager?.open(this, UMB_CONFIRM_MODAL, {
         data: {
           headline: "Remove Variant Options",
-          content: `Removing all variant options will collapse this product to a single variant. Current variants: ${currentVariantCount}. After save: 1 variant (default only). ${currentVariantCount - 1} variants will be DELETED. Only the default variant will be kept.`,
+          content: `Removing all variant options will collapse this product to a single variant. Current variants: ${currentVariantCount}. After save: 1 variant (default only). ${removedVariantCount} ${removedVariantCount === 1 ? "variant" : "variants"} will be deleted. Only the default variant will be kept.`,
           confirmLabel: "Continue",
           color: "danger",
         },
@@ -2984,6 +3004,11 @@ export class MerchelloProductDetailElement extends UmbElementMixin(LitElement) {
         gap: var(--uui-size-space-2);
       }
 
+      .tab-warning-badge {
+        --uui-color-warning: var(--merchello-color-warning-status-background, #8a6500);
+        --uui-color-warning-contrast: #fff;
+      }
+
       /* Tab content */
       .tab-content {
         display: flex;
@@ -2996,13 +3021,14 @@ export class MerchelloProductDetailElement extends UmbElementMixin(LitElement) {
         gap: var(--uui-size-space-3);
         padding: var(--uui-size-space-3);
         margin-top: var(--uui-size-space-3);
-        border: 1px solid var(--uui-color-warning);
+        border: 1px solid var(--merchello-color-warning-status-background, #8a6500);
+        border-left: 4px solid var(--merchello-color-warning-status-background, #8a6500);
         border-radius: var(--uui-border-radius);
-        background: color-mix(in srgb, var(--uui-color-warning) 8%, var(--uui-color-surface));
+        background: color-mix(in srgb, var(--uui-color-warning) 14%, var(--uui-color-surface));
       }
 
       .warehouse-setup-warning-banner uui-icon {
-        color: var(--uui-color-warning-emphasis);
+        color: var(--merchello-color-warning-status-background, #8a6500);
         flex-shrink: 0;
       }
 
@@ -3031,8 +3057,8 @@ export class MerchelloProductDetailElement extends UmbElementMixin(LitElement) {
 
       /* Info and error banners */
       .error-box {
-        background: var(--uui-color-danger-surface);
-        border-left: 3px solid var(--uui-color-danger);
+        background: color-mix(in srgb, var(--uui-color-danger) 10%, var(--uui-color-surface));
+        border-left: 4px solid var(--uui-color-danger);
       }
 
       .info-banner {
@@ -3041,8 +3067,12 @@ export class MerchelloProductDetailElement extends UmbElementMixin(LitElement) {
       }
 
       .info-banner.warning {
-        background: var(--uui-color-warning-surface);
-        border-left-color: var(--uui-color-warning);
+        background: color-mix(in srgb, var(--uui-color-warning) 14%, var(--uui-color-surface));
+        border-left: 4px solid var(--merchello-color-warning-status-background, #8a6500);
+      }
+
+      .info-banner.warning uui-icon {
+        color: var(--merchello-color-warning-status-background, #8a6500);
       }
 
       .info-content {
@@ -3086,6 +3116,10 @@ export class MerchelloProductDetailElement extends UmbElementMixin(LitElement) {
       .section-header h3 {
         margin: 0;
         font-size: 1.25rem;
+      }
+
+      .section-header uui-button uui-icon {
+        margin-right: var(--uui-size-space-1);
       }
 
       .option-count {
@@ -3145,6 +3179,7 @@ export class MerchelloProductDetailElement extends UmbElementMixin(LitElement) {
 
       .option-card {
         background: var(--uui-color-surface);
+        --uui-box-default-padding: 0;
       }
 
       .option-card.--umb-sorter-placeholder {
@@ -3165,7 +3200,8 @@ export class MerchelloProductDetailElement extends UmbElementMixin(LitElement) {
         display: flex;
         justify-content: space-between;
         align-items: center;
-        padding: var(--uui-size-space-3);
+        gap: var(--uui-size-space-3);
+        padding: var(--uui-size-space-4);
         border-bottom: 1px solid var(--uui-color-border);
       }
 
@@ -3181,14 +3217,15 @@ export class MerchelloProductDetailElement extends UmbElementMixin(LitElement) {
       .option-actions {
         display: flex;
         gap: var(--uui-size-space-2);
+        flex-shrink: 0;
       }
 
       .option-values {
         display: flex;
         flex-wrap: wrap;
         gap: var(--uui-size-space-2);
-        padding: var(--uui-size-space-3);
-        min-height: 60px;
+        padding: var(--uui-size-space-4);
+        min-height: 44px;
         align-items: center;
       }
 
@@ -3339,7 +3376,7 @@ export class MerchelloProductDetailElement extends UmbElementMixin(LitElement) {
       }
 
       .google-preview-stats .stat-warning {
-        color: var(--uui-color-warning);
+        color: var(--merchello-color-warning-status-background, #8a6500);
       }
 
       /* Element Type content styling */

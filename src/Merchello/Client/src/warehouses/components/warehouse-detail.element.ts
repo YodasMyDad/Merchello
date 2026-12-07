@@ -27,6 +27,7 @@ import { badgeStyles } from "@shared/styles/badge.styles.js";
 import { formatCurrency } from "@shared/utils/formatting.js";
 import { getCurrencySymbol } from "@api/store-settings.js";
 import type { AddressDto, SelectOption } from "@shared/types/index.js";
+import type { PaginationState, PageChangeEventDetail } from "@shared/types/pagination.types.js";
 import "@products/components/product-table.element.js";
 import "@shared/components/pagination.element.js";
 
@@ -53,6 +54,7 @@ export class MerchelloWarehouseDetailElement extends UmbElementMixin(LitElement)
   @state() private _warehouse: WarehouseDetailDto | null = null;
   @state() private _isLoading = true;
   @state() private _isSaving = false;
+  @state() private _hasAttemptedSave = false;
   @state() private _errorMessage: string | null = null;
 
   // Tab routing state
@@ -72,6 +74,7 @@ export class MerchelloWarehouseDetailElement extends UmbElementMixin(LitElement)
   // Products tab state
   @state() private _warehouseProducts: ProductListItemDto[] = [];
   @state() private _productsPage = 1;
+  private readonly _productsPageSize = 20;
   @state() private _productsTotalPages = 0;
   @state() private _productsTotalItems = 0;
   @state() private _productsSearch = "";
@@ -92,9 +95,13 @@ export class MerchelloWarehouseDetailElement extends UmbElementMixin(LitElement)
       this.#workspaceContext = context as MerchelloWarehousesWorkspaceContext;
       if (this.#workspaceContext) {
         this.observe(this.#workspaceContext.warehouse, (warehouse) => {
+          const previousId = this._warehouse?.id;
           this._warehouse = warehouse ?? null;
           if (warehouse) {
             this._formData = { ...warehouse };
+            if (warehouse.id !== previousId) {
+              this._hasAttemptedSave = false;
+            }
           }
           this._isLoading = !warehouse;
         }, '_warehouse');
@@ -136,6 +143,7 @@ export class MerchelloWarehouseDetailElement extends UmbElementMixin(LitElement)
       { path: "tab/options", component: stubComponent },
       { path: "tab/products", component: stubComponent },
       { path: "", redirectTo: "tab/general" },
+      { path: "**", redirectTo: "tab/general" },
     ];
   }
 
@@ -286,6 +294,7 @@ export class MerchelloWarehouseDetailElement extends UmbElementMixin(LitElement)
   }
 
   private async _handleSave(): Promise<void> {
+    this._hasAttemptedSave = true;
     this._isSaving = true;
     this._errorMessage = null;
 
@@ -313,6 +322,7 @@ export class MerchelloWarehouseDetailElement extends UmbElementMixin(LitElement)
         }
 
         if (data) {
+          this._hasAttemptedSave = false;
           // Update context and navigate to edit route using SPA navigation
           this.#workspaceContext?.updateWarehouse(data);
           replaceToWarehouseDetail(data.id);
@@ -343,6 +353,7 @@ export class MerchelloWarehouseDetailElement extends UmbElementMixin(LitElement)
         }
 
         if (data) {
+          this._hasAttemptedSave = false;
           this.#workspaceContext?.updateWarehouse(data);
           this.#notificationContext?.peek("positive", {
             data: { headline: "Changes saved", message: "The warehouse has been updated successfully" }
@@ -525,7 +536,7 @@ export class MerchelloWarehouseDetailElement extends UmbElementMixin(LitElement)
     const { data, error } = await MerchelloApi.getWarehouseProducts(
       this._warehouse.id,
       this._productsPage,
-      20,
+      this._productsPageSize,
       this._productsSearch || undefined
     );
 
@@ -564,9 +575,24 @@ export class MerchelloWarehouseDetailElement extends UmbElementMixin(LitElement)
     }, 300);
   }
 
-  private _handleProductsPageChange(e: CustomEvent<{ page: number }>): void {
+  private _handleProductsPageChange(e: CustomEvent<PageChangeEventDetail>): void {
     this._productsPage = e.detail.page;
     this._loadWarehouseProducts();
+  }
+
+  private _getProductsPaginationState(): PaginationState {
+    return {
+      page: this._productsPage,
+      pageSize: this._productsPageSize,
+      totalItems: this._productsTotalItems,
+      totalPages: this._productsTotalPages,
+    };
+  }
+
+  private _handleOptionRowKeydown(e: KeyboardEvent, option: ShippingOptionDto): void {
+    if (e.key !== "Enter" && e.key !== " ") return;
+    e.preventDefault();
+    this._openShippingOptionModal(option);
   }
 
   private _handleProductSelectionChange(e: CustomEvent<ProductSelectionChangeEventDetail>): void {
@@ -610,7 +636,10 @@ export class MerchelloWarehouseDetailElement extends UmbElementMixin(LitElement)
       }
 
       this.#notificationContext?.peek("positive", {
-        data: { headline: "Products added", message: `${productRootIds.length} product(s) added to warehouse` }
+        data: {
+          headline: "Products added",
+          message: `${productRootIds.length} product${productRootIds.length === 1 ? "" : "s"} added to warehouse`,
+        },
       });
 
       // Reload products list
@@ -625,7 +654,7 @@ export class MerchelloWarehouseDetailElement extends UmbElementMixin(LitElement)
     const modalContext = this.#modalManager?.open(this, UMB_CONFIRM_MODAL, {
       data: {
         headline: "Remove Products",
-        content: `Remove ${this._selectedProductIds.length} product(s) from this warehouse. Stock records for these products at this warehouse will also be removed.`,
+        content: `Remove ${this._selectedProductIds.length} product${this._selectedProductIds.length === 1 ? "" : "s"} from this warehouse? Stock records for ${this._selectedProductIds.length === 1 ? "this product" : "these products"} at this warehouse will also be removed.`,
         confirmLabel: "Remove",
         color: "danger",
       },
@@ -657,7 +686,10 @@ export class MerchelloWarehouseDetailElement extends UmbElementMixin(LitElement)
     }
 
     this.#notificationContext?.peek("positive", {
-      data: { headline: "Products removed", message: `${this._selectedProductIds.length} product(s) removed from warehouse` }
+      data: {
+        headline: "Products removed",
+        message: `${this._selectedProductIds.length} product${this._selectedProductIds.length === 1 ? "" : "s"} removed from warehouse`,
+      },
     });
 
     // Clear selection and reload
@@ -681,10 +713,10 @@ export class MerchelloWarehouseDetailElement extends UmbElementMixin(LitElement)
   }
 
   private _renderGeneralTab(): unknown {
-    const isAddressOneInvalid = this._isFieldEmpty(this._formData.address?.addressOne);
-    const isTownCityInvalid = this._isFieldEmpty(this._formData.address?.townCity);
-    const isPostalCodeInvalid = this._isFieldEmpty(this._formData.address?.postalCode);
-    const isCountryInvalid = this._isFieldEmpty(this._formData.address?.countryCode);
+    const isAddressOneInvalid = this._hasAttemptedSave && this._isFieldEmpty(this._formData.address?.addressOne);
+    const isTownCityInvalid = this._hasAttemptedSave && this._isFieldEmpty(this._formData.address?.townCity);
+    const isPostalCodeInvalid = this._hasAttemptedSave && this._isFieldEmpty(this._formData.address?.postalCode);
+    const isCountryInvalid = this._hasAttemptedSave && this._isFieldEmpty(this._formData.address?.countryCode);
 
     return html`
       <div class="tab-content">
@@ -885,6 +917,7 @@ export class MerchelloWarehouseDetailElement extends UmbElementMixin(LitElement)
   }
 
   private _renderValidationSummary(): unknown {
+    if (!this._hasAttemptedSave) return nothing;
     const issues: string[] = [];
 
     if (this._isFieldEmpty(this._formData.name)) {
@@ -981,10 +1014,11 @@ export class MerchelloWarehouseDetailElement extends UmbElementMixin(LitElement)
 
   private _renderRegionRow(region: ServiceRegionDto): unknown {
     const isDeleting = this._isDeletingRegion === region.id;
+    const regionLabel = region.regionDisplay || `${region.regionCode || ""} ${region.countryCode}`.trim();
 
     return html`
       <uui-table-row class="${region.isExcluded ? "excluded-row" : ""}">
-        <uui-table-cell>${region.regionDisplay || `${region.regionCode || ""} ${region.countryCode}`}</uui-table-cell>
+        <uui-table-cell>${regionLabel}</uui-table-cell>
         <uui-table-cell>
           <span class="badge ${region.isExcluded ? "badge-danger" : "badge-positive"}">
             ${region.isExcluded ? "Exclude" : "Include"}
@@ -994,15 +1028,15 @@ export class MerchelloWarehouseDetailElement extends UmbElementMixin(LitElement)
           <uui-button
             look="secondary"
             compact
-            label="Edit"
+            label=${`Edit ${regionLabel}`}
             @click=${() => this._openServiceRegionModal(region)}>
             <uui-icon name="icon-edit"></uui-icon>
           </uui-button>
           <uui-button
-            look="primary"
+            look="secondary"
             color="danger"
             compact
-            label="Delete"
+            label=${`Delete ${regionLabel}`}
             ?disabled=${isDeleting}
             @click=${(e: Event) => this._handleDeleteRegion(e, region)}>
             <uui-icon name="${isDeleting ? "icon-hourglass" : "icon-trash"}"></uui-icon>
@@ -1103,7 +1137,7 @@ export class MerchelloWarehouseDetailElement extends UmbElementMixin(LitElement)
     const deliveryTime = option.isNextDay
       ? "Next Day"
       : option.daysFrom === option.daysTo
-        ? `${option.daysFrom} days`
+        ? `${option.daysFrom} ${option.daysFrom === 1 ? "day" : "days"}`
         : `${option.daysFrom}-${option.daysTo} days`;
 
     // Display cost info - for live rate providers show "Live Rates", otherwise show fixed cost or location-based
@@ -1113,13 +1147,19 @@ export class MerchelloWarehouseDetailElement extends UmbElementMixin(LitElement)
     } else if (option.fixedCost != null) {
       costDisplay = formatCurrency(option.fixedCost);
     } else if (option.costCount > 0) {
-      costDisplay = `${option.costCount} location(s)`;
+      costDisplay = `${option.costCount} ${option.costCount === 1 ? "location" : "locations"}`;
     } else {
       costDisplay = "-";
     }
 
+    const optionLabel = option.name || "Unnamed";
+
     return html`
-      <uui-table-row class="clickable" @click=${() => this._openShippingOptionModal(option)}>
+      <uui-table-row
+        class="clickable"
+        tabindex="0"
+        @click=${() => this._openShippingOptionModal(option)}
+        @keydown=${(e: KeyboardEvent) => this._handleOptionRowKeydown(e, option)}>
         <uui-table-cell>
           <span class="badge ${isLiveRates ? "badge-live" : "badge-default"}">
             ${option.providerDisplayName || option.providerKey || "Flat Rate"}
@@ -1127,7 +1167,7 @@ export class MerchelloWarehouseDetailElement extends UmbElementMixin(LitElement)
           ${option.serviceType ? html`<span class="service-type">${option.serviceType}</span>` : nothing}
         </uui-table-cell>
         <uui-table-cell>
-          <span class="option-name">${option.name || "Unnamed"}</span>
+          <span class="option-name">${optionLabel}</span>
         </uui-table-cell>
         <uui-table-cell>${deliveryTime}</uui-table-cell>
         <uui-table-cell>${costDisplay}</uui-table-cell>
@@ -1140,15 +1180,15 @@ export class MerchelloWarehouseDetailElement extends UmbElementMixin(LitElement)
           <uui-button
             look="secondary"
             compact
-            label="Edit"
+            label=${`Edit ${optionLabel}`}
             @click=${() => this._openShippingOptionModal(option)}>
             <uui-icon name="icon-edit"></uui-icon>
           </uui-button>
           <uui-button
-            look="primary"
+            look="secondary"
             color="danger"
             compact
-            label="Delete"
+            label=${`Delete ${optionLabel}`}
             ?disabled=${isDeleting}
             @click=${(e: Event) => this._handleDeleteOption(e, option)}>
             <uui-icon name="${isDeleting ? "icon-hourglass" : "icon-trash"}"></uui-icon>
@@ -1231,8 +1271,8 @@ export class MerchelloWarehouseDetailElement extends UmbElementMixin(LitElement)
                 ${this._productsTotalPages > 1
                   ? html`
                       <merchello-pagination
-                        .currentPage=${this._productsPage}
-                        .totalPages=${this._productsTotalPages}
+                        .state=${this._getProductsPaginationState()}
+                        .disabled=${this._isLoadingProducts}
                         @page-change=${this._handleProductsPageChange}>
                       </merchello-pagination>
                     `
@@ -1243,12 +1283,6 @@ export class MerchelloWarehouseDetailElement extends UmbElementMixin(LitElement)
                   <div class="empty-state">
                     <uui-icon name="icon-product"></uui-icon>
                     <p>No products assigned to this warehouse</p>
-                    <uui-button
-                      look="primary"
-                      label="Add Products"
-                      @click=${this._handleAddProducts}>
-                      Add Products
-                    </uui-button>
                   </div>
                 `
               : nothing}
@@ -1475,7 +1509,7 @@ export class MerchelloWarehouseDetailElement extends UmbElementMixin(LitElement)
       }
 
       .tab-warning {
-        color: var(--uui-color-warning);
+        color: var(--merchello-color-warning-status-background, #8a6500);
       }
 
       .tab-count {
@@ -1525,13 +1559,16 @@ export class MerchelloWarehouseDetailElement extends UmbElementMixin(LitElement)
         display: flex;
         gap: var(--uui-size-space-3);
         padding: var(--uui-size-space-4);
-        background: var(--uui-color-warning-standalone);
-        color: var(--uui-color-warning-contrast);
+        background: color-mix(in srgb, var(--uui-color-warning) 14%, var(--uui-color-surface));
+        color: var(--uui-color-text);
+        border: 1px solid var(--merchello-color-warning-status-background, #8a6500);
+        border-left: 4px solid var(--merchello-color-warning-status-background, #8a6500);
         border-radius: var(--uui-border-radius);
       }
 
       .validation-summary uui-icon {
         flex-shrink: 0;
+        color: var(--merchello-color-warning-status-background, #8a6500);
       }
 
       .validation-summary ul {
@@ -1555,9 +1592,15 @@ export class MerchelloWarehouseDetailElement extends UmbElementMixin(LitElement)
       }
 
       .info-banner.warning {
-        background: var(--uui-color-warning-standalone);
-        color: var(--uui-color-warning-contrast);
-        border-color: var(--uui-color-warning);
+        background: color-mix(in srgb, var(--uui-color-warning) 14%, var(--uui-color-surface));
+        color: var(--uui-color-text);
+        border-color: var(--merchello-color-warning-status-background, #8a6500);
+        border-left: 4px solid var(--merchello-color-warning-status-background, #8a6500);
+      }
+
+      .info-banner.warning uui-icon {
+        flex-shrink: 0;
+        color: var(--merchello-color-warning-status-background, #8a6500);
       }
 
       .info-banner.info {
@@ -1645,7 +1688,7 @@ export class MerchelloWarehouseDetailElement extends UmbElementMixin(LitElement)
         background: var(--uui-color-surface);
         border: 1px solid var(--uui-color-border);
         border-radius: var(--uui-border-radius);
-        overflow: hidden;
+        overflow-x: auto;
       }
 
       .data-table {
@@ -1656,8 +1699,10 @@ export class MerchelloWarehouseDetailElement extends UmbElementMixin(LitElement)
         cursor: pointer;
       }
 
-      uui-table-row.clickable:hover {
+      uui-table-row.clickable:hover,
+      uui-table-row.clickable:focus-visible {
         background: var(--uui-color-surface-emphasis);
+        outline: none;
       }
 
       uui-table-row.excluded-row {

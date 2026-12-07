@@ -244,6 +244,12 @@ export class MerchelloUpsellsListElement extends UmbElementMixin(LitElement) {
     navigateToUpsellDetail(upsell.id);
   }
 
+  private _handleRowKeydown(e: KeyboardEvent, upsell: UpsellListItemDto): void {
+    if (e.key !== "Enter" && e.key !== " ") return;
+    e.preventDefault();
+    navigateToUpsellDetail(upsell.id);
+  }
+
   private _handleCheckboxChange(upsellId: string, checked: boolean): void {
     const newSet = new Set(this._selectedUpsells);
     if (checked) {
@@ -453,7 +459,7 @@ export class MerchelloUpsellsListElement extends UmbElementMixin(LitElement) {
       <div class="table-container">
         <uui-table>
           <uui-table-head>
-            <uui-table-head-cell style="width: 40px;">
+            <uui-table-head-cell class="checkbox-col">
               <uui-checkbox
                 aria-label="Select all upsells"
                 .checked=${allSelected}
@@ -465,19 +471,21 @@ export class MerchelloUpsellsListElement extends UmbElementMixin(LitElement) {
             <uui-table-head-cell>Status</uui-table-head-cell>
             <uui-table-head-cell>Display</uui-table-head-cell>
             <uui-table-head-cell>Rules</uui-table-head-cell>
-            <uui-table-head-cell style="text-align: right;">Impressions</uui-table-head-cell>
-            <uui-table-head-cell style="text-align: right;">CTR</uui-table-head-cell>
-            <uui-table-head-cell style="text-align: right;">Conversions</uui-table-head-cell>
-            <uui-table-head-cell style="text-align: right;">Revenue</uui-table-head-cell>
+            <uui-table-head-cell class="numeric-col">Impressions</uui-table-head-cell>
+            <uui-table-head-cell class="numeric-col">CTR</uui-table-head-cell>
+            <uui-table-head-cell class="numeric-col">Conversions</uui-table-head-cell>
+            <uui-table-head-cell class="numeric-col">Revenue</uui-table-head-cell>
           </uui-table-head>
 
           ${this._upsells.map(
             (upsell) => html`
               <uui-table-row
+                class="clickable"
+                tabindex="0"
                 @click=${(e: Event) => this._handleRowClick(e, upsell)}
-                style="cursor: pointer;"
+                @keydown=${(e: KeyboardEvent) => this._handleRowKeydown(e, upsell)}
               >
-                <uui-table-cell @click=${(e: Event) => e.stopPropagation()}>
+                <uui-table-cell class="checkbox-col" @click=${(e: Event) => e.stopPropagation()}>
                   <uui-checkbox
                     aria-label=${`Select ${upsell.name?.trim() || upsell.id}`}
                     .checked=${this._selectedUpsells.has(upsell.id)}
@@ -523,10 +531,10 @@ export class MerchelloUpsellsListElement extends UmbElementMixin(LitElement) {
                     ${upsell.recommendationRuleCount} rec${upsell.recommendationRuleCount !== 1 ? "s" : ""}
                   </span>
                 </uui-table-cell>
-                <uui-table-cell style="text-align: right;">${formatNumber(upsell.totalImpressions)}</uui-table-cell>
-                <uui-table-cell style="text-align: right;">${this._formatCtr(upsell.clickThroughRate)}</uui-table-cell>
-                <uui-table-cell style="text-align: right;">${formatNumber(upsell.totalConversions)}</uui-table-cell>
-                <uui-table-cell style="text-align: right;">${formatCurrency(upsell.totalRevenue, this.#currencyCode, this.#currencySymbol)}</uui-table-cell>
+                <uui-table-cell class="numeric-col">${formatNumber(upsell.totalImpressions)}</uui-table-cell>
+                <uui-table-cell class="numeric-col">${this._formatCtr(upsell.clickThroughRate)}</uui-table-cell>
+                <uui-table-cell class="numeric-col">${formatNumber(upsell.totalConversions)}</uui-table-cell>
+                <uui-table-cell class="numeric-col">${formatCurrency(upsell.totalRevenue, this.#currencyCode, this.#currencySymbol)}</uui-table-cell>
               </uui-table-row>
             `
           )}
@@ -543,7 +551,7 @@ export class MerchelloUpsellsListElement extends UmbElementMixin(LitElement) {
 
   private _renderErrorState(): unknown {
     return html`
-      <uui-box headline="Could not load upsells">
+      <uui-box headline="Could not load upsells" role="alert">
         <p class="error-message">${this._errorMessage}</p>
         <uui-button look="secondary" label="Retry" @click=${() => this._loadUpsells()}>Retry</uui-button>
       </uui-box>
@@ -578,13 +586,6 @@ export class MerchelloUpsellsListElement extends UmbElementMixin(LitElement) {
           icon="icon-chart-curve"
           headline="No upsells found"
           message="Create your first upsell rule to recommend products to your customers.">
-          <uui-button
-            slot="actions"
-            look="primary"
-            color="positive"
-            label="Create upsell"
-            @click=${this._handleCreateUpsell}
-          >Create upsell</uui-button>
         </merchello-empty-state>
       `;
     }
@@ -600,7 +601,7 @@ export class MerchelloUpsellsListElement extends UmbElementMixin(LitElement) {
               <div class="filter-controls">
                 <div class="search-box">
                   <uui-input
-                    type="text"
+                    type="search"
                     placeholder="Search upsells by name..."
                     .value=${this._searchTerm}
                     @input=${this._handleSearchInput}
@@ -741,6 +742,24 @@ export class MerchelloUpsellsListElement extends UmbElementMixin(LitElement) {
 
     uui-table {
       min-width: 980px;
+    }
+
+    uui-table-row.clickable {
+      cursor: pointer;
+    }
+
+    uui-table-row.clickable:hover,
+    uui-table-row.clickable:focus-visible {
+      background: var(--uui-color-surface-emphasis);
+      outline: none;
+    }
+
+    .checkbox-col {
+      width: 40px;
+    }
+
+    .numeric-col {
+      text-align: right;
     }
 
     .name-cell {

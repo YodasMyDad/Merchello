@@ -134,7 +134,7 @@ export class MerchelloSyncLogsListElement extends UmbElementMixin(LitElement) {
       <div class="filters">
         <div class="filter-row">
           <div class="filter-item">
-            <label for="sync-log-provider-filter">Provider</label>
+            <uui-label for="sync-log-provider-filter">Provider</uui-label>
             <uui-select
               id="sync-log-provider-filter"
               label="Provider filter"
@@ -154,7 +154,7 @@ export class MerchelloSyncLogsListElement extends UmbElementMixin(LitElement) {
           </div>
 
           <div class="filter-item">
-            <label for="sync-log-type-filter">Sync Type</label>
+            <uui-label for="sync-log-type-filter">Sync Type</uui-label>
             <uui-select
               id="sync-log-type-filter"
               label="Sync type filter"
@@ -171,7 +171,7 @@ export class MerchelloSyncLogsListElement extends UmbElementMixin(LitElement) {
           </div>
 
           <div class="filter-item">
-            <label for="sync-log-status-filter">Status</label>
+            <uui-label for="sync-log-status-filter">Status</uui-label>
             <uui-select
               id="sync-log-status-filter"
               label="Sync status filter"
@@ -189,7 +189,7 @@ export class MerchelloSyncLogsListElement extends UmbElementMixin(LitElement) {
             ></uui-select>
           </div>
 
-          <uui-button look="secondary" compact label="Refresh" @click=${() => this._loadLogs()}>
+          <uui-button class="refresh-btn" look="secondary" label="Refresh" @click=${() => this._loadLogs()}>
             <uui-icon name="icon-refresh"></uui-icon>
             Refresh
           </uui-button>
@@ -217,9 +217,19 @@ export class MerchelloSyncLogsListElement extends UmbElementMixin(LitElement) {
                 <span class="sync-type-badge">${log.syncTypeLabel}</span>
               </uui-table-cell>
               <uui-table-cell>
-                <span class="status-badge ${log.statusCssClass}">
-                  ${log.statusLabel}
-                </span>
+                <div class="status-cell">
+                  <span class="status-badge ${log.statusCssClass}">
+                    ${log.statusLabel}
+                  </span>
+                  ${log.errorMessage
+                    ? html`
+                        <div class="error-detail" title=${log.errorMessage}>
+                          <uui-icon name="icon-alert"></uui-icon>
+                          <span>${log.errorMessage}</span>
+                        </div>
+                      `
+                    : nothing}
+                </div>
               </uui-table-cell>
               <uui-table-cell>
                 <span class="items-summary">
@@ -232,18 +242,6 @@ export class MerchelloSyncLogsListElement extends UmbElementMixin(LitElement) {
               <uui-table-cell>${log.startedAt ? formatDate(log.startedAt) : "-"}</uui-table-cell>
               <uui-table-cell>${log.completedAt ? formatDate(log.completedAt) : "-"}</uui-table-cell>
             </uui-table-row>
-            ${log.errorMessage
-              ? html`
-                  <uui-table-row class="error-row">
-                    <uui-table-cell colspan="6">
-                      <div class="error-detail">
-                        <uui-icon name="icon-alert"></uui-icon>
-                        ${log.errorMessage}
-                      </div>
-                    </uui-table-cell>
-                  </uui-table-row>
-                `
-              : nothing}
           `
         )}
       </uui-table>
@@ -303,17 +301,18 @@ export class MerchelloSyncLogsListElement extends UmbElementMixin(LitElement) {
       background: var(--uui-color-danger-standalone);
       color: var(--uui-color-danger-contrast);
       border-radius: var(--uui-border-radius);
-      margin: var(--uui-size-space-4);
+      margin-top: var(--uui-size-space-4);
     }
 
     .empty-message {
       text-align: center;
       color: var(--uui-color-text-alt);
       padding: var(--uui-size-space-5);
+      margin: 0;
     }
 
     .filters {
-      padding: var(--uui-size-space-4);
+      padding: 0 0 var(--uui-size-space-4) 0;
       border-bottom: 1px solid var(--uui-color-border);
     }
 
@@ -330,14 +329,17 @@ export class MerchelloSyncLogsListElement extends UmbElementMixin(LitElement) {
       gap: var(--uui-size-space-1);
     }
 
-    .filter-item label {
+    .filter-item uui-label {
       font-size: 0.75rem;
-      font-weight: 600;
       color: var(--uui-color-text-alt);
     }
 
     .filter-item uui-select {
       min-width: 160px;
+    }
+
+    .refresh-btn uui-icon {
+      margin-right: var(--uui-size-space-1);
     }
 
     uui-table {
@@ -389,24 +391,32 @@ export class MerchelloSyncLogsListElement extends UmbElementMixin(LitElement) {
       font-weight: 600;
     }
 
-    .error-row {
-      background: var(--uui-color-danger-standalone);
+    .status-cell {
+      display: flex;
+      flex-direction: column;
+      align-items: flex-start;
+      gap: var(--uui-size-space-1);
     }
 
     .error-detail {
-      display: flex;
-      align-items: center;
-      gap: var(--uui-size-space-2);
-      color: var(--uui-color-danger-contrast);
-      font-size: 0.875rem;
-      padding: var(--uui-size-space-2);
+      display: inline-flex;
+      align-items: flex-start;
+      gap: var(--uui-size-space-1);
+      color: var(--uui-color-danger);
+      font-size: var(--uui-type-small-size);
+      line-height: 1.35;
+    }
+
+    .error-detail uui-icon {
+      flex-shrink: 0;
+      margin-top: 2px;
     }
 
     .pagination {
       display: flex;
       justify-content: space-between;
       align-items: center;
-      padding: var(--uui-size-space-4);
+      padding: var(--uui-size-space-4) 0 0 0;
       border-top: 1px solid var(--uui-color-border);
     }
 

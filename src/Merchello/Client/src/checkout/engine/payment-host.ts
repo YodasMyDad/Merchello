@@ -484,7 +484,7 @@ export class PaymentHost implements PaymentHostApi {
 
       this.currentAdapter = {
         render: () => undefined,
-        submit: async (invoiceId: string) => {
+        submit: async (invoiceId: string, submitOptions?: PaymentSubmitOptions) => {
           const validation = this.validateFormData(fields);
           if (!validation.isValid) {
             this.displayErrors(validation.errors);
@@ -498,6 +498,7 @@ export class PaymentHost implements PaymentHostApi {
             providerAlias: session.providerAlias ?? "",
             methodAlias: session.methodAlias ?? null,
             formData,
+            idempotencyKey: submitOptions?.idempotencyKey,
           });
         },
         teardown: () => {

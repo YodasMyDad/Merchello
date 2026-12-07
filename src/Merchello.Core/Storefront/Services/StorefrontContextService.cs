@@ -293,7 +293,7 @@ public class StorefrontContextService(
                 HasStock: false,
                 AvailableStock: 0,
                 StatusMessage: $"Not available in {countryName}",
-                ShowStockLevels: GetShowStockLevels());
+                ShowStockLevels: await GetShowStockLevelsAsync(ct));
         }
 
         var availableStock = GetAvailableStockForLocation(product, countryCode, regionCode, providerCapabilities);
@@ -323,7 +323,7 @@ public class StorefrontContextService(
             HasStock: hasStock,
             AvailableStock: hasUnlimitedStock ? 0 : availableStock, // Don't expose int.MaxValue
             StatusMessage: statusMessage,
-            ShowStockLevels: GetShowStockLevels());
+            ShowStockLevels: await GetShowStockLevelsAsync(ct));
     }
 
     private async Task<(IReadOnlySet<string>? EnabledProviderKeys, IReadOnlyDictionary<string, bool>? UsesLiveRatesLookup, bool HasAnyLiveRateProvider)>
@@ -861,7 +861,7 @@ public class StorefrontContextService(
         return new BasketLocationAvailability(AllItemsAvailable: allAvailable, Items: items);
     }
 
-    private bool GetShowStockLevels()
+    private async Task<bool> GetShowStockLevelsAsync(CancellationToken ct)
     {
         const string cacheKey = "merchello:ShowStockLevels";
         var httpContext = httpContextAccessor.HttpContext;
@@ -870,7 +870,9 @@ public class StorefrontContextService(
             return cachedValue;
         }
 
-        var showStockLevels = _storeSettingsService?.GetRuntimeSettings().Merchello.ShowStockLevels ?? _settings.ShowStockLevels;
+        var showStockLevels = _storeSettingsService != null
+            ? (await _storeSettingsService.GetRuntimeSettingsAsync(ct)).Merchello.ShowStockLevels
+            : _settings.ShowStockLevels;
         httpContext?.Items[cacheKey] = showStockLevels;
         return showStockLevels;
     }

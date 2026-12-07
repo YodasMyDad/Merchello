@@ -323,7 +323,7 @@ export class MerchelloPropertyEditorUiCollectionPickerElement
         <div class="collection-info">
           <uui-icon name="icon-folder"></uui-icon>
           <span class="collection-name">${selected.name}</span>
-          <span class="product-count">(${selected.productCount} products)</span>
+          <span class="product-count">(${selected.productCount} ${selected.productCount === 1 ? "product" : "products"})</span>
         </div>
         ${!this.readonly
           ? html`
@@ -403,7 +403,7 @@ export class MerchelloPropertyEditorUiCollectionPickerElement
         <uui-icon name="icon-navigation" class="drag-handle"></uui-icon>
         <uui-icon name="icon-folder"></uui-icon>
         <span class="collection-name">${item.name}</span>
-        <span class="product-count">(${item.productCount} products)</span>
+        <span class="product-count">(${item.productCount} ${item.productCount === 1 ? "product" : "products"})</span>
         ${!this.readonly
           ? html`
               <uui-button

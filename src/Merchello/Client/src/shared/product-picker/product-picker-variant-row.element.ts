@@ -121,7 +121,7 @@ export class MerchelloProductPickerVariantRowElement extends UmbElementMixin(Lit
           ?disabled=${isBlocked}
           @click=${(e: Event) => e.stopPropagation()}
           @change=${this._handleCheckboxChange}
-          aria-label="Select variant"
+          aria-label=${`Select ${this.variant.name || this.variant.sku || this.variant.id}`}
         ></uui-checkbox>
 
         ${this.showImage ? this._renderImage() : nothing}

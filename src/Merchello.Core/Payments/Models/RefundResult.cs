@@ -11,6 +11,16 @@ public class RefundResult
     public bool Success { get; init; }
 
     /// <summary>
+    /// Parent payment ID associated with this refund when hydrated from persisted idempotency records.
+    /// </summary>
+    public Guid? ParentPaymentId { get; init; }
+
+    /// <summary>
+    /// Invoice ID associated with this refund when hydrated from persisted idempotency records.
+    /// </summary>
+    public Guid? InvoiceId { get; init; }
+
+    /// <summary>
     /// Refund transaction ID from the payment provider.
     /// </summary>
     public string? RefundTransactionId { get; init; }

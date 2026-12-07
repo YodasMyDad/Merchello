@@ -14,6 +14,7 @@ import {
   type StripeSdkElements,
   fetchWithTimeout,
   getCurrencyDecimalPlaces,
+  parseJsonResponse,
   requestExpressQuote,
   toStripeMinorUnits,
 } from "./_shared.js";
@@ -368,13 +369,18 @@ const stripeExpressAdapter: IMerchelloExpressAdapter = {
             }),
           });
 
-          const intentResult = (await intentResponse.json()) as {
+          const parsedIntent = await parseJsonResponse<{
             clientSecret?: string;
             paymentIntentId?: string;
             errorMessage?: string;
-          };
-          if (!intentResult.clientSecret || !intentResult.paymentIntentId) {
-            throw new Error(intentResult.errorMessage || "Failed to create Stripe PaymentIntent.");
+          }>(intentResponse, `Failed to create Stripe PaymentIntent (${intentResponse.status}).`);
+
+          const clientSecret = parsedIntent.data?.clientSecret;
+          const paymentIntentId = parsedIntent.data?.paymentIntentId;
+          if (!parsedIntent.ok || !clientSecret || !paymentIntentId) {
+            throw new Error(
+              parsedIntent.errorMessage || parsedIntent.data?.errorMessage || "Failed to create Stripe PaymentIntent.",
+            );
           }
 
           if (!stripeInstance.confirmPayment) {
@@ -382,7 +388,7 @@ const stripeExpressAdapter: IMerchelloExpressAdapter = {
           }
           const confirmResult = await stripeInstance.confirmPayment({
             elements: elementsInstance,
-            clientSecret: intentResult.clientSecret,
+            clientSecret,
             confirmParams: {
               return_url: `${window.location.origin}/checkout/return?provider=stripe`,
             },
@@ -398,10 +404,10 @@ const stripeExpressAdapter: IMerchelloExpressAdapter = {
           await checkout.processExpressCheckout(
             "stripe",
             resolvedAlias,
-            intentResult.paymentIntentId,
+            paymentIntentId,
             customerData,
             {
-              paymentIntentId: intentResult.paymentIntentId,
+              paymentIntentId,
               selectedShippingKey: latestSelectedShippingKey ?? "",
             },
           );

@@ -26,6 +26,21 @@ public class UpdateCustomerParameters
     public string? LastName { get; set; }
 
     /// <summary>
+    /// Customer's primary phone number
+    /// </summary>
+    public string? Phone { get; set; }
+
+    /// <summary>
+    /// Internal merchant notes about the customer
+    /// </summary>
+    public string? Notes { get; set; }
+
+    /// <summary>
+    /// Whether the customer is tax-exempt. Null = unchanged.
+    /// </summary>
+    public bool? TaxExempt { get; set; }
+
+    /// <summary>
     /// Optional Umbraco Member key for account linking.
     /// Set to a value to link, or use ClearMemberKey to unlink.
     /// </summary>

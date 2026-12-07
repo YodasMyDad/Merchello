@@ -14,4 +14,10 @@ public interface IShopifyCsvMapper
         ProductSyncProfile profile,
         IReadOnlyList<ProductSyncCsvRow> rows,
         CancellationToken cancellationToken = default);
+
+    Task WriteAsync(
+        Stream destinationStream,
+        ProductSyncProfile profile,
+        IAsyncEnumerable<ProductSyncCsvRow> rows,
+        CancellationToken cancellationToken = default);
 }

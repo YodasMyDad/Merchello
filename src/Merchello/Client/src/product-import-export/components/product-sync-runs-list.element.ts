@@ -264,18 +264,23 @@ export class MerchelloProductSyncRunsListElement extends UmbElementMixin(LitElem
             <uui-table-head-cell>Message</uui-table-head-cell>
           </uui-table-head>
           ${issues.map(
-            (issue) => html`
-              <uui-table-row>
-                <uui-table-cell>
-                  <uui-tag color=${this._getSeverityColor(issue.severity)}>
-                    ${this._getSeverityLabel(issue.severity)}
-                  </uui-tag>
-                </uui-table-cell>
-                <uui-table-cell>${issue.rowNumber ?? "-"}</uui-table-cell>
-                <uui-table-cell>${issue.field ?? "-"}</uui-table-cell>
-                <uui-table-cell>${issue.message}</uui-table-cell>
-              </uui-table-row>
-            `
+            (issue) => {
+              const severityColor = this._getSeverityColor(issue.severity);
+              return html`
+                <uui-table-row>
+                  <uui-table-cell>
+                    <uui-tag
+                      class=${severityColor === "warning" ? "warning-tag" : ""}
+                      color=${severityColor}>
+                      ${this._getSeverityLabel(issue.severity)}
+                    </uui-tag>
+                  </uui-table-cell>
+                  <uui-table-cell>${issue.rowNumber ?? "-"}</uui-table-cell>
+                  <uui-table-cell>${issue.field ?? "-"}</uui-table-cell>
+                  <uui-table-cell>${issue.message}</uui-table-cell>
+                </uui-table-row>
+              `;
+            }
           )}
         </uui-table>
       </div>
@@ -283,6 +288,10 @@ export class MerchelloProductSyncRunsListElement extends UmbElementMixin(LitElem
   }
 
   private _renderTable(): unknown {
+    const expandedRun = this._expandedRunId
+      ? this._runs.find((run) => run.id === this._expandedRunId)
+      : undefined;
+
     return html`
       <div class="table-wrap">
         <uui-table>
@@ -293,16 +302,17 @@ export class MerchelloProductSyncRunsListElement extends UmbElementMixin(LitElem
             <uui-table-head-cell>Counters</uui-table-head-cell>
             <uui-table-head-cell>Started</uui-table-head-cell>
             <uui-table-head-cell>Completed</uui-table-head-cell>
-            <uui-table-head-cell>Actions</uui-table-head-cell>
+            <uui-table-head-cell class="actions-header">Actions</uui-table-head-cell>
           </uui-table-head>
           ${this._runs.map((run) => {
             const isExpanded = this._expandedRunId === run.id;
             const canDownload = run.direction === ProductSyncDirection.Export &&
               run.status === ProductSyncRunStatus.Completed;
             const isDownloading = this._downloadingRunId === run.id;
+            const statusColor = this._getStatusColor(run.statusCssClass);
 
             return html`
-              <uui-table-row>
+              <uui-table-row class=${isExpanded ? "expanded-row" : ""}>
                 <uui-table-cell>
                   <div class="stack">
                     <strong>${run.requestedByUserName ?? "Unknown"}</strong>
@@ -316,26 +326,34 @@ export class MerchelloProductSyncRunsListElement extends UmbElementMixin(LitElem
                   </div>
                 </uui-table-cell>
                 <uui-table-cell>
-                  <uui-tag color=${this._getStatusColor(run.statusCssClass)}>
-                    ${run.statusLabel}
-                  </uui-tag>
+                  <div class="stack">
+                    <uui-tag
+                      class=${statusColor === "warning" ? "warning-tag" : ""}
+                      color=${statusColor}>
+                      ${run.statusLabel}
+                    </uui-tag>
+                    ${run.errorMessage
+                      ? html`<span class="run-error-inline" title=${run.errorMessage}>${run.errorMessage}</span>`
+                      : nothing}
+                  </div>
                 </uui-table-cell>
                 <uui-table-cell>
                   <div class="stack">
                     <span>${run.itemsSucceeded}/${run.itemsProcessed} succeeded</span>
                     <span class="muted">
-                      ${run.itemsFailed} failed, ${run.warningCount} warnings, ${run.errorCount} errors
+                      ${run.itemsFailed} failed, ${run.warningCount} ${run.warningCount === 1 ? "warning" : "warnings"}, ${run.errorCount} ${run.errorCount === 1 ? "error" : "errors"}
                     </span>
                   </div>
                 </uui-table-cell>
                 <uui-table-cell>${run.startedAtUtc ? formatDateTime(run.startedAtUtc) : "-"}</uui-table-cell>
                 <uui-table-cell>${run.completedAtUtc ? formatDateTime(run.completedAtUtc) : "-"}</uui-table-cell>
                 <uui-table-cell>
-                  <div class="actions">
+                  <div class="actions actions-right">
                     <uui-button
                       compact
                       look="secondary"
                       label=${isExpanded ? "Hide Issues" : "View Issues"}
+                      title=${isExpanded ? "Hide Issues" : "View Issues"}
                       @click=${() => this._toggleRunDetails(run.id)}>
                       <uui-icon name=${isExpanded ? "icon-navigation-up" : "icon-navigation-down"}></uui-icon>
                     </uui-button>
@@ -345,6 +363,7 @@ export class MerchelloProductSyncRunsListElement extends UmbElementMixin(LitElem
                             compact
                             look="secondary"
                             label="Download"
+                            title="Download export CSV"
                             ?disabled=${isDownloading}
                             @click=${() => this._downloadExport(run)}>
                             <uui-icon name=${isDownloading ? "icon-hourglass" : "icon-download"}></uui-icon>
@@ -354,28 +373,32 @@ export class MerchelloProductSyncRunsListElement extends UmbElementMixin(LitElem
                   </div>
                 </uui-table-cell>
               </uui-table-row>
-              ${run.errorMessage
-                ? html`
-                    <uui-table-row class="run-error-row">
-                      <uui-table-cell colspan="7">
-                        <div class="run-error">${run.errorMessage}</div>
-                      </uui-table-cell>
-                    </uui-table-row>
-                  `
-                : nothing}
-              ${isExpanded
-                ? html`
-                    <uui-table-row>
-                      <uui-table-cell colspan="7">
-                        ${this._renderIssues(run.id)}
-                      </uui-table-cell>
-                    </uui-table-row>
-                  `
-                : nothing}
             `;
           })}
         </uui-table>
       </div>
+
+      ${expandedRun
+        ? html`
+            <div class="expanded-issues-panel">
+              <div class="expanded-issues-header">
+                <strong>
+                  Issues — ${this._getDirectionLabel(expandedRun.direction)} (${formatDateTime(expandedRun.dateCreatedUtc)})
+                </strong>
+                <uui-button
+                  compact
+                  look="secondary"
+                  label="Close issues"
+                  @click=${() => {
+                    this._expandedRunId = null;
+                  }}>
+                  Close
+                </uui-button>
+              </div>
+              ${this._renderIssues(expandedRun.id)}
+            </div>
+          `
+        : nothing}
     `;
   }
 
@@ -452,7 +475,7 @@ export class MerchelloProductSyncRunsListElement extends UmbElementMixin(LitElem
             label="Refresh run history"
             @click=${() => this.reload()}
             ?disabled=${this._isRefreshing}>
-            <uui-icon name=${this._isRefreshing ? "icon-hourglass" : "icon-refresh"} slot="icon"></uui-icon>
+            <uui-icon name=${this._isRefreshing ? "icon-hourglass" : "icon-refresh"}></uui-icon>
             Refresh
           </uui-button>
         </div>
@@ -484,6 +507,15 @@ export class MerchelloProductSyncRunsListElement extends UmbElementMixin(LitElem
       align-items: center;
       padding-bottom: var(--uui-size-space-4);
       flex-wrap: wrap;
+    }
+
+    .toolbar uui-button uui-icon {
+      margin-right: var(--uui-size-space-1);
+    }
+
+    .warning-tag {
+      --uui-color-warning: var(--merchello-color-warning-status-background, #8a6500);
+      --uui-color-warning-contrast: #fff;
     }
 
     .loading {
@@ -529,6 +561,10 @@ export class MerchelloProductSyncRunsListElement extends UmbElementMixin(LitElem
       font-size: 0.8125rem;
     }
 
+    .actions-header {
+      text-align: right;
+    }
+
     .actions {
       display: flex;
       gap: var(--uui-size-space-2);
@@ -536,14 +572,39 @@ export class MerchelloProductSyncRunsListElement extends UmbElementMixin(LitElem
       flex-wrap: wrap;
     }
 
-    .run-error-row {
-      background: var(--uui-color-danger-standalone);
+    .actions-right {
+      justify-content: flex-end;
     }
 
-    .run-error {
-      color: var(--uui-color-danger-contrast);
-      font-size: 0.875rem;
-      padding: var(--uui-size-space-2);
+    uui-table-row.expanded-row {
+      background: var(--uui-color-surface-emphasis);
+    }
+
+    .run-error-inline {
+      font-size: 0.75rem;
+      color: var(--uui-color-danger);
+      max-width: 260px;
+      white-space: normal;
+      line-height: 1.3;
+    }
+
+    .expanded-issues-panel {
+      margin-top: var(--uui-size-space-4);
+      padding: var(--uui-size-space-4);
+      border: 1px solid var(--uui-color-border);
+      border-radius: var(--uui-border-radius);
+      background: var(--uui-color-surface-alt);
+      display: flex;
+      flex-direction: column;
+      gap: var(--uui-size-space-3);
+    }
+
+    .expanded-issues-header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: var(--uui-size-space-3);
+      flex-wrap: wrap;
     }
 
     .issues-loading {

@@ -282,13 +282,13 @@ export class MerchelloNotificationsListElement extends UmbLitElement {
                   : nothing}
               </uui-input>
             </div>
-            <div class="control-buttons">
+            <div class="control-buttons header-actions">
               <uui-button look="secondary" label="Expand all domains" @click=${this.#expandAll}>
-                <uui-icon name="icon-navigation-down" slot="icon"></uui-icon>
+                <uui-icon name="icon-navigation-down"></uui-icon>
                 Expand all
               </uui-button>
               <uui-button look="secondary" label="Collapse all domains" @click=${this.#collapseAll}>
-                <uui-icon name="icon-navigation-right" slot="icon"></uui-icon>
+                <uui-icon name="icon-navigation-right"></uui-icon>
                 Collapse all
               </uui-button>
             </div>
@@ -350,7 +350,9 @@ export class MerchelloNotificationsListElement extends UmbLitElement {
             <uui-icon name=${isExpanded ? "icon-navigation-down" : "icon-navigation-right"}></uui-icon>
             <span class="domain-title-group">
               <span class="domain-name">${domain.domain}</span>
-              <span class="domain-stats">${notifications.length} notifications, ${handlerCount} handlers</span>
+              <span class="domain-stats">
+                ${notifications.length} notification${notifications.length === 1 ? "" : "s"}, ${handlerCount} handler${handlerCount === 1 ? "" : "s"}
+              </span>
             </span>
           </span>
           <span class="domain-meta">
@@ -515,6 +517,10 @@ export class MerchelloNotificationsListElement extends UmbLitElement {
         gap: var(--uui-size-space-2);
       }
 
+      .control-buttons uui-icon {
+        margin-right: var(--uui-size-space-1);
+      }
+
       .results-summary {
         margin: var(--uui-size-space-3) 0 0;
         color: var(--uui-color-text-alt);
@@ -573,13 +579,8 @@ export class MerchelloNotificationsListElement extends UmbLitElement {
       }
 
       .legend-item.priority-business {
-        background: var(--merchello-color-warning-status-background, #8a6500);
         border-color: var(--merchello-color-warning-status-background, #8a6500);
-        color: #fff;
-      }
-
-      .legend-item.priority-business .legend-desc {
-        color: #fff;
+        color: var(--merchello-color-warning-status-background, #8a6500);
       }
 
       .legend-item.priority-external {

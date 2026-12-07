@@ -12,107 +12,297 @@ const MERCHELLO_MODAL_DIALOG_MARKER_ATTRIBUTE = "data-merchello-dialog";
 const MERCHELLO_MODAL_WIDTH_STYLES = `
   :host([data-merchello-dialog]) dialog {
     box-sizing: border-box;
-    max-width: 100%;
-    min-width: min(var(--merchello-modal-min-width, 46rem), 100%);
+    max-width: calc(100vw - 2rem);
+    min-width: min(var(--merchello-modal-min-width, 36rem), calc(100vw - 2rem));
   }
 
   @media (max-width: 768px) {
     :host([data-merchello-dialog]) dialog {
-      max-width: 100%;
-      min-width: 100%;
+      max-width: calc(100vw - 1rem);
+      min-width: calc(100vw - 1rem);
     }
   }
 `;
 
-let modalWidthObserver: MutationObserver | null = null;
-
-const isMerchelloModalElement = (element: Element): boolean => (
-  element instanceof HTMLElement && element.tagName.toLowerCase().startsWith("merchello-")
-);
-
-const updateDialogMarker = (dialog: HTMLElement): void => {
-  const hasMerchelloModal = Array.from(dialog.children).some((child) => isMerchelloModalElement(child));
-  if (hasMerchelloModal) {
-    dialog.setAttribute(MERCHELLO_MODAL_DIALOG_MARKER_ATTRIBUTE, "");
-  } else {
-    dialog.removeAttribute(MERCHELLO_MODAL_DIALOG_MARKER_ATTRIBUTE);
+const MERCHELLO_SELECT_FIX_STYLE_ID = "merchello-select-caret-fix";
+const MERCHELLO_SELECT_FIX_STYLES = `
+  :host(:not([readonly])) {
+    position: relative;
   }
+
+  #native {
+    display: flex;
+    align-items: center;
+    appearance: none;
+    -webkit-appearance: none;
+    padding-right: calc(var(--uui-select-padding-x, var(--uui-size-2)) + 22px);
+  }
+
+  #native::picker-icon {
+    display: none;
+    content: none;
+  }
+
+  :host(:not([readonly]))::after {
+    content: "";
+    position: absolute;
+    right: 10px;
+    top: 50%;
+    width: 12px;
+    height: 12px;
+    transform: translateY(-50%);
+    pointer-events: none;
+    background-color: var(--uui-color-text-alt, currentColor);
+    -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath fill='none' stroke='%23000' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round' d='M4 6l4 4 4-4'/%3E%3C/svg%3E") no-repeat center / contain;
+    mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath fill='none' stroke='%23000' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round' d='M4 6l4 4 4-4'/%3E%3C/svg%3E") no-repeat center / contain;
+  }
+
+  :host([disabled])::after {
+    opacity: 0.45;
+  }
+`;
+
+interface LitLikeElement extends HTMLElement {
+  render?: (...args: unknown[]) => unknown;
+  addController?: (controller: { hostDisconnected?: () => void }) => void;
+}
+
+let modalWidthSheet: CSSStyleSheet | null = null;
+let isModalWidthFixInstalled = false;
+let originalModalDialogRender: ((...args: unknown[]) => unknown) | null = null;
+let patchedModalDialogPrototype: LitLikeElement | null = null;
+const modalDialogObservers = new Map<HTMLElement, MutationObserver>();
+const modalDialogControllers = new WeakSet<HTMLElement>();
+
+let selectFixSheet: CSSStyleSheet | null = null;
+let isSelectFixInstalled = false;
+let originalSelectRender: ((...args: unknown[]) => unknown) | null = null;
+let patchedSelectPrototype: LitLikeElement | null = null;
+
+const isInsideMerchelloHost = (element: Element): boolean => {
+  let node: Node | null = element;
+  while (node) {
+    if (node instanceof Element && node.tagName.toLowerCase().startsWith("merchello-")) {
+      return true;
+    }
+    if (node.parentNode) {
+      node = node.parentNode;
+    } else if (node instanceof ShadowRoot) {
+      node = node.host;
+    } else {
+      node = null;
+    }
+  }
+  return false;
 };
 
-const installModalWidthStylesInDialog = (dialog: Element): void => {
-  if (!(dialog instanceof HTMLElement)) return;
+const getSelectFixSheet = (): CSSStyleSheet | null => {
+  if (selectFixSheet) return selectFixSheet;
+  if (typeof CSSStyleSheet === "undefined" || !("replaceSync" in CSSStyleSheet.prototype)) {
+    return null;
+  }
+  const sheet = new CSSStyleSheet();
+  sheet.replaceSync(MERCHELLO_SELECT_FIX_STYLES);
+  selectFixSheet = sheet;
+  return sheet;
+};
 
-  const root = dialog.shadowRoot;
-  if (!root) return;
+const applySelectFix = (element: Element): void => {
+  if (!(element instanceof HTMLElement)) return;
+  const root = element.shadowRoot;
+  if (!root || !isInsideMerchelloHost(element)) return;
 
-  if (!root.getElementById(MERCHELLO_MODAL_WIDTH_STYLE_ID)) {
+  const sheet = getSelectFixSheet();
+  if (sheet && "adoptedStyleSheets" in root) {
+    if (!root.adoptedStyleSheets.includes(sheet)) {
+      root.adoptedStyleSheets = [...root.adoptedStyleSheets, sheet];
+    }
+    return;
+  }
+
+  if (!root.getElementById(MERCHELLO_SELECT_FIX_STYLE_ID)) {
     const style = document.createElement("style");
-    style.id = MERCHELLO_MODAL_WIDTH_STYLE_ID;
-    style.textContent = MERCHELLO_MODAL_WIDTH_STYLES;
+    style.id = MERCHELLO_SELECT_FIX_STYLE_ID;
+    style.textContent = MERCHELLO_SELECT_FIX_STYLES;
     root.appendChild(style);
   }
-
-  updateDialogMarker(dialog);
 };
 
-const installModalWidthStylesForNode = (node: Node): void => {
-  if (!(node instanceof Element)) return;
+const applyToTagInTree = (root: ParentNode, tagName: string, visitor: (el: Element) => void): void => {
+  const elements = root.querySelectorAll("*");
+  elements.forEach((el) => {
+    if (el.tagName.toLowerCase() === tagName) {
+      visitor(el);
+    }
+    if (el instanceof HTMLElement && el.shadowRoot) {
+      applyToTagInTree(el.shadowRoot, tagName, visitor);
+    }
+  });
+};
 
-  if (node.matches(MERCHELLO_MODAL_DIALOG_SELECTOR)) {
-    installModalWidthStylesInDialog(node);
+const installSelectCaretFix = (): void => {
+  isSelectFixInstalled = true;
+
+  const patchConstructor = (): void => {
+    if (!isSelectFixInstalled || patchedSelectPrototype) return;
+    const ctor = customElements.get("uui-select");
+    if (!ctor?.prototype) return;
+
+    const proto = ctor.prototype as LitLikeElement;
+    if (typeof proto.render !== "function") return;
+
+    const original = proto.render;
+    originalSelectRender = original;
+    patchedSelectPrototype = proto;
+
+    proto.render = function (this: HTMLElement, ...args: unknown[]): unknown {
+      applySelectFix(this);
+      return original.apply(this, args);
+    };
+
+    applyToTagInTree(document, "uui-select", applySelectFix);
+  };
+
+  if (customElements.get("uui-select")) {
+    patchConstructor();
+  } else {
+    void customElements.whenDefined("uui-select").then(() => {
+      patchConstructor();
+    });
+  }
+};
+
+const uninstallSelectCaretFix = (): void => {
+  isSelectFixInstalled = false;
+  if (patchedSelectPrototype && originalSelectRender) {
+    patchedSelectPrototype.render = originalSelectRender;
+  }
+  patchedSelectPrototype = null;
+  originalSelectRender = null;
+};
+
+const getModalWidthSheet = (): CSSStyleSheet | null => {
+  if (modalWidthSheet) return modalWidthSheet;
+  if (typeof CSSStyleSheet === "undefined" || !("replaceSync" in CSSStyleSheet.prototype)) {
+    return null;
+  }
+  const sheet = new CSSStyleSheet();
+  sheet.replaceSync(MERCHELLO_MODAL_WIDTH_STYLES);
+  modalWidthSheet = sheet;
+  return sheet;
+};
+
+const hasMerchelloDescendant = (element: Element): boolean => {
+  const descendants = element.querySelectorAll("*");
+  for (let i = 0; i < descendants.length; i++) {
+    if (descendants[i].tagName.toLowerCase().startsWith("merchello-")) {
+      return true;
+    }
+  }
+  return false;
+};
+
+const syncDialogWidth = (dialog: HTMLElement): void => {
+  if (!hasMerchelloDescendant(dialog)) {
+    dialog.removeAttribute(MERCHELLO_MODAL_DIALOG_MARKER_ATTRIBUTE);
+    return;
   }
 
-  node.querySelectorAll(MERCHELLO_MODAL_DIALOG_SELECTOR).forEach((dialog) => {
-    installModalWidthStylesInDialog(dialog);
+  const root = dialog.shadowRoot;
+  if (root) {
+    const sheet = getModalWidthSheet();
+    if (sheet && "adoptedStyleSheets" in root) {
+      if (!root.adoptedStyleSheets.includes(sheet)) {
+        root.adoptedStyleSheets = [...root.adoptedStyleSheets, sheet];
+      }
+    } else if (!root.getElementById(MERCHELLO_MODAL_WIDTH_STYLE_ID)) {
+      const style = document.createElement("style");
+      style.id = MERCHELLO_MODAL_WIDTH_STYLE_ID;
+      style.textContent = MERCHELLO_MODAL_WIDTH_STYLES;
+      root.appendChild(style);
+    }
+  }
+
+  dialog.setAttribute(MERCHELLO_MODAL_DIALOG_MARKER_ATTRIBUTE, "");
+};
+
+const detachModalWidthObserver = (dialog: HTMLElement): void => {
+  const observer = modalDialogObservers.get(dialog);
+  if (observer) {
+    observer.disconnect();
+    modalDialogObservers.delete(dialog);
+  }
+};
+
+const attachModalWidthObserver = (element: Element): void => {
+  if (!(element instanceof HTMLElement)) return;
+  syncDialogWidth(element);
+
+  if (modalDialogObservers.has(element)) return;
+
+  const observer = new MutationObserver(() => {
+    syncDialogWidth(element);
   });
+  observer.observe(element, { childList: true, subtree: true });
+  modalDialogObservers.set(element, observer);
+
+  const litElement = element as LitLikeElement;
+  if (typeof litElement.addController === "function" && !modalDialogControllers.has(element)) {
+    modalDialogControllers.add(element);
+    litElement.addController({
+      hostDisconnected: () => detachModalWidthObserver(element),
+    });
+  }
 };
 
 const installModalWidthStyles = (): void => {
-  installModalWidthStylesForNode(document.documentElement);
-  void customElements.whenDefined(MERCHELLO_MODAL_DIALOG_SELECTOR).then(() => {
-    installModalWidthStylesForNode(document.documentElement);
-  });
+  isModalWidthFixInstalled = true;
 
-  if (modalWidthObserver) return;
+  const patchConstructor = (): void => {
+    if (!isModalWidthFixInstalled || patchedModalDialogPrototype) return;
+    const ctor = customElements.get(MERCHELLO_MODAL_DIALOG_SELECTOR);
+    if (!ctor?.prototype) return;
 
-  modalWidthObserver = new MutationObserver((mutations) => {
-    mutations.forEach((mutation) => {
-      mutation.addedNodes.forEach((node) => {
-        installModalWidthStylesForNode(node);
-        if (node instanceof Element) {
-          const parentDialog = node.closest(MERCHELLO_MODAL_DIALOG_SELECTOR);
-          if (parentDialog instanceof HTMLElement) {
-            updateDialogMarker(parentDialog);
-          }
-        }
-      });
+    const proto = ctor.prototype as LitLikeElement;
+    if (typeof proto.render !== "function") return;
 
-      mutation.removedNodes.forEach(() => {
-        if (mutation.target instanceof Element) {
-          const parentDialog = mutation.target.closest(MERCHELLO_MODAL_DIALOG_SELECTOR);
-          if (parentDialog instanceof HTMLElement) {
-            updateDialogMarker(parentDialog);
-          }
-        }
-      });
+    const original = proto.render;
+    originalModalDialogRender = original;
+    patchedModalDialogPrototype = proto;
 
-      if (mutation.target instanceof HTMLElement && mutation.target.matches(MERCHELLO_MODAL_DIALOG_SELECTOR)) {
-        updateDialogMarker(mutation.target);
-      }
+    proto.render = function (this: HTMLElement, ...args: unknown[]): unknown {
+      attachModalWidthObserver(this);
+      return original.apply(this, args);
+    };
+
+    applyToTagInTree(document, MERCHELLO_MODAL_DIALOG_SELECTOR, attachModalWidthObserver);
+  };
+
+  if (customElements.get(MERCHELLO_MODAL_DIALOG_SELECTOR)) {
+    patchConstructor();
+  } else {
+    void customElements.whenDefined(MERCHELLO_MODAL_DIALOG_SELECTOR).then(() => {
+      patchConstructor();
     });
-  });
-
-  modalWidthObserver.observe(document.documentElement, { childList: true, subtree: true });
+  }
 };
 
 const uninstallModalWidthStyles = (): void => {
-  modalWidthObserver?.disconnect();
-  modalWidthObserver = null;
+  isModalWidthFixInstalled = false;
+  modalDialogObservers.forEach((observer) => observer.disconnect());
+  modalDialogObservers.clear();
+
+  if (patchedModalDialogPrototype && originalModalDialogRender) {
+    patchedModalDialogPrototype.render = originalModalDialogRender;
+  }
+  patchedModalDialogPrototype = null;
+  originalModalDialogRender = null;
 };
 
 // load up the manifests here
 export const onInit: UmbEntryPointOnInit = (_host, _extensionRegistry) => {
   installModalWidthStyles();
+  installSelectCaretFix();
 
   _host.consumeContext(UMB_AUTH_CONTEXT, async (authContext) => {
     const config = authContext?.getOpenApiConfiguration();
@@ -130,4 +320,5 @@ export const onInit: UmbEntryPointOnInit = (_host, _extensionRegistry) => {
 
 export const onUnload: UmbEntryPointOnUnload = (_host, _extensionRegistry) => {
   uninstallModalWidthStyles();
+  uninstallSelectCaretFix();
 };

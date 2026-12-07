@@ -7,6 +7,7 @@ import {
   property,
 } from "@umbraco-cms/backoffice/external/lit";
 import { UmbElementMixin } from "@umbraco-cms/backoffice/element-api";
+import { formatNumber } from "@shared/utils/formatting.js";
 
 @customElement("merchello-analytics-kpi-card")
 export class MerchelloAnalyticsKpiCard extends UmbElementMixin(LitElement) {
@@ -78,9 +79,12 @@ export class MerchelloAnalyticsKpiCard extends UmbElementMixin(LitElement) {
       return html`<span class="change neutral">—</span>`;
     }
 
+    const absChange = Math.abs(this.change);
+    const formattedChange = formatNumber(absChange, Number.isInteger(absChange) ? 0 : 1);
+
     return html`
       <span class="change ${isPositive ? "positive" : "negative"}">
-        ${isPositive ? "↑" : "↓"} ${Math.abs(this.change)}%
+        ${isPositive ? "↑" : "↓"} ${formattedChange}%
       </span>
     `;
   }

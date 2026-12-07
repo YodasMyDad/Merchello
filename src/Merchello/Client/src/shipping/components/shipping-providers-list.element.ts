@@ -197,7 +197,7 @@ export class MerchelloShippingProvidersListElement extends UmbElementMixin(LitEl
     const provider = configuration.provider;
 
     return html`
-      <div class="provider-card configured">
+      <div class="provider-card configured ${configuration.isEnabled ? "enabled" : "disabled"}">
         <div class="provider-header">
           <div class="provider-info">
             ${this._renderProviderIcon(configuration.providerKey, provider?.iconSvg, provider?.icon)}
@@ -214,7 +214,7 @@ export class MerchelloShippingProvidersListElement extends UmbElementMixin(LitEl
             ></uui-toggle>
             <uui-button
               look="secondary"
-              label="Test"
+              label="Test ${configuration.displayName}"
               title="Test this provider with sample data"
               @click=${() => this._openTestModal(configuration)}
             >
@@ -222,15 +222,29 @@ export class MerchelloShippingProvidersListElement extends UmbElementMixin(LitEl
             </uui-button>
             <uui-button
               look="secondary"
-              label="Configure"
+              label="Configure ${configuration.displayName}"
+              title="Configure this provider"
               @click=${() => provider && this._openConfigModal(provider, configuration)}
             >
               <uui-icon name="icon-settings"></uui-icon>
             </uui-button>
+            ${provider?.setupInstructions
+              ? html`
+                  <uui-button
+                    look="secondary"
+                    label="Setup Instructions"
+                    title="Setup Instructions"
+                    @click=${() => this._openSetupInstructions(provider)}
+                  >
+                    <uui-icon name="icon-help-alt"></uui-icon>
+                  </uui-button>
+                `
+              : nothing}
             <uui-button
               look="secondary"
               color="danger"
-              label="Remove"
+              label="Remove ${configuration.displayName}"
+              title="Remove this provider"
               @click=${() => this._deleteProvider(configuration)}
             >
               <uui-icon name="icon-trash"></uui-icon>
@@ -239,22 +253,6 @@ export class MerchelloShippingProvidersListElement extends UmbElementMixin(LitEl
         </div>
         ${provider?.description
           ? html`<p class="provider-description">${provider.description}</p>`
-          : nothing}
-        ${provider?.setupInstructions
-          ? html`
-              <div class="provider-footer">
-                <div></div>
-                <uui-button
-                  look="secondary"
-                  compact
-                  label="Setup Instructions"
-                  title="Setup Instructions"
-                  @click=${() => this._openSetupInstructions(provider)}
-                >
-                  <uui-icon name="icon-help-alt"></uui-icon>
-                </uui-button>
-              </div>
-            `
           : nothing}
       </div>
     `;
@@ -290,32 +288,32 @@ export class MerchelloShippingProvidersListElement extends UmbElementMixin(LitEl
               <span class="provider-key">${provider.key}</span>
             </div>
           </div>
-          <uui-button
-            look="primary"
-            label="Install"
-            @click=${() => this._openConfigModal(provider)}
-          >
-            Install
-          </uui-button>
+          <div class="provider-actions">
+            ${provider.setupInstructions
+              ? html`
+                  <uui-button
+                    look="secondary"
+                    label="Setup Instructions"
+                    title="Setup Instructions"
+                    @click=${() => this._openSetupInstructions(provider)}
+                  >
+                    <uui-icon name="icon-help-alt"></uui-icon>
+                  </uui-button>
+                `
+              : nothing}
+            <uui-button
+              look="primary"
+              color="positive"
+              label="Install ${provider.displayName}"
+              @click=${() => this._openConfigModal(provider)}
+            >
+              Install
+            </uui-button>
+          </div>
         </div>
-        <div class="provider-footer">
-          ${provider.description
-            ? html`<p class="provider-description">${provider.description}</p>`
-            : nothing}
-          ${provider.setupInstructions
-            ? html`
-                <uui-button
-                  look="secondary"
-                  compact
-                  label="Setup Instructions"
-                  title="Setup Instructions"
-                  @click=${() => this._openSetupInstructions(provider)}
-                >
-                  <uui-icon name="icon-help-alt"></uui-icon>
-                </uui-button>
-              `
-            : nothing}
-        </div>
+        ${provider.description
+          ? html`<p class="provider-description">${provider.description}</p>`
+          : nothing}
       </div>
     `;
   }
@@ -342,7 +340,7 @@ export class MerchelloShippingProvidersListElement extends UmbElementMixin(LitEl
               <div class="error">
                 <uui-icon name="icon-alert"></uui-icon>
                 <span>${this._errorMessage}</span>
-                <uui-button look="primary" label="Retry" @click=${this._loadProviders}>
+                <uui-button look="secondary" label="Retry" @click=${this._loadProviders}>
                   Retry
                 </uui-button>
               </div>
@@ -439,7 +437,7 @@ export class MerchelloShippingProvidersListElement extends UmbElementMixin(LitEl
 
     .section-description {
       color: var(--uui-color-text-alt);
-      margin-bottom: var(--uui-size-space-4);
+      margin: 0 0 var(--uui-size-space-4) 0;
     }
 
     .no-items {
@@ -460,10 +458,11 @@ export class MerchelloShippingProvidersListElement extends UmbElementMixin(LitEl
       padding: var(--uui-size-space-4);
     }
 
-    .provider-card.configured {
+    .provider-card.configured.enabled {
       border-left: 3px solid var(--uui-color-positive);
     }
 
+    .provider-card.configured.disabled,
     .provider-card.available {
       border-left: 3px solid var(--uui-color-border-emphasis);
     }
@@ -478,6 +477,7 @@ export class MerchelloShippingProvidersListElement extends UmbElementMixin(LitEl
       justify-content: space-between;
       align-items: center;
       gap: var(--uui-size-space-4);
+      flex-wrap: wrap;
     }
 
     .provider-info {
@@ -517,27 +517,21 @@ export class MerchelloShippingProvidersListElement extends UmbElementMixin(LitEl
     .provider-key {
       font-size: 0.75rem;
       color: var(--uui-color-text-alt);
+      font-family: monospace;
     }
 
     .provider-actions {
       display: flex;
       align-items: center;
       gap: var(--uui-size-space-2);
+      flex-wrap: wrap;
     }
 
     .provider-description {
       margin: var(--uui-size-space-3) 0 0 0;
       color: var(--uui-color-text-alt);
       font-size: 0.875rem;
-      flex: 1;
-    }
-
-    .provider-footer {
-      display: flex;
-      justify-content: space-between;
-      align-items: flex-end;
-      margin-top: var(--uui-size-space-3);
-      gap: var(--uui-size-space-3);
+      line-height: 1.4;
     }
   `,
   ];

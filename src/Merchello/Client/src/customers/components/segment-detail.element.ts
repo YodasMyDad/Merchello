@@ -42,6 +42,7 @@ export class MerchelloSegmentDetailElement extends UmbElementMixin(LitElement) {
     { path: "tab/details", component: stubComponent },
     { path: "tab/preview", component: stubComponent },
     { path: "", redirectTo: "tab/details" },
+    { path: "**", redirectTo: "tab/details" },
   ];
 
   constructor() {
@@ -313,6 +314,7 @@ export class MerchelloSegmentDetailElement extends UmbElementMixin(LitElement) {
             label="Active"
             .checked=${this._formData.isActive ?? true}
             @change=${this._handleActiveChange}>
+            <uui-visually-hidden>Active</uui-visually-hidden>
           </uui-toggle>
         </umb-property-layout>
       </uui-box>
