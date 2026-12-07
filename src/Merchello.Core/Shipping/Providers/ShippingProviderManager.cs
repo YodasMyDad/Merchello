@@ -1,3 +1,4 @@
+using Merchello.Core.Caching.Services.Interfaces;
 using Merchello.Core.Data;
 using Merchello.Core.Shared.Extensions;
 using Merchello.Core.Shared.Models;
@@ -21,7 +22,8 @@ public class ShippingProviderManager(
     IServiceScopeFactory serviceScopeFactory,
     IEFCoreScopeProvider<MerchelloDbContext> efCoreScopeProvider,
     ILogger<ShippingProviderManager> logger,
-    IProviderSettingsProtector? providerSettingsProtector = null) : IShippingProviderManager, IDisposable
+    IProviderSettingsProtector? providerSettingsProtector = null,
+    ICacheService? cacheService = null) : IShippingProviderManager, IDisposable
 {
     private readonly IProviderSettingsProtector _settingsProtector =
         providerSettingsProtector ?? new PassthroughProviderSettingsProtector();
@@ -232,6 +234,7 @@ public class ShippingProviderManager(
         }
 
         ClearCache();
+        await InvalidateShippingQuotesCacheAsync(cancellationToken);
 
         return new ShippingProviderConfiguration
         {
@@ -269,6 +272,11 @@ public class ShippingProviderManager(
 
         scope.Complete();
         ClearCache();
+        if (success)
+        {
+            await InvalidateShippingQuotesCacheAsync(cancellationToken);
+        }
+
         return success;
     }
 
@@ -359,7 +367,29 @@ public class ShippingProviderManager(
 
         scope.Complete();
         ClearCache();
+        if (success)
+        {
+            await InvalidateShippingQuotesCacheAsync(cancellationToken);
+        }
+
         return success;
+    }
+
+    private async Task InvalidateShippingQuotesCacheAsync(CancellationToken cancellationToken)
+    {
+        if (cacheService == null)
+        {
+            return;
+        }
+
+        try
+        {
+            await cacheService.RemoveByTagAsync(Constants.CacheTags.ShippingQuotes, cancellationToken);
+        }
+        catch (Exception ex)
+        {
+            logger.LogWarning(ex, "Failed to invalidate cached shipping quotes after provider configuration change.");
+        }
     }
 
     public void ClearCache()

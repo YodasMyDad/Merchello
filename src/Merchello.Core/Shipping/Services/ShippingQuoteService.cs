@@ -305,7 +305,7 @@ public class ShippingQuoteService(
             destination = $"{destination}-{postalCode}";
         }
 
-        var currency = string.IsNullOrWhiteSpace(currencyCode) ? _settings.StoreCurrencyCode : currencyCode;
+        var currency = string.IsNullOrWhiteSpace(currencyCode) ? GetStoreCurrencyCodeSync() : currencyCode;
 
         // Hash the product and addon IDs to keep key under HybridCache's 1024 char limit
         var contentHash = Convert.ToHexString(

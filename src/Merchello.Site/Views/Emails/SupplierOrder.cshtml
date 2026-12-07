@@ -8,7 +8,7 @@
     Supplier Order Email Template
 
     Sent to a supplier when an order is ready for fulfilment.
-    Shows line items with SKU and quantity — no pricing.
+    Shows line items with SKU and quantity (no pricing).
 
     Model: EmailModel<SupplierOrderNotification>
     - Model.Notification.SupplierName - The supplier's name
@@ -73,7 +73,7 @@
           </td>
           @if (hasBarcode)
           {
-            <td style="padding: 8px 12px; font-family: monospace; font-size: 13px;">@(item.Barcode ?? "—")</td>
+            <td style="padding: 8px 12px; font-family: monospace; font-size: 13px;">@(item.Barcode ?? "-")</td>
           }
           <td style="padding: 8px 12px; text-align: right;">@item.Quantity</td>
         </tr>

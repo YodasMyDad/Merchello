@@ -53,6 +53,7 @@ public sealed class MerchelloCacheRefresher(
             if (payload.ClearAll)
             {
                 AppCaches.RuntimeCache.ClearByRegex("^merchello:");
+                AppCaches.RuntimeCache.ClearByRegex($"^{System.Text.RegularExpressions.Regex.Escape(Constants.CacheKeys.ShippingQuotePrefix)}");
                 continue;
             }
 
@@ -70,6 +71,11 @@ public sealed class MerchelloCacheRefresher(
             if (!string.IsNullOrEmpty(payload.Tag))
             {
                 AppCaches.RuntimeCache.ClearByRegex($"^{System.Text.RegularExpressions.Regex.Escape(payload.Tag)}");
+                var mappedPrefix = ResolvePrefixForTag(payload.Tag);
+                if (mappedPrefix != null)
+                {
+                    AppCaches.RuntimeCache.ClearByRegex($"^{System.Text.RegularExpressions.Regex.Escape(mappedPrefix)}");
+                }
             }
 
             if (!string.IsNullOrEmpty(payload.Prefix))
@@ -82,5 +88,25 @@ public sealed class MerchelloCacheRefresher(
                 AppCaches.RuntimeCache.ClearByKey(payload.Key);
             }
         }
+    }
+
+    internal static string? ResolvePrefixForTag(string tag)
+    {
+        if (string.Equals(tag, Constants.CacheTags.ExchangeRates, StringComparison.OrdinalIgnoreCase))
+        {
+            return Constants.CacheKeys.ExchangeRatesPrefix;
+        }
+
+        if (string.Equals(tag, Constants.CacheTags.ShippingQuotes, StringComparison.OrdinalIgnoreCase))
+        {
+            return Constants.CacheKeys.ShippingQuotePrefix;
+        }
+
+        if (string.Equals(tag, "protocols", StringComparison.OrdinalIgnoreCase))
+        {
+            return "merchello:protocols:";
+        }
+
+        return null;
     }
 }

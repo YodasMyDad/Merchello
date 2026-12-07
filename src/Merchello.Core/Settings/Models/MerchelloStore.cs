@@ -1,3 +1,4 @@
+using System.ComponentModel.DataAnnotations.Schema;
 using Merchello.Core.Shared.Extensions;
 
 namespace Merchello.Core.Settings.Models;
@@ -7,6 +8,13 @@ namespace Merchello.Core.Settings.Models;
 /// </summary>
 public class MerchelloStore
 {
+    /// <summary>
+    /// Internal marker indicating whether this instance was loaded from a persisted DB row
+    /// rather than synthesized in-memory before initial save.
+    /// </summary>
+    [NotMapped]
+    internal bool IsPersistedInDatabase { get; set; }
+
     public Guid Id { get; set; } = GuidExtensions.NewSequentialGuid;
 
     public string StoreKey { get; set; } = "default";
@@ -27,13 +35,13 @@ public class MerchelloStore
 
     public string InvoiceNumberPrefix { get; set; } = "INV-";
 
-    public bool DisplayPricesIncTax { get; set; } = true;
+    public bool DisplayPricesIncTax { get; set; }
 
-    public bool ShowStockLevels { get; set; } = true;
+    public bool ShowStockLevels { get; set; }
 
     public int LowStockThreshold { get; set; } = 5;
 
-    public string StoreName { get; set; } = "Acme Store";
+    public string StoreName { get; set; } = string.Empty;
 
     public string? StoreEmail { get; set; }
 
@@ -43,7 +51,7 @@ public class MerchelloStore
 
     public string? StoreWebsiteUrl { get; set; }
 
-    public string StoreAddress { get; set; } = "123 Commerce Street\nNew York, NY 10001\nUnited States";
+    public string StoreAddress { get; set; } = string.Empty;
 
     public MerchelloStoreUcpSettings Ucp { get; set; } = new();
 

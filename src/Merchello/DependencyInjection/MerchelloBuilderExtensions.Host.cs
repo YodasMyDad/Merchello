@@ -1,6 +1,7 @@
 using System.Threading.RateLimiting;
 using Merchello.Authorization;
 using Merchello.Composers;
+using Merchello.Core.Checkout.Models;
 using Merchello.Core.Shared.Models;
 using Merchello.Extensions;
 using Microsoft.AspNetCore.Authorization;
@@ -48,10 +49,9 @@ internal static partial class MerchelloBuilderExtensions
 
             options.AddPolicy("ucp", httpContext =>
             {
-                var agentHeader = httpContext.Request.Headers["UCP-Agent"].FirstOrDefault();
-                var partitionKey = !string.IsNullOrWhiteSpace(agentHeader)
-                    ? $"ucp-agent:{agentHeader}"
-                    : $"ucp-ip:{httpContext.Connection.RemoteIpAddress?.ToString() ?? "unknown"}";
+                // Partition by remote IP rather than the spoofable UCP-Agent header so clients
+                // cannot bypass rate limits or allocate unbounded limiter partitions by rotating headers.
+                var partitionKey = $"ucp-ip:{httpContext.Connection.RemoteIpAddress?.ToString() ?? "unknown"}";
 
                 return RateLimitPartition.GetFixedWindowLimiter(partitionKey, _ => new FixedWindowRateLimiterOptions
                 {
@@ -66,34 +66,43 @@ internal static partial class MerchelloBuilderExtensions
         // Keep Merchello middleware registration internal once the host has opted in.
         builder.Services.AddTransient<IStartupFilter, MerchelloStartupFilter>();
 
-        // Align ASP.NET Core Session cookie with Merchello:Cookies when cross-site SPA cookie settings are configured.
-        // Without this, CheckoutSession state in HttpContext.Session is dropped on cross-site fetch() requests.
+        // Align ASP.NET Core Session IdleTimeout with CheckoutSettings.SessionSlidingTimeoutMinutes
+        // (so ASP.NET Core's 20m default never silently truncates Merchello's 30m checkout timeout)
+        // and apply Merchello:Cookies settings when configured for cross-site SPA setups.
         var cookieSettings = new StorefrontCookieSettings();
         builder.Config.GetSection("Merchello:Cookies").Bind(cookieSettings);
-        if (cookieSettings.SameSite.HasValue || !string.IsNullOrWhiteSpace(cookieSettings.Domain))
+        var checkoutSettings = new CheckoutSettings();
+        builder.Config.GetSection("Merchello:Checkout").Bind(checkoutSettings);
+        builder.Services.PostConfigure<SessionOptions>(options =>
         {
-            builder.Services.PostConfigure<SessionOptions>(options =>
+            if (checkoutSettings.SessionSlidingTimeoutMinutes > 0)
             {
-                if (cookieSettings.SameSite.HasValue)
+                var desiredIdleTimeout = TimeSpan.FromMinutes(checkoutSettings.SessionSlidingTimeoutMinutes);
+                if (options.IdleTimeout < desiredIdleTimeout)
                 {
-                    options.Cookie.SameSite = cookieSettings.SameSite.Value;
-                    if (cookieSettings.SameSite.Value == SameSiteMode.None)
-                    {
-                        options.Cookie.SecurePolicy = CookieSecurePolicy.Always;
-                    }
+                    options.IdleTimeout = desiredIdleTimeout;
                 }
+            }
 
-                if (!string.IsNullOrWhiteSpace(cookieSettings.Domain))
+            if (cookieSettings.SameSite.HasValue)
+            {
+                options.Cookie.SameSite = cookieSettings.SameSite.Value;
+                if (cookieSettings.SameSite.Value == SameSiteMode.None)
                 {
-                    options.Cookie.Domain = cookieSettings.Domain.Trim();
+                    options.Cookie.SecurePolicy = CookieSecurePolicy.Always;
                 }
+            }
 
-                if (!string.IsNullOrWhiteSpace(cookieSettings.Path))
-                {
-                    options.Cookie.Path = cookieSettings.Path.Trim();
-                }
-            });
-        }
+            if (!string.IsNullOrWhiteSpace(cookieSettings.Domain))
+            {
+                options.Cookie.Domain = cookieSettings.Domain.Trim();
+            }
+
+            if (!string.IsNullOrWhiteSpace(cookieSettings.Path))
+            {
+                options.Cookie.Path = cookieSettings.Path.Trim();
+            }
+        });
 
         // Register Merchello rate limiter (post-routing so [EnableRateLimiting] metadata is visible)
         // and SignalR hubs via Umbraco's pipeline filter (no Program.cs changes required).

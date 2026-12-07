@@ -20,6 +20,7 @@ public class DownloadLinkFactory(IOptions<MerchelloSettings> settings)
     public DownloadLink Create(CreateDownloadLinkParameters parameters)
     {
         var expiryDays = parameters.ExpiryDays ?? _settings.DefaultDownloadLinkExpiryDays;
+        var maxDownloads = parameters.MaxDownloads ?? _settings.DefaultMaxDownloadsPerLink;
         var linkId = Guid.NewGuid();
 
         return new DownloadLink
@@ -32,7 +33,7 @@ public class DownloadLinkFactory(IOptions<MerchelloSettings> settings)
             FileName = parameters.FileName,
             Token = GenerateSecureToken(linkId, parameters),
             ExpiresUtc = expiryDays > 0 ? DateTime.UtcNow.AddDays(expiryDays) : null,
-            MaxDownloads = parameters.MaxDownloads > 0 ? parameters.MaxDownloads : null,
+            MaxDownloads = maxDownloads > 0 ? maxDownloads : null,
             DownloadCount = 0,
             DateCreated = DateTime.UtcNow
         };

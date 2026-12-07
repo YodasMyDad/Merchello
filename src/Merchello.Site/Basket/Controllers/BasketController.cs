@@ -1,5 +1,6 @@
 using Merchello.Core.Checkout.Services.Interfaces;
 using Merchello.Core.Checkout.Services.Parameters;
+using Merchello.Core.Settings.Services.Interfaces;
 using Merchello.Core.Shared.Models;
 using Merchello.Core.Storefront.Services.Interfaces;
 using Merchello.Services;
@@ -25,7 +26,8 @@ public class BasketController(
     ServiceContext services,
     AppCaches appCaches,
     IProfilingLogger profilingLogger,
-    IPublishedUrlProvider publishedUrlProvider)
+    IPublishedUrlProvider publishedUrlProvider,
+    IMerchelloStoreSettingsService? storeSettingsService = null)
     : BaseController(umbracoContextAccessor, databaseFactory, services, appCaches, profilingLogger,
         publishedUrlProvider)
 {
@@ -35,13 +37,16 @@ public class BasketController(
     {
         var basket = await checkoutService.GetBasket(new GetBasketParameters(), cancellationToken);
         var displayContext = await storefrontContext.GetDisplayContextAsync(cancellationToken);
+        var currencySymbol = storeSettingsService != null
+            ? (await storeSettingsService.GetRuntimeSettingsAsync(cancellationToken)).Merchello.CurrencySymbol
+            : _settings.CurrencySymbol;
 
         if (basket == null || basket.LineItems.Count == 0)
         {
             ViewBag.BasketData = storefrontDtoMapper.MapBasket(
                 null,
                 displayContext,
-                _settings.CurrencySymbol);
+                currencySymbol);
         }
         else
         {
@@ -49,7 +54,7 @@ public class BasketController(
             ViewBag.BasketData = storefrontDtoMapper.MapBasket(
                 basket,
                 displayContext,
-                _settings.CurrencySymbol,
+                currencySymbol,
                 availability);
         }
 

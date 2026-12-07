@@ -139,7 +139,7 @@ export class MerchelloVariantStockDisplayElement extends UmbElementMixin(LitElem
             `
           : html`
               <p class="untracked-hint">
-                Inventory is not being tracked for this item — customers can always purchase it regardless of stock count.
+                Inventory is not being tracked for this item, so customers can always purchase it regardless of stock count.
               </p>
             `}
       </uui-box>

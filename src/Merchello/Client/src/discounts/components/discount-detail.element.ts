@@ -949,7 +949,7 @@ export class MerchelloDiscountDetailElement extends UmbElementMixin(LitElement) 
         data.status === DiscountStatus.Scheduled
           ? `${data.name} is scheduled and will activate automatically on its start date`
           : data.status === DiscountStatus.Expired
-            ? `${data.name} has already expired — extend its end date to activate it`
+            ? `${data.name} has already expired. Extend its end date to activate it.`
             : `${data.name} is now active`;
       this.#notificationContext?.peek(data.status === DiscountStatus.Expired ? "warning" : "positive", {
         data: { headline: data.status === DiscountStatus.Scheduled ? "Discount scheduled" : "Discount status updated", message: statusMessage },

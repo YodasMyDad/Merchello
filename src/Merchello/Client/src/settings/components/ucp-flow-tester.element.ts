@@ -125,7 +125,23 @@ export class MerchelloUcpFlowTesterElement extends UmbElementMixin(LitElement) {
   override connectedCallback(): void {
     super.connectedCallback();
     window.addEventListener("merchello:ucp-settings-saved", this.#onUcpSettingsSaved);
+    void this._hydrateDefaultBuyerCountry();
     void this._loadDiagnostics();
+  }
+
+  private async _hydrateDefaultBuyerCountry(): Promise<void> {
+    const settings = await getStoreSettings();
+    if (!this.isConnected) return;
+    const country = settings.defaultShippingCountry?.trim().toUpperCase();
+    if (country && country.length === 2 && country !== this._buyerCountryCode) {
+      this._buyerCountryCode = country;
+      if (country === "GB") {
+        this._buyerLocality = "London";
+        this._buyerAdministrativeArea = "";
+        this._buyerPostalCode = "SW1A 1AA";
+        this._buyerPhone = "+442079460000";
+      }
+    }
   }
 
   override disconnectedCallback(): void {

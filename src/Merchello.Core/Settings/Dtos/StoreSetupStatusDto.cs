@@ -33,7 +33,9 @@ public class StoreSetupStatusDto
 
     public string? DefaultShippingCountry { get; set; }
 
-    public bool DisplayPricesIncTax { get; set; } = true;
+    public bool DisplayPricesIncTax { get; set; }
+
+    public bool? IsShippingTaxable { get; set; }
 
     public bool IsCurrencyLocked { get; set; }
 

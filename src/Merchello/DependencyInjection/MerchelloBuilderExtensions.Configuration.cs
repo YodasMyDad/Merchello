@@ -14,6 +14,7 @@ using Merchello.Core.Upsells.Models;
 using Merchello.Core.Webhooks.Models;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
+using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Umbraco.Cms.Core.DependencyInjection;
 using Umbraco.Cms.Persistence.EFCore;
@@ -36,15 +37,22 @@ internal static partial class MerchelloBuilderExtensions
             });
         }, shareUmbracoConnection: true);
 
-        // Core settings (currency, tax, store defaults)
+        // Core settings (structural/deployment config + initial bootstrap defaults before DB store save)
         builder.Services.Configure<MerchelloSettings>(builder.Config.GetSection("Merchello"));
+        builder.Services.PostConfigure<MerchelloSettings>(options =>
+        {
+            ReplaceArrayIfConfigured<string>(builder.Config, "Merchello:OptionTypeAliases", v => options.OptionTypeAliases = v);
+            ReplaceArrayIfConfigured<string>(builder.Config, "Merchello:OptionUiAliases", v => options.OptionUiAliases = v);
+            ReplaceArrayIfConfigured<string>(builder.Config, "Merchello:ProductViewLocations", v => options.ProductViewLocations = v);
+        });
+
         // Google Shopping taxonomy feed mappings and cache settings
         builder.Services.Configure<GoogleShoppingCategorySettings>(builder.Config.GetSection("Merchello:GoogleShoppingCategories"));
-        // Checkout flow configuration (guest checkout, session timeouts)
+        // Checkout infrastructure configuration (session timeouts, unpaid invoice expiration)
         builder.Services.Configure<CheckoutSettings>(builder.Config.GetSection("Merchello:Checkout"));
-        // Abandoned cart detection and recovery email timing (supports legacy and nested sections)
-        builder.Services.Configure<AbandonedCheckoutSettings>(builder.Config.GetSection("Merchello:AbandonedCheckout"));
+        // Abandoned checkout settings: bind legacy path FIRST so canonical Merchello:AbandonedCheckout always wins
         builder.Services.Configure<AbandonedCheckoutSettings>(builder.Config.GetSection("Merchello:Checkout:AbandonedCart"));
+        builder.Services.Configure<AbandonedCheckoutSettings>(builder.Config.GetSection("Merchello:AbandonedCheckout"));
         // Cache durations for products, customers, etc.
         builder.Services.Configure<CacheOptions>(builder.Config.GetSection("Merchello:Cache"));
         // Currency exchange rate provider and refresh intervals
@@ -55,17 +63,54 @@ internal static partial class MerchelloBuilderExtensions
         builder.Services.Configure<ProductSyncSettings>(builder.Config.GetSection("Merchello:ProductSync"));
         // Outbound webhook delivery settings (retries, timeouts)
         builder.Services.Configure<WebhookSettings>(builder.Config.GetSection("Merchello:Webhooks"));
-        // Email provider configuration (SMTP, templates)
+        builder.Services.PostConfigure<WebhookSettings>(options =>
+        {
+            ReplaceArrayIfConfigured<int>(builder.Config, "Merchello:Webhooks:RetryDelaysSeconds", v => options.RetryDelaysSeconds = v);
+        });
+        // Email infrastructure configuration (templates, retries, attachments)
         builder.Services.Configure<EmailSettings>(builder.Config.GetSection("Merchello:Email"));
-        // Invoice payment reminder and overdue notification timing
+        builder.Services.PostConfigure<EmailSettings>(options =>
+        {
+            ReplaceArrayIfConfigured<string>(builder.Config, "Merchello:Email:TemplateViewLocations", v => options.TemplateViewLocations = v);
+            ReplaceArrayIfConfigured<int>(builder.Config, "Merchello:Email:RetryDelaysSeconds", v => options.RetryDelaysSeconds = v);
+        });
+        // Invoice payment reminder timing (bootstrap defaults; managed in Backoffice Settings)
         builder.Services.Configure<InvoiceReminderSettings>(builder.Config.GetSection("Merchello:Invoices:Reminders"));
-        // Protocol infrastructure settings (UCP, etc.)
+        // Protocol infrastructure settings (UCP, TLS, manifest caching)
         builder.Services.Configure<ProtocolSettings>(builder.Config.GetSection("Merchello:Protocols"));
+        builder.Services.PostConfigure<ProtocolSettings>(options =>
+        {
+            var configuredAgents = builder.Config.GetSection("Merchello:Protocols:Ucp:AllowedAgents").Get<List<string>>();
+            if (configuredAgents is { Count: > 0 })
+            {
+                options.Ucp.AllowedAgents = configuredAgents;
+            }
+        });
         // Fulfilment provider settings (retries, polling intervals)
         builder.Services.Configure<Core.Fulfilment.FulfilmentSettings>(builder.Config.GetSection("Merchello:Fulfilment"));
+        builder.Services.PostConfigure<Core.Fulfilment.FulfilmentSettings>(options =>
+        {
+            ReplaceArrayIfConfigured<int>(builder.Config, "Merchello:Fulfilment:RetryDelaysMinutes", v => options.RetryDelaysMinutes = v);
+        });
         // Upsell feature settings (suggestions per location, cache duration, event retention)
         builder.Services.Configure<UpsellSettings>(builder.Config.GetSection("Merchello:Upsells"));
 
         return builder;
+    }
+
+    /// <summary>
+    /// Replaces a pre-initialized default array property when explicitly configured in IConfiguration,
+    /// preventing .NET's ConfigurationBinder from appending configured entries onto C# defaults.
+    /// </summary>
+    private static void ReplaceArrayIfConfigured<T>(
+        IConfiguration configuration,
+        string sectionPath,
+        Action<T[]> apply)
+    {
+        var configured = configuration.GetSection(sectionPath).Get<T[]>();
+        if (configured is { Length: > 0 })
+        {
+            apply(configured);
+        }
     }
 }

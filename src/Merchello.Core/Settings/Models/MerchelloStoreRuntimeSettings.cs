@@ -2,12 +2,13 @@ using Merchello.Core.Accounting;
 using Merchello.Core.Checkout;
 using Merchello.Core.Checkout.Models;
 using Merchello.Core.Email;
+using Merchello.Core.Protocols.Models;
 using Merchello.Core.Shared.Models;
 
 namespace Merchello.Core.Settings.Models;
 
 /// <summary>
-/// Runtime snapshot with migrated DB-backed values overlaid on base appsettings models.
+/// Runtime snapshot with DB-backed store settings merged with infrastructure appsettings.
 /// </summary>
 public class MerchelloStoreRuntimeSettings
 {
@@ -32,6 +33,8 @@ public class MerchelloStoreRuntimeSettings
     public InvoiceReminderSettings InvoiceReminders { get; init; } = new();
 
     public EmailSettings Email { get; init; } = new();
+
+    public ProtocolSettings Protocols { get; init; } = new();
 
     public MerchelloStorePoliciesSettings Policies { get; init; } = new();
 

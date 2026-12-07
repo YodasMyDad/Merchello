@@ -13,6 +13,7 @@ using Merchello.Core.ProductSync.Services.Interfaces;
 using Merchello.Core.Products.Dtos;
 using Merchello.Core.Products.Models;
 using Merchello.Core.Products.Services.Interfaces;
+using Merchello.Core.Settings.Services.Interfaces;
 using Merchello.Core.Shared.Extensions;
 using Merchello.Core.Shared.Models;
 using Merchello.Core.Shared.Security;
@@ -46,7 +47,8 @@ public class ProductSyncService(
     IHttpClientFactory httpClientFactory,
     IOptions<MerchelloSettings> merchelloOptions,
     IOptions<ProductSyncSettings> options,
-    ILogger<ProductSyncService> logger) : IProductSyncService
+    ILogger<ProductSyncService> logger,
+    IMerchelloStoreSettingsService? storeSettingsService = null) : IProductSyncService
 {
     private const string NoTaxGroupName = "No Tax";
     private const string ShopifyVendorKey = "Shopify:Vendor";
@@ -2551,8 +2553,9 @@ public class ProductSyncService(
             return absolute.ToString();
         }
 
-        if (string.IsNullOrWhiteSpace(_storeWebsiteUrl) ||
-            !Uri.TryCreate(_storeWebsiteUrl, UriKind.Absolute, out var baseUri))
+        var websiteUrl = ResolveStoreWebsiteUrl();
+        if (string.IsNullOrWhiteSpace(websiteUrl) ||
+            !Uri.TryCreate(websiteUrl, UriKind.Absolute, out var baseUri))
         {
             return pathOrUrl;
         }
@@ -2562,6 +2565,27 @@ public class ProductSyncService(
             : "/" + pathOrUrl;
 
         return new Uri(baseUri, relative).ToString();
+    }
+
+    private string? ResolveStoreWebsiteUrl()
+    {
+        if (storeSettingsService != null)
+        {
+            try
+            {
+                var runtimeUrl = storeSettingsService.GetRuntimeSettings().Merchello.Store?.WebsiteUrl;
+                if (!string.IsNullOrWhiteSpace(runtimeUrl))
+                {
+                    return runtimeUrl;
+                }
+            }
+            catch (Exception ex)
+            {
+                logger.LogDebug(ex, "Failed to resolve runtime Store WebsiteUrl in ProductSyncService; falling back to appsettings.");
+            }
+        }
+
+        return _storeWebsiteUrl;
     }
 
     private static string ReadExtendedString(Dictionary<string, object>? data, string key)

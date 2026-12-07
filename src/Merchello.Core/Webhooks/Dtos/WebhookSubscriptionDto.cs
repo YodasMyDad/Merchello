@@ -21,4 +21,9 @@ public class WebhookSubscriptionDto
     public DateTime? LastSuccessUtc { get; set; }
     public string? LastErrorMessage { get; set; }
     public DateTime DateCreated { get; set; }
+
+    /// <summary>
+    /// Signing secret returned once on subscription creation (null on list/update responses).
+    /// </summary>
+    public string? Secret { get; set; }
 }

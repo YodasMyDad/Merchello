@@ -49,7 +49,7 @@ public class StoreSettingsDto
     /// Stock threshold below which items are considered "low stock".
     /// Products with stock at or below this value (but greater than 0) display a warning badge.
     /// </summary>
-    public int LowStockThreshold { get; set; } = 10;
+    public int LowStockThreshold { get; set; } = 5;
 
     /// <summary>
     /// Default length for auto-generated discount codes.

@@ -129,11 +129,11 @@ public class MerchelloSettings
     public int MaxOptionValuesPerOption { get; set; } = 20;
 
     /// <summary>
-    /// Stock quantity threshold for "low stock" status (default: 10).
+    /// Stock quantity threshold for "low stock" status (default: 5).
     /// Products with stock at or below this value (but greater than 0) are considered low stock.
-    /// Used in product listing filters and inventory management.
+    /// Used in product listing filters, stock alerts, and inventory management.
     /// </summary>
-    public int LowStockThreshold { get; set; } = 10;
+    public int LowStockThreshold { get; set; } = 5;
 
     /// <summary>
     /// The DataType key (GUID) for the Product Description rich text editor.

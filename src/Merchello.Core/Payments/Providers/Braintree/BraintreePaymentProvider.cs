@@ -651,7 +651,7 @@ public class BraintreePaymentProvider(
                 {
                     await TryVoidMismatchedTransactionAsync(transaction.Id, request.CurrencyCode, transaction.CurrencyIsoCode);
                     return PaymentResult.Failed(
-                        $"Braintree charged in {transaction.CurrencyIsoCode.ToUpperInvariant()} instead of expected {request.CurrencyCode.Trim().ToUpperInvariant()}. Transaction was voided — configure Merchant Account IDs by Currency for multi-currency.",
+                        $"Braintree charged in {transaction.CurrencyIsoCode.ToUpperInvariant()} instead of expected {request.CurrencyCode.Trim().ToUpperInvariant()}. Transaction was voided. Configure Merchant Account IDs by Currency for multi-currency.",
                         "currency_mismatch");
                 }
 

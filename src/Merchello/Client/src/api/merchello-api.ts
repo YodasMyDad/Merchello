@@ -742,6 +742,8 @@ export interface StoreConfigurationInvoiceRemindersDto {
 export interface StoreConfigurationPoliciesDto {
   termsContent?: string | null;
   privacyContent?: string | null;
+  termsUrl?: string | null;
+  privacyUrl?: string | null;
 }
 
 export interface StoreConfigurationOrderTermsDto {

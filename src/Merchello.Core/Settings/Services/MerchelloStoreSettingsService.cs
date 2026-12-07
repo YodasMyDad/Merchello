@@ -1,3 +1,4 @@
+using System.Net.Mail;
 using Merchello.Core.Accounting;
 using Merchello.Core.Caching.Services.Interfaces;
 using Merchello.Core.Checkout;
@@ -5,6 +6,7 @@ using Merchello.Core.Checkout.Models;
 using Merchello.Core.Data;
 using Merchello.Core.Email;
 using Merchello.Core.Products.Models;
+using Merchello.Core.Protocols.Models;
 using Merchello.Core.Settings.Dtos;
 using Merchello.Core.Settings.Models;
 using Merchello.Core.Settings.Services.Interfaces;
@@ -30,10 +32,13 @@ public class MerchelloStoreSettingsService(
     IOptionsMonitor<EmailSettings> emailOptions,
     IHttpContextAccessor httpContextAccessor,
     IMediaUrlResolver mediaUrlResolver,
-    ILogger<MerchelloStoreSettingsService> logger) : IMerchelloStoreSettingsService
+    ILogger<MerchelloStoreSettingsService> logger,
+    IOptionsMonitor<ProtocolSettings>? protocolOptions = null) : IMerchelloStoreSettingsService
 {
     private const string DefaultStoreKey = "default";
     private const string ProtocolsCacheTag = "protocols";
+    private const string DefaultOrderTermsCheckboxText =
+        "I agree to the {terms:Terms & Conditions} and {privacy:Privacy Policy}";
 
     private const int MaxInvoiceNumberPrefixLength = 20;
     private const int MaxStoreNameLength = 200;
@@ -60,6 +65,7 @@ public class MerchelloStoreSettingsService(
     public async Task<MerchelloStoreRuntimeSettings> GetRuntimeSettingsAsync(CancellationToken ct = default)
     {
         var store = await ResolveStoreAsync(DefaultStoreKey, ct);
+        var existsInDb = store.IsPersistedInDatabase;
 
         var checkoutSection = store.Checkout ?? new MerchelloStoreCheckoutSettings();
         var orderTermsSection = checkoutSection.OrderTerms ?? new OrderTermsSettings();
@@ -70,9 +76,18 @@ public class MerchelloStoreSettingsService(
         var policiesSection = store.Policies ?? new MerchelloStorePoliciesSettings();
         var ucpSection = store.Ucp ?? new MerchelloStoreUcpSettings();
 
+        var effectiveTermsUrl = ResolveEffectivePolicyUrl(
+            policiesSection.TermsUrl,
+            ucpSection.TermsUrl,
+            existsInDb ? null : merchelloOptions.CurrentValue.Store?.TermsUrl);
+        var effectivePrivacyUrl = ResolveEffectivePolicyUrl(
+            policiesSection.PrivacyUrl,
+            ucpSection.PrivacyUrl,
+            existsInDb ? null : merchelloOptions.CurrentValue.Store?.PrivacyUrl);
+
         var merchello = CloneMerchelloSettings(merchelloOptions.CurrentValue);
         merchello.StoreCurrencyCode = ResolveCurrencyCode(store.StoreCurrencyCode);
-        merchello.DefaultShippingCountry = ResolveDefaultShippingCountry(store.DefaultShippingCountry);
+        merchello.DefaultShippingCountry = ResolveDefaultShippingCountry(store.DefaultShippingCountry, existsInDb);
         merchello.InvoiceNumberPrefix = store.InvoiceNumberPrefix;
         merchello.DisplayPricesIncTax = store.DisplayPricesIncTax;
         merchello.ShowStockLevels = store.ShowStockLevels;
@@ -80,14 +95,18 @@ public class MerchelloStoreSettingsService(
         merchello.Store.Name = store.StoreName;
         merchello.Store.Email = store.StoreEmail;
         merchello.Store.Phone = store.StorePhone;
-        merchello.Store.LogoUrl = mediaUrlResolver.ResolveMediaUrl(store.StoreLogoMediaKey);
-        merchello.Store.WebsiteUrl = ResolveWebsiteUrl(store.StoreWebsiteUrl, merchello.Store.WebsiteUrl);
+        merchello.Store.LogoUrl = mediaUrlResolver.ResolveMediaUrl(store.StoreLogoMediaKey)
+            ?? (!existsInDb ? NullIfWhiteSpace(merchello.Store.LogoUrl) : null);
+        merchello.Store.WebsiteUrl = ResolveRuntimeWebsiteUrl(
+            store.StoreWebsiteUrl,
+            !existsInDb ? merchello.Store.WebsiteUrl : null);
         merchello.Store.Address = store.StoreAddress;
-        merchello.Store.TermsUrl = ucpSection.TermsUrl;
-        merchello.Store.PrivacyUrl = ucpSection.PrivacyUrl;
+        merchello.Store.TermsUrl = effectiveTermsUrl;
+        merchello.Store.PrivacyUrl = effectivePrivacyUrl;
 
         var checkout = CloneCheckoutSettings(checkoutOptions.CurrentValue);
-        checkout.HeaderBackgroundImageUrl = mediaUrlResolver.ResolveMediaUrl(checkoutSection.HeaderBackgroundImageMediaKey);
+        checkout.HeaderBackgroundImageUrl = mediaUrlResolver.ResolveMediaUrl(checkoutSection.HeaderBackgroundImageMediaKey)
+            ?? (!existsInDb ? NullIfWhiteSpace(checkout.HeaderBackgroundImageUrl) : null);
         checkout.HeaderBackgroundColor = checkoutSection.HeaderBackgroundColor;
         checkout.LogoPosition = checkoutSection.LogoPosition;
         checkout.LogoMaxWidth = checkoutSection.LogoMaxWidth;
@@ -131,6 +150,15 @@ public class MerchelloStoreSettingsService(
         email.Theme.SecondaryTextColor = emailThemeSection.SecondaryTextColor;
         email.Theme.ContentBackgroundColor = emailThemeSection.ContentBackgroundColor;
 
+        var effectiveProtocols = BuildEffectiveProtocolSettings(protocolOptions?.CurrentValue, ucpSection);
+        var runtimePolicies = ClonePoliciesSettings(policiesSection);
+        runtimePolicies.TermsUrl = effectiveTermsUrl;
+        runtimePolicies.PrivacyUrl = effectivePrivacyUrl;
+
+        var runtimeUcp = CloneUcpSettings(ucpSection);
+        runtimeUcp.TermsUrl = effectiveTermsUrl;
+        runtimeUcp.PrivacyUrl = effectivePrivacyUrl;
+
         return new MerchelloStoreRuntimeSettings
         {
             StoreMode = store.StoreMode,
@@ -143,8 +171,9 @@ public class MerchelloStoreSettingsService(
             AbandonedCheckout = abandonedCheckout,
             InvoiceReminders = invoiceReminders,
             Email = email,
-            Policies = ClonePoliciesSettings(policiesSection),
-            Ucp = CloneUcpSettings(ucpSection)
+            Protocols = effectiveProtocols,
+            Policies = runtimePolicies,
+            Ucp = runtimeUcp
         };
     }
 
@@ -204,85 +233,84 @@ public class MerchelloStoreSettingsService(
         var result = new CrudResult<StoreConfigurationDto>();
         const string normalizedStoreKey = DefaultStoreKey;
 
-        using var scope = efCoreScopeProvider.CreateScope();
-        var outcome = await scope.ExecuteWithContextAsync(async db =>
-        {
-            var warehouseIds = await db.Warehouses
-                .AsNoTracking()
-                .OrderBy(w => w.DateCreated)
-                .Select(w => w.Id)
-                .ToListAsync(ct);
-
-            if (targetMode == StoreMode.Simple && warehouseIds.Count > 1)
+        var outcome = await ExecuteStoreTupleWriteWithRetryAsync(
+            normalizedStoreKey,
+            async (db, store) =>
             {
-                result.AddErrorMessage(
-                    $"Cannot switch to Simple Mode while {warehouseIds.Count} warehouses exist. Consolidate to a single warehouse first.");
-                return (Store: (MerchelloStore?)null, HasInvoices: false);
-            }
-
-            var store = await db.MerchelloStores
-                .FirstOrDefaultAsync(x => x.StoreKey == normalizedStoreKey, ct);
-            if (store == null)
-            {
-                store = CreateDefaultStore(normalizedStoreKey);
-                store.DateCreatedUtc = DateTime.UtcNow;
-                db.MerchelloStores.Add(store);
-            }
-
-            var now = DateTime.UtcNow;
-            store.StoreMode = targetMode;
-            store.SetupCompleted = true;
-            store.SetupCompletedUtc ??= now;
-            if (targetMode == StoreMode.Simple && warehouseIds.Count == 1)
-            {
-                var singleWarehouseId = warehouseIds[0];
-                store.DefaultWarehouseId = singleWarehouseId;
-
-                // Ensure any physical products missing a warehouse link are attached to the managed default warehouse.
-                var unlinkedRoots = await db.RootProducts
-                    .Where(pr => !pr.IsDigitalProduct && !pr.ProductRootWarehouses.Any())
-                    .Include(pr => pr.Products)
-                        .ThenInclude(p => p.ProductWarehouses)
+                var warehouseIds = await db.Warehouses
+                    .AsNoTracking()
+                    .OrderBy(w => w.DateCreated)
+                    .Select(w => w.Id)
                     .ToListAsync(ct);
 
-                foreach (var root in unlinkedRoots)
+                if (targetMode == StoreMode.Simple && warehouseIds.Count > 1)
                 {
-                    db.ProductRootWarehouses.Add(new ProductRootWarehouse
-                    {
-                        ProductRootId = root.Id,
-                        WarehouseId = singleWarehouseId,
-                        PriorityOrder = 1
-                    });
+                    result.AddErrorMessage(
+                        $"Cannot switch to Simple Mode while {warehouseIds.Count} warehouses exist. Consolidate to a single warehouse first.");
+                    return (Store: (MerchelloStore?)null, HasInvoices: false, ShouldSave: false);
+                }
 
-                    foreach (var variant in root.Products)
+                var now = DateTime.UtcNow;
+                store.StoreMode = targetMode;
+                store.SetupCompleted = true;
+                store.SetupCompletedUtc ??= now;
+
+                if (targetMode == StoreMode.Simple)
+                {
+                    if (warehouseIds.Count == 0)
                     {
-                        if (!variant.ProductWarehouses.Any(pw => pw.WarehouseId == singleWarehouseId))
+                        store.DefaultWarehouseId = null;
+                    }
+                    else if (warehouseIds.Count == 1)
+                    {
+                        var singleWarehouseId = warehouseIds[0];
+                        store.DefaultWarehouseId = singleWarehouseId;
+
+                        // Ensure any physical products missing a warehouse link are attached to the managed default warehouse.
+                        var unlinkedRoots = await db.RootProducts
+                            .Where(pr => !pr.IsDigitalProduct && !pr.ProductRootWarehouses.Any())
+                            .Include(pr => pr.Products)
+                                .ThenInclude(p => p.ProductWarehouses)
+                            .ToListAsync(ct);
+
+                        foreach (var root in unlinkedRoots)
                         {
-                            db.ProductWarehouses.Add(new ProductWarehouse
+                            db.ProductRootWarehouses.Add(new ProductRootWarehouse
                             {
-                                ProductId = variant.Id,
+                                ProductRootId = root.Id,
                                 WarehouseId = singleWarehouseId,
-                                TrackStock = false
+                                PriorityOrder = 1
                             });
+
+                            foreach (var variant in root.Products)
+                            {
+                                if (!variant.ProductWarehouses.Any(pw => pw.WarehouseId == singleWarehouseId))
+                                {
+                                    db.ProductWarehouses.Add(new ProductWarehouse
+                                    {
+                                        ProductId = variant.Id,
+                                        WarehouseId = singleWarehouseId,
+                                        TrackStock = false
+                                    });
+                                }
+                            }
                         }
                     }
                 }
-            }
 
-            store.DateUpdatedUtc = DateTime.UtcNow;
-            await db.SaveChangesAsync(ct);
-
-            var hasInvoices = await db.Invoices.AsNoTracking().AnyAsync(ct);
-            return (Store: store, HasInvoices: hasInvoices);
-        });
+                store.DateUpdatedUtc = now;
+                var hasInvoices = await db.Invoices.AsNoTracking().AnyAsync(ct);
+                return (Store: (MerchelloStore?)store, HasInvoices: hasInvoices, ShouldSave: true);
+            },
+            ct);
 
         if (!result.Success || outcome.Store == null)
         {
             return result;
         }
 
-        scope.Complete();
         EnsureStoreSections(outcome.Store);
+        outcome.Store.IsPersistedInDatabase = true;
         await cacheService.RemoveByTagAsync(Constants.CacheTags.StoreSettings, ct);
 
         logger.LogInformation("Switched store mode to {StoreMode}", targetMode);
@@ -301,19 +329,14 @@ public class MerchelloStoreSettingsService(
             return result;
         }
 
-        var normalizedCurrency = NormalizeCurrencyCode(parameters.StoreCurrencyCode);
-        if (normalizedCurrency == null)
+        ValidateSetupParameters(parameters, result);
+        if (!result.Success)
         {
-            result.AddErrorMessage("A valid 3-letter ISO currency code is required.");
             return result;
         }
 
+        var normalizedCurrency = NormalizeCurrencyCode(parameters.StoreCurrencyCode)!;
         var normalizedCountry = NormalizeCountryCode(parameters.DefaultShippingCountry);
-        if (!string.IsNullOrWhiteSpace(parameters.DefaultShippingCountry) && normalizedCountry == null)
-        {
-            result.AddErrorMessage("Default shipping country must be a valid 2-letter ISO country code.");
-            return result;
-        }
 
         var existingStore = await ResolveStoreAsync(DefaultStoreKey, ct);
         var currentCurrency = ResolveCurrencyCode(existingStore.StoreCurrencyCode);
@@ -328,52 +351,48 @@ public class MerchelloStoreSettingsService(
         const string normalizedStoreKey = DefaultStoreKey;
         var now = DateTime.UtcNow;
 
-        using var scope = efCoreScopeProvider.CreateScope();
-        var persisted = await scope.ExecuteWithContextAsync(async db =>
-        {
-            var store = await db.MerchelloStores
-                .FirstOrDefaultAsync(x => x.StoreKey == normalizedStoreKey, ct);
-            if (store == null)
+        var persisted = await ExecuteStoreWriteWithRetryAsync(
+            normalizedStoreKey,
+            (_, store) =>
             {
-                store = CreateDefaultStore(normalizedStoreKey);
-                store.DateCreatedUtc = now;
-                db.MerchelloStores.Add(store);
-            }
+                store.StoreMode = parameters.StoreMode;
+                if (parameters.DefaultWarehouseId.HasValue)
+                {
+                    store.DefaultWarehouseId = parameters.DefaultWarehouseId;
+                }
 
-            store.StoreMode = parameters.StoreMode;
-            if (parameters.DefaultWarehouseId.HasValue)
-            {
-                store.DefaultWarehouseId = parameters.DefaultWarehouseId;
-            }
+                store.SetupCompleted = true;
+                store.SetupCompletedUtc ??= now;
+                store.StoreCurrencyCode = normalizedCurrency;
+                store.DefaultShippingCountry = normalizedCountry;
+                store.StoreName = NullIfWhiteSpace(parameters.StoreName) ?? string.Empty;
+                store.StoreEmail = NullIfWhiteSpace(parameters.StoreEmail);
+                store.StorePhone = NullIfWhiteSpace(parameters.StorePhone);
+                if (!string.IsNullOrWhiteSpace(parameters.StoreWebsiteUrl))
+                {
+                    store.StoreWebsiteUrl = parameters.StoreWebsiteUrl.Trim();
+                }
 
-            store.SetupCompleted = true;
-            store.SetupCompletedUtc ??= now;
-            store.StoreCurrencyCode = normalizedCurrency;
-            store.DefaultShippingCountry = normalizedCountry;
-            store.StoreName = string.IsNullOrWhiteSpace(parameters.StoreName) ? "Acme Store" : parameters.StoreName.Trim();
-            store.StoreEmail = NullIfWhiteSpace(parameters.StoreEmail);
-            store.StorePhone = NullIfWhiteSpace(parameters.StorePhone);
-            store.StoreWebsiteUrl = NullIfWhiteSpace(parameters.StoreWebsiteUrl);
-            if (!string.IsNullOrWhiteSpace(parameters.StoreAddress))
-            {
-                store.StoreAddress = parameters.StoreAddress.Trim();
-            }
+                if (!string.IsNullOrWhiteSpace(parameters.StoreAddress))
+                {
+                    store.StoreAddress = parameters.StoreAddress.Trim();
+                }
 
-            store.DisplayPricesIncTax = parameters.DisplayPricesIncTax;
-            store.ShowStockLevels = parameters.ShowStockLevels;
-            store.LowStockThreshold = Math.Max(0, parameters.LowStockThreshold);
-            if (!string.IsNullOrWhiteSpace(parameters.InvoiceNumberPrefix))
-            {
-                store.InvoiceNumberPrefix = parameters.InvoiceNumberPrefix.Trim();
-            }
+                store.DisplayPricesIncTax = parameters.DisplayPricesIncTax;
+                store.ShowStockLevels = parameters.ShowStockLevels;
+                store.LowStockThreshold = Math.Max(0, parameters.LowStockThreshold);
+                if (!string.IsNullOrWhiteSpace(parameters.InvoiceNumberPrefix))
+                {
+                    store.InvoiceNumberPrefix = parameters.InvoiceNumberPrefix.Trim();
+                }
 
-            store.DateUpdatedUtc = now;
-            await db.SaveChangesAsync(ct);
-            return store;
-        });
-        scope.Complete();
+                store.DateUpdatedUtc = now;
+                return Task.CompletedTask;
+            },
+            ct);
 
         EnsureStoreSections(persisted);
+        persisted.IsPersistedInDatabase = true;
         await cacheService.RemoveByTagAsync(Constants.CacheTags.StoreSettings, ct);
         await cacheService.RemoveByTagAsync(ProtocolsCacheTag, ct);
         if (isCurrencyChanging)
@@ -398,48 +417,40 @@ public class MerchelloStoreSettingsService(
         const string normalizedStoreKey = DefaultStoreKey;
         var now = DateTime.UtcNow;
 
-        using var scope = efCoreScopeProvider.CreateScope();
-        var outcome = await scope.ExecuteWithContextAsync(async db =>
-        {
-            var store = await db.MerchelloStores
-                .FirstOrDefaultAsync(x => x.StoreKey == normalizedStoreKey, ct);
-            if (store == null)
+        var outcome = await ExecuteStoreTupleWriteWithRetryAsync(
+            normalizedStoreKey,
+            async (db, store) =>
             {
-                store = CreateDefaultStore(normalizedStoreKey);
-                store.DateCreatedUtc = now;
-                db.MerchelloStores.Add(store);
-            }
+                store.SetupCompleted = true;
+                store.SetupCompletedUtc ??= now;
 
-            store.SetupCompleted = true;
-            store.SetupCompletedUtc ??= now;
-
-            if (!store.DefaultWarehouseId.HasValue)
-            {
-                var warehouseIds = await db.Warehouses
-                    .AsNoTracking()
-                    .OrderBy(w => w.DateCreated)
-                    .Select(w => w.Id)
-                    .Take(2)
-                    .ToListAsync(ct);
-                if (warehouseIds.Count == 1)
+                if (!store.DefaultWarehouseId.HasValue)
                 {
-                    store.DefaultWarehouseId = warehouseIds[0];
+                    var warehouseIds = await db.Warehouses
+                        .AsNoTracking()
+                        .OrderBy(w => w.DateCreated)
+                        .Select(w => w.Id)
+                        .Take(2)
+                        .ToListAsync(ct);
+                    if (warehouseIds.Count == 1)
+                    {
+                        store.DefaultWarehouseId = warehouseIds[0];
+                    }
+                    else if (warehouseIds.Count > 1)
+                    {
+                        store.StoreMode = StoreMode.Advanced;
+                        store.DefaultWarehouseId = warehouseIds[0];
+                    }
                 }
-                else if (warehouseIds.Count > 1)
-                {
-                    store.StoreMode = StoreMode.Advanced;
-                    store.DefaultWarehouseId = warehouseIds[0];
-                }
-            }
 
-            store.DateUpdatedUtc = now;
-            await db.SaveChangesAsync(ct);
-            var hasInvoices = await db.Invoices.AsNoTracking().AnyAsync(ct);
-            return (Store: store, HasInvoices: hasInvoices);
-        });
-        scope.Complete();
+                store.DateUpdatedUtc = now;
+                var hasInvoices = await db.Invoices.AsNoTracking().AnyAsync(ct);
+                return (Store: (MerchelloStore?)store, HasInvoices: hasInvoices, ShouldSave: true);
+            },
+            ct);
 
-        EnsureStoreSections(outcome.Store);
+        EnsureStoreSections(outcome.Store!);
+        outcome.Store!.IsPersistedInDatabase = true;
         await cacheService.RemoveByTagAsync(Constants.CacheTags.StoreSettings, ct);
         result.ResultObject = MapToConfigurationDto(outcome.Store, outcome.HasInvoices);
         return result;
@@ -449,26 +460,19 @@ public class MerchelloStoreSettingsService(
     {
         var result = new CrudResult<bool>();
         const string normalizedStoreKey = DefaultStoreKey;
+        var resolvedStore = await ResolveStoreAsync(normalizedStoreKey, ct);
         var now = DateTime.UtcNow;
 
-        using var scope = efCoreScopeProvider.CreateScope();
-        await scope.ExecuteWithContextAsync(async db =>
-        {
-            var store = await db.MerchelloStores
-                .FirstOrDefaultAsync(x => x.StoreKey == normalizedStoreKey, ct);
-            if (store == null)
+        await ExecuteStoreWriteWithRetryAsync(
+            normalizedStoreKey,
+            (_, store) =>
             {
-                store = CreateDefaultStore(normalizedStoreKey);
-                store.DateCreatedUtc = now;
-                db.MerchelloStores.Add(store);
-            }
-
-            store.GettingStartedDismissed = dismissed;
-            store.DateUpdatedUtc = now;
-            await db.SaveChangesAsync(ct);
-            return true;
-        });
-        scope.Complete();
+                PreserveAutoDetectedStoreState(store, resolvedStore, now);
+                store.GettingStartedDismissed = dismissed;
+                store.DateUpdatedUtc = now;
+                return Task.CompletedTask;
+            },
+            ct);
 
         await cacheService.RemoveByTagAsync(Constants.CacheTags.StoreSettings, ct);
         result.ResultObject = dismissed;
@@ -479,6 +483,27 @@ public class MerchelloStoreSettingsService(
         StoreConfigurationDto configuration,
         string normalizedStoreKey,
         MerchelloStore resolvedStore,
+        CancellationToken ct)
+    {
+        var now = DateTime.UtcNow;
+        var persisted = await ExecuteStoreWriteWithRetryAsync(
+            normalizedStoreKey,
+            (_, store) =>
+            {
+                PreserveAutoDetectedStoreState(store, resolvedStore, now);
+                ApplyConfiguration(configuration, store);
+                store.StoreKey = normalizedStoreKey;
+                store.DateUpdatedUtc = now;
+                return Task.CompletedTask;
+            },
+            ct);
+        persisted.IsPersistedInDatabase = true;
+        return persisted;
+    }
+
+    private async Task<MerchelloStore> ExecuteStoreWriteWithRetryAsync(
+        string normalizedStoreKey,
+        Func<MerchelloDbContext, MerchelloStore, Task> mutateAsync,
         CancellationToken ct)
     {
         var isNew = false;
@@ -493,27 +518,12 @@ public class MerchelloStoreSettingsService(
                 if (store == null)
                 {
                     isNew = true;
-                    store = new MerchelloStore
-                    {
-                        StoreKey = normalizedStoreKey,
-                        DateCreatedUtc = DateTime.UtcNow
-                    };
+                    store = CreateDefaultStore(normalizedStoreKey);
+                    store.DateCreatedUtc = DateTime.UtcNow;
                     db.MerchelloStores.Add(store);
                 }
 
-                // Preserve upgraded store mode/setup detection when persisting settings for a pre-v2 store.
-                if (!store.SetupCompleted && resolvedStore.SetupCompleted)
-                {
-                    store.StoreMode = resolvedStore.StoreMode;
-                    store.SetupCompleted = true;
-                    store.SetupCompletedUtc ??= DateTime.UtcNow;
-                    store.DefaultWarehouseId ??= resolvedStore.DefaultWarehouseId;
-                }
-
-                ApplyConfiguration(configuration, store);
-                store.StoreKey = normalizedStoreKey;
-                store.DateUpdatedUtc = DateTime.UtcNow;
-
+                await mutateAsync(db, store);
                 await db.SaveChangesAsync(ct);
                 return store;
             });
@@ -524,7 +534,7 @@ public class MerchelloStoreSettingsService(
         {
             logger.LogWarning(
                 ex,
-                "Concurrent initial store settings save detected for key {StoreKey}. Retrying update against existing row.",
+                "Concurrent initial store settings write detected for key {StoreKey}. Retrying update against existing row.",
                 normalizedStoreKey);
 
             using var retryScope = efCoreScopeProvider.CreateScope();
@@ -536,23 +546,105 @@ public class MerchelloStoreSettingsService(
                         $"Store configuration for key '{normalizedStoreKey}' could not be loaded after concurrent insert.",
                         ex);
 
-                if (!store.SetupCompleted && resolvedStore.SetupCompleted)
-                {
-                    store.StoreMode = resolvedStore.StoreMode;
-                    store.SetupCompleted = true;
-                    store.SetupCompletedUtc ??= DateTime.UtcNow;
-                    store.DefaultWarehouseId ??= resolvedStore.DefaultWarehouseId;
-                }
-
-                ApplyConfiguration(configuration, store);
-                store.StoreKey = normalizedStoreKey;
-                store.DateUpdatedUtc = DateTime.UtcNow;
-
+                await mutateAsync(db, store);
                 await db.SaveChangesAsync(ct);
                 return store;
             });
             retryScope.Complete();
             return persisted;
+        }
+    }
+
+    private async Task<(MerchelloStore? Store, bool HasInvoices)> ExecuteStoreTupleWriteWithRetryAsync(
+        string normalizedStoreKey,
+        Func<MerchelloDbContext, MerchelloStore, Task<(MerchelloStore? Store, bool HasInvoices, bool ShouldSave)>> mutateAsync,
+        CancellationToken ct)
+    {
+        var isNew = false;
+
+        try
+        {
+            using var scope = efCoreScopeProvider.CreateScope();
+            var shouldComplete = false;
+            var outcome = await scope.ExecuteWithContextAsync(async db =>
+            {
+                var store = await db.MerchelloStores
+                    .FirstOrDefaultAsync(x => x.StoreKey == normalizedStoreKey, ct);
+                if (store == null)
+                {
+                    isNew = true;
+                    store = CreateDefaultStore(normalizedStoreKey);
+                    store.DateCreatedUtc = DateTime.UtcNow;
+                }
+
+                var step = await mutateAsync(db, store);
+                if (!step.ShouldSave)
+                {
+                    return (Store: step.Store, HasInvoices: step.HasInvoices);
+                }
+
+                if (isNew)
+                {
+                    db.MerchelloStores.Add(store);
+                }
+
+                await db.SaveChangesAsync(ct);
+                shouldComplete = true;
+                return (Store: step.Store, HasInvoices: step.HasInvoices);
+            });
+
+            if (shouldComplete)
+            {
+                scope.Complete();
+            }
+
+            return outcome;
+        }
+        catch (DbUpdateException ex) when (isNew)
+        {
+            logger.LogWarning(
+                ex,
+                "Concurrent initial store settings write detected for key {StoreKey}. Retrying update against existing row.",
+                normalizedStoreKey);
+
+            using var retryScope = efCoreScopeProvider.CreateScope();
+            var shouldComplete = false;
+            var outcome = await retryScope.ExecuteWithContextAsync(async db =>
+            {
+                var store = await db.MerchelloStores
+                    .FirstOrDefaultAsync(x => x.StoreKey == normalizedStoreKey, ct)
+                    ?? throw new InvalidOperationException(
+                        $"Store configuration for key '{normalizedStoreKey}' could not be loaded after concurrent insert.",
+                        ex);
+
+                var step = await mutateAsync(db, store);
+                if (!step.ShouldSave)
+                {
+                    return (Store: step.Store, HasInvoices: step.HasInvoices);
+                }
+
+                await db.SaveChangesAsync(ct);
+                shouldComplete = true;
+                return (Store: step.Store, HasInvoices: step.HasInvoices);
+            });
+
+            if (shouldComplete)
+            {
+                retryScope.Complete();
+            }
+
+            return outcome;
+        }
+    }
+
+    private static void PreserveAutoDetectedStoreState(MerchelloStore store, MerchelloStore resolvedStore, DateTime now)
+    {
+        if (!store.SetupCompleted && resolvedStore.SetupCompleted)
+        {
+            store.StoreMode = resolvedStore.StoreMode;
+            store.SetupCompleted = true;
+            store.SetupCompletedUtc ??= now;
+            store.DefaultWarehouseId ??= resolvedStore.DefaultWarehouseId;
         }
     }
 
@@ -572,6 +664,12 @@ public class MerchelloStoreSettingsService(
                         .AsNoTracking()
                         .FirstOrDefaultAsync(x => x.StoreKey == normalized, token);
 
+                    var existsInDb = existing != null;
+                    if (existing != null)
+                    {
+                        existing.IsPersistedInDatabase = true;
+                    }
+
                     // Auto-detect existing upgraded/seeded stores when setup hasn't explicitly completed.
                     if (existing == null || !existing.SetupCompleted)
                     {
@@ -588,7 +686,7 @@ public class MerchelloStoreSettingsService(
 
                         if (warehouseIds.Count > 1)
                         {
-                            existing ??= CreateDefaultStore(normalized);
+                            existing ??= CreateUnpersistedPlaceholder(normalized);
                             existing.StoreMode = StoreMode.Advanced;
                             existing.SetupCompleted = true;
                             existing.DefaultWarehouseId ??= warehouseIds[0];
@@ -599,7 +697,7 @@ public class MerchelloStoreSettingsService(
                             // Existing v1.x stores (single-warehouse, digital-only, or with suppliers)
                             // pre-date Simple Mode — keep them in Advanced Mode so Warehouses,
                             // Suppliers, and Fulfilment Providers remain visible after upgrading.
-                            existing ??= CreateDefaultStore(normalized);
+                            existing ??= CreateUnpersistedPlaceholder(normalized);
                             existing.StoreMode = StoreMode.Advanced;
                             existing.SetupCompleted = true;
                             if (warehouseIds.Count == 1)
@@ -614,6 +712,17 @@ public class MerchelloStoreSettingsService(
                         {
                             existing.DefaultWarehouseId = warehouseIds[0];
                         }
+                    }
+
+                    // Always return a non-null marker when no DB row exists so CacheService
+                    // caches the negative lookup instead of querying 3 tables on every request.
+                    if (existing == null)
+                    {
+                        existing = CreateUnpersistedPlaceholder(normalized);
+                    }
+                    else
+                    {
+                        existing.IsPersistedInDatabase = existsInDb;
                     }
 
                     return existing;
@@ -640,7 +749,25 @@ public class MerchelloStoreSettingsService(
 
         try
         {
-            return await GetCachedStoreAsync(normalizedStoreKey, ct) ?? CreateDefaultStore(normalizedStoreKey);
+            var cached = await GetCachedStoreAsync(normalizedStoreKey, ct);
+            if (cached == null)
+            {
+                return CreateDefaultStore(normalizedStoreKey);
+            }
+
+            if (cached.IsPersistedInDatabase)
+            {
+                return cached;
+            }
+
+            // No persisted DB row yet: bootstrap values dynamically from current appsettings
+            // while preserving any auto-detected StoreMode / SetupCompleted / DefaultWarehouseId.
+            var bootstrapped = CreateDefaultStore(normalizedStoreKey);
+            bootstrapped.StoreMode = cached.StoreMode;
+            bootstrapped.SetupCompleted = cached.SetupCompleted;
+            bootstrapped.SetupCompletedUtc = cached.SetupCompletedUtc;
+            bootstrapped.DefaultWarehouseId = cached.DefaultWarehouseId;
+            return bootstrapped;
         }
         catch (Exception ex)
         {
@@ -671,6 +798,7 @@ public class MerchelloStoreSettingsService(
 
     private StoreConfigurationDto MapToConfigurationDto(MerchelloStore store, bool isCurrencyLocked = false)
     {
+        var existsInDb = store.IsPersistedInDatabase;
         var reminders = store.InvoiceReminders ?? new MerchelloStoreInvoiceRemindersSettings();
         var policies = store.Policies ?? new MerchelloStorePoliciesSettings();
         var checkout = store.Checkout ?? new MerchelloStoreCheckoutSettings();
@@ -679,6 +807,21 @@ public class MerchelloStoreSettingsService(
         var email = store.Email ?? new MerchelloStoreEmailSettings();
         var theme = email.Theme ?? new MerchelloStoreEmailThemeSettings();
         var ucp = store.Ucp;
+        var effectiveProtocols = BuildEffectiveProtocolSettings(protocolOptions?.CurrentValue, ucp);
+
+        var effectiveTermsUrl = ResolveEffectivePolicyUrl(
+            policies.TermsUrl,
+            ucp?.TermsUrl,
+            existsInDb ? null : merchelloOptions.CurrentValue.Store?.TermsUrl);
+        var effectivePrivacyUrl = ResolveEffectivePolicyUrl(
+            policies.PrivacyUrl,
+            ucp?.PrivacyUrl,
+            existsInDb ? null : merchelloOptions.CurrentValue.Store?.PrivacyUrl);
+
+        // Never fall back to HttpContext.Request in the editable backoffice DTO, otherwise saving
+        // any setting from localhost or an internal admin host permanently bakes that host into DB.
+        var configuredWebsiteUrl = NullIfWhiteSpace(store.StoreWebsiteUrl)
+            ?? (!existsInDb ? NullIfWhiteSpace(merchelloOptions.CurrentValue.Store?.WebsiteUrl) : null);
 
         return new StoreConfigurationDto
         {
@@ -689,15 +832,16 @@ public class MerchelloStoreSettingsService(
                 Name = store.StoreName,
                 Email = store.StoreEmail,
                 Phone = store.StorePhone,
-                WebsiteUrl = ResolveWebsiteUrl(store.StoreWebsiteUrl, merchelloOptions.CurrentValue.Store?.WebsiteUrl),
+                WebsiteUrl = configuredWebsiteUrl,
                 Address = store.StoreAddress,
                 LogoMediaKey = store.StoreLogoMediaKey,
-                LogoUrl = mediaUrlResolver.ResolveMediaUrl(store.StoreLogoMediaKey),
+                LogoUrl = mediaUrlResolver.ResolveMediaUrl(store.StoreLogoMediaKey)
+                    ?? (!existsInDb ? NullIfWhiteSpace(merchelloOptions.CurrentValue.Store?.LogoUrl) : null),
                 DisplayPricesIncTax = store.DisplayPricesIncTax,
                 ShowStockLevels = store.ShowStockLevels,
                 LowStockThreshold = store.LowStockThreshold,
                 StoreCurrencyCode = ResolveCurrencyCode(store.StoreCurrencyCode),
-                DefaultShippingCountry = ResolveDefaultShippingCountry(store.DefaultShippingCountry),
+                DefaultShippingCountry = ResolveDefaultShippingCountry(store.DefaultShippingCountry, existsInDb),
                 IsCurrencyLocked = isCurrencyLocked,
                 StoreMode = FormatStoreMode(store.StoreMode),
                 DefaultWarehouseId = store.DefaultWarehouseId,
@@ -713,12 +857,15 @@ public class MerchelloStoreSettingsService(
             Policies = new StoreConfigurationPoliciesDto
             {
                 TermsContent = policies.TermsContent,
-                PrivacyContent = policies.PrivacyContent
+                PrivacyContent = policies.PrivacyContent,
+                TermsUrl = effectiveTermsUrl,
+                PrivacyUrl = effectivePrivacyUrl
             },
             Checkout = new StoreConfigurationCheckoutDto
             {
                 HeaderBackgroundImageMediaKey = checkout.HeaderBackgroundImageMediaKey,
-                HeaderBackgroundImageUrl = mediaUrlResolver.ResolveMediaUrl(checkout.HeaderBackgroundImageMediaKey),
+                HeaderBackgroundImageUrl = mediaUrlResolver.ResolveMediaUrl(checkout.HeaderBackgroundImageMediaKey)
+                    ?? (!existsInDb ? NullIfWhiteSpace(checkoutOptions.CurrentValue.HeaderBackgroundImageUrl) : null),
                 HeaderBackgroundColor = checkout.HeaderBackgroundColor,
                 LogoPosition = checkout.LogoPosition.ToString(),
                 LogoMaxWidth = checkout.LogoMaxWidth,
@@ -765,23 +912,91 @@ public class MerchelloStoreSettingsService(
             },
             Ucp = new StoreConfigurationUcpDto
             {
-                TermsUrl = ucp?.TermsUrl,
-                PrivacyUrl = ucp?.PrivacyUrl,
-                PublicBaseUrl = ucp?.PublicBaseUrl,
-                AllowedAgents = ucp?.AllowedAgents != null ? [.. ucp.AllowedAgents] : null,
-                CapabilityCheckout = ucp?.CapabilityCheckout,
-                CapabilityOrder = ucp?.CapabilityOrder,
-                CapabilityIdentityLinking = ucp?.CapabilityIdentityLinking,
-                CapabilityCart = ucp?.CapabilityCart,
-                CapabilityCatalogSearch = ucp?.CapabilityCatalogSearch,
-                CapabilityCatalogLookup = ucp?.CapabilityCatalogLookup,
-                ExtensionDiscount = ucp?.ExtensionDiscount,
-                ExtensionFulfillment = ucp?.ExtensionFulfillment,
-                ExtensionBuyerConsent = ucp?.ExtensionBuyerConsent,
-                ExtensionAp2Mandates = ucp?.ExtensionAp2Mandates,
-                WebhookTimeoutSeconds = ucp?.WebhookTimeoutSeconds
+                TermsUrl = effectiveTermsUrl,
+                PrivacyUrl = effectivePrivacyUrl,
+                PublicBaseUrl = NullIfWhiteSpace(ucp?.PublicBaseUrl)
+                    ?? (!existsInDb ? NullIfWhiteSpace(effectiveProtocols.PublicBaseUrl) : null),
+                AllowedAgents = ucp?.AllowedAgents is { Count: > 0 }
+                    ? [.. ucp.AllowedAgents]
+                    : [.. effectiveProtocols.Ucp.AllowedAgents],
+                CapabilityCheckout = ucp?.CapabilityCheckout ?? effectiveProtocols.Ucp.Capabilities.Checkout,
+                CapabilityOrder = ucp?.CapabilityOrder ?? effectiveProtocols.Ucp.Capabilities.Order,
+                CapabilityIdentityLinking = ucp?.CapabilityIdentityLinking ?? effectiveProtocols.Ucp.Capabilities.IdentityLinking,
+                CapabilityCart = ucp?.CapabilityCart ?? effectiveProtocols.Ucp.Capabilities.Cart,
+                CapabilityCatalogSearch = ucp?.CapabilityCatalogSearch ?? effectiveProtocols.Ucp.Capabilities.CatalogSearch,
+                CapabilityCatalogLookup = ucp?.CapabilityCatalogLookup ?? effectiveProtocols.Ucp.Capabilities.CatalogLookup,
+                ExtensionDiscount = ucp?.ExtensionDiscount ?? effectiveProtocols.Ucp.Extensions.Discount,
+                ExtensionFulfillment = ucp?.ExtensionFulfillment ?? effectiveProtocols.Ucp.Extensions.Fulfillment,
+                ExtensionBuyerConsent = ucp?.ExtensionBuyerConsent ?? effectiveProtocols.Ucp.Extensions.BuyerConsent,
+                ExtensionAp2Mandates = ucp?.ExtensionAp2Mandates ?? effectiveProtocols.Ucp.Extensions.Ap2Mandates,
+                WebhookTimeoutSeconds = ucp?.WebhookTimeoutSeconds ?? effectiveProtocols.Ucp.WebhookTimeoutSeconds
             }
         };
+    }
+
+    private static void ValidateSetupParameters(
+        ApplyStoreSetupParameters parameters,
+        CrudResult<StoreConfigurationDto> result)
+    {
+        if (NormalizeCurrencyCode(parameters.StoreCurrencyCode) == null)
+        {
+            result.AddErrorMessage("A valid 3-letter ISO currency code is required.");
+        }
+
+        if (!string.IsNullOrWhiteSpace(parameters.DefaultShippingCountry) &&
+            NormalizeCountryCode(parameters.DefaultShippingCountry) == null)
+        {
+            result.AddErrorMessage("Default shipping country must be a valid 2-letter ISO country code.");
+        }
+
+        var invoicePrefix = NullIfWhiteSpace(parameters.InvoiceNumberPrefix);
+        if (invoicePrefix != null && invoicePrefix.Length > MaxInvoiceNumberPrefixLength)
+        {
+            result.AddErrorMessage($"Invoice number prefix must be {MaxInvoiceNumberPrefixLength} characters or fewer.");
+        }
+
+        var storeName = NullIfWhiteSpace(parameters.StoreName);
+        if (storeName != null && storeName.Length > MaxStoreNameLength)
+        {
+            result.AddErrorMessage($"Store name must be {MaxStoreNameLength} characters or fewer.");
+        }
+
+        var storeEmail = NullIfWhiteSpace(parameters.StoreEmail);
+        if (storeEmail != null)
+        {
+            if (storeEmail.Length > MaxStoreEmailLength)
+            {
+                result.AddErrorMessage($"Store email must be {MaxStoreEmailLength} characters or fewer.");
+            }
+            else if (!IsValidEmailAddress(storeEmail))
+            {
+                result.AddErrorMessage("Store email must be a valid email address.");
+            }
+        }
+
+        var storePhone = NullIfWhiteSpace(parameters.StorePhone);
+        if (storePhone != null && storePhone.Length > MaxStorePhoneLength)
+        {
+            result.AddErrorMessage($"Store phone must be {MaxStorePhoneLength} characters or fewer.");
+        }
+
+        var websiteUrl = NullIfWhiteSpace(parameters.StoreWebsiteUrl);
+        if (websiteUrl != null)
+        {
+            if (websiteUrl.Length > MaxStoreWebsiteUrlLength)
+            {
+                result.AddErrorMessage($"Store website URL must be {MaxStoreWebsiteUrlLength} characters or fewer.");
+            }
+            else if (!IsValidAbsoluteHttpUrl(websiteUrl))
+            {
+                result.AddErrorMessage("Store website URL must be a valid HTTP or HTTPS URL.");
+            }
+        }
+
+        if (parameters.StoreAddress != null && parameters.StoreAddress.Length > MaxStoreAddressLength)
+        {
+            result.AddErrorMessage($"Store address must be {MaxStoreAddressLength} characters or fewer.");
+        }
     }
 
     private static void ValidateConfiguration(
@@ -804,9 +1019,16 @@ public class MerchelloStoreSettingsService(
             }
 
             var storeEmail = NullIfWhiteSpace(storePanel.Email);
-            if (storeEmail != null && storeEmail.Length > MaxStoreEmailLength)
+            if (storeEmail != null)
             {
-                result.AddErrorMessage($"Store email must be {MaxStoreEmailLength} characters or fewer.");
+                if (storeEmail.Length > MaxStoreEmailLength)
+                {
+                    result.AddErrorMessage($"Store email must be {MaxStoreEmailLength} characters or fewer.");
+                }
+                else if (!IsValidEmailAddress(storeEmail))
+                {
+                    result.AddErrorMessage("Store email must be a valid email address.");
+                }
             }
 
             var storePhone = NullIfWhiteSpace(storePanel.Phone);
@@ -846,6 +1068,39 @@ public class MerchelloStoreSettingsService(
             }
         }
 
+        var email = configuration.Email;
+        if (email != null)
+        {
+            var defaultFromAddress = NullIfWhiteSpace(email.DefaultFromAddress);
+            if (defaultFromAddress != null)
+            {
+                if (defaultFromAddress.Length > MaxStoreEmailLength)
+                {
+                    result.AddErrorMessage($"Default from address must be {MaxStoreEmailLength} characters or fewer.");
+                }
+                else if (!IsValidEmailAddress(defaultFromAddress))
+                {
+                    result.AddErrorMessage("Default from address must be a valid email address.");
+                }
+            }
+        }
+
+        var policies = configuration.Policies;
+        if (policies != null)
+        {
+            var policyTermsUrl = NullIfWhiteSpace(policies.TermsUrl);
+            if (policyTermsUrl != null && !IsValidHttpOrRelativeUrl(policyTermsUrl))
+            {
+                result.AddErrorMessage("Terms URL must be a valid HTTP/HTTPS URL or a relative path starting with '/'.");
+            }
+
+            var policyPrivacyUrl = NullIfWhiteSpace(policies.PrivacyUrl);
+            if (policyPrivacyUrl != null && !IsValidHttpOrRelativeUrl(policyPrivacyUrl))
+            {
+                result.AddErrorMessage("Privacy URL must be a valid HTTP/HTTPS URL or a relative path starting with '/'.");
+            }
+        }
+
         var checkout = configuration.Checkout;
         if (checkout != null)
         {
@@ -868,13 +1123,13 @@ public class MerchelloStoreSettingsService(
             var termsUrl = NullIfWhiteSpace(ucp.TermsUrl);
             if (termsUrl != null && !IsValidHttpOrRelativeUrl(termsUrl))
             {
-                result.AddErrorMessage("UCP terms URL must be a valid HTTP/HTTPS URL or a relative path starting with '/'.");
+                result.AddErrorMessage("Terms URL must be a valid HTTP/HTTPS URL or a relative path starting with '/'.");
             }
 
             var privacyUrl = NullIfWhiteSpace(ucp.PrivacyUrl);
             if (privacyUrl != null && !IsValidHttpOrRelativeUrl(privacyUrl))
             {
-                result.AddErrorMessage("UCP privacy URL must be a valid HTTP/HTTPS URL or a relative path starting with '/'.");
+                result.AddErrorMessage("Privacy URL must be a valid HTTP/HTTPS URL or a relative path starting with '/'.");
             }
 
             var publicBaseUrl = NullIfWhiteSpace(ucp.PublicBaseUrl);
@@ -905,6 +1160,17 @@ public class MerchelloStoreSettingsService(
                 result.AddErrorMessage($"UCP webhook timeout must be between {MinWebhookTimeoutSeconds} and {MaxWebhookTimeoutSeconds} seconds.");
             }
         }
+    }
+
+    private static bool IsValidEmailAddress(string value)
+    {
+        if (value.Contains('\r') || value.Contains('\n'))
+        {
+            return false;
+        }
+
+        return MailAddress.TryCreate(value, out var parsed) &&
+               string.Equals(parsed.Address, value, StringComparison.OrdinalIgnoreCase);
     }
 
     private static bool IsValidAbsoluteHttpUrl(string value)
@@ -958,21 +1224,22 @@ public class MerchelloStoreSettingsService(
             .Cast<string>()
             .ToList();
 
+        var existingTermsUrl = ResolveEffectivePolicyUrl(store.Policies?.TermsUrl, store.Ucp?.TermsUrl, null);
+        var existingPrivacyUrl = ResolveEffectivePolicyUrl(store.Policies?.PrivacyUrl, store.Ucp?.PrivacyUrl, null);
+        var resolvedTermsUrl = ResolveUpdatedPolicyUrl(policies.TermsUrl, ucp.TermsUrl, existingTermsUrl);
+        var resolvedPrivacyUrl = ResolveUpdatedPolicyUrl(policies.PrivacyUrl, ucp.PrivacyUrl, existingPrivacyUrl);
+
         store.InvoiceNumberPrefix = string.IsNullOrWhiteSpace(storePanel.InvoiceNumberPrefix)
             ? "INV-"
             : storePanel.InvoiceNumberPrefix.Trim();
         store.DisplayPricesIncTax = storePanel.DisplayPricesIncTax;
         store.ShowStockLevels = storePanel.ShowStockLevels;
         store.LowStockThreshold = Math.Max(0, storePanel.LowStockThreshold);
-        store.StoreName = string.IsNullOrWhiteSpace(storePanel.Name)
-            ? "Acme Store"
-            : storePanel.Name.Trim();
+        store.StoreName = NullIfWhiteSpace(storePanel.Name) ?? string.Empty;
         store.StoreEmail = NullIfWhiteSpace(storePanel.Email);
         store.StorePhone = NullIfWhiteSpace(storePanel.Phone);
         store.StoreWebsiteUrl = NullIfWhiteSpace(storePanel.WebsiteUrl);
-        store.StoreAddress = string.IsNullOrWhiteSpace(storePanel.Address)
-            ? "123 Commerce Street\nNew York, NY 10001\nUnited States"
-            : storePanel.Address;
+        store.StoreAddress = storePanel.Address?.Trim() ?? string.Empty;
         store.StoreLogoMediaKey = storePanel.LogoMediaKey;
         var normalizedCurrency = NormalizeCurrencyCode(storePanel.StoreCurrencyCode);
         if (normalizedCurrency != null)
@@ -980,14 +1247,11 @@ public class MerchelloStoreSettingsService(
             store.StoreCurrencyCode = normalizedCurrency;
         }
 
-        if (storePanel.DefaultShippingCountry != null)
-        {
-            store.DefaultShippingCountry = NormalizeCountryCode(storePanel.DefaultShippingCountry);
-        }
+        store.DefaultShippingCountry = NormalizeCountryCode(storePanel.DefaultShippingCountry);
         store.Ucp = new MerchelloStoreUcpSettings
         {
-            TermsUrl = NullIfWhiteSpace(ucp.TermsUrl),
-            PrivacyUrl = NullIfWhiteSpace(ucp.PrivacyUrl),
+            TermsUrl = resolvedTermsUrl,
+            PrivacyUrl = resolvedPrivacyUrl,
             PublicBaseUrl = NullIfWhiteSpace(ucp.PublicBaseUrl),
             AllowedAgents = sanitizedAllowedAgents is { Count: > 0 } ? sanitizedAllowedAgents : null,
             CapabilityCheckout = ucp.CapabilityCheckout,
@@ -1014,7 +1278,9 @@ public class MerchelloStoreSettingsService(
         store.Policies = new MerchelloStorePoliciesSettings
         {
             TermsContent = policies.TermsContent,
-            PrivacyContent = policies.PrivacyContent
+            PrivacyContent = policies.PrivacyContent,
+            TermsUrl = resolvedTermsUrl,
+            PrivacyUrl = resolvedPrivacyUrl
         };
 
         store.Checkout = new MerchelloStoreCheckoutSettings
@@ -1037,7 +1303,7 @@ public class MerchelloStoreSettingsService(
             {
                 ShowCheckbox = orderTerms.ShowCheckbox,
                 CheckboxText = string.IsNullOrWhiteSpace(orderTerms.CheckboxText)
-                    ? "I agree to the {terms:Terms & Conditions} and {privacy:Privacy Policy}"
+                    ? DefaultOrderTermsCheckboxText
                     : orderTerms.CheckboxText,
                 CheckboxRequired = orderTerms.CheckboxRequired
             }
@@ -1166,6 +1432,8 @@ public class MerchelloStoreSettingsService(
             SessionSlidingTimeoutMinutes = source.SessionSlidingTimeoutMinutes,
             SessionAbsoluteTimeoutMinutes = source.SessionAbsoluteTimeoutMinutes,
             LogSessionExpirations = source.LogSessionExpirations,
+            UnpaidInvoiceExpirationHours = source.UnpaidInvoiceExpirationHours,
+            UnpaidInvoiceExpirationIntervalMinutes = source.UnpaidInvoiceExpirationIntervalMinutes,
             CustomScriptUrl = source.CustomScriptUrl
         };
     }
@@ -1249,7 +1517,56 @@ public class MerchelloStoreSettingsService(
         return new MerchelloStorePoliciesSettings
         {
             TermsContent = source.TermsContent,
-            PrivacyContent = source.PrivacyContent
+            PrivacyContent = source.PrivacyContent,
+            TermsUrl = source.TermsUrl,
+            PrivacyUrl = source.PrivacyUrl
+        };
+    }
+
+    private static ProtocolSettings BuildEffectiveProtocolSettings(
+        ProtocolSettings? source,
+        MerchelloStoreUcpSettings? ucpOverrides)
+    {
+        var baseProtocols = source ?? new ProtocolSettings();
+        var baseUcp = baseProtocols.Ucp ?? new UcpSettings();
+        var baseCapabilities = baseUcp.Capabilities ?? new UcpCapabilitySettings();
+        var baseExtensions = baseUcp.Extensions ?? new UcpExtensionSettings();
+
+        var allowedAgents = ucpOverrides?.AllowedAgents is { Count: > 0 }
+            ? new List<string>(ucpOverrides.AllowedAgents)
+            : baseUcp.AllowedAgents is { Count: > 0 }
+                ? new List<string>(baseUcp.AllowedAgents)
+                : ["*"];
+
+        return new ProtocolSettings
+        {
+            ManifestCacheDurationMinutes = baseProtocols.ManifestCacheDurationMinutes,
+            PublicBaseUrl = NullIfWhiteSpace(ucpOverrides?.PublicBaseUrl) ?? NullIfWhiteSpace(baseProtocols.PublicBaseUrl),
+            RequireHttps = baseProtocols.RequireHttps,
+            MinimumTlsVersion = baseProtocols.MinimumTlsVersion,
+            Ucp = new UcpSettings
+            {
+                Version = baseUcp.Version,
+                AllowedAgents = allowedAgents,
+                SigningKeyRotationDays = baseUcp.SigningKeyRotationDays,
+                WebhookTimeoutSeconds = ucpOverrides?.WebhookTimeoutSeconds ?? baseUcp.WebhookTimeoutSeconds,
+                Capabilities = new UcpCapabilitySettings
+                {
+                    Checkout = ucpOverrides?.CapabilityCheckout ?? baseCapabilities.Checkout,
+                    Order = ucpOverrides?.CapabilityOrder ?? baseCapabilities.Order,
+                    IdentityLinking = ucpOverrides?.CapabilityIdentityLinking ?? baseCapabilities.IdentityLinking,
+                    Cart = ucpOverrides?.CapabilityCart ?? baseCapabilities.Cart,
+                    CatalogSearch = ucpOverrides?.CapabilityCatalogSearch ?? baseCapabilities.CatalogSearch,
+                    CatalogLookup = ucpOverrides?.CapabilityCatalogLookup ?? baseCapabilities.CatalogLookup
+                },
+                Extensions = new UcpExtensionSettings
+                {
+                    Discount = ucpOverrides?.ExtensionDiscount ?? baseExtensions.Discount,
+                    Fulfillment = ucpOverrides?.ExtensionFulfillment ?? baseExtensions.Fulfillment,
+                    BuyerConsent = ucpOverrides?.ExtensionBuyerConsent ?? baseExtensions.BuyerConsent,
+                    Ap2Mandates = ucpOverrides?.ExtensionAp2Mandates ?? baseExtensions.Ap2Mandates
+                }
+            }
         };
     }
 
@@ -1292,7 +1609,7 @@ public class MerchelloStoreSettingsService(
         store.Email.Theme ??= new MerchelloStoreEmailThemeSettings();
     }
 
-    private string? ResolveWebsiteUrl(string? configuredWebsiteUrl, string? fallbackWebsiteUrl)
+    private string? ResolveRuntimeWebsiteUrl(string? configuredWebsiteUrl, string? fallbackWebsiteUrl)
     {
         var normalizedConfigured = NullIfWhiteSpace(configuredWebsiteUrl);
         if (!string.IsNullOrWhiteSpace(normalizedConfigured))
@@ -1323,9 +1640,38 @@ public class MerchelloStoreSettingsService(
         ?? NormalizeCurrencyCode(merchelloOptions.CurrentValue.StoreCurrencyCode)
         ?? "USD";
 
-    private string? ResolveDefaultShippingCountry(string? configuredCountryCode) =>
+    private string? ResolveDefaultShippingCountry(string? configuredCountryCode, bool existsInDb) =>
         NormalizeCountryCode(configuredCountryCode)
-        ?? NormalizeCountryCode(merchelloOptions.CurrentValue.DefaultShippingCountry);
+        ?? (!existsInDb ? NormalizeCountryCode(merchelloOptions.CurrentValue.DefaultShippingCountry) : null);
+
+    private static string? ResolveEffectivePolicyUrl(
+        string? policiesUrl,
+        string? ucpUrl,
+        string? appsettingsFallbackUrl) =>
+        NullIfWhiteSpace(policiesUrl)
+        ?? NullIfWhiteSpace(ucpUrl)
+        ?? NullIfWhiteSpace(appsettingsFallbackUrl);
+
+    private static string? ResolveUpdatedPolicyUrl(
+        string? incomingPoliciesUrl,
+        string? incomingUcpUrl,
+        string? existingUrl)
+    {
+        var normalizedPolicies = NullIfWhiteSpace(incomingPoliciesUrl);
+        var normalizedUcp = NullIfWhiteSpace(incomingUcpUrl);
+
+        if (!string.Equals(normalizedPolicies, existingUrl, StringComparison.Ordinal))
+        {
+            return normalizedPolicies;
+        }
+
+        if (!string.Equals(normalizedUcp, existingUrl, StringComparison.Ordinal))
+        {
+            return normalizedUcp;
+        }
+
+        return normalizedPolicies ?? normalizedUcp;
+    }
 
     private static string? NormalizeCurrencyCode(string? value)
     {
@@ -1360,12 +1706,111 @@ public class MerchelloStoreSettingsService(
             ? DefaultStoreKey
             : storeKey.Trim().ToLowerInvariant();
 
-    private static MerchelloStore CreateDefaultStore(string storeKey)
+    private static MerchelloStore CreateUnpersistedPlaceholder(string storeKey)
     {
         var store = new MerchelloStore
         {
-            StoreKey = NormalizeStoreKey(storeKey)
+            StoreKey = NormalizeStoreKey(storeKey),
+            IsPersistedInDatabase = false
         };
+        EnsureStoreSections(store);
+        return store;
+    }
+
+    private MerchelloStore CreateDefaultStore(string storeKey)
+    {
+        var baseMerchello = merchelloOptions.CurrentValue ?? new MerchelloSettings();
+        var baseStore = baseMerchello.Store ?? new StoreSettings();
+        var baseCheckout = checkoutOptions.CurrentValue ?? new CheckoutSettings();
+        var baseOrderTerms = baseCheckout.OrderTerms;
+        var baseAbandoned = abandonedCheckoutOptions.CurrentValue ?? new AbandonedCheckoutSettings();
+        var baseReminders = invoiceReminderOptions.CurrentValue ?? new InvoiceReminderSettings();
+        var baseEmail = emailOptions.CurrentValue ?? new EmailSettings();
+        var baseEmailTheme = baseEmail.Theme ?? new EmailThemeSettings();
+
+        var initialTermsUrl = NullIfWhiteSpace(baseStore.TermsUrl);
+        var initialPrivacyUrl = NullIfWhiteSpace(baseStore.PrivacyUrl);
+
+        var store = new MerchelloStore
+        {
+            StoreKey = NormalizeStoreKey(storeKey),
+            IsPersistedInDatabase = false,
+            StoreCurrencyCode = NormalizeCurrencyCode(baseMerchello.StoreCurrencyCode),
+            DefaultShippingCountry = NormalizeCountryCode(baseMerchello.DefaultShippingCountry),
+            InvoiceNumberPrefix = NullIfWhiteSpace(baseMerchello.InvoiceNumberPrefix) ?? "INV-",
+            DisplayPricesIncTax = baseMerchello.DisplayPricesIncTax,
+            ShowStockLevels = baseMerchello.ShowStockLevels,
+            LowStockThreshold = Math.Max(0, baseMerchello.LowStockThreshold),
+            StoreName = NullIfWhiteSpace(baseStore.Name) ?? string.Empty,
+            StoreEmail = NullIfWhiteSpace(baseStore.Email),
+            StorePhone = NullIfWhiteSpace(baseStore.Phone),
+            StoreWebsiteUrl = NullIfWhiteSpace(baseStore.WebsiteUrl),
+            StoreAddress = baseStore.Address?.Trim() ?? string.Empty,
+            Policies = new MerchelloStorePoliciesSettings
+            {
+                TermsUrl = initialTermsUrl,
+                PrivacyUrl = initialPrivacyUrl
+            },
+            Ucp = new MerchelloStoreUcpSettings
+            {
+                TermsUrl = initialTermsUrl,
+                PrivacyUrl = initialPrivacyUrl
+            },
+            Checkout = new MerchelloStoreCheckoutSettings
+            {
+                HeaderBackgroundColor = NullIfWhiteSpace(baseCheckout.HeaderBackgroundColor),
+                LogoPosition = baseCheckout.LogoPosition,
+                LogoMaxWidth = Math.Max(1, baseCheckout.LogoMaxWidth),
+                PrimaryColor = string.IsNullOrWhiteSpace(baseCheckout.PrimaryColor) ? "#000000" : baseCheckout.PrimaryColor,
+                AccentColor = string.IsNullOrWhiteSpace(baseCheckout.AccentColor) ? "#0066FF" : baseCheckout.AccentColor,
+                BackgroundColor = string.IsNullOrWhiteSpace(baseCheckout.BackgroundColor) ? "#FFFFFF" : baseCheckout.BackgroundColor,
+                TextColor = string.IsNullOrWhiteSpace(baseCheckout.TextColor) ? "#333333" : baseCheckout.TextColor,
+                ErrorColor = string.IsNullOrWhiteSpace(baseCheckout.ErrorColor) ? "#DC2626" : baseCheckout.ErrorColor,
+                HeadingFontFamily = string.IsNullOrWhiteSpace(baseCheckout.HeadingFontFamily) ? "system-ui" : baseCheckout.HeadingFontFamily,
+                BodyFontFamily = string.IsNullOrWhiteSpace(baseCheckout.BodyFontFamily) ? "system-ui" : baseCheckout.BodyFontFamily,
+                BillingPhoneRequired = baseCheckout.BillingPhoneRequired,
+                ConfirmationRedirectUrl = NullIfWhiteSpace(baseCheckout.ConfirmationRedirectUrl),
+                CustomScriptUrl = NullIfWhiteSpace(baseCheckout.CustomScriptUrl),
+                OrderTerms = new OrderTermsSettings
+                {
+                    ShowCheckbox = baseOrderTerms?.ShowCheckbox ?? false,
+                    CheckboxText = NullIfWhiteSpace(baseOrderTerms?.CheckboxText) ?? DefaultOrderTermsCheckboxText,
+                    CheckboxRequired = baseOrderTerms?.CheckboxRequired ?? false
+                }
+            },
+            AbandonedCheckout = new MerchelloStoreAbandonedCheckoutSettings
+            {
+                AbandonmentThresholdHours = Math.Max(0.5, baseAbandoned.AbandonmentThresholdHours),
+                RecoveryExpiryDays = Math.Max(1, baseAbandoned.RecoveryExpiryDays),
+                CheckIntervalMinutes = Math.Max(5, baseAbandoned.CheckIntervalMinutes),
+                FirstEmailDelayHours = Math.Max(0, baseAbandoned.FirstEmailDelayHours),
+                ReminderEmailDelayHours = Math.Max(0, baseAbandoned.ReminderEmailDelayHours),
+                FinalEmailDelayHours = Math.Max(0, baseAbandoned.FinalEmailDelayHours),
+                MaxRecoveryEmails = Math.Max(0, baseAbandoned.MaxRecoveryEmails)
+            },
+            InvoiceReminders = new MerchelloStoreInvoiceRemindersSettings
+            {
+                ReminderDaysBeforeDue = Math.Max(0, baseReminders.ReminderDaysBeforeDue),
+                OverdueReminderIntervalDays = Math.Max(1, baseReminders.OverdueReminderIntervalDays),
+                MaxOverdueReminders = Math.Max(0, baseReminders.MaxOverdueReminders),
+                CheckIntervalHours = Math.Max(1, baseReminders.CheckIntervalHours)
+            },
+            Email = new MerchelloStoreEmailSettings
+            {
+                DefaultFromAddress = NullIfWhiteSpace(baseEmail.DefaultFromAddress),
+                DefaultFromName = NullIfWhiteSpace(baseEmail.DefaultFromName),
+                Theme = new MerchelloStoreEmailThemeSettings
+                {
+                    PrimaryColor = string.IsNullOrWhiteSpace(baseEmailTheme.PrimaryColor) ? "#007bff" : baseEmailTheme.PrimaryColor,
+                    TextColor = string.IsNullOrWhiteSpace(baseEmailTheme.TextColor) ? "#333333" : baseEmailTheme.TextColor,
+                    BackgroundColor = string.IsNullOrWhiteSpace(baseEmailTheme.BackgroundColor) ? "#f4f4f4" : baseEmailTheme.BackgroundColor,
+                    FontFamily = string.IsNullOrWhiteSpace(baseEmailTheme.FontFamily) ? "'Helvetica Neue', Helvetica, Arial, sans-serif" : baseEmailTheme.FontFamily,
+                    SecondaryTextColor = string.IsNullOrWhiteSpace(baseEmailTheme.SecondaryTextColor) ? "#666666" : baseEmailTheme.SecondaryTextColor,
+                    ContentBackgroundColor = string.IsNullOrWhiteSpace(baseEmailTheme.ContentBackgroundColor) ? "#ffffff" : baseEmailTheme.ContentBackgroundColor
+                }
+            }
+        };
+
         EnsureStoreSections(store);
         return store;
     }

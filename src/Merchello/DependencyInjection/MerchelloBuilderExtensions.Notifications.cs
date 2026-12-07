@@ -18,6 +18,7 @@ using Merchello.Core.Notifications.Product;
 using Merchello.Core.Notifications.Shipment;
 using Merchello.Core.Payments.Handlers;
 using Merchello.Core.Protocols.UCP.Handlers;
+using Merchello.Core.Settings.Handlers;
 using Merchello.Core.Shared.Models;
 using Merchello.Core.Upsells.Services;
 using Merchello.Core.Webhooks.Handlers;
@@ -187,6 +188,7 @@ internal static partial class MerchelloBuilderExtensions
         builder.AddNotificationAsyncHandler<UmbracoApplicationStartedNotification, EnsureAdminSectionAccessHandler>();
         builder.Services.AddSingleton<MerchelloDataTypeInitializer>();
         builder.AddNotificationAsyncHandler<UmbracoApplicationStartedNotification, InitializeMerchelloDataTypesHandler>();
+        builder.AddNotificationAsyncHandler<UmbracoApplicationStartedNotification, LogStoreConfigurationDiagnosticsHandler>();
 
         // =====================================================
         // Content Finders
