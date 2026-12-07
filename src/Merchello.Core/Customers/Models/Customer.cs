@@ -55,6 +55,12 @@ public class Customer
     public bool TaxExempt { get; set; }
 
     /// <summary>
+    /// Optional tax exemption certificate number or VAT ID for tax-exempt B2B customers.
+    /// Forwarded to tax providers (e.g., Avalara AvaTax exemptionNo) during tax calculation.
+    /// </summary>
+    public string? TaxExemptionNumber { get; set; }
+
+    /// <summary>
     /// General-purpose extended data (external IDs, SMS/WhatsApp consent, migration metadata).
     /// </summary>
     public Dictionary<string, object> ExtendedData { get; set; } = [];

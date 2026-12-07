@@ -15,7 +15,9 @@ public static class PaymentExtensions
     /// </summary>
     public static decimal GetRefundableAmount(this Payment payment)
     {
-        if (payment.PaymentType != PaymentType.Payment || !payment.PaymentSuccess)
+        if (payment.PaymentType != PaymentType.Payment ||
+            !payment.PaymentSuccess ||
+            payment.CaptureStatus != PaymentCaptureStatus.Captured)
             return 0;
 
         var existingRefunds = payment.Refunds?

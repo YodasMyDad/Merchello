@@ -11,6 +11,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
+using Umbraco.Cms.Core.Sync;
 using Umbraco.Cms.Persistence.EFCore.Scoping;
 
 namespace Merchello.Core.Webhooks.Services;
@@ -26,7 +27,8 @@ public class OutboundDeliveryJob(
     IOptions<WebhookSettings> webhookOptions,
     IOptions<EmailSettings> emailOptions,
     Umbraco.Cms.Core.Services.IRuntimeState runtimeState,
-    ILogger<OutboundDeliveryJob> logger) : BackgroundService
+    ILogger<OutboundDeliveryJob> logger,
+    IServerRoleAccessor? serverRoleAccessor = null) : BackgroundService
 {
     private readonly WebhookSettings _webhookSettings = webhookOptions.Value;
     private readonly EmailSettings _emailSettings = emailOptions.Value;
@@ -39,8 +41,9 @@ public class OutboundDeliveryJob(
 
     private async Task ExecuteCoreAsync(CancellationToken stoppingToken)
     {
-        if (!await HostedServiceRuntimeGate.WaitForRunLevelAsync(
+        if (!await HostedServiceRuntimeGate.WaitForSchedulingNodeAsync(
                 runtimeState,
+                serverRoleAccessor,
                 logger,
                 nameof(OutboundDeliveryJob),
                 stoppingToken))
@@ -71,7 +74,7 @@ public class OutboundDeliveryJob(
                 {
                     logger.LogDebug("Seed data installation in progress, skipping outbound delivery retry processing");
                 }
-                else
+                else if (HostedServiceRuntimeGate.ShouldExecuteTick(serverRoleAccessor, logger, nameof(OutboundDeliveryJob)))
                 {
                     await HostedServiceRuntimeGate.ExecuteWithSqliteLockRetryAsync(
                         () => ProcessPendingRetriesAsync(stoppingToken),

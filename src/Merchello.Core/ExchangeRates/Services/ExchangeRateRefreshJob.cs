@@ -14,6 +14,7 @@ using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using Umbraco.Cms.Core.Services;
+using Umbraco.Cms.Core.Sync;
 
 namespace Merchello.Core.ExchangeRates.Services;
 
@@ -23,7 +24,8 @@ public class ExchangeRateRefreshJob(
     IOptions<MerchelloSettings> merchelloSettings,
     IOptions<ExchangeRateOptions> options,
     IRuntimeState runtimeState,
-    ILogger<ExchangeRateRefreshJob> logger) : BackgroundService
+    ILogger<ExchangeRateRefreshJob> logger,
+    IServerRoleAccessor? serverRoleAccessor = null) : BackgroundService
 {
     private readonly MerchelloSettings _settings = merchelloSettings.Value;
     private readonly ExchangeRateOptions _options = options.Value;
@@ -34,8 +36,9 @@ public class ExchangeRateRefreshJob(
 
     private async Task ExecuteCoreAsync(CancellationToken stoppingToken)
     {
-        if (!await HostedServiceRuntimeGate.WaitForRunLevelAsync(
+        if (!await HostedServiceRuntimeGate.WaitForSchedulingNodeAsync(
                 runtimeState,
+                serverRoleAccessor,
                 logger,
                 nameof(ExchangeRateRefreshJob),
                 stoppingToken))
@@ -52,7 +55,8 @@ public class ExchangeRateRefreshJob(
             {
                 try
                 {
-                    if (!seedDataInstallationState.IsInstalling)
+                    if (!seedDataInstallationState.IsInstalling &&
+                        HostedServiceRuntimeGate.ShouldExecuteTick(serverRoleAccessor, logger, nameof(ExchangeRateRefreshJob)))
                     {
                         await HostedServiceRuntimeGate.ExecuteWithSqliteLockRetryAsync(
                             () => RefreshOnceAsync(stoppingToken),

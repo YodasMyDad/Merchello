@@ -6,6 +6,7 @@ using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using Umbraco.Cms.Core.Services;
+using Umbraco.Cms.Core.Sync;
 
 namespace Merchello.Core.Email.Services;
 
@@ -18,7 +19,8 @@ public class EmailAttachmentCleanupJob(
     ISeedDataInstallationState seedDataInstallationState,
     IOptions<EmailSettings> settings,
     IRuntimeState runtimeState,
-    ILogger<EmailAttachmentCleanupJob> logger) : BackgroundService
+    ILogger<EmailAttachmentCleanupJob> logger,
+    IServerRoleAccessor? serverRoleAccessor = null) : BackgroundService
 {
     private readonly EmailSettings _settings = settings.Value;
     private readonly TimeSpan _cleanupInterval = TimeSpan.FromHours(6);
@@ -29,8 +31,9 @@ public class EmailAttachmentCleanupJob(
 
     private async Task ExecuteCoreAsync(CancellationToken stoppingToken)
     {
-        if (!await HostedServiceRuntimeGate.WaitForRunLevelAsync(
+        if (!await HostedServiceRuntimeGate.WaitForSchedulingNodeAsync(
                 runtimeState,
+                serverRoleAccessor,
                 logger,
                 nameof(EmailAttachmentCleanupJob),
                 stoppingToken))
@@ -75,7 +78,8 @@ public class EmailAttachmentCleanupJob(
 
             try
             {
-                if (!seedDataInstallationState.IsInstalling)
+                if (!seedDataInstallationState.IsInstalling &&
+                    HostedServiceRuntimeGate.ShouldExecuteTick(serverRoleAccessor, logger, nameof(EmailAttachmentCleanupJob)))
                 {
                     await CleanupOrphanedAttachmentsAsync(stoppingToken);
                 }

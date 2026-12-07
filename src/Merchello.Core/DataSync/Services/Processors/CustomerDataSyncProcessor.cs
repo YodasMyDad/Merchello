@@ -173,6 +173,9 @@ public class CustomerDataSyncProcessor(
                     var acceptsSms = row.GetBool("AcceptsSmsMarketing");
                     var acceptsWhatsApp = row.GetBool("AcceptsWhatsAppMarketing");
                     var taxExempt = row.GetBool("TaxExempt") ?? false;
+                    var taxExemptionNumber = truncateEnabled
+                        ? DataSyncHelpers.Truncate(row.Get("TaxExemptionNumber"), 100)
+                        : row.Get("TaxExemptionNumber");
 
                     Customer targetCustomer;
                     if (existingId.HasValue)
@@ -201,6 +204,7 @@ public class CustomerDataSyncProcessor(
                         if (!string.IsNullOrWhiteSpace(phone)) targetCustomer.Phone = DataSyncHelpers.Truncate(phone, 50);
                         if (!string.IsNullOrWhiteSpace(notes)) targetCustomer.Notes = DataSyncHelpers.Truncate(notes, 2000);
                         targetCustomer.TaxExempt = taxExempt;
+                        if (!string.IsNullOrWhiteSpace(taxExemptionNumber)) targetCustomer.TaxExemptionNumber = taxExemptionNumber;
                         targetCustomer.AcceptsMarketing = acceptsEmail;
                         if (tags.Count > 0)
                         {
@@ -228,6 +232,7 @@ public class CustomerDataSyncProcessor(
                             Phone = DataSyncHelpers.Truncate(phone, 50),
                             Notes = DataSyncHelpers.Truncate(notes, 2000),
                             TaxExempt = taxExempt,
+                            TaxExemptionNumber = taxExemptionNumber,
                             AcceptsMarketing = acceptsEmail,
                             Tags = tags,
                             ExtendedData = extended

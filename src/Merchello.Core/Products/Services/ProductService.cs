@@ -42,7 +42,8 @@ public class ProductService(
     IMerchelloNotificationPublisher notificationPublisher,
     IOptions<MerchelloSettings> settings,
     ILogger<ProductService> logger,
-    IMerchelloStoreSettingsService? storeSettingsService = null) : IProductService
+    IMerchelloStoreSettingsService? storeSettingsService = null,
+    InventoryMovementFactory? inventoryMovementFactory = null) : IProductService
 {
     private static readonly JsonSerializerOptions JsonOptions = new()
     {
@@ -50,6 +51,7 @@ public class ProductService(
         WriteIndented = false
     };
     private readonly IMerchelloStoreSettingsService? _storeSettingsService = storeSettingsService;
+    private readonly InventoryMovementFactory _movementFactory = inventoryMovementFactory ?? new InventoryMovementFactory();
 
     /// <summary>
     /// Updates stock levels for a variant at a specific warehouse.
@@ -87,6 +89,20 @@ public class ProductService(
                 };
                 db.ProductWarehouses.Add(productWarehouse);
 
+                if (parameters.TrackStock && parameters.Stock > 0)
+                {
+                    db.InventoryMovements.Add(_movementFactory.Create(
+                        parameters.VariantId,
+                        parameters.WarehouseId,
+                        InventoryMovementType.ManualSet,
+                        stockBefore: 0,
+                        stockAfter: parameters.Stock,
+                        reservedBefore: 0,
+                        reservedAfter: 0,
+                        reason: "Variant stock initialized",
+                        referenceType: "VariantUpdate"));
+                }
+
                 if (product != null && parameters.TrackStock)
                 {
                     // Check if this is setting a default variant to 0 stock
@@ -111,6 +127,20 @@ public class ProductService(
                 productWarehouse.Stock = parameters.Stock;
                 productWarehouse.ReorderPoint = parameters.ReorderPoint;
                 productWarehouse.TrackStock = parameters.TrackStock;
+
+                if (parameters.TrackStock && oldStock != parameters.Stock)
+                {
+                    db.InventoryMovements.Add(_movementFactory.Create(
+                        parameters.VariantId,
+                        parameters.WarehouseId,
+                        InventoryMovementType.ManualSet,
+                        stockBefore: oldStock,
+                        stockAfter: parameters.Stock,
+                        reservedBefore: productWarehouse.ReservedStock,
+                        reservedAfter: productWarehouse.ReservedStock,
+                        reason: "Variant stock updated",
+                        referenceType: "VariantUpdate"));
+                }
 
                 if (parameters.TrackStock && productWarehouse.Product != null)
                 {
@@ -2315,10 +2345,25 @@ public class ProductService(
                         {
                             if (existingStocks.TryGetValue(stockRequest.WarehouseId, out var existingStock))
                             {
+                                var previousStock = existingStock.Stock;
                                 existingStock.Stock = stockRequest.Stock;
                                 existingStock.ReorderPoint = stockRequest.ReorderPoint;
                                 existingStock.ReorderQuantity = stockRequest.ReorderQuantity;
                                 existingStock.TrackStock = stockRequest.TrackStock;
+
+                                if (stockRequest.TrackStock && previousStock != stockRequest.Stock)
+                                {
+                                    db.InventoryMovements.Add(_movementFactory.Create(
+                                        variantId,
+                                        stockRequest.WarehouseId,
+                                        InventoryMovementType.ManualSet,
+                                        stockBefore: previousStock,
+                                        stockAfter: stockRequest.Stock,
+                                        reservedBefore: existingStock.ReservedStock,
+                                        reservedAfter: existingStock.ReservedStock,
+                                        reason: "Variant stock updated",
+                                        referenceType: "VariantUpdate"));
+                                }
                             }
                             else
                             {
@@ -2331,6 +2376,20 @@ public class ProductService(
                                     ReorderQuantity = stockRequest.ReorderQuantity,
                                     TrackStock = stockRequest.TrackStock
                                 });
+
+                                if (stockRequest.TrackStock && stockRequest.Stock > 0)
+                                {
+                                    db.InventoryMovements.Add(_movementFactory.Create(
+                                        variantId,
+                                        stockRequest.WarehouseId,
+                                        InventoryMovementType.ManualSet,
+                                        stockBefore: 0,
+                                        stockAfter: stockRequest.Stock,
+                                        reservedBefore: 0,
+                                        reservedAfter: 0,
+                                        reason: "Variant stock initialized",
+                                        referenceType: "VariantUpdate"));
+                                }
                             }
                         }
 

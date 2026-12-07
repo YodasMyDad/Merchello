@@ -107,6 +107,12 @@ public abstract class PaymentProviderBase : IPaymentProvider
         => CapturePaymentAsync(transactionId, amount, cancellationToken);
 
     /// <inheritdoc />
+    public virtual Task<PaymentVoidResult> VoidPaymentAsync(
+        string transactionId,
+        CancellationToken cancellationToken = default)
+        => Task.FromResult(PaymentVoidResult.Failure("This payment provider does not support voiding authorizations."));
+
+    /// <inheritdoc />
     public virtual Task<RefundResult> RefundPaymentAsync(
         RefundRequest request,
         CancellationToken cancellationToken = default)

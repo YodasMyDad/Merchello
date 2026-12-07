@@ -2,6 +2,8 @@ using Merchello.Core.Accounting.Models;
 using Merchello.Core.Data;
 using Merchello.Core.Notifications.Interfaces;
 using Merchello.Core.Notifications.Inventory;
+using Merchello.Core.Products.Factories;
+using Merchello.Core.Products.Models;
 using Merchello.Core.Products.Services.Interfaces;
 using Merchello.Core.Products.Services.Parameters;
 using Merchello.Core.Settings.Services.Interfaces;
@@ -18,9 +20,11 @@ public class InventoryService(
     IMerchelloNotificationPublisher notificationPublisher,
     IProductService productService,
     ILogger<InventoryService> logger,
-    IMerchelloStoreSettingsService? storeSettingsService = null) : IInventoryService
+    IMerchelloStoreSettingsService? storeSettingsService = null,
+    InventoryMovementFactory? inventoryMovementFactory = null) : IInventoryService
 {
     private const int MaxRetryAttempts = 5;
+    private readonly InventoryMovementFactory _movementFactory = inventoryMovementFactory ?? new InventoryMovementFactory();
 
     private static readonly SemaphoreSlim[] StockLocks =
         Enumerable.Range(0, 256).Select(_ => new SemaphoreSlim(1, 1)).ToArray();
@@ -109,8 +113,21 @@ public class InventoryService(
                         }
 
                         // Reserve the stock
+                        var reservedBefore = productWarehouse.ReservedStock;
                         productWarehouse.ReservedStock += quantity;
                         remainingAvailable = availableStock - quantity;
+
+                        db.InventoryMovements.Add(_movementFactory.Create(
+                            productId,
+                            warehouseId,
+                            InventoryMovementType.Reserved,
+                            stockBefore: productWarehouse.Stock,
+                            stockAfter: productWarehouse.Stock,
+                            reservedBefore: reservedBefore,
+                            reservedAfter: productWarehouse.ReservedStock,
+                            reason: "Order stock reservation",
+                            actorName: "System"));
+
                         await db.SaveChangesAsync(cancellationToken);
 
                         logger.LogInformation("Reserved {Quantity} units of product {ProductId} in warehouse {WarehouseId}. " +
@@ -226,7 +243,20 @@ public class InventoryService(
                         }
 
                         // Release the reservation
+                        var reservedBefore = productWarehouse.ReservedStock;
                         productWarehouse.ReservedStock = Math.Max(0, productWarehouse.ReservedStock - quantity);
+
+                        db.InventoryMovements.Add(_movementFactory.Create(
+                            productId,
+                            warehouseId,
+                            InventoryMovementType.ReservationReleased,
+                            stockBefore: productWarehouse.Stock,
+                            stockAfter: productWarehouse.Stock,
+                            reservedBefore: reservedBefore,
+                            reservedAfter: productWarehouse.ReservedStock,
+                            reason: "Order stock reservation released",
+                            actorName: "System"));
+
                         await db.SaveChangesAsync(cancellationToken);
 
                         logger.LogInformation("Released {Quantity} units of product {ProductId} in warehouse {WarehouseId}. " +
@@ -347,8 +377,22 @@ public class InventoryService(
                         }
 
                         // Deduct from both Stock and ReservedStock
+                        var stockBefore = productWarehouse.Stock;
+                        var reservedBefore = productWarehouse.ReservedStock;
                         productWarehouse.Stock = Math.Max(0, productWarehouse.Stock - quantity);
                         productWarehouse.ReservedStock = Math.Max(0, productWarehouse.ReservedStock - quantity);
+
+                        db.InventoryMovements.Add(_movementFactory.Create(
+                            productId,
+                            warehouseId,
+                            InventoryMovementType.Allocated,
+                            stockBefore: stockBefore,
+                            stockAfter: productWarehouse.Stock,
+                            reservedBefore: reservedBefore,
+                            reservedAfter: productWarehouse.ReservedStock,
+                            reason: "Order shipment stock allocation",
+                            actorName: "System"));
+
                         await db.SaveChangesAsync(cancellationToken);
 
                         // Capture values for notifications
@@ -622,6 +666,17 @@ public class InventoryService(
                         productWarehouse.Stock += quantity;
                         newStock = productWarehouse.Stock;
 
+                        db.InventoryMovements.Add(_movementFactory.Create(
+                            productId,
+                            warehouseId,
+                            InventoryMovementType.AllocationReversed,
+                            stockBefore: previousStock,
+                            stockAfter: newStock,
+                            reservedBefore: productWarehouse.ReservedStock,
+                            reservedAfter: productWarehouse.ReservedStock,
+                            reason: "Shipment reversal/return",
+                            actorName: "System"));
+
                         await db.SaveChangesAsync(cancellationToken);
 
                         logger.LogInformation("Reversed allocation of {Quantity} units of product {ProductId} to warehouse {WarehouseId}. " +
@@ -726,11 +781,23 @@ public class InventoryService(
                         }
 
                         previousStock = productWarehouse.Stock;
+                        var reservedBefore = productWarehouse.ReservedStock;
 
                         // Atomically restore both Stock and ReservedStock so the active order keeps its reservation
                         productWarehouse.Stock += quantity;
                         productWarehouse.ReservedStock += quantity;
                         newStock = productWarehouse.Stock;
+
+                        db.InventoryMovements.Add(_movementFactory.Create(
+                            productId,
+                            warehouseId,
+                            InventoryMovementType.AllocationRestoredToReservation,
+                            stockBefore: previousStock,
+                            stockAfter: newStock,
+                            reservedBefore: reservedBefore,
+                            reservedAfter: productWarehouse.ReservedStock,
+                            reason: "Shipment cancelled/deleted - returned to reserved stock",
+                            actorName: "System"));
 
                         await db.SaveChangesAsync(cancellationToken);
 

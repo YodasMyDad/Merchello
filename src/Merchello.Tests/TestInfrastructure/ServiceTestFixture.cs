@@ -471,6 +471,7 @@ public class ServiceTestFixture : IDisposable
         services.AddSingleton<CustomerFactory>();
         services.AddSingleton<CustomerAddressFactory>();
         services.AddSingleton<PaymentFactory>();
+        services.AddSingleton<InventoryMovementFactory>();
         services.AddSingleton<DiscountFactory>();
         services.AddSingleton<DownloadLinkFactory>();
 
@@ -515,6 +516,7 @@ public class ServiceTestFixture : IDisposable
 
         // Additional services
         services.AddScoped<ILineItemService, LineItemService>();
+        services.AddScoped<IBasketCleanupService, BasketCleanupService>();
         services.AddScoped<ICustomerService, CustomerService>();
         services.AddScoped<ICustomerAddressService, CustomerAddressService>();
         services.AddScoped<IDiscountService, DiscountService>();

@@ -90,8 +90,9 @@ public class LineItemService(
         var lineItems = parameters.LineItems;
         var shippingAmount = parameters.ShippingAmount;
         var currencyCode = parameters.CurrencyCode;
-        var isShippingTaxable = parameters.IsShippingTaxable;
-        var shippingTaxRate = parameters.ShippingTaxRate;
+        var isTaxExempt = parameters.IsTaxExempt;
+        var isShippingTaxable = !isTaxExempt && parameters.IsShippingTaxable;
+        var shippingTaxRate = isTaxExempt ? 0m : parameters.ShippingTaxRate;
 
         // Separate product/custom items from discount items
         var productItems = lineItems.Where(li =>
@@ -193,9 +194,10 @@ public class LineItemService(
                 applicableItems = taxableItems;
             }
 
-            // Reverse-calculate the pre-tax discount amount
-            var preTaxDiscount = ReverseCalculatePreTaxDiscount(
-                afterTaxDiscountAmount, applicableItems, currencyCode);
+            // Reverse-calculate the pre-tax discount amount (when tax-exempt, tax rate is 0 so gross == net)
+            var preTaxDiscount = isTaxExempt
+                ? afterTaxDiscountAmount
+                : ReverseCalculatePreTaxDiscount(afterTaxDiscountAmount, applicableItems, currencyCode);
 
             // Cap at subtotal to prevent negative totals
             preTaxDiscount = Math.Min(preTaxDiscount, subTotal + totalDiscountAmount);
@@ -255,20 +257,20 @@ public class LineItemService(
             ? currencyService.Round(taxableShippingBase * (netShippingAmount / shippingAmount), currencyCode)
             : taxableShippingBase;
 
-        // Use centralized tax calculation service
-        var taxResult = taxCalculationService.CalculateOrderTax(
-            new OrderTaxInput
-            {
-                TaxableItems = taxableItemsInput,
-                UnlinkedBeforeTaxDiscountTotal = unlinkedBeforeTaxDiscountTotal,
-                TotalTaxableAmount = totalTaxableAmount,
-                ShippingAmount = netTaxableShippingAmount,
-                IsShippingTaxable = isShippingTaxable,
-                ShippingTaxRate = shippingTaxRate
-            },
-            currencyCode);
-
-        var tax = taxResult.TotalTax;
+        // Use centralized tax calculation service (zeroed when tax-exempt)
+        var tax = isTaxExempt
+            ? 0m
+            : taxCalculationService.CalculateOrderTax(
+                new OrderTaxInput
+                {
+                    TaxableItems = taxableItemsInput,
+                    UnlinkedBeforeTaxDiscountTotal = unlinkedBeforeTaxDiscountTotal,
+                    TotalTaxableAmount = totalTaxableAmount,
+                    ShippingAmount = netTaxableShippingAmount,
+                    IsShippingTaxable = isShippingTaxable,
+                    ShippingTaxRate = shippingTaxRate
+                },
+                currencyCode).TotalTax;
 
         var total = currencyService.Round(adjustedSubTotal + tax + netShippingAmount, currencyCode);
         // Cap product/order discount at subtotal; shipping discount is capped separately at gross shipping
@@ -277,12 +279,12 @@ public class LineItemService(
 
         // Reconcile tax to ensure displayed values sum to total (prevents rounding discrepancies)
         // Total = AdjustedSubTotal + Tax + NetShipping (equivalently SubTotal - Discount + Tax + GrossShipping)
-        var reconciledTax = Math.Max(0, total - adjustedSubTotal - netShippingAmount);
+        var reconciledTax = isTaxExempt ? 0m : Math.Max(0, total - adjustedSubTotal - netShippingAmount);
 
         // Calculate effective shipping tax rate for display purposes (proportional mode)
         // This is the weighted average of taxable line item tax rates, used when ShippingTaxRate is null
         decimal? effectiveShippingTaxRate = null;
-        if (isShippingTaxable && !shippingTaxRate.HasValue && totalTaxableAmount > 0)
+        if (!isTaxExempt && isShippingTaxable && !shippingTaxRate.HasValue && totalTaxableAmount > 0)
         {
             var weightedSum = taxableItemsInput
                 .Where(i => i.IsTaxable)

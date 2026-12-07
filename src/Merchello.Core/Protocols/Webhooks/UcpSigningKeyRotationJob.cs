@@ -5,6 +5,7 @@ using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using Umbraco.Cms.Core.Services;
+using Umbraco.Cms.Core.Sync;
 
 using Merchello.Core.Protocols.Models;
 using Merchello.Core.Protocols.Services.Interfaces;
@@ -20,7 +21,8 @@ public class UcpSigningKeyRotationJob(
     ISeedDataInstallationState seedDataInstallationState,
     IOptions<ProtocolSettings> settings,
     IRuntimeState runtimeState,
-    ILogger<UcpSigningKeyRotationJob> logger) : BackgroundService
+    ILogger<UcpSigningKeyRotationJob> logger,
+    IServerRoleAccessor? serverRoleAccessor = null) : BackgroundService
 {
     private readonly int _rotationDays = settings.Value.Ucp.SigningKeyRotationDays;
     private readonly TimeSpan _checkInterval = TimeSpan.FromDays(1);
@@ -31,8 +33,9 @@ public class UcpSigningKeyRotationJob(
 
     private async Task ExecuteCoreAsync(CancellationToken stoppingToken)
     {
-        if (!await HostedServiceRuntimeGate.WaitForRunLevelAsync(
+        if (!await HostedServiceRuntimeGate.WaitForSchedulingNodeAsync(
                 runtimeState,
+                serverRoleAccessor,
                 logger,
                 nameof(UcpSigningKeyRotationJob),
                 stoppingToken))
@@ -68,7 +71,8 @@ public class UcpSigningKeyRotationJob(
         {
             try
             {
-                if (!seedDataInstallationState.IsInstalling)
+                if (!seedDataInstallationState.IsInstalling &&
+                    HostedServiceRuntimeGate.ShouldExecuteTick(serverRoleAccessor, logger, nameof(UcpSigningKeyRotationJob)))
                 {
                     await HostedServiceRuntimeGate.ExecuteWithSqliteLockRetryAsync(
                         () => RotateIfDueAsync(stoppingToken),

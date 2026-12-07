@@ -334,6 +334,8 @@ import type {
   PaymentStatusDto,
   RecordManualPaymentDto,
   ProcessRefundDto,
+  CapturePaymentDto,
+  VoidPaymentDto,
   PreviewRefundRequestDto,
   RefundPreviewDto,
   InvoiceNoteDto,
@@ -489,6 +491,11 @@ import type {
   SubdivisionInfo,
   WarehouseShippingOptionsResultDto,
   ProductFulfillmentOptionsDto,
+  WarehouseInventoryPageDto,
+  InventoryMovementPageDto,
+  SetWarehouseStockDto,
+  AdjustWarehouseStockDto,
+  TransferWarehouseStockDto,
 } from '@warehouses/types/warehouses.types.js';
 
 // Import supplier types
@@ -1568,6 +1575,14 @@ export const MerchelloApi = {
   previewRefund: (paymentId: string, data?: PreviewRefundRequestDto) =>
     apiPost<RefundPreviewDto>(`payments/${paymentId}/preview-refund`, data ?? {}),
 
+  /** Capture an authorized payment (full or partial) */
+  capturePayment: (paymentId: string, data?: CapturePaymentDto) =>
+    apiPost<PaymentDto>(`payments/${paymentId}/capture`, data ?? {}),
+
+  /** Void/release an authorized payment prior to capture */
+  voidPayment: (paymentId: string, data?: VoidPaymentDto) =>
+    apiPost<PaymentDto>(`payments/${paymentId}/void`, data ?? {}),
+
   // ============================================
   // Payment Links API
   // ============================================
@@ -2194,6 +2209,44 @@ export const MerchelloApi = {
   /** Remove products from a warehouse */
   removeProductsFromWarehouse: (warehouseId: string, productRootIds: string[]) =>
     apiPost<void>(`warehouses/${warehouseId}/products/remove`, { productRootIds }),
+
+  // ============================================
+  // Warehouse Stock & Inventory Ledger API
+  // ============================================
+
+  /** Get paginated variant inventory levels for a warehouse */
+  getWarehouseInventory: (warehouseId: string, page = 1, pageSize = 25, search?: string, lowStockOnly = false) => {
+    const params = new URLSearchParams({ page: String(page), pageSize: String(pageSize) });
+    if (search) params.set('search', search);
+    if (lowStockOnly) params.set('lowStockOnly', 'true');
+    return apiGet<WarehouseInventoryPageDto>(`warehouses/${warehouseId}/inventory?${params.toString()}`);
+  },
+
+  /** Set exact stock level for a variant at a warehouse */
+  setWarehouseStock: (warehouseId: string, data: SetWarehouseStockDto) =>
+    apiPost<{ success: boolean }>(`warehouses/${warehouseId}/stock/set`, data),
+
+  /** Adjust stock level for a variant at a warehouse by a positive or negative delta */
+  adjustWarehouseStock: (warehouseId: string, data: AdjustWarehouseStockDto) =>
+    apiPost<{ success: boolean }>(`warehouses/${warehouseId}/stock/adjust`, data),
+
+  /** Transfer stock for a variant between two warehouses */
+  transferWarehouseStock: (data: TransferWarehouseStockDto) =>
+    apiPost<{ success: boolean }>('warehouses/stock/transfer', data),
+
+  /** Get paginated immutable inventory movement history for a warehouse */
+  getWarehouseStockMovements: (
+    warehouseId: string,
+    page = 1,
+    pageSize = 25,
+    options?: { productId?: string; movementType?: number; search?: string }
+  ) => {
+    const params = new URLSearchParams({ page: String(page), pageSize: String(pageSize) });
+    if (options?.productId) params.set('productId', options.productId);
+    if (options?.movementType !== undefined) params.set('movementType', String(options.movementType));
+    if (options?.search) params.set('search', options.search);
+    return apiGet<InventoryMovementPageDto>(`warehouses/${warehouseId}/stock/movements?${params.toString()}`);
+  },
 
   // ============================================
   // Warehouse Available Destinations API

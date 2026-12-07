@@ -20,6 +20,11 @@ public class CustomerListItemDto
     public bool TaxExempt { get; set; }
 
     /// <summary>
+    /// Optional tax exemption certificate number or VAT ID.
+    /// </summary>
+    public string? TaxExemptionNumber { get; set; }
+
+    /// <summary>
     /// Optional linked Umbraco Member key
     /// </summary>
     public Guid? MemberKey { get; set; }

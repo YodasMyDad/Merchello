@@ -13,10 +13,18 @@ export enum PaymentType {
   PartialRefund = 20,
 }
 
+/** Capture lifecycle status enum */
+export enum PaymentCaptureStatus {
+  Captured = 0,
+  Authorized = 10,
+  Voided = 20,
+}
+
 /** Invoice payment status enum */
 export enum InvoicePaymentStatus {
   Unpaid = 0,
   AwaitingPayment = 10,
+  Authorized = 15,
   PartiallyPaid = 20,
   Paid = 30,
   PartiallyRefunded = 40,
@@ -60,6 +68,28 @@ export interface PaymentDto {
   cannotRefundViaProviderReason?: string | null;
   /** Whether the provider supports partial refunds (when canRefundViaProvider is true) */
   supportsPartialRefunds: boolean;
+  /** Capture lifecycle status */
+  captureStatus?: PaymentCaptureStatus;
+  /** Human-readable capture status label calculated by backend */
+  captureStatusLabel?: string;
+  /** Original authorized amount before capture */
+  authorizedAmount?: number | null;
+  /** UTC timestamp when captured */
+  dateCapturedUtc?: string | null;
+  /** Whether this authorized payment can be captured via its payment provider */
+  canCaptureViaProvider?: boolean;
+  /** Reason why provider capture is unavailable */
+  cannotCaptureViaProviderReason?: string | null;
+  /** Whether this authorized payment can be voided/released */
+  canVoidAuthorization?: boolean;
+  /** Whether this payment currently has an active dispute/chargeback */
+  isDisputed?: boolean;
+  /** Dispute status reported by the provider (e.g., "open", "won", "lost") */
+  disputeStatus?: string | null;
+  /** Dispute reason reported by the provider */
+  disputeReason?: string | null;
+  /** UTC timestamp when the dispute was opened or last updated */
+  dateDisputedUtc?: string | null;
 }
 
 /** Invoice payment status response */
@@ -77,6 +107,9 @@ export interface PaymentStatusDto {
   invoiceTotalInStoreCurrency?: number | null;
   totalPaid: number;
   totalPaidInStoreCurrency?: number | null;
+  totalAuthorized?: number;
+  totalAuthorizedInStoreCurrency?: number | null;
+  hasActiveDispute?: boolean;
   totalRefunded: number;
   totalRefundedInStoreCurrency?: number | null;
   netPayment: number;
@@ -138,6 +171,24 @@ export interface ProcessRefundDto {
   isManualRefund?: boolean;
   /** Optional idempotency key to prevent duplicate refunds */
   idempotencyKey?: string | null;
+}
+
+/** Request to capture an authorized payment */
+export interface CapturePaymentDto {
+  /** Optional amount to capture (null captures full authorized amount) */
+  amount?: number | null;
+  /** When true, marks the payment captured locally without calling the provider */
+  isManualCapture?: boolean;
+  /** Optional idempotency key */
+  idempotencyKey?: string | null;
+}
+
+/** Request to void an authorized payment */
+export interface VoidPaymentDto {
+  /** Optional reason for voiding */
+  reason?: string | null;
+  /** When true, marks the authorization voided locally without calling the provider */
+  isManualVoid?: boolean;
 }
 
 /** Request to preview a refund calculation */

@@ -41,6 +41,16 @@ public class UpdateCustomerParameters
     public bool? TaxExempt { get; set; }
 
     /// <summary>
+    /// Optional tax exemption certificate number or VAT ID. Null = unchanged; whitespace clears it.
+    /// </summary>
+    public string? TaxExemptionNumber { get; set; }
+
+    /// <summary>
+    /// When true, explicitly clears the TaxExemptionNumber (sets to null).
+    /// </summary>
+    public bool ClearTaxExemptionNumber { get; set; }
+
+    /// <summary>
     /// Optional Umbraco Member key for account linking.
     /// Set to a value to link, or use ClearMemberKey to unlink.
     /// </summary>

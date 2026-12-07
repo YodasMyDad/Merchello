@@ -30,6 +30,7 @@ export interface CustomerListItemDto {
   phone: string | null;
   notes: string | null;
   taxExempt: boolean;
+  taxExemptionNumber: string | null;
   memberKey: string | null;
   dateCreated: string;
   orderCount: number;
@@ -68,6 +69,8 @@ export interface UpdateCustomerDto {
   phone?: string | null;
   notes?: string | null;
   taxExempt?: boolean;
+  taxExemptionNumber?: string | null;
+  clearTaxExemptionNumber?: boolean;
   memberKey?: string | null;
   clearMemberKey?: boolean;
   tags?: string[];

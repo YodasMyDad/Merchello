@@ -54,7 +54,9 @@ public interface IWarehouseService
     Task<CrudResult<bool>> TransferStock(TransferStockParameters parameters, CancellationToken cancellationToken = default);
     Task<List<ProductStockLevel>> GetProductStockLevels(Guid productId, CancellationToken cancellationToken = default);
     Task<List<WarehouseInventoryItem>> GetWarehouseInventory(Guid warehouseId, bool lowStockOnly = false, CancellationToken cancellationToken = default);
+    Task<WarehouseInventoryPageDto> GetWarehouseInventoryPagedAsync(WarehouseInventoryQueryParameters parameters, CancellationToken cancellationToken = default);
     Task<List<WarehouseInventoryItem>> GetLowStockProducts(Guid? warehouseId = null, CancellationToken cancellationToken = default);
+    Task<InventoryMovementPageDto> GetInventoryMovementsAsync(InventoryMovementQueryParameters parameters, CancellationToken cancellationToken = default);
 
     // Warehouse List and Detail DTOs
     /// <summary>

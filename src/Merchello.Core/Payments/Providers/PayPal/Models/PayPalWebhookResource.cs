@@ -21,4 +21,7 @@ internal class PayPalWebhookResource
 
     [JsonPropertyName("purchase_units")]
     public List<PayPalWebhookPurchaseUnit>? PurchaseUnits { get; set; }
+
+    [JsonPropertyName("links")]
+    public List<PayPalWebhookLink>? Links { get; set; }
 }

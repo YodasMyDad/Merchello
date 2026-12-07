@@ -26,6 +26,7 @@ using Merchello.Core.Warehouses.Services.Interfaces;
 using Merchello.Core.Warehouses.Services.Parameters;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
+using Umbraco.Cms.Core.Security;
 
 namespace Merchello.Controllers;
 
@@ -39,7 +40,8 @@ public class WarehousesApiController(
     IProductService productService,
     IFtpClientFactory ftpClientFactory,
     AddressFactory addressFactory,
-    IProviderSettingsProtector? providerSettingsProtector = null) : MerchelloApiControllerBase
+    IProviderSettingsProtector? providerSettingsProtector = null,
+    IBackOfficeSecurityAccessor? backOfficeSecurityAccessor = null) : MerchelloApiControllerBase
 {
     private readonly IProviderSettingsProtector _settingsProtector =
         providerSettingsProtector ?? new PassthroughProviderSettingsProtector();
@@ -268,6 +270,173 @@ public class WarehousesApiController(
         var result = await warehouseService.RemoveProductsFromWarehouseAsync(warehouseId, dto.ProductRootIds, ct);
         if (CrudError(result) is { } error) return error;
         return NoContent();
+    }
+
+    #endregion
+
+    #region Warehouse Stock & Inventory Ledger
+
+    /// <summary>
+    /// Get paginated variant inventory levels for a warehouse.
+    /// </summary>
+    [HttpGet("warehouses/{warehouseId:guid}/inventory")]
+    [ProducesResponseType<WarehouseInventoryPageDto>(StatusCodes.Status200OK)]
+    public async Task<WarehouseInventoryPageDto> GetWarehouseInventory(
+        Guid warehouseId,
+        [FromQuery] int page = 1,
+        [FromQuery] int pageSize = 25,
+        [FromQuery] string? search = null,
+        [FromQuery] bool lowStockOnly = false,
+        CancellationToken ct = default)
+    {
+        return await warehouseService.GetWarehouseInventoryPagedAsync(
+            new WarehouseInventoryQueryParameters
+            {
+                WarehouseId = warehouseId,
+                Search = search,
+                LowStockOnly = lowStockOnly,
+                Page = page,
+                PageSize = pageSize
+            },
+            ct);
+    }
+
+    /// <summary>
+    /// Set an exact stock quantity for a product variant at a warehouse (records an immutable ledger entry).
+    /// </summary>
+    [HttpPost("warehouses/{warehouseId:guid}/stock/set")]
+    [ProducesResponseType(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    public async Task<IActionResult> SetWarehouseStock(
+        Guid warehouseId,
+        [FromBody] SetWarehouseStockDto dto,
+        CancellationToken ct = default)
+    {
+        if (dto.ProductId == Guid.Empty)
+        {
+            return BadRequest("ProductId is required.");
+        }
+
+        var result = await warehouseService.SetProductStock(
+            new SetProductStockParameters
+            {
+                ProductId = dto.ProductId,
+                WarehouseId = warehouseId,
+                Stock = dto.Stock,
+                ReorderPoint = dto.ReorderPoint,
+                ReorderQuantity = dto.ReorderQuantity,
+                Reason = dto.Reason,
+                ActorName = ResolveActorName()
+            },
+            ct);
+
+        if (CrudError(result) is { } error) return error;
+        return Ok(new { success = true });
+    }
+
+    /// <summary>
+    /// Adjust a product variant's stock by a positive or negative delta at a warehouse (records an immutable ledger entry).
+    /// </summary>
+    [HttpPost("warehouses/{warehouseId:guid}/stock/adjust")]
+    [ProducesResponseType(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    public async Task<IActionResult> AdjustWarehouseStock(
+        Guid warehouseId,
+        [FromBody] AdjustWarehouseStockDto dto,
+        CancellationToken ct = default)
+    {
+        if (dto.ProductId == Guid.Empty)
+        {
+            return BadRequest("ProductId is required.");
+        }
+
+        if (dto.Adjustment == 0)
+        {
+            return BadRequest("Adjustment quantity cannot be zero.");
+        }
+
+        var result = await warehouseService.AdjustStock(
+            new StockAdjustmentParameters
+            {
+                ProductId = dto.ProductId,
+                WarehouseId = warehouseId,
+                Adjustment = dto.Adjustment,
+                Reason = dto.Reason,
+                ActorName = ResolveActorName()
+            },
+            ct);
+
+        if (CrudError(result) is { } error) return error;
+        return Ok(new { success = true });
+    }
+
+    /// <summary>
+    /// Transfer stock for a product variant between two warehouses (records paired TransferOut and TransferIn ledger entries).
+    /// </summary>
+    [HttpPost("warehouses/stock/transfer")]
+    [ProducesResponseType(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    public async Task<IActionResult> TransferWarehouseStock(
+        [FromBody] TransferWarehouseStockDto dto,
+        CancellationToken ct = default)
+    {
+        if (dto.ProductId == Guid.Empty || dto.FromWarehouseId == Guid.Empty || dto.ToWarehouseId == Guid.Empty)
+        {
+            return BadRequest("ProductId, FromWarehouseId, and ToWarehouseId are required.");
+        }
+
+        if (dto.Quantity <= 0)
+        {
+            return BadRequest("Transfer quantity must be greater than zero.");
+        }
+
+        var result = await warehouseService.TransferStock(
+            new TransferStockParameters
+            {
+                ProductId = dto.ProductId,
+                FromWarehouseId = dto.FromWarehouseId,
+                ToWarehouseId = dto.ToWarehouseId,
+                Quantity = dto.Quantity,
+                Reason = dto.Reason,
+                ActorName = ResolveActorName()
+            },
+            ct);
+
+        if (CrudError(result) is { } error) return error;
+        return Ok(new { success = true });
+    }
+
+    /// <summary>
+    /// Get paginated immutable inventory movement history for a warehouse (optionally filtered by variant or movement type).
+    /// </summary>
+    [HttpGet("warehouses/{warehouseId:guid}/stock/movements")]
+    [ProducesResponseType<InventoryMovementPageDto>(StatusCodes.Status200OK)]
+    public async Task<InventoryMovementPageDto> GetWarehouseStockMovements(
+        Guid warehouseId,
+        [FromQuery] Guid? productId = null,
+        [FromQuery] InventoryMovementType? movementType = null,
+        [FromQuery] string? search = null,
+        [FromQuery] int page = 1,
+        [FromQuery] int pageSize = 25,
+        CancellationToken ct = default)
+    {
+        return await warehouseService.GetInventoryMovementsAsync(
+            new InventoryMovementQueryParameters
+            {
+                WarehouseId = warehouseId,
+                ProductId = productId,
+                MovementType = movementType,
+                Search = search,
+                Page = page,
+                PageSize = pageSize
+            },
+            ct);
+    }
+
+    private string? ResolveActorName()
+    {
+        var currentUser = backOfficeSecurityAccessor?.BackOfficeSecurity?.CurrentUser;
+        return currentUser?.Name ?? currentUser?.Username ?? User?.Identity?.Name;
     }
 
     #endregion

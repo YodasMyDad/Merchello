@@ -1,0 +1,57 @@
+namespace Merchello.Core.Payments.Services.Parameters;
+
+/// <summary>
+/// Parameters for reconciling an inbound dispute/chargeback webhook from a payment provider.
+/// </summary>
+public class RecordPaymentDisputeParameters
+{
+    /// <summary>
+    /// Payment provider alias (e.g., "stripe", "braintree", "worldpay").
+    /// </summary>
+    public required string ProviderAlias { get; init; }
+
+    /// <summary>
+    /// Dispute identifier reported by the provider.
+    /// </summary>
+    public required string DisputeId { get; init; }
+
+    /// <summary>
+    /// Original payment transaction ID (e.g., PaymentIntent ID, Braintree Transaction ID).
+    /// </summary>
+    public string? OriginalTransactionId { get; init; }
+
+    /// <summary>
+    /// Optional invoice ID when available in webhook metadata.
+    /// </summary>
+    public Guid? InvoiceId { get; init; }
+
+    /// <summary>
+    /// True when the dispute is resolved/closed; false when newly opened.
+    /// </summary>
+    public bool IsResolved { get; init; }
+
+    /// <summary>
+    /// Disputed amount (if reported).
+    /// </summary>
+    public decimal? Amount { get; init; }
+
+    /// <summary>
+    /// ISO 4217 currency code of the disputed amount.
+    /// </summary>
+    public string? CurrencyCode { get; init; }
+
+    /// <summary>
+    /// Dispute reason reported by the provider (e.g., "fraudulent", "product_not_received").
+    /// </summary>
+    public string? Reason { get; init; }
+
+    /// <summary>
+    /// Dispute outcome when resolved (e.g., "won", "lost", "warning_closed").
+    /// </summary>
+    public string? Outcome { get; init; }
+
+    /// <summary>
+    /// Unique webhook event ID.
+    /// </summary>
+    public string? WebhookEventId { get; init; }
+}

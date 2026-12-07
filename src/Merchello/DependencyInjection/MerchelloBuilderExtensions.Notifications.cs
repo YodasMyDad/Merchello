@@ -41,6 +41,11 @@ internal static partial class MerchelloBuilderExtensions
         builder.AddNotificationAsyncHandler<OrderStatusChangedNotification, InvoiceTimelineHandler>();
         builder.AddNotificationAsyncHandler<ShipmentCreatedNotification, InvoiceTimelineHandler>();
         builder.AddNotificationAsyncHandler<PaymentCreatedNotification, InvoiceTimelineHandler>();
+        builder.AddNotificationAsyncHandler<PaymentCapturedNotification, InvoiceTimelineHandler>();
+        builder.AddNotificationAsyncHandler<PaymentVoidedNotification, InvoiceTimelineHandler>();
+        builder.AddNotificationAsyncHandler<PaymentFailedNotification, InvoiceTimelineHandler>();
+        builder.AddNotificationAsyncHandler<PaymentDisputeOpenedNotification, InvoiceTimelineHandler>();
+        builder.AddNotificationAsyncHandler<PaymentDisputeResolvedNotification, InvoiceTimelineHandler>();
         builder.AddNotificationAsyncHandler<PaymentRefundedNotification, InvoiceTimelineHandler>();
 
         // =====================================================
@@ -56,8 +61,11 @@ internal static partial class MerchelloBuilderExtensions
         builder.AddNotificationAsyncHandler<InvoiceCancelledNotification, WebhookNotificationHandler>();
         // Payments
         builder.AddNotificationAsyncHandler<PaymentCreatedNotification, WebhookNotificationHandler>();
+        builder.AddNotificationAsyncHandler<PaymentCapturedNotification, WebhookNotificationHandler>();
         builder.AddNotificationAsyncHandler<PaymentRefundedNotification, WebhookNotificationHandler>();
         builder.AddNotificationAsyncHandler<PaymentCreatedNotification, AbandonedCheckoutConversionHandler>();
+        builder.AddNotificationAsyncHandler<PaymentCapturedNotification, AbandonedCheckoutConversionHandler>();
+        builder.AddNotificationAsyncHandler<PaymentDisputeOpenedNotification, PaymentDisputeOrderHoldHandler>();
         // Products
         builder.AddNotificationAsyncHandler<ProductCreatedNotification, WebhookNotificationHandler>();
         builder.AddNotificationAsyncHandler<ProductSavedNotification, WebhookNotificationHandler>();
@@ -105,16 +113,19 @@ internal static partial class MerchelloBuilderExtensions
         // =====================================================
         builder.AddNotificationAsyncHandler<InvoiceCancelledNotification, PaymentLinkLifecycleHandler>();
         builder.AddNotificationAsyncHandler<PaymentCreatedNotification, PaymentLinkLifecycleHandler>();
+        builder.AddNotificationAsyncHandler<PaymentCapturedNotification, PaymentLinkLifecycleHandler>();
 
         // =====================================================
         // Digital Product Handlers
         // =====================================================
         builder.AddNotificationAsyncHandler<PaymentCreatedNotification, Core.DigitalProducts.Handlers.DigitalProductPaymentHandler>();
+        builder.AddNotificationAsyncHandler<PaymentCapturedNotification, Core.DigitalProducts.Handlers.DigitalProductPaymentHandler>();
 
         // =====================================================
         // Fulfilment Handlers
         // =====================================================
         builder.AddNotificationAsyncHandler<PaymentCreatedNotification, FulfilmentOrderSubmissionHandler>();
+        builder.AddNotificationAsyncHandler<PaymentCapturedNotification, FulfilmentOrderSubmissionHandler>();
         builder.AddNotificationAsyncHandler<OrderStatusChangedNotification, FulfilmentHoldReleaseHandler>();
         builder.AddNotificationAsyncHandler<OrderStatusChangedNotification, FulfilmentCancellationHandler>();
         builder.AddNotificationAsyncHandler<Core.Fulfilment.Notifications.FulfilmentSubmittedNotification, Core.Fulfilment.Handlers.FulfilmentAutoShipmentHandler>();
@@ -140,6 +151,7 @@ internal static partial class MerchelloBuilderExtensions
         builder.AddNotificationAsyncHandler<InvoiceCancelledNotification, EmailNotificationHandler>();
         // Payments
         builder.AddNotificationAsyncHandler<PaymentCreatedNotification, EmailNotificationHandler>();
+        builder.AddNotificationAsyncHandler<PaymentCapturedNotification, EmailNotificationHandler>();
         builder.AddNotificationAsyncHandler<PaymentRefundedNotification, EmailNotificationHandler>();
         // Customers
         builder.AddNotificationAsyncHandler<CustomerCreatedNotification, EmailNotificationHandler>();

@@ -170,6 +170,7 @@ internal static partial class MerchelloBuilderExtensions
         builder.Services.AddSingleton<ProductFilterGroupFactory>();
         builder.Services.AddSingleton<ProductFilterFactory>();
         builder.Services.AddSingleton<ProductOptionFactory>();
+        builder.Services.AddSingleton<InventoryMovementFactory>();
         builder.Services.AddSingleton<ProductFeedFactory>();
         builder.Services.AddSingleton<ProductSyncRunFactory>();
         builder.Services.AddSingleton<ProductSyncIssueFactory>();
@@ -207,6 +208,7 @@ internal static partial class MerchelloBuilderExtensions
 
         // Checkout & Orders
         builder.Services.AddScoped<IBasketCalculationService, BasketCalculationService>();
+        builder.Services.AddScoped<IBasketCleanupService, BasketCleanupService>();
         builder.Services.AddScoped<IOrderConfirmationService, OrderConfirmationService>();
         builder.Services.AddScoped<ICheckoutProtocolStateService, CheckoutProtocolStateService>();
         builder.Services.AddScoped<ICheckoutService, CheckoutService>();

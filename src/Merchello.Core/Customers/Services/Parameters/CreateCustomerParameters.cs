@@ -24,4 +24,14 @@ public class CreateCustomerParameters
     /// Customer's last name
     /// </summary>
     public string? LastName { get; set; }
+
+    /// <summary>
+    /// Whether the customer is tax-exempt.
+    /// </summary>
+    public bool TaxExempt { get; set; }
+
+    /// <summary>
+    /// Optional tax exemption certificate number or VAT ID.
+    /// </summary>
+    public string? TaxExemptionNumber { get; set; }
 }

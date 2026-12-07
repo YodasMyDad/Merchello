@@ -195,6 +195,9 @@ public class InvoiceService(
             return result;
         }
 
+        // Capture whether the basket already belonged to an authenticated customer before matching by email
+        var priorBasketCustomerId = basket.CustomerId;
+
         // Get or create customer from billing email
         var customer = await customerService.GetOrCreateByEmailAsync(new GetOrCreateCustomerParameters
         {
@@ -202,6 +205,11 @@ public class InvoiceService(
             BillingAddress = checkoutSession.BillingAddress,
             AcceptsMarketing = checkoutSession.AcceptsMarketing
         }, cancellationToken);
+
+        // Only grant tax exemption to member-linked customers when authenticated on this basket
+        // (prevents unauthenticated guests from spoofing a member-linked B2B customer's email).
+        var applyCustomerTaxExemption = customer.TaxExempt &&
+            (!customer.MemberKey.HasValue || priorBasketCustomerId == customer.Id);
 
         // Set customer on basket for discount eligibility
         basket.CustomerId = customer.Id;
@@ -526,6 +534,15 @@ public class InvoiceService(
                 hasAccountTerms: customer.HasAccountTerms,
                 paymentTermsDays: customer.PaymentTermsDays,
                 purchaseOrder: purchaseOrder);
+
+            if (applyCustomerTaxExemption)
+            {
+                newInvoice.ExtendedData[Constants.ExtendedDataKeys.IsTaxExempt] = true;
+                if (!string.IsNullOrWhiteSpace(customer.TaxExemptionNumber))
+                {
+                    newInvoice.ExtendedData[Constants.ExtendedDataKeys.TaxExemptionNumber] = customer.TaxExemptionNumber.Trim();
+                }
+            }
 
             // Persist upsell impressions from checkout session for conversion attribution
             if (checkoutSession.UpsellImpressions.Count > 0)
@@ -2505,7 +2522,9 @@ public class InvoiceService(
                     .Select(p => new
                     {
                         p.InvoiceId,
-                        PaidAmount = p.PaymentType == PaymentType.Payment ? (double)p.Amount : 0.0,
+                        PaidAmount = p.PaymentType == PaymentType.Payment && p.CaptureStatus == PaymentCaptureStatus.Captured
+                            ? (double)p.Amount
+                            : 0.0,
                         RefundAmount = p.PaymentType == PaymentType.Refund || p.PaymentType == PaymentType.PartialRefund
                             ? Math.Abs((double)p.Amount)
                             : 0.0
@@ -3272,6 +3291,7 @@ public class InvoiceService(
             currencyCode);
 
         var isTaxExempt = IsInvoiceTaxExempt(invoice);
+        var taxExemptionNumber = GetInvoiceTaxExemptionNumber(invoice);
         var effectiveNetTaxableShipping = isTaxExempt ? 0m : netTaxableShippingForProvider;
 
         var orchestrationResult = taxOrchestrationService != null
@@ -3286,6 +3306,7 @@ public class InvoiceService(
                     CustomerId = invoice.CustomerId,
                     CustomerEmail = invoice.BillingAddress.Email,
                     IsTaxExempt = isTaxExempt,
+                    TaxExemptionNumber = taxExemptionNumber,
                     TransactionDate = invoice.DateCreated,
                     ReferenceNumber = invoice.InvoiceNumber,
                     AllowEstimate = false
@@ -3356,7 +3377,8 @@ public class InvoiceService(
             TaxableShippingAmount = isTaxExempt ? 0m : taxableShippingTotal,
             CurrencyCode = currencyCode,
             IsShippingTaxable = !isTaxExempt && isShippingTaxable,
-            ShippingTaxRate = isTaxExempt ? 0m : shippingTaxRate
+            ShippingTaxRate = isTaxExempt ? 0m : shippingTaxRate,
+            IsTaxExempt = isTaxExempt
         });
 
         invoice.SubTotal = calcResult.SubTotal;
@@ -3794,6 +3816,15 @@ public class InvoiceService(
                             authorId: authorId,
                             hasAccountTerms: customer.HasAccountTerms,
                             paymentTermsDays: customer.PaymentTermsDays);
+
+                        if (customer.TaxExempt)
+                        {
+                            invoice.ExtendedData[Constants.ExtendedDataKeys.IsTaxExempt] = true;
+                            if (!string.IsNullOrWhiteSpace(customer.TaxExemptionNumber))
+                            {
+                                invoice.ExtendedData[Constants.ExtendedDataKeys.TaxExemptionNumber] = customer.TaxExemptionNumber.Trim();
+                            }
+                        }
 
                         // Only create an order if there are custom items to add
                         // Otherwise, orders will be created when products are added via the edit flow
@@ -4788,6 +4819,18 @@ public class InvoiceService(
             string s when bool.TryParse(s, out var parsed) => parsed,
             _ => false
         };
+    }
+
+    private static string? GetInvoiceTaxExemptionNumber(Invoice invoice)
+    {
+        if (invoice.ExtendedData == null ||
+            !invoice.ExtendedData.TryGetValue(Constants.ExtendedDataKeys.TaxExemptionNumber, out var raw))
+        {
+            return null;
+        }
+
+        var value = raw.UnwrapJsonElement()?.ToString()?.Trim();
+        return string.IsNullOrWhiteSpace(value) ? null : value;
     }
 
 

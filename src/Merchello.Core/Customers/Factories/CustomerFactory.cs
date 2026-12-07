@@ -44,6 +44,10 @@ public class CustomerFactory
             MemberKey = parameters.MemberKey,
             FirstName = parameters.FirstName,
             LastName = parameters.LastName,
+            TaxExempt = parameters.TaxExempt,
+            TaxExemptionNumber = string.IsNullOrWhiteSpace(parameters.TaxExemptionNumber)
+                ? null
+                : parameters.TaxExemptionNumber.Trim(),
             DateCreated = now,
             DateUpdated = now
         };
@@ -64,6 +68,9 @@ public class CustomerFactory
             Phone = parameters.Phone,
             Notes = parameters.Notes,
             TaxExempt = parameters.TaxExempt,
+            TaxExemptionNumber = string.IsNullOrWhiteSpace(parameters.TaxExemptionNumber)
+                ? null
+                : parameters.TaxExemptionNumber.Trim(),
             AcceptsMarketing = parameters.AcceptsMarketing,
             IsFlagged = parameters.IsFlagged,
             DateCreated = createdAtUtc,

@@ -172,6 +172,17 @@ public interface IPaymentProvider
         CancellationToken cancellationToken = default)
         => CapturePaymentAsync(transactionId, amount, cancellationToken);
 
+    /// <summary>
+    /// Void/cancel an authorized payment before capture.
+    /// </summary>
+    /// <param name="transactionId">The authorized transaction ID to void.</param>
+    /// <param name="cancellationToken">Cancellation token.</param>
+    /// <returns>Result of the void operation.</returns>
+    Task<PaymentVoidResult> VoidPaymentAsync(
+        string transactionId,
+        CancellationToken cancellationToken = default)
+        => Task.FromResult(PaymentVoidResult.Failure("This payment provider does not support voiding authorizations."));
+
     // =====================================================
     // Refunds
     // =====================================================

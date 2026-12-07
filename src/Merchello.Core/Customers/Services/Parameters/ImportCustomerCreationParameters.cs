@@ -8,6 +8,7 @@ public class ImportCustomerCreationParameters
     public string? Phone { get; set; }
     public string? Notes { get; set; }
     public bool TaxExempt { get; set; }
+    public string? TaxExemptionNumber { get; set; }
     public bool AcceptsMarketing { get; set; }
     public bool IsFlagged { get; set; }
     public List<string>? Tags { get; set; }

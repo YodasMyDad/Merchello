@@ -295,6 +295,16 @@ public class CustomerService(
         if (parameters.Phone != null) existing.Phone = string.IsNullOrWhiteSpace(parameters.Phone) ? null : parameters.Phone.Trim();
         if (parameters.Notes != null) existing.Notes = string.IsNullOrWhiteSpace(parameters.Notes) ? null : parameters.Notes.Trim();
         if (parameters.TaxExempt.HasValue) existing.TaxExempt = parameters.TaxExempt.Value;
+        if (parameters.ClearTaxExemptionNumber)
+        {
+            existing.TaxExemptionNumber = null;
+        }
+        else if (parameters.TaxExemptionNumber != null)
+        {
+            existing.TaxExemptionNumber = string.IsNullOrWhiteSpace(parameters.TaxExemptionNumber)
+                ? null
+                : parameters.TaxExemptionNumber.Trim();
+        }
         if (parameters.IsFlagged.HasValue) existing.IsFlagged = parameters.IsFlagged.Value;
         if (parameters.AcceptsMarketing.HasValue) existing.AcceptsMarketing = parameters.AcceptsMarketing.Value;
 
@@ -386,6 +396,7 @@ public class CustomerService(
                 toUpdate.Phone = existing.Phone;
                 toUpdate.Notes = existing.Notes;
                 toUpdate.TaxExempt = existing.TaxExempt;
+                toUpdate.TaxExemptionNumber = existing.TaxExemptionNumber;
                 toUpdate.IsFlagged = existing.IsFlagged;
                 toUpdate.AcceptsMarketing = existing.AcceptsMarketing;
                 toUpdate.MemberKey = existing.MemberKey;
@@ -998,6 +1009,7 @@ public class CustomerService(
             Phone = customer.Phone,
             Notes = customer.Notes,
             TaxExempt = customer.TaxExempt,
+            TaxExemptionNumber = customer.TaxExemptionNumber,
             MemberKey = customer.MemberKey,
             DateCreated = customer.DateCreated,
             OrderCount = orderCount,

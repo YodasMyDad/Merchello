@@ -71,4 +71,59 @@ public class PaymentDto
     /// Only relevant when CanRefundViaProvider is true.
     /// </summary>
     public bool SupportsPartialRefunds { get; set; }
+
+    /// <summary>
+    /// Capture lifecycle status (Captured, Authorized, Voided).
+    /// </summary>
+    public PaymentCaptureStatus CaptureStatus { get; set; } = PaymentCaptureStatus.Captured;
+
+    /// <summary>
+    /// Human-readable label for CaptureStatus (e.g., "Captured", "Authorized", "Voided").
+    /// </summary>
+    public string CaptureStatusLabel { get; set; } = "Captured";
+
+    /// <summary>
+    /// Original authorized amount before capture (populated for auth-and-capture payments).
+    /// </summary>
+    public decimal? AuthorizedAmount { get; set; }
+
+    /// <summary>
+    /// UTC timestamp when an authorized payment was captured.
+    /// </summary>
+    public DateTime? DateCapturedUtc { get; set; }
+
+    /// <summary>
+    /// Whether this authorized payment can be captured via its payment provider.
+    /// </summary>
+    public bool CanCaptureViaProvider { get; set; }
+
+    /// <summary>
+    /// Human-readable reason why provider capture is unavailable when CaptureStatus is Authorized.
+    /// </summary>
+    public string? CannotCaptureViaProviderReason { get; set; }
+
+    /// <summary>
+    /// Whether this authorized payment can be voided/released.
+    /// </summary>
+    public bool CanVoidAuthorization { get; set; }
+
+    /// <summary>
+    /// Whether this payment currently has an active dispute/chargeback.
+    /// </summary>
+    public bool IsDisputed { get; set; }
+
+    /// <summary>
+    /// Dispute status reported by the provider (e.g., "open", "won", "lost").
+    /// </summary>
+    public string? DisputeStatus { get; set; }
+
+    /// <summary>
+    /// Dispute reason reported by the provider.
+    /// </summary>
+    public string? DisputeReason { get; set; }
+
+    /// <summary>
+    /// UTC timestamp when the dispute was opened or last updated.
+    /// </summary>
+    public DateTime? DateDisputedUtc { get; set; }
 }

@@ -9,6 +9,7 @@ using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using Umbraco.Cms.Core.Services;
+using Umbraco.Cms.Core.Sync;
 using Umbraco.Cms.Persistence.EFCore.Scoping;
 
 namespace Merchello.Core.Upsells.Services;
@@ -22,7 +23,8 @@ public class UpsellStatusJob(
     ISeedDataInstallationState seedDataInstallationState,
     IOptions<UpsellSettings> upsellSettings,
     IRuntimeState runtimeState,
-    ILogger<UpsellStatusJob> logger) : BackgroundService
+    ILogger<UpsellStatusJob> logger,
+    IServerRoleAccessor? serverRoleAccessor = null) : BackgroundService
 {
     private readonly TimeSpan _checkInterval = TimeSpan.FromMinutes(1);
     private readonly TimeSpan _initialDelay = TimeSpan.FromSeconds(30);
@@ -34,8 +36,9 @@ public class UpsellStatusJob(
 
     private async Task ExecuteCoreAsync(CancellationToken stoppingToken)
     {
-        if (!await HostedServiceRuntimeGate.WaitForRunLevelAsync(
+        if (!await HostedServiceRuntimeGate.WaitForSchedulingNodeAsync(
                 runtimeState,
+                serverRoleAccessor,
                 logger,
                 nameof(UpsellStatusJob),
                 stoppingToken))
@@ -64,7 +67,7 @@ public class UpsellStatusJob(
                 {
                     logger.LogDebug("Seed data installation in progress, skipping upsell status check");
                 }
-                else
+                else if (HostedServiceRuntimeGate.ShouldExecuteTick(serverRoleAccessor, logger, nameof(UpsellStatusJob)))
                 {
                     await RunStepIsolatedAsync(
                         () => HostedServiceRuntimeGate.ExecuteWithSqliteLockRetryAsync(

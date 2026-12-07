@@ -5,6 +5,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using Umbraco.Cms.Core.Services;
+using Umbraco.Cms.Core.Sync;
 
 namespace Merchello.Core.Discounts.Services;
 
@@ -16,7 +17,8 @@ public class DiscountStatusJob(
     IServiceScopeFactory serviceScopeFactory,
     ISeedDataInstallationState seedDataInstallationState,
     IRuntimeState runtimeState,
-    ILogger<DiscountStatusJob> logger) : BackgroundService
+    ILogger<DiscountStatusJob> logger,
+    IServerRoleAccessor? serverRoleAccessor = null) : BackgroundService
 {
     private readonly TimeSpan _checkInterval = TimeSpan.FromMinutes(1);
     private readonly TimeSpan _initialDelay = TimeSpan.FromSeconds(30);
@@ -26,8 +28,9 @@ public class DiscountStatusJob(
 
     private async Task ExecuteCoreAsync(CancellationToken stoppingToken)
     {
-        if (!await HostedServiceRuntimeGate.WaitForRunLevelAsync(
+        if (!await HostedServiceRuntimeGate.WaitForSchedulingNodeAsync(
                 runtimeState,
+                serverRoleAccessor,
                 logger,
                 nameof(DiscountStatusJob),
                 stoppingToken))
@@ -57,7 +60,7 @@ public class DiscountStatusJob(
                 {
                     logger.LogDebug("Seed data installation in progress, skipping discount expiry check");
                 }
-                else
+                else if (HostedServiceRuntimeGate.ShouldExecuteTick(serverRoleAccessor, logger, nameof(DiscountStatusJob)))
                 {
                     await HostedServiceRuntimeGate.ExecuteWithSqliteLockRetryAsync(
                         () => UpdateExpiredDiscountsAsync(stoppingToken),

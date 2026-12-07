@@ -1284,7 +1284,8 @@ public class WorldPayPaymentProvider(
                 invoiceId: invoiceId,
                 amount: amount,
                 eventId: eventId,
-                currencyCode: webhookCurrency));
+                currencyCode: webhookCurrency,
+                isAuthorizedOnly: string.Equals(webhookEvent.EventType, "authorized", StringComparison.OrdinalIgnoreCase)));
         }
         catch (Exception ex)
         {

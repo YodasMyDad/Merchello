@@ -40,4 +40,9 @@ public class CalculateLineItemsParameters
     /// - positive value = use this specific rate percentage (e.g., 20 for 20%)
     /// </summary>
     public decimal? ShippingTaxRate { get; init; }
+
+    /// <summary>
+    /// When true, the customer or invoice is tax-exempt so all product and shipping taxes are zeroed.
+    /// </summary>
+    public bool IsTaxExempt { get; init; }
 }

@@ -24,6 +24,8 @@ export class MerchelloCustomerEditModalElement extends UmbModalBaseElement<
   @state() private _phone = "";
   @state() private _notes = "";
   @state() private _taxExempt = false;
+  @state() private _taxExemptionNumber = "";
+  @state() private _originalTaxExemptionNumber = "";
   @state() private _addresses: CustomerAddressDto[] = [];
   @state() private _isLoadingAddresses = false;
   @state() private _memberKey = "";
@@ -53,6 +55,8 @@ export class MerchelloCustomerEditModalElement extends UmbModalBaseElement<
       this._phone = this.data.customer.phone ?? "";
       this._notes = this.data.customer.notes ?? "";
       this._taxExempt = this.data.customer.taxExempt ?? false;
+      this._taxExemptionNumber = this.data.customer.taxExemptionNumber ?? "";
+      this._originalTaxExemptionNumber = this._taxExemptionNumber;
       this._memberKey = this.data.customer.memberKey ?? "";
       this._originalMemberKey = this.data.customer.memberKey ?? "";
       this._tags = this.data.customer.tags ?? [];
@@ -161,6 +165,13 @@ export class MerchelloCustomerEditModalElement extends UmbModalBaseElement<
       ? Number.parseFloat(this._creditLimit)
       : undefined;
 
+    const trimmedTaxExemptionNumber = this._taxExemptionNumber.trim();
+    const taxExemptionNumberChanged = trimmedTaxExemptionNumber !== this._originalTaxExemptionNumber.trim();
+    const clearTaxExemptionNumber = (taxExemptionNumberChanged && !trimmedTaxExemptionNumber) || !this._taxExempt;
+    const taxExemptionNumber = this._taxExempt && taxExemptionNumberChanged && trimmedTaxExemptionNumber
+      ? trimmedTaxExemptionNumber
+      : undefined;
+
     const { data, error } = await MerchelloApi.updateCustomer(customerId, {
       email: this._email.trim(),
       firstName: this._firstName.trim() || null,
@@ -168,6 +179,8 @@ export class MerchelloCustomerEditModalElement extends UmbModalBaseElement<
       phone: this._phone.trim() || null,
       notes: this._notes.trim() || null,
       taxExempt: this._taxExempt,
+      taxExemptionNumber,
+      clearTaxExemptionNumber,
       memberKey: memberKeyChanged && this._memberKey ? this._memberKey : undefined,
       clearMemberKey,
       tags: this._tags,
@@ -338,6 +351,26 @@ export class MerchelloCustomerEditModalElement extends UmbModalBaseElement<
                   </uui-toggle>
                   <div slot="description" class="hint">Exempt this customer from tax calculation where supported.</div>
                 </uui-form-layout-item>
+
+                ${this._taxExempt
+                  ? html`
+                      <uui-form-layout-item>
+                        <uui-label slot="label" for="customer-tax-exemption-number">Tax exemption certificate / ID</uui-label>
+                        <uui-input
+                          id="customer-tax-exemption-number"
+                          name="customer-tax-exemption-number"
+                          maxlength="100"
+                          .value=${this._taxExemptionNumber}
+                          @input=${(e: Event) => {
+                            this._taxExemptionNumber = (e.target as HTMLInputElement).value;
+                          }}
+                          placeholder="e.g., VAT-123456 or EXEMPT-2026"
+                          label="Tax exemption certificate or ID">
+                        </uui-input>
+                        <div slot="description" class="hint">Optional exemption certificate or resale ID passed to external tax providers and recorded on orders.</div>
+                      </uui-form-layout-item>
+                    `
+                  : nothing}
 
                 <uui-form-layout-item>
                   <uui-label slot="label">Linked member</uui-label>

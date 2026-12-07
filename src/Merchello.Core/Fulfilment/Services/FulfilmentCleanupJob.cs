@@ -7,6 +7,7 @@ using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using Umbraco.Cms.Core.Services;
+using Umbraco.Cms.Core.Sync;
 using Umbraco.Cms.Persistence.EFCore.Scoping;
 
 namespace Merchello.Core.Fulfilment.Services;
@@ -20,7 +21,8 @@ public class FulfilmentCleanupJob(
     ISeedDataInstallationState seedDataInstallationState,
     IOptions<FulfilmentSettings> settings,
     IRuntimeState runtimeState,
-    ILogger<FulfilmentCleanupJob> logger) : BackgroundService
+    ILogger<FulfilmentCleanupJob> logger,
+    IServerRoleAccessor? serverRoleAccessor = null) : BackgroundService
 {
     private readonly FulfilmentSettings _settings = settings.Value;
     private readonly TimeSpan _cleanupInterval = TimeSpan.FromHours(24);
@@ -31,8 +33,9 @@ public class FulfilmentCleanupJob(
 
     private async Task ExecuteCoreAsync(CancellationToken stoppingToken)
     {
-        if (!await HostedServiceRuntimeGate.WaitForRunLevelAsync(
+        if (!await HostedServiceRuntimeGate.WaitForSchedulingNodeAsync(
                 runtimeState,
+                serverRoleAccessor,
                 logger,
                 nameof(FulfilmentCleanupJob),
                 stoppingToken))
@@ -76,7 +79,8 @@ public class FulfilmentCleanupJob(
 
             try
             {
-                if (!seedDataInstallationState.IsInstalling)
+                if (!seedDataInstallationState.IsInstalling &&
+                    HostedServiceRuntimeGate.ShouldExecuteTick(serverRoleAccessor, logger, nameof(FulfilmentCleanupJob)))
                 {
                     await HostedServiceRuntimeGate.ExecuteWithSqliteLockRetryAsync(
                         () => CleanupOldLogsAsync(stoppingToken),

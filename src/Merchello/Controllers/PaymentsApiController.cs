@@ -149,6 +149,9 @@ public class PaymentsApiController(
             InvoiceTotalInStoreCurrency = invoice.TotalInStoreCurrency,
             TotalPaid = details.TotalPaid,
             TotalPaidInStoreCurrency = details.TotalPaidInStoreCurrency,
+            TotalAuthorized = details.TotalAuthorized,
+            TotalAuthorizedInStoreCurrency = details.TotalAuthorizedInStoreCurrency,
+            HasActiveDispute = details.HasActiveDispute,
             TotalRefunded = details.TotalRefunded,
             TotalRefundedInStoreCurrency = details.TotalRefundedInStoreCurrency,
             NetPayment = details.NetPayment,
@@ -343,6 +346,60 @@ public class PaymentsApiController(
         return Ok(result.ResultObject);
     }
 
+    /// <summary>
+    /// Capture an authorized payment (full or partial) via its payment provider or locally as a manual capture.
+    /// </summary>
+    [HttpPost("payments/{id:guid}/capture")]
+    [ProducesResponseType<PaymentDto>(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    public async Task<IActionResult> CapturePayment(
+        Guid id,
+        [FromBody] CapturePaymentDto? request,
+        CancellationToken cancellationToken = default)
+    {
+        if (request?.Amount is <= 0)
+        {
+            return BadRequest("Capture amount must be greater than zero.");
+        }
+
+        var result = await paymentService.CapturePaymentAsync(new CapturePaymentParameters
+        {
+            PaymentId = id,
+            Amount = request?.Amount,
+            IsManualCapture = request?.IsManualCapture ?? false,
+            IdempotencyKey = request?.IdempotencyKey
+        }, cancellationToken);
+
+        if (CrudError(result) is { } error) return error;
+
+        return Ok(await MapToPaymentDtoAsync(result.ResultObject!, cancellationToken));
+    }
+
+    /// <summary>
+    /// Void/release an authorized payment prior to capture.
+    /// </summary>
+    [HttpPost("payments/{id:guid}/void")]
+    [ProducesResponseType<PaymentDto>(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    public async Task<IActionResult> VoidPayment(
+        Guid id,
+        [FromBody] VoidPaymentDto? request,
+        CancellationToken cancellationToken = default)
+    {
+        var result = await paymentService.VoidAuthorizationAsync(new VoidPaymentParameters
+        {
+            PaymentId = id,
+            Reason = request?.Reason,
+            IsManualVoid = request?.IsManualVoid ?? false
+        }, cancellationToken);
+
+        if (CrudError(result) is { } error) return error;
+
+        return Ok(await MapToPaymentDtoAsync(result.ResultObject!, cancellationToken));
+    }
+
     // ============================================
     // Mapping Helpers
     // ============================================
@@ -351,9 +408,11 @@ public class PaymentsApiController(
     {
         var refundableAmount = payment.GetRefundableAmount();
 
-        // Determine provider refund capability
+        // Determine provider refund and capture capabilities
         var (canRefundViaProvider, reason, supportsPartialRefunds) =
             await GetProviderRefundCapabilityAsync(payment, cancellationToken);
+        var (canCaptureViaProvider, cannotCaptureReason) =
+            await GetProviderCaptureCapabilityAsync(payment, cancellationToken);
 
         // Map child refunds (recursively)
         List<PaymentDto>? refunds = null;
@@ -365,6 +424,13 @@ public class PaymentsApiController(
                 refunds.Add(await MapToPaymentDtoAsync(refund, cancellationToken));
             }
         }
+
+        var captureStatusLabel = payment.CaptureStatus switch
+        {
+            PaymentCaptureStatus.Authorized => "Authorized",
+            PaymentCaptureStatus.Voided => "Voided",
+            _ => "Captured"
+        };
 
         return new PaymentDto
         {
@@ -394,8 +460,56 @@ public class PaymentsApiController(
             CanRefundViaProvider = canRefundViaProvider,
             CannotRefundViaProviderReason = reason,
             SupportsPartialRefunds = supportsPartialRefunds,
+            CaptureStatus = payment.CaptureStatus,
+            CaptureStatusLabel = captureStatusLabel,
+            AuthorizedAmount = payment.AuthorizedAmount,
+            DateCapturedUtc = payment.DateCapturedUtc,
+            CanCaptureViaProvider = canCaptureViaProvider,
+            CannotCaptureViaProviderReason = cannotCaptureReason,
+            CanVoidAuthorization = payment.PaymentType == PaymentType.Payment &&
+                                   payment.PaymentSuccess &&
+                                   payment.CaptureStatus == PaymentCaptureStatus.Authorized,
+            IsDisputed = payment.IsDisputed,
+            DisputeStatus = payment.DisputeStatus,
+            DisputeReason = payment.DisputeReason,
+            DateDisputedUtc = payment.DateDisputedUtc,
             Refunds = refunds
         };
+    }
+
+    private async Task<(bool CanCapture, string? Reason)> GetProviderCaptureCapabilityAsync(
+        Payment payment,
+        CancellationToken cancellationToken)
+    {
+        if (payment.PaymentType != PaymentType.Payment ||
+            !payment.PaymentSuccess ||
+            payment.CaptureStatus != PaymentCaptureStatus.Authorized)
+        {
+            return (false, null);
+        }
+
+        if (string.IsNullOrEmpty(payment.PaymentProviderAlias) ||
+            string.Equals(payment.PaymentProviderAlias, "manual", StringComparison.OrdinalIgnoreCase))
+        {
+            return (false, "Use manual capture to mark this payment as captured.");
+        }
+
+        var provider = await _paymentProviderManager.GetProviderAsync(
+            payment.PaymentProviderAlias,
+            requireEnabled: false,
+            cancellationToken);
+
+        if (provider == null)
+        {
+            return (false, $"The payment provider '{payment.PaymentProviderAlias}' is no longer installed. Use manual capture instead.");
+        }
+
+        if (!provider.Metadata.SupportsAuthAndCapture)
+        {
+            return (false, $"The '{provider.Metadata.DisplayName}' provider does not support auth-and-capture via API. Use manual capture instead.");
+        }
+
+        return (true, null);
     }
 
     /// <summary>
@@ -405,8 +519,10 @@ public class PaymentsApiController(
         Payment payment,
         CancellationToken cancellationToken)
     {
-        // Not a refundable payment type (refunds or failed payments can't be refunded)
-        if (payment.PaymentType != PaymentType.Payment || !payment.PaymentSuccess)
+        // Not a refundable payment type (refunds, uncaptured authorizations, voided or failed payments can't be refunded)
+        if (payment.PaymentType != PaymentType.Payment ||
+            !payment.PaymentSuccess ||
+            payment.CaptureStatus != PaymentCaptureStatus.Captured)
         {
             return (false, null, false);
         }

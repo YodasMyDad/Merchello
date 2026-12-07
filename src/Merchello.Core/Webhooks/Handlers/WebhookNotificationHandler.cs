@@ -42,6 +42,7 @@ public class WebhookNotificationHandler(
       INotificationAsyncHandler<InvoiceDeletedNotification>,
       INotificationAsyncHandler<InvoiceCancelledNotification>,
       INotificationAsyncHandler<PaymentCreatedNotification>,
+      INotificationAsyncHandler<PaymentCapturedNotification>,
       INotificationAsyncHandler<PaymentRefundedNotification>,
       INotificationAsyncHandler<ProductCreatedNotification>,
       INotificationAsyncHandler<ProductSavedNotification>,
@@ -148,9 +149,14 @@ public class WebhookNotificationHandler(
 
     #region Payments
 
-    public async Task HandleAsync(PaymentCreatedNotification notification, CancellationToken ct)
+    public Task HandleAsync(PaymentCreatedNotification notification, CancellationToken ct)
+        => HandlePaymentSettledWebhookAsync(notification.Payment, ct);
+
+    public Task HandleAsync(PaymentCapturedNotification notification, CancellationToken ct)
+        => HandlePaymentSettledWebhookAsync(notification.Payment, ct);
+
+    private async Task HandlePaymentSettledWebhookAsync(Accounting.Models.Payment payment, CancellationToken ct)
     {
-        var payment = notification.Payment;
         if (!payment.PaymentSuccess || payment.PaymentType != PaymentType.Payment)
         {
             return;

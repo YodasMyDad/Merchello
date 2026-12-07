@@ -22,12 +22,18 @@ public class FulfilmentOrderSubmissionHandler(
     IInvoiceService invoiceService,
     IPaymentService paymentService,
     IFulfilmentSubmissionService fulfilmentSubmissionService,
-    ILogger<FulfilmentOrderSubmissionHandler> logger) : INotificationAsyncHandler<PaymentCreatedNotification>
+    ILogger<FulfilmentOrderSubmissionHandler> logger)
+    : INotificationAsyncHandler<PaymentCreatedNotification>,
+      INotificationAsyncHandler<PaymentCapturedNotification>
 {
-    public async Task HandleAsync(PaymentCreatedNotification notification, CancellationToken ct)
-    {
-        var payment = notification.Payment;
+    public Task HandleAsync(PaymentCreatedNotification notification, CancellationToken ct)
+        => HandlePaymentSettledAsync(notification.Payment, ct);
 
+    public Task HandleAsync(PaymentCapturedNotification notification, CancellationToken ct)
+        => HandlePaymentSettledAsync(notification.Payment, ct);
+
+    private async Task HandlePaymentSettledAsync(Payment payment, CancellationToken ct)
+    {
         if (!payment.PaymentSuccess || payment.PaymentType != PaymentType.Payment)
         {
             return;

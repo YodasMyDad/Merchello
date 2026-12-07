@@ -57,6 +57,7 @@ public class TaxOrchestrationService(
             CustomerId = request.CustomerId,
             CustomerEmail = request.CustomerEmail,
             IsTaxExempt = request.IsTaxExempt,
+            TaxExemptionNumber = request.TaxExemptionNumber,
             TransactionDate = request.TransactionDate,
             ReferenceNumber = request.ReferenceNumber,
             IsEstimate = request.AllowEstimate

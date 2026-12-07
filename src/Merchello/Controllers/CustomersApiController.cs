@@ -78,6 +78,8 @@ public class CustomersApiController(
             Phone = dto.Phone,
             Notes = dto.Notes,
             TaxExempt = dto.TaxExempt,
+            TaxExemptionNumber = dto.TaxExemptionNumber,
+            ClearTaxExemptionNumber = dto.ClearTaxExemptionNumber,
             MemberKey = dto.MemberKey,
             ClearMemberKey = dto.ClearMemberKey,
             Tags = dto.Tags,

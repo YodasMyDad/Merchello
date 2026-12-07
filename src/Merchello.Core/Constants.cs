@@ -94,6 +94,7 @@ public static class Constants
         public const string TaxGroupId = "TaxGroupId";
         public const string TaxGroupName = "TaxGroupName";
         public const string IsTaxExempt = "IsTaxExempt";
+        public const string TaxExemptionNumber = "TaxExemptionNumber";
         public const string EffectiveShippingTaxRate = "EffectiveShippingTaxRate";
         public const string TaxProviderAlias = "TaxProviderAlias";
         public const string TaxProviderTransactionId = "TaxProviderTransactionId";
