@@ -246,7 +246,7 @@ export class MerchelloDiscountPerformanceElement extends UmbElementMixin(LitElem
             const height = maxCount > 0 ? Math.max(4, (day.usageCount / maxCount) * 100) : 0;
             const date = parseLocalDateOnly(day.date);
             return html`
-              <div class="chart-bar-container" title="${date.toLocaleDateString()}: ${day.usageCount} uses">
+              <div class="chart-bar-container" title="${date.toLocaleDateString()}: ${day.usageCount} ${day.usageCount === 1 ? "use" : "uses"}">
                 <div class="chart-bar-track">
                   <div class="chart-bar" style="height: ${height}%"></div>
                 </div>
@@ -364,7 +364,7 @@ export class MerchelloDiscountPerformanceElement extends UmbElementMixin(LitElem
             "Total Discount Given",
             this._formatCurrency(this._performance.totalDiscountAmount),
             "icon-tag",
-            "var(--uui-color-warning)"
+            "var(--merchello-color-warning-status-background, #8a6500)"
           )}
           ${this._renderMetricCard(
             "Avg. Discount per Use",

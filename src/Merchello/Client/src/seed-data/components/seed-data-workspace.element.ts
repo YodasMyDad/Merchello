@@ -77,26 +77,34 @@ export class MerchelloSeedDataWorkspaceElement extends UmbElementMixin(LitElemen
 
         ${this._hasError
           ? html`
-              <uui-alert color="danger">${this._message}</uui-alert>
+              <div class="notice error-notice" role="alert">
+                <uui-icon name="icon-alert"></uui-icon>
+                <span>${this._message}</span>
+              </div>
               <div class="actions">
                 <uui-button
                   look="primary"
+                  color="positive"
                   label="Retry"
                   @click=${this._installSeedData}
-                ></uui-button>
+                >Retry</uui-button>
               </div>
             `
           : html`
-              <uui-alert color="default">
-                Installation typically takes about a minute. Please don't
-                navigate away during installation.
-              </uui-alert>
+              <div class="notice info-notice">
+                <uui-icon name="icon-info"></uui-icon>
+                <span>
+                  Installation typically takes about a minute. Please don't
+                  navigate away during installation.
+                </span>
+              </div>
               <div class="actions">
                 <uui-button
                   look="primary"
+                  color="positive"
                   label="Install Sample Data"
                   @click=${this._installSeedData}
-                ></uui-button>
+                >Install Sample Data</uui-button>
               </div>
             `}
       </uui-box>
@@ -169,8 +177,37 @@ export class MerchelloSeedDataWorkspaceElement extends UmbElementMixin(LitElemen
       margin-top: var(--uui-size-space-5);
     }
 
-    uui-alert {
+    .notice {
+      display: flex;
+      align-items: flex-start;
+      gap: var(--uui-size-space-3);
+      padding: var(--uui-size-space-3) var(--uui-size-space-4);
+      border-radius: var(--uui-border-radius);
       margin-top: var(--uui-size-space-4);
+      font-size: var(--uui-type-small-size);
+      line-height: 1.5;
+    }
+
+    .info-notice {
+      background: var(--uui-color-surface-alt);
+      border-left: 3px solid var(--uui-color-interactive);
+      color: var(--uui-color-text);
+    }
+
+    .info-notice uui-icon {
+      color: var(--uui-color-interactive);
+      flex-shrink: 0;
+      margin-top: 2px;
+    }
+
+    .error-notice {
+      background: var(--uui-color-danger-standalone);
+      color: var(--uui-color-danger-contrast);
+    }
+
+    .error-notice uui-icon {
+      flex-shrink: 0;
+      margin-top: 2px;
     }
 
     .installing {

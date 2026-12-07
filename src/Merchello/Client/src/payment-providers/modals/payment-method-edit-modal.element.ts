@@ -288,6 +288,7 @@ export class MerchelloPaymentMethodEditModalElement extends UmbModalBaseElement<
             <label>Custom Icon</label>
             <umb-input-rich-media
               .value=${mediaValue}
+              .max=${1}
               ?multiple=${false}
               @change=${this._handleMediaChange}
             ></umb-input-rich-media>

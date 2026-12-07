@@ -168,8 +168,12 @@ export class MerchelloProductFiltersElement extends UmbElementMixin(LitElement) 
     }
 
     .info-banner.warning {
-      background: var(--uui-color-warning-surface);
-      border-left-color: var(--uui-color-warning);
+      background: color-mix(in srgb, var(--uui-color-warning) 14%, var(--uui-color-surface));
+      border-left: 4px solid var(--merchello-color-warning-status-background, #8a6500);
+    }
+
+    .info-banner.warning uui-icon {
+      color: var(--merchello-color-warning-status-background, #8a6500);
     }
 
     .info-content {

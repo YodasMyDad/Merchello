@@ -109,7 +109,7 @@ export class MerchelloProductImportExportPageElement extends UmbElementMixin(Lit
       this._notify(
         "warning",
         "Validation completed with errors",
-        `${data.errorCount} error(s) found. Fix errors before starting import.`
+        `${data.errorCount} ${data.errorCount === 1 ? "error" : "errors"} found. Fix errors before starting import.`
       );
       return;
     }
@@ -117,7 +117,7 @@ export class MerchelloProductImportExportPageElement extends UmbElementMixin(Lit
     this._notify(
       "positive",
       "Validation passed",
-      `Validated ${data.rowCount} row(s) across ${data.distinctHandleCount} handle(s).`
+      `Validated ${data.rowCount} ${data.rowCount === 1 ? "row" : "rows"} across ${data.distinctHandleCount} ${data.distinctHandleCount === 1 ? "handle" : "handles"}.`
     );
   }
 
@@ -227,10 +227,10 @@ export class MerchelloProductImportExportPageElement extends UmbElementMixin(Lit
     return html`
       <uui-box headline="Validation Results" class="section">
         <div class="validation-summary">
-          <span>${this._validationResult.rowCount} row(s)</span>
-          <span>${this._validationResult.distinctHandleCount} handle(s)</span>
-          <span>${this._validationResult.warningCount} warning(s)</span>
-          <span>${this._validationResult.errorCount} error(s)</span>
+          <span>${this._validationResult.rowCount} ${this._validationResult.rowCount === 1 ? "row" : "rows"}</span>
+          <span>${this._validationResult.distinctHandleCount} ${this._validationResult.distinctHandleCount === 1 ? "handle" : "handles"}</span>
+          <span>${this._validationResult.warningCount} ${this._validationResult.warningCount === 1 ? "warning" : "warnings"}</span>
+          <span>${this._validationResult.errorCount} ${this._validationResult.errorCount === 1 ? "error" : "errors"}</span>
         </div>
 
         ${this._validationResult.issues.length > 0
@@ -244,18 +244,23 @@ export class MerchelloProductImportExportPageElement extends UmbElementMixin(Lit
                     <uui-table-head-cell>Message</uui-table-head-cell>
                   </uui-table-head>
                   ${this._validationResult.issues.map(
-                    (issue) => html`
-                      <uui-table-row>
-                        <uui-table-cell>
-                          <uui-tag color=${this._getSeverityColor(issue.severity)}>
-                            ${this._getSeverityLabel(issue.severity)}
-                          </uui-tag>
-                        </uui-table-cell>
-                        <uui-table-cell>${issue.rowNumber ?? "-"}</uui-table-cell>
-                        <uui-table-cell>${issue.field ?? "-"}</uui-table-cell>
-                        <uui-table-cell>${issue.message}</uui-table-cell>
-                      </uui-table-row>
-                    `
+                    (issue) => {
+                      const severityColor = this._getSeverityColor(issue.severity);
+                      return html`
+                        <uui-table-row>
+                          <uui-table-cell>
+                            <uui-tag
+                              class=${severityColor === "warning" ? "warning-tag" : ""}
+                              color=${severityColor}>
+                              ${this._getSeverityLabel(issue.severity)}
+                            </uui-tag>
+                          </uui-table-cell>
+                          <uui-table-cell>${issue.rowNumber ?? "-"}</uui-table-cell>
+                          <uui-table-cell>${issue.field ?? "-"}</uui-table-cell>
+                          <uui-table-cell>${issue.message}</uui-table-cell>
+                        </uui-table-row>
+                      `;
+                    }
                   )}
                 </uui-table>
               </div>
@@ -338,7 +343,7 @@ export class MerchelloProductImportExportPageElement extends UmbElementMixin(Lit
                 label="Validate import file"
                 ?disabled=${!this._selectedFile || this._isValidating || this._isStartingImport}
                 @click=${this._validateImport}>
-                <uui-icon name=${this._isValidating ? "icon-hourglass" : "icon-search"} slot="icon"></uui-icon>
+                <uui-icon name=${this._isValidating ? "icon-hourglass" : "icon-search"}></uui-icon>
                 ${this._isValidating ? "Validating..." : "Validate"}
               </uui-button>
               <uui-button
@@ -347,7 +352,7 @@ export class MerchelloProductImportExportPageElement extends UmbElementMixin(Lit
                 label="Start import"
                 ?disabled=${!canStartImport}
                 @click=${this._startImport}>
-                <uui-icon name=${this._isStartingImport ? "icon-hourglass" : "icon-cloud-upload"} slot="icon"></uui-icon>
+                <uui-icon name=${this._isStartingImport ? "icon-hourglass" : "icon-cloud-upload"}></uui-icon>
                 ${this._isStartingImport ? "Starting..." : "Start Import"}
               </uui-button>
             </div>
@@ -396,7 +401,7 @@ export class MerchelloProductImportExportPageElement extends UmbElementMixin(Lit
                 label="Start export"
                 ?disabled=${this._isStartingExport}
                 @click=${this._startExport}>
-                <uui-icon name=${this._isStartingExport ? "icon-hourglass" : "icon-page-up"} slot="icon"></uui-icon>
+                <uui-icon name=${this._isStartingExport ? "icon-hourglass" : "icon-page-up"}></uui-icon>
                 ${this._isStartingExport ? "Starting..." : "Start Export"}
               </uui-button>
             </div>
@@ -451,6 +456,15 @@ export class MerchelloProductImportExportPageElement extends UmbElementMixin(Lit
       display: flex;
       gap: var(--uui-size-space-2);
       flex-wrap: wrap;
+    }
+
+    .actions uui-button uui-icon {
+      margin-right: var(--uui-size-space-1);
+    }
+
+    .warning-tag {
+      --uui-color-warning: var(--merchello-color-warning-status-background, #8a6500);
+      --uui-color-warning-contrast: #fff;
     }
 
     .validation-summary {

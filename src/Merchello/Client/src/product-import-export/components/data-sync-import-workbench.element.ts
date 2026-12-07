@@ -4,7 +4,7 @@ import { UmbElementMixin } from "@umbraco-cms/backoffice/element-api";
 import { UMB_NOTIFICATION_CONTEXT } from "@umbraco-cms/backoffice/notification";
 import type { UmbNotificationContext } from "@umbraco-cms/backoffice/notification";
 import { MerchelloApi } from "@api/merchello-api.js";
-import { formatNumber } from "@shared/utils/formatting.js";
+import { formatCurrency, formatNumber } from "@shared/utils/formatting.js";
 import type { TaxGroupDto } from "@tax/types/tax.types.js";
 import type { WarehouseListDto } from "@warehouses/types/warehouses.types.js";
 import {
@@ -1394,9 +1394,9 @@ export class MerchelloDataSyncImportWorkbenchElement extends UmbElementMixin(Lit
                             (p) => html`
                               <tr>
                                 <td>${p.sku}</td>
-                                <td>${formatNumber(p.sourcePrice, 2)}</td>
+                                <td>${formatCurrency(p.sourcePrice)}</td>
                                 <td>${formatNumber(p.taxRatePercent, 1)}%</td>
-                                <td><strong>${formatNumber(p.storedNetPrice, 2)}</strong></td>
+                                <td><strong>${formatCurrency(p.storedNetPrice)}</strong></td>
                               </tr>
                             `
                           )}

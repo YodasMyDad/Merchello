@@ -7,9 +7,11 @@ import { UMB_MODAL_MANAGER_CONTEXT, UMB_CONFIRM_MODAL } from "@umbraco-cms/backo
 import type { UmbModalManagerContext } from "@umbraco-cms/backoffice/modal";
 import type { CustomerSegmentListItemDto } from "@customers/types/segment.types.js";
 import { MerchelloApi } from "@api/merchello-api.js";
+import { formatShortDate } from "@shared/utils/formatting.js";
 import { getSegmentDetailHref, getSegmentCreateHref } from "@shared/utils/navigation.js";
 import "@shared/components/merchello-empty-state.element.js";
 import "@shared/components/merchello-status-badge.element.js";
+import { collectionLayoutStyles } from "@shared/styles/collection-layout.styles.js";
 
 @customElement("merchello-segments-list")
 export class MerchelloSegmentsListElement extends UmbElementMixin(LitElement) {
@@ -108,15 +110,6 @@ export class MerchelloSegmentsListElement extends UmbElementMixin(LitElement) {
     this._loadSegments();
   }
 
-  private _formatDate(dateString: string): string {
-    const date = new Date(dateString);
-    return date.toLocaleDateString(undefined, {
-      year: "numeric",
-      month: "short",
-      day: "numeric",
-    });
-  }
-
   private _getSegmentTypeBadgeColor(type: string): string {
     return type === "Automated" ? "positive" : "default";
   }
@@ -130,6 +123,9 @@ export class MerchelloSegmentsListElement extends UmbElementMixin(LitElement) {
       <div class="error-banner" role="alert">
         <uui-icon name="icon-alert"></uui-icon>
         <span>${this._errorMessage}</span>
+        <uui-button look="secondary" label="Retry loading segments" @click=${() => this._loadSegments()}>
+          Retry
+        </uui-button>
       </div>
     `;
   }
@@ -140,13 +136,6 @@ export class MerchelloSegmentsListElement extends UmbElementMixin(LitElement) {
         icon="icon-users"
         headline="No segments yet"
         message="Create segments to group customers for targeted marketing and pricing.">
-        <uui-button
-          slot="action"
-          look="primary"
-          href=${getSegmentCreateHref()}
-          label="Create Segment">
-          Create Segment
-        </uui-button>
       </merchello-empty-state>
     `;
   }
@@ -158,12 +147,14 @@ export class MerchelloSegmentsListElement extends UmbElementMixin(LitElement) {
       <uui-table-row>
         <uui-table-cell>
           <div class="segment-name-cell">
-            <a href=${getSegmentDetailHref(segment.id)} class="segment-name">
-              ${segment.name}
-            </a>
-            ${segment.isSystemSegment
-              ? html`<uui-tag look="secondary" class="system-badge">System</uui-tag>`
-              : nothing}
+            <div class="segment-name-row">
+              <a href=${getSegmentDetailHref(segment.id)} class="segment-name">
+                ${segment.name}
+              </a>
+              ${segment.isSystemSegment
+                ? html`<uui-tag look="secondary" class="system-badge">System</uui-tag>`
+                : nothing}
+            </div>
             ${segment.description
               ? html`<span class="segment-description">${segment.description}</span>`
               : nothing}
@@ -177,17 +168,17 @@ export class MerchelloSegmentsListElement extends UmbElementMixin(LitElement) {
         <uui-table-cell class="center">${segment.memberCount}</uui-table-cell>
         <uui-table-cell>
           <merchello-status-badge
-            cssClass=${segment.isActive ? "positive" : "warning"}
+            cssClass=${segment.isActive ? "positive" : "default"}
             label=${segment.isActive ? "Active" : "Inactive"}>
           </merchello-status-badge>
         </uui-table-cell>
-        <uui-table-cell>${this._formatDate(segment.dateCreated)}</uui-table-cell>
+        <uui-table-cell>${formatShortDate(segment.dateCreated)}</uui-table-cell>
         <uui-table-cell>
           <div class="actions-cell">
             <uui-button
               look="secondary"
               compact
-              label="Edit"
+              label=${`Edit ${segment.name}`}
               href=${getSegmentDetailHref(segment.id)}>
               <uui-icon name="icon-edit"></uui-icon>
             </uui-button>
@@ -195,13 +186,14 @@ export class MerchelloSegmentsListElement extends UmbElementMixin(LitElement) {
               ? html`
                   <uui-button
                     look="secondary"
+                    color="danger"
                     compact
-                    label="Delete"
+                    label=${`Delete ${segment.name}`}
                     ?disabled=${isDeleting}
                     @click=${() => this._handleDelete(segment)}>
                     ${isDeleting
                       ? html`<uui-loader-circle></uui-loader-circle>`
-                      : html`<uui-icon name="icon-delete"></uui-icon>`}
+                      : html`<uui-icon name="icon-trash"></uui-icon>`}
                   </uui-button>
                 `
               : nothing}
@@ -245,19 +237,21 @@ export class MerchelloSegmentsListElement extends UmbElementMixin(LitElement) {
   override render() {
     return html`
       <umb-body-layout header-fit-height main-no-padding>
-        <div class="segments-container">
-          <!-- Header with create button -->
-          <div class="header-actions">
-            <uui-button
-              look="primary"
-              href=${getSegmentCreateHref()}
-              label="Create Segment">
-              <uui-icon name="icon-add"></uui-icon>
-              Create Segment
-            </uui-button>
+        <div class="segments-container layout-container">
+          <div class="filters">
+            <div class="filters-top">
+              <div class="header-actions">
+                <uui-button
+                  look="primary"
+                  color="positive"
+                  href=${getSegmentCreateHref()}
+                  label="Create Segment">
+                  Create Segment
+                </uui-button>
+              </div>
+            </div>
           </div>
 
-          <!-- Content -->
           ${this._renderContent()}
         </div>
       </umb-body-layout>
@@ -265,29 +259,12 @@ export class MerchelloSegmentsListElement extends UmbElementMixin(LitElement) {
   }
 
   static override readonly styles = [
+    collectionLayoutStyles,
     css`
       :host {
         display: block;
         height: 100%;
         background: var(--uui-color-background);
-      }
-
-      .segments-container {
-        max-width: 100%;
-        padding: var(--uui-size-layout-1);
-      }
-
-      .header-actions {
-        display: flex;
-        justify-content: flex-end;
-        margin-bottom: var(--uui-size-space-4);
-      }
-
-      .table-container {
-        overflow-x: auto;
-        background: var(--uui-color-surface);
-        border: 1px solid var(--uui-color-border);
-        border-radius: var(--uui-border-radius);
       }
 
       .segments-table {
@@ -310,6 +287,12 @@ export class MerchelloSegmentsListElement extends UmbElementMixin(LitElement) {
         gap: var(--uui-size-space-1);
       }
 
+      .segment-name-row {
+        display: flex;
+        align-items: center;
+        gap: var(--uui-size-space-2);
+      }
+
       .segment-name {
         font-weight: 500;
         color: var(--uui-color-interactive);
@@ -327,7 +310,6 @@ export class MerchelloSegmentsListElement extends UmbElementMixin(LitElement) {
 
       .system-badge {
         font-size: 10px;
-        margin-left: var(--uui-size-space-2);
       }
 
       .actions-header {
@@ -350,10 +332,15 @@ export class MerchelloSegmentsListElement extends UmbElementMixin(LitElement) {
         display: flex;
         gap: var(--uui-size-space-3);
         align-items: center;
+        flex-wrap: wrap;
         padding: var(--uui-size-space-4);
         background: var(--uui-color-danger-standalone);
         color: var(--uui-color-danger-contrast);
         border-radius: var(--uui-border-radius);
+      }
+
+      .error-banner span {
+        flex: 1;
       }
     `,
   ];

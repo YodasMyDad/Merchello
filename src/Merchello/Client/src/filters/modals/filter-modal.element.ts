@@ -260,6 +260,7 @@ export class MerchelloFilterModalElement extends UmbModalBaseElement<
                   <div class="field-stack">
                     <umb-input-rich-media
                       .value=${mediaValue}
+                      .max=${1}
                       ?multiple=${false}
                       @change=${this._handleMediaChange}>
                     </umb-input-rich-media>

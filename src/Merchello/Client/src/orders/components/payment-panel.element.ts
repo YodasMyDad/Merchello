@@ -588,11 +588,18 @@ export class MerchelloPaymentPanelElement extends UmbElementMixin(LitElement) {
       align-items: center;
       gap: var(--uui-size-space-2);
       padding: var(--uui-size-space-3);
-      background: var(--uui-color-warning-standalone);
-      color: var(--uui-color-warning-contrast);
+      background: color-mix(in srgb, var(--uui-color-warning) 14%, var(--uui-color-surface));
+      color: var(--uui-color-text);
+      border: 1px solid var(--merchello-color-warning-status-background, #8a6500);
+      border-left: 4px solid var(--merchello-color-warning-status-background, #8a6500);
       border-radius: var(--uui-border-radius);
       margin-bottom: var(--uui-size-space-3);
       font-size: 0.875rem;
+    }
+
+    .overpaid-alert uui-icon {
+      color: var(--merchello-color-warning-status-background, #8a6500);
+      flex-shrink: 0;
     }
 
     .status-row.overpaid {

@@ -203,9 +203,12 @@ export class MerchelloHealthChecksDashboardElement extends UmbElementMixin(LitEl
 
     if (this._errorMessage) {
       return html`
-        <div class="error-banner">
+        <div class="error-banner" role="alert">
           <umb-icon name="icon-alert"></umb-icon>
           <span>${this._errorMessage}</span>
+          <uui-button look="secondary" compact label="Retry" @click=${this._loadAvailableChecks}>
+            Retry
+          </uui-button>
         </div>
       `;
     }
@@ -247,21 +250,24 @@ export class MerchelloHealthChecksDashboardElement extends UmbElementMixin(LitEl
 
   override render() {
     return html`
-      <div class="dashboard">
-        ${this._renderHeader()}
-        ${this._renderSummary()}
-        ${this._renderChecks()}
-      </div>
+      <umb-body-layout header-fit-height main-no-padding>
+        <div class="dashboard">
+          ${this._renderHeader()}
+          ${this._renderSummary()}
+          ${this._renderChecks()}
+        </div>
+      </umb-body-layout>
     `;
   }
 
   static override readonly styles = css`
     :host {
       display: block;
-      padding: var(--uui-size-layout-1);
+      height: 100%;
     }
 
     .dashboard {
+      padding: var(--uui-size-layout-1);
       display: flex;
       flex-direction: column;
       gap: var(--uui-size-space-5);
@@ -329,6 +335,7 @@ export class MerchelloHealthChecksDashboardElement extends UmbElementMixin(LitEl
       display: grid;
       grid-template-columns: repeat(auto-fill, minmax(320px, 1fr));
       gap: var(--uui-size-space-4);
+      align-items: stretch;
     }
 
     .loading {
@@ -355,7 +362,7 @@ export class MerchelloHealthChecksDashboardElement extends UmbElementMixin(LitEl
     }
 
     @media (max-width: 700px) {
-      :host {
+      .dashboard {
         padding: var(--uui-size-space-4);
       }
 

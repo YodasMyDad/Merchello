@@ -166,13 +166,17 @@ export class MerchelloCheckoutPaymentPreviewElement extends UmbElementMixin(LitE
 
     return html`
       <div class="preview-box">
-        <div class="preview-header" @click=${this._toggleCollapsed}>
+        <button
+          type="button"
+          class="preview-header preview-header--interactive"
+          aria-expanded=${!this._isCollapsed}
+          @click=${this._toggleCollapsed}>
           <div class="header-left">
             <uui-icon name="${this._isCollapsed ? 'icon-navigation-right' : 'icon-navigation-down'}"></uui-icon>
             <span class="preview-title">Checkout Preview</span>
           </div>
           <span class="preview-subtitle">What customers will see at checkout</span>
-        </div>
+        </button>
         ${this._isCollapsed
           ? nothing
           : html`
@@ -206,7 +210,6 @@ export class MerchelloCheckoutPaymentPreviewElement extends UmbElementMixin(LitE
       background: var(--uui-color-surface);
       border: 1px solid var(--uui-color-border);
       border-radius: var(--uui-border-radius);
-      margin-bottom: var(--uui-size-layout-1);
     }
 
     .preview-box.error {
@@ -217,13 +220,30 @@ export class MerchelloCheckoutPaymentPreviewElement extends UmbElementMixin(LitE
       display: flex;
       justify-content: space-between;
       align-items: center;
+      width: 100%;
+      box-sizing: border-box;
       padding: var(--uui-size-space-4);
-      cursor: pointer;
       user-select: none;
     }
 
-    .preview-header:hover {
+    button.preview-header--interactive {
+      appearance: none;
+      background: transparent;
+      border: none;
+      color: inherit;
+      font: inherit;
+      text-align: left;
+      cursor: pointer;
+      border-radius: var(--uui-border-radius);
+    }
+
+    button.preview-header--interactive:hover {
       background: var(--uui-color-surface-alt);
+    }
+
+    button.preview-header--interactive:focus-visible {
+      outline: 2px solid var(--uui-color-focus);
+      outline-offset: -2px;
     }
 
     .header-left {

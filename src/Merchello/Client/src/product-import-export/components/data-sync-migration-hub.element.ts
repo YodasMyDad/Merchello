@@ -143,9 +143,9 @@ export class MerchelloDataSyncMigrationHubElement extends UmbElementMixin(LitEle
     if (this._errorMessage || !this._overview) {
       return html`
         <div class="hub-page">
-          <uui-box headline="Unable to load overview">
+          <uui-box headline="Unable to load overview" role="alert">
             <p class="error-text">${this._errorMessage ?? "Unexpected error."}</p>
-            <uui-button label="Retry" look="primary" @click=${this._loadOverview}>Retry</uui-button>
+            <uui-button label="Retry" look="secondary" @click=${this._loadOverview}>Retry</uui-button>
           </uui-box>
         </div>
       `;
@@ -187,12 +187,12 @@ export class MerchelloDataSyncMigrationHubElement extends UmbElementMixin(LitEle
           <div class="kpi-card">
             <span class="kpi-label">Catalog</span>
             <strong class="kpi-value">${formatNumber(overview.productRootCount, 0)}</strong>
-            <span class="kpi-sub">${formatNumber(overview.variantCount, 0)} variants</span>
+            <span class="kpi-sub">${formatNumber(overview.variantCount, 0)} ${overview.variantCount === 1 ? "variant" : "variants"}</span>
           </div>
           <div class="kpi-card">
             <span class="kpi-label">Customers</span>
             <strong class="kpi-value">${formatNumber(overview.customerCount, 0)}</strong>
-            <span class="kpi-sub">${formatNumber(overview.customerAddressCount, 0)} saved addresses</span>
+            <span class="kpi-sub">${formatNumber(overview.customerAddressCount, 0)} saved ${overview.customerAddressCount === 1 ? "address" : "addresses"}</span>
           </div>
           <div class="kpi-card">
             <span class="kpi-label">Orders</span>

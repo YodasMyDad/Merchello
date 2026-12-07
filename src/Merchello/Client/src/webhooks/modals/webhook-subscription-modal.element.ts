@@ -341,7 +341,7 @@ export class MerchelloWebhookSubscriptionModalElement extends UmbModalBaseElemen
             <uui-input
               type=${hasSecret && this._showSecret ? "text" : "password"}
               .value=${this._secret}
-              placeholder="•••••••••••••••• (regenerate to reveal)"
+              placeholder="Hidden — regenerate to reveal"
               readonly
               label="HMAC secret">
             </uui-input>

@@ -36,7 +36,7 @@ export class MerchelloHealthCheckCardElement extends UmbElementMixin(LitElement)
     if (!this.result) return "var(--uui-color-border)";
     switch (this.result.status) {
       case "error": return "var(--uui-color-danger)";
-      case "warning": return "var(--uui-color-warning)";
+      case "warning": return "var(--merchello-color-warning-status-background, #8a6500)";
       case "success": return "var(--uui-color-positive)";
       default: return "var(--uui-color-border)";
     }
@@ -67,10 +67,12 @@ export class MerchelloHealthCheckCardElement extends UmbElementMixin(LitElement)
 
     const hasResult = this.result !== null;
     const statusColor = this._getStatusColor();
+    const isInteractive = !hasResult || this.result!.affectedCount > 0;
 
     return html`
       <button
-        class="card"
+        type="button"
+        class="card ${isInteractive ? "interactive" : "static"}"
         style="--status-color: ${statusColor}"
         @click=${this._onClick}
         ?disabled=${this.isRunning}>
@@ -132,7 +134,7 @@ export class MerchelloHealthCheckCardElement extends UmbElementMixin(LitElement)
       border-radius: var(--uui-border-radius);
       border-left: 4px solid var(--status-color, var(--uui-color-border));
       background: var(--uui-color-surface);
-      cursor: pointer;
+      cursor: default;
       transition: box-shadow 0.15s ease, border-color 0.15s ease;
       box-sizing: border-box;
       position: relative;
@@ -141,8 +143,13 @@ export class MerchelloHealthCheckCardElement extends UmbElementMixin(LitElement)
       height: 100%;
     }
 
-    .card:hover:not([disabled]) {
+    .card.interactive {
+      cursor: pointer;
+    }
+
+    .card.interactive:hover:not([disabled]) {
       box-shadow: var(--uui-shadow-depth-1);
+      border-color: var(--uui-color-border-emphasis);
     }
 
     .card:focus-visible {
@@ -198,6 +205,7 @@ export class MerchelloHealthCheckCardElement extends UmbElementMixin(LitElement)
       display: flex;
       flex-direction: column;
       gap: var(--uui-size-space-1);
+      flex: 1;
     }
 
     .card-title {

@@ -9,7 +9,7 @@ import {
 import { UmbElementMixin } from "@umbraco-cms/backoffice/element-api";
 import { MerchelloApi } from "@api/merchello-api.js";
 import { applyStoreSettings, subscribeStoreSettings } from "@api/store-settings.js";
-import { formatCurrency, formatPercent } from "@shared/utils/formatting.js";
+import { formatCurrency, formatNumber, formatPercent } from "@shared/utils/formatting.js";
 import {
   getChecklistTargetHref,
   getOrdersListHref,
@@ -163,31 +163,29 @@ export class MerchelloOverviewDashboardElement extends UmbElementMixin(LitElemen
 
     return html`
       <uui-box>
-        <div slot="header" class="checklist-header">
-          <div class="checklist-header-left">
-            <umb-icon name="icon-flag"></umb-icon>
-            <strong>Getting Started</strong>
-            <uui-tag color=${allDone ? "positive" : "default"} look="secondary">
-              ${completedCount} of ${totalCount} complete
-            </uui-tag>
-          </div>
-          <div class="checklist-header-actions">
-            <uui-button
-              look="secondary"
-              compact
-              label="Re-run Setup Wizard"
-              @click=${() => (this._showWizardOverride = true)}>
-              Setup Wizard
-            </uui-button>
-            <uui-button
-              look="default"
-              compact
-              label="Dismiss getting started checklist"
-              ?disabled=${this._isUpdatingChecklist}
-              @click=${this._dismissChecklist}>
-              Dismiss
-            </uui-button>
-          </div>
+        <div slot="headline" class="checklist-header-left">
+          <umb-icon name="icon-flag"></umb-icon>
+          <span>Getting Started</span>
+          <uui-tag color=${allDone ? "positive" : "default"} look="secondary">
+            ${completedCount} of ${totalCount} complete
+          </uui-tag>
+        </div>
+        <div slot="header-actions" class="checklist-header-actions">
+          <uui-button
+            look="secondary"
+            compact
+            label="Re-run Setup Wizard"
+            @click=${() => (this._showWizardOverride = true)}>
+            Setup Wizard
+          </uui-button>
+          <uui-button
+            look="default"
+            compact
+            label="Dismiss getting started checklist"
+            ?disabled=${this._isUpdatingChecklist}
+            @click=${this._dismissChecklist}>
+            Dismiss
+          </uui-button>
         </div>
 
         <div class="checklist-items">
@@ -205,7 +203,7 @@ export class MerchelloOverviewDashboardElement extends UmbElementMixin(LitElemen
                 </div>
                 <div class="checklist-action">
                   <uui-button
-                    look=${item.isCompleted ? "secondary" : "outline"}
+                    look=${item.isCompleted ? "default" : "secondary"}
                     compact
                     label=${item.actionLabel}
                     href=${getChecklistTargetHref(item.actionTarget)}>
@@ -264,7 +262,7 @@ export class MerchelloOverviewDashboardElement extends UmbElementMixin(LitElemen
               <uui-button look="secondary" label="Store Settings" href=${getStoreSettingsHref()}>
                 Store Settings
               </uui-button>
-              <uui-button look="primary" label="Products" href=${getProductsListHref()}>
+              <uui-button look="primary" label="Manage Products" href=${getProductsListHref()}>
                 Manage Products
               </uui-button>
             </div>
@@ -274,7 +272,7 @@ export class MerchelloOverviewDashboardElement extends UmbElementMixin(LitElemen
 
           <div class="stats-grid">
             <uui-box headline="Orders">
-              <div class="stat-value">${this._stats?.ordersThisMonth ?? 0}</div>
+              <div class="stat-value">${formatNumber(this._stats?.ordersThisMonth ?? 0)}</div>
               <div class="stat-label">This Month</div>
               <div class="stat-change ${this._getChangeClass(this._stats?.ordersChangePercent ?? 0)}">
                 ${formatPercent(this._stats?.ordersChangePercent ?? 0)} from last month
@@ -292,8 +290,8 @@ export class MerchelloOverviewDashboardElement extends UmbElementMixin(LitElemen
             </uui-box>
 
             <uui-box headline="Products">
-              <div class="stat-value">${this._stats?.productCount ?? 0}</div>
-              <div class="stat-label">Active Products</div>
+              <div class="stat-value">${formatNumber(this._stats?.productCount ?? 0)}</div>
+              <div class="stat-label">Products in Catalog</div>
               <div class="stat-change ${this._getChangeClass(this._stats?.productCountChange ?? 0)}">
                 ${(this._stats?.productCountChange ?? 0) !== 0
                   ? `${this._stats!.productCountChange > 0 ? "+" : ""}${this._stats!.productCountChange} this month`
@@ -302,7 +300,7 @@ export class MerchelloOverviewDashboardElement extends UmbElementMixin(LitElemen
             </uui-box>
 
             <uui-box headline="Customers">
-              <div class="stat-value">${this._stats?.customerCount ?? 0}</div>
+              <div class="stat-value">${formatNumber(this._stats?.customerCount ?? 0)}</div>
               <div class="stat-label">Unique Customers</div>
               <div class="stat-change ${this._getChangeClass(this._stats?.customerCountChange ?? 0)}">
                 ${(this._stats?.customerCountChange ?? 0) !== 0
@@ -312,13 +310,10 @@ export class MerchelloOverviewDashboardElement extends UmbElementMixin(LitElemen
             </uui-box>
           </div>
 
-          <uui-box>
-            <div slot="header" class="recent-orders-header">
-              <strong>Recent Orders</strong>
-              <uui-button look="secondary" compact label="View all orders" href=${getOrdersListHref()}>
-                View all orders
-              </uui-button>
-            </div>
+          <uui-box headline="Recent Orders">
+            <uui-button slot="header-actions" look="secondary" compact label="View all orders" href=${getOrdersListHref()}>
+              View all orders
+            </uui-button>
             ${this._recentOrders.length === 0
               ? html`<p class="no-data">No orders yet. Once customers check out, recent orders will appear here.</p>`
               : html`
@@ -373,6 +368,7 @@ export class MerchelloOverviewDashboardElement extends UmbElementMixin(LitElemen
     .overview-title h2 {
       margin: 0;
       font-size: var(--uui-type-h3-size);
+      font-weight: 700;
       color: var(--uui-color-text);
     }
 

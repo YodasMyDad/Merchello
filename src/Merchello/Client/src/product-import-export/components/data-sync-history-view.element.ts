@@ -292,8 +292,8 @@ export class MerchelloDataSyncHistoryViewElement extends UmbElementMixin(LitElem
                 Processed ${formatNumber(run.itemsProcessed, 0)} / ${formatNumber(run.totalItems, 0)}
                 (${formatNumber(run.itemsCreated, 0)} created · ${formatNumber(run.itemsUpdated, 0)} updated · ${formatNumber(run.itemsSkipped, 0)} skipped)
               </span>
-              ${run.warningCount > 0 ? html`<span class="warn-pill">${formatNumber(run.warningCount, 0)} warnings</span>` : nothing}
-              ${run.errorCount > 0 ? html`<span class="err-pill">${formatNumber(run.errorCount, 0)} errors</span>` : nothing}
+              ${run.warningCount > 0 ? html`<span class="warn-pill">${formatNumber(run.warningCount, 0)} ${run.warningCount === 1 ? "warning" : "warnings"}</span>` : nothing}
+              ${run.errorCount > 0 ? html`<span class="err-pill">${formatNumber(run.errorCount, 0)} ${run.errorCount === 1 ? "error" : "errors"}</span>` : nothing}
             </div>
             ${run.stageMessage ? html`<div class="stage-line">${run.stageMessage}</div>` : nothing}
           </div>

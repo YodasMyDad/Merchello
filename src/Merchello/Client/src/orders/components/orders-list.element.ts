@@ -26,7 +26,7 @@ import { MERCHELLO_EXPORT_MODAL } from "@orders/modals/export-modal.token.js";
 import { MERCHELLO_CREATE_ORDER_MODAL } from "@orders/modals/create-order-modal.token.js";
 import { MERCHELLO_EDIT_ORDER_MODAL } from "@orders/modals/edit-order-modal.token.js";
 import { getOutstandingListHref, navigateToOrderDetail } from "@shared/utils/navigation.js";
-import { formatCurrency } from "@shared/utils/formatting.js";
+import { formatCurrency, formatNumber } from "@shared/utils/formatting.js";
 import { collectionLayoutStyles } from "@shared/styles/collection-layout.styles.js";
 
 type OrderListTab = "all" | "readyToShip" | "unfulfilled" | "unpaid" | "cancelled";
@@ -447,7 +447,7 @@ export class MerchelloOrdersListElement extends UmbElementMixin(LitElement) {
 
   private _renderErrorState(): unknown {
     return html`
-      <div class="error">
+      <div class="error" role="alert">
         <uui-icon name="icon-alert"></uui-icon>
         <span>${this._errorMessage}</span>
         <uui-button
@@ -539,7 +539,7 @@ export class MerchelloOrdersListElement extends UmbElementMixin(LitElement) {
                 <uui-icon name="icon-receipt-dollar"></uui-icon>
               </div>
               <div class="stat-details">
-                <div class="stat-number">${this._isLoadingStats && !this._stats ? "—" : (this._stats?.ordersToday ?? 0)}</div>
+                <div class="stat-number">${this._isLoadingStats && !this._stats ? "—" : formatNumber(this._stats?.ordersToday ?? 0)}</div>
                 <div class="stat-label">Orders Today</div>
               </div>
             </div>
@@ -550,7 +550,7 @@ export class MerchelloOrdersListElement extends UmbElementMixin(LitElement) {
                 <uui-icon name="icon-box"></uui-icon>
               </div>
               <div class="stat-details">
-                <div class="stat-number">${this._isLoadingStats && !this._stats ? "—" : (this._stats?.itemsOrderedToday ?? 0)}</div>
+                <div class="stat-number">${this._isLoadingStats && !this._stats ? "—" : formatNumber(this._stats?.itemsOrderedToday ?? 0)}</div>
                 <div class="stat-label">Items Ordered Today</div>
               </div>
             </div>
@@ -561,7 +561,7 @@ export class MerchelloOrdersListElement extends UmbElementMixin(LitElement) {
                 <uui-icon name="icon-check"></uui-icon>
               </div>
               <div class="stat-details">
-                <div class="stat-number">${this._isLoadingStats && !this._stats ? "—" : (this._stats?.ordersFulfilledToday ?? 0)}</div>
+                <div class="stat-number">${this._isLoadingStats && !this._stats ? "—" : formatNumber(this._stats?.ordersFulfilledToday ?? 0)}</div>
                 <div class="stat-label">Orders Fulfilled Today</div>
               </div>
             </div>
@@ -582,8 +582,8 @@ export class MerchelloOrdersListElement extends UmbElementMixin(LitElement) {
                       ? "—"
                       : formatCurrency(this._stats?.totalOutstandingValue ?? 0, this._stats?.currencyCode || undefined)}
                   </div>
-                  <div class="stat-label">Outstanding${this._stats?.outstandingInvoiceCount ? ` (${this._stats.outstandingInvoiceCount})` : ""}</div>
-                  ${this._stats?.overdueInvoiceCount ? html`<div class="stat-overdue">${this._stats.overdueInvoiceCount} overdue</div>` : nothing}
+                  <div class="stat-label">Outstanding${this._stats?.outstandingInvoiceCount ? ` (${formatNumber(this._stats.outstandingInvoiceCount)})` : ""}</div>
+                  ${this._stats?.overdueInvoiceCount ? html`<div class="stat-overdue">${formatNumber(this._stats.overdueInvoiceCount)} overdue</div>` : nothing}
                 </div>
               </div>
             </a>
@@ -595,7 +595,7 @@ export class MerchelloOrdersListElement extends UmbElementMixin(LitElement) {
           <div class="filters-top">
             <div class="search-box">
               <uui-input
-                type="text"
+                type="search"
                 placeholder="Search orders by invoice #, name, postcode, or email..."
                 .value=${this._pendingSearchTerm}
                 @input=${this._handleSearchInput}

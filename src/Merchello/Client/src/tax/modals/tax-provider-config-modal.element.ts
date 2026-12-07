@@ -621,7 +621,7 @@ export class MerchelloTaxProviderConfigModalElement extends UmbModalBaseElement<
         >
           Shipping Taxes
           ${this._deletedOverrideIds.length > 0
-            ? html`<uui-badge slot="extra" color="warning" attention>Unsaved</uui-badge>`
+            ? html`<uui-badge slot="extra" class="unsaved-warning-badge" color="warning" attention>Unsaved</uui-badge>`
             : nothing}
         </uui-tab>
       </uui-tab-group>
@@ -1243,6 +1243,11 @@ export class MerchelloTaxProviderConfigModalElement extends UmbModalBaseElement<
     .empty-hint {
       font-size: 0.875rem;
       margin-top: var(--uui-size-space-2) !important;
+    }
+
+    .unsaved-warning-badge {
+      --uui-color-warning: var(--merchello-color-warning-status-background, #8a6500);
+      --uui-color-warning-contrast: #fff;
     }
 
     /* Actions slot */

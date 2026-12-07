@@ -7,7 +7,7 @@ import {
 } from "@umbraco-cms/backoffice/external/lit";
 import { UmbElementMixin } from "@umbraco-cms/backoffice/element-api";
 import type { SalesBreakdownDto } from "@analytics/types/analytics.types.js";
-import { formatCurrency } from "@shared/utils/formatting.js";
+import { formatCurrency, formatNumber } from "@shared/utils/formatting.js";
 
 interface BreakdownRow {
   label: string;
@@ -62,9 +62,11 @@ export class MerchelloAnalyticsBreakdown extends UmbElementMixin(LitElement) {
     }
 
     const isPositive = change > 0;
+    const absChange = Math.abs(change);
+    const formattedChange = formatNumber(absChange, Number.isInteger(absChange) ? 0 : 1);
     return html`
       <span class="change ${isPositive ? "positive" : "negative"}">
-        ${isPositive ? "↑" : "↓"} ${Math.abs(change)}%
+        ${isPositive ? "↑" : "↓"} ${formattedChange}%
       </span>
     `;
   }

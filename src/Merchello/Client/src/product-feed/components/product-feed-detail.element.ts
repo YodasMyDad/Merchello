@@ -126,6 +126,7 @@ export class MerchelloProductFeedDetailElement extends UmbElementMixin(LitElemen
       { path: "tab/custom-fields", component: stubComponent },
       { path: "tab/preview", component: stubComponent },
       { path: "", redirectTo: "tab/general" },
+      { path: "**", redirectTo: "tab/general" },
     ];
   }
 
@@ -1107,10 +1108,12 @@ export class MerchelloProductFeedDetailElement extends UmbElementMixin(LitElemen
 
     this._lastRebuild = data;
     if (data.success) {
+      const productLabel = data.productItemCount === 1 ? "product" : "products";
+      const promotionLabel = data.promotionCount === 1 ? "promotion" : "promotions";
       this.#notificationContext?.peek("positive", {
         data: {
           headline: "Feed rebuilt",
-          message: `${data.productItemCount} products and ${data.promotionCount} promotions generated.`,
+          message: `${data.productItemCount} ${productLabel} and ${data.promotionCount} ${promotionLabel} generated.`,
         },
       });
     } else {
@@ -1197,7 +1200,7 @@ export class MerchelloProductFeedDetailElement extends UmbElementMixin(LitElemen
     if (Object.keys(this._validationErrors).length === 0) return nothing;
     const messages = Array.from(new Set(Object.values(this._validationErrors)));
     return html`
-      <div class="error-banner">
+      <div class="error-banner" role="alert">
         <uui-icon name="icon-alert"></uui-icon>
         <div>
           <strong>Fix the following before saving:</strong>
@@ -1244,6 +1247,7 @@ export class MerchelloProductFeedDetailElement extends UmbElementMixin(LitElemen
             description="When created, a short random prefix is prepended before this slug. Edit to change the saved URL slug.">
             <uui-input
               slot="editor"
+              label="Slug"
               .value=${this._feed.slug ?? ""}
               @input=${(event: Event) => this._handleSlugInput((event.target as HTMLInputElement).value)}
               maxlength="200"
@@ -1286,6 +1290,7 @@ export class MerchelloProductFeedDetailElement extends UmbElementMixin(LitElemen
               : html`
                   <uui-input
                     slot="editor"
+                    label="Country code"
                     .value=${this._feed.countryCode}
                     maxlength="2"
                     @input=${(event: Event) =>
@@ -1303,6 +1308,7 @@ export class MerchelloProductFeedDetailElement extends UmbElementMixin(LitElemen
             ?invalid=${!!this._validationErrors.currencyCode}>
             <uui-input
               slot="editor"
+              label="Currency code"
               .value=${this._feed.currencyCode}
               maxlength="3"
               @input=${(event: Event) =>
@@ -1319,6 +1325,7 @@ export class MerchelloProductFeedDetailElement extends UmbElementMixin(LitElemen
             ?invalid=${!!this._validationErrors.languageCode}>
             <uui-input
               slot="editor"
+              label="Language code"
               .value=${this._feed.languageCode}
               maxlength="10"
               @input=${(event: Event) =>
@@ -1339,7 +1346,7 @@ export class MerchelloProductFeedDetailElement extends UmbElementMixin(LitElemen
               ?checked=${this._feed.includeTaxInPrice}
               @change=${(event: Event) =>
                 this._setGeneralField("includeTaxInPrice", (event.target as HTMLInputElement).checked)}>
-              Include tax in g:price
+              <uui-visually-hidden>Include tax in g:price</uui-visually-hidden>
             </uui-toggle>
           </umb-property-layout>
         </div>
@@ -1358,7 +1365,7 @@ export class MerchelloProductFeedDetailElement extends UmbElementMixin(LitElemen
             label="Enable automatic discounts"
             ?checked=${this._feed.autoDiscountConfig?.isEnabled ?? false}
             @change=${(event: Event) => this._setAutoDiscountField("isEnabled", (event.target as HTMLInputElement).checked)}>
-            Enable automatic discounts
+            <uui-visually-hidden>Enable automatic discounts</uui-visually-hidden>
           </uui-toggle>
         </umb-property-layout>
 
@@ -1370,6 +1377,7 @@ export class MerchelloProductFeedDetailElement extends UmbElementMixin(LitElemen
             ?invalid=${!!this._validationErrors.googleMerchantId}>
             <uui-input
               slot="editor"
+              label="Google Merchant ID"
               .value=${this._feed.autoDiscountConfig?.googleMerchantId ?? ""}
               @input=${(event: Event) => this._setAutoDiscountField("googleMerchantId", (event.target as HTMLInputElement).value)}
               placeholder="123456789">
@@ -1383,6 +1391,7 @@ export class MerchelloProductFeedDetailElement extends UmbElementMixin(LitElemen
             ?invalid=${!!this._validationErrors.minProfitMarginPercent}>
             <uui-input
               slot="editor"
+              label="Minimum profit margin percentage"
               type="number"
               min="0"
               max="100"
@@ -1405,14 +1414,15 @@ export class MerchelloProductFeedDetailElement extends UmbElementMixin(LitElemen
             <uui-box headline="Feed URLs">
               <umb-property-layout label="Products Endpoint">
                 <div slot="editor" class="url-row">
-                  <uui-input .value=${productsUrl} readonly></uui-input>
+                  <uui-input label="Products endpoint URL" .value=${productsUrl} readonly></uui-input>
                   <uui-button
                     look="secondary"
                     compact
+                    label="Copy products URL"
                     @click=${() => this._copyToClipboard(productsUrl, "Products URL copied.")}>
                     Copy
                   </uui-button>
-                  <uui-button look="secondary" compact href=${productsUrl} target="_blank" rel="noopener">
+                  <uui-button look="secondary" compact label="Open products URL" href=${productsUrl} target="_blank" rel="noopener">
                     Open
                   </uui-button>
                 </div>
@@ -1420,14 +1430,15 @@ export class MerchelloProductFeedDetailElement extends UmbElementMixin(LitElemen
 
               <umb-property-layout label="Promotions Endpoint">
                 <div slot="editor" class="url-row">
-                  <uui-input .value=${promotionsUrl} readonly></uui-input>
+                  <uui-input label="Promotions endpoint URL" .value=${promotionsUrl} readonly></uui-input>
                   <uui-button
                     look="secondary"
                     compact
+                    label="Copy promotions URL"
                     @click=${() => this._copyToClipboard(promotionsUrl, "Promotions URL copied.")}>
                     Copy
                   </uui-button>
-                  <uui-button look="secondary" compact href=${promotionsUrl} target="_blank" rel="noopener">
+                  <uui-button look="secondary" compact label="Open promotions URL" href=${promotionsUrl} target="_blank" rel="noopener">
                     Open
                   </uui-button>
                 </div>
@@ -1442,13 +1453,17 @@ export class MerchelloProductFeedDetailElement extends UmbElementMixin(LitElemen
                 </div>
                 <div>
                   <strong>Products snapshot:</strong>
-                  <uui-tag color=${productsSnapshotStatus.color}>
+                  <uui-tag
+                    class=${productsSnapshotStatus.color === "warning" ? "warning-tag" : ""}
+                    color=${productsSnapshotStatus.color}>
                     ${productsSnapshotStatus.label}
                   </uui-tag>
                 </div>
                 <div>
                   <strong>Promotions snapshot:</strong>
-                  <uui-tag color=${promotionsSnapshotStatus.color}>
+                  <uui-tag
+                    class=${promotionsSnapshotStatus.color === "warning" ? "warning-tag" : ""}
+                    color=${promotionsSnapshotStatus.color}>
                     ${promotionsSnapshotStatus.label}
                   </uui-tag>
                 </div>
@@ -1951,8 +1966,8 @@ export class MerchelloProductFeedDetailElement extends UmbElementMixin(LitElemen
 
       <uui-box headline="Manual Promotions">
         <div class="promotion-actions">
-          <uui-button look="secondary" @click=${this._addManualPromotion}>
-            <uui-icon name="icon-add" slot="icon"></uui-icon>
+          <uui-button look="secondary" label="Add manual promotion" @click=${this._addManualPromotion}>
+            <uui-icon name="icon-add"></uui-icon>
             Add Manual Promotion
           </uui-button>
         </div>
@@ -2115,8 +2130,8 @@ export class MerchelloProductFeedDetailElement extends UmbElementMixin(LitElemen
     return html`
       <uui-box headline="Custom Fields">
         <div class="promotion-actions">
-          <uui-button look="secondary" @click=${this._addCustomField}>
-            <uui-icon name="icon-add" slot="icon"></uui-icon>
+          <uui-button look="secondary" label="Add custom field" @click=${this._addCustomField}>
+            <uui-icon name="icon-add"></uui-icon>
             Add Custom Field
           </uui-button>
         </div>
@@ -2275,10 +2290,10 @@ export class MerchelloProductFeedDetailElement extends UmbElementMixin(LitElemen
     return html`
       <uui-box headline="Preview & Diagnostics">
         <div class="promotion-actions">
-          <uui-button look="secondary" ?disabled=${this._isPreviewLoading} @click=${this._handlePreview}>
+          <uui-button look="secondary" label="Refresh preview" ?disabled=${this._isPreviewLoading} @click=${this._handlePreview}>
             ${this._isPreviewLoading ? "Loading preview..." : "Refresh Preview"}
           </uui-button>
-          <uui-button look="secondary" ?disabled=${this._isRebuilding} @click=${this._handleRebuild}>
+          <uui-button look="secondary" label="Rebuild feed now" ?disabled=${this._isRebuilding} @click=${this._handleRebuild}>
             ${this._isRebuilding ? "Rebuilding..." : "Rebuild Now"}
           </uui-button>
         </div>
@@ -2427,7 +2442,7 @@ export class MerchelloProductFeedDetailElement extends UmbElementMixin(LitElemen
             icon="icon-alert"
             headline="Unable to load product feed"
             message=${this._loadError}>
-            <uui-button slot="action" look="primary" href=${getProductFeedsListHref()}>
+            <uui-button slot="actions" look="secondary" label="Back to Feeds" href=${getProductFeedsListHref()}>
               Back to Feeds
             </uui-button>
           </merchello-empty-state>
@@ -2442,7 +2457,7 @@ export class MerchelloProductFeedDetailElement extends UmbElementMixin(LitElemen
             icon="icon-rss"
             headline="Feed not found"
             message="The requested feed could not be loaded.">
-            <uui-button slot="action" look="primary" href=${getProductFeedsListHref()}>
+            <uui-button slot="actions" look="secondary" label="Back to Feeds" href=${getProductFeedsListHref()}>
               Back to Feeds
             </uui-button>
           </merchello-empty-state>
@@ -2494,6 +2509,7 @@ export class MerchelloProductFeedDetailElement extends UmbElementMixin(LitElemen
                   slot="actions"
                   look="secondary"
                   color="danger"
+                  label="Delete feed"
                   @click=${this._handleDelete}>
                   Delete
                 </uui-button>
@@ -2505,6 +2521,7 @@ export class MerchelloProductFeedDetailElement extends UmbElementMixin(LitElemen
                 <uui-button
                   slot="actions"
                   look="secondary"
+                  label="Rebuild feed now"
                   ?disabled=${this._isRebuilding}
                   @click=${this._handleRebuild}>
                   ${this._isRebuilding ? "Rebuilding..." : "Rebuild Now"}
@@ -2516,6 +2533,7 @@ export class MerchelloProductFeedDetailElement extends UmbElementMixin(LitElemen
             slot="actions"
             look="primary"
             color="positive"
+            label=${this._isNew ? "Create feed" : "Save changes"}
             ?disabled=${this._isSaving}
             @click=${this._handleSave}>
             ${this._isSaving
@@ -2644,6 +2662,12 @@ export class MerchelloProductFeedDetailElement extends UmbElementMixin(LitElemen
       display: flex;
       flex-direction: column;
       gap: var(--uui-size-space-1);
+      align-items: flex-start;
+    }
+
+    .warning-tag {
+      --uui-color-warning: var(--merchello-color-warning-status-background, #8a6500);
+      --uui-color-warning-contrast: #fff;
     }
 
     .error-banner {
@@ -2686,6 +2710,10 @@ export class MerchelloProductFeedDetailElement extends UmbElementMixin(LitElemen
       gap: var(--uui-size-space-2);
       margin-bottom: var(--uui-size-space-3);
       flex-wrap: wrap;
+    }
+
+    .promotion-actions uui-button uui-icon {
+      margin-right: var(--uui-size-space-1);
     }
 
     .url-row {

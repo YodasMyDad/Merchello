@@ -151,8 +151,8 @@ export class MerchelloProductShippingExclusionsElement extends UmbElementMixin(L
           </span>
         </uui-checkbox>
         <div class="badges">
-          ${isInherited ? html`<uui-badge>Inherited</uui-badge>` : nothing}
-          ${hasPartialState ? html`<uui-badge color="warning">Mixed</uui-badge>` : nothing}
+          ${isInherited ? html`<span class="status-pill status-pill--default">Inherited</span>` : nothing}
+          ${hasPartialState ? html`<span class="status-pill status-pill--warning">Mixed</span>` : nothing}
         </div>
       </div>
     `;
@@ -229,12 +229,12 @@ export class MerchelloProductShippingExclusionsElement extends UmbElementMixin(L
     }
 
     .option-item.partial {
-      border-color: var(--uui-color-warning);
-      background: color-mix(in srgb, var(--uui-color-warning) 5%, var(--uui-color-surface));
+      border-color: var(--merchello-color-warning-status-background, #8a6500);
+      background: color-mix(in srgb, var(--uui-color-warning) 8%, var(--uui-color-surface));
     }
 
     .partial-count {
-      color: var(--uui-color-warning-emphasis);
+      color: var(--merchello-color-warning-status-background, #8a6500);
     }
 
     .option-label {
@@ -257,8 +257,10 @@ export class MerchelloProductShippingExclusionsElement extends UmbElementMixin(L
       align-items: center;
       gap: var(--uui-size-space-2);
       padding: var(--uui-size-space-3);
-      background: var(--uui-color-warning-standalone);
-      color: var(--uui-color-warning-contrast);
+      background: color-mix(in srgb, var(--uui-color-warning) 14%, var(--uui-color-surface));
+      color: var(--uui-color-text);
+      border: 1px solid var(--merchello-color-warning-status-background, #8a6500);
+      border-left: 4px solid var(--merchello-color-warning-status-background, #8a6500);
       border-radius: var(--uui-border-radius);
       margin-bottom: var(--uui-size-space-4);
       font-size: 0.875rem;
@@ -266,11 +268,34 @@ export class MerchelloProductShippingExclusionsElement extends UmbElementMixin(L
 
     .inherited-note uui-icon {
       flex-shrink: 0;
+      color: var(--merchello-color-warning-status-background, #8a6500);
     }
 
     .badges {
       display: flex;
       gap: var(--uui-size-space-2);
+      flex-shrink: 0;
+    }
+
+    .status-pill {
+      display: inline-flex;
+      align-items: center;
+      padding: 2px 8px;
+      border-radius: 999px;
+      font-size: 0.75rem;
+      font-weight: 600;
+      line-height: 1.4;
+    }
+
+    .status-pill--default {
+      background: var(--uui-color-surface-alt);
+      border: 1px solid var(--uui-color-border);
+      color: var(--uui-color-text-alt);
+    }
+
+    .status-pill--warning {
+      background: var(--merchello-color-warning-status-background, #8a6500);
+      color: #fff;
     }
   `;
 }

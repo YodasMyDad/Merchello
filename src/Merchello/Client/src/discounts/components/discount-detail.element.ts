@@ -1290,7 +1290,7 @@ export class MerchelloDiscountDetailElement extends UmbElementMixin(LitElement) 
                                   ${countryName} (${code})
                                   <uui-button
                                     compact
-                                    look="placeholder"
+                                    look="default"
                                     label="Remove ${countryName}"
                                     @click=${() =>
                                       this._updateFreeShippingConfig({
@@ -1317,8 +1317,9 @@ export class MerchelloDiscountDetailElement extends UmbElementMixin(LitElement) 
               @change=${(e: Event) =>
                 this._updateFreeShippingConfig({
                   excludeRatesOverAmount: (e.target as HTMLInputElement).checked,
-                })}
-            ></uui-toggle>
+                })}>
+              <uui-visually-hidden>Exclude shipping rates over a certain amount</uui-visually-hidden>
+            </uui-toggle>
           </umb-property-layout>
 
           ${cfg.excludeRatesOverAmount
@@ -1539,8 +1540,9 @@ export class MerchelloDiscountDetailElement extends UmbElementMixin(LitElement) 
                     label="Show in feed"
                     .checked=${this._discount?.showInFeed ?? false}
                     @change=${(e: Event) =>
-                      this._handleInputChange("showInFeed", (e.target as HTMLInputElement).checked)}
-                  ></uui-toggle>
+                      this._handleInputChange("showInFeed", (e.target as HTMLInputElement).checked)}>
+                    <uui-visually-hidden>Show in feed</uui-visually-hidden>
+                  </uui-toggle>
                 </umb-property-layout>
 
                 ${this._discount?.showInFeed
@@ -2014,7 +2016,6 @@ export class MerchelloDiscountDetailElement extends UmbElementMixin(LitElement) 
                   ? html`
                       <uui-button
                         look="secondary"
-                        color="warning"
                         label="Deactivate"
                         ?disabled=${this._isTogglingStatus || this._isSaving}
                         @click=${this._handleDeactivate}

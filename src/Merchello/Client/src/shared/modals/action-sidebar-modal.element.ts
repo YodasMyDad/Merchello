@@ -2,6 +2,7 @@ import { html, css } from "@umbraco-cms/backoffice/external/lit";
 import { customElement, state } from "@umbraco-cms/backoffice/external/lit";
 import { UmbModalBaseElement } from "@umbraco-cms/backoffice/modal";
 import type { ActionSidebarModalData } from "@shared/modals/action-sidebar-modal.token.js";
+import { modalLayoutStyles } from "@shared/styles/modal-layout.styles.js";
 
 @customElement("merchello-action-sidebar-modal")
 export class MerchelloActionSidebarModalElement extends UmbModalBaseElement<
@@ -77,17 +78,8 @@ export class MerchelloActionSidebarModalElement extends UmbModalBaseElement<
   }
 
   static override styles = [
+    modalLayoutStyles,
     css`
-      :host {
-        display: block;
-      }
-
-      #main {
-        display: flex;
-        flex-direction: column;
-        gap: var(--uui-size-space-4);
-      }
-
       #action-content {
         min-height: 200px;
       }

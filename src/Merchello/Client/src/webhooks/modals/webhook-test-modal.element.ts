@@ -147,11 +147,11 @@ export class MerchelloWebhookTestModalElement extends UmbModalBaseElement<
                 look="primary"
                 color="positive"
                 label="Send Test Webhook"
+                .state=${this._isTesting ? "waiting" : undefined}
                 ?disabled=${this._isTesting}
                 @click=${this._handleSendTest}>
-                ${this._isTesting
-                  ? html`<uui-loader-bar></uui-loader-bar> Sending...`
-                  : html`<uui-icon name="icon-flash" slot="icon"></uui-icon> Send Test Webhook`}
+                <uui-icon name="icon-flash"></uui-icon>
+                ${this._isTesting ? "Sending..." : "Send Test Webhook"}
               </uui-button>
             </div>
           </uui-box>
@@ -177,6 +177,10 @@ export class MerchelloWebhookTestModalElement extends UmbModalBaseElement<
       display: flex;
       flex-direction: column;
       gap: var(--uui-size-space-5);
+    }
+
+    .test-section uui-button uui-icon {
+      margin-right: var(--uui-size-space-1);
     }
 
     .subscription-info {

@@ -320,7 +320,7 @@ export class MerchelloProductsListElement extends UmbElementMixin(LitElement) {
 
   private _getAvailabilityOptions(): SelectOption[] {
     return [
-      { name: "All", value: "all", selected: this._availability === "all" },
+      { name: "All Availability", value: "all", selected: this._availability === "all" },
       { name: "Available", value: "available", selected: this._availability === "available" },
       { name: "Unavailable", value: "unavailable", selected: this._availability === "unavailable" },
     ];
@@ -340,7 +340,15 @@ export class MerchelloProductsListElement extends UmbElementMixin(LitElement) {
   }
 
   private _renderErrorState(): unknown {
-    return html`<div class="error" role="alert">${this._errorMessage}</div>`;
+    return html`
+      <div class="error-banner" role="alert">
+        <uui-icon name="icon-alert"></uui-icon>
+        <span>${this._errorMessage}</span>
+        <uui-button look="secondary" label="Retry loading products" @click=${() => this._loadProducts()}>
+          Retry
+        </uui-button>
+      </div>
+    `;
   }
 
   private _renderEmptyState(): unknown {
@@ -359,11 +367,7 @@ export class MerchelloProductsListElement extends UmbElementMixin(LitElement) {
                 Reset filters
               </uui-button>
             `
-          : html`
-              <uui-button slot="actions" look="primary" color="positive" label="Add Product" @click=${this._handleAddProduct}>
-                Add Product
-              </uui-button>
-            `}
+          : ""}
       </merchello-empty-state>
     `;
   }
@@ -400,7 +404,7 @@ export class MerchelloProductsListElement extends UmbElementMixin(LitElement) {
           <div class="filters">
             <div class="filters-top">
               <div class="search-box">
-                <uui-input type="text" placeholder="Search by name or SKU..." .value=${this._searchTerm}
+                <uui-input type="search" placeholder="Search by name or SKU..." .value=${this._searchTerm}
                   @input=${this._handleSearchInput} label="Search products">
                   <uui-icon name="icon-search" slot="prepend"></uui-icon>
                   ${this._searchTerm
@@ -409,6 +413,19 @@ export class MerchelloProductsListElement extends UmbElementMixin(LitElement) {
                       </uui-button>`
                     : ""}
                 </uui-input>
+              </div>
+              <div class="filter-dropdowns">
+                <uui-select label="Product Type" .options=${this._getProductTypeOptions()} @change=${this._handleProductTypeChange}></uui-select>
+                <uui-select label="Collection" .options=${this._getCollectionOptions()} @change=${this._handleCollectionChange}></uui-select>
+                <uui-select label="Availability" .options=${this._getAvailabilityOptions()} @change=${this._handleAvailabilityChange}></uui-select>
+                <uui-select label="Stock Status" .options=${this._getStockStatusOptions()} @change=${this._handleStockStatusChange}></uui-select>
+                ${this._hasActiveFilters()
+                  ? html`
+                      <uui-button look="secondary" label="Reset filters" @click=${this._handleResetFilters}>
+                        Reset
+                      </uui-button>
+                    `
+                  : ""}
               </div>
               <div class="header-actions">
                 ${this._selectedProducts.size > 0
@@ -427,19 +444,6 @@ export class MerchelloProductsListElement extends UmbElementMixin(LitElement) {
                   : ""}
                 <uui-button look="primary" color="positive" label="Add Product" @click=${this._handleAddProduct}>Add Product</uui-button>
               </div>
-              <div class="filter-dropdowns">
-                <uui-select label="Product Type" .options=${this._getProductTypeOptions()} @change=${this._handleProductTypeChange}></uui-select>
-                <uui-select label="Collection" .options=${this._getCollectionOptions()} @change=${this._handleCollectionChange}></uui-select>
-                <uui-select label="Availability" .options=${this._getAvailabilityOptions()} @change=${this._handleAvailabilityChange}></uui-select>
-                <uui-select label="Stock Status" .options=${this._getStockStatusOptions()} @change=${this._handleStockStatusChange}></uui-select>
-                ${this._hasActiveFilters()
-                  ? html`
-                      <uui-button look="secondary" label="Reset filters" @click=${this._handleResetFilters}>
-                        Reset
-                      </uui-button>
-                    `
-                  : ""}
-              </div>
             </div>
           </div>
           ${this._renderProductsContent()}
@@ -452,13 +456,23 @@ export class MerchelloProductsListElement extends UmbElementMixin(LitElement) {
     collectionLayoutStyles,
     css`
     :host { display: block; height: 100%; background: var(--uui-color-background); }
-    .search-box { max-width: 320px; }
+    .search-box { flex: 1 1 200px; min-width: 190px; max-width: 280px; }
     .search-box uui-icon[slot="prepend"] { margin-left: 2px; color: var(--uui-color-text-alt); }
     .filter-dropdowns { display: flex; gap: var(--uui-size-space-2); flex-wrap: wrap; }
-    .filter-dropdowns uui-select { min-width: 140px; }
+    .filter-dropdowns uui-select { min-width: 120px; }
     .filter-dropdowns uui-button { align-self: stretch; }
     .loading { display: flex; justify-content: center; padding: var(--uui-size-space-6); }
-    .error { padding: var(--uui-size-space-4); background: var(--uui-color-danger-standalone); color: var(--uui-color-danger-contrast); border-radius: var(--uui-border-radius); }
+    .error-banner {
+      display: flex;
+      gap: var(--uui-size-space-3);
+      align-items: center;
+      flex-wrap: wrap;
+      padding: var(--uui-size-space-4);
+      background: var(--uui-color-danger-standalone);
+      color: var(--uui-color-danger-contrast);
+      border-radius: var(--uui-border-radius);
+    }
+    .error-banner span { flex: 1; }
     merchello-pagination { padding: var(--uui-size-space-3); border-top: 1px solid var(--uui-color-border); }
   `,
   ];

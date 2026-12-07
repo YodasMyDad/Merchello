@@ -96,7 +96,7 @@ export class MerchelloHealthCheckDetailModalElement extends UmbModalBaseElement<
           <uui-table-head>
             <uui-table-head-cell>Name</uui-table-head-cell>
             <uui-table-head-cell>Details</uui-table-head-cell>
-            <uui-table-head-cell style="width: 80px"></uui-table-head-cell>
+            <uui-table-head-cell class="action-col"></uui-table-head-cell>
           </uui-table-head>
           ${this._items.map((item) => html`
             <uui-table-row>
@@ -174,7 +174,7 @@ export class MerchelloHealthCheckDetailModalElement extends UmbModalBaseElement<
           ${this._renderPagination()}
         </div>
 
-        <uui-button slot="actions" look="secondary" label="Close" @click=${this._close}>
+        <uui-button slot="actions" label="Close" @click=${this._close}>
           Close
         </uui-button>
       </umb-body-layout>
@@ -205,6 +205,10 @@ export class MerchelloHealthCheckDetailModalElement extends UmbModalBaseElement<
         border: 1px solid var(--uui-color-border);
         border-radius: var(--uui-border-radius);
         overflow-x: auto;
+      }
+
+      .action-col {
+        width: 80px;
       }
 
       .item-name {

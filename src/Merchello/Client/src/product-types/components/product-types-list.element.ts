@@ -167,8 +167,8 @@ export class MerchelloProductTypesListElement extends UmbElementMixin(LitElement
 
   private _renderLoadingState(): unknown {
     return html`
-      <div class="state-block">
-        <uui-loader-bar></uui-loader-bar>
+      <div class="loading" role="status">
+        <uui-loader></uui-loader>
       </div>
     `;
   }
@@ -192,22 +192,19 @@ export class MerchelloProductTypesListElement extends UmbElementMixin(LitElement
         headline="No product types configured"
         message="Create product types to classify products such as Physical, Digital, and Service.">
       </merchello-empty-state>
-      <div class="state-action">
-        <uui-button look="primary" color="positive" label="Add product type" @click=${this._handleAddProductType}>
-          Add Product Type
-        </uui-button>
-      </div>
     `;
   }
 
   private _renderNoSearchResults(): unknown {
     return html`
-      <div class="state-block state-block-compact">
-        <p class="state-text">No product types match "${this._searchTerm}".</p>
-        <uui-button look="secondary" label="Clear search" @click=${this._handleSearchClear}>
+      <merchello-empty-state
+        icon="icon-search"
+        headline="No product types found"
+        message=${`No product types match "${this._searchTerm.trim()}".`}>
+        <uui-button slot="actions" look="secondary" label="Clear search" @click=${this._handleSearchClear}>
           Clear Search
         </uui-button>
-      </div>
+      </merchello-empty-state>
     `;
   }
 
@@ -416,27 +413,10 @@ export class MerchelloProductTypesListElement extends UmbElementMixin(LitElement
       width: 220px;
     }
 
-    .state-block {
-      padding: var(--uui-size-space-4) 0;
-    }
-
-    .state-block-compact {
-      align-items: center;
-      display: flex;
-      flex-direction: column;
-      gap: var(--uui-size-space-3);
-      justify-content: center;
-    }
-
-    .state-text {
-      color: var(--uui-color-text-alt);
-      margin: 0;
-    }
-
-    .state-action {
+    .loading {
       display: flex;
       justify-content: center;
-      margin-top: var(--uui-size-space-4);
+      padding: var(--uui-size-space-6);
     }
 
     .error-banner {
@@ -448,6 +428,10 @@ export class MerchelloProductTypesListElement extends UmbElementMixin(LitElement
       flex-wrap: wrap;
       gap: var(--uui-size-space-3);
       padding: var(--uui-size-space-3);
+    }
+
+    .error-banner span {
+      flex: 1;
     }
   `;
 }

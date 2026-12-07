@@ -49,7 +49,7 @@ export class MerchelloProductWarehouseSelectorElement extends UmbElementMixin(Li
           : summary.selectedNeedsSetupCount > 0
           ? html`<span class="summary-warning">
               <uui-icon name="icon-alert"></uui-icon>
-              ${summary.selectedNeedsSetupCount} selected warehouse${summary.selectedNeedsSetupCount === 1 ? "" : "s"} need setup
+              ${summary.selectedNeedsSetupCount} selected warehouse${summary.selectedNeedsSetupCount === 1 ? " needs" : "s need"} setup
             </span>`
           : html`<span class="summary-ok">
               <uui-icon name="icon-check"></uui-icon>
@@ -58,7 +58,7 @@ export class MerchelloProductWarehouseSelectorElement extends UmbElementMixin(Li
         ${summary.missingSelectedIdsCount > 0
           ? html`<span class="summary-warning">
               <uui-icon name="icon-alert"></uui-icon>
-              ${summary.missingSelectedIdsCount} selected warehouse reference${summary.missingSelectedIdsCount === 1 ? "" : "s"} no longer exist
+              ${summary.missingSelectedIdsCount} selected warehouse reference${summary.missingSelectedIdsCount === 1 ? " no longer exists" : "s no longer exist"}
             </span>`
           : nothing}
       </div>
@@ -81,6 +81,7 @@ export class MerchelloProductWarehouseSelectorElement extends UmbElementMixin(Li
             label="Select ${warehouseName}"
             .checked=${isSelected}
             @change=${(e: Event) => this._handleToggleChange(warehouse.id, e)}>
+            <uui-visually-hidden>Select ${warehouseName}</uui-visually-hidden>
           </uui-toggle>
         </div>
 
@@ -164,7 +165,7 @@ export class MerchelloProductWarehouseSelectorElement extends UmbElementMixin(Li
     }
 
     .summary-warning {
-      color: var(--uui-color-warning-emphasis);
+      color: var(--merchello-color-warning-status-background, #8a6500);
     }
 
     .summary-ok {
@@ -193,8 +194,8 @@ export class MerchelloProductWarehouseSelectorElement extends UmbElementMixin(Li
     }
 
     .warehouse-row.warning {
-      border-color: var(--uui-color-warning);
-      background: color-mix(in srgb, var(--uui-color-warning) 5%, var(--uui-color-surface));
+      border-color: var(--merchello-color-warning-status-background, #8a6500);
+      background: color-mix(in srgb, var(--uui-color-warning) 8%, var(--uui-color-surface));
     }
 
     .toggle-column {
@@ -252,7 +253,7 @@ export class MerchelloProductWarehouseSelectorElement extends UmbElementMixin(Li
       align-items: center;
       gap: var(--uui-size-space-2);
       font-size: 0.8125rem;
-      color: var(--uui-color-warning-emphasis);
+      color: var(--merchello-color-warning-status-background, #8a6500);
     }
 
     .empty-state {

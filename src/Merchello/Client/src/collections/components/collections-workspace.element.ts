@@ -163,6 +163,14 @@ export class MerchelloCollectionsWorkspaceElement extends UmbElementMixin(LitEle
     await this._loadCollections(false);
   }
 
+  private _handleRowKeydown(event: KeyboardEvent, collection: ProductCollectionDto): void {
+    if (event.key !== "Enter" && event.key !== " ") {
+      return;
+    }
+    event.preventDefault();
+    this._handleEditCollection(collection);
+  }
+
   private _renderLoadingState(): unknown {
     return html`<div class="loading"><uui-loader></uui-loader></div>`;
   }
@@ -187,9 +195,6 @@ export class MerchelloCollectionsWorkspaceElement extends UmbElementMixin(LitEle
         icon="icon-tag"
         headline="No collections yet"
         message="Create collections to organize and group your products.">
-        <uui-button slot="actions" look="primary" color="positive" label="Add collection" @click=${this._handleAddCollection}>
-          Add Collection
-        </uui-button>
       </merchello-empty-state>
     `;
   }
@@ -230,7 +235,11 @@ export class MerchelloCollectionsWorkspaceElement extends UmbElementMixin(LitEle
     const isDeleting = this._isDeletingCollectionId === collection.id;
 
     return html`
-      <uui-table-row class="clickable" @click=${() => this._handleEditCollection(collection)}>
+      <uui-table-row
+        class="clickable"
+        tabindex="0"
+        @click=${() => this._handleEditCollection(collection)}
+        @keydown=${(event: KeyboardEvent) => this._handleRowKeydown(event, collection)}>
         <uui-table-cell>
           <span class="collection-name">${collection.name}</span>
         </uui-table-cell>
@@ -364,8 +373,10 @@ export class MerchelloCollectionsWorkspaceElement extends UmbElementMixin(LitEle
         cursor: pointer;
       }
 
-      uui-table-row.clickable:hover {
+      uui-table-row.clickable:hover,
+      uui-table-row.clickable:focus-visible {
         background: var(--uui-color-surface-emphasis);
+        outline: none;
       }
 
       .collection-name {

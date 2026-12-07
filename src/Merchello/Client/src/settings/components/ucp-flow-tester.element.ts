@@ -1200,7 +1200,9 @@ export class MerchelloUcpFlowTesterElement extends UmbElementMixin(LitElement) {
           <span class="toggle-label">Dry Run</span>
           <span class="field-hint">Returns a preview without creating a real order.</span>
         </div>
-        <uui-toggle .label=${"Dry Run"} ?checked=${this._dryRun} @change=${this._handleDryRunChange}></uui-toggle>
+        <uui-toggle .label=${"Dry Run"} ?checked=${this._dryRun} @change=${this._handleDryRunChange}>
+          <uui-visually-hidden>Dry Run</uui-visually-hidden>
+        </uui-toggle>
       </div>
       <div class="toggle-row ${this._dryRun ? "toggle-row--disabled" : ""}">
         <div class="toggle-info">
@@ -1212,6 +1214,7 @@ export class MerchelloUcpFlowTesterElement extends UmbElementMixin(LitElement) {
           ?disabled=${this._dryRun}
           ?checked=${this._realOrderConfirmed}
           @change=${this._handleRealOrderConfirmedChange}>
+          <uui-visually-hidden>Confirm Real Order</uui-visually-hidden>
         </uui-toggle>
       </div>
       <div class="field-group">
@@ -1478,13 +1481,13 @@ export class MerchelloUcpFlowTesterElement extends UmbElementMixin(LitElement) {
       padding: var(--uui-size-space-3) var(--uui-size-space-4);
       background: var(--uui-color-surface);
       border: 1px solid var(--uui-color-divider);
-      border-radius: 8px;
+      border-radius: var(--uui-border-radius);
       margin-bottom: var(--uui-size-space-4);
     }
 
     .diagnostics-bar--error {
       border-color: var(--uui-color-danger-standalone);
-      background: color-mix(in srgb, var(--uui-color-danger-standalone) 8%, white);
+      background: color-mix(in srgb, var(--uui-color-danger-standalone) 8%, var(--uui-color-surface));
     }
 
     .diag-chip {
@@ -1505,15 +1508,15 @@ export class MerchelloUcpFlowTesterElement extends UmbElementMixin(LitElement) {
     }
 
     .diag-chip--positive {
-      background: color-mix(in srgb, var(--uui-color-positive-standalone) 12%, white);
+      background: color-mix(in srgb, var(--uui-color-positive-standalone) 12%, var(--uui-color-surface));
       color: var(--uui-color-positive-standalone);
       border-color: color-mix(in srgb, var(--uui-color-positive-standalone) 40%, transparent);
     }
 
     .diag-chip--warning {
-      background: color-mix(in srgb, var(--uui-color-warning-standalone) 15%, white);
-      color: #8a5c00;
-      border-color: color-mix(in srgb, var(--uui-color-warning-standalone) 50%, transparent);
+      background: color-mix(in srgb, var(--merchello-color-warning-status-background, #8a6500) 14%, var(--uui-color-surface));
+      color: var(--merchello-color-warning-status-background, #8a6500);
+      border-color: color-mix(in srgb, var(--merchello-color-warning-status-background, #8a6500) 45%, transparent);
     }
 
     .diag-chip--url {
@@ -1736,10 +1739,10 @@ export class MerchelloUcpFlowTesterElement extends UmbElementMixin(LitElement) {
       align-items: center;
       justify-content: space-between;
       gap: var(--uui-size-space-3);
-      border-radius: 6px;
-      border: 1px solid var(--uui-color-warning-standalone);
+      border-radius: var(--uui-border-radius);
+      border: 1px solid var(--merchello-color-warning-status-background, #8a6500);
       padding: var(--uui-size-space-3);
-      background: color-mix(in srgb, var(--uui-color-warning-standalone) 12%, white);
+      background: color-mix(in srgb, var(--uui-color-warning) 14%, var(--uui-color-surface));
       font-size: 0.85rem;
     }
 
@@ -1776,7 +1779,7 @@ export class MerchelloUcpFlowTesterElement extends UmbElementMixin(LitElement) {
       gap: 2px;
       padding: var(--uui-size-space-2) var(--uui-size-space-3);
       border: 1px solid var(--uui-color-divider);
-      border-radius: 8px;
+      border-radius: var(--uui-border-radius);
       background: var(--uui-color-surface);
       min-width: 130px;
       flex: 1;
@@ -1784,12 +1787,12 @@ export class MerchelloUcpFlowTesterElement extends UmbElementMixin(LitElement) {
 
     .session-chip--active {
       border-color: var(--uui-color-positive-standalone);
-      background: color-mix(in srgb, var(--uui-color-positive-standalone) 6%, white);
+      background: color-mix(in srgb, var(--uui-color-positive-standalone) 6%, var(--uui-color-surface));
       cursor: pointer;
     }
 
     .session-chip--active:hover {
-      background: color-mix(in srgb, var(--uui-color-positive-standalone) 12%, white);
+      background: color-mix(in srgb, var(--uui-color-positive-standalone) 12%, var(--uui-color-surface));
     }
 
     .session-chip--status-positive {
@@ -1828,7 +1831,7 @@ export class MerchelloUcpFlowTesterElement extends UmbElementMixin(LitElement) {
     .step-card {
       border: 1px solid var(--uui-color-divider);
       border-left: 3px solid var(--uui-color-divider);
-      border-radius: 8px;
+      border-radius: var(--uui-border-radius);
       background: var(--uui-color-surface);
       transition: border-color 0.15s ease, background 0.15s ease;
     }
@@ -1839,25 +1842,25 @@ export class MerchelloUcpFlowTesterElement extends UmbElementMixin(LitElement) {
 
     .step-card--running {
       border-left-color: var(--uui-color-focus, #1a73e8);
-      background: color-mix(in srgb, var(--uui-color-focus, #1a73e8) 4%, white);
+      background: color-mix(in srgb, var(--uui-color-focus, #1a73e8) 4%, var(--uui-color-surface));
     }
 
     .step-card--success {
       border-left-color: var(--uui-color-positive-standalone);
-      background: color-mix(in srgb, var(--uui-color-positive-standalone) 4%, white);
+      background: color-mix(in srgb, var(--uui-color-positive-standalone) 4%, var(--uui-color-surface));
     }
 
     .step-card--success.step-card--clickable:hover {
-      background: color-mix(in srgb, var(--uui-color-positive-standalone) 8%, white);
+      background: color-mix(in srgb, var(--uui-color-positive-standalone) 8%, var(--uui-color-surface));
     }
 
     .step-card--error {
       border-left-color: var(--uui-color-danger-standalone);
-      background: color-mix(in srgb, var(--uui-color-danger-standalone) 4%, white);
+      background: color-mix(in srgb, var(--uui-color-danger-standalone) 4%, var(--uui-color-surface));
     }
 
     .step-card--error.step-card--clickable:hover {
-      background: color-mix(in srgb, var(--uui-color-danger-standalone) 8%, white);
+      background: color-mix(in srgb, var(--uui-color-danger-standalone) 8%, var(--uui-color-surface));
     }
 
     .step-card-header {
@@ -2002,9 +2005,9 @@ export class MerchelloUcpFlowTesterElement extends UmbElementMixin(LitElement) {
       font-size: 0.75rem;
       line-height: 1.35;
       border: 1px solid var(--uui-color-divider);
-      border-radius: 6px;
+      border-radius: var(--uui-border-radius);
       padding: var(--uui-size-space-2);
-      background: color-mix(in srgb, var(--uui-color-surface) 70%, #f4f7fa);
+      background: var(--uui-color-surface-alt);
       max-height: 280px;
       overflow: auto;
       margin-bottom: var(--uui-size-space-2);
@@ -2045,7 +2048,7 @@ export class MerchelloUcpFlowTesterElement extends UmbElementMixin(LitElement) {
 
     .badge.neutral {
       color: var(--uui-color-text);
-      background: color-mix(in srgb, var(--uui-color-divider) 60%, white);
+      background: var(--uui-color-surface-alt);
     }
 
     .value {
