@@ -149,7 +149,7 @@ Invoke the component from your category view:
 | `IProductFilterService` | `CreateFilterGroup`, `UpdateFilterGroup`, `DeleteFilterGroup`, `ReorderFilterGroups` | Manage filter groups |
 | `IProductFilterService` | `CreateFilter`, `UpdateFilter`, `DeleteFilter`, `ReorderFilters` | Manage filters (`Name`, `HexColour`, `Image`, `SortOrder`) |
 | `IProductFilterService` | `AssignFiltersToProduct(productId, filterIds)`, `GetFiltersForProduct(productId)` | Replace or read filters assigned to a variant |
-| `IProductFilterService` | `GetFilterGroupsByIds`, `GetFiltersByIds` | Batch load for property value converters |
+| `IProductFilterService` | `GetFilterGroupsByIds`, `GetFiltersByIds` | Batch load for property value converters (both `FilterGroupPicker` and `FilterValuePicker` implement `IDeliveryApiPropertyValueConverter`, emitting `DeliveryApiFilterGroupDto` / `DeliveryApiFilterDto` for Umbraco's Content Delivery API) |
 | `IProductService` | `QueryProducts(ProductQueryParameters)`, `GetPriceRangeForCollection(collectionId)` | Query filtered products and collection min/max price |
 
 ## Next Steps

@@ -247,7 +247,7 @@ Request webhook setup through your WorldPay Implementation Manager:
 
 | Alias | Integration | Notes |
 |-------|-------------|-------|
-| `cards` | `HostedFields` | Access Checkout SDK with 3D Secure |
+| `cards` | `HostedFields` | Access Checkout SDK with 3D Secure (for split-origin headless SPAs, set your SPA origin as **Store Website URL** under **Merchello > Settings > Store** so `/api/merchello/checkout/worldpay/3ds-return` targets it with `postMessage`, and set `window.MerchelloPayment.apiBaseUrl` if reusing the built-in adapter) |
 | `applepay` | `Widget` | Express — uses `POST /api/merchello/checkout/worldpay/apple-pay-validate` |
 | `googlepay` | `Widget` | Express — Google Pay SDK |
 

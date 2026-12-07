@@ -93,6 +93,7 @@ var results = await productService.QueryProducts(new ProductQueryParameters
 - By default (`AllVariants = false`), `QueryProducts()` returns **one row per `ProductRoot`** (its default variant).
 - When `FilterKeys` is supplied, matching variants still collapse to one result per `ProductRoot` (preferring the default variant).
 - Need a fast listing grid without full navigation graphs? Call `QueryProductsSummary()` for lightweight projected DTOs.
+- **Headless / Umbraco Content Delivery API:** All five Merchello catalog picker editors (`ProductPicker`, `CollectionPicker`, `ProductTypePicker`, `FilterGroupPicker`, `FilterValuePicker`) implement `IDeliveryApiPropertyValueConverter`, returning cycle-free, public-safe DTOs (`DeliveryApiProductDto`, etc.) without internal merchant fields like `CostOfGoods` or `SupplierSku` (see the [Headless & SPA Guide](../getting-started/headless-spa-guide.md)).
 
 ## Creating Products: Backoffice vs. Code
 

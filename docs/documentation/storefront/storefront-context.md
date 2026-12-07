@@ -23,7 +23,9 @@ Most storefronts put a country/currency picker in the site header. Three Storefr
 
 ```javascript
 // 1. Populate the switcher on page load
-const data = await fetch('/api/merchello/storefront/shipping/countries').then(r => r.json());
+const data = await fetch('/api/merchello/storefront/shipping/countries', {
+    credentials: 'include'
+}).then(r => r.json());
 // data.countries -> [{ code: "GB", name: "United Kingdom" }, ...]
 // data.current   -> { code: "GB", name: "United Kingdom" }
 // data.currency  -> { currencyCode: "GBP", currencySymbol: "£", decimalPlaces: 2 }
@@ -32,6 +34,7 @@ const data = await fetch('/api/merchello/storefront/shipping/countries').then(r 
 async function selectCountry(countryCode, regionCode = null) {
     const res = await fetch('/api/merchello/storefront/shipping/country', {
         method: 'POST',
+        credentials: 'include',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ countryCode, regionCode })
     });
@@ -44,6 +47,7 @@ async function selectCountry(countryCode, regionCode = null) {
 async function selectCurrency(currencyCode) {
     const res = await fetch('/api/merchello/storefront/currency', {
         method: 'POST',
+        credentials: 'include',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ currencyCode })
     });
@@ -53,8 +57,8 @@ async function selectCurrency(currencyCode) {
 }
 ```
 
-!!! tip "Single-request header bootstrap"
-    Need the shopper's country, currency, and mini-cart count all at once? Call `GET /api/merchello/storefront/context` — it returns `{ country, regionCode, regionName, currency, basket }` in one round-trip.
+!!! tip "Single-request header & SPA bootstrap"
+    Need the shopper's country, currency, tax display flag, member auth status, and mini-cart summary all at once? Call `GET /api/merchello/storefront/context` (with `credentials: 'include'`) — it returns `{ country, regionCode, regionName, currency, displayPricesIncTax, isLoggedIn, memberEmail, basket }` (including `basket.displayTotal`, `basket.formattedDisplayTotal`, `basket.displayCurrencyCode`, and `basket.displayCurrencySymbol`) in one round-trip.
 
 ## Using `IStorefrontContextService` in C# and Razor
 
@@ -154,12 +158,14 @@ For complete request and response JSON schemas, see the [Storefront API Referenc
 
 ## Cookies Reference
 
-| Cookie (`Constants.Cookies`) | Purpose | Flags (30-day expiry) |
-|------------------------------|---------|-----------------------|
+| Cookie (`Constants.Cookies`) | Purpose | Default Flags (30-day expiry) |
+|------------------------------|---------|-------------------------------|
 | `Merchello.ShippingCountry` | Selected ISO country code | `HttpOnly = false`, `Secure = true`, `SameSite = Lax` |
 | `Merchello.ShippingRegion` | Selected state/region code (deleted when cleared) | `HttpOnly = false`, `Secure = true`, `SameSite = Lax` |
 | `Merchello.Currency` | Selected ISO 4217 currency code | `HttpOnly = false`, `Secure = true`, `SameSite = Lax` |
 | `MerchBasketId` | Links anonymous visitor to a persisted basket | `HttpOnly = true`, `Secure = true`, `SameSite = Lax` |
+
+For split-origin headless SPAs, `SameSite`, `Domain`, and `Path` can be overridden globally via `Merchello:Cookies` in `appsettings.json` (setting `"SameSite": "None"` automatically enforces `Secure = true` and aligns ASP.NET Core `SessionOptions.Cookie`). See the [Headless & SPA Guide](../getting-started/headless-spa-guide.md).
 
 ## Next Steps
 

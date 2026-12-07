@@ -117,6 +117,7 @@ If you left InstallSeedData = true and now click on the main Merchello root bran
 ### Checkout & Storefront
 
 - **Integrated checkout** — self-hosted Light-DOM Lit + TypeScript single-page checkout (zero CDN): addresses, shipping, discounts, payment, guest/registered customers, express checkout, and Razor slot customization
+- **Headless & SPA ready** — opt out of Razor views (`EnableCheckout: false`, `EnableProductRendering: false`), consume the complete `merchello-storefront` OpenAPI spec across all 9 public JSON controllers, configure cross-origin cookies/sessions via `Merchello:Cookies`, and serialize Merchello pickers cleanly through Umbraco's Content Delivery API (`IDeliveryApiPropertyValueConverter`)
 - **Post-purchase upsells** — rules engine with one-click add-to-order via saved payment method
 - **Abandoned cart recovery** — automatic detection, email sequences, basket restoration
 - **Product routing** — products render at root-level URLs without Umbraco content nodes

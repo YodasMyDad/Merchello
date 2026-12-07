@@ -51,6 +51,9 @@ Configured under `Merchello:Checkout` (see [Configuration Reference](../getting-
 
 Missing or expired sessions return a fresh `CheckoutSession` reset to `CheckoutStep.Information` (with `ShippingSameAsBilling = true`).
 
+!!! tip "Split-origin headless SPAs"
+    When your SPA runs on a different origin from Umbraco, configure `"Merchello:Cookies": { "SameSite": "None" }` (and optional `"Domain"`) in `appsettings.json`. Merchello automatically aligns ASP.NET Core `SessionOptions.Cookie` (`SameSite`, `Secure = CookieSecurePolicy.Always`, `Domain`) so `CheckoutSession` persists across cross-origin requests. See the [Headless & SPA Guide](../getting-started/headless-spa-guide.md).
+
 ## `ICheckoutSessionService`
 
 !!! tip "Prefer `ICheckoutService` for checkout mutations"

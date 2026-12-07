@@ -31,6 +31,7 @@ openssl rand -hex 32
 ```
 
 - [ ] **Enforce HTTPS & check outbound URLs:** Outbound HTTP clients (webhooks, CSV product image imports, UCP) disable auto-redirects and block private/loopback IP ranges at connect time. Confirm all configured webhook endpoints use final `https://` URLs with no `301`/`302` hops.
+- [ ] **Headless / SPA deployments only:** Confirm `"Merchello:EnableCheckout": false` and `"Merchello:EnableProductRendering": false` are set as needed, **Store Website URL** matches your SPA origin, and either a same-origin reverse proxy **or** explicit CORS (`AllowCredentials()`) + `"Merchello:Cookies": { "SameSite": "None" }` + `ConfigureApplicationCookie` is configured over HTTPS (see the [Headless & SPA Guide](./headless-spa-guide.md)).
 
 ## 3. Payments
 

@@ -116,6 +116,7 @@ On load, `checkout-app.js`:
 ## Payment Adapters & Static Assets
 
 - **Payment adapters** compile from `src/checkout/adapters/*.ts` into standalone IIFE bundles so each provider's third-party SDK loads lazily on demand. Custom payment adapters register onto `window.MerchelloPaymentAdapters` / `window.MerchelloExpressAdapters` (or via `window.MerchelloCheckout.registerAdapter` / `registerExpressAdapter`).
+- **Cross-origin / headless SPA reuse:** Headless SPAs that load Merchello's compiled IIFE payment adapters against a separate API origin can set `window.MerchelloPayment = { apiBaseUrl: "https://api.example.com", ... }`. All adapter `fetch()` calls default to `credentials: "include"`, resolve relative `/api/merchello/*` paths via `apiBaseUrl`, and allow the resolved API origin for WorldPay 3DS return `postMessage` events. See the [Headless & SPA Guide](../getting-started/headless-spa-guide.md).
 - **Static scripts & images** live in `Client/public/` (`analytics.js`, `confirmation.js`, `post-purchase.js`, `img/*`) and are copied into `wwwroot/App_Plugins/Merchello/` by `build:backoffice`.
 
 ### Making Changes

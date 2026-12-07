@@ -60,7 +60,7 @@ When targeting checkout or post-purchase, `checkoutMode` ([`CheckoutUpsellMode.c
 
 ## Fetching Storefront Suggestions
 
-Endpoints live on [`StorefrontUpsellController.cs`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello/Controllers/StorefrontUpsellController.cs):
+Endpoints live on [`StorefrontUpsellController.cs`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello/Controllers/StorefrontUpsellController.cs) (included in the `merchello-storefront` OpenAPI document):
 
 | Method | Route | Notes |
 | --- | --- | --- |
@@ -159,17 +159,17 @@ Post-purchase offers appear after payment succeeds and before order confirmation
 - Active upsell rules targeting `UpsellDisplayLocation.Confirmation` (`16`) with `CheckoutMode = CheckoutUpsellMode.PostPurchase`
 - A valid confirmation-token cookie (`Constants.Cookies.ConfirmationToken`, verified against `invoiceId`)
 
-When eligible, `PaymentPostPurchaseHandler` places the invoice's orders `OnHold` for `PostPurchaseFulfillmentHoldMinutes` (default `5` minutes).
+When eligible, `PaymentPostPurchaseHandler` places the invoice's orders `OnHold` for `PostPurchaseFulfillmentHoldMinutes` (default `5` minutes). All payment completion responses (`ProcessPaymentResultDto`, `PaymentReturnResultDto`, `ExpressCheckoutResponseDto`, and `CaptureWidgetOrderResultDto`) include `hasPostPurchaseOffers` so headless SPAs can route shoppers to a post-purchase step before confirmation. Non-post-purchase `Confirmation` upsells are returned in `OrderConfirmationDto.confirmationUpsells` via `GET /api/merchello/checkout/confirmation/{invoiceId}`.
 
 ### Post-Purchase API
 
-Routed under `/api/merchello/checkout/post-purchase` ([`PostPurchaseUpsellController.cs`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello/Controllers/PostPurchaseUpsellController.cs)):
+Routed under `/api/merchello/checkout/post-purchase` ([`PostPurchaseUpsellController.cs`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello/Controllers/PostPurchaseUpsellController.cs), included in the `merchello-storefront` OpenAPI document):
 
 | Method | Route | Description |
 | --- | --- | --- |
 | `GET` | `/api/merchello/checkout/post-purchase/{invoiceId}` | Available suggestions, saved method summary, and remaining window seconds |
 | `POST` | `/api/merchello/checkout/post-purchase/{invoiceId}/preview` | Preview delta price, tax, and shipping (`{ productId, quantity, addons }`) |
-| `POST` | `/api/merchello/checkout/post-purchase/{invoiceId}/add` | Charge saved payment method, record payment, edit invoice, release hold |
+| `POST` | `/api/merchello/checkout/post-purchase/{invoiceId}/add` | Charge saved payment method, record payment, edit invoice, release hold (requires both `Merchello.ConfirmationToken` and an authenticated member owning the invoice) |
 | `POST` | `/api/merchello/checkout/post-purchase/{invoiceId}/skip` | Release fulfilment hold and clear post-purchase window metadata |
 
 **Add request (`POST .../add`):**
@@ -194,6 +194,7 @@ Record `Impression` and `Click` analytics events in batches via `POST /api/merch
 ```javascript
 await fetch('/api/merchello/storefront/upsells/events', {
     method: 'POST',
+    credentials: 'include',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({
         events: [{

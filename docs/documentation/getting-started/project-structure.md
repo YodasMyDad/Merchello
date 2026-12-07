@@ -57,7 +57,7 @@ flowchart TB
 In practice, that split gives you two big advantages:
 
 - **No content-node bloat for large catalogs:** Products live in Merchello's normalized EF Core tables (`merchelloProductRoots`, `merchelloProducts`, etc.) and render automatically through `ProductContentFinder` without creating thousands of Umbraco document nodes. You can still enrich products with Umbraco Element Type properties and Media Library images.
-- **Full control over your storefront markup:** You render Home, Category, Product, and Basket pages with normal Umbraco Razor views (or a headless SPA calling `/api/merchello/storefront/*`), while Merchello handles the complex `/checkout/*` flow, payment SDKs, tax math, and order management out of the box.
+- **Full control over your storefront markup:** You render Home, Category, Product, and Basket pages with normal Umbraco Razor views — or run completely headless with a React/Vue/Next.js SPA calling `/api/merchello/*` (`EnableCheckout: false`, `EnableProductRendering: false`; see the [Headless & SPA Guide](./headless-spa-guide.md)) — while Merchello handles the complex `/checkout/*` flow, payment SDKs, tax math, and order management out of the box.
 
 For the full database schema and entity graph, see [Entity Relationships](../advanced/entity-relationships.md). For a tour of backoffice workspaces and Umbraco property editors, see [Backoffice UI Overview](../backoffice/backoffice-overview.md).
 

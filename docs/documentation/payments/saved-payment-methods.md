@@ -123,13 +123,13 @@ Returns `{ "success": true, "paymentMethod": StorefrontSavedMethodDto }`.
 }
 ```
 
-Checkout verifies member authentication (`401`), method ownership (`403`), invoice ownership (`403`), and card expiry (`400`), charges the provider, and records the `Payment` with `IdempotencyKey`.
+`invoiceId` is **optional** — omit it (or pass `null`) and Merchello validates the active basket, checkout session, and stock and automatically creates or reuses an unpaid invoice in a single call. Checkout verifies member authentication (`401`), method ownership (`403`), invoice ownership (`403`), and card expiry (`400`), charges the provider, records the `Payment` with `IdempotencyKey`, and returns `ProcessPaymentResultDto` (including `hasPostPurchaseOffers` for SPA post-purchase routing).
 
 ## API Endpoints
 
 ### Storefront API (`/api/merchello/storefront/payment-methods`)
 
-All routes require member authentication (`401` if anonymous) and enforce ownership against the signed-in customer. See also [Storefront API](../api/storefront-api.md#saved-payment-methods).
+All routes are included in the `merchello-storefront` OpenAPI document, require member authentication (`401` JSON if anonymous — pass `credentials: "include"` from browser/SPA clients), and enforce ownership against the signed-in customer. See also [Storefront API](../api/storefront-api.md#saved-payment-methods).
 
 | Endpoint | Purpose |
 |----------|---------|

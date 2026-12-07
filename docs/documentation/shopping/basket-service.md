@@ -16,7 +16,7 @@ description: Manage server-side baskets in C# and Razor with ICheckoutService, i
 ## Core Concepts
 
 - **Store-currency storage:** `Basket.SubTotal`, `Discount`, `AdjustedSubTotal`, `Tax`, `Shipping`, `Total`, and line item prices are persisted in **store currency**. `Basket.Currency` and `Basket.CurrencySymbol` store the customer's display currency preference only.
-- **Anonymous-to-member basket merging:** Anonymous shoppers are tracked with the `MerchBasketId` cookie (30-day expiry, `HttpOnly`, `Secure`, `SameSite=Lax`). When a shopper signs in and you call `GetBasket(new GetBasketParameters { CustomerId = customer.Id })`, Merchello automatically merges any anonymous cookie basket into the customer's persisted basket.
+- **Anonymous-to-member basket merging:** Anonymous shoppers are tracked with the `MerchBasketId` cookie (30-day expiry, `HttpOnly`, `Secure`, `SameSite=Lax` by default; `SameSite`, `Domain`, and `Path` can be overridden via `Merchello:Cookies` for split-origin SPAs — see the [Headless & SPA Guide](../getting-started/headless-spa-guide.md)). When a shopper signs in and you call `GetBasket(new GetBasketParameters { CustomerId = customer.Id })`, Merchello automatically merges any anonymous cookie basket into the customer's persisted basket.
 - **Built-in concurrency retries:** Basket writes track `ConcurrencyStamp` and automatically retry `DbUpdateConcurrencyException` up to 3 times.
 - **Line item types:** A basket contains product variants (`LineItemType.Product`), custom items, linked add-ons (`LineItemType.Addon`), and discount rows (`LineItemType.Discount`, stored with negative amounts).
 

@@ -82,17 +82,17 @@ Download links are persisted in the `merchelloDownloadLinks` table (`DownloadUrl
 
 ## Download Security and Endpoints
 
-`DownloadsController` serves files and customer download lists under `/api/merchello/downloads` (see [Downloads API](../api/downloads-api.md)):
+`DownloadsController` serves files and customer download lists under `/api/merchello/downloads` (included in the `merchello-storefront` OpenAPI spec — see [Downloads API](../api/downloads-api.md)):
 
 | Method | Endpoint | Description |
 |--------|----------|-------------|
-| `GET` | `/api/merchello/downloads/{token}` | Streams the file (`[Authorize]`, `[EnableRateLimiting("downloads")]`) |
+| `GET` | `/api/merchello/downloads/{token}` | Streams the file (explicit member auth returning JSON `401`, `[EnableRateLimiting("downloads")]`) |
 | `GET` | `/api/merchello/downloads/customer?includeExpired=false` | Lists downloads for the authenticated customer |
-| `GET` | `/api/merchello/downloads/invoice/{invoiceId}` | Lists downloads for an invoice (verifies customer owns the invoice) |
+| `GET` | `/api/merchello/downloads/invoice/{invoiceId}` | Lists downloads for an invoice (verifies customer owns the invoice; confirmation responses from `GET /api/merchello/checkout/confirmation/{invoiceId}` also include `downloads`) |
 
 Security layers enforced on every download request:
 
-1. **Authentication & ownership:** `[Authorize]` resolves the logged-in Umbraco member to a `Customer` and enforces `link.CustomerId == customer.Id`.
+1. **Authentication & ownership:** `DownloadsController` resolves the logged-in Umbraco member explicitly via `IMemberManager.GetCurrentMemberAsync()` (returning JSON `401 Unauthorized` rather than an `[Authorize]` HTML login redirect, so SPAs handle unauthenticated downloads cleanly), maps the member to a `Customer`, and enforces `link.CustomerId == customer.Id`.
 2. **HMAC-SHA256 tokens:** Tokens use `{linkId:N}-{urlSafeBase64Signature}` signed over `{link.Id}:{link.CustomerId}:{link.MediaId}` and verified with `CryptographicOperations.FixedTimeEquals`.
 3. **Rate limiting:** Fixed-window `"downloads"` policy allows **30 requests/minute** (queue limit 5, oldest-first).
 4. **Path traversal & limits:** Resolved file paths must stay inside `wwwroot`; expired links return `404` and exhausted limits return `403`.

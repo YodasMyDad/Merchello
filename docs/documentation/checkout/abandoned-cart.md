@@ -86,7 +86,10 @@ Opening `/checkout/recover/{token}` (`MerchelloCheckoutController`) or `GET /api
 1. Validates token exists, is unexpired, and status is not `Converted` or `Expired`.
 2. Restores saved billing/shipping addresses and currency from the abandoned snapshot onto the basket.
 3. Marks status `Recovered` (idempotent) and publishes `CheckoutRecoveredNotification`.
-4. Sets the guest `BasketId` cookie (does not delete previous guest baskets in DB) and either redirects to `/checkout/information` (MVC) or returns the basket plus `hasUnavailableItems` / `unavailableItems` stock & shipping checks (API).
+4. Sets the guest `MerchBasketId` cookie (honoring `Merchello:Cookies` `SameSite`/`Domain`/`Path`, without deleting previous guest baskets in DB) and either redirects to `/checkout/information` (MVC) or returns the basket plus `hasUnavailableItems` / `unavailableItems` stock & shipping checks (API).
+
+!!! tip "Headless & SPA recovery routes"
+    When `Merchello:EnableCheckout` is `false`, set `Merchello:AbandonedCheckout:RecoveryUrlBase` (or configure it in **Merchello > Settings > Checkout**) to your SPA route (e.g., `"/recover-cart"`). Have that page call `GET /api/merchello/checkout/recover/{token}` with `credentials: "include"` (optionally previewing via `GET /api/merchello/checkout/recover/{token}/validate`) before navigating to your SPA checkout. See the [Headless & SPA Guide](../getting-started/headless-spa-guide.md).
 
 ## Admin API (`/umbraco/api/v1`)
 

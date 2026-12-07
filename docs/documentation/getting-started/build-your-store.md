@@ -8,7 +8,7 @@ description: Step-by-step developer guide to adding category listings, virtual p
   Once you have <a href="../installation/">installed <code>Umbraco.Community.Merchello</code></a> and called <code>.AddMerchello()</code> in <code>Program.cs</code>, Merchello already provides the <strong>backoffice</strong>, <strong>REST APIs</strong>, <strong>virtual product routing</strong>, and the <strong>built-in <code>/checkout/*</code> flow</strong>.
 </p>
 
-To turn an existing Umbraco site into a working shop, build four storefront pieces: a **Category listing**, a **Product view**, **Add to Basket + Mini-Cart**, and a **Basket page**.
+To turn an existing Umbraco site into a working shop, build four storefront pieces: a **Category listing**, a **Product view**, **Add to Basket + Mini-Cart**, and a **Basket page**. *(Building a headless React, Vue, Next.js, or Astro SPA instead? See the [Headless & SPA Guide](./headless-spa-guide.md).)*
 
 ## Step 1: Set Up Catalog Essentials
 
