@@ -13,16 +13,16 @@ The Admin API powers the Merchello backoffice UI and exposes full store manageme
 
 ## Authentication
 
-All Admin API controllers inherit from `MerchelloApiControllerBase` (`[BackOfficeRoute("api/v{version:apiVersion}")]`, `[Authorize(Policy = MerchelloAuthorizationPolicies.SectionAccessMerchello)]`, `[MapToApi("merchello")]`) and declare `[ApiVersion("1.0")]`.
+All Admin API controllers inherit from `MerchelloApiControllerBase` (`[BackOfficeRoute("api/v{version:apiVersion}")]`, `[Authorize(Policy = MerchelloAuthorizationPolicies.SectionAccessMerchello)]`, `[MapToApi("merchello")]`) and declare `[ApiVersion("1.0")]`. Every action additionally declares a granular capability policy (`MerchelloAuthorizationPolicies.*`, backed by Umbraco User Group `Merchello.*` permission verbs; see [Permissions & Roles (RBAC)](../store-configuration/permissions-and-rbac.md)).
 
 - Uses Umbraco Management API authentication (OpenIddict OAuth 2.0 Bearer tokens or an authenticated backoffice user session).
-- Returns **`401 Unauthorized`** when no valid token/session is present and **`403 Forbidden`** when the authenticated user lacks access to the **Merchello** section (`Merchello.Section`).
+- Returns **`401 Unauthorized`** when no valid token/session is present and **`403 Forbidden`** when the authenticated user lacks access to **Merchello** (`Merchello.Section`), lacks the required `Merchello.*` capability verb, or exceeds their configured store-currency refund cap.
 
 ### Authenticating with an Umbraco API User
 
 For server-to-server automation (ERP, PIM, scheduled jobs, B2B backends), authenticate with an Umbraco API User using OAuth 2.0 `client_credentials`:
 
-1. **Grant section access on a User Group:** In the Umbraco Backoffice, go to **Users > User Groups** and edit (or create) a group that has the **Merchello** section (`Merchello.Section`) enabled.
+1. **Grant section access and granular permissions on a User Group:** In the Umbraco Backoffice, go to **Users > User Groups** and edit (or create) a group that has the **Merchello** section (`Merchello.Section`) enabled along with only the specific **Merchello permissions** (`Merchello.Catalog.*`, `Merchello.Orders.*`, `Merchello.Customers.*`, etc.) your integration requires.
 2. **Create an API User:** Go to **Users > Create > API User**, assign it to that User Group, and create a new **Client Secret**. Copy both the **Client ID** and **Client Secret** (the secret is shown only once).
 3. **Request an access token:** Exchange your credentials at Umbraco's backoffice token endpoint:
 
@@ -74,17 +74,17 @@ curl -X GET "https://yourdomain.com/umbraco/api/v1/orders?page=1&pageSize=25" \
 
 | Area | Route prefix(es) under `/umbraco/api/v1` | Capabilities |
 | --- | --- | --- |
-| **Orders & Shipments** | `/orders/*`, `/shipments/*` | Query, create manual orders, edit/preview invoices, apply discounts, cancel, add notes, batch-mark paid, export CSV rows (`POST /orders/export`), manage shipments, release explicit-release fulfilment (`POST /orders/{orderId}/fulfillment/release`) |
-| **Payments & Links** | `/invoices/{id}/payments*`, `/payments/*`, `/payment-links*`, `/saved-payment-methods/*` | Payment status, manual payments, refund preview & processing, payment link lifecycle, customer vaulted methods |
+| **Orders & Shipments** | `/orders/*`, `/shipments/*` | Query, create manual orders, edit/preview invoices, apply discounts, cancel, add notes, batch-mark paid, export CSV rows (`POST /orders/export`, requires `Orders.Read` + `Customers.Export`), manage shipments, release explicit-release fulfilment (`POST /orders/{orderId}/fulfillment/release`) |
+| **Payments & Links** | `/invoices/{id}/payments*`, `/payments/*`, `/payment-links*`, `/saved-payment-methods/*` | Payment status, manual payments, manual capture (`POST /payments/{id}/capture`), authorization void (`POST /payments/{id}/void`), refund preview & processing with per-group refund caps, payment link lifecycle, customer vaulted methods |
 | **Products & Filters** | `/products*`, `/products/types*`, `/products/collections*`, `/filter-groups*`, `/filters*` | Product root & variant CRUD, options/add-ons, types, collections, filter groups, shipping exclusions |
-| **Product Feeds & Sync** | `/product-feeds*`, `/product-sync/*` | Multi-channel Google Shopping (XML + Promotions) and OpenAI (JSONL/JSON/CSV/TSV) product feed configuration, validation, metadata, and Shopify-format CSV import/export runs |
-| **Customers & Segments** | `/customers*`, `/customer-segments*` | Customer CRUD, tags, outstanding balances, PDF statements, manual & automated segments |
+| **Product Feeds & Sync** | `/product-feeds*`, `/product-sync/*`, `/data-sync/*` | Multi-channel Google Shopping (XML + Promotions) and OpenAI (JSONL/JSON/CSV/TSV) product feed configuration, validation, metadata, Shopify-format CSV import/export runs, and multi-entity data sync |
+| **Customers, Privacy & Segments** | `/customers*`, `/customer-segments*` | Manual customer creation (`POST /customers`), zero-history delete (`DELETE /customers/{id}`), atomic customer merge (`/customers/merge/preview`, `/customers/merge`), GDPR privacy summary (`/privacy-summary`), DSAR JSON export (`/dsar-export`), Right-to-Erasure anonymization (`POST /customers/{id}/erase`), B2B tax exemptions, tags, statements, manual & automated segments |
 | **Discounts & Upsells** | `/discounts*`, `/upsells*`, `/abandoned-checkouts*` | Discount rules/codes/metrics, pre- & post-purchase upsell rules/analytics, abandoned checkout inspection & recovery resend |
-| **Shipping, Warehouses & Tax** | `/warehouses*`, `/suppliers*`, `/shipping-options*`, `/shipping-costs*`, `/shipping-weight-tiers*`, `/shipping-postcode-rules*`, `/tax-groups*`, `/shipping-tax-overrides*` | Warehouses, service regions, suppliers, flat-rate shipping tiers/postcode rules, tax groups/rates, regional shipping tax overrides |
+| **Shipping, Warehouses & Tax** | `/warehouses*`, `/suppliers*`, `/shipping-options*`, `/shipping-costs*`, `/shipping-weight-tiers*`, `/shipping-postcode-rules*`, `/tax-groups*`, `/shipping-tax-overrides*` | Warehouses, warehouse inventory & immutable stock movement ledger (`/warehouses/{id}/inventory`, `/stock/set`, `/stock/adjust`, `/warehouses/stock/transfer`, `/stock/movements`), service regions, suppliers, flat-rate shipping tiers/postcode rules, tax groups/rates, regional shipping tax overrides |
 | **Providers** | `/payment-providers*`, `/shipping-providers*`, `/tax-providers*`, `/fulfilment-providers*`, `/exchange-rate-providers*`, `/address-lookup-providers*` | Install, configure, toggle, test connections, inspect sync logs, and simulate payment/fulfilment webhooks |
 | **Email & Webhooks** | `/emails*`, `/webhooks*` | Email template config, topics/tokens/attachments, preview & test send; outbound webhook subscriptions & deliveries (see [Webhook API](webhook-api.md)) |
 | **Setup & Onboarding** | `/setup/status`, `/setup/complete`, `/setup/skip`, `/setup/getting-started` | Check store setup status and Getting Started checklist, run or skip the initial Setup Wizard, dismiss/restore checklist (`SetupApiController`) |
-| **Reporting & Settings** | `/reporting/*`, `/settings*`, `/countries*` | Sales summaries, time-series & AOV analytics, store configuration & mode switching, country/region lookups |
+| **Permissions, Reporting & Settings** | `/permissions/current`, `/reporting/*`, `/settings*`, `/countries*` | Effective user permissions & refund cap introspection, sales summaries, time-series & AOV analytics, store configuration & mode switching, country/region lookups |
 | **Platform & Dev Tools** | `/actions*`, `/health-checks*`, `/ucp-test/*`, `/notifications`, `/seed-data/*`, `/ping` | Custom [Merchello Actions](../advanced/actions-system.md) (server-side, sidebar, download), store health checks, UCP flow test runner, notification/handler priority introspection, seed data install, connectivity ping |
 
 ---
@@ -100,6 +100,8 @@ Use the [Storefront API](storefront-api.md) and [Checkout API](checkout-api.md) 
 
 ## Related Guides
 
+- [Permissions & Roles (RBAC)](../store-configuration/permissions-and-rbac.md)
+- [GDPR, Privacy & Merging](../customers/gdpr-and-privacy.md)
 - [OpenAPI / Swagger Documentation](openapi-swagger.md)
 - [Webhook API](webhook-api.md)
 - [Backoffice Overview](../backoffice/backoffice-overview.md)

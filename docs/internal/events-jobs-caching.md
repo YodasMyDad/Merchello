@@ -18,29 +18,30 @@ All notifications carry a `State` dictionary for passing data between handlers o
 | Priority | Handler | Subscribed Notifications |
 | ---: | --- | --- |
 | 100–500 | *(custom validation)* | Reserved for blocking/validation handlers |
-| 1000 | *(default)* | Default business logic; Umbraco startup handlers (`RunMerchMigration`, `EnsureBuiltInPaymentProvidersHandler`, `EnsureAdminSectionAccessHandler`, `InitializeMerchelloDataTypesHandler`, `LogStoreConfigurationDiagnosticsHandler`) |
+| 1000 | *(default)* | Default business logic; Umbraco startup/security handlers (`RunMerchMigration`, `EnsureBuiltInPaymentProvidersHandler`, `EnsureAdminSectionAccessHandler`, `EnsureMerchelloPermissionsHandler`, `MerchelloUserGroupPrivilegeGuardHandler`, `InitializeMerchelloDataTypesHandler`, `LogStoreConfigurationDiagnosticsHandler`) |
 | 1500 | `DigitalProductPaymentHandler` | `PaymentCreatedNotification` (creates download links, auto-completes digital-only orders) |
 | 1500 | `AbandonedCheckoutConversionHandler` | `PaymentCreatedNotification` (marks abandoned checkout converted) |
+| 1600 | `PaymentDisputeOrderHoldHandler` | `PaymentDisputeOpenedNotification` (places unshipped orders `Pending`/`ReadyToFulfill`/`Processing` into `OnHold`) |
 | 1700 | `PaymentPostPurchaseHandler` | `PaymentCreatedNotification` (initializes post-purchase upsell hold window before fulfilment submission) |
 | 1800 | `FulfilmentOrderSubmissionHandler` | `PaymentCreatedNotification` (submits to 3PL / Supplier Direct per trigger policy) |
 | 1800 | `FulfilmentHoldReleaseHandler` | `OrderStatusChangedNotification` (submits paid orders when transitioning `OnHold → ReadyToFulfill`) |
 | 1800 | `FulfilmentCancellationHandler` | `OrderStatusChangedNotification` (cancels at 3PL) |
 | 1900 | `FulfilmentAutoShipmentHandler` | `FulfilmentSubmittedNotification` (creates preparing shipment for internal/Supplier Direct providers) |
 | 1900 | `PaymentLinkLifecycleHandler` | `InvoiceCancelledNotification`, `PaymentCreatedNotification` (deactivates provider payment links when cancelled or paid in full) |
-| 2000 | `InvoiceTimelineHandler` | `OrderStatusChangedNotification`, `ShipmentCreatedNotification`, `PaymentCreatedNotification`, `PaymentRefundedNotification` |
+| 2000 | `InvoiceTimelineHandler` | `OrderStatusChangedNotification`, `ShipmentCreatedNotification`, `PaymentCreatedNotification`, `PaymentCapturedNotification`, `PaymentVoidedNotification`, `PaymentRefundedNotification`, `PaymentFailedNotification`, `PaymentDisputeOpenedNotification`, `PaymentDisputeResolvedNotification` |
 | 2000 | `FulfilmentTimelineHandler` | `FulfilmentSubmittedNotification`, `FulfilmentSubmissionFailedNotification`, `FulfilmentSubmissionAttemptFailedNotification` |
 | 2050 | `UpsellEmailEnrichmentHandler` | `OrderCreatedNotification`, `InvoiceSavedNotification`, `PaymentCreatedNotification` (attaches upsell recommendations to email context) |
 | 2100 | `EmailNotificationHandler` | 24 notifications (Orders, Invoices, Payments, Customers, Shipments, LowStock, Checkout/Abandoned, Digital, SupplierOrder); fault-tolerant (catches/logs, never rethrows) |
-| 2200 | `WebhookNotificationHandler` | 40 notifications across 11 categories; fault-tolerant (catches/logs, never rethrows) |
+| 2200 | `WebhookNotificationHandler` | 42 notifications across 11 categories (39 topics incl. `customer.merged` and zero-PII `customer.erased`); fault-tolerant (catches/logs, never rethrows) |
 | 2200 | `UpsellConversionHandler` | `OrderCreatedNotification` (attributes upsell conversions from impressions) |
 | 2250 | `AutoAddRemovalTracker` | `BasketItemRemovedNotification` (prevents re-adding customer-removed auto-add upsells; runs before `AutoAddUpsellHandler`) |
 | 2300 | `AutoAddUpsellHandler` | `BasketItemAddedNotification`, `BasketItemQuantityChangedNotification`, `BasketItemRemovedNotification` (auto-adds configured upsell items and removes orphaned triggers) |
 | 3000 | `UcpOrderWebhookHandler` | `OrderStatusChangedNotification`, `ShipmentCreatedNotification`, `ShipmentStatusChangedNotification`, `ShipmentSavedNotification`, `PaymentRefundedNotification` (signed UCP agent webhooks) |
 
-### Notification Inventory (155 Domain Classes + 3 Base Classes)
+### Notification Inventory (168 Domain Classes + 3 Base Classes)
 Standard 6-event CRUD (`Creating✓`/`Created`, `Saving✓`/`Saved`, `Deleting✓`/`Deleted`; `✓` = cancelable):
-- **Full CRUD (6):** `Product`, `Customer` (+`PasswordResetRequested`), `CustomerSegment`, `Discount` (+`StatusChanging✓`/`Changed`), `UpsellRule` (+`StatusChanging✓`/`Changed`), `Supplier`, `Warehouse`, `TaxGroup`, `ShippingTaxOverride`, `ShippingOption`.
-- **Subset CRUD:** `Invoice` (`Saving✓`/`Saved`, `Deleting✓`/`Deleted`, `Cancelling✓`/`Cancelled`, `Reminder`, `Overdue`, `InvoiceAggregateChangedNotification`), `Order` (`Creating✓`/`Created`, `Saving✓`/`Saved`, `StatusChanging✓`/`Changed`), `Shipment` (`Creating✓`/`Created`, `Saving✓`/`Saved`, `StatusChanging✓`/`Changed`), `Payment` (`Creating✓`/`Created`, `Refunding✓`/`Refunded`), `SavedPaymentMethod` (`Creating✓`/`Created`, `Deleting✓`/`Deleted`).
+- **Full CRUD (6):** `Product`, `Customer` (+`PasswordResetRequested`, `CustomersMerging✓`/`CustomersMerged`, `CustomerDataExporting✓`/`CustomerDataExported`, `CustomerErasing✓`/`CustomerErased` — erasure notifications carry zero original PII and intentionally skip `CustomerSaved`/`CustomerDeleted`), `CustomerSegment`, `Discount` (+`StatusChanging✓`/`Changed`), `UpsellRule` (+`StatusChanging✓`/`Changed`), `Supplier`, `Warehouse`, `TaxGroup`, `ShippingTaxOverride`, `ShippingOption`.
+- **Subset CRUD:** `Invoice` (`Saving✓`/`Saved`, `Deleting✓`/`Deleted`, `Cancelling✓`/`Cancelled`, `Reminder`, `Overdue`, `InvoiceAggregateChangedNotification`), `Order` (`Creating✓`/`Created`, `Saving✓`/`Saved`, `StatusChanging✓`/`Changed`), `Shipment` (`Creating✓`/`Created`, `Saving✓`/`Saved`, `StatusChanging✓`/`Changed`), `Payment` (`Creating✓`/`Created`, `Capturing✓`/`Captured`, `Voiding✓`/`Voided`, `Refunding✓`/`Refunded`, `Failed`, `DisputeOpened`, `DisputeResolved`), `SavedPaymentMethod` (`Creating✓`/`Created`, `Deleting✓`/`Deleted`).
 - **Basket & Checkout:** `BasketCreated`, `BasketClearing✓`/`Cleared`, `BasketItemAdding✓`/`Added`, `BasketItemRemoving✓`/`Removed`, `BasketItemQuantityChanging✓`/`Changed`, `BasketCurrencyChanging✓`/`Changed`, `CheckoutAddressesChanging✓`/`Changed`, `DiscountCodeApplying✓`/`Applied`/`Removed`, `ShippingSelectionChanging✓`/`Changed`, `StockValidationFailedAtCheckout`, `OrderGroupingModifying✓`/`OrderGrouping`.
 - **Abandoned Checkout:** `CheckoutAbandoned`, `CheckoutAbandonedFirst`, `CheckoutAbandonedReminder`, `CheckoutAbandonedFinal`, `CheckoutRecovered`, `CheckoutRecoveryConverted`.
 - **Inventory:** `StockReserving✓`/`Reserved`, `StockReleasing✓`/`Released`, `StockAllocating✓`/`Allocated`, `StockAdjusted`, `LowStock`.
@@ -60,7 +61,7 @@ Both systems share the `OutboundDelivery` entity (`DeliveryType`: `Webhook=0`, `
 
 ### Webhooks (`IWebhookService`, `IWebhookDispatcher`, `IWebhookTopicRegistry`)
 - **Flow:** `Notification → WebhookNotificationHandler (2200) → QueueDeliveryAsync() → persist all OutboundDelivery(Pending) rows → bounded inline dispatch (5s shared budget; requeues to Pending without burning an attempt if subscriber timeout > 5s) → atomic claim (Pending/Retrying → Sending) → SendAsync() → Succeeded / Retrying / Failed (test.ping) / Abandoned`.
-- **Topics:** 37 subscription topics across 11 categories (`Constants.WebhookTopics`, each with a JSON `SamplePayload`); `test.ping` is internal-only.
+- **Topics:** 39 subscription topics across 11 categories (`Constants.WebhookTopics`, incl. `customer.merged` and zero-PII `customer.erased`, each with a JSON `SamplePayload`); `test.ping` is internal-only.
 - **Auth & Headers:** `HmacSha256` (default, `X-Merchello-Hmac-SHA256`), `HmacSha512`, `BearerToken`, `ApiKey`, `BasicAuth`, `None`. Missing/undecryptable signing secrets or auth credentials fail closed without sending unsigned requests. `Secret`, `AuthHeaderValue`, and custom `Headers` values are encrypted at rest via `IProviderSettingsProtector` (`dp::v1::`) with transparent plaintext read fallback. `POST /umbraco/api/v1/webhooks` returns plaintext `Secret` once on creation (and Backoffice creation modal displays it once); `POST /webhooks/{id}/regenerate-secret` returns a rotated secret once; subsequent `GET`/`PUT` responses omit `Secret` (`HasAuthHeaderValue` signals stored credentials). Reserved headers (`Host`, `Content-Length`, `Transfer-Encoding`, `Content-Type`, `X-Merchello-*`) and CRLF chars are rejected; `OutboundDelivery.RequestHeaders` records sent headers with auth/custom values redacted as `[REDACTED]`.
 - **Reliability:** Missing subscription → terminal `Abandoned` (non-throwing); deleting a subscription immediately abandons its `Pending`/`Retrying` deliveries. Stale `Sending` rows auto-requeue after max timeout + grace. Named `Webhooks` `HttpClient` uses `Timeout.InfiniteTimeSpan` + `UrlSecurityValidator.CreateSafeSocketsHttpHandler()` (`AllowAutoRedirect = false`) with per-subscription linked `CancellationToken`. Non-2xx responses populate `ErrorMessage` (with explicit no-redirect hint on 3xx) and honor `Retry-After` on `429`/`503`. Manual `test.ping` failures mark terminal `Failed` (no background retry). Payloads exceeding `Webhooks:MaxPayloadSizeBytes` are rejected as terminal `Abandoned`. `OutboundDeliveryJob` isolates webhook vs email retry errors and throttles log cleanup to hourly.
 - **UI/API delivery status filter:** `GET /umbraco/api/v1/webhooks/{id}/deliveries?statuses=Pending&statuses=Sending&statuses=Retrying` (or single `?status=`). UI tabs: `Failed` = `Failed + Abandoned`, `Pending` = `Pending + Sending + Retrying`. `GET`/`POST retry` delivery endpoints strictly enforce `DeliveryType == Webhook` (`404` on email deliveries, `409 Conflict` if `Sending`).
@@ -70,9 +71,9 @@ Both systems share the `OutboundDelivery` entity (`DeliveryType`: `Webhook=0`, `
 - **Topics:** 29 topics across 9 categories (`Constants.EmailTopics`).
 - **Rendering, Sender & Retry:** Razor views (`/Views/Emails/{0}.cshtml` first for host overrides, then `/App_Plugins/Merchello/Views/Emails/{0}.cshtml`) + MJML (`IMjmlCompiler`) + `{{token}}` resolution (`IEmailTokenResolver`) + `IEmailAttachmentResolver`. Sender resolves `FromExpression` → `DefaultFromAddress` (formatted `"Display Name" <address>` when `DefaultFromName` is set) → `Store.Email` → `null` (Umbraco SMTP `From` fallback). Template render failure marks entry `Failed` immediately; send failures move to `Retrying` until `Email:MaxRetries`, then `Failed`. Cleanup uses `Email:DeliveryRetentionDays` and excludes active (`Pending`, `Retrying`, `Sending`) rows.
 
-## 3. Background Jobs (16 Hosted `BackgroundService` Workers in `MerchelloBuilderExtensions.BackgroundJobs.cs`)
+## 3. Background Jobs (17 Hosted `BackgroundService` Workers in `MerchelloBuilderExtensions.BackgroundJobs.cs`)
 
-All DB-accessing jobs MUST follow the `HostedServiceRuntimeGate` pattern (see [ef-core-and-migrations.md](ef-core-and-migrations.md)).
+All DB-accessing jobs MUST follow the `HostedServiceRuntimeGate` pattern (including Umbraco scheduling-node guards `WaitForSchedulingNodeAsync` / `ShouldExecuteTick` via `IServerRoleAccessor`; see [ef-core-and-migrations.md](ef-core-and-migrations.md)).
 
 | Job | Location | Responsibility |
 | --- | --- | --- |
@@ -83,6 +84,7 @@ All DB-accessing jobs MUST follow the `HostedServiceRuntimeGate` pattern (see [e
 | `UcpSigningKeyRotationJob` | `Protocols/Webhooks/` | Rotates UCP ES256 webhook signing keys per policy |
 | `InvoiceReminderJob` | `Accounting/Services/` | Dispatches due-soon (`InvoiceReminderNotification`) and overdue (`InvoiceOverdueNotification`) notices |
 | `UnpaidInvoiceExpirationJob` | `Accounting/Services/` | Expires stale unpaid pre-payment checkout ghost invoices (`Checkout:UnpaidInvoiceExpirationHours`, default 24h) and releases reserved stock |
+| `BasketCleanupJob` | `Checkout/Services/` | Purges inactive anonymous baskets (`CustomerId == null`) older than `Checkout:AnonymousBasketRetentionDays` (default 30d) without active abandoned checkouts or unpaid invoices |
 | `AbandonedCheckoutDetectionJob` | `Checkout/Services/` | Marks abandoned carts, sends 3-stage recovery email sequence, expires old records |
 | `FulfilmentRetryJob` | `Fulfilment/Services/` | Retries failed 3PL order submissions |
 | `FulfilmentPollingJob` | `Fulfilment/Services/` | Polls 3PL providers for order/shipment status updates |

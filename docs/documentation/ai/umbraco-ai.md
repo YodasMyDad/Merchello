@@ -31,7 +31,7 @@ Install `Umbraco.Community.Merchello.AI` matching your Merchello major version a
 ```bash
 # Umbraco 17 LTS (use the latest 3.x version for Umbraco 18)
 dotnet add package Umbraco.AI
-dotnet add package Umbraco.Community.Merchello.AI --version 2.1.0
+dotnet add package Umbraco.Community.Merchello.AI --version 2.3.0
 
 # Optional Umbraco.AI add-ons
 dotnet add package Umbraco.AI.Prompt
@@ -56,15 +56,15 @@ No manual `Program.cs` wiring is needed; `MerchelloAIComposer` automatically reg
 
 ## Built-in Copilot Tools & Tool Scopes
 
-All Merchello tools are **read-only**, follow the `merchello_*` naming convention, and verify that the current authenticated backoffice user has access to the `Merchello.Section` section via `IMerchelloAIToolAuthorizer`.
+All Merchello tools are **read-only**, follow the `merchello_*` naming convention, and authorize every call through `IMerchelloAIToolAuthorizer`—verifying both `Merchello.Section` access **and** the matching granular `Merchello.*` permission verb from the user's Umbraco User Groups (see [Permissions & Roles (RBAC)](../store-configuration/permissions-and-rbac.md)):
 
-| Scope ID | Tools |
-| --- | --- |
-| `merchello-analytics-read` | `merchello_get_store_overview`, `merchello_get_sales_analytics` |
-| `merchello-catalog-read` | `merchello_search_products`, `merchello_get_product`, `merchello_get_stock_alerts` *(falls back to Store `LowStockThreshold`, default `5`, when per-warehouse `ReorderPoint` is unset)* |
-| `merchello-orders-read` | `merchello_search_orders`, `merchello_get_order`, `merchello_get_abandoned_checkouts` |
-| `merchello-customers-read` | `merchello_search_customers`, `merchello_get_customer` |
-| `merchello-discounts-read` | `merchello_get_discounts` |
+| Scope ID | Required Permission | Tools |
+| --- | --- | --- |
+| `merchello-analytics-read` | `Merchello.Reports.Read` | `merchello_get_store_overview`, `merchello_get_sales_analytics` |
+| `merchello-catalog-read` | `Merchello.Catalog.Read` | `merchello_search_products`, `merchello_get_product`, `merchello_get_stock_alerts` *(falls back to Store `LowStockThreshold`, default `5`, when per-warehouse `ReorderPoint` is unset)* |
+| `merchello-orders-read` | `Merchello.Orders.Read` | `merchello_search_orders`, `merchello_get_order`, `merchello_get_abandoned_checkouts` |
+| `merchello-customers-read` | `Merchello.Customers.Read` | `merchello_search_customers`, `merchello_get_customer` *(also checks `Merchello.Orders.Read` before returning `recentOrders`)* |
+| `merchello-discounts-read` | `Merchello.Discounts.Read` | `merchello_get_discounts` |
 
 Because Merchello read scopes are not restricted to a single entity type, editors can ask Copilot commerce questions from any workspace (for example, summarizing top products while authoring an Umbraco CMS landing page).
 
@@ -78,6 +78,7 @@ Because Merchello read scopes are not restricted to a single entity type, editor
 
 ## Related Guides
 
+- [Permissions & Roles (RBAC)](../store-configuration/permissions-and-rbac.md)
 - [Backoffice Overview](../backoffice/backoffice-overview.md)
 - [Products Overview](../products/products-overview.md)
 - [Admin API Overview](../api/admin-api.md)

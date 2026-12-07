@@ -63,6 +63,7 @@ public interface IMerchelloAction
 | `SidebarJsModule` | `string?` | No | ES module URL for `Sidebar` actions |
 | `SidebarElementTag` | `string?` | No | Custom element tag for `Sidebar` actions |
 | `SidebarSize` | `string` | No | Modal size: `"small"`, `"medium"` (default), `"large"` |
+| `RequiredPermission` | `string?` | No | Optional granular `Merchello.*` permission verb (e.g., `MerchelloPermissions.Orders.Write`); when set, `ActionsApiController` filters and enforces it automatically (see [Permissions & Roles (RBAC)](../store-configuration/permissions-and-rbac.md)) |
 
 ### `ActionContext` & `ActionResult`
 

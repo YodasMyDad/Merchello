@@ -66,9 +66,11 @@ If no single eligible warehouse can fulfil the full quantity, Phase 2 allocates 
 
 ## Storefront & Checkout Impact
 
-- **Availability:** `IStorefrontContextService.GetProductAvailabilityAsync()` counts stock only from warehouses serving the customer's shipping location.
-- **Shipping quotes:** `DefaultOrderGroupingStrategy` groups items by warehouse + compatible shipping options and quotes live carriers from each warehouse's origin `Address`.
-- **Multi-vendor setups:** Link warehouses to a `SupplierId` for supplier-scoped fulfilment defaults or custom vendor-based [order grouping](../shipping/order-grouping.md).
+- **Storefront & Checkout Impact:**
+  - **Availability:** `IStorefrontContextService.GetProductAvailabilityAsync()` counts stock only from warehouses serving the customer's shipping location.
+  - **Shipping quotes:** `DefaultOrderGroupingStrategy` groups items by warehouse + compatible shipping options and quotes live carriers from each warehouse's origin `Address`.
+  - **Multi-vendor setups:** Link warehouses to a `SupplierId` for supplier-scoped fulfilment defaults or custom vendor-based [order grouping](../shipping/order-grouping.md).
+- **Direct Stock Controls & Audit Ledger:** Each warehouse detail workspace includes an **Inventory** view for setting exact stock counts, applying positive/negative stock adjustments with reasons, transferring stock between warehouses, and inspecting the immutable [Inventory Movement Ledger](../products/inventory-and-stock.md#immutable-inventory-movement-ledger).
 
 ## Next Steps
 

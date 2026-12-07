@@ -36,6 +36,19 @@ All 6 packages in a release line ship together in lockstep:
 - `Umbraco.Community.Merchello.AI` *(optional companion package for Umbraco.AI)*
 - `Umbraco.Community.Merchello.StarterSite` *(.NET project template)*
 
+### Highlights in `v2.3.0` & `v3.3.0` *(Zero Breaking Changes)*
+
+Upgrading from `2.x` → `2.3.0` (Umbraco 17 LTS) or `3.x` → `3.3.0` (Umbraco 18) is **100% backwards-compatible**:
+
+- **Granular Role-Based Permissions (RBAC) & Store-Currency Refund Caps:** Native Umbraco User Group permissions (`18` `Merchello.*` capability verbs) and `MerchelloRefundCap` granular refund caps (per-refund or cumulative per-invoice). On first boot, `EnsureMerchelloPermissionsHandler` automatically backfills all 18 verbs onto every existing User Group that already has `Merchello.Section` access (`Merchello.GranularPermissionsSeeded.v1`), so zero existing editors or API users lose access. Optional staged rollout via `Merchello:Authorization:EnforcementMode` (`Enforce` | `AuditOnly` | `LegacySectionOnly`). See [Permissions & Roles (RBAC)](../store-configuration/permissions-and-rbac.md).
+- **GDPR Compliance & Customer Lifecycle:** Manual customer creation (`POST /customers`), zero-history hard-delete (`DELETE /customers/{id}`), atomic Customer Merge (`/customers/merge`), GDPR Art. 15/20 DSAR JSON export (`/dsar-export` + `IDsarExportContributor`), and GDPR Art. 17 Right-to-Erasure PII anonymization across 24 tables (`POST /customers/{id}/erase`) preserving financial totals, FX rates, and tax jurisdiction codes. See [GDPR, Privacy & Merging](../customers/gdpr-and-privacy.md).
+- **Manual Payment Capture, Void & Webhook Reconciliation:** Full/partial capture (`POST /payments/{id}/capture`), authorization void (`POST /payments/{id}/void`), async failure/refund/dispute webhook reconciliation, and automatic `OnHold` placement for unshipped orders on opened chargebacks (`PaymentDisputeOrderHoldHandler`).
+- **B2B Customer Tax Exemptions:** `Customer.TaxExemptionNumber` passed through `TaxOrchestrationRequest` to tax providers with zero-tax basket/invoice support.
+- **Immutable Inventory Movement Ledger:** Automatic `InventoryMovement` audit trail across manual stock sets, adjustments, warehouse transfers, reservations, allocations, and 3PL syncs.
+- **Clustered Job Guards & Anonymous Basket Cleanup:** `HostedServiceRuntimeGate` restricts database background jobs to Umbraco scheduling nodes (`Single` / `SchedulingPublisher`), and `BasketCleanupJob` automatically purges stale anonymous baskets after `30` days (`Merchello:Checkout:AnonymousBasketRetentionDays`).
+- **OpenAI Commerce Product Feeds & Webhook Hardening:** Multi-format OpenAI product feeds (`jsonl`, `json`, `csv`, `tsv`, `.gz`), 18 built-in feed value resolvers, and hardened inbound/outbound webhook delivery.
+- **Automatic EF Core Migrations:** `RunMerchMigration` automatically applies `AddTaxExemptionPaymentCaptureAndInventoryLedger` and `AddCustomerPrivacyAndIndexes` on both SQLite and SQL Server.
+
 ### Highlights in `v2.0.0` & `v3.0.0`
 
 - **Self-hosted Light-DOM Lit checkout** (zero CDN dependencies, Razor `data-checkout-slot` extension points, 10 compiled IIFE payment adapters).
@@ -55,10 +68,10 @@ All 6 packages in a release line ship together in lockstep:
 2. **Verify your Umbraco CMS version** is at least `17.4.0` (`17.8.2+` recommended for the latest SQLite/security fixes and full `Umbraco.AI` support).
 3. **Update NuGet packages:**
    ```bash
-   dotnet add package Umbraco.Community.Merchello --version 2.1.0
+   dotnet add package Umbraco.Community.Merchello --version 2.3.0
    # Optional: Umbraco.AI integration (install alongside Umbraco.AI >= 17.9.0)
    dotnet add package Umbraco.AI
-   dotnet add package Umbraco.Community.Merchello.AI --version 2.1.0
+   dotnet add package Umbraco.Community.Merchello.AI --version 2.3.0
    ```
 4. **Check for removed transitive packages:** `Umbraco.Community.Merchello.Core` no longer pulls in `Microsoft.AspNetCore.Authentication.{Facebook,Google,MicrosoftAccount}`, `Microsoft.AspNetCore.Components.Web`, `Microsoft.AspNetCore.Diagnostics.EntityFrameworkCore`, `Microsoft.Extensions.Caching.{Hybrid,StackExchangeRedis}`, `Microsoft.Extensions.Localization`, or `Microsoft.Extensions.Http` transitively. Add direct `<PackageReference>`s if your host site used any of them.
 5. **Review required configuration before first boot:**
@@ -179,10 +192,10 @@ When upgrading your Umbraco site from Umbraco 17 to Umbraco 18:
 1. Upgrade your `Umbraco.Cms*` packages to `18.0.0+` (and `uSync` / `Umbraco.AI` packages to their `18.x` versions if installed).
 2. Upgrade Merchello packages from `2.x` to **`3.x`**:
    ```bash
-   dotnet add package Umbraco.Community.Merchello --version 3.1.0
+   dotnet add package Umbraco.Community.Merchello --version 3.3.0
    # If using Umbraco.AI:
    dotnet add package Umbraco.AI
-   dotnet add package Umbraco.Community.Merchello.AI --version 3.1.0
+   dotnet add package Umbraco.Community.Merchello.AI --version 3.3.0
    ```
 3. **Database compatibility:** The Merchello EF Core schema is identical between `2.0.0` and `3.0.0`. No destructive Merchello data migration is required when moving from `2.0.0` to `3.0.0`.
 4. **Update custom C# or backoffice code for Umbraco 18 API changes:**

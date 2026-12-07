@@ -18,7 +18,7 @@ Merchello uses separate migration assemblies per provider sharing one `Merchello
 3. `RunMerchMigration` (`INotificationAsyncHandler<UmbracoApplicationStartedNotification>`) skips unless `IRuntimeState.Level == RuntimeLevel.Run`, matches `ConnectionStrings.ProviderName` to an `IMerchelloMigrationProvider`, and executes `MigrateAsync(ct)` with the provider's `MigrationsAssembly`.
 
 ### Adding Migrations
-Always use `.\scripts\add-migration.ps1` (generates matching SQLite and SQL Server migrations using each provider project as both `--project` and `--startup-project`). Never create migrations manually or for only one provider. Each provider currently carries 9 migrations (latest: `AddMultiChannelProductFeeds`, adding `Channel`, `Format`, and `OptionsJson` columns + `Channel` index to `merchelloProductFeeds`).
+Always use `.\scripts\add-migration.ps1` (generates matching SQLite and SQL Server migrations using each provider project as both `--project` and `--startup-project`). Never create migrations manually or for only one provider. Each provider currently carries 11 migrations (latest: `AddTaxExemptionPaymentCaptureAndInventoryLedger` and `AddCustomerPrivacyAndIndexes`).
 
 ## 2. Data Access & Transaction Rules (`EFCoreScope`)
 
@@ -50,11 +50,12 @@ SQLite serializes all writes on a single file lock (throwing `SQLITE_BUSY` error
 | --- | --- |
 | `RunIsolatedAsync(run, ct)` | Wraps loop in `ExecutionContext.SuppressFlow()` so `AsyncLocal` scope state cannot leak from HTTP pipeline |
 | `WaitForRunLevelAsync(runtimeState, logger, name, ct)` | Polls `IRuntimeState.Level` every 2s until `RuntimeLevel.Run` |
+| `WaitForSchedulingNodeAsync(runtimeState, serverRoleAccessor, logger, name, ct)` / `ShouldExecuteTick(...)` | Waits for `RuntimeLevel.Run` and restricts clustered DB jobs to `ServerRole.Single` / `ServerRole.SchedulingPublisher` (re-checks every 10s for failover promotion) |
 | `ExecuteWithSqliteLockRetryAsync(op, logger, name, ct, maxAttempts = 4)` | Retries `SqliteException` codes 5/6 or `"database is locked"` / `"database table is locked"` (recursively walks `InnerException` including `DbUpdateException`) with linear backoff `min(1200ms, 200ms * attempt)`. Zero-overhead passthrough on SQL Server |
 
 ### Mandatory Background Job Pattern
 1. Override `ExecuteAsync` with `HostedServiceRuntimeGate.RunIsolatedAsync(ExecuteCoreAsync, stoppingToken)`.
-2. Gate startup with `await HostedServiceRuntimeGate.WaitForRunLevelAsync(...)`, then wait an initial delay (e.g. 30s) for migrations.
-3. Loop with `PeriodicTimer`; wrap each DB cycle in `ExecuteWithSqliteLockRetryAsync(...)`.
+2. Gate startup with `await HostedServiceRuntimeGate.WaitForSchedulingNodeAsync(...)` (or `WaitForRunLevelAsync(...)` for per-node memory jobs), then wait an initial delay (e.g. 30s) for migrations.
+3. Loop with `PeriodicTimer`; check `ShouldExecuteTick(...)` and wrap each DB cycle in `ExecuteWithSqliteLockRetryAsync(...)`.
 4. Catch missing-table startup errors (`"no such table"` on SQLite / `"Invalid object name"` on SQL Server) at `Debug` level and skip cleanly.
 5. Resolve scoped services via `IServiceScopeFactory.CreateScope()` per cycle (never constructor-inject scoped services into a singleton `BackgroundService`).

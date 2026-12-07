@@ -28,11 +28,11 @@ If you're starting a new store from scratch, this is the path you want. It gets 
 
 ```bash
 # Umbraco 17 LTS (Merchello v2)
-dotnet new install Umbraco.Community.Merchello.StarterSite@2.1.0
+dotnet new install Umbraco.Community.Merchello.StarterSite@2.3.0
 dotnet new merchello-starter -n MyStore
 
 # Umbraco 18 (Merchello v3)
-dotnet new install Umbraco.Community.Merchello.StarterSite@3.1.0
+dotnet new install Umbraco.Community.Merchello.StarterSite@3.3.0
 dotnet new merchello-starter -n MyStore
 ```
 
@@ -56,14 +56,14 @@ This installs everything Merchello needs behind the scenes, the backoffice secti
 
 ```bash
 # Umbraco 17 LTS (Merchello v2)
-dotnet add package Umbraco.Community.Merchello --version 2.1.0
+dotnet add package Umbraco.Community.Merchello --version 2.3.0
 
 # Umbraco 18 (Merchello v3)
-dotnet add package Umbraco.Community.Merchello --version 3.1.0
+dotnet add package Umbraco.Community.Merchello --version 3.3.0
 
 # Optional: Native Umbraco.AI integration (install alongside Umbraco.AI; match 2.x / 3.x)
 dotnet add package Umbraco.AI
-dotnet add package Umbraco.Community.Merchello.AI --version 2.1.0
+dotnet add package Umbraco.Community.Merchello.AI --version 2.3.0
 ```
 
 Wire Merchello into the Umbraco builder in `Program.cs`:
@@ -91,7 +91,7 @@ Add a minimal `"Merchello"` section to `appsettings.json` (only infrastructure f
 
 On first login, open the **Merchello** section to run the guided **Setup Wizard** (where you choose your store's base currency, default shipping country, tax display, and Store Mode). Everything is managed in **Merchello → Settings** as the single source of truth.
 
-Once the site starts up, the built-in **Administrators** group is granted access to the **Merchello** section automatically. For any other user groups (Editors, Store Managers, or API users), enable the **Merchello** section under **Settings → User Groups**.
+Once the site starts up, the built-in **Administrators** group is granted access to the **Merchello** section automatically. For any other user groups (Editors, Store Managers, or API users), enable the **Merchello** section and choose granular **Merchello permissions** (plus optional store-currency Refund Caps) under **Users → User Groups**.
 
 ### Seed Data
 
@@ -124,7 +124,7 @@ When it's enabled, you can check **Install sample store data** on Step 5 of the 
 - **Revolut:** Revolut Checkout (Revolut Pay, cards, Apple Pay, Google Pay)
 - **Shop Pay:** Shopify Commerce Components widget integration
 - **Manual:** backoffice payment recording & B2B Purchase Orders
-- Saved payment methods (vaulting), payment links, refunds, and invoice reminders
+- Saved payment methods (vaulting), payment links, manual capture & authorization voiding, async failure/refund/dispute webhook reconciliation, automatic dispute order holds, role-capped refunds, and invoice reminders
 
 ### Shipping & Fulfilment
 
@@ -132,7 +132,7 @@ When it's enabled, you can check **Install sample store data** on Step 5 of the 
 - **Live carrier rates:** **UPS**, **FedEx**, **DHL Express**, **EasyPost** (multi-carrier), and **Shipmondo** (Nordic/EU multi-carrier)
 - **ShipBob:** 3PL fulfilment for order submission, webhook status updates, product and inventory sync
 - **Supplier Direct:** CSV-based fulfilment via SFTP/FTP/email to supplier warehouses
-- Multi-warehouse inventory with priority-based warehouse selection, region restrictions, and pluggable order grouping strategies
+- Multi-warehouse inventory with priority-based warehouse selection, immutable inventory movement audit ledger (manual sets, adjustments, warehouse transfers, reservations, allocations, 3PL syncs), region restrictions, and pluggable order grouping strategies
 
 ### Tax (4 Built-in Providers)
 
@@ -140,7 +140,7 @@ When it's enabled, you can check **Install sample store data** on Step 5 of the 
 - **Avalara AvaTax:** real-time tax calculation & transaction recording
 - **Stripe Tax:** real-time tax calculation via Stripe Tax
 - **TaxJar:** real-time sales tax calculation via TaxJar API v2
-- Proportional shipping tax calculation for EU/UK VAT compliance
+- Proportional shipping tax calculation for EU/UK VAT compliance and B2B customer tax exemptions (`TaxExemptionNumber`) forwarded to tax providers
 
 ### Products & Catalogue
 
@@ -151,6 +151,7 @@ When it's enabled, you can check **Install sample store data** on Step 5 of the 
 
 ### Customers & Orders
 
+- **Customer lifecycle & GDPR compliance:** manual customer creation, zero-history deletion, atomic customer merging (with `DownloadLink` HMAC re-signing), GDPR Art. 15/20 DSAR JSON exports (`IDsarExportContributor`), and GDPR Art. 17 Right-to-Erasure PII anonymization across 24 tables while preserving immutable financial & tax ledger totals
 - **Customer segments:** manual and automated (spend, order count, location, tags)
 - **Discount engine:** percentage, fixed amount, buy X get Y, free shipping, segment targeting, usage limits
 - **Supplier / vendor management:** supplier records with vendor-based order grouping
@@ -173,10 +174,11 @@ Install the optional [`Umbraco.Community.Merchello.AI`](https://www.nuget.org/pa
 - **Store Modes & Setup Wizard:** streamlined **Simple Mode** for single-warehouse stores and **Advanced Mode** for multi-warehouse, supplier, and 3PL operations
 - **Reporting:** sales breakdown, best sellers, gross profit, dashboard KPIs, CSV export
 - **Email system:** MJML templates, token replacement, configurable per notification topic
-- **Webhooks:** outbound webhooks with HMAC signing, retry queue, 36 event topics
+- **Granular RBAC & refund caps:** 18 native Umbraco User Group permission verbs (`Merchello.*`), store-currency Refund Caps (`MerchelloRefundCap`, per-refund or cumulative per-invoice), zero-breaking-change upgrade backfill, and non-admin privilege escalation guard
+- **Webhooks:** outbound webhooks with HMAC signing, retry queue, 39 event topics (including `customer.merged` and zero-PII `customer.erased`)
 - **Invoice reminders:** automated overdue invoice reminder sequences
 - **Health checks:** 5 built-in health checks for go-live configuration readiness and catalog diagnostics
-- **Rate limiting & security:** built-in endpoint rate limiting, dedicated `Merchello.Section` authorization, Data Protection encryption at rest for provider and webhook secrets, and SSRF protection
+- **Rate limiting, clustering & security:** built-in endpoint rate limiting, Umbraco scheduling-node guards for clustered background jobs, automatic stale anonymous basket cleanup, Data Protection encryption at rest for provider and webhook secrets, and SSRF protection
 - **Order source tracking:** orders tagged by source (web, backoffice, API, POS, draft, UCP) for analytics
 
 ### Pluggable Architecture

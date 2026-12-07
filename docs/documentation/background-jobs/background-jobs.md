@@ -1,10 +1,18 @@
 ---
-description: Inventory, schedules, configuration defaults, and monitoring behavior for all 16 Merchello hosted BackgroundService workers gated by HostedServiceRuntimeGate.
+description: Inventory, schedules, clustered scheduling-node guards, configuration defaults, and monitoring behavior for all 17 Merchello hosted BackgroundService workers gated by HostedServiceRuntimeGate.
 ---
 
 # Background Jobs
 
-Merchello registers **16 hosted `BackgroundService` workers** in [`MerchelloBuilderExtensions.BackgroundJobs.cs`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello/DependencyInjection/MerchelloBuilderExtensions.BackgroundJobs.cs) (called from [`Startup.cs`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello/Startup.cs)) that start automatically with the host. All database-accessing workers gate execution through `HostedServiceRuntimeGate`; waiting for Umbraco `RuntimeLevel.Run` (plus an initial migration delay), skipping cycles during seed-data installation where applicable, and retrying transient SQLite lock contention.
+Merchello registers **17 hosted `BackgroundService` workers** in [`MerchelloBuilderExtensions.BackgroundJobs.cs`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello/DependencyInjection/MerchelloBuilderExtensions.BackgroundJobs.cs) (called from [`Startup.cs`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello/Startup.cs)) that start automatically with the host. All database-accessing workers gate execution through `HostedServiceRuntimeGate`—waiting for Umbraco `RuntimeLevel.Run` (plus an initial migration delay), restricting clustered execution to scheduling nodes (`ServerRole.Single` or `ServerRole.SchedulingPublisher`), skipping cycles during seed-data installation where applicable, and retrying transient SQLite lock contention.
+
+## Clustered / Load-Balanced Execution Guard
+
+In load-balanced Umbraco deployments, `HostedServiceRuntimeGate.WaitForSchedulingNodeAsync()` and `ShouldExecuteTick()` inspect Umbraco's `IServerRoleAccessor`:
+
+- **Scheduling nodes (`ServerRole.Single` and `ServerRole.SchedulingPublisher`):** Execute all scheduled database jobs normally.
+- **Read-only replicas (`ServerRole.Subscriber` and `ServerRole.Unknown`):** Stand by without executing duplicate scheduled cycles, re-checking every 10 seconds so failover promotion to `SchedulingPublisher` activates jobs automatically without restarting the app.
+- **`PresenceCleanupHostedService`** remains per-node because SignalR editing presence is managed locally per host instance.
 
 ## Job Inventory
 
@@ -20,6 +28,7 @@ Merchello registers **16 hosted `BackgroundService` workers** in [`MerchelloBuil
 | `ProductSyncCleanupJob` | Fixed `24h` | `Merchello:ProductSync` | Purges expired product sync runs and CSV artifact files |
 | `InvoiceReminderJob` | `CheckIntervalHours` (`24h`) | Backoffice (`Merchello > Settings > Store`) | Dispatches due-soon (`InvoiceReminderNotification`) and overdue (`InvoiceOverdueNotification`) alerts |
 | `UnpaidInvoiceExpirationJob` | `UnpaidInvoiceExpirationIntervalMinutes` (`15m`) | `Merchello:Checkout` | Cancels unpaid, unconfirmed checkout ghost invoices older than `UnpaidInvoiceExpirationHours` (`24h`) and releases reserved stock |
+| `BasketCleanupJob` | `BasketCleanupIntervalHours` (`6h`) | `Merchello:Checkout` | Purges inactive anonymous baskets (`CustomerId == null`) older than `AnonymousBasketRetentionDays` (`30d`) with no active abandoned checkout link or unpaid invoice |
 | `ExchangeRateRefreshJob` | `RefreshIntervalMinutes` (`60m`) | `Merchello:ExchangeRates` | Refreshes currency rates from active provider; publishes refresh/failure notifications |
 | `DiscountStatusJob` | Fixed `1m` | *(none)* | Transitions discounts `Scheduled -> Active` and `Active -> Expired` |
 | `UpsellStatusJob` | Fixed `1m` status / `1h` cleanup | `Merchello:Upsells` | Transitions upsell rules `Scheduled -> Active -> Expired`; purges old `UpsellEvent` rows |
@@ -65,7 +74,9 @@ Infrastructure worker settings live in `appsettings.json` (showing defaults; con
     },
     "Checkout": {
       "UnpaidInvoiceExpirationHours": 24,
-      "UnpaidInvoiceExpirationIntervalMinutes": 15
+      "UnpaidInvoiceExpirationIntervalMinutes": 15,
+      "AnonymousBasketRetentionDays": 30,
+      "BasketCleanupIntervalHours": 6
     },
     "ExchangeRates": {
       "RefreshIntervalMinutes": 60
@@ -90,6 +101,7 @@ Merchant-facing job schedules are configured in Umbraco Backoffice (**Merchello 
 ### Key Toggles & Notes
 
 - **Disable unpaid checkout invoice auto-cancellation:** Set `Merchello:Checkout:UnpaidInvoiceExpirationHours` to `0`.
+- **Disable anonymous basket cleanup:** Set `Merchello:Checkout:AnonymousBasketRetentionDays` to `0`.
 - **Disable feed auto-refresh:** Set `Merchello:ProductFeeds:AutoRefreshEnabled` to `false`.
 - **Disable UCP key rotation:** Set `Merchello:Protocols:Ucp:SigningKeyRotationDays` to `0` (or negative).
 - **Pre-DB bootstrap:** `Merchello:AbandonedCheckout` (with legacy `Merchello:Checkout:AbandonedCart` fallback) and `Merchello:Invoices:Reminders` in `appsettings.json` only bootstrap initial defaults before Backoffice settings are saved; `StoreConfigurationHealthCheck` warns if merchant keys remain in `appsettings.json` afterward.

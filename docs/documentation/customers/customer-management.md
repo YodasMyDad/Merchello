@@ -54,10 +54,15 @@ public class AccountController(ICustomerService customerService)
 
 ## Backoffice Capabilities
 
-Manage customer records, `Tags`, `IsFlagged`, `AcceptsMarketing`, B2B account terms (`HasAccountTerms`, `PaymentTermsDays`), and soft `CreditLimit` warnings (orders still proceed if exceeded) via the backoffice or `/umbraco/api/v1/customers`.
+Manage customer records in **Merchello > Customers** or via `/umbraco/api/v1/customers`:
+
+- **Manual creation & editing:** Create customers directly (`POST /umbraco/api/v1/customers`) or update contact details, `Tags`, `IsFlagged`, `AcceptsMarketing`, `Notes`, and `MemberKey` links (`PUT /umbraco/api/v1/customers/{id}`).
+- **B2B account terms & tax exemptions:** Configure `HasAccountTerms`, `PaymentTermsDays`, soft `CreditLimit` warnings (orders still proceed if exceeded), and B2B tax exemption flags (`TaxExempt`, `TaxExemptionNumber` forwarded to tax providers during checkout and invoicing; see [Tax Overview](../tax/tax-overview.md#customer-tax-exemptions)).
+- **Customer merging & GDPR privacy:** Deduplicate guest/member accounts with atomic merging, download GDPR DSAR data packages, delete zero-history customers, or execute Right-to-Erasure PII anonymization while preserving financial/tax records. See [GDPR, Privacy & Customer Merging](gdpr-and-privacy.md).
 
 ## Related Topics
 
+- [GDPR, Privacy & Customer Merging](gdpr-and-privacy.md): DSAR exports, Right-to-Erasure anonymization, merging, and hardened deletion
 - [Customer Segments](customer-segments.md): manual and criteria-based groups for discount targeting
 - [Discounts Overview](../discounts/discounts-overview.md): segment-restricted discount eligibility
 - [Checkout Flow](../checkout/checkout-flow.md): where `GetOrCreateByEmailAsync()` runs during checkout

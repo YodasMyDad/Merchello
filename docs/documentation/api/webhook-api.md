@@ -25,7 +25,7 @@ Configure this URL in your [payment provider's](../payments/payment-providers.md
 - **Signature validation:** Verified via the provider's `ValidateWebhookAsync()` using your configured webhook secret (`400 Bad Request` on invalid signature).
 - **Idempotency:** Deduplicated in-flight and permanently via `Payment.WebhookEventId` (derived from `EventId` or `{EventType}:{TransactionId}`) and `GetPaymentByTransactionIdAsync()`; duplicates return `200 OK`.
 - **Retry-safe error responses:** If provider processing throws an unexpected transient exception or recording a confirmed payment fails transiently, Merchello clears any in-flight processing marker and returns **`500 Internal Server Error`** so the gateway retries delivery automatically.
-- **Event handling (`WebhookEventType`):** `PaymentCompleted` records the payment (if not already present), backfills asynchronous settlement/risk data when applicable, and publishes deferred invoice/order notifications; `PaymentFailed`, `PaymentCancelled`, `RefundCompleted`, `DisputeOpened`, and `DisputeResolved` are validated, deduplicated, and logged.
+- **Event handling (`WebhookEventType`):** `PaymentCompleted` records the payment (honoring `Authorized` vs `Captured`, transitioning authorizations to captured, and backfilling async settlement/risk data) and publishes deferred invoice/order notifications; `PaymentFailed` and `PaymentCancelled` reconcile via `RecordPaymentFailureAsync`; `RefundCompleted` reconciles external gateway refunds via `RecordWebhookRefundAsync`; and `DisputeOpened` / `DisputeResolved` reconcile chargebacks via `RecordPaymentDisputeAsync` (automatically placing unshipped orders `OnHold` on dispute open).
 
 ### Fulfilment Webhooks
 
@@ -46,7 +46,7 @@ Receives 3PL order status, shipment tracking, and inventory callbacks (see [Fulf
 
 ### Topics
 
-Merchello ships with 37 subscription topics across 11 categories (`test.ping` is internal-only). Every topic includes a JSON `samplePayload`.
+Merchello ships with 39 subscription topics across 11 categories (including `customer.merged` and zero-PII `customer.erased`; `test.ping` is internal-only). Every topic includes a JSON `samplePayload`.
 
 | Method | Route | Description |
 | --- | --- | --- |
