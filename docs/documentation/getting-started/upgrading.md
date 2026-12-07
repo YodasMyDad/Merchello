@@ -55,9 +55,10 @@ All 6 packages in a release line ship together in lockstep:
 2. **Verify your Umbraco CMS version** is at least `17.4.0` (`17.8.2+` recommended for the latest SQLite/security fixes and full `Umbraco.AI` support).
 3. **Update NuGet packages:**
    ```bash
-   dotnet add package Umbraco.Community.Merchello --version 2.0.0
-   # Optional: Umbraco.AI integration (requires Umbraco.AI.Core >= 17.9.0)
-   dotnet add package Umbraco.Community.Merchello.AI --version 2.0.0
+   dotnet add package Umbraco.Community.Merchello --version 2.1.0
+   # Optional: Umbraco.AI integration (install alongside Umbraco.AI >= 17.9.0)
+   dotnet add package Umbraco.AI
+   dotnet add package Umbraco.Community.Merchello.AI --version 2.1.0
    ```
 4. **Check for removed transitive packages:** `Umbraco.Community.Merchello.Core` no longer pulls in `Microsoft.AspNetCore.Authentication.{Facebook,Google,MicrosoftAccount}`, `Microsoft.AspNetCore.Components.Web`, `Microsoft.AspNetCore.Diagnostics.EntityFrameworkCore`, `Microsoft.Extensions.Caching.{Hybrid,StackExchangeRedis}`, `Microsoft.Extensions.Localization`, or `Microsoft.Extensions.Http` transitively. Add direct `<PackageReference>`s if your host site used any of them.
 5. **Review required configuration before first boot:**
@@ -178,9 +179,10 @@ When upgrading your Umbraco site from Umbraco 17 to Umbraco 18:
 1. Upgrade your `Umbraco.Cms*` packages to `18.0.0+` (and `uSync` / `Umbraco.AI` packages to their `18.x` versions if installed).
 2. Upgrade Merchello packages from `2.x` to **`3.x`**:
    ```bash
-   dotnet add package Umbraco.Community.Merchello --version 3.0.0
+   dotnet add package Umbraco.Community.Merchello --version 3.1.0
    # If using Umbraco.AI:
-   dotnet add package Umbraco.Community.Merchello.AI --version 3.0.0
+   dotnet add package Umbraco.AI
+   dotnet add package Umbraco.Community.Merchello.AI --version 3.1.0
    ```
 3. **Database compatibility:** The Merchello EF Core schema is identical between `2.0.0` and `3.0.0`. No destructive Merchello data migration is required when moving from `2.0.0` to `3.0.0`.
 4. **Update custom C# or backoffice code for Umbraco 18 API changes:**
