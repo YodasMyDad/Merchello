@@ -77,8 +77,20 @@ Merchello adapts its backoffice UI to the complexity of your fulfilment model vi
 
 ### First-Run Setup Wizard
 
-- **Fresh installs** start in **Simple Mode** (`SetupCompleted = false`) and present a guided Setup Wizard on first entry to the **Merchello** section so merchants can configure store identity, country, currency, regional tax defaults, and initial shipping options in minutes.
+- **Fresh installs** start in **Simple Mode** (`SetupCompleted = false`) and present a guided 5-step Setup Wizard on first entry to the **Merchello** section so merchants can configure store identity, country, currency, regional tax defaults, and initial shipping options in minutes. When `Merchello:InstallSeedData` is `true` (as in the Starter Site), Step 5 also offers an optional **Install sample store data** toggle to seed demo products, collections, customers, and sample orders automatically.
 - **Upgraded v1.x stores** that already have products, multiple warehouses, or suppliers are automatically detected by `MerchelloStoreSettingsService` and kept in **Advanced Mode** (`SetupCompleted = true`) so existing **Warehouses**, **Suppliers**, and **Fulfilment Providers** remain visible without interruption.
+
+<figure class="merch-shot" markdown="1">
+<div class="merch-shot__chrome">
+  <span class="merch-shot__dots"><span></span><span></span><span></span></span>
+  <span class="merch-shot__url">/umbraco/section/merchello/dashboard/overview</span>
+  <span class="merch-shot__zoom-hint">Click to zoom</span>
+</div>
+
+![Merchello 5-Step Setup Wizard](../assets/screenshots/backoffice-setup-wizard.png){ loading=lazy }
+
+<figcaption><strong>5-Step Setup Wizard:</strong> Choose Simple Store or Multi-Warehouse / Enterprise mode on first launch and configure store currency, tax, shipping, and optional sample data in minutes.</figcaption>
+</figure>
 
 ### When to Switch to Advanced Mode
 

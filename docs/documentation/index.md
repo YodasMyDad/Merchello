@@ -214,8 +214,8 @@ Merchello ships one dedicated major release line per Umbraco major version. All 
     Includes a complete Umbraco project with Merchello pre-wired, sample Razor views (Home, Category, Product, Basket), 8 ViewComponents, and uSync starter content.
 
     ```bash
-    # Umbraco 17 LTS (replace 2.0.0 with 3.0.0 for Umbraco 18)
-    dotnet new install Umbraco.Community.Merchello.StarterSite::2.0.0
+    # Umbraco 17 LTS (use the latest 3.x version for Umbraco 18)
+    dotnet new install Umbraco.Community.Merchello.StarterSite@2.1.0
     dotnet new merchello-starter -n MyStore
     ```
 
@@ -224,16 +224,19 @@ Merchello ships one dedicated major release line per Umbraco major version. All 
     Adds the Merchello backoffice section, shared EF Core tables/migrations, REST APIs, virtual product routing, and built-in `/checkout/*` views; you build your own Home, Category, Product, and Basket views.
 
     ```bash
-    # Umbraco 17 LTS (replace 2.0.0 with 3.0.0 for Umbraco 18)
-    dotnet add package Umbraco.Community.Merchello --version 2.0.0
+    # Umbraco 17 LTS (use the latest 3.x version for Umbraco 18)
+    dotnet add package Umbraco.Community.Merchello --version 2.1.0
 
     # Optional: Native Umbraco.AI Copilot tools, entity adapters & knowledge set
-    dotnet add package Umbraco.Community.Merchello.AI --version 2.0.0
+    dotnet add package Umbraco.AI
+    dotnet add package Umbraco.Community.Merchello.AI --version 2.1.0
     ```
 
     Register Merchello in `Program.cs` and add minimal local `appsettings.json` (store currency, shipping country, branding, and display toggles are configured in the first-run **Setup Wizard** and **Merchello > Settings**):
 
     ```csharp
+    using Merchello;
+
     builder.CreateUmbracoBuilder()
         .AddBackOffice()
         .AddWebsite()

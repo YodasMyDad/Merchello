@@ -13,11 +13,11 @@ A `dotnet new` template that scaffolds a ready-to-run Umbraco site with **Merche
 
 ```bash
 # Umbraco 17 LTS (Merchello v2.x)
-dotnet new install Umbraco.Community.Merchello.StarterSite::2.*
+dotnet new install Umbraco.Community.Merchello.StarterSite@2.*
 dotnet new merchello-starter -n MyStore
 
 # Umbraco 18 (Merchello v3.x)
-dotnet new install Umbraco.Community.Merchello.StarterSite::3.*
+dotnet new install Umbraco.Community.Merchello.StarterSite@3.*
 dotnet new merchello-starter -n MyStore
 ```
 

@@ -43,8 +43,8 @@ Each Merchello major version targets one Umbraco CMS major release line. All 6 N
 
 | Merchello Release Line | Umbraco CMS Range | `Umbraco.AI.Core` (optional) | Example Version |
 | --- | --- | --- | --- |
-| **`2.x`** | `[17.4.0, 18.0.0)` (Umbraco 17 LTS) | `[17.9.0, 18.0.0)` | `2.0.0` |
-| **`3.x`** | `[18.0.0, 19.0.0)` (Umbraco 18) | `[18.9.0, 19.0.0)` | `3.0.0` |
+| **`2.x`** | `[17.4.0, 18.0.0)` (Umbraco 17 LTS) | `[17.9.0, 18.0.0)` | `2.1.0` |
+| **`3.x`** | `[18.0.0, 19.0.0)` (Umbraco 18) | `[18.9.0, 19.0.0)` | `3.1.0` |
 
 !!! tip "Upgrading an existing v1.x store?"
     Read the [Upgrading Guide (v1.x → v2 / v3)](./upgrading.md) before updating packages. It covers breaking changes, security defaults, and the Umbraco 17 → 18 migration.
@@ -56,14 +56,14 @@ Scaffolds a complete working store mirroring [src/Merchello.Site](https://github
 === "Umbraco 17 LTS (v2.x)"
 
     ```bash
-    dotnet new install Umbraco.Community.Merchello.StarterSite::2.0.0
+    dotnet new install Umbraco.Community.Merchello.StarterSite@2.1.0
     dotnet new merchello-starter -n MyStore
     ```
 
 === "Umbraco 18 (v3.x)"
 
     ```bash
-    dotnet new install Umbraco.Community.Merchello.StarterSite::3.0.0
+    dotnet new install Umbraco.Community.Merchello.StarterSite@3.1.0
     dotnet new merchello-starter -n MyStore
     ```
 
@@ -172,6 +172,19 @@ await app.RunAsync();
 2. **Verify backoffice access:** The built-in **Administrators** group receives **Merchello** section access automatically on first run. For any other user groups (Editors, Store Managers, or API service users), go to **Settings > User Groups**, enable **Merchello** under **Allowed Sections**, and save.
 3. **Complete the Setup Wizard:** Open the **Merchello** section. Fresh installs start in **Simple Mode** (single-location streamlined UI) with a guided Setup Wizard and a Getting Started checklist on the Overview dashboard. You can switch to **Advanced Mode** (multi-warehouse, suppliers, 3PL fulfilment) anytime under **Merchello > Settings**.
 
+<div class="merch-gallery" markdown="1">
+<figure class="merch-shot" markdown="1">
+<div class="merch-shot__chrome">
+  <span class="merch-shot__dots"><span></span><span></span><span></span></span>
+  <span class="merch-shot__url">/umbraco/section/merchello/dashboard/overview</span>
+  <span class="merch-shot__zoom-hint">Click to zoom</span>
+</div>
+
+![Merchello First-Run Setup Wizard](../assets/screenshots/backoffice-setup-wizard.png){ loading=lazy }
+
+<figcaption><strong>First-Run Setup Wizard:</strong> Choose Simple Store or Multi-Warehouse / Enterprise mode, set region/currency, tax, and shipping, and optionally install sample store data.</figcaption>
+</figure>
+
 <figure class="merch-shot" markdown="1">
 <div class="merch-shot__chrome">
   <span class="merch-shot__dots"><span></span><span></span><span></span></span>
@@ -181,8 +194,9 @@ await app.RunAsync();
 
 ![Merchello Overview Dashboard and Getting Started Checklist](../assets/screenshots/backoffice-overview.png){ loading=lazy }
 
-<figcaption><strong>Merchello Overview Dashboard:</strong> Launch the Setup Wizard, track store readiness in the Getting Started checklist, and monitor monthly orders, revenue, products, and customers.</figcaption>
+<figcaption><strong>Merchello Overview Dashboard:</strong> Re-launch the Setup Wizard anytime, track store readiness in the Getting Started checklist, and monitor monthly orders, revenue, products, and customers.</figcaption>
 </figure>
+</div>
 
 4. **Import starter content (Starter Site template only):** Open **Settings > uSync** and run an import to load the sample document types, templates, and content tree (`Home`, `Clothing`, `Accessories`, `Bags & Totes`, `Digital Products`, `Basket`).
 5. **Install sample data (optional, dev only):** Check **Install sample store data** on Step 5 of the Setup Wizard, or open the **Merchello** root node (`Merchello > Settings`) and click **Install Sample Data**. The panel disappears automatically once seeding finishes (and skips safely if products already exist; see [Seed Data](./seed-data.md)). Seeded collections use deterministic IDs matching the Starter Site's uSync categories, so all category pages populate automatically.
