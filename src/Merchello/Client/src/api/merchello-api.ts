@@ -710,6 +710,25 @@ import type {
   StoreSetupStatusDto,
 } from '@setup/types/setup.types.js';
 
+// Import upgrade assistant types
+import type {
+  EncryptLegacySecretsResultDto,
+  FixSupplierSftpHostKeyDto,
+  FixWorldPayWebhookSecretDto,
+  GenerateDownloadSecretResultDto,
+  GrantUserGroupsAccessDto,
+  GrantUserGroupsAccessResultDto,
+  HandleLegacyUnpaidInvoicesDto,
+  HandleLegacyUnpaidInvoicesResultDto,
+  ImportAppSettingsDto,
+  ImportAppSettingsResultDto,
+  ProbeSftpFingerprintDto,
+  ProbeSftpFingerprintResultDto,
+  UpgradeAuditReportDto,
+  UpgradeStatusDto,
+  UpgradeUserGroupsResponseDto,
+} from '@upgrade/types/upgrade.types.js';
+
 // Import notifications discovery types (developer tools)
 import type { NotificationDiscoveryResultDto } from '@notifications/types/notifications.types.js';
 
@@ -1121,6 +1140,29 @@ export const MerchelloApi = {
   skipSetup: () => apiPost<StoreSettingsDto>('setup/skip'),
   setGettingStartedDismissed: (dismissed: boolean) =>
     apiPost<boolean>('setup/getting-started', { dismissed }),
+  // Upgrade Assistant (v1 -> v2)
+  getUpgradeStatus: () => apiGet<UpgradeStatusDto>('upgrade/status'),
+  runUpgradeAudit: () => apiGet<UpgradeAuditReportDto>('upgrade/audit'),
+  getUpgradeUserGroups: () => apiGet<UpgradeUserGroupsResponseDto>('upgrade/user-groups'),
+  grantUpgradeUserGroupsAccess: (request: GrantUserGroupsAccessDto) =>
+    apiPost<GrantUserGroupsAccessResultDto>('upgrade/user-groups/grant', request),
+  importUpgradeAppSettings: (request: ImportAppSettingsDto) =>
+    apiPost<ImportAppSettingsResultDto>('upgrade/settings/import', request),
+  encryptUpgradeLegacySecrets: () =>
+    apiPost<EncryptLegacySecretsResultDto>('upgrade/secrets/encrypt'),
+  handleUpgradeLegacyUnpaidInvoices: (request: HandleLegacyUnpaidInvoicesDto) =>
+    apiPost<HandleLegacyUnpaidInvoicesResultDto>('upgrade/unpaid-invoices/handle', request),
+  fixUpgradeWorldPayWebhookSecret: (request: FixWorldPayWebhookSecretDto) =>
+    apiPost<boolean>('upgrade/providers/worldpay-webhook-secret', request),
+  probeUpgradeSupplierSftpFingerprint: (request: ProbeSftpFingerprintDto) =>
+    apiPost<ProbeSftpFingerprintResultDto>('upgrade/providers/sftp-fingerprint/probe', request),
+  fixUpgradeSupplierSftpHostFingerprint: (request: FixSupplierSftpHostKeyDto) =>
+    apiPost<boolean>('upgrade/providers/sftp-fingerprint/save', request),
+  generateUpgradeDownloadSecret: () =>
+    apiPost<GenerateDownloadSecretResultDto>('upgrade/download-secret/generate'),
+  completeUpgrade: () => apiPost<UpgradeStatusDto>('upgrade/complete'),
+  setUpgradeDismissed: (dismissed: boolean) =>
+    apiPost<UpgradeStatusDto>('upgrade/dismiss', { dismissed }),
   getUcpFlowDiagnostics: () => apiGet<UcpFlowDiagnosticsDto>('ucp-test/diagnostics'),
   ucpTestManifest: (request: UcpTestManifestRequestDto) =>
     apiPost<UcpFlowStepResultDto>('ucp-test/manifest', request),

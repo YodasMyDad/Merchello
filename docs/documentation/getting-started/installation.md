@@ -47,7 +47,7 @@ Each Merchello major version targets one Umbraco CMS major release line. All 6 N
 | **`3.x`** | `[18.0.0, 19.0.0)` (Umbraco 18) | `[18.9.0, 19.0.0)` | `3.3.0` |
 
 !!! tip "Upgrading an existing v1.x store?"
-    Read the [Upgrading Guide (v1.x → v2 / v3)](./upgrading.md) before updating packages. It covers breaking changes, security defaults, and the Umbraco 17 → 18 migration.
+    Merchello automatically detects `v1.x` databases on first boot, pauses legacy unpaid-invoice expiration until confirmed, and launches the interactive **Backoffice Upgrade Assistant** with 1-click fixes for user groups, settings import, secret encryption, and providers. Run the pre-flight CLI scanner (`.\scripts\upgrade-v1-to-v2.ps1`) before building and see the [Upgrading Guide (v1.x → v2 / v3)](./upgrading.md).
 
 ## Option 1: Starter Site Template (New Projects)
 

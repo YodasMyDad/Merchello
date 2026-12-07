@@ -602,6 +602,10 @@ export function getChecklistTargetHref(target: string): string {
       return getProvidersViewHref("payments");
     case "products":
       return getProductsListHref();
+    case "suppliers":
+      return getSuppliersListHref();
+    case "webhooks":
+      return getWebhooksListHref();
     default:
       return `${MERCHELLO_SECTION_PATH}/dashboard/overview`;
   }

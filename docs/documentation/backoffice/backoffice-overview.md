@@ -36,6 +36,8 @@ Merchello registers a dedicated **Merchello** section inside the Umbraco 17 LTS 
 
 When an admin opens the Merchello section on a fresh store, Merchello presents the **Setup Wizard** (backed by `SetupApiController`) to configure store identity, store mode, currency, tax defaults, shipping origin/rates, and optional sample seed data. Skipping the wizard keeps a dismissible **Getting Started** checklist on the Overview dashboard.
 
+When upgrading an existing **Merchello v1.x** store to **v2.x**, `RunMerchMigration` automatically detects the prior v1 schema, preserves **Advanced Mode**, pauses `UnpaidInvoiceExpirationJob` for pre-upgrade unpaid invoices, and launches the 4-step **Upgrade Assistant** (backed by `UpgradeApiController`) so administrators can fix user group permissions, import `appsettings.json` store settings, encrypt legacy secrets, verify WorldPay/SFTP/webhook hardening, and inspect custom Razor checkout/email overrides. See the [Upgrading Guide](../getting-started/upgrading.md).
+
 Merchello adapts its backoffice navigation to two store modes (see [Store Settings & Modes](../store-configuration/store-settings.md)):
 
 - **Simple Mode:** Streamlined for single-origin stores; replaces Suppliers and Warehouses with a single **Shipping** tree node for managing shipping destinations and rates directly, and hides 3PL fulfilment complexity.

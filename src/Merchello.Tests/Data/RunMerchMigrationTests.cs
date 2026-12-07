@@ -1,5 +1,6 @@
 using Merchello.Core.Data.Handlers;
 using Merchello.Core.Data.Interfaces;
+using Merchello.Core.Upgrade.Services.Interfaces;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using Moq;
@@ -77,11 +78,56 @@ public class RunMerchMigrationTests
         migrationProvider.Verify(x => x.MigrateAsync(It.IsAny<CancellationToken>()), Times.Never);
     }
 
+    [Fact]
+    public async Task HandleAsync_WhenV1MigrationsPresentBeforeMigrate_RecordsV1UpgradeDetected()
+    {
+        var migrationProvider = CreateMigrationProvider(
+            "Microsoft.Data.Sqlite",
+            ["20260220140323_Initial", "20260310073228_AddAutoDiscountConfigToProductFeed"]);
+        var upgradeStateStore = new Mock<IUpgradeStateStore>();
+        var logger = new Mock<ILogger<RunMerchMigration>>();
+        var sut = CreateSut(
+            [migrationProvider.Object],
+            providerName: "Microsoft.Data.Sqlite",
+            runtimeLevel: RuntimeLevel.Run,
+            logger,
+            upgradeStateStore.Object);
+
+        await sut.HandleAsync(new UmbracoApplicationStartedNotification(false), CancellationToken.None);
+
+        upgradeStateStore.Verify(
+            x => x.RecordV1UpgradeDetected(It.Is<IReadOnlyList<string>>(m => m.Count == 2)),
+            Times.Once);
+        migrationProvider.Verify(x => x.MigrateAsync(It.IsAny<CancellationToken>()), Times.Once);
+    }
+
+    [Fact]
+    public async Task HandleAsync_WhenFreshInstallHasNoAppliedMigrations_DoesNotRecordV1Upgrade()
+    {
+        var migrationProvider = CreateMigrationProvider("Microsoft.Data.Sqlite", []);
+        var upgradeStateStore = new Mock<IUpgradeStateStore>();
+        var logger = new Mock<ILogger<RunMerchMigration>>();
+        var sut = CreateSut(
+            [migrationProvider.Object],
+            providerName: "Microsoft.Data.Sqlite",
+            runtimeLevel: RuntimeLevel.Run,
+            logger,
+            upgradeStateStore.Object);
+
+        await sut.HandleAsync(new UmbracoApplicationStartedNotification(false), CancellationToken.None);
+
+        upgradeStateStore.Verify(
+            x => x.RecordV1UpgradeDetected(It.IsAny<IReadOnlyList<string>>()),
+            Times.Never);
+        migrationProvider.Verify(x => x.MigrateAsync(It.IsAny<CancellationToken>()), Times.Once);
+    }
+
     private static RunMerchMigration CreateSut(
         IEnumerable<IMerchelloMigrationProvider> migrationProviders,
         string? providerName,
         RuntimeLevel runtimeLevel,
-        Mock<ILogger<RunMerchMigration>> logger)
+        Mock<ILogger<RunMerchMigration>> logger,
+        IUpgradeStateStore? upgradeStateStore = null)
     {
         var connectionStrings = Options.Create(new ConnectionStrings
         {
@@ -95,13 +141,18 @@ public class RunMerchMigrationTests
             migrationProviders,
             connectionStrings,
             runtimeState.Object,
-            logger.Object);
+            logger.Object,
+            upgradeStateStore);
     }
 
-    private static Mock<IMerchelloMigrationProvider> CreateMigrationProvider(string providerName)
+    private static Mock<IMerchelloMigrationProvider> CreateMigrationProvider(
+        string providerName,
+        IReadOnlyList<string>? appliedMigrations = null)
     {
         var provider = new Mock<IMerchelloMigrationProvider>();
         provider.SetupGet(x => x.ProviderName).Returns(providerName);
+        provider.Setup(x => x.GetAppliedMigrationsAsync(It.IsAny<CancellationToken>()))
+            .ReturnsAsync(appliedMigrations ?? []);
         provider.Setup(x => x.MigrateAsync(It.IsAny<CancellationToken>())).Returns(Task.CompletedTask);
         return provider;
     }

@@ -3,6 +3,7 @@ using Merchello.Core.Checkout.Models;
 using Merchello.Core.Settings.Services.Interfaces;
 using Merchello.Core.Shared.Services;
 using Merchello.Core.Shared.Services.Interfaces;
+using Merchello.Core.Upgrade.Services.Interfaces;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
@@ -22,9 +23,11 @@ public class UnpaidInvoiceExpirationJob(
     IOptions<CheckoutSettings> options,
     IRuntimeState runtimeState,
     ILogger<UnpaidInvoiceExpirationJob> logger,
-    IServerRoleAccessor? serverRoleAccessor = null) : BackgroundService
+    IServerRoleAccessor? serverRoleAccessor = null,
+    IUpgradeStateStore? upgradeStateStore = null) : BackgroundService
 {
     private readonly CheckoutSettings _settings = options.Value;
+    private bool _loggedUpgradePause;
 
     protected override Task ExecuteAsync(CancellationToken stoppingToken)
         => HostedServiceRuntimeGate.RunIsolatedAsync(ExecuteCoreAsync, stoppingToken);
@@ -59,6 +62,21 @@ public class UnpaidInvoiceExpirationJob(
                     await Task.Delay(TimeSpan.FromSeconds(5), stoppingToken);
                     continue;
                 }
+
+                if (upgradeStateStore?.IsLegacyUnpaidInvoiceExpirationPaused() == true)
+                {
+                    if (!_loggedUpgradePause)
+                    {
+                        logger.LogWarning(
+                            "UnpaidInvoiceExpirationJob is paused because a Merchello v1 -> v2 upgrade was detected. Confirm legacy unpaid checkout invoice handling in the Backoffice Upgrade Assistant to resume.");
+                        _loggedUpgradePause = true;
+                    }
+
+                    await Task.Delay(TimeSpan.FromMinutes(1), stoppingToken);
+                    continue;
+                }
+
+                _loggedUpgradePause = false;
 
                 var effectiveSettings = await GetEffectiveSettingsAsync(stoppingToken);
                 var checkInterval = TimeSpan.FromMinutes(Math.Max(5, effectiveSettings.UnpaidInvoiceExpirationIntervalMinutes));

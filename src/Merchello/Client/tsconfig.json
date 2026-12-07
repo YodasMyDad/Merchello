@@ -59,6 +59,7 @@
       "@suppliers/*": [ "src/suppliers/*" ],
       "@tax/*": [ "src/tax/*" ],
       "@tree/*": [ "src/tree/*" ],
+      "@upgrade/*": [ "src/upgrade/*" ],
       "@upsells/*": [ "src/upsells/*" ],
       "@warehouses/*": [ "src/warehouses/*" ],
       "@webhooks/*": [ "src/webhooks/*" ],

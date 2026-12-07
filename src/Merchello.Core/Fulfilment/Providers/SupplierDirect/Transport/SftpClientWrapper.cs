@@ -155,7 +155,7 @@ public sealed class SftpClientWrapper : IFtpClient
                CryptographicOperations.FixedTimeEquals(expectedMd5Bytes, md5Fingerprint);
     }
 
-    private static string FormatSha256Fingerprint(byte[]? hostKey)
+    internal static string FormatSha256Fingerprint(byte[]? hostKey)
     {
         if (hostKey == null || hostKey.Length == 0)
         {
@@ -164,6 +164,16 @@ public sealed class SftpClientWrapper : IFtpClient
 
         var hash = SHA256.HashData(hostKey);
         return $"SHA256:{Convert.ToBase64String(hash).TrimEnd('=')}";
+    }
+
+    internal static string FormatMd5Fingerprint(byte[]? md5Fingerprint)
+    {
+        if (md5Fingerprint == null || md5Fingerprint.Length == 0)
+        {
+            return "MD5:unknown";
+        }
+
+        return $"MD5:{string.Join(":", md5Fingerprint.Select(b => b.ToString("x2")))}";
     }
 
     /// <inheritdoc />

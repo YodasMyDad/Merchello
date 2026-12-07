@@ -113,7 +113,10 @@ using Merchello.Core.Tax.Services.Interfaces;
 using Merchello.Core.Upsells.Factories;
 using Merchello.Core.Upsells.Services;
 using Merchello.Core.Upsells.Services.Interfaces;
+using Merchello.Core.Upgrade.Services;
+using Merchello.Core.Upgrade.Services.Interfaces;
 using Merchello.Core.Warehouses.Factories;
+using Merchello.Upgrade;
 using Merchello.Core.Warehouses.Services;
 using Merchello.Core.Warehouses.Services.Interfaces;
 using Merchello.Core.Webhooks.Services;
@@ -407,6 +410,9 @@ internal static partial class MerchelloBuilderExtensions
         builder.Services.AddScoped<DbSeeder>();
         builder.Services.AddScoped<IMerchelloStoreSettingsService, MerchelloStoreSettingsService>();
         builder.Services.AddScoped<IStoreSetupService, StoreSetupService>();
+        builder.Services.AddSingleton<IUpgradeStateStore, UpgradeStateStore>();
+        builder.Services.AddScoped<IUpgradeEnvironmentInspector, WebUpgradeEnvironmentInspector>();
+        builder.Services.AddScoped<IUpgradeAssistantService, UpgradeAssistantService>();
         builder.Services.AddSingleton<ExtensionManager>();
         builder.Services.AddScoped<IMerchelloNotificationPublisher, MerchelloNotificationPublisher>();
 

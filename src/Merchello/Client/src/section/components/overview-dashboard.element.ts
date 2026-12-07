@@ -31,17 +31,22 @@ import type {
   OrderListItemDto,
 } from "@orders/types/order.types.js";
 import type { StoreSetupStatusDto } from "@setup/types/setup.types.js";
+import type { UpgradeStatusDto } from "@upgrade/types/upgrade.types.js";
 import "@orders/components/order-table.element.js";
 import "@setup/components/store-setup-wizard.element.js";
+import "@upgrade/components/upgrade-assistant.element.js";
 
 @customElement("merchello-overview-dashboard")
 export class MerchelloOverviewDashboardElement extends UmbElementMixin(LitElement) {
   @state() private _setupStatus: StoreSetupStatusDto | null = null;
+  @state() private _upgradeStatus: UpgradeStatusDto | null = null;
   @state() private _stats: DashboardStatsDto | null = null;
   @state() private _recentOrders: OrderListItemDto[] = [];
   @state() private _isLoading = true;
   @state() private _showWizardOverride = false;
+  @state() private _showUpgradeOverride = false;
   @state() private _isUpdatingChecklist = false;
+  @state() private _isUpdatingUpgradeBanner = false;
   @state() private _canReadOrders = false;
   @state() private _canReadStats = false;
   @state() private _canReadCatalog = false;
@@ -123,8 +128,18 @@ export class MerchelloOverviewDashboardElement extends UmbElementMixin(LitElemen
         this.#isApplyingOwnSettings = false;
       }
 
-      if (statusResult.data.setupCompleted) {
-        await this._loadDashboardMetrics();
+      const upgradePromise = this._canReadSettings
+        ? MerchelloApi.getUpgradeStatus()
+        : Promise.resolve({ data: undefined, error: undefined });
+
+      const [upgradeResult] = await Promise.all([
+        upgradePromise,
+        statusResult.data.setupCompleted ? this._loadDashboardMetrics() : Promise.resolve(),
+      ]);
+      if (!this.#isConnected) return;
+
+      if (upgradeResult.data) {
+        this._upgradeStatus = upgradeResult.data;
       }
     }
 
@@ -169,6 +184,36 @@ export class MerchelloOverviewDashboardElement extends UmbElementMixin(LitElemen
     this._showWizardOverride = false;
   }
 
+  private async _onUpgradeFinished(): Promise<void> {
+    this._showUpgradeOverride = false;
+    await this._loadAll();
+  }
+
+  private _onUpgradeClosed(): void {
+    this._showUpgradeOverride = false;
+    void this._refreshUpgradeStatusOnly();
+  }
+
+  private async _refreshUpgradeStatusOnly(): Promise<void> {
+    if (!this._canReadSettings) return;
+    const { data } = await MerchelloApi.getUpgradeStatus();
+    if (!this.#isConnected || !data) return;
+    this._upgradeStatus = data;
+  }
+
+  private async _dismissUpgradeBanner(): Promise<void> {
+    if (this._isUpdatingUpgradeBanner) return;
+    this._isUpdatingUpgradeBanner = true;
+
+    const { data, error } = await MerchelloApi.setUpgradeDismissed(true);
+    if (!this.#isConnected) return;
+    this._isUpdatingUpgradeBanner = false;
+
+    if (!error && data) {
+      this._upgradeStatus = data;
+    }
+  }
+
   private async _dismissChecklist(): Promise<void> {
     if (this._isUpdatingChecklist) return;
     this._isUpdatingChecklist = true;
@@ -186,6 +231,59 @@ export class MerchelloOverviewDashboardElement extends UmbElementMixin(LitElemen
     if (value > 0) return "positive";
     if (value < 0) return "negative";
     return "neutral";
+  }
+
+  private _renderUpgradeBannerCard() {
+    const upgrade = this._upgradeStatus;
+    if (!upgrade || !upgrade.shouldShowUpgradeBanner) {
+      return nothing;
+    }
+
+    return html`
+      <uui-box class="upgrade-banner-box">
+        <div slot="headline" class="checklist-header-left">
+          <umb-icon name="icon-wrench"></umb-icon>
+          <span>Merchello v1 → v2 Upgrade Assistant</span>
+          ${upgrade.blockerCount > 0
+            ? html`<span class="upgrade-pill blocker">${upgrade.blockerCount} blocker${upgrade.blockerCount === 1 ? "" : "s"}</span>`
+            : nothing}
+          ${upgrade.warningCount > 0
+            ? html`<span class="upgrade-pill warning">${upgrade.warningCount} warning${upgrade.warningCount === 1 ? "" : "s"}</span>`
+            : nothing}
+        </div>
+        <div slot="header-actions" class="checklist-header-actions">
+          <uui-button
+            look="primary"
+            compact
+            label="Open Upgrade Assistant"
+            @click=${() => {
+              this._showUpgradeOverride = true;
+            }}>
+            Open Upgrade Assistant
+          </uui-button>
+          ${this._canWriteSettings && !upgrade.upgradeDismissed
+            ? html`
+                <uui-button
+                  look="default"
+                  compact
+                  label="Dismiss upgrade reminder"
+                  ?disabled=${this._isUpdatingUpgradeBanner}
+                  @click=${this._dismissUpgradeBanner}>
+                  Dismiss
+                </uui-button>
+              `
+            : nothing}
+        </div>
+        <p class="upgrade-banner-copy">
+          ${upgrade.legacyUnpaidInvoiceExpirationPaused
+            ? "Automatic unpaid checkout invoice expiration is paused until you review pre-upgrade invoices. "
+            : ""}
+          ${upgrade.passedCount} of ${upgrade.totalChecks} v2 readiness checks passed${upgrade.autoFixableCount > 0
+            ? ` (${upgrade.autoFixableCount} can be fixed in 1 click inside the assistant).`
+            : "."}
+        </p>
+      </uui-box>
+    `;
   }
 
   private _renderGettingStartedCard() {
@@ -272,6 +370,21 @@ export class MerchelloOverviewDashboardElement extends UmbElementMixin(LitElemen
       `;
     }
 
+    if (
+      this._upgradeStatus &&
+      this._canReadSettings &&
+      ((this._upgradeStatus.shouldShowUpgradeWizard && this._canWriteSettings) || this._showUpgradeOverride)
+    ) {
+      return html`
+        <merchello-upgrade-assistant
+          ?allowClose=${this._showUpgradeOverride || !this._upgradeStatus.shouldShowUpgradeWizard}
+          @upgrade-completed=${this._onUpgradeFinished}
+          @upgrade-deferred=${this._onUpgradeFinished}
+          @upgrade-closed=${this._onUpgradeClosed}>
+        </merchello-upgrade-assistant>
+      `;
+    }
+
     if (this._setupStatus && this._canWriteSettings && (!this._setupStatus.setupCompleted || this._showWizardOverride)) {
       return html`
         <merchello-store-setup-wizard
@@ -300,6 +413,19 @@ export class MerchelloOverviewDashboardElement extends UmbElementMixin(LitElemen
               </uui-tag>
             </div>
             <div class="overview-actions">
+              ${this._canReadSettings &&
+              (this._upgradeStatus?.isV1UpgradeDetected || (this._upgradeStatus?.blockerCount ?? 0) > 0)
+                ? html`
+                    <uui-button
+                      look="secondary"
+                      label="Open v1 to v2 Upgrade Assistant"
+                      @click=${() => {
+                        this._showUpgradeOverride = true;
+                      }}>
+                      Upgrade Assistant
+                    </uui-button>
+                  `
+                : nothing}
               ${this._canReadSettings
                 ? html`
                     <uui-button look="secondary" label="Store Settings" href=${getStoreSettingsHref()}>
@@ -316,6 +442,8 @@ export class MerchelloOverviewDashboardElement extends UmbElementMixin(LitElemen
                 : nothing}
             </div>
           </div>
+
+          ${this._canReadSettings ? this._renderUpgradeBannerCard() : nothing}
 
           ${this._canReadSettings ? this._renderGettingStartedCard() : nothing}
 
@@ -510,6 +638,31 @@ export class MerchelloOverviewDashboardElement extends UmbElementMixin(LitElemen
       font-size: var(--uui-type-small-size);
       color: var(--uui-color-text-alt);
       margin-top: 2px;
+    }
+
+    .upgrade-banner-copy {
+      margin: 0;
+      color: var(--uui-color-text-alt);
+      font-size: var(--uui-type-small-size);
+    }
+
+    .upgrade-pill {
+      display: inline-flex;
+      align-items: center;
+      padding: 2px 8px;
+      border-radius: 999px;
+      font-size: 0.75rem;
+      font-weight: 600;
+    }
+
+    .upgrade-pill.blocker {
+      background: var(--uui-color-danger);
+      color: var(--uui-color-danger-contrast);
+    }
+
+    .upgrade-pill.warning {
+      background: var(--merchello-color-warning-status-background, #8a6500);
+      color: #fff;
     }
 
     .stats-grid {

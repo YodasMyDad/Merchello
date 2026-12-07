@@ -18,6 +18,32 @@ public class SqliteMigrationProvider(
 {
     public string ProviderName => "Microsoft.Data.Sqlite";
 
+    public async Task<IReadOnlyList<string>> GetAppliedMigrationsAsync(CancellationToken cancellationToken = default)
+    {
+        try
+        {
+            var optionsBuilder = new DbContextOptionsBuilder<MerchelloDbContext>();
+            optionsBuilder.UseSqlite(
+                connectionStrings.Value.ConnectionString,
+                x => x.MigrationsAssembly(GetType().Assembly.FullName));
+
+            await using var context = new MerchelloDbContext(optionsBuilder.Options);
+            var merchelloMigrations = context.Database
+                .GetMigrations()
+                .ToHashSet(StringComparer.OrdinalIgnoreCase);
+
+            var applied = await context.Database.GetAppliedMigrationsAsync(cancellationToken);
+            return applied
+                .Where(merchelloMigrations.Contains)
+                .ToList();
+        }
+        catch (Exception ex)
+        {
+            logger.LogDebug(ex, "Could not inspect applied SQLite Merchello migrations before migrating.");
+            return [];
+        }
+    }
+
     public async Task MigrateAsync(CancellationToken cancellationToken = default)
     {
         // Create a DbContext with the correct MigrationsAssembly setting

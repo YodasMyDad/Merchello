@@ -25,6 +25,7 @@ All checks run from the **Health Checks** dashboard in the Merchello backoffice 
 | Alias | Name | Sort | Failure Status | What It Checks |
 | --- | --- | ---: | --- | --- |
 | `store-configuration-readiness` | Store Configuration & Go-Live Readiness | `50` | `Error` / `Warning` | Missing/short `DownloadTokenSecret` with digital products (`Error`), `InstallSeedData` enabled outside Development (`Warning`), enabled non-manual payment providers in Test Mode outside Development (`Warning`), and redundant merchant settings in `appsettings.json` once DB store settings exist (`Warning`) |
+| `v1-upgrade-readiness` | v1 to v2 Upgrade Readiness | `60` | `Error` / `Warning` | Audits v1 → v2 breaking changes (non-Admin section permissions, plaintext secrets, paused/legacy unpaid invoices, WorldPay/Stripe/Mollie/Braintree/SFTP hardening, outbound webhooks, Data Protection, and custom `Views/Checkout` / `Views/Emails` overrides) and links to the Upgrade Assistant |
 | `products-missing-warehouses` | Products Missing Warehouses | `100` | `Error` | Physical products (`!IsDigitalProduct`) with no warehouse assigned |
 | `unpublished-products` | Unpublished Products | `200` | `Warning` | Products/variants where `!AvailableForPurchase \|\| !CanPurchase` (links directly to the variant) |
 | `products-missing-images` | Products Missing Images | `300` | `Warning` | Product roots with no `RootImages` and no variant `Images` |
@@ -125,7 +126,7 @@ public class ProductsWithoutDescriptionHealthCheck(
 | `src/Merchello.Core/HealthChecks/Interfaces/IHealthCheck.cs` | Health check contract |
 | `src/Merchello.Core/HealthChecks/Models/` | `HealthCheckMetadata`, `HealthCheckResult`, `HealthCheckDetailPage`, `HealthCheckDetailItem`, `HealthCheckStatus` |
 | `src/Merchello.Core/HealthChecks/Services/HealthCheckService.cs` | Discovers and runs checks via `ExtensionManager` |
-| `src/Merchello.Core/HealthChecks/BuiltIn/` | 5 built-in configuration & catalog health checks |
+| `src/Merchello.Core/HealthChecks/BuiltIn/` | 6 built-in configuration, upgrade readiness, and catalog health checks |
 | `src/Merchello/Controllers/HealthChecksApiController.cs` | Admin API (`/umbraco/api/v1/health-checks`) |
 
 ## Related Topics
