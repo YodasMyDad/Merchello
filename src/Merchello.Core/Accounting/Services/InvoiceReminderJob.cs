@@ -1,6 +1,7 @@
 using Merchello.Core.Accounting.Services.Interfaces;
 using Merchello.Core.Settings.Services.Interfaces;
 using Merchello.Core.Shared.Services;
+using Merchello.Core.Shared.Services.Interfaces;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
@@ -15,6 +16,7 @@ namespace Merchello.Core.Accounting.Services;
 /// </summary>
 public class InvoiceReminderJob(
     IServiceScopeFactory serviceScopeFactory,
+    ISeedDataInstallationState seedDataInstallationState,
     IOptions<InvoiceReminderSettings> settings,
     IRuntimeState runtimeState,
     ILogger<InvoiceReminderJob> logger) : BackgroundService
@@ -50,6 +52,12 @@ public class InvoiceReminderJob(
 
         while (!stoppingToken.IsCancellationRequested)
         {
+            if (seedDataInstallationState.IsInstalling)
+            {
+                await Task.Delay(TimeSpan.FromSeconds(5), stoppingToken);
+                continue;
+            }
+
             var effectiveSettings = await GetEffectiveSettingsAsync(stoppingToken);
             var checkInterval = TimeSpan.FromHours(Math.Max(1, effectiveSettings.CheckIntervalHours));
 

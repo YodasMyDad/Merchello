@@ -1,5 +1,6 @@
 using Merchello.Core.Data;
 using Merchello.Core.Shared.Services;
+using Merchello.Core.Shared.Services.Interfaces;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
@@ -16,6 +17,7 @@ namespace Merchello.Core.Fulfilment.Services;
 /// </summary>
 public class FulfilmentCleanupJob(
     IServiceScopeFactory serviceScopeFactory,
+    ISeedDataInstallationState seedDataInstallationState,
     IOptions<FulfilmentSettings> settings,
     IRuntimeState runtimeState,
     ILogger<FulfilmentCleanupJob> logger) : BackgroundService
@@ -74,11 +76,14 @@ public class FulfilmentCleanupJob(
 
             try
             {
-                await HostedServiceRuntimeGate.ExecuteWithSqliteLockRetryAsync(
-                    () => CleanupOldLogsAsync(stoppingToken),
-                    logger,
-                    "fulfilment log cleanup",
-                    stoppingToken);
+                if (!seedDataInstallationState.IsInstalling)
+                {
+                    await HostedServiceRuntimeGate.ExecuteWithSqliteLockRetryAsync(
+                        () => CleanupOldLogsAsync(stoppingToken),
+                        logger,
+                        "fulfilment log cleanup",
+                        stoppingToken);
+                }
             }
             catch (Exception ex) when (IsDatabaseNotReadyException(ex))
             {

@@ -2,6 +2,7 @@ using Merchello.AI.Constants;
 using Merchello.AI.Security;
 using Merchello.Core.Products.Services.Interfaces;
 using Merchello.Core.Settings.Services.Interfaces;
+using Microsoft.Extensions.DependencyInjection;
 using Umbraco.AI.Core.Tools;
 
 namespace Merchello.AI.Tools;
@@ -15,9 +16,7 @@ namespace Merchello.AI.Tools;
     ScopeId = MerchelloAIConstants.ToolScopes.CatalogRead,
     Tags = ["merchello", "products", "catalog", "variants"])]
 public sealed class GetProductTool(
-    IMerchelloAIToolAuthorizer authorizer,
-    IProductService productService,
-    IMerchelloStoreSettingsService storeSettingsService) : AIToolBase<GetProductArgs>
+    IServiceScopeFactory serviceScopeFactory) : AIToolBase<GetProductArgs>
 {
     public override string Description =>
         "Gets complete details for a Merchello product by ProductRootId, including description, SEO metadata, product options, add-ons, variants, prices, stock status, and custom Element Type properties.";
@@ -29,6 +28,8 @@ public sealed class GetProductTool(
         GetProductArgs args,
         CancellationToken cancellationToken = default)
     {
+        using var scope = serviceScopeFactory.CreateScope();
+        var authorizer = scope.ServiceProvider.GetRequiredService<IMerchelloAIToolAuthorizer>();
         if (!authorizer.CanAccessMerchello())
         {
             return MerchelloAIToolResults.Unauthorized();
@@ -38,6 +39,9 @@ public sealed class GetProductTool(
         {
             return MerchelloAIToolResults.InvalidArgument("productRootId must be a valid non-empty GUID.");
         }
+
+        var productService = scope.ServiceProvider.GetRequiredService<IProductService>();
+        var storeSettingsService = scope.ServiceProvider.GetRequiredService<IMerchelloStoreSettingsService>();
 
         var product = await productService.GetProductRootWithDetails(args.ProductRootId, cancellationToken);
         if (product is null)

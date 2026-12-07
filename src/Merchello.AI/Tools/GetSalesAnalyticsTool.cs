@@ -3,6 +3,7 @@ using Merchello.AI.Constants;
 using Merchello.AI.Security;
 using Merchello.Core.Reporting.Services.Interfaces;
 using Merchello.Core.Settings.Services.Interfaces;
+using Microsoft.Extensions.DependencyInjection;
 using Umbraco.AI.Core.Tools;
 
 namespace Merchello.AI.Tools;
@@ -16,9 +17,7 @@ namespace Merchello.AI.Tools;
     ScopeId = MerchelloAIConstants.ToolScopes.AnalyticsRead,
     Tags = ["merchello", "analytics", "sales", "revenue", "reporting"])]
 public sealed class GetSalesAnalyticsTool(
-    IMerchelloAIToolAuthorizer authorizer,
-    IReportingService reportingService,
-    IMerchelloStoreSettingsService storeSettingsService) : AIToolBase<GetSalesAnalyticsArgs>
+    IServiceScopeFactory serviceScopeFactory) : AIToolBase<GetSalesAnalyticsArgs>
 {
     public override string Description =>
         "Gets Merchello store sales analytics for a date range, including gross sales, net sales, discounts, returns, shipping charges, taxes, gross profit, order volume, fulfillment counts, returning customer rate, and period-over-period percentage changes.";
@@ -38,6 +37,8 @@ public sealed class GetSalesAnalyticsTool(
         GetSalesAnalyticsArgs args,
         CancellationToken cancellationToken = default)
     {
+        using var scope = serviceScopeFactory.CreateScope();
+        var authorizer = scope.ServiceProvider.GetRequiredService<IMerchelloAIToolAuthorizer>();
         if (!authorizer.CanAccessMerchello())
         {
             return MerchelloAIToolResults.Unauthorized();
@@ -76,6 +77,9 @@ public sealed class GetSalesAnalyticsTool(
         {
             return MerchelloAIToolResults.InvalidArgument("startDate must be earlier than or equal to endDate.");
         }
+
+        var storeSettingsService = scope.ServiceProvider.GetRequiredService<IMerchelloStoreSettingsService>();
+        var reportingService = scope.ServiceProvider.GetRequiredService<IReportingService>();
 
         var runtime = await storeSettingsService.GetRuntimeSettingsAsync(cancellationToken);
         var summary = await reportingService.GetAnalyticsSummaryAsync(startDate, endDate, cancellationToken);

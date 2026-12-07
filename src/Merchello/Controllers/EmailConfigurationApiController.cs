@@ -23,8 +23,8 @@ public class EmailConfigurationApiController(
     /// Get all email configurations with optional filtering.
     /// </summary>
     [HttpGet("emails")]
-    [ProducesResponseType<PaginatedList<EmailConfigurationDto>>(StatusCodes.Status200OK)]
-    public async Task<PaginatedList<EmailConfigurationDto>> GetConfigurations(
+    [ProducesResponseType<EmailConfigurationPageDto>(StatusCodes.Status200OK)]
+    public async Task<EmailConfigurationPageDto> GetConfigurations(
         [FromQuery] string? topic,
         [FromQuery] string? category,
         [FromQuery] bool? enabled,
@@ -48,7 +48,7 @@ public class EmailConfigurationApiController(
         }, ct);
 
         var items = result.Items.Select(MapToDto);
-        return new PaginatedList<EmailConfigurationDto>(items, result.TotalItems, result.PageIndex, pageSize);
+        return new EmailConfigurationPageDto(items, result.TotalItems, result.PageIndex, pageSize);
     }
 
     /// <summary>

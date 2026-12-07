@@ -3,6 +3,7 @@ using Merchello.AI.Security;
 using Merchello.Core.Accounting.Services.Interfaces;
 using Merchello.Core.Payments.Services.Interfaces;
 using Merchello.Core.Payments.Services.Parameters;
+using Microsoft.Extensions.DependencyInjection;
 using Umbraco.AI.Core.Tools;
 
 namespace Merchello.AI.Tools;
@@ -16,9 +17,7 @@ namespace Merchello.AI.Tools;
     ScopeId = MerchelloAIConstants.ToolScopes.OrdersRead,
     Tags = ["merchello", "orders", "invoices", "fulfilment"])]
 public sealed class GetOrderTool(
-    IMerchelloAIToolAuthorizer authorizer,
-    IInvoiceService invoiceService,
-    IPaymentService paymentService) : AIToolBase<GetOrderArgs>
+    IServiceScopeFactory serviceScopeFactory) : AIToolBase<GetOrderArgs>
 {
     public override string Description =>
         "Gets full details for a Merchello invoice by InvoiceId, including financial totals, payment status, customer shipping/billing destinations, fulfillment orders, line items, and shipment tracking.";
@@ -30,6 +29,8 @@ public sealed class GetOrderTool(
         GetOrderArgs args,
         CancellationToken cancellationToken = default)
     {
+        using var scope = serviceScopeFactory.CreateScope();
+        var authorizer = scope.ServiceProvider.GetRequiredService<IMerchelloAIToolAuthorizer>();
         if (!authorizer.CanAccessMerchello())
         {
             return MerchelloAIToolResults.Unauthorized();
@@ -39,6 +40,9 @@ public sealed class GetOrderTool(
         {
             return MerchelloAIToolResults.InvalidArgument("invoiceId must be a valid non-empty GUID.");
         }
+
+        var invoiceService = scope.ServiceProvider.GetRequiredService<IInvoiceService>();
+        var paymentService = scope.ServiceProvider.GetRequiredService<IPaymentService>();
 
         var invoice = await invoiceService.GetInvoiceAsync(args.InvoiceId, cancellationToken);
         if (invoice is null)

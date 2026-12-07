@@ -3,6 +3,7 @@ using Merchello.AI.EntityAdapters;
 using Merchello.Core;
 using Merchello.Core.Products.Models;
 using Merchello.Core.Products.Services.Interfaces;
+using Microsoft.Extensions.DependencyInjection;
 using Moq;
 using Shouldly;
 using Umbraco.AI.Core.EntityAdapter;
@@ -24,7 +25,16 @@ public class MerchelloAIEntityAdaptersTests
                 new ProductType { Id = Guid.NewGuid(), Name = "Invalid", Alias = "" }
             ]);
 
-        var adapter = new MerchelloProductEntityAdapter(productTypeService.Object);
+        var services = new ServiceCollection();
+        services.AddScoped(_ => productTypeService.Object);
+        services.AddSingleton<MerchelloProductEntityAdapter>();
+
+        using var provider = services.BuildServiceProvider(new ServiceProviderOptions
+        {
+            ValidateScopes = true,
+            ValidateOnBuild = true
+        });
+        var adapter = provider.GetRequiredService<MerchelloProductEntityAdapter>();
 
         adapter.EntityType.ShouldBe(Constants.EntityTypes.Products);
         adapter.HasSubTypes.ShouldBeTrue();

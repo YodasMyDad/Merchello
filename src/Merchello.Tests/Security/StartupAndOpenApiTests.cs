@@ -79,4 +79,30 @@ public class StartupAndOpenApiTests
         adapterBuilder.Has<MerchelloEmailEntityAdapter>().ShouldBeTrue();
         adapterBuilder.Has<MerchelloUpsellEntityAdapter>().ShouldBeTrue();
     }
+    [Fact]
+    public void BackofficeControllers_DoNotExposeClosedGenericPaginatedListResponsesThatCollideInOpenApi()
+    {
+        var controllers = typeof(MerchelloApiControllerBase).Assembly
+            .GetTypes()
+            .Where(t => !t.IsAbstract && typeof(MerchelloApiControllerBase).IsAssignableFrom(t))
+            .ToList();
+
+        var collidingResponseTypes = new List<string>();
+        foreach (var controller in controllers)
+        {
+            foreach (var method in controller.GetMethods(BindingFlags.Public | BindingFlags.Instance | BindingFlags.DeclaredOnly))
+            {
+                foreach (var attr in method.GetCustomAttributes<ProducesResponseTypeAttribute>())
+                {
+                    if (attr.Type is { IsGenericType: true } type &&
+                        type.GetGenericTypeDefinition() == typeof(Merchello.Core.Shared.Models.PaginatedList<>))
+                    {
+                        collidingResponseTypes.Add($"{controller.Name}.{method.Name} -> {type.Name}");
+                    }
+                }
+            }
+        }
+
+        collidingResponseTypes.ShouldBeEmpty();
+    }
 }

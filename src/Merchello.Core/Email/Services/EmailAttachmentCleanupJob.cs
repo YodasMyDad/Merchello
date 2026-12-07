@@ -1,5 +1,6 @@
 using Merchello.Core.Email.Services.Interfaces;
 using Merchello.Core.Shared.Services;
+using Merchello.Core.Shared.Services.Interfaces;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
@@ -14,6 +15,7 @@ namespace Merchello.Core.Email.Services;
 /// </summary>
 public class EmailAttachmentCleanupJob(
     IServiceScopeFactory serviceScopeFactory,
+    ISeedDataInstallationState seedDataInstallationState,
     IOptions<EmailSettings> settings,
     IRuntimeState runtimeState,
     ILogger<EmailAttachmentCleanupJob> logger) : BackgroundService
@@ -73,7 +75,10 @@ public class EmailAttachmentCleanupJob(
 
             try
             {
-                await CleanupOrphanedAttachmentsAsync(stoppingToken);
+                if (!seedDataInstallationState.IsInstalling)
+                {
+                    await CleanupOrphanedAttachmentsAsync(stoppingToken);
+                }
             }
             catch (Exception ex)
             {

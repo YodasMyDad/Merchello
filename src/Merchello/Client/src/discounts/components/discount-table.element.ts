@@ -140,7 +140,6 @@ export class MerchelloDiscountTableElement extends UmbElementMixin(LitElement) {
             ? html`
                 <uui-table-head-cell class="checkbox-col">
                   <uui-checkbox
-                    label="Select all discounts"
                     aria-label="Select all discounts"
                     @change=${this._handleSelectAll}
                     .checked=${allSelected}
@@ -169,7 +168,6 @@ export class MerchelloDiscountTableElement extends UmbElementMixin(LitElement) {
                 ? html`
                     <uui-table-cell class="checkbox-col">
                       <uui-checkbox
-                        label="Select discount ${discount.name || discount.id}"
                         aria-label="Select discount ${discount.name || discount.id}"
                         .checked=${this.selectedIds.includes(discount.id)}
                         @change=${(e: Event) => this._handleSelectDiscount(discount.id, e)}

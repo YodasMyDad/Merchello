@@ -907,7 +907,7 @@ export class MerchelloProductDetailElement extends UmbElementMixin(LitElement) {
     const selectedViewAlias = this._formData.viewAlias ?? "";
 
     return [
-      { name: "", value: "", selected: selectedViewAlias === "" },
+      { name: "Default (auto)", value: "", selected: selectedViewAlias === "" },
       ...this._productViews.map((view) => ({
         name: view.alias,
         value: view.alias,

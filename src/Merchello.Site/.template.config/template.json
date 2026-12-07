@@ -56,12 +56,6 @@
         "fallback": 5001
       },
       "replaces": "44371"
-    },
-    "IncludeActionExamples": {
-      "type": "parameter",
-      "dataType": "bool",
-      "defaultValue": "false",
-      "description": "Include reference to Merchello.ActionExamples project (dev only)"
     }
   },
   "sources": [
@@ -82,6 +76,7 @@
             "**/umbraco/Data/*.sqlite.db-shm",
             "**/umbraco/Data/*.sqlite.db-wal",
             "**/umbraco/Logs/**",
+            "**/umbraco/models/ood.flag",
             "**/wwwroot/media/**",
             "**/App_Data/**"
           ]

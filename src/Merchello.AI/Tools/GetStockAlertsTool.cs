@@ -1,6 +1,7 @@
 using Merchello.AI.Constants;
 using Merchello.AI.Security;
 using Merchello.Core.Warehouses.Services.Interfaces;
+using Microsoft.Extensions.DependencyInjection;
 using Umbraco.AI.Core.Tools;
 
 namespace Merchello.AI.Tools;
@@ -14,8 +15,7 @@ namespace Merchello.AI.Tools;
     ScopeId = MerchelloAIConstants.ToolScopes.CatalogRead,
     Tags = ["merchello", "inventory", "stock", "warehouses"])]
 public sealed class GetStockAlertsTool(
-    IMerchelloAIToolAuthorizer authorizer,
-    IWarehouseService warehouseService) : AIToolBase<GetStockAlertsArgs>
+    IServiceScopeFactory serviceScopeFactory) : AIToolBase<GetStockAlertsArgs>
 {
     public override string Description =>
         "Gets Merchello low-stock and out-of-stock inventory alerts across all warehouses or a specific warehouse, including available stock, reserved stock, and reorder points.";
@@ -29,11 +29,14 @@ public sealed class GetStockAlertsTool(
         GetStockAlertsArgs args,
         CancellationToken cancellationToken = default)
     {
+        using var scope = serviceScopeFactory.CreateScope();
+        var authorizer = scope.ServiceProvider.GetRequiredService<IMerchelloAIToolAuthorizer>();
         if (!authorizer.CanAccessMerchello())
         {
             return MerchelloAIToolResults.Unauthorized();
         }
 
+        var warehouseService = scope.ServiceProvider.GetRequiredService<IWarehouseService>();
         var limit = Math.Clamp(args.Limit, 1, 100);
         var items = await warehouseService.GetLowStockProducts(args.WarehouseId, cancellationToken);
 

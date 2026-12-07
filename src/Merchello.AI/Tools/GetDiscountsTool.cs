@@ -5,6 +5,7 @@ using Merchello.Core.Discounts.Services.Interfaces;
 using Merchello.Core.Discounts.Services.Parameters;
 using Merchello.Core.Settings.Services.Interfaces;
 using Merchello.Core.Shared.Models;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
 using Umbraco.AI.Core.Tools;
 
@@ -19,10 +20,7 @@ namespace Merchello.AI.Tools;
     ScopeId = MerchelloAIConstants.ToolScopes.DiscountsRead,
     Tags = ["merchello", "discounts", "promotions", "vouchers"])]
 public sealed class GetDiscountsTool(
-    IMerchelloAIToolAuthorizer authorizer,
-    IDiscountService discountService,
-    IOptions<MerchelloSettings>? merchelloSettings = null,
-    IMerchelloStoreSettingsService? storeSettingsService = null) : AIToolBase<GetDiscountsArgs>
+    IServiceScopeFactory serviceScopeFactory) : AIToolBase<GetDiscountsArgs>
 {
     public override string Description =>
         "Lists Merchello discounts and voucher codes with optional search and status filtering (Draft, Active, Scheduled, Expired, Disabled).";
@@ -36,6 +34,8 @@ public sealed class GetDiscountsTool(
         GetDiscountsArgs args,
         CancellationToken cancellationToken = default)
     {
+        using var scope = serviceScopeFactory.CreateScope();
+        var authorizer = scope.ServiceProvider.GetRequiredService<IMerchelloAIToolAuthorizer>();
         if (!authorizer.CanAccessMerchello())
         {
             return MerchelloAIToolResults.Unauthorized();
@@ -55,6 +55,10 @@ public sealed class GetDiscountsTool(
 
         var page = Math.Max(1, args.Page);
         var pageSize = Math.Clamp(args.PageSize, 1, 50);
+
+        var discountService = scope.ServiceProvider.GetRequiredService<IDiscountService>();
+        var storeSettingsService = scope.ServiceProvider.GetService<IMerchelloStoreSettingsService>();
+        var merchelloSettings = scope.ServiceProvider.GetService<IOptions<MerchelloSettings>>();
 
         var result = await discountService.QueryAsync(
             new DiscountQueryParameters

@@ -37,7 +37,17 @@ public class ProductSyncWorkerJob(
             "ProductSyncWorkerJob started (interval: {IntervalSeconds}s)",
             Math.Max(2, _settings.WorkerIntervalSeconds));
 
+        try
+        {
+            await Task.Delay(_initialDelay, stoppingToken);
+        }
+        catch (OperationCanceledException)
+        {
+            return;
+        }
+
         // Recover any runs left in Running state from a prior unexpected host shutdown/crash
+        // Runs after initial delay so EF Core migrations have completed on first install.
         try
         {
             if (!seedDataInstallationState.IsInstalling)
@@ -62,15 +72,6 @@ public class ProductSyncWorkerJob(
         catch (Exception ex)
         {
             logger.LogError(ex, "Error while recovering stale product sync runs on startup.");
-        }
-
-        try
-        {
-            await Task.Delay(_initialDelay, stoppingToken);
-        }
-        catch (OperationCanceledException)
-        {
-            return;
         }
 
         var interval = TimeSpan.FromSeconds(Math.Max(2, _settings.WorkerIntervalSeconds));

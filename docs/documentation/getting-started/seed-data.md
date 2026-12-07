@@ -62,8 +62,8 @@ Set `InstallSeedData` to `false` (the default) to hide the panel. Essential item
 To run the seeder:
 
 1. Open the **Merchello** section in the Umbraco backoffice and choose your desired **Store Mode** (**Simple** or **Advanced**; see below).
-2. Click the **Merchello** root node and click **Install Sample Data** (calls `POST /umbraco/api/v1/seed-data/install`; status checked via `GET /umbraco/api/v1/seed-data/status`).
-3. Wait for completion (a few seconds in Simple Mode; up to ~1 minute in Advanced Mode). The panel disappears automatically once seeding succeeds.
+2. Either enable **Install sample store data** on Step 5 of the first-run **Setup Wizard**, or open the **Merchello** root node (**Store Settings**) and click **Install Sample Data** (calls `POST /umbraco/api/v1/seed-data/install`; status checked via `GET /umbraco/api/v1/seed-data/status`).
+3. Wait for completion (a few seconds in Simple Mode; up to ~1 minute in Advanced Mode). The panel disappears automatically once seeding succeeds. Seeded collections use deterministic IDs matching the Starter Site's uSync category nodes (`Clothing`, `Accessories`, `Bags & Totes`, `Digital Products`).
 
 Even when `InstallSeedData` is `true`, seeding **never runs automatically at startup**. It only runs when you trigger it manually.
 

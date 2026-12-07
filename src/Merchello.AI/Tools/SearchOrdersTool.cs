@@ -5,6 +5,7 @@ using Merchello.Core.Accounting.Services.Interfaces;
 using Merchello.Core.Accounting.Services.Parameters;
 using Merchello.Core.Payments.Services.Interfaces;
 using Merchello.Core.Payments.Services.Parameters;
+using Microsoft.Extensions.DependencyInjection;
 using Umbraco.AI.Core.Tools;
 
 namespace Merchello.AI.Tools;
@@ -18,9 +19,7 @@ namespace Merchello.AI.Tools;
     ScopeId = MerchelloAIConstants.ToolScopes.OrdersRead,
     Tags = ["merchello", "orders", "invoices", "search"])]
 public sealed class SearchOrdersTool(
-    IMerchelloAIToolAuthorizer authorizer,
-    IInvoiceService invoiceService,
-    IPaymentService paymentService) : AIToolBase<SearchOrdersArgs>
+    IServiceScopeFactory serviceScopeFactory) : AIToolBase<SearchOrdersArgs>
 {
     public override string Description =>
         "Searches Merchello invoices and orders by invoice number, customer, payment status, fulfillment status, source, or date range. Returns invoice totals, payment status, fulfillment summary, and order counts.";
@@ -34,6 +33,8 @@ public sealed class SearchOrdersTool(
         SearchOrdersArgs args,
         CancellationToken cancellationToken = default)
     {
+        using var scope = serviceScopeFactory.CreateScope();
+        var authorizer = scope.ServiceProvider.GetRequiredService<IMerchelloAIToolAuthorizer>();
         if (!authorizer.CanAccessMerchello())
         {
             return MerchelloAIToolResults.Unauthorized();
@@ -84,6 +85,9 @@ public sealed class SearchOrdersTool(
 
             dateTo = parsedTo;
         }
+
+        var invoiceService = scope.ServiceProvider.GetRequiredService<IInvoiceService>();
+        var paymentService = scope.ServiceProvider.GetRequiredService<IPaymentService>();
 
         var page = Math.Max(1, args.Page);
         var pageSize = Math.Clamp(args.PageSize, 1, 50);

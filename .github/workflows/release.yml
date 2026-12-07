@@ -160,6 +160,7 @@ jobs:
             --exclude='umbraco/Data/*.sqlite.db-shm' \
             --exclude='umbraco/Data/*.sqlite.db-wal' \
             --exclude='umbraco/Logs/' \
+            --exclude='umbraco/models/ood.flag' \
             --exclude='wwwroot/media/' \
             --exclude='App_Data/' \
             --exclude='.gitignore' \
@@ -186,15 +187,23 @@ jobs:
           # Strip Windows carriage returns so sed patterns match reliably
           sed -i 's/\r$//' "${PROJECT_DIR}/Merchello.Site.Web.csproj"
 
-          # Replace ProjectReference with PackageReference
+          # Replace ProjectReference with PackageReference and strip dev-only ActionExamples reference
           sed -i 's|<ProjectReference Include="\.\.\\Merchello\\Merchello\.csproj"\s*/>|<PackageReference Include="Umbraco.Community.Merchello" Version="'"${VERSION}"'" />|' \
             "${PROJECT_DIR}/Merchello.Site.Web.csproj"
+          perl -0777 -i -pe 's|\n[ \t]*<!--#if \(IncludeActionExamples\) -->.*?<!--#endif -->||sg' \
+            "${PROJECT_DIR}/Merchello.Site.Web.csproj"
+          sed -i '/Merchello\.ActionExamples\.csproj/d' \
+            "${PROJECT_DIR}/Merchello.Site.Web.csproj"
 
-          # Verify replacement succeeded
+          # Verify replacement succeeded and no ProjectReference remains
           if grep -q "Umbraco.Community.Merchello" "${PROJECT_DIR}/Merchello.Site.Web.csproj"; then
-            echo "âœ“ PackageReference to Umbraco.Community.Merchello added"
+            echo "✓ PackageReference to Umbraco.Community.Merchello added"
           else
             echo "ERROR: Failed to add PackageReference to Umbraco.Community.Merchello"
+            exit 1
+          fi
+          if grep -q "ProjectReference" "${PROJECT_DIR}/Merchello.Site.Web.csproj"; then
+            echo "ERROR: ProjectReference still present in Merchello.Site.Web.csproj"
             exit 1
           fi
 
@@ -251,7 +260,7 @@ jobs:
               echo "ERROR: Expected package ${pkg_id}.${VERSION}.nupkg was not found."
               exit 1
             fi
-            echo "âœ“ Found ${pkg_id}.${VERSION}.nupkg"
+            echo "✓ Found ${pkg_id}.${VERSION}.nupkg"
           done
 
       - name: NuGet login (Trusted Publishing)
