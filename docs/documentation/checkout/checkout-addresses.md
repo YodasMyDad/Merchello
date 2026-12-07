@@ -8,7 +8,7 @@ Captures customer email, billing/shipping addresses, marketing opt-in, and optio
 
 Source: [CheckoutApiController.cs](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello/Controllers/CheckoutApiController.cs) · [ICheckoutService.cs](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Checkout/Services/Interfaces/ICheckoutService.cs) · [ICheckoutValidator.cs](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Checkout/Services/Interfaces/ICheckoutValidator.cs)
 
-## Saving Addresses — `POST /api/merchello/checkout/addresses`
+## Saving Addresses (`POST /api/merchello/checkout/addresses`)
 
 ```json
 {
@@ -66,11 +66,11 @@ Shipping lists are restricted to warehouse service regions; billing lists return
 
 | Method | Endpoint | Rate Limit | Response / Payload |
 |--------|----------|------------|--------------------|
-| `GET` | `/api/merchello/checkout/shipping/countries` | — | `CountryDto[]` (warehouse-serviceable) |
-| `GET` | `/api/merchello/checkout/shipping/regions/{countryCode}` | — | `RegionDto[]` (warehouse-serviceable) |
-| `GET` | `/api/merchello/checkout/billing/countries` | — | `CountryDto[]` (all countries) |
-| `GET` | `/api/merchello/checkout/billing/regions/{countryCode}` | — | `RegionDto[]` (all regions) |
-| `GET` | `/api/merchello/checkout/address-lookup/config` | — | `AddressLookupClientConfigDto` |
+| `GET` | `/api/merchello/checkout/shipping/countries` | - | `CountryDto[]` (warehouse-serviceable) |
+| `GET` | `/api/merchello/checkout/shipping/regions/{countryCode}` | - | `RegionDto[]` (warehouse-serviceable) |
+| `GET` | `/api/merchello/checkout/billing/countries` | - | `CountryDto[]` (all countries) |
+| `GET` | `/api/merchello/checkout/billing/regions/{countryCode}` | - | `RegionDto[]` (all regions) |
+| `GET` | `/api/merchello/checkout/address-lookup/config` | - | `AddressLookupClientConfigDto` |
 | `POST` | `/api/merchello/checkout/address-lookup/suggestions` | 30/min/IP (`429`) | `{ "query", "countryCode", "limit", "sessionId"? }` → `{ "success", "suggestions": [{ "id", "label", "description" }] }` |
 | `POST` | `/api/merchello/checkout/address-lookup/resolve` | 20/min/IP (`429`) | `{ "id", "countryCode", "sessionId"? }` → `{ "success", "address": { "company", "addressOne", "addressTwo", "townCity", "countyState", "regionCode", "postalCode", "country", "countryCode" } }` |
 

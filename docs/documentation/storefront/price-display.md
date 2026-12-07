@@ -11,16 +11,28 @@ Product prices in Merchello's database are always stored as **net amounts in you
 
 ## The Display Pipeline
 
-```text
-Net Price (store currency)
-  → Apply tax (if DisplayPricesIncTax = true)
-  → Multiply by StorefrontDisplayContext.ExchangeRate (store → customer)
-  → Round via ICurrencyService.Round()
-  → Format with CurrencySymbol and DecimalPlaces
+```mermaid
+flowchart LR
+    Net["Net Price<br/>(Store Currency)"] --> Tax["Apply Tax Rate<br/>(if DisplayPricesIncTax)"]
+    Tax --> FX["Multiply by ExchangeRate<br/>(Store → Customer)"]
+    FX --> Round["ICurrencyService.Round()"]
+    Round --> Fmt["Format with Symbol<br/>&amp; DecimalPlaces"]
 ```
 
-!!! note "Default value on fresh installs"
-    On fresh installs, Backoffice Store Settings (`MerchelloStore`) defaults **`DisplayPricesIncTax = true`**, which overrides the `appsettings.json` fallback of `false` at runtime via `IMerchelloStoreSettingsService`. You can toggle this anytime under **Merchello → Settings** (see [Store Settings](../store-configuration/store-settings.md)).
+<figure class="merch-shot" markdown="1">
+<div class="merch-shot__chrome">
+  <span class="merch-shot__dots"><span></span><span></span><span></span></span>
+  <span class="merch-shot__url">/</span>
+  <span class="merch-shot__zoom-hint">Click to zoom</span>
+</div>
+
+![Tax-Inclusive Multi-Currency Product Cards](../assets/screenshots/storefront-home.png){ loading=lazy }
+
+<figcaption><strong>Storefront Price Display:</strong> Header country/currency switcher paired with real-time tax-inclusive pricing (<code>$23.99 inc. 20.0% VAT</code>) computed via <code>StorefrontDisplayContext</code>.</figcaption>
+</figure>
+
+!!! note "Configuring tax-inclusive display"
+    `DisplayPricesIncTax` defaults to `false` (net pricing) and is configured automatically during the first-run Setup Wizard based on your store's country preset (for example, `true` for UK/EU/AU/NZ and `false` for US/CA). You can toggle it anytime under **Merchello → Settings** (see [Store Settings](../store-configuration/store-settings.md)).
 
 ## Rendering Prices in Razor
 
@@ -62,8 +74,8 @@ var formattedPrice = $"{displayContext.CurrencySymbol}{displayPrice.ToString($"N
 
 | Setting | Price Shown | Typical Use |
 |---------|-------------|-------------|
-| `DisplayPricesIncTax = true` *(DB default)* | Gross price including VAT/GST | B2C UK, EU, AU/NZ storefronts |
-| `DisplayPricesIncTax = false` | Net price (tax added at checkout) | B2B, US/Canada storefronts |
+| `DisplayPricesIncTax = true` | Gross price including VAT/GST | B2C UK, EU, AU/NZ storefronts (auto-selected by Setup Wizard) |
+| `DisplayPricesIncTax = false` *(default)* | Net price (tax added at checkout) | B2B, US/Canada storefronts |
 
 Show a clear tax cue next to the price when VAT/GST is included:
 
@@ -127,14 +139,14 @@ function formatPrice(amount, currencyCode, locale = navigator.language) {
 - **Umbraco Backoffice UI TypeScript extensions only:** Import `formatCurrency` / `formatNumber` from `@shared/utils/formatting.js` (not available on the public storefront).
 
 !!! warning "Avoid JavaScript `.toFixed()`"
-    Never use `.toFixed(2)` for currency formatting — it breaks zero-decimal (JPY) and three-decimal (BHD) currencies, drops locale separators, and exposes floating-point rounding quirks.
+    Never use `.toFixed(2)` for currency formatting. It breaks zero-decimal (JPY) and three-decimal (BHD) currencies, drops locale separators, and exposes floating-point rounding quirks.
 
 ## Stock Count Display
 
-Whether to expose exact numeric stock counts is controlled by `ShowStockLevels` (default **`true`** in Backoffice Store Settings on fresh installs, `false` fallback in `appsettings.json`) and returned on `ProductLocationAvailability.ShowStockLevels` rather than `StorefrontDisplayContext`. See [Product Availability](./product-availability.md).
+Whether to expose exact numeric stock counts is controlled by `ShowStockLevels` (defaults to **`false`** across Backoffice Store Settings and code) and returned on `ProductLocationAvailability.ShowStockLevels` rather than `StorefrontDisplayContext`. See [Product Availability](./product-availability.md).
 
 ## Next Steps
 
-- [Product Availability](./product-availability.md) — show accurate, region-aware stock badges
-- [Basket Service (C#)](../shopping/basket-service.md) — calculate cart totals and discounts server-side
-- [Multi-Currency Overview](../multi-currency/multi-currency-overview.md) — exchange rate providers and invoice rate locking
+- [Product Availability](./product-availability.md): show accurate, region-aware stock badges
+- [Basket Service (C#)](../shopping/basket-service.md): calculate cart totals and discounts server-side
+- [Multi-Currency Overview](../multi-currency/multi-currency-overview.md): exchange rate providers and invoice rate locking

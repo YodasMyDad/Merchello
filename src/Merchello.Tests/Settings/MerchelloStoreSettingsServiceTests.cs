@@ -9,6 +9,8 @@ using Merchello.Core.Data;
 using Merchello.Core.Email;
 using Merchello.Core.Locality.Models;
 using Merchello.Core.Products.Models;
+using Merchello.Core.Products.Services.Parameters;
+using Merchello.Core.Protocols.Models;
 using Merchello.Core.Settings.Dtos;
 using Merchello.Core.Settings.Models;
 using Merchello.Core.Settings.Services;
@@ -413,6 +415,260 @@ public class MerchelloStoreSettingsServiceTests : IDisposable
         runtime.Merchello.StoreCurrencyCode.ShouldBe("GBP");
         runtime.Merchello.DefaultShippingCountry.ShouldBe("GB");
         runtime.Merchello.DisplayPricesIncTax.ShouldBeTrue();
+    }
+
+    [Fact]
+    public void UnifiedDefaults_MatchAcrossOptionsEntityAndDtos()
+    {
+        var merchelloSettings = new MerchelloSettings();
+        var storeEntity = new MerchelloStore();
+        var checkoutOptions = new CheckoutSettings();
+        var storeCheckout = new MerchelloStoreCheckoutSettings();
+        var configDto = new StoreConfigurationDto();
+        var storeSettingsDto = new StoreSettingsDto();
+        var queryParams = new ProductQueryParameters();
+
+        merchelloSettings.DisplayPricesIncTax.ShouldBeFalse();
+        storeEntity.DisplayPricesIncTax.ShouldBeFalse();
+        configDto.Store.DisplayPricesIncTax.ShouldBeFalse();
+
+        merchelloSettings.ShowStockLevels.ShouldBeFalse();
+        storeEntity.ShowStockLevels.ShouldBeFalse();
+        configDto.Store.ShowStockLevels.ShouldBeFalse();
+
+        merchelloSettings.LowStockThreshold.ShouldBe(5);
+        storeEntity.LowStockThreshold.ShouldBe(5);
+        configDto.Store.LowStockThreshold.ShouldBe(5);
+        storeSettingsDto.LowStockThreshold.ShouldBe(5);
+        queryParams.LowStockThreshold.ShouldBe(5);
+
+        (checkoutOptions.OrderTerms?.ShowCheckbox ?? false).ShouldBeFalse();
+        (checkoutOptions.OrderTerms?.CheckboxRequired ?? false).ShouldBeFalse();
+        storeCheckout.OrderTerms.ShowCheckbox.ShouldBeFalse();
+        storeCheckout.OrderTerms.CheckboxRequired.ShouldBeFalse();
+        configDto.Checkout.OrderTerms.ShouldNotBeNull();
+        configDto.Checkout.OrderTerms!.ShowCheckbox.ShouldBeFalse();
+        configDto.Checkout.OrderTerms.CheckboxRequired.ShouldBeFalse();
+
+        storeEntity.StoreName.ShouldBeEmpty();
+        storeEntity.StoreAddress.ShouldBeEmpty();
+        (configDto.Store.Name ?? string.Empty).ShouldBeEmpty();
+        (configDto.Store.Address ?? string.Empty).ShouldBeEmpty();
+    }
+
+    [Fact]
+    public async Task GetRuntimeSettings_WhenNoDbRowExists_BootstrapsFromAppSettings_AndDbTakesPrecedenceOnceSaved()
+    {
+        var mediaUrlResolverMock = new Mock<IMediaUrlResolver>();
+        var customMerchelloOptions = new MerchelloSettings
+        {
+            StoreCurrencyCode = "EUR",
+            DefaultShippingCountry = "DE",
+            DisplayPricesIncTax = true,
+            ShowStockLevels = true,
+            LowStockThreshold = 12,
+            Store = new StoreSettings { Name = "Legacy Config Store", Email = "legacy@example.com" }
+        };
+        var serviceWithLegacyOptions = new MerchelloStoreSettingsService(
+            CreateScopeProvider(_db),
+            _cacheServiceMock.Object,
+            CreateOptionsMonitor(customMerchelloOptions),
+            CreateOptionsMonitor(new CheckoutSettings()),
+            CreateOptionsMonitor(new AbandonedCheckoutSettings()),
+            CreateOptionsMonitor(new InvoiceReminderSettings()),
+            CreateOptionsMonitor(new EmailSettings()),
+            new Mock<IHttpContextAccessor>().Object,
+            mediaUrlResolverMock.Object,
+            new Mock<ILogger<MerchelloStoreSettingsService>>().Object,
+            CreateOptionsMonitor(new ProtocolSettings()));
+
+        // Before DB row exists, appsettings values bootstrap runtime settings
+        var beforeSave = await serviceWithLegacyOptions.GetRuntimeSettingsAsync(CancellationToken.None);
+        beforeSave.Merchello.StoreCurrencyCode.ShouldBe("EUR");
+        beforeSave.Merchello.DefaultShippingCountry.ShouldBe("DE");
+        beforeSave.Merchello.DisplayPricesIncTax.ShouldBeTrue();
+        beforeSave.Merchello.ShowStockLevels.ShouldBeTrue();
+        beforeSave.Merchello.LowStockThreshold.ShouldBe(12);
+        beforeSave.Merchello.Store.Name.ShouldBe("Legacy Config Store");
+
+        // Once saved in Backoffice (DB), DB values are authoritative over appsettings
+        var saveResult = await serviceWithLegacyOptions.SaveStoreConfigurationAsync(new StoreConfigurationDto
+        {
+            Store = new StoreConfigurationStorePanelDto
+            {
+                Name = "Backoffice Store",
+                StoreCurrencyCode = "GBP",
+                DefaultShippingCountry = "GB",
+                DisplayPricesIncTax = false,
+                ShowStockLevels = false,
+                LowStockThreshold = 3
+            }
+        }, CancellationToken.None);
+
+        saveResult.Success.ShouldBeTrue();
+        var afterSave = await serviceWithLegacyOptions.GetRuntimeSettingsAsync(CancellationToken.None);
+        afterSave.Merchello.StoreCurrencyCode.ShouldBe("GBP");
+        afterSave.Merchello.DefaultShippingCountry.ShouldBe("GB");
+        afterSave.Merchello.DisplayPricesIncTax.ShouldBeFalse();
+        afterSave.Merchello.ShowStockLevels.ShouldBeFalse();
+        afterSave.Merchello.LowStockThreshold.ShouldBe(3);
+        afterSave.Merchello.Store.Name.ShouldBe("Backoffice Store");
+    }
+
+    [Fact]
+    public async Task GetStoreConfiguration_DoesNotBakeHttpContextHostIntoWebsiteUrl_WhileRuntimeFallsBack()
+    {
+        var httpContext = new DefaultHttpContext();
+        httpContext.Request.Scheme = "https";
+        httpContext.Request.Host = new HostString("localhost", 44321);
+        var httpContextAccessorMock = new Mock<IHttpContextAccessor>();
+        httpContextAccessorMock.Setup(x => x.HttpContext).Returns(httpContext);
+
+        var serviceWithHttp = new MerchelloStoreSettingsService(
+            CreateScopeProvider(_db),
+            _cacheServiceMock.Object,
+            CreateOptionsMonitor(new MerchelloSettings()),
+            CreateOptionsMonitor(new CheckoutSettings()),
+            CreateOptionsMonitor(new AbandonedCheckoutSettings()),
+            CreateOptionsMonitor(new InvoiceReminderSettings()),
+            CreateOptionsMonitor(new EmailSettings()),
+            httpContextAccessorMock.Object,
+            new Mock<IMediaUrlResolver>().Object,
+            new Mock<ILogger<MerchelloStoreSettingsService>>().Object,
+            CreateOptionsMonitor(new ProtocolSettings()));
+
+        var editableDto = await serviceWithHttp.GetStoreConfigurationAsync(CancellationToken.None);
+        editableDto.Store.WebsiteUrl.ShouldBeNullOrEmpty();
+
+        var runtime = await serviceWithHttp.GetRuntimeSettingsAsync(CancellationToken.None);
+        runtime.Merchello.Store.WebsiteUrl.ShouldBe("https://localhost:44321");
+    }
+
+    [Fact]
+    public async Task SaveStoreConfiguration_PreservesCheckoutInfraOptions_AndAllowsClearingCountryNameAndAddress()
+    {
+        var serviceWithZeroExpiration = new MerchelloStoreSettingsService(
+            CreateScopeProvider(_db),
+            _cacheServiceMock.Object,
+            CreateOptionsMonitor(new MerchelloSettings()),
+            CreateOptionsMonitor(new CheckoutSettings
+            {
+                UnpaidInvoiceExpirationHours = 0,
+                UnpaidInvoiceExpirationIntervalMinutes = 15
+            }),
+            CreateOptionsMonitor(new AbandonedCheckoutSettings()),
+            CreateOptionsMonitor(new InvoiceReminderSettings()),
+            CreateOptionsMonitor(new EmailSettings()),
+            new Mock<IHttpContextAccessor>().Object,
+            new Mock<IMediaUrlResolver>().Object,
+            new Mock<ILogger<MerchelloStoreSettingsService>>().Object,
+            CreateOptionsMonitor(new ProtocolSettings()));
+
+        // Save non-empty values first
+        await serviceWithZeroExpiration.SaveStoreConfigurationAsync(new StoreConfigurationDto
+        {
+            Store = new StoreConfigurationStorePanelDto
+            {
+                Name = "Initial Name",
+                Address = "10 Main St",
+                DefaultShippingCountry = "GB"
+            }
+        }, CancellationToken.None);
+
+        // Now explicitly clear Name, Address, DefaultShippingCountry
+        var cleared = await serviceWithZeroExpiration.SaveStoreConfigurationAsync(new StoreConfigurationDto
+        {
+            Store = new StoreConfigurationStorePanelDto
+            {
+                Name = "",
+                Address = "",
+                DefaultShippingCountry = ""
+            }
+        }, CancellationToken.None);
+
+        cleared.Success.ShouldBeTrue();
+        cleared.ResultObject!.Store.Name.ShouldBeEmpty();
+        cleared.ResultObject.Store.Address.ShouldBeEmpty();
+        cleared.ResultObject.Store.DefaultShippingCountry.ShouldBeNull();
+
+        var runtime = await serviceWithZeroExpiration.GetRuntimeSettingsAsync(CancellationToken.None);
+        runtime.Merchello.Store.Name.ShouldBeEmpty();
+        runtime.Merchello.Store.Address.ShouldBeEmpty();
+        runtime.Merchello.DefaultShippingCountry.ShouldBeNull();
+        runtime.Checkout.UnpaidInvoiceExpirationHours.ShouldBe(0);
+        runtime.Checkout.UnpaidInvoiceExpirationIntervalMinutes.ShouldBe(15);
+    }
+
+    [Fact]
+    public async Task SaveStoreConfiguration_SyncsPolicyUrlsWithUcp_AndPopulatesRuntimeProtocols()
+    {
+        var result = await _service.SaveStoreConfigurationAsync(new StoreConfigurationDto
+        {
+            Policies = new StoreConfigurationPoliciesDto
+            {
+                TermsUrl = "https://shop.example/terms",
+                PrivacyUrl = "https://shop.example/privacy"
+            },
+            Ucp = new StoreConfigurationUcpDto
+            {
+                WebhookTimeoutSeconds = 45,
+                CapabilityCart = true,
+                CapabilityCatalogSearch = true,
+                ExtensionBuyerConsent = true
+            }
+        }, CancellationToken.None);
+
+        result.Success.ShouldBeTrue();
+        result.ResultObject!.Policies.TermsUrl.ShouldBe("https://shop.example/terms");
+        result.ResultObject.Policies.PrivacyUrl.ShouldBe("https://shop.example/privacy");
+        result.ResultObject.Ucp.TermsUrl.ShouldBe("https://shop.example/terms");
+        result.ResultObject.Ucp.PrivacyUrl.ShouldBe("https://shop.example/privacy");
+        result.ResultObject.Ucp.CapabilityCart.ShouldBe(true);
+        result.ResultObject.Ucp.CapabilityCatalogSearch.ShouldBe(true);
+        result.ResultObject.Ucp.ExtensionBuyerConsent.ShouldBe(true);
+
+        var runtime = await _service.GetRuntimeSettingsAsync(CancellationToken.None);
+        runtime.Merchello.Store.TermsUrl.ShouldBe("https://shop.example/terms");
+        runtime.Merchello.Store.PrivacyUrl.ShouldBe("https://shop.example/privacy");
+        runtime.Protocols.Ucp.WebhookTimeoutSeconds.ShouldBe(45);
+        runtime.Protocols.Ucp.Capabilities.Cart.ShouldBeTrue();
+        runtime.Protocols.Ucp.Capabilities.CatalogSearch.ShouldBeTrue();
+        runtime.Protocols.Ucp.Extensions.BuyerConsent.ShouldBeTrue();
+    }
+
+    [Fact]
+    public async Task SwitchStoreMode_ToSimpleWithZeroWarehouses_ClearsStaleDefaultWarehouseId()
+    {
+        var staleWarehouseId = Guid.NewGuid();
+        await _service.ApplySetupStateAsync(new ApplyStoreSetupParameters
+        {
+            StoreMode = StoreMode.Advanced,
+            DefaultWarehouseId = staleWarehouseId,
+            StoreName = "Warehouse Shop",
+            StoreCurrencyCode = "USD"
+        }, CancellationToken.None);
+
+        var switchResult = await _service.SwitchStoreModeAsync(StoreMode.Simple, CancellationToken.None);
+        switchResult.Success.ShouldBeTrue();
+        switchResult.ResultObject!.Store.DefaultWarehouseId.ShouldBeNull();
+    }
+
+    [Fact]
+    public async Task SetGettingStartedDismissed_PreservesAutoDetectedAdvancedMode_ForExistingMultiWarehouseStore()
+    {
+        _db.Warehouses.AddRange(
+            new Warehouse { Name = "WH A", Code = "WHA", DateCreated = DateTime.UtcNow.AddMinutes(-2) },
+            new Warehouse { Name = "WH B", Code = "WHB", DateCreated = DateTime.UtcNow.AddMinutes(-1) });
+        await _db.SaveChangesAsync();
+        _db.ChangeTracker.Clear();
+
+        var dismissResult = await _service.SetGettingStartedDismissedAsync(true, CancellationToken.None);
+        dismissResult.Success.ShouldBeTrue();
+
+        var runtime = await _service.GetRuntimeSettingsAsync(CancellationToken.None);
+        runtime.GettingStartedDismissed.ShouldBeTrue();
+        runtime.StoreMode.ShouldBe(StoreMode.Advanced);
+        runtime.SetupCompleted.ShouldBeTrue();
     }
 
     public void Dispose()

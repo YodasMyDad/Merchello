@@ -4,7 +4,7 @@ description: Enable card and wallet vaulting, build a My Account Add Card flow, 
 
 # Saved Payment Methods (Vaulting)
 
-Saved payment methods vault card and wallet credentials directly at the payment provider — Merchello stores only provider tokens and safe display metadata (provider alias, card brand, last 4 digits, expiry, display label, and customer consent fields), never raw card numbers or CVVs.
+Saved payment methods vault card and wallet credentials directly at the payment provider: Merchello stores only provider tokens and safe display metadata (provider alias, card brand, last 4 digits, expiry, display label, and customer consent fields), never raw card numbers or CVVs.
 
 Service interface: [`ISavedPaymentMethodService.cs`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Payments/Services/Interfaces/ISavedPaymentMethodService.cs).
 
@@ -123,13 +123,13 @@ Returns `{ "success": true, "paymentMethod": StorefrontSavedMethodDto }`.
 }
 ```
 
-Checkout verifies member authentication (`401`), method ownership (`403`), invoice ownership (`403`), and card expiry (`400`), charges the provider, and records the `Payment` with `IdempotencyKey`.
+`invoiceId` is **optional**: omit it (or pass `null`) and Merchello validates the active basket, checkout session, and stock and automatically creates or reuses an unpaid invoice in a single call. Checkout verifies member authentication (`401`), method ownership (`403`), invoice ownership (`403`), and card expiry (`400`), charges the provider, records the `Payment` with `IdempotencyKey`, and returns `ProcessPaymentResultDto` (including `hasPostPurchaseOffers` for SPA post-purchase routing).
 
 ## API Endpoints
 
 ### Storefront API (`/api/merchello/storefront/payment-methods`)
 
-All routes require member authentication (`401` if anonymous) and enforce ownership against the signed-in customer. See also [Storefront API](../api/storefront-api.md#saved-payment-methods).
+All routes are included in the `merchello-storefront` OpenAPI document, require member authentication (`401` JSON if anonymous; pass `credentials: "include"` from browser/SPA clients), and enforce ownership against the signed-in customer. See also [Storefront API](../api/storefront-api.md#saved-payment-methods).
 
 | Endpoint | Purpose |
 |----------|---------|
@@ -203,7 +203,7 @@ var result = await savedPaymentMethodService.ChargeAsync(
 ```
 
 !!! warning "Direct caller responsibilities"
-    `ISavedPaymentMethodService.ChargeAsync()` charges the provider and returns `CrudResult<PaymentResult>` — it does **not** verify `savedMethod.CustomerId == invoice.CustomerId` or persist the `Payment` row. Direct callers (outside checkout) must verify customer ownership first and call `IPaymentService.RecordPaymentAsync()` after a successful charge.
+    `ISavedPaymentMethodService.ChargeAsync()` charges the provider and returns `CrudResult<PaymentResult>`. It does **not** verify `savedMethod.CustomerId == invoice.CustomerId` or persist the `Payment` row. Direct callers (outside checkout) must verify customer ownership first and call `IPaymentService.RecordPaymentAsync()` after a successful charge.
 
 ## Security
 
@@ -215,6 +215,6 @@ var result = await savedPaymentMethodService.ChargeAsync(
 
 ## Next Steps
 
-- [Payment System Overview](payment-system-overview.md) — checkout payment lifecycle and idempotency
-- [Built-in Payment Providers](payment-providers.md) — configuring Stripe, PayPal, and Braintree
-- [Storefront API](../api/storefront-api.md#saved-payment-methods) — full endpoint request/response reference
+- [Payment System Overview](payment-system-overview.md): checkout payment lifecycle and idempotency
+- [Built-in Payment Providers](payment-providers.md): configuring Stripe, PayPal, and Braintree
+- [Storefront API](../api/storefront-api.md#saved-payment-methods): full endpoint request/response reference

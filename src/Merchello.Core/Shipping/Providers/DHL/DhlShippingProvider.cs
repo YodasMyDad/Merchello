@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Text.Json;
 using Merchello.Core.ExchangeRates.Services.Interfaces;
 using Merchello.Core.Locality.Models;
+using Merchello.Core.Settings.Services.Interfaces;
 using Merchello.Core.Shared.Models;
 using Merchello.Core.Shared.Providers;
 using Merchello.Core.Shared.Services.Interfaces;
@@ -18,7 +19,8 @@ public class DhlShippingProvider(
     IOptions<MerchelloSettings> settings,
     IExchangeRateCache exchangeRateCache,
     ICurrencyService currencyService,
-    IHttpClientFactory? httpClientFactory = null) : ShippingProviderBase(currencyService), IDisposable
+    IHttpClientFactory? httpClientFactory = null,
+    IMerchelloStoreSettingsService? storeSettingsService = null) : ShippingProviderBase(currencyService), IDisposable
 {
     private const decimal DefaultPackageDimensionCm = 10m;
     private const decimal MinPackageWeightKg = 0.1m;
@@ -29,6 +31,7 @@ public class DhlShippingProvider(
     private readonly IExchangeRateCache _exchangeRateCache = exchangeRateCache;
     private readonly ICurrencyService _currencyService = currencyService;
     private readonly IHttpClientFactory? _httpClientFactory = httpClientFactory;
+    private readonly IMerchelloStoreSettingsService? _storeSettingsService = storeSettingsService;
     private readonly Lock _clientLock = new();
 
     private volatile DhlApiClient? _apiClient;
@@ -118,7 +121,8 @@ public class DhlShippingProvider(
                 Key = "apiKey",
                 Label = "API Key",
                 Description = "Your DHL Express MyDHL API Key",
-                FieldType = ConfigurationFieldType.Text,
+                FieldType = ConfigurationFieldType.Password,
+                IsSensitive = true,
                 IsRequired = true,
                 Placeholder = "apK..."
             },
@@ -314,10 +318,14 @@ public class DhlShippingProvider(
 
         try
         {
+            var storeCurrency = _storeSettingsService != null
+                ? (await _storeSettingsService.GetRuntimeSettingsAsync(cancellationToken)).Merchello.StoreCurrencyCode
+                : _settings.StoreCurrencyCode;
+
             var requestCurrency = !string.IsNullOrWhiteSpace(request.CurrencyCode)
                 ? request.CurrencyCode.Trim().ToUpperInvariant()
-                : (!string.IsNullOrWhiteSpace(_settings.StoreCurrencyCode)
-                    ? _settings.StoreCurrencyCode.Trim().ToUpperInvariant()
+                : (!string.IsNullOrWhiteSpace(storeCurrency)
+                    ? storeCurrency.Trim().ToUpperInvariant()
                     : "USD");
 
             List<string> errors = [];

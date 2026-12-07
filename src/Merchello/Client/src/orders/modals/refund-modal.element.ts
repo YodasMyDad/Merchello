@@ -392,15 +392,15 @@ export class MerchelloRefundModalElement extends UmbModalBaseElement<
                         <p class="field-description">
                           ${this._canRefundViaProvider
                             ? this._isManualRefund
-                              ? html`Records a ledger-only manual refund — no money will be transferred via ${payment.paymentProviderAlias}.`
+                              ? html`Records a ledger-only manual refund. No money will be transferred via ${payment.paymentProviderAlias}.`
                               : html`Refunds ${formatCurrency(Math.max(0, this._amount), payment.currencyCode, payment.currencySymbol)} directly via ${payment.paymentProviderAlias}.`
-                            : html`Records a manual refund only — you must process the actual refund directly with ${payment.paymentProviderAlias}.`}
+                            : html`Records a manual refund only. You must process the actual refund directly with ${payment.paymentProviderAlias}.`}
                         </p>
                       </div>
                     `
                   : html`
                       <p class="manual-only-note">
-                        Records a ledger-only manual refund — no automatic funds transfer is triggered.
+                        Records a ledger-only manual refund. No automatic funds transfer is triggered.
                       </p>
                     `}
               </form>

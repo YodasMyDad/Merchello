@@ -32,6 +32,12 @@ public class CaptureWidgetOrderResultDto
     public string? RedirectUrl { get; set; }
 
     /// <summary>
+    /// Whether post-purchase upsell offers are active for this invoice.
+    /// Enables headless/SPA clients to route to post-purchase without parsing RedirectUrl.
+    /// </summary>
+    public bool HasPostPurchaseOffers { get; set; }
+
+    /// <summary>
     /// Whether a payment method was saved after capture.
     /// </summary>
     public bool PaymentMethodSaved { get; set; }

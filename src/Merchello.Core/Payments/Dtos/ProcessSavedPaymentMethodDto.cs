@@ -6,9 +6,10 @@ namespace Merchello.Core.Payments.Dtos;
 public class ProcessSavedPaymentMethodDto
 {
     /// <summary>
-    /// The invoice ID to process payment for.
+    /// Optional invoice ID to process payment for.
+    /// When omitted or empty, Merchello creates or reuses an unpaid invoice from the active basket and checkout session.
     /// </summary>
-    public required Guid InvoiceId { get; set; }
+    public Guid? InvoiceId { get; set; }
 
     /// <summary>
     /// The saved payment method ID to use.

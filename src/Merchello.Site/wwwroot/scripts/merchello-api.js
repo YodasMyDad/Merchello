@@ -25,6 +25,10 @@
  * @property {number} itemCount
  * @property {number} total
  * @property {string} formattedTotal
+ * @property {number} displayTotal
+ * @property {string} formattedDisplayTotal
+ * @property {string} displayCurrencyCode
+ * @property {string} displayCurrencySymbol
  */
 
 /**
@@ -34,6 +38,10 @@
  * @property {number} itemCount
  * @property {number} total
  * @property {string} [formattedTotal]
+ * @property {number} displayTotal
+ * @property {string} [formattedDisplayTotal]
+ * @property {string} displayCurrencyCode
+ * @property {string} displayCurrencySymbol
  */
 
 /**
@@ -155,6 +163,9 @@
  * @property {string} [regionName]
  * @property {StorefrontCurrencyDto} currency
  * @property {BasketCountDto} basket
+ * @property {boolean} displayPricesIncTax
+ * @property {boolean} isLoggedIn
+ * @property {string | null} [memberEmail]
  */
 
 /**
@@ -225,6 +236,7 @@ const MerchelloApi = {
         try {
             const url = endpoint.startsWith('http') ? endpoint : `${this.baseUrl}${endpoint}`;
             const response = await fetch(url, {
+                credentials: 'include',
                 ...options,
                 headers: {
                     'Content-Type': 'application/json',

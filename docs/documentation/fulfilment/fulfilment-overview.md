@@ -7,7 +7,19 @@ description: Understand Merchello's fulfilment architecture, Advanced Mode requi
 Merchello keeps **shipping** (customer-facing checkout rates) strictly separate from **fulfilment** (post-payment 3PL order submission, tracking updates, and inventory sync). This lets you quote checkout rates from one carrier while fulfilling through any 3PL, mix self-fulfilment with dropship suppliers, or assign different fulfilment providers per supplier or warehouse.
 
 !!! note "Fulfilment Providers require Advanced Mode"
-    The **Fulfilment** tab under **Merchello > Providers > Fulfilment** (along with **Warehouses** and **Suppliers**) is only visible in **Advanced Mode** — it is hidden in **Simple Mode** for single-warehouse stores. To enable fulfilment providers, switch to **Advanced Mode** under **Merchello > Settings** (see [Store Settings & Modes](../store-configuration/store-settings.md)).
+    The **Fulfilment** tab under **Merchello > Providers > Fulfilment** (along with **Warehouses** and **Suppliers**) is only visible in **Advanced Mode**. It is hidden in **Simple Mode** for single-warehouse stores. To enable fulfilment providers, switch to **Advanced Mode** under **Merchello > Settings** (see [Store Settings & Modes](../store-configuration/store-settings.md)).
+
+<figure class="merch-shot" markdown="1">
+<div class="merch-shot__chrome">
+  <span class="merch-shot__dots"><span></span><span></span><span></span></span>
+  <span class="merch-shot__url">/umbraco/section/merchello/providers/fulfilment</span>
+  <span class="merch-shot__zoom-hint">Click to zoom</span>
+</div>
+
+![Merchello Fulfilment Providers Workspace](../assets/screenshots/backoffice-providers-fulfilment.png){ loading=lazy }
+
+<figcaption><strong>Fulfilment Providers &amp; Sync History:</strong> Install Supplier Direct (Email, FTP, SFTP) or ShipBob 3PL and inspect real-time sync logs.</figcaption>
+</figure>
 
 ## Choosing a Fulfilment Approach
 
@@ -67,8 +79,8 @@ Submission flow:
 
 ### Trigger Policies
 
-- **`OnPaid`** (default) — `FulfilmentOrderSubmissionHandler` (priority `1800`) submits automatically when `PaymentCreatedNotification` confirms full payment.
-- **`ExplicitRelease`** (Supplier Direct only) — Staff release paid orders manually via `POST /umbraco/api/v1/orders/{orderId}/fulfillment/release`.
+- **`OnPaid`** (default): `FulfilmentOrderSubmissionHandler` (priority `1800`) submits automatically when `PaymentCreatedNotification` confirms full payment.
+- **`ExplicitRelease`** (Supplier Direct only): Staff release paid orders manually via `POST /umbraco/api/v1/orders/{orderId}/fulfillment/release`.
 
 ## Status Updates: Webhooks & Polling
 
@@ -86,11 +98,11 @@ POST /umbraco/merchello/webhooks/fulfilment/{providerKey}
 
 Three hosted jobs run automatically:
 
-- **`FulfilmentPollingJob`** — Polls providers with `SupportsPolling = true` for `Processing`, `PartiallyShipped`, and `Shipped` orders (fallback when webhooks fail).
-- **`FulfilmentRetryJob`** — Checks every minute and retries failed submissions using exponential backoff; non-retryable errors fail fast to `OrderStatus.FulfilmentFailed`. Publishes `FulfilmentSubmissionAttemptFailedNotification` per retryable failure and `FulfilmentSubmissionFailedNotification` on terminal failure.
-- **`FulfilmentCleanupJob`** — Purges expired `FulfilmentSyncLog` and `FulfilmentWebhookLog` records daily.
+- **`FulfilmentPollingJob`:** Polls providers with `SupportsPolling = true` for `Processing`, `PartiallyShipped`, and `Shipped` orders (fallback when webhooks fail).
+- **`FulfilmentRetryJob`:** Checks every minute and retries failed submissions using exponential backoff; non-retryable errors fail fast to `OrderStatus.FulfilmentFailed`. Publishes `FulfilmentSubmissionAttemptFailedNotification` per retryable failure and `FulfilmentSubmissionFailedNotification` on terminal failure.
+- **`FulfilmentCleanupJob`:** Purges expired `FulfilmentSyncLog` and `FulfilmentWebhookLog` records daily.
 
-Configuration in `appsettings.json` (`FulfilmentSettings`):
+Configuration in `appsettings.json` (`FulfilmentSettings`; configuring `RetryDelaysMinutes` cleanly replaces the default array rather than appending):
 
 ```json
 {
@@ -116,13 +128,13 @@ Configuration in `appsettings.json` (`FulfilmentSettings`):
 
 ## Building a Custom Provider
 
-Extend `FulfilmentProviderBase`, declare `Metadata`, and override only the operations your 3PL supports — `ExtensionManager` discovers implementations automatically and registers them under **Merchello > Providers > Fulfilment**. See [Creating Fulfilment Providers](../extending/creating-fulfilment-providers.md) for the complete guide.
+Extend `FulfilmentProviderBase`, declare `Metadata`, and override only the operations your 3PL supports; `ExtensionManager` discovers implementations automatically and registers them under **Merchello > Providers > Fulfilment**. See [Creating Fulfilment Providers](../extending/creating-fulfilment-providers.md) for the complete guide.
 
 ## Next Steps
 
-- [ShipBob Integration](shipbob.md) — REST 3PL setup, webhooks, tags, and inventory sync
-- [Supplier Direct Fulfilment](supplier-direct.md) — dropship Email/FTP/SFTP profiles and security
-- [Store Settings & Modes](../store-configuration/store-settings.md) — switching to Advanced Mode
-- [Creating Fulfilment Providers](../extending/creating-fulfilment-providers.md) — building your own 3PL plugin
-- [Background Jobs](../background-jobs/background-jobs.md) — polling, retry, and cleanup job details
-- [Notification System](../notifications/notification-system.md) — `FulfilmentSubmittingNotification` and failure hooks
+- [ShipBob Integration](shipbob.md): REST 3PL setup, webhooks, tags, and inventory sync
+- [Supplier Direct Fulfilment](supplier-direct.md): dropship Email/FTP/SFTP profiles and security
+- [Store Settings & Modes](../store-configuration/store-settings.md): switching to Advanced Mode
+- [Creating Fulfilment Providers](../extending/creating-fulfilment-providers.md): building your own 3PL plugin
+- [Background Jobs](../background-jobs/background-jobs.md): polling, retry, and cleanup job details
+- [Notification System](../notifications/notification-system.md): `FulfilmentSubmittingNotification` and failure hooks

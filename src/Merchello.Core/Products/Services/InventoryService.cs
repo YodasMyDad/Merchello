@@ -4,6 +4,7 @@ using Merchello.Core.Notifications.Interfaces;
 using Merchello.Core.Notifications.Inventory;
 using Merchello.Core.Products.Services.Interfaces;
 using Merchello.Core.Products.Services.Parameters;
+using Merchello.Core.Settings.Services.Interfaces;
 using Merchello.Core.Shared.Models;
 using Merchello.Core.Shared.Models.Enums;
 using Microsoft.EntityFrameworkCore;
@@ -16,7 +17,8 @@ public class InventoryService(
     IEFCoreScopeProvider<MerchelloDbContext> efCoreScopeProvider,
     IMerchelloNotificationPublisher notificationPublisher,
     IProductService productService,
-    ILogger<InventoryService> logger) : IInventoryService
+    ILogger<InventoryService> logger,
+    IMerchelloStoreSettingsService? storeSettingsService = null) : IInventoryService
 {
     private const int MaxRetryAttempts = 3;
     public async Task<CrudResult<bool>> ReserveStockAsync(
@@ -342,11 +344,23 @@ public class InventoryService(
                         new StockAllocatedNotification(productId, warehouseId, quantity, remainingStock),
                         cancellationToken);
 
-                    // Publish low stock notification if stock fell below reorder point
-                    if (reorderPoint.HasValue && remainingStock <= reorderPoint.Value)
+                    // Publish low stock notification if stock fell to or below the variant reorder point
+                    // (falling back to the store's LowStockThreshold when no per-warehouse reorder point is set).
+                    var effectiveReorderPoint = reorderPoint;
+                    if (!effectiveReorderPoint.HasValue && storeSettingsService != null)
+                    {
+                        var storeThreshold = (await storeSettingsService.GetRuntimeSettingsAsync(cancellationToken))
+                            .Merchello.LowStockThreshold;
+                        if (storeThreshold > 0)
+                        {
+                            effectiveReorderPoint = storeThreshold;
+                        }
+                    }
+
+                    if (effectiveReorderPoint.HasValue && remainingStock <= effectiveReorderPoint.Value)
                     {
                         await notificationPublisher.PublishAsync(
-                            new LowStockNotification(productId, warehouseId, productName, remainingStock, reorderPoint.Value),
+                            new LowStockNotification(productId, warehouseId, productName, remainingStock, effectiveReorderPoint.Value),
                             cancellationToken);
                     }
 

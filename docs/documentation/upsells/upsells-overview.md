@@ -8,8 +8,34 @@ Merchello recommends additional products across the shopping journey using backo
 
 Two opt-in mechanisms extend beyond read-only suggestions:
 
-- **Auto-add upsells** — rules with `AutoAddToBasket = true` are added on `BasketItemAddedNotification` by `AutoAddUpsellHandler` (priority `2300`); if a shopper removes an auto-added item, `AutoAddRemovalTracker` (priority `2300`) suppresses re-adding it for that checkout session.
-- **Post-purchase upsells** — run **after** successful payment via [`IPostPurchaseUpsellService`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Upsells/Services/Interfaces/IPostPurchaseUpsellService.cs) (`PaymentPostPurchaseHandler`, priority `1900`), charging a vaulted payment method and applying an invoice edit to the paid invoice.
+- **Auto-add upsells:** rules with `AutoAddToBasket = true` are added on `BasketItemAddedNotification` by `AutoAddUpsellHandler` (priority `2300`); if a shopper removes an auto-added item, `AutoAddRemovalTracker` (priority `2300`) suppresses re-adding it for that checkout session.
+- **Post-purchase upsells:** run **after** successful payment via [`IPostPurchaseUpsellService`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Upsells/Services/Interfaces/IPostPurchaseUpsellService.cs) (`PaymentPostPurchaseHandler`, priority `1900`), charging a vaulted payment method and applying an invoice edit to the paid invoice.
+
+<div class="merch-gallery" markdown="1">
+<figure class="merch-shot" markdown="1">
+<div class="merch-shot__chrome">
+  <span class="merch-shot__dots"><span></span><span></span><span></span></span>
+  <span class="merch-shot__url">/umbraco/section/merchello/upsells</span>
+  <span class="merch-shot__zoom-hint">Click to zoom</span>
+</div>
+
+![Backoffice Upsells Workspace](../assets/screenshots/backoffice-upsells.png){ loading=lazy }
+
+<figcaption><strong>Backoffice Upsell Rules:</strong> Manage Post Purchase, Inline, Order Bump, and Interstitial rules with impression, CTR, conversion, and revenue analytics.</figcaption>
+</figure>
+
+<figure class="merch-shot" markdown="1">
+<div class="merch-shot__chrome">
+  <span class="merch-shot__dots"><span></span><span></span><span></span></span>
+  <span class="merch-shot__url">/basket</span>
+  <span class="merch-shot__zoom-hint">Click to zoom</span>
+</div>
+
+![Storefront Basket Upsell Suggestions](../assets/screenshots/storefront-basket.png){ loading=lazy }
+
+<figcaption><strong>Storefront Delivery:</strong> Free-shipping threshold prompts and inline cross-sells rendered directly on the basket and checkout pages.</figcaption>
+</figure>
+</div>
 
 ## Display Locations & Checkout Modes
 
@@ -34,7 +60,7 @@ When targeting checkout or post-purchase, `checkoutMode` ([`CheckoutUpsellMode.c
 
 ## Fetching Storefront Suggestions
 
-Endpoints live on [`StorefrontUpsellController.cs`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello/Controllers/StorefrontUpsellController.cs):
+Endpoints live on [`StorefrontUpsellController.cs`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello/Controllers/StorefrontUpsellController.cs) (included in the `merchello-storefront` OpenAPI document):
 
 | Method | Route | Notes |
 | --- | --- | --- |
@@ -133,17 +159,17 @@ Post-purchase offers appear after payment succeeds and before order confirmation
 - Active upsell rules targeting `UpsellDisplayLocation.Confirmation` (`16`) with `CheckoutMode = CheckoutUpsellMode.PostPurchase`
 - A valid confirmation-token cookie (`Constants.Cookies.ConfirmationToken`, verified against `invoiceId`)
 
-When eligible, `PaymentPostPurchaseHandler` places the invoice's orders `OnHold` for `PostPurchaseFulfillmentHoldMinutes` (default `5` minutes).
+When eligible, `PaymentPostPurchaseHandler` places the invoice's orders `OnHold` for `PostPurchaseFulfillmentHoldMinutes` (default `5` minutes). All payment completion responses (`ProcessPaymentResultDto`, `PaymentReturnResultDto`, `ExpressCheckoutResponseDto`, and `CaptureWidgetOrderResultDto`) include `hasPostPurchaseOffers` so headless SPAs can route shoppers to a post-purchase step before confirmation. Non-post-purchase `Confirmation` upsells are returned in `OrderConfirmationDto.confirmationUpsells` via `GET /api/merchello/checkout/confirmation/{invoiceId}`.
 
 ### Post-Purchase API
 
-Routed under `/api/merchello/checkout/post-purchase` ([`PostPurchaseUpsellController.cs`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello/Controllers/PostPurchaseUpsellController.cs)):
+Routed under `/api/merchello/checkout/post-purchase` ([`PostPurchaseUpsellController.cs`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello/Controllers/PostPurchaseUpsellController.cs), included in the `merchello-storefront` OpenAPI document):
 
 | Method | Route | Description |
 | --- | --- | --- |
 | `GET` | `/api/merchello/checkout/post-purchase/{invoiceId}` | Available suggestions, saved method summary, and remaining window seconds |
 | `POST` | `/api/merchello/checkout/post-purchase/{invoiceId}/preview` | Preview delta price, tax, and shipping (`{ productId, quantity, addons }`) |
-| `POST` | `/api/merchello/checkout/post-purchase/{invoiceId}/add` | Charge saved payment method, record payment, edit invoice, release hold |
+| `POST` | `/api/merchello/checkout/post-purchase/{invoiceId}/add` | Charge saved payment method, record payment, edit invoice, release hold (requires both `Merchello.ConfirmationToken` and an authenticated member owning the invoice) |
 | `POST` | `/api/merchello/checkout/post-purchase/{invoiceId}/skip` | Release fulfilment hold and clear post-purchase window metadata |
 
 **Add request (`POST .../add`):**
@@ -168,6 +194,7 @@ Record `Impression` and `Click` analytics events in batches via `POST /api/merch
 ```javascript
 await fetch('/api/merchello/storefront/upsells/events', {
     method: 'POST',
+    credentials: 'include',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({
         events: [{
@@ -184,8 +211,8 @@ await fetch('/api/merchello/storefront/upsells/events', {
 
 `POST /api/merchello/storefront/upsells/events` enforces two protections:
 
-- **Maximum batch size:** Up to **50 events per request** — larger batches return **`400 Bad Request`**.
-- **Rate limit:** Up to **60 requests/minute per IP** (`upsell-events:{ip}`) — excess requests return **`429 Too Many Requests`**.
+- **Maximum batch size:** Up to **50 events per request:** larger batches return **`400 Bad Request`**.
+- **Rate limit:** Up to **60 requests/minute per IP** (`upsell-events:{ip}`): excess requests return **`429 Too Many Requests`**.
 
 !!! note "Session impressions vs. analytics events"
     `GET /api/merchello/storefront/upsells` stores session-level impression records on the checkout session (`ICheckoutSessionService.AddUpsellImpressionsAsync`) so `UpsellConversionHandler` (priority `2200`) can attribute conversions when an order is created. To count **analytics impressions** (and for `ProductPage` suggestions), still send `Impression` and `Click` events to `POST /api/merchello/storefront/upsells/events`. Any `Conversion` event posted to this endpoint is ignored.
@@ -205,7 +232,7 @@ Binds to [`UpsellSettings`](https://github.com/YodasMyDad/Merchello/blob/main/sr
 ## Related Topics
 
 - [Checkout Flow](../checkout/checkout-flow.md)
-- [Saved Payment Methods](../payments/saved-payment-methods.md) — required for post-purchase upsells
-- [Email System](../email/email-overview.md) — upsells in transactional emails
-- [Rate Limiting](../advanced/rate-limiting.md) — built-in endpoint rate limits
-- [Services & APIs Reference](https://github.com/YodasMyDad/Merchello/blob/main/docs/internal/services-and-apis.md) — internal upsell service catalog
+- [Saved Payment Methods](../payments/saved-payment-methods.md): required for post-purchase upsells
+- [Email System](../email/email-overview.md): upsells in transactional emails
+- [Rate Limiting](../advanced/rate-limiting.md): built-in endpoint rate limits
+- [Services & APIs Reference](https://github.com/YodasMyDad/Merchello/blob/main/docs/internal/services-and-apis.md): internal upsell service catalog

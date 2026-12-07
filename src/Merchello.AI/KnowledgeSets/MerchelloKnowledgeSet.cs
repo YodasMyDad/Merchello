@@ -46,7 +46,7 @@ public sealed class MerchelloKnowledgeSet : AIKnowledgeSetBase
                     # Orders, Invoices & Fulfilment
 
                     - **Invoice** is the financial record created from a customer checkout (or manual draft order). It holds customer billing/shipping addresses, `invoiceNumber`, currency totals (`subTotal`, `discount`, `tax`, `total`), `payments`, and `source` (`web`, `ucp`, `api`, `pos`, `draft`, `mobile`, `import`, `other`).
-                    - **Order** is a fulfillment unit under an `Invoice` — one `Invoice` can contain multiple `Order` records when items ship from different warehouses or vendor groups. Each `Order` tracks `status` (`Pending`, `ReadyToFulfill`, `Processing`, `PartiallyShipped`, `Shipped`, `Completed`, `Cancelled`, `OnHold`), shipping method, `lineItems`, and `shipments`.
+                    - **Order** is a fulfillment unit under an `Invoice`. One `Invoice` can contain multiple `Order` records when items ship from different warehouses or vendor groups. Each `Order` tracks `status` (`Pending`, `ReadyToFulfill`, `Processing`, `PartiallyShipped`, `Shipped`, `Completed`, `Cancelled`, `OnHold`), shipping method, `lineItems`, and `shipments`.
                     - **Payment Status** (`Unpaid`, `AwaitingPayment`, `PartiallyPaid`, `Paid`, `PartiallyRefunded`, `Refunded`) is always computed from `Invoice.Payments` against `Invoice.Total` via `IPaymentService.CalculatePaymentStatus()`.
                     - **Inventory Lifecycle**: Reserve (`Reserved += qty`) at order creation → Allocate/Ship (`Stock -= qty`, `Reserved -= qty`) on shipment → Release (`Reserved -= qty`) on cancellation.
                     """),

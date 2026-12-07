@@ -35,7 +35,7 @@ The `merchello_gad` cookie is encrypted with ASP.NET Core Data Protection (`IDat
 | Option | Value |
 | --- | --- |
 | `HttpOnly` / `Secure` / `IsEssential` | `true` / `true` / `true` |
-| `SameSite` | `Lax` (allows redirect from Google) |
+| `SameSite` | `Lax` by default (allows redirect from Google); respects `Merchello:Cookies` (`SameSite`, `Domain`, `Path`) via `StorefrontCookieHelper` (automatically enforces `Secure = true` when `SameSite = None`) |
 | `Expires` | `CheckoutExpiryUtc` |
 
 Both expiry windows are capped at the JWT's `exp` timestamp (`min(now + window, jwtExpiry)`):
@@ -48,12 +48,12 @@ Both expiry windows are capped at the JWT's `exp` timestamp (`min(now + window, 
 ## Configuration
 
 1. Configure an enabled product feed in the Merchello backoffice with your Google Merchant Center merchant ID and auto-discount settings enabled.
-2. `GoogleAutoDiscountMiddleware` queries merchant IDs automatically via `IProductFeedService.GetAutoDiscountMerchantIdsAsync()` — no separate merchant ID config is needed.
+2. `GoogleAutoDiscountMiddleware` queries merchant IDs automatically via `IProductFeedService.GetAutoDiscountMerchantIdsAsync()`. No separate merchant ID config is needed.
 
 ## Storefront, Checkout & Custom Code Usage
 
 - **Add to basket (`POST /api/merchello/storefront/basket/add`):** `StorefrontApiController` checks `HttpContext.Items["MerchelloGoogleAutoDiscount"]`; when unexpired and `OfferId` matches `ProductId`, it invokes `ICheckoutDiscountService.ApplyGoogleAutoDiscountAsync(...)`.
-- **Client-side checkout API (`GET /api/merchello/feeds/auto-discount/active`):** Returns `200 OK` with `GoogleAutoDiscountActiveDto` or `204 No Content`. Called by `checkout.store.js` (`loadGoogleAutoDiscount()`).
+- **Client-side / SPA API (`GET /api/merchello/feeds/auto-discount/active`):** Included in the `merchello-storefront` OpenAPI document. Call with `credentials: "include"` from SPAs or custom storefronts to receive `200 OK` with `GoogleAutoDiscountActiveDto` or `204 No Content`.
 - **Server-side code:**
 
 ```csharp

@@ -4,7 +4,7 @@ description: Multi-currency storefront display, checkout exchange-rate locking, 
 
 # Multi-Currency Support
 
-Merchello sells in multiple presentment currencies while keeping a single **store currency** (`MerchelloSettings.StoreCurrencyCode`, default `"USD"`) as the financial source of truth.
+Merchello sells in multiple presentment currencies while keeping a single **store currency** (`StoreCurrencyCode`, default `"USD"`, configured in Backoffice **Merchello > Settings** via `IMerchelloStoreSettingsService` and locked once your first invoice is created) as the financial source of truth.
 
 > **Critical invariants:**
 >
@@ -12,11 +12,11 @@ Merchello sells in multiple presentment currencies while keeping a single **stor
 > - **Display** uses a **store → presentment** rate (`StorefrontDisplayContext.ExchangeRate`) with **multiply**: `storeAmount * displayRate`.
 > - **Checkout / invoice creation** uses a **presentment → store** rate (`Invoice.PricingExchangeRate`) with **divide**: `storeAmount / pricingRate`.
 > - At invoice creation, lock `PricingExchangeRate`, `PricingExchangeRateSource`, and `PricingExchangeRateTimestampUtc`, and persist `*InStoreCurrency` reporting equivalents.
-> - **Never** charge a customer from display amounts — always use the invoice conversion path.
+> - **Never** charge a customer from display amounts. Always use the invoice conversion path.
 
 ## Store Currency vs Presentment Currency
 
-Product prices in the database and all monetary totals on `Basket` are stored in **store currency**. Changing the customer's display currency updates only the `Merchello.Currency` cookie and `Basket.Currency`/`CurrencySymbol` preference — stored basket amounts never drift.
+Product prices in the database and all monetary totals on `Basket` are stored in **store currency**. Changing the customer's display currency updates only the `Merchello.Currency` cookie and `Basket.Currency`/`CurrencySymbol` preference; stored basket amounts never drift.
 
 Once a basket is converted to an `Invoice` at checkout, primary monetary fields on the `Invoice`, its `Order`s, and `LineItem`s are persisted in the customer's **presentment currency**, alongside `*InStoreCurrency` equivalents for reporting.
 
@@ -46,6 +46,32 @@ When an invoice is created in a currency different from `StoreCurrencyCode`, `In
 | `PricingExchangeRateTimestampUtc` | UTC timestamp when the rate was captured | `2026-03-15T14:30:00Z` |
 
 All subsequent invoice edits, payments, and refunds use this locked rate so the customer pays the exact checkout amount regardless of later FX fluctuations.
+
+<div class="merch-gallery" markdown="1">
+<figure class="merch-shot" markdown="1">
+<div class="merch-shot__chrome">
+  <span class="merch-shot__dots"><span></span><span></span><span></span></span>
+  <span class="merch-shot__url">/umbraco/section/merchello/orders</span>
+  <span class="merch-shot__zoom-hint">Click to zoom</span>
+</div>
+
+![Multi-Currency Orders List](../assets/screenshots/backoffice-orders-list.png){ loading=lazy }
+
+<figcaption><strong>Multi-Currency Order Ledger:</strong> Presentment totals (<code>CAD</code>, <code>GBP</code>, <code>EUR</code>, <code>USD</code>) displayed alongside locked store-currency equivalents.</figcaption>
+</figure>
+
+<figure class="merch-shot" markdown="1">
+<div class="merch-shot__chrome">
+  <span class="merch-shot__dots"><span></span><span></span><span></span></span>
+  <span class="merch-shot__url">/umbraco/section/merchello/orders/inv-0116</span>
+  <span class="merch-shot__zoom-hint">Click to zoom</span>
+</div>
+
+![Locked Exchange Rate Audit on Order Detail](../assets/screenshots/backoffice-order-detail.png){ loading=lazy }
+
+<figcaption><strong>Locked Rate Provenance:</strong> Every multi-currency order records the exact locked rate, provider source (e.g. <code>frankfurter</code>), and UTC timestamp.</figcaption>
+</figure>
+</div>
 
 ## Store Currency Equivalents
 
@@ -85,12 +111,12 @@ POST /api/merchello/storefront/currency   { "currencyCode": "EUR" }
 
 ## Rounding and Formatting Rules
 
-- Use `ICurrencyService.Round()` / `FormatAmount()` / `ToMinorUnits()` on the server — decimal places vary by currency (0 for JPY/KRW/CLP, 3 for BHD/KWD/OMR, 2 by default).
+- Use `ICurrencyService.Round()` / `FormatAmount()` / `ToMinorUnits()` on the server; decimal places vary by currency (0 for JPY/KRW/CLP, 3 for BHD/KWD/OMR, 2 by default).
 - Never use JavaScript `.toFixed()`. Use server-formatted strings from `ICurrencyService.FormatAmount()` (or browser `Intl.NumberFormat`) in storefronts, and `formatCurrency` / `formatNumber` from `@shared/utils/formatting.js` in backoffice TypeScript.
 
 ## Next Steps
 
-- [Exchange Rate Providers](exchange-rate-providers.md) — fetching, caching, and refreshing rates
-- [Creating Custom Exchange Rate Providers](../extending/creating-exchange-rate-providers.md) — implementing `IExchangeRateProvider`
-- [Checkout Flow](../checkout/checkout-flow.md) — where rate locking runs in checkout
-- [Payments Overview](../payments/payment-system-overview.md) — how payment providers consume locked invoice amounts
+- [Exchange Rate Providers](exchange-rate-providers.md): fetching, caching, and refreshing rates
+- [Creating Custom Exchange Rate Providers](../extending/creating-exchange-rate-providers.md): implementing `IExchangeRateProvider`
+- [Checkout Flow](../checkout/checkout-flow.md): where rate locking runs in checkout
+- [Payments Overview](../payments/payment-system-overview.md): how payment providers consume locked invoice amounts

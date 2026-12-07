@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Text.Json;
 using Merchello.Core.ExchangeRates.Services.Interfaces;
 using Merchello.Core.Locality.Models;
+using Merchello.Core.Settings.Services.Interfaces;
 using Merchello.Core.Shared.Models;
 using Merchello.Core.Shared.Providers;
 using Merchello.Core.Shared.Services.Interfaces;
@@ -18,7 +19,8 @@ public class EasyPostShippingProvider(
     IOptions<MerchelloSettings> settings,
     IExchangeRateCache exchangeRateCache,
     ICurrencyService currencyService,
-    IHttpClientFactory? httpClientFactory = null) : ShippingProviderBase(currencyService), IDisposable
+    IHttpClientFactory? httpClientFactory = null,
+    IMerchelloStoreSettingsService? storeSettingsService = null) : ShippingProviderBase(currencyService), IDisposable
 {
     private const decimal OuncesPerKilogram = 35.27396195m;
     private const decimal CentimetersPerInch = 2.54m;
@@ -33,6 +35,7 @@ public class EasyPostShippingProvider(
     private readonly IExchangeRateCache _exchangeRateCache = exchangeRateCache;
     private readonly ICurrencyService _currencyService = currencyService;
     private readonly IHttpClientFactory? _httpClientFactory = httpClientFactory;
+    private readonly IMerchelloStoreSettingsService? _storeSettingsService = storeSettingsService;
     private readonly Lock _configLock = new();
 
     private volatile EasyPostConfig? _config;
@@ -65,7 +68,7 @@ public class EasyPostShippingProvider(
 
             1. Navigate to **Account Settings → API Keys**
             2. Copy your **Test API Key** (`EZTK...`) for testing or your **Production API Key** (`EZAK...`) for live rates
-            3. EasyPost uses the same API endpoint for both test and live keys — the key prefix determines the mode
+            3. EasyPost uses the same API endpoint for both test and live keys; the key prefix determines the mode
 
             ### 3. Configure Optional Settings
 
@@ -260,10 +263,14 @@ public class EasyPostShippingProvider(
 
         try
         {
+            var storeCurrency = _storeSettingsService != null
+                ? (await _storeSettingsService.GetRuntimeSettingsAsync(cancellationToken)).Merchello.StoreCurrencyCode
+                : _settings.StoreCurrencyCode;
+
             var requestCurrency = !string.IsNullOrWhiteSpace(request.CurrencyCode)
                 ? request.CurrencyCode.Trim().ToUpperInvariant()
-                : (!string.IsNullOrWhiteSpace(_settings.StoreCurrencyCode)
-                    ? _settings.StoreCurrencyCode.Trim().ToUpperInvariant()
+                : (!string.IsNullOrWhiteSpace(storeCurrency)
+                    ? storeCurrency.Trim().ToUpperInvariant()
                     : "USD");
 
             List<string> errors = [];

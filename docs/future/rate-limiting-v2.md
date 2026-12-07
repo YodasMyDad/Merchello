@@ -1,4 +1,4 @@
-# Rate Limiting v2 — Centralized Middleware, Policies & Monitoring
+# Rate Limiting v2: Centralized Middleware, Policies & Monitoring
 
 Architectural blueprint for consolidating Merchello's ad-hoc rate limiting into a configuration-driven, global middleware + attribute/filter system with RFC 6585 headers, metrics, notifications, and a future distributed (Redis) backend. See existing developer docs in [../documentation/advanced/rate-limiting.md](../documentation/advanced/rate-limiting.md) and notifications in [../documentation/notifications/notification-system.md](../documentation/notifications/notification-system.md).
 
@@ -9,10 +9,10 @@ Architectural blueprint for consolidating Merchello's ad-hoc rate limiting into 
 ### Already Implemented in `src/`
 
 - **Core primitive (`src/Merchello.Core/Shared/RateLimiting/`):**
-  - `Interfaces/IRateLimiter.cs` — `TryAcquire(string key, int maxAttempts, TimeSpan window)`, `GetCurrentCount(string key)`, `Reset(string key)`.
-  - `AtomicRateLimiter.cs` (`IRateLimiter, IDisposable`) — singleton registered in `Startup.cs` (`AddSingleton<IRateLimiter, AtomicRateLimiter>()`). Uses `ConcurrentDictionary<string, RateLimitBucket>` with a 5-minute background cleanup `Timer`. *Implementation note:* XML docs mention "sliding window", but `RateLimitBucket` implements a **fixed window** (resets `_count = 1` and `_expiry = now.Add(window)` when `now >= _expiry`) guarded by a per-bucket `lock`.
-  - `RateLimitBucket.cs` (`internal sealed`) — per-key synchronized counter + expiry.
-  - `Models/RateLimitResult.cs` — `IsAllowed`, `CurrentCount`, `MaxAttempts`, `RetryAfter` (`TimeSpan?`), plus `Allowed(...)` and `RateLimited(...)` factories.
+  - `Interfaces/IRateLimiter.cs`: `TryAcquire(string key, int maxAttempts, TimeSpan window)`, `GetCurrentCount(string key)`, `Reset(string key)`.
+  - `AtomicRateLimiter.cs` (`IRateLimiter, IDisposable`): singleton registered in `Startup.cs` (`AddSingleton<IRateLimiter, AtomicRateLimiter>()`). Uses `ConcurrentDictionary<string, RateLimitBucket>` with a 5-minute background cleanup `Timer`. *Implementation note:* XML docs mention "sliding window", but `RateLimitBucket` implements a **fixed window** (resets `_count = 1` and `_expiry = now.Add(window)` when `now >= _expiry`) guarded by a per-bucket `lock`.
+  - `RateLimitBucket.cs` (`internal sealed`): per-key synchronized counter + expiry.
+  - `Models/RateLimitResult.cs`: `IsAllowed`, `CurrentCount`, `MaxAttempts`, `RetryAfter` (`TimeSpan?`), plus `Allowed(...)` and `RateLimited(...)` factories.
   - Tests: `src/Merchello.Tests/RateLimiting/AtomicRateLimiterTests.cs` (plus mocked `IRateLimiter` in `ServiceTestFixture`, `PaymentServiceTests`, `WebhookSecurityServiceTests`, `PaymentStatusCalculationTests`).
 - **ASP.NET Core built-in limiter (`downloads`):**
   - `src/Merchello/Startup.cs` registers `AddRateLimiter(...)` with a `"downloads"` `FixedWindowLimiter` (`PermitLimit = 30`, `Window = 1 min`, `QueueProcessingOrder = OldestFirst`, `QueueLimit = 5`). *Codebase note:* uses global `AddFixedWindowLimiter`, **not** a per-IP partitioned policy.
@@ -143,7 +143,7 @@ Bound via `builder.Services.Configure<RateLimitOptions>(builder.Config.GetSectio
 | Express Checkout | `/api/merchello/checkout/express/*` | 20/min | 60s | `Session` | High |
 | Shipping Quotes | `/api/merchello/checkout/shipping-groups` | 50/min *(attr example: 100/min)* | 60s | `Global` | Medium |
 
-*(Existing specialized routes — `address-lookup/*`, `forgot-password`, `recover/*`, `checkout/log`, `downloads/*` — remain covered via dedicated policies in the migration plan below.)*
+*(Existing specialized routes: `address-lookup/*`, `forgot-password`, `recover/*`, `checkout/log`, and `downloads/*` remain covered via dedicated policies in the migration plan below.)*
 
 ---
 
@@ -153,18 +153,18 @@ Bound via `builder.Services.Configure<RateLimitOptions>(builder.Config.GetSectio
 // Existing (Merchello.Core/Shared/RateLimiting/Interfaces/IRateLimiter.cs)
 public interface IRateLimiter { RateLimitResult TryAcquire(string key, int maxAttempts, TimeSpan window); int GetCurrentCount(string key); void Reset(string key); }
 
-// New — Telemetry (Merchello.Core/Shared/RateLimiting/Interfaces/IRateLimitMetrics.cs)
+// New: Telemetry (Merchello.Core/Shared/RateLimiting/Interfaces/IRateLimitMetrics.cs)
 public interface IRateLimitMetrics { void RecordRequest(string endpoint, string clientKey, bool allowed); Task<RateLimitStats> GetStatsAsync(DateTime from, DateTime to, CancellationToken ct); }
 public class RateLimitStats { public int TotalRequests { get; set; } public int AllowedRequests { get; set; } public int DeniedRequests { get; set; } public decimal DenialRate => TotalRequests > 0 ? (decimal)DeniedRequests / TotalRequests : 0; public Dictionary<string, int> DenialsByEndpoint { get; set; } = []; public Dictionary<string, int> TopOffenders { get; set; } = []; }
 
-// Future — Multi-instance Redis (Merchello.Core/Shared/RateLimiting/Interfaces/IDistributedRateLimiter.cs)
+// Future: Multi-instance Redis (Merchello.Core/Shared/RateLimiting/Interfaces/IDistributedRateLimiter.cs)
 public interface IDistributedRateLimiter : IRateLimiter { Task<RateLimitResult> TryAcquireAsync(string key, int maxAttempts, TimeSpan window, CancellationToken ct = default); }
 ```
 
 - **Distributed Redis backend (`RedisRateLimiter`, future):** uses `IConnectionMultiplexer`, key `merchello:ratelimit:{key}`, and an atomic Lua script (`INCR KEYS[1]`; if `1` then `EXPIRE KEYS[1] ARGV[1]`; return count). Sync `TryAcquire` delegates to `TryAcquireAsync`; async callers (middleware/filter) should prefer `TryAcquireAsync` when `rateLimiter is IDistributedRateLimiter` to avoid thread-pool starvation.
 - **Notifications (After-only, inherit `MerchelloNotification`, publish via `IMerchelloNotificationPublisher`):**
   - `RateLimitExceededNotification(string clientKey, string endpoint, int currentCount, int limit, string clientIp)` + `DateTime OccurredAt` (UTC).
-  - `RateLimitNearLimitNotification(string clientKey, string endpoint, int currentCount, int limit, decimal percentageUsed)` — fired on allowed requests exceeding `80%` of `policy.Limit` (configurable threshold).
+  - `RateLimitNearLimitNotification(string clientKey, string endpoint, int currentCount, int limit, decimal percentageUsed)`: fired on allowed requests exceeding `80%` of `policy.Limit` (configurable threshold).
   - Example consumer (`RateLimitAlertHandler : INotificationAsyncHandler<RateLimitExceededNotification>`): logs warning and optionally dispatches webhook (`"ratelimit.exceeded"` via `IWebhookService`); must catch/log errors and never rethrow.
 - **Structured Logging:** `LogWarning` on limit exceeded (`ClientIp`, `Path`/`Action`, `Key`, `Count`, `Limit`); `LogInformation` on near-limit (`>80%`).
 
@@ -192,7 +192,7 @@ Keep `IRateLimiter.TryAcquire()` intact; replace hardcoded constants with `IOpti
 | `CheckoutApiController` (`recover/*`, `recover/*/validate`) | `10` / 1 min (IP) | `"checkout"` or dedicated `"cart-recovery"` policy |
 | `CheckoutApiController` (`address-lookup/suggestions`, `resolve`) | `30` / 1 min & `20` / 1 min (IP) | Add `"address-lookup-suggestions"` / `"address-lookup-resolve"` policies |
 | `CheckoutLogApiController` (`checkout/log`) | `20` / 1 min (IP) | Add `"checkout-log"` policy + preserve silent `204` |
-| `DownloadsController` (`downloads/{token}`) | `30` / 1 min, `QueueLimit = 5` (built-in) | `"downloads"` — either migrate to `IRateLimiter` for consistency or partition built-in limiter per IP/customer |
+| `DownloadsController` (`downloads/{token}`) | `30` / 1 min, `QueueLimit = 5` (built-in) | `"downloads"`: either migrate to `IRateLimiter` for consistency or partition built-in limiter per IP/customer |
 
 ---
 

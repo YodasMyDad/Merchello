@@ -16,9 +16,13 @@ public interface IStorefrontDtoMapper
         bool success,
         string? message,
         Basket? basket,
-        string storeCurrencySymbol);
+        string storeCurrencySymbol,
+        StorefrontDisplayContext? displayContext = null);
 
-    BasketCountDto MapBasketCount(Basket? basket, string storeCurrencySymbol);
+    BasketCountDto MapBasketCount(
+        Basket? basket,
+        string storeCurrencySymbol,
+        StorefrontDisplayContext? displayContext = null);
 
     StorefrontBasketDto MapBasket(
         Basket? basket,
@@ -41,7 +45,10 @@ public interface IStorefrontDtoMapper
         ShippingLocation currentLocation,
         StorefrontCurrency currency,
         Basket? basket,
-        string storeCurrencySymbol);
+        string storeCurrencySymbol,
+        StorefrontDisplayContext? displayContext = null,
+        bool isLoggedIn = false,
+        string? memberEmail = null);
 
     ProductAvailabilityDto MapProductAvailability(ProductLocationAvailability availability);
 

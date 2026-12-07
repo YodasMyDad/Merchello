@@ -19,6 +19,7 @@ export interface CountryDto {
 }
 
 export interface RegionDto {
+  countryCode?: string;
   regionCode: string;
   name: string;
 }
@@ -248,9 +249,11 @@ export interface PaymentSessionResultDto {
 export interface ProcessPaymentResultDto {
   success: boolean;
   status?: string | null;
+  paymentId?: string | null;
   invoiceId?: string | null;
   transactionId?: string | null;
   redirectUrl?: string | null;
+  hasPostPurchaseOffers?: boolean;
   errorMessage?: string | null;
   error?: string | null;
   isFieldValidationError?: boolean;

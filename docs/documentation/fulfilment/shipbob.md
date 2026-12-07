@@ -11,7 +11,7 @@ The built-in **ShipBob** provider (`key: "shipbob"`, [`ShipBobFulfilmentProvider
 
 ## Capabilities
 
-Supports order submission, cancellation, webhooks, status polling, product sync, and inventory sync. `CreatesShipmentOnSubmission` is `false` — shipments and tracking details are created from incoming ShipBob webhooks (with `FulfilmentPollingJob` as a fallback).
+Supports order submission, cancellation, webhooks, status polling, product sync, and inventory sync. `CreatesShipmentOnSubmission` is `false`. Shipments and tracking details are created from incoming ShipBob webhooks (with `FulfilmentPollingJob` as a fallback).
 
 ## Step-by-Step Setup & Testing
 
@@ -27,7 +27,7 @@ Supports order submission, cancellation, webhooks, status polling, product sync,
 | ----------- | ----- | -------- | --------------- |
 | `PersonalAccessToken` | Personal Access Token | Yes | Stored encrypted |
 | `ChannelId` | Channel ID | Yes | Numeric ShipBob channel ID |
-| `WebhookSecret` | Webhook Secret | Yes (for webhooks) | HMAC-SHA256 verification — **webhooks fail closed if omitted** |
+| `WebhookSecret` | Webhook Secret | Yes (for webhooks) | HMAC-SHA256 verification; **webhooks fail closed if omitted** |
 | `ApiVersion` | API Version | No | `2026-01` |
 | `DefaultFulfillmentCenterId` | Default Fulfillment Center | No | Optional numeric ID to route all orders to one center |
 | `EnableDebugLogging` | Debug Logging | No | `false` |
@@ -44,7 +44,7 @@ Shipping method resolution follows priority: **category mapping → `DefaultShip
 - **Submission & unit pricing:** Maps recipient, shipping address, line items, and resolved shipping method to ShipBob. Line-item `UnitPrice` is sent in **store currency** (`UnitPriceInStoreCurrency ?? UnitPrice`). Returns the numeric ShipBob order ID as `ProviderReference` and stores `ShipBobOrderNumber`, `ShipBobReferenceId`, `ShipBobStatus`, and `ShipBobCreatedAt` in order `ExtendedData` (prefixed `Fulfilment:`).
 - **Order tags (`ExtendedData` allowlist):** Merchello attaches `internal_notes`, `requested_delivery` (`yyyy-MM-dd`), and **only explicitly allowlisted `ExtendedData` keys** as ShipBob order tags:
   - Allowed keys: `WarehouseId`, `WarehouseName`, `GiftMessage`, `CustomerNotes`, `PurchaseOrderNumber`, `Priority`, and any custom key prefixed with **`ShipBob:`**.
-  - Keys prefixed with `SupplierDirect:` or `Fulfilment:` — as well as any key containing secret-like substrings (`password`, `secret`, `token`, `apikey`, `credential`, `auth`, `fingerprint`, `privatekey`, `connectionstring`) — are always blocked so sensitive metadata is never leaked to ShipBob.
+  - Keys prefixed with `SupplierDirect:` or `Fulfilment:`, as well as any key containing secret-like substrings (`password`, `secret`, `token`, `apikey`, `credential`, `auth`, `fingerprint`, `privatekey`, `connectionstring`), are always blocked so sensitive metadata is never leaked to ShipBob.
 - **Cancellation:** Fetches the ShipBob order and cancels each shipment individually. Orders already in `fulfilled`, `completed`, or `delivered` status cannot be cancelled.
 
 ## Webhooks & Polling
@@ -68,7 +68,7 @@ POST /umbraco/merchello/webhooks/fulfilment/shipbob
 *The backoffice webhook simulator provides test templates for all five topics (`order.shipped`, `order.shipment.delivered`, `order.shipment.cancelled`, `order.shipment.exception`, `order.shipment.on_hold`).*
 
 !!! warning "Webhook signature validation fails closed"
-    [`ShipBobWebhookValidator`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Fulfilment/Providers/ShipBob/ShipBobWebhookValidator.cs) verifies `webhook-signature` (`v1,{base64}` HMAC-SHA256 over `{webhook-id}.{webhook-timestamp}.{body}`) with a 300-second replay window and constant-time comparison. If `WebhookSecret` is not configured, Merchello **rejects all incoming ShipBob webhooks** — always configure `WebhookSecret` before enabling webhooks.
+    [`ShipBobWebhookValidator`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Fulfilment/Providers/ShipBob/ShipBobWebhookValidator.cs) verifies `webhook-signature` (`v1,{base64}` HMAC-SHA256 over `{webhook-id}.{webhook-timestamp}.{body}`) with a 300-second replay window and constant-time comparison. If `WebhookSecret` is not configured, Merchello **rejects all incoming ShipBob webhooks**. Always configure `WebhookSecret` before enabling webhooks.
 
 - **Shipment extraction:** Tracking numbers, tracking URLs, carrier names, shipped dates, and shipped SKUs/quantities are extracted into Merchello `Shipment` records.
 - **Polling fallback:** `FulfilmentPollingJob` (every 15 minutes by default) queries numeric references by ShipBob order ID and falls back to `reference_id` lookup for non-numeric references.
@@ -86,6 +86,6 @@ POST /umbraco/merchello/webhooks/fulfilment/shipbob
 
 ## Next Steps
 
-- [Fulfilment System Overview](fulfilment-overview.md) — trigger policies, retry backoff, and background jobs
-- [Supplier Direct Fulfilment](supplier-direct.md) — sending orders directly to non-API suppliers
-- [Shipments](../shipping/shipments.md) — viewing shipments and tracking details in Merchello
+- [Fulfilment System Overview](fulfilment-overview.md): trigger policies, retry backoff, and background jobs
+- [Supplier Direct Fulfilment](supplier-direct.md): sending orders directly to non-API suppliers
+- [Shipments](../shipping/shipments.md): viewing shipments and tracking details in Merchello

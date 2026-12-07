@@ -118,7 +118,7 @@ Facade consumed by controllers and notification handlers; resolves active provid
 
 - **Metadata:** `Key = "database"`, `DisplayName = "Database Search"`, `Icon = "icon-server"`, `SupportsFacets = true`, `SupportsSuggestions = true`, `SupportsFuzzySearch = false`, `SupportsRelevanceSort = false`, `IsExternalService = false`.
 - **Dependencies:** `IEFCoreScopeProvider<MerchelloDbContext>`, `ILogger<DatabaseSearchProvider>`.
-- **Query behavior:** Queries `db.RootProducts.AsNoTracking()` with `Products`, `ProductType`, `Collections` (and filters/warehouses when requested). Applies case-insensitive `Term` search (`RootName`, `Description`, variant `Sku`), `CollectionIds`, `ProductTypeId`, `Filters`, `MinPrice`/`MaxPrice` across variants, `AvailableOnly` (`AvailableForPurchase && CanPurchase`), `InStockOnly`, `WarehouseId`, and `NoIndex == false`. Sorts by `PriceAsc`, `PriceDesc`, `NameAsc`, `NameDesc`, `Newest`, or default `RootName` fallback (using SQLite-safe ordering — see pitfalls below). Measures `QueryTimeMs` via `Stopwatch`, paginates (`(Page - 1) * PageSize`), and appends `GetFacetsAsync` when `IncludeFacets == true`.
+- **Query behavior:** Queries `db.RootProducts.AsNoTracking()` with `Products`, `ProductType`, `Collections` (and filters/warehouses when requested). Applies case-insensitive `Term` search (`RootName`, `Description`, variant `Sku`), `CollectionIds`, `ProductTypeId`, `Filters`, `MinPrice`/`MaxPrice` across variants, `AvailableOnly` (`AvailableForPurchase && CanPurchase`), `InStockOnly`, `WarehouseId`, and `NoIndex == false`. Sorts by `PriceAsc`, `PriceDesc`, `NameAsc`, `NameDesc`, `Newest`, or default `RootName` fallback (using SQLite-safe ordering; see pitfalls below). Measures `QueryTimeMs` via `Stopwatch`, paginates (`(Page - 1) * PageSize`), and appends `GetFacetsAsync` when `IncludeFacets == true`.
 - **Indexing:** `IndexProductAsync`, `RemoveProductAsync`, `ReindexAllAsync`, and `ClearIndexAsync` are no-ops (`Task.CompletedTask`).
 
 ### External Provider Blueprint (`AlgoliaSearchProvider` / `ElasticsearchSearchProvider`)
@@ -173,7 +173,7 @@ Authorized under `/umbraco/api/v1/`:
 ## Constraints, Security & Codebase Pitfalls
 
 1. **SQLite EF aggregate pitfall:** Do **not** rely on untested `OrderBy(p => p.Products.Min(v => v.Price))` / `Max(v => v.DateCreated)` projections against SQLite (`no such function: ef_min`). Follow `ProductService.QueryProductListAsync()` patterns and cover all sort modes with SQLite integration tests.
-2. **Multi-currency invariant:** Index and query prices in **store currency** only; convert display prices on the fly via `IStorefrontContextService` / `ICurrencyConversionService` — never store display-currency amounts in search indexes.
+2. **Multi-currency invariant:** Index and query prices in **store currency** only; convert display prices on the fly via `IStorefrontContextService` / `ICurrencyConversionService`, never store display-currency amounts in search indexes.
 3. **Secrets & endpoint security:** Encrypt sensitive `SettingsJson` fields with `IProviderSettingsProtector`, mask secrets in DTOs, require backoffice authorization on `/search-providers/*`, rate-limit public `/search*` endpoints, and clamp `Page >= 1` and `PageSize` (e.g., max `100`).
 4. **Cross-boundary type consistency:** Mirror C# DTO names identically in TypeScript (`PascalCase` <-> `camelCase`). Bind `q` cleanly via `[FromQuery(Name = "q")]` if supporting short query strings while keeping canonical property names; include `best_selling` in TS `SearchSortOption`; map `ProductFilter.HexColour` at the service boundary.
 5. **Reindex execution & `NoIndex`:** Respect `ProductRoot.NoIndex` so hidden products never leak into storefront results. For large catalogs, run full reindex asynchronously (or via `BackgroundService` + `HostedServiceRuntimeGate` + `IServiceScopeFactory`) rather than holding an HTTP request open.
@@ -181,7 +181,7 @@ Authorized under `/umbraco/api/v1/`:
 
 ## Implementation Sequence
 
-1. Add core search models (`Search/Models/` — one public type per file) and DTOs (`Search/Dtos/`).
+1. Add core search models (`Search/Models/`; one public type per file) and DTOs (`Search/Dtos/`).
 2. Add provider contracts (`ISearchProvider`, `ISearchProviderManager`, `SearchProviderBase`, `SearchProviderMetadata`, `RegisteredSearchProvider`, `SearchProviderValidationResult`) and add `ISearchProvider` to `Startup.DiscoverProviderAssemblies()`.
 3. Implement `SearchProviderManager` against existing `MerchelloDbContext.SearchProviderSettings` (with `IProviderSettingsProtector` for sensitive fields).
 4. Implement `DatabaseSearchProvider` (SQLite-safe sorting/facets/suggestions) and `SearchResultFactory`.

@@ -44,7 +44,7 @@ An empty `ShippingAddress.CountryCode` fails with `"Shipping address must have a
 | **Product opt-out** | Product shipping restrictions (`AllowList`/`ExcludeList`) | `ProductRoot.AllowExternalCarrierShipping = false` skips dynamic options for the whole group |
 
 !!! warning "Selection Key Contract"
-    Do not invent custom key formats — `SelectionKeyExtensions.TryParse` parses `so:{guid}` and `dyn:{provider}:{serviceCode}` across validation, order creation, and fulfilment routing.
+    Do not invent custom key formats: `SelectionKeyExtensions.TryParse` parses `so:{guid}` and `dyn:{provider}:{serviceCode}` across validation, order creation, and fulfilment routing.
 
 ## Saving Selections & Quoted Rate Protection
 
@@ -62,10 +62,10 @@ var result = await checkoutService.SaveShippingSelectionsAsync(new SaveShippingS
 
 ### 30-Minute Quote Expiry & Basket Fingerprint Invalidation
 
-Client-submitted `QuotedCosts` are never trusted for charging. Instead, Merchello honours server-recorded `session.QuotedShippingCosts` using `Math.Min(liveCost, quotedCost)` — so shoppers never pay more than quoted while still benefiting if a rate drops — **only while the quote remains valid**:
+Client-submitted `QuotedCosts` are never trusted for charging. Instead, Merchello honours server-recorded `session.QuotedShippingCosts` using `Math.Min(liveCost, quotedCost)` (so shoppers never pay more than quoted while still benefiting if a rate drops), **only while the quote remains valid**:
 
 - **30-minute expiry:** Quotes expire after **30 minutes** (`QuotedShippingCost.DefaultQuoteLifetime`).
-- **Basket fingerprint check:** Each quote stores a SHA-256 `BasketFingerprint` computed from destination country/region/postal code and basket line items/quantities, plus the exact `SelectionKey`. If the shopper changes items, quantities, shipping destination, or shipping option — or takes longer than 30 minutes — the stale quote is automatically invalidated and fresh rates are used.
+- **Basket fingerprint check:** Each quote stores a SHA-256 `BasketFingerprint` computed from destination country/region/postal code and basket line items/quantities, plus the exact `SelectionKey`. If the shopper changes items, quantities, shipping destination, or shipping option, or takes longer than 30 minutes, the stale quote is automatically invalidated and fresh rates are used.
 
 ### Single-Page Initialization
 
@@ -97,8 +97,8 @@ Physical orders also store `ShippingServiceName`, `ShippingServiceCategory`, `Qu
 
 ## Related Guides
 
-- [Shipping Overview](../shipping/shipping-overview.md) — flat-rate and carrier shipping architecture
-- [Dynamic Shipping Providers](../shipping/dynamic-shipping-providers.md) — configure FedEx, UPS, DHL Express, EasyPost, and Shipmondo
-- [Checkout Session](./checkout-session.md) — `QuotedShippingCost` and session timeouts
-- [Shipping Tax](../tax/shipping-tax.md) — proportional, fixed-rate, and provider-calculated shipping tax
-- [Fulfilment Overview](../fulfilment/fulfilment-overview.md) — mapping order shipping services to 3PL providers
+- [Shipping Overview](../shipping/shipping-overview.md): flat-rate and carrier shipping architecture
+- [Dynamic Shipping Providers](../shipping/dynamic-shipping-providers.md): configure FedEx, UPS, DHL Express, EasyPost, and Shipmondo
+- [Checkout Session](./checkout-session.md): `QuotedShippingCost` and session timeouts
+- [Shipping Tax](../tax/shipping-tax.md): proportional, fixed-rate, and provider-calculated shipping tax
+- [Fulfilment Overview](../fulfilment/fulfilment-overview.md): mapping order shipping services to 3PL providers

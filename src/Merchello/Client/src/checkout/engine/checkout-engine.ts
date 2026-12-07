@@ -1963,35 +1963,24 @@ export class CheckoutEngine extends EventTarget {
       inPaymentStage = true;
       const savedMethod = this.selectedSavedMethod;
       if (savedMethod) {
-        let invoiceId = this._state.invoiceId;
-        if (!invoiceId) {
-          const paySession = await this._api.initiatePayment({
-            providerAlias: savedMethod.providerAlias,
-            methodAlias: null,
-            returnUrl: getReturnUrl(),
-            cancelUrl: getCancelUrl(),
-            savePaymentMethod: false,
-          });
-          if (!paySession.success || !paySession.invoiceId) {
-            throw new Error(paySession.errorMessage || "Unable to initiate payment.");
-          }
-          invoiceId = paySession.invoiceId;
-          this._patch({ paymentSession: paySession, invoiceId });
-        }
-
         const idempotencyKey = createIdempotencyKey("saved");
         const savedResult = await this._api.processSavedPayment({
-          invoiceId,
+          invoiceId: this._state.invoiceId ?? undefined,
           savedPaymentMethodId: savedMethod.id,
           idempotencyKey,
         });
+
+        if (savedResult.invoiceId) {
+          this._patch({ invoiceId: savedResult.invoiceId });
+        }
 
         if (!savedResult.success) {
           throw new Error(savedResult.errorMessage || savedResult.error || "Payment failed.");
         }
 
+        const resolvedInvoiceId = savedResult.invoiceId || this._state.invoiceId || "";
         this._patch({ phase: "redirecting" });
-        safeRedirect(savedResult.redirectUrl || `/checkout/confirmation/${savedResult.invoiceId || invoiceId}`);
+        safeRedirect(savedResult.redirectUrl || `/checkout/confirmation/${resolvedInvoiceId}`);
         return;
       }
 

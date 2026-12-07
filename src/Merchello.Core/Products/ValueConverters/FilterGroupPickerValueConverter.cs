@@ -1,14 +1,18 @@
+using Merchello.Core.Products.Dtos;
 using Merchello.Core.Products.Models;
 using Merchello.Core.Products.Services.Interfaces;
+using Merchello.Core.Shared.Services.Interfaces;
 using Microsoft.Extensions.DependencyInjection;
 using Umbraco.Cms.Core.Models.PublishedContent;
 using Umbraco.Cms.Core.PropertyEditors;
+using Umbraco.Cms.Core.PropertyEditors.DeliveryApi;
 
 namespace Merchello.Core.Products.ValueConverters;
 
 /// <summary>
 /// Property value converter for the Merchello Filter Group Picker property editor.
-/// Converts stored comma-separated GUIDs to ProductFilterGroup objects.
+/// Converts stored comma-separated GUIDs to ProductFilterGroup objects (and cycle-free
+/// <see cref="DeliveryApiFilterGroupDto"/> instances for the Umbraco Content Delivery API).
 /// </summary>
 /// <remarks>
 /// Always returns IEnumerable&lt;ProductFilterGroup&gt; for consistency.
@@ -18,7 +22,8 @@ namespace Merchello.Core.Products.ValueConverters;
 /// interface is synchronous. This is a known Umbraco platform limitation that cannot be resolved
 /// without upstream API changes.
 /// </remarks>
-public class FilterGroupPickerValueConverter(IServiceScopeFactory serviceScopeFactory) : PropertyValueConverterBase
+public class FilterGroupPickerValueConverter(IServiceScopeFactory serviceScopeFactory)
+    : PropertyValueConverterBase, IDeliveryApiPropertyValueConverter
 {
     private const string EditorUiAlias = "Merchello.PropertyEditorUi.FilterGroupPicker";
 
@@ -30,6 +35,15 @@ public class FilterGroupPickerValueConverter(IServiceScopeFactory serviceScopeFa
 
     public override PropertyCacheLevel GetPropertyCacheLevel(IPublishedPropertyType propertyType)
         => PropertyCacheLevel.Element;
+
+    public PropertyCacheLevel GetDeliveryApiPropertyCacheLevel(IPublishedPropertyType propertyType)
+        => PropertyCacheLevel.None;
+
+    public PropertyCacheLevel GetDeliveryApiPropertyCacheLevelForExpansion(IPublishedPropertyType propertyType)
+        => PropertyCacheLevel.None;
+
+    public Type GetDeliveryApiPropertyValueType(IPublishedPropertyType propertyType)
+        => typeof(IEnumerable<DeliveryApiFilterGroupDto>);
 
     public override bool? IsValue(object? value, PropertyValueLevel level)
         => value is not null && !string.IsNullOrWhiteSpace(value.ToString());
@@ -48,12 +62,7 @@ public class FilterGroupPickerValueConverter(IServiceScopeFactory serviceScopeFa
         object? inter,
         bool preview)
     {
-        if (string.IsNullOrWhiteSpace(inter?.ToString()))
-        {
-            return Enumerable.Empty<ProductFilterGroup>();
-        }
-
-        var ids = ParseIds(inter.ToString()!);
+        var ids = ParseIds(inter?.ToString());
         if (ids.Count == 0)
         {
             return Enumerable.Empty<ProductFilterGroup>();
@@ -61,7 +70,51 @@ public class FilterGroupPickerValueConverter(IServiceScopeFactory serviceScopeFa
 
         // Value converters are singletons, so create a scope to resolve scoped IProductFilterService
         using var scope = serviceScopeFactory.CreateScope();
-        var productFilterService = scope.ServiceProvider.GetRequiredService<IProductFilterService>();
+        return LoadOrderedFilterGroups(scope.ServiceProvider, ids);
+    }
+
+    public object? ConvertIntermediateToDeliveryApiObject(
+        IPublishedElement owner,
+        IPublishedPropertyType propertyType,
+        PropertyCacheLevel referenceCacheLevel,
+        object? inter,
+        bool preview,
+        bool expanding)
+    {
+        var ids = ParseIds(inter?.ToString());
+        if (ids.Count == 0)
+        {
+            return Enumerable.Empty<DeliveryApiFilterGroupDto>();
+        }
+
+        using var scope = serviceScopeFactory.CreateScope();
+        var groups = LoadOrderedFilterGroups(scope.ServiceProvider, ids);
+        var mediaUrlResolver = scope.ServiceProvider.GetService<IMediaUrlResolver>();
+
+        return groups.Select(group => new DeliveryApiFilterGroupDto
+        {
+            Id = group.Id,
+            Name = group.Name,
+            SortOrder = group.SortOrder,
+            Filters = (group.Filters ?? [])
+                .OrderBy(f => f.SortOrder)
+                .Select(f => new DeliveryApiFilterDto
+                {
+                    Id = f.Id,
+                    Name = f.Name,
+                    SortOrder = f.SortOrder,
+                    HexColour = f.HexColour,
+                    Image = f.Image,
+                    ImageUrl = mediaUrlResolver?.ResolveMediaUrl(f.Image),
+                    ProductFilterGroupId = f.ProductFilterGroupId
+                })
+                .ToList()
+        }).ToList();
+    }
+
+    private static List<ProductFilterGroup> LoadOrderedFilterGroups(IServiceProvider serviceProvider, List<Guid> ids)
+    {
+        var productFilterService = serviceProvider.GetRequiredService<IProductFilterService>();
 
         // Fetch filter groups using batch method to avoid N+1 queries
         // Use Task.Run to avoid sync-over-async deadlocks in ASP.NET contexts
@@ -85,7 +138,7 @@ public class FilterGroupPickerValueConverter(IServiceScopeFactory serviceScopeFa
         return orderedGroups;
     }
 
-    private static List<Guid> ParseIds(string value)
+    private static List<Guid> ParseIds(string? value)
     {
         if (string.IsNullOrWhiteSpace(value))
         {

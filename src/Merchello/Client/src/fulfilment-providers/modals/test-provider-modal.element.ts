@@ -2,6 +2,7 @@ import { html, css, nothing } from "@umbraco-cms/backoffice/external/lit";
 import { customElement, state } from "@umbraco-cms/backoffice/external/lit";
 import { UmbModalBaseElement } from "@umbraco-cms/backoffice/modal";
 import { MerchelloApi } from "@api/merchello-api.js";
+import { getStoreSettings } from "@api/store-settings.js";
 import { modalLayoutStyles } from "@shared/styles/modal-layout.styles.js";
 import {
   FulfilmentSyncStatus,
@@ -133,6 +134,9 @@ export class MerchelloTestFulfilmentProviderModalElement extends UmbModalBaseEle
     this._orderSubmissionError = null;
     this._orderSubmissionResult = undefined;
 
+    const storeSettings = await getStoreSettings();
+    const countryCode = (storeSettings.defaultShippingCountry || "US").toUpperCase();
+
     const { data, error } = await MerchelloApi.testFulfilmentOrderSubmission(provider.configurationId, {
       customerEmail: this._testOrderCustomerEmail,
       orderNumber: this._testOrderNumber || undefined,
@@ -148,10 +152,10 @@ export class MerchelloTestFulfilmentProviderModalElement extends UmbModalBaseEle
       shippingAddress: {
         name: "Test Customer",
         addressOne: "123 Test Street",
-        townCity: "Test City",
-        countyState: "CA",
-        postalCode: "90210",
-        countryCode: "US",
+        townCity: countryCode === "GB" ? "London" : "Test City",
+        countyState: countryCode === "US" ? "CA" : "",
+        postalCode: countryCode === "GB" ? "SW1A 1AA" : "90210",
+        countryCode,
       },
     });
 

@@ -7,6 +7,7 @@ using Merchello.Core.Products.Extensions;
 using Merchello.Core.Products.Models;
 using Merchello.Core.Products.Services.Interfaces;
 using Merchello.Core.Settings.Services.Interfaces;
+using Merchello.Core.Shared.Helpers;
 using Merchello.Core.Shared.Models;
 using Merchello.Core.Shared.Services.Interfaces;
 using Merchello.Core.Shipping.Providers.Interfaces;
@@ -145,13 +146,11 @@ public class StorefrontContextService(
             httpContext.Items.Remove(ShippingRegionOverrideKey);
         }
 
-        var cookieOptions = new CookieOptions
-        {
-            Expires = DateTimeOffset.UtcNow.AddDays(CookieExpiryDays),
-            HttpOnly = false, // Allow JS to read for dropdown display
-            Secure = true,
-            SameSite = SameSiteMode.Lax
-        };
+        var cookieOptions = StorefrontCookieHelper.BuildAppendOptions(
+            _settings.Cookies,
+            httpContext,
+            expires: DateTimeOffset.UtcNow.AddDays(CookieExpiryDays),
+            httpOnly: false); // Allow JS to read for dropdown display
 
         httpContext.Response.Cookies.Append(Constants.Cookies.ShippingCountry, normalizedCountryCode, cookieOptions);
 
@@ -161,7 +160,12 @@ public class StorefrontContextService(
         }
         else
         {
-            httpContext.Response.Cookies.Delete(Constants.Cookies.ShippingRegion);
+            httpContext.Response.Cookies.Delete(
+                Constants.Cookies.ShippingRegion,
+                StorefrontCookieHelper.BuildDeleteOptions(
+                    _settings.Cookies,
+                    httpContext,
+                    httpOnly: false));
         }
 
         // Automatically update currency based on the new country
@@ -213,13 +217,11 @@ public class StorefrontContextService(
         httpContext.Items[CurrencyOverrideKey] = normalizedCurrencyCode;
         httpContext.Items.Remove(DisplayContextCacheKey);
 
-        var cookieOptions = new CookieOptions
-        {
-            Expires = DateTimeOffset.UtcNow.AddDays(CookieExpiryDays),
-            HttpOnly = false, // Allow JS to read for display
-            Secure = true,
-            SameSite = SameSiteMode.Lax
-        };
+        var cookieOptions = StorefrontCookieHelper.BuildAppendOptions(
+            _settings.Cookies,
+            httpContext,
+            expires: DateTimeOffset.UtcNow.AddDays(CookieExpiryDays),
+            httpOnly: false); // Allow JS to read for display
 
         httpContext.Response.Cookies.Append(Constants.Cookies.Currency, normalizedCurrencyCode, cookieOptions);
     }

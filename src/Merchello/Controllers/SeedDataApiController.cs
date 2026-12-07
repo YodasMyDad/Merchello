@@ -1,4 +1,6 @@
 using Asp.Versioning;
+using Merchello.Core;
+using Merchello.Core.Caching.Services.Interfaces;
 using Merchello.Core.Data;
 using Merchello.Core.Products.Services.Interfaces;
 using Merchello.Core.Settings.Dtos;
@@ -24,7 +26,8 @@ public class SeedDataApiController(
     DbSeeder dbSeeder,
     ISeedDataInstallationState seedDataInstallationState,
     ILogger<SeedDataApiController> logger,
-    IMerchelloStoreSettingsService? storeSettingsService = null)
+    IMerchelloStoreSettingsService? storeSettingsService = null,
+    ICacheService? cacheService = null)
     : MerchelloApiControllerBase
 {
     /// <summary>
@@ -112,6 +115,17 @@ public class SeedDataApiController(
                         IsInstalled = false,
                         Message = "Seed data installation did not complete. Check logs for details."
                     });
+                }
+
+                // Persist the seeded store mode and invalidate store settings cache so a Simple-Mode
+                // seed does not later auto-detect as Advanced Mode on cache miss.
+                if (storeSettingsService != null && runtime is { SetupCompleted: false })
+                {
+                    await storeSettingsService.SwitchStoreModeAsync(storeMode, cancellationToken);
+                }
+                else if (cacheService != null)
+                {
+                    await cacheService.RemoveByTagAsync(Constants.CacheTags.StoreSettings, cancellationToken);
                 }
 
                 return Ok(new InstallSeedDataResultDto

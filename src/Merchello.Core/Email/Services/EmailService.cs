@@ -1,3 +1,4 @@
+using System.Net.Mail;
 using System.Reflection;
 using System.Text.Json;
 using Merchello.Core.Data;
@@ -6,6 +7,7 @@ using Merchello.Core.Email.Dtos;
 using Merchello.Core.Email.Interfaces;
 using Merchello.Core.Email.Models;
 using Merchello.Core.Email.Services.Interfaces;
+using Merchello.Core.Locality.Models;
 using Merchello.Core.Notifications.Base;
 using Merchello.Core.Settings.Services.Interfaces;
 using Merchello.Core.Shared.Extensions;
@@ -576,7 +578,7 @@ public class EmailService(
             result.To = resolved.To;
             result.Cc = resolved.Cc;
             result.Bcc = resolved.Bcc;
-            result.From = resolved.From;
+            result.From = resolved.From ?? string.Empty;
             result.Subject = resolved.Subject;
 
             // Render the template
@@ -649,8 +651,32 @@ public class EmailService(
             LogoUrl = store.LogoUrl,
             WebsiteUrl = store.WebsiteUrl,
             Phone = store.Phone,
+            Address = ParseStoreAddress(store.Address),
             CurrencyCode = merchello.StoreCurrencyCode,
             CurrencySymbol = merchello.CurrencySymbol
+        };
+    }
+
+    private static Address? ParseStoreAddress(string? rawAddress)
+    {
+        if (string.IsNullOrWhiteSpace(rawAddress))
+        {
+            return null;
+        }
+
+        var lines = rawAddress
+            .Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+            .Where(line => !string.IsNullOrWhiteSpace(line))
+            .ToArray();
+
+        if (lines.Length == 0)
+        {
+            return null;
+        }
+
+        return new Address
+        {
+            AddressOne = string.Join(", ", lines)
         };
     }
 
@@ -694,9 +720,7 @@ public class EmailService(
             ? ResolveTokensRuntime(config.BccExpression, context.EmailModel, context.NotificationType)
             : null;
         var effectiveEmail = GetEffectiveEmailSettings();
-        var from = !string.IsNullOrWhiteSpace(config.FromExpression)
-            ? ResolveTokensRuntime(config.FromExpression, context.EmailModel, context.NotificationType)
-            : effectiveEmail.DefaultFromAddress ?? context.StoreContext.Email ?? "noreply@example.com";
+        var from = ResolveFromAddress(config, context, effectiveEmail);
         var subject = ResolveTokensRuntime(config.SubjectExpression, context.EmailModel, context.NotificationType);
         if (!string.IsNullOrWhiteSpace(subjectPrefix))
         {
@@ -711,6 +735,53 @@ public class EmailService(
             From = from,
             Subject = subject
         };
+    }
+
+    private string? ResolveFromAddress(
+        EmailConfiguration config,
+        RuntimeEmailContext context,
+        EmailSettings effectiveEmail)
+    {
+        if (!string.IsNullOrWhiteSpace(config.FromExpression))
+        {
+            var resolved = ResolveTokensRuntime(config.FromExpression, context.EmailModel, context.NotificationType);
+            if (!string.IsNullOrWhiteSpace(resolved))
+            {
+                return resolved.Trim();
+            }
+        }
+
+        var defaultAddress = !string.IsNullOrWhiteSpace(effectiveEmail.DefaultFromAddress)
+            ? effectiveEmail.DefaultFromAddress.Trim()
+            : !string.IsNullOrWhiteSpace(context.StoreContext.Email)
+                ? context.StoreContext.Email.Trim()
+                : null;
+
+        if (string.IsNullOrWhiteSpace(defaultAddress))
+        {
+            // Return null so Umbraco's IEmailSender falls back to Umbraco:CMS:Global:Smtp:From.
+            return null;
+        }
+
+        if (defaultAddress.Contains('<') || string.IsNullOrWhiteSpace(effectiveEmail.DefaultFromName))
+        {
+            return defaultAddress;
+        }
+
+        var displayName = effectiveEmail.DefaultFromName.Replace("\r", " ").Replace("\n", " ").Trim();
+        if (string.IsNullOrWhiteSpace(displayName))
+        {
+            return defaultAddress;
+        }
+
+        try
+        {
+            return new MailAddress(defaultAddress, displayName).ToString();
+        }
+        catch
+        {
+            return defaultAddress;
+        }
     }
 
     private string ResolveTokensRuntime(string template, object emailModel, Type notificationType)

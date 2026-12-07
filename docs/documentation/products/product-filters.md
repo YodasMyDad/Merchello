@@ -6,10 +6,22 @@ description: Configure faceted product filter groups and query filtered variants
 
 Product filters enable faceted browsing on category pages (such as Colour, Size, or Material). Filters use a two-level hierarchy managed in the backoffice or via `IProductFilterService`:
 
-- **`ProductFilterGroup`** — facet heading (`Id`, `Name`, `SortOrder`, `Filters`).
-- **`ProductFilter`** — selectable value (`Id`, `Name`, `SortOrder`, `HexColour`, `Image`, `ProductFilterGroupId`).
+- **`ProductFilterGroup`:** facet heading (`Id`, `Name`, `SortOrder`, `Filters`).
+- **`ProductFilter`:** selectable value (`Id`, `Name`, `SortOrder`, `HexColour`, `Image`, `ProductFilterGroupId`).
 
 Filters are **many-to-many** with `Product` (variants).
+
+<figure class="merch-shot" markdown="1">
+<div class="merch-shot__chrome">
+  <span class="merch-shot__dots"><span></span><span></span><span></span></span>
+  <span class="merch-shot__url">/clothing</span>
+  <span class="merch-shot__zoom-hint">Click to zoom</span>
+</div>
+
+![Faceted Category Filtering Sidebar](../assets/screenshots/storefront-category.png){ loading=lazy }
+
+<figcaption><strong>Faceted Category Browsing:</strong> Collection-scoped Size checkboxes, Color hex swatches, and Price Range Slider powered by <code>IProductFilterService</code>.</figcaption>
+</figure>
 
 ## Querying Products with Filters
 
@@ -137,7 +149,7 @@ Invoke the component from your category view:
 | `IProductFilterService` | `CreateFilterGroup`, `UpdateFilterGroup`, `DeleteFilterGroup`, `ReorderFilterGroups` | Manage filter groups |
 | `IProductFilterService` | `CreateFilter`, `UpdateFilter`, `DeleteFilter`, `ReorderFilters` | Manage filters (`Name`, `HexColour`, `Image`, `SortOrder`) |
 | `IProductFilterService` | `AssignFiltersToProduct(productId, filterIds)`, `GetFiltersForProduct(productId)` | Replace or read filters assigned to a variant |
-| `IProductFilterService` | `GetFilterGroupsByIds`, `GetFiltersByIds` | Batch load for property value converters |
+| `IProductFilterService` | `GetFilterGroupsByIds`, `GetFiltersByIds` | Batch load for property value converters (both `FilterGroupPicker` and `FilterValuePicker` implement `IDeliveryApiPropertyValueConverter`, emitting `DeliveryApiFilterGroupDto` / `DeliveryApiFilterDto` for Umbraco's Content Delivery API) |
 | `IProductService` | `QueryProducts(ProductQueryParameters)`, `GetPriceRangeForCollection(collectionId)` | Query filtered products and collection min/max price |
 
 ## Next Steps

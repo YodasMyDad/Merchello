@@ -38,30 +38,80 @@ public class StorefrontDtoMapper(
         bool success,
         string? message,
         Basket? basket,
-        string storeCurrencySymbol)
+        string storeCurrencySymbol,
+        StorefrontDisplayContext? displayContext = null)
     {
         var total = basket?.Total ?? 0m;
-        var storeDecimals = GetStoreCurrencyDecimalPlaces();
+        var storeDecimals = GetStoreCurrencyDecimalPlaces(displayContext?.StoreCurrencyCode);
+        var formattedTotal = currencyConversion.Format(total, storeCurrencySymbol, storeDecimals);
+        var (displayTotal, formattedDisplayTotal, displayCurrencyCode, displayCurrencySymbol) =
+            ResolveDisplaySummaryTotal(basket, total, formattedTotal, storeCurrencySymbol, displayContext);
+
         return new BasketOperationResultDto
         {
             Success = success,
             Message = message,
             ItemCount = basket?.GetStorefrontItemCount() ?? 0,
             Total = total,
-            FormattedTotal = currencyConversion.Format(total, storeCurrencySymbol, storeDecimals)
+            FormattedTotal = formattedTotal,
+            DisplayTotal = displayTotal,
+            FormattedDisplayTotal = formattedDisplayTotal,
+            DisplayCurrencyCode = displayCurrencyCode,
+            DisplayCurrencySymbol = displayCurrencySymbol
         };
     }
 
-    public BasketCountDto MapBasketCount(Basket? basket, string storeCurrencySymbol)
+    public BasketCountDto MapBasketCount(
+        Basket? basket,
+        string storeCurrencySymbol,
+        StorefrontDisplayContext? displayContext = null)
     {
         var total = basket?.Total ?? 0m;
-        var storeDecimals = GetStoreCurrencyDecimalPlaces();
+        var storeDecimals = GetStoreCurrencyDecimalPlaces(displayContext?.StoreCurrencyCode);
+        var formattedTotal = currencyConversion.Format(total, storeCurrencySymbol, storeDecimals);
+        var (displayTotal, formattedDisplayTotal, displayCurrencyCode, displayCurrencySymbol) =
+            ResolveDisplaySummaryTotal(basket, total, formattedTotal, storeCurrencySymbol, displayContext);
+
         return new BasketCountDto
         {
             ItemCount = basket?.GetStorefrontItemCount() ?? 0,
             Total = total,
-            FormattedTotal = currencyConversion.Format(total, storeCurrencySymbol, storeDecimals)
+            FormattedTotal = formattedTotal,
+            DisplayTotal = displayTotal,
+            FormattedDisplayTotal = formattedDisplayTotal,
+            DisplayCurrencyCode = displayCurrencyCode,
+            DisplayCurrencySymbol = displayCurrencySymbol
         };
+    }
+
+    private (decimal DisplayTotal, string FormattedDisplayTotal, string? DisplayCurrencyCode, string DisplayCurrencySymbol)
+        ResolveDisplaySummaryTotal(
+            Basket? basket,
+            decimal storeTotal,
+            string formattedStoreTotal,
+            string storeCurrencySymbol,
+            StorefrontDisplayContext? displayContext)
+    {
+        if (displayContext == null)
+        {
+            return (storeTotal, formattedStoreTotal, null, storeCurrencySymbol);
+        }
+
+        decimal displayTotal = 0m;
+        if (basket != null && basket.LineItems.Count > 0)
+        {
+            var effectiveContext = displayContext.ShippingTaxRate.HasValue
+                ? displayContext
+                : displayContext with { ShippingTaxRate = basket.EffectiveShippingTaxRate };
+            displayTotal = basket.GetDisplayAmounts(effectiveContext, currencyService).Total;
+        }
+
+        var formattedDisplayTotal = currencyConversion.Format(
+            displayTotal,
+            displayContext.CurrencySymbol,
+            displayContext.DecimalPlaces);
+
+        return (displayTotal, formattedDisplayTotal, displayContext.CurrencyCode, displayContext.CurrencySymbol);
     }
 
     public StorefrontBasketDto MapBasket(
@@ -316,7 +366,10 @@ public class StorefrontDtoMapper(
         ShippingLocation currentLocation,
         StorefrontCurrency currency,
         Basket? basket,
-        string storeCurrencySymbol)
+        string storeCurrencySymbol,
+        StorefrontDisplayContext? displayContext = null,
+        bool isLoggedIn = false,
+        string? memberEmail = null)
     {
         return new StorefrontContextDto
         {
@@ -328,7 +381,10 @@ public class StorefrontDtoMapper(
             RegionCode = currentLocation.RegionCode,
             RegionName = currentLocation.RegionName,
             Currency = MapCurrency(currency),
-            Basket = MapBasketCount(basket, storeCurrencySymbol)
+            Basket = MapBasketCount(basket, storeCurrencySymbol, displayContext),
+            DisplayPricesIncTax = displayContext?.DisplayPricesIncTax ?? false,
+            IsLoggedIn = isLoggedIn,
+            MemberEmail = memberEmail
         };
     }
 

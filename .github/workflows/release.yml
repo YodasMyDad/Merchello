@@ -210,11 +210,12 @@ jobs:
           perl -0777 -i -pe 's|\s*<ItemGroup>\s*</ItemGroup>||g' \
             "${PROJECT_DIR}/Merchello.Site.Web.csproj"
 
-          # Remove Umbraco instance ID and Unattended install section from appsettings
+          # Remove dangling $schema, Umbraco instance ID, and Unattended install section from appsettings
           python3 -c "
           import json
           with open('${PROJECT_DIR}/appsettings.json', 'r') as f:
               config = json.load(f)
+          config.pop('\$schema', None)
           if 'Umbraco' in config and 'CMS' in config['Umbraco']:
               cms = config['Umbraco']['CMS']
               if 'Global' in cms and 'Id' in cms['Global']:

@@ -1,59 +1,40 @@
 ---
-description: Customize Merchello's built-in checkout step by step — from no-code branding and analytics hooks to named Razor slots, confirmation redirects, and full view overrides.
+description: Customize Merchello's built-in checkout step by step, from no-code branding and analytics hooks to named Razor slots, confirmation redirects, and full view overrides.
 ---
 
 # Customizing Checkout Views
 
-Merchello's checkout views live inside its Razor Class Library (`~/App_Plugins/Merchello/Views/Checkout/`) and resolve by logical view name (`"Checkout/..."`). Start at the lowest customization level that meets your needs — you get automatic markup and security updates on every built-in view you leave untouched.
+Merchello's checkout views live inside its Razor Class Library (`~/App_Plugins/Merchello/Views/Checkout/`) and resolve by logical view name (`"Checkout/..."`). Start at the lowest customization level that meets your needs. You get automatic markup and security updates on every built-in view you leave untouched.
 
 ## The 4-Level Customization Ladder
 
 ### Level 1: Branding, Colors, Fonts & Policies (No Code)
 
-Most stores never need to touch a `.cshtml` file. Configure your logo, header banner, brand colors, font families, phone requirement, and terms/privacy checkbox in the Umbraco backoffice under **Merchello → Settings** (DB-backed values take precedence at runtime via `IMerchelloStoreSettingsService`), or set fallback defaults in `appsettings.json`:
+Most stores never need to touch a `.cshtml` file. Configure your store logo, header banner, brand colors, font families, phone requirement, policies/legal URLs, and order-terms checkbox directly in the Umbraco backoffice under **Merchello → Settings** (**Store**, **Checkout**, and **Policies** tabs):
 
-```json
-{
-  "Merchello": {
-    "Store": {
-      "Name": "My Store",
-      "LogoUrl": "/img/logo.png",
-      "Email": "support@example.com",
-      "TermsUrl": "/terms",
-      "PrivacyUrl": "/privacy"
-    },
-    "Checkout": {
-      "PrimaryColor": "#111827",
-      "AccentColor": "#2563EB",
-      "HeadingFontFamily": "Inter",
-      "BodyFontFamily": "Inter",
-      "OrderTerms": {
-        "ShowCheckbox": true,
-        "CheckboxText": "I agree to the {terms:Terms} and {privacy:Privacy Policy}",
-        "CheckboxRequired": true
-      }
-    }
-  }
-}
-```
+<figure class="merch-shot" markdown="1">
+<div class="merch-shot__chrome">
+  <span class="merch-shot__dots"><span></span><span></span><span></span></span>
+  <span class="merch-shot__url">/umbraco/section/merchello/workspace/merchello-root (Checkout tab)</span>
+  <span class="merch-shot__zoom-hint">Click to zoom</span>
+</div>
 
-`{terms:...}` and `{privacy:...}` open side-pane modals backed by your backoffice policy content (any other `{key:Label}` token renders `~/Views/Checkout/{Key}.cshtml` if present). See [Configuration Reference](../getting-started/configuration-reference.md#checkout-settings) for every `Merchello:Store` and `Merchello:Checkout` option.
+![Backoffice Checkout Branding Settings](../assets/screenshots/backoffice-checkout-settings.png){ loading=lazy }
+
+<figcaption><strong>No-Code Checkout Branding:</strong> Configure header background image/color, logo position and width, brand colors, fonts, and policy consent checkboxes directly in Umbraco.</figcaption>
+</figure>
+
+- **Store tab:** Store name, logo, support email, phone, and website URL.
+- **Policies tab:** Terms & Conditions / Privacy Policy rich-text content and optional external URLs (`TermsUrl`, `PrivacyUrl`).
+- **Checkout tab:** Header banner/color, logo alignment/width, primary/accent/background/text/error colors, heading/body fonts, `BillingPhoneRequired`, custom script URL, confirmation redirect URL, and **Order Terms** checkbox (`ShowCheckbox` and `CheckboxRequired`, both `false` by default).
+
+`{terms:...}` and `{privacy:...}` open side-pane modals backed by your backoffice policy content (any other `{key:Label}` token renders `~/Views/Checkout/{Key}.cshtml` if present). See [Store Settings & Modes](../store-configuration/store-settings.md) and [Configuration Reference](../getting-started/configuration-reference.md).
 
 ---
 
 ### Level 2: Custom Analytics & Tracking Scripts
 
-To wire up GA4, GTM, Meta Pixel, Plausible, or custom tracking without editing `_Layout.cshtml`, point `Merchello:Checkout:CustomScriptUrl` at a script in your site's `wwwroot`:
-
-```json
-{
-  "Merchello": {
-    "Checkout": {
-      "CustomScriptUrl": "/js/checkout-analytics.js"
-    }
-  }
-}
-```
+To wire up GA4, GTM, Meta Pixel, Plausible, or custom tracking without editing `_Layout.cshtml`, set **Custom Script URL** in **Merchello → Settings → Checkout** (for example, `/js/checkout-analytics.js` hosted in your site's `wwwroot`). Merchello injects the script into the checkout layout automatically without overriding any Razor views.
 
 Merchello loads your script automatically after `/App_Plugins/Merchello/js/checkout/analytics.js` and exposes `window.MerchelloCheckout.on(eventName, callback)`:
 
@@ -79,7 +60,7 @@ Available events: `checkout:begin`, `checkout:add_contact_info`, `checkout:add_s
 
 ### Level 3: Inject Custom Markup via Named Slots
 
-Need a trust badge below the order summary, a delivery notice under shipping, or a custom promo banner above contact info — **without** rebuilding the checkout UI? Override `~/Views/Checkout/SinglePage.cshtml`, keep the `<merchello-checkout>` element intact, and place child elements with `data-checkout-slot`:
+Need a trust badge below the order summary, a delivery notice under shipping, or a custom promo banner above contact info, **without** rebuilding the checkout UI? Override `~/Views/Checkout/SinglePage.cshtml`, keep the `<merchello-checkout>` element intact, and place child elements with `data-checkout-slot`:
 
 ```text
 ┌─────────────────────────────────────┬───────────────────────────────┐
@@ -124,7 +105,7 @@ Copy the built-in [SinglePage.cshtml](https://github.com/YodasMyDad/Merchello/bl
 
 #### Redirecting to Your Own Thank-You Page
 
-If you only want a custom order confirmation page inside Umbraco, set `Merchello:Checkout:ConfirmationRedirectUrl` (for example, `"/thank-you"`). After verifying `ConfirmationToken` and clearing the basket cookie, Merchello redirects to:
+If you only want a custom order confirmation page inside Umbraco, set **Confirmation Redirect URL** in **Merchello → Settings → Checkout** (for example, `"/thank-you"`). After verifying `ConfirmationToken` and clearing the basket cookie, Merchello redirects to:
 
 ```text
 /thank-you?invoiceId={guid}&invoiceNumber={number}
@@ -150,7 +131,7 @@ YourProject/Views/Checkout/
     Merchello's compiled `checkout.css` uses Tailwind opacity utilities backed by space-separated RGB triplet variables: `--color-primary-rgb`, `--color-accent-rgb`, and `--color-error-rgb` (generated via `CheckoutCssHelper.ToRgbTriplet(...)`, e.g., `0 102 255`). If you override `_Layout.cshtml` and omit these three variables alongside `--color-primary`, `--color-accent`, and `--color-error`, button hovers, focus rings, and alert backgrounds will lose their color styling.
 
 !!! warning "Display & Multi-Currency Invariant"
-    In custom Razor views, render pre-calculated `Display*` and `TaxInclusive*` properties on `CheckoutViewModel` directly — never calculate totals, tax, or currency conversion in Razor or JS. See [Multi-Currency Overview](../multi-currency/multi-currency-overview.md).
+    In custom Razor views, render pre-calculated `Display*` and `TaxInclusive*` properties on `CheckoutViewModel` directly, never calculate totals, tax, or currency conversion in Razor or JS. See [Multi-Currency Overview](../multi-currency/multi-currency-overview.md).
 
 ## Security Protections Built Into Checkout Views
 
@@ -184,7 +165,8 @@ YourProject/Views/Checkout/
 
 ## Next Steps
 
-- [Checkout Flow Overview](./checkout-flow.md) — lifecycle, routing, and payment integration types
-- [Express Checkout](./express-checkout.md) — configure one-tap digital wallets
-- [Configuration Reference](../getting-started/configuration-reference.md) — full `Merchello:Checkout` and `Merchello:Store` settings
-- [Checkout Asset Pipeline](../advanced/checkout-asset-pipeline.md) — how `checkout-app.js`, `checkout.css`, and payment adapters are built
+- [Checkout Flow Overview](./checkout-flow.md): lifecycle, routing, and payment integration types
+- [Express Checkout](./express-checkout.md): configure one-tap digital wallets
+- [Store Settings & Modes](../store-configuration/store-settings.md): backoffice store, checkout branding, policy, email, and UCP settings
+- [Configuration Reference](../getting-started/configuration-reference.md): infrastructure `appsettings.json` settings (`EnableCheckout`, session timeouts, cookies, secrets)
+- [Checkout Asset Pipeline](../advanced/checkout-asset-pipeline.md): how `checkout-app.js`, `checkout.css`, and payment adapters are built

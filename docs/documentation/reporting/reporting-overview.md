@@ -6,6 +6,18 @@ description: Merchello reporting and analytics API reference covering store-curr
 
 All reporting queries run through [`IReportingService`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Reporting/Services/Interfaces/IReportingService.cs) ([implementation](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Reporting/Services/ReportingService.cs)) and aggregate monetary values in **store currency** (`*InStoreCurrency` fields on invoices, orders, payments, and line items). Backoffice endpoints live under `/umbraco/api/v1` on [`ReportingApiController.cs`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello/Controllers/ReportingApiController.cs) and [`OrdersApiController.cs`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello/Controllers/OrdersApiController.cs).
 
+<figure class="merch-shot" markdown="1">
+<div class="merch-shot__chrome">
+  <span class="merch-shot__dots"><span></span><span></span><span></span></span>
+  <span class="merch-shot__url">/umbraco/section/merchello/analytics</span>
+  <span class="merch-shot__zoom-hint">Click to zoom</span>
+</div>
+
+![Merchello Analytics Dashboard](../assets/screenshots/backoffice-analytics.png){ loading=lazy }
+
+<figcaption><strong>Analytics Workspace:</strong> Gross sales, returning customer rate, orders fulfilled, daily sparklines, period-over-period revenue curves, AOV trends, and COGS/margin breakdowns. All normalized to store currency.</figcaption>
+</figure>
+
 ## Period Comparison (`compareMode`)
 
 Summary, breakdown, and `-with-totals` time series endpoints accept `startDate`, `endDate`, `compareMode` ([`CompareMode.cs`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Reporting/Services/Parameters/CompareMode.cs)), and optional `comparisonStartDate`/`comparisonEndDate`:
@@ -56,7 +68,7 @@ Returns `SalesBreakdownDto` (each metric also has a `*Change` comparison field):
 
 ## Time Series Data
 
-Prefer the `-with-totals` endpoints — they return `TimeSeriesResultDto` (`DataPoints`, `PeriodTotal`, `ComparisonTotal`, `PercentChange`) calculated server-side so clients do not duplicate aggregation math:
+Prefer the `-with-totals` endpoints. They return `TimeSeriesResultDto` (`DataPoints`, `PeriodTotal`, `ComparisonTotal`, `PercentChange`) calculated server-side so clients do not duplicate aggregation math:
 
 ```http
 GET /umbraco/api/v1/reporting/sales-timeseries-with-totals?startDate=2025-01-01&endDate=2025-01-31

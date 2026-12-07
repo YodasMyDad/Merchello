@@ -1,4 +1,4 @@
-# Audit Trail System — Roadmap Blueprint
+# Audit Trail System: Roadmap Blueprint
 
 Enterprise append-only audit logging capturing **who** did **what**, **when**, and **what changed** across Merchello domain operations for SOX, PCI-DSS, and GDPR compliance, forensics, and accountability.
 
@@ -66,7 +66,7 @@ Bind `AuditTrailOptions` to `Merchello:AuditTrail` (`IOptions<AuditTrailOptions>
 | `ExcludedEntityTypes` | `List<string>` | `[]` | Entity types skipped by `AuditTrailService` |
 
 **`AuditTrailEntryFactory`** (Singleton; injects `IOptions<AuditTrailOptions>`):
-- `AuditTrailEntry Create(LogAuditEntryParameters parameters)` — sets `Id = GuidExtensions.NewSequentialGuid` (property, not method), `DateCreated = DateTime.UtcNow`, and `ExtendedData = parameters.ExtendedData ?? []`.
+- `AuditTrailEntry Create(LogAuditEntryParameters parameters)`: sets `Id = GuidExtensions.NewSequentialGuid` (property, not method), `DateCreated = DateTime.UtcNow`, and `ExtendedData = parameters.ExtendedData ?? []`.
 - Redacts non-null `OldValue`/`NewValue` when `FieldName` matches `SensitiveFields` (`OrdinalIgnoreCase`); for `Changes`, replaces matching dictionary entries with `FieldChange { OldValue = "[REDACTED]", NewValue = "[REDACTED]" }` before JSON-serializing to `ChangesJson`.
 - Drops `IpAddress` / `UserAgent` unless enabled in `AuditTrailOptions`.
 
@@ -93,7 +93,7 @@ public interface IAuditTrailService
   - `LogAuditEntryParameters`: `required EntityType`, `required EntityId`, `EntityReference?`, `required Action`, `ActionDescription?`, `FieldName?`, `OldValue?`, `NewValue?`, `Dictionary<string, FieldChange>? Changes`, `UserId?`, `UserName?`, `UserEmail?`, `IpAddress?`, `UserAgent?`, `CorrelationId?`, `Source?`, `ParentEntityId?`, `ParentEntityType?`, `Dictionary<string, object>? ExtendedData`.
   - `FieldChange`: `string? OldValue`, `string? NewValue`.
   - `AuditTrailQueryParameters`: `EntityType?`, `EntityId?`, `UserId?`, `AuditAction? Action`, `FromDate?`, `ToDate?`, `Source?`, `CorrelationId?`, `SearchTerm?`, `Page = 1`, `PageSize = 50`, `OrderBy = "DateCreated"`, `OrderDescending = true`.
-  - `AuditTrailExportParameters`: `required EntityType`, `DateTime FromDate`, `DateTime ToDate`, `ExportFormat Format = ExportFormat.Csv` (`enum ExportFormat { Csv, Json, Pdf }` — PDF can use existing `PDFsharp` + embedded Liberation Sans fonts in `Merchello.Core`).
+  - `AuditTrailExportParameters`: `required EntityType`, `DateTime FromDate`, `DateTime ToDate`, `ExportFormat Format = ExportFormat.Csv` (`enum ExportFormat { Csv, Json, Pdf }`; PDF can use existing `PDFsharp` + embedded Liberation Sans fonts in `Merchello.Core`).
 - **Intended usage patterns:** entity history (`GetEntityHistoryAsync("Invoice", id)`), user activity window (`GetUserActivityAsync(userId, from, to)`), compliance export stream (`ExportAsync`), and multi-step flow grouping via shared `CorrelationId` (e.g., all entries in a checkout retrieved via `GetByCorrelationIdAsync`).
 
 ### `IAuditChangeDetector` (Singleton: `AuditChangeDetector`)
@@ -113,15 +113,15 @@ public class NotAuditedAttribute : Attribute { }
 
 ## Notification Handler & Event Coverage
 
-**`AuditTrailHandler`** (`[NotificationHandlerPriority(2000)]` — runs after business logic, alongside `InvoiceTimelineHandler`/`FulfilmentTimelineHandler`, before email `2100` and webhooks `2200`; see [events-jobs-caching.md](../internal/events-jobs-caching.md) and [notification-system.md](../documentation/notifications/notification-system.md)):
+**`AuditTrailHandler`** (`[NotificationHandlerPriority(2000)]`; runs after business logic, alongside `InvoiceTimelineHandler`/`FulfilmentTimelineHandler`, before email `2100` and webhooks `2200`; see [events-jobs-caching.md](../internal/events-jobs-caching.md) and [notification-system.md](../documentation/notifications/notification-system.md)):
 
 - **Actor & request capture:**
-  - User context: backoffice user `(Key, Name, Email)` with fallback `(null, "System", null)` (extensible to customer/API identity). **DI boundary note:** `IBackOfficeSecurityAccessor` is a web-layer dependency not referenced by `Merchello.Core` — define an `IAuditUserContext` interface in `Merchello.Core`, implement it in `Merchello` using `IBackOfficeSecurityAccessor`, and register it in `Startup.cs`.
+  - User context: backoffice user `(Key, Name, Email)` with fallback `(null, "System", null)` (extensible to customer/API identity). **DI boundary note:** `IBackOfficeSecurityAccessor` is a web-layer dependency not referenced by `Merchello.Core`; define an `IAuditUserContext` interface in `Merchello.Core`, implement it in `Merchello` using `IBackOfficeSecurityAccessor`, and register it in `Startup.cs`.
   - IP & User-Agent via `IHttpContextAccessor` (`Connection.RemoteIpAddress`, `Request.Headers.UserAgent`).
   - Source classification from request path: null `HttpContext → "System"`, `/umbraco/backoffice` (or `/umbraco/api/`) → `"Backoffice"`, webhook endpoints (`/api/merchello/webhook` / `/webhooks/`) → `"Webhook"`, `/api/` → `"API"`, otherwise `"Storefront"`.
 - **Error isolation:** Every `HandleAsync` wraps `LogAsync` in `try/catch`, logs warning with entity ID, and never rethrows.
 - **Event payload details & drift notes:**
-  - `OrderStatusChangedNotification`: `EntityType="Order"`, `Action=StatusChanged`, `FieldName="Status"`, `OldValue`/`NewValue`, `ParentEntityType="Invoice"`, `ParentEntityId=Order.InvoiceId`, `ExtendedData["Reason"]`. *(Codebase note: `Order` has no `OrderNumber` property — resolve `EntityReference` from `Order.Invoice?.InvoiceNumber` or order ID.)*
+  - `OrderStatusChangedNotification`: `EntityType="Order"`, `Action=StatusChanged`, `FieldName="Status"`, `OldValue`/`NewValue`, `ParentEntityType="Invoice"`, `ParentEntityId=Order.InvoiceId`, `ExtendedData["Reason"]`. *(Codebase note: `Order` has no `OrderNumber` property; resolve `EntityReference` from `Order.Invoice?.InvoiceNumber` or order ID.)*
   - `PaymentCreatedNotification`: `EntityType="Payment"`, `Action=PaymentReceived`, `ParentEntityType="Invoice"`, `ParentEntityId=payment.InvoiceId`, `ExtendedData` carries `Amount`, `Currency`, `PaymentMethod`, `TransactionId`. *(Codebase note: use `payment.PaymentProviderAlias ?? payment.PaymentMethod` instead of draft `PaymentMethodType`.)*
 
 | Domain | Audited Events | Target Notifications (`Startup.cs` Registrations) |
@@ -150,7 +150,7 @@ public class NotAuditedAttribute : Attribute { }
 
 | Method | Relative Route | Input | Response |
 | --- | --- | --- | --- |
-| `GET` | `/` | `[FromQuery] AuditTrailQueryParameters` | `AuditTrailPageDto` *(map from `PaginatedList<AuditTrailEntry>` — do not leak entities)* |
+| `GET` | `/` | `[FromQuery] AuditTrailQueryParameters` | `AuditTrailPageDto` *(map from `PaginatedList<AuditTrailEntry>`; do not leak entities)* |
 | `GET` | `/entity/{entityType}/{entityId:guid}` | Route params | `IEnumerable<AuditTrailEntryDto>` |
 | `GET` | `/user/{userId:guid}` | Route + `[FromQuery] from, to` | `IEnumerable<AuditTrailEntryDto>` |
 | `GET` | `/correlation/{correlationId:guid}` | Route param | `IEnumerable<AuditTrailEntryDto>` |

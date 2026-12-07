@@ -15,8 +15,8 @@ Choose the right tool before writing a handler:
 | Validate or block an operation before save (`CancelOperation`) | **Yes** (`*Creating`/`*Saving`/`*Changing`) | No (post-event only) |
 | Mutate an entity or enrich `notification.State` before downstream handlers | **Yes** | No |
 | Query/update local Merchello or Umbraco DB in-process | **Yes** | No |
-| Push events to an external ERP, CRM, Slack, or microservice | Avoid if slow/unreliable | **Yes** — database queue, retries, backoff, HMAC signing, delivery logs |
-| Must never slow down checkout or payment confirmation | Requires fast local work | **Yes** — dispatched asynchronously by `OutboundDeliveryJob` |
+| Push events to an external ERP, CRM, Slack, or microservice | Avoid if slow/unreliable | **Yes**: database queue, retries, backoff, HMAC signing, delivery logs |
+| Must never slow down checkout or payment confirmation | Requires fast local work | **Yes**: dispatched asynchronously by `OutboundDeliveryJob` |
 
 ## Base Notification Types
 
@@ -93,11 +93,11 @@ public class MyNotificationComposer : IComposer
 - **Don't block checkout with slow external HTTP calls:** Notification handlers run synchronously within the publishing request (basket updates, checkout submit, payment confirmation). For external ERP/CRM webhooks that can time out or fail, use [Outbound Webhooks](../webhooks/webhooks-overview.md) or write to a lightweight queue processed by a [Background Job](../background-jobs/background-jobs.md).
 - **Guard against infinite recursion in `*Saved` handlers:** Calling `IProductService.Update*()` inside a `ProductSavedNotification` handler (or saving an order inside `OrderSavedNotification`) re-publishes the same notification. Always check whether a change is actually needed or guard with an explicit condition before re-saving.
 - **Never rethrow in side-effect handlers:** Catch and log locally so a secondary integration can never fail a customer payment or order save.
-- **Respect EF Core scope rules:** Never call `db.Database.BeginTransactionAsync()` inside `EFCoreScope.ExecuteWithContextAsync()`, and never parallelize database/service calls with `Task.WhenAll` — see [Umbraco EF Core Notes](../advanced/umbraco-ef-core.md).
+- **Respect EF Core scope rules:** Never call `db.Database.BeginTransactionAsync()` inside `EFCoreScope.ExecuteWithContextAsync()`, and never parallelize database/service calls with `Task.WhenAll`; see [Umbraco EF Core Notes](../advanced/umbraco-ef-core.md).
 
 ## Handler Priorities
 
-`[NotificationHandlerPriority(N)]` controls execution order — **lower values run first** (default: `1000`).
+`[NotificationHandlerPriority(N)]` controls execution order: **lower values run first** (default: `1000`).
 
 | Priority | Stage | Built-in Examples |
 | ---: | --- | --- |
@@ -113,7 +113,7 @@ public class MyNotificationComposer : IComposer
 
 ## Key Ecommerce Lifecycle Sequences
 
-Knowing which notifications fire — and in what order — makes it easy to pick the right hook:
+Knowing which notifications fire, and in what order, makes it easy to pick the right hook:
 
 - **Checkout:** `CheckoutAddressesChanging` → `CheckoutAddressesChanged` → `OrderGroupingModifying` → `OrderGrouping` → `ShippingSelectionChanging` → `ShippingSelectionChanged` → `DiscountCodeApplying` → `DiscountCodeApplied` → `InvoiceSaving` → `OrderCreating`
 - **Payment Confirmation:** `PaymentCreating` → `PaymentCreated` (triggers `DigitalProductPaymentHandler` [1500], `AbandonedCheckoutConversionHandler` [1500], `FulfilmentOrderSubmissionHandler` [1800], `PaymentPostPurchaseHandler` [1900], `InvoiceTimelineHandler` [2000], `UpsellEmailEnrichmentHandler` [2050], `EmailNotificationHandler` [2100], `WebhookNotificationHandler` [2200]) → deferred `InvoiceSaved` & `OrderCreated`
@@ -188,7 +188,7 @@ public class ConsumeOrderMetadataHandler : INotificationAsyncHandler<OrderCreate
 ```
 
 !!! note "State lifetime"
-    `State` is scoped to a single notification instance — it is **not** automatically copied from a "Before" (`*Saving`) notification to its "After" (`*Saved`) notification.
+    `State` is scoped to a single notification instance. It is **not** automatically copied from a "Before" (`*Saving`) notification to its "After" (`*Saved`) notification.
 
 ## Available Notifications
 

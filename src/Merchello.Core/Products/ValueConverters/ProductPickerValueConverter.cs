@@ -1,14 +1,18 @@
+using Merchello.Core.Products.Dtos;
 using Merchello.Core.Products.Models;
 using Merchello.Core.Products.Services.Interfaces;
+using Merchello.Core.Shared.Services.Interfaces;
 using Microsoft.Extensions.DependencyInjection;
 using Umbraco.Cms.Core.Models.PublishedContent;
 using Umbraco.Cms.Core.PropertyEditors;
+using Umbraco.Cms.Core.PropertyEditors.DeliveryApi;
 
 namespace Merchello.Core.Products.ValueConverters;
 
 /// <summary>
 /// Property value converter for the Merchello Product Picker property editor.
-/// Converts stored comma-separated variant GUIDs to Product objects.
+/// Converts stored comma-separated variant GUIDs to Product objects (and cycle-free,
+/// public-safe <see cref="DeliveryApiProductDto"/> instances for the Umbraco Content Delivery API).
 /// </summary>
 /// <remarks>
 /// Always returns IEnumerable&lt;Product&gt; for consistency.
@@ -18,7 +22,8 @@ namespace Merchello.Core.Products.ValueConverters;
 /// interface is synchronous. This is a known Umbraco platform limitation that cannot be resolved
 /// without upstream API changes.
 /// </remarks>
-public class ProductPickerValueConverter(IServiceScopeFactory serviceScopeFactory) : PropertyValueConverterBase
+public class ProductPickerValueConverter(IServiceScopeFactory serviceScopeFactory)
+    : PropertyValueConverterBase, IDeliveryApiPropertyValueConverter
 {
     private const string EditorUiAlias = "Merchello.PropertyEditorUi.ProductPicker";
 
@@ -30,6 +35,15 @@ public class ProductPickerValueConverter(IServiceScopeFactory serviceScopeFactor
 
     public override PropertyCacheLevel GetPropertyCacheLevel(IPublishedPropertyType propertyType)
         => PropertyCacheLevel.Element;
+
+    public PropertyCacheLevel GetDeliveryApiPropertyCacheLevel(IPublishedPropertyType propertyType)
+        => PropertyCacheLevel.None;
+
+    public PropertyCacheLevel GetDeliveryApiPropertyCacheLevelForExpansion(IPublishedPropertyType propertyType)
+        => PropertyCacheLevel.None;
+
+    public Type GetDeliveryApiPropertyValueType(IPublishedPropertyType propertyType)
+        => typeof(IEnumerable<DeliveryApiProductDto>);
 
     public override bool? IsValue(object? value, PropertyValueLevel level)
         => value is not null && !string.IsNullOrWhiteSpace(value.ToString());
@@ -48,12 +62,7 @@ public class ProductPickerValueConverter(IServiceScopeFactory serviceScopeFactor
         object? inter,
         bool preview)
     {
-        if (string.IsNullOrWhiteSpace(inter?.ToString()))
-        {
-            return Enumerable.Empty<Product>();
-        }
-
-        var ids = ParseVariantIds(inter.ToString()!);
+        var ids = ParseVariantIds(inter?.ToString());
         if (ids.Count == 0)
         {
             return Enumerable.Empty<Product>();
@@ -61,7 +70,50 @@ public class ProductPickerValueConverter(IServiceScopeFactory serviceScopeFactor
 
         // Value converters are singletons, so create a scope to resolve scoped IProductService
         using var scope = serviceScopeFactory.CreateScope();
-        var productService = scope.ServiceProvider.GetRequiredService<IProductService>();
+        return LoadOrderedVariants(scope.ServiceProvider, ids);
+    }
+
+    public object? ConvertIntermediateToDeliveryApiObject(
+        IPublishedElement owner,
+        IPublishedPropertyType propertyType,
+        PropertyCacheLevel referenceCacheLevel,
+        object? inter,
+        bool preview,
+        bool expanding)
+    {
+        var ids = ParseVariantIds(inter?.ToString());
+        if (ids.Count == 0)
+        {
+            return Enumerable.Empty<DeliveryApiProductDto>();
+        }
+
+        using var scope = serviceScopeFactory.CreateScope();
+        var variants = LoadOrderedVariants(scope.ServiceProvider, ids);
+        var mediaUrlResolver = scope.ServiceProvider.GetService<IMediaUrlResolver>();
+
+        return variants.Select(variant => new DeliveryApiProductDto
+        {
+            Id = variant.Id,
+            ProductRootId = variant.ProductRootId,
+            Name = variant.Name,
+            RootName = variant.ProductRoot?.RootName,
+            Sku = variant.Sku,
+            Price = variant.Price,
+            OnSale = variant.OnSale,
+            PreviousPrice = variant.PreviousPrice,
+            AvailableForPurchase = variant.AvailableForPurchase,
+            CanPurchase = variant.CanPurchase,
+            Default = variant.Default,
+            IsDigitalProduct = variant.ProductRoot?.IsDigitalProduct ?? false,
+            Url = variant.Url,
+            RootUrl = variant.ProductRoot?.RootUrl,
+            Images = ResolveImages(variant, mediaUrlResolver)
+        }).ToList();
+    }
+
+    private static List<Product> LoadOrderedVariants(IServiceProvider serviceProvider, List<Guid> ids)
+    {
+        var productService = serviceProvider.GetRequiredService<IProductService>();
 
         // Fetch variants using batch method to avoid N+1 queries
         // Use Task.Run to avoid sync-over-async deadlocks in ASP.NET contexts
@@ -85,7 +137,58 @@ public class ProductPickerValueConverter(IServiceScopeFactory serviceScopeFactor
         return orderedVariants;
     }
 
-    private static List<Guid> ParseVariantIds(string value)
+    private static List<string> ResolveImages(Product variant, IMediaUrlResolver? mediaUrlResolver)
+    {
+        List<string> rawImages = [];
+        if (variant.Images is { Count: > 0 })
+        {
+            rawImages.AddRange(variant.Images);
+        }
+
+        if (!variant.ExcludeRootProductImages && variant.ProductRoot?.RootImages is { Count: > 0 } rootImages)
+        {
+            foreach (var rootImage in rootImages)
+            {
+                if (!rawImages.Contains(rootImage, StringComparer.OrdinalIgnoreCase))
+                {
+                    rawImages.Add(rootImage);
+                }
+            }
+        }
+
+        List<string> resolved = new(rawImages.Count);
+        foreach (var entry in rawImages)
+        {
+            if (string.IsNullOrWhiteSpace(entry))
+            {
+                continue;
+            }
+
+            var trimmed = entry.Trim();
+            if (mediaUrlResolver is not null)
+            {
+                var url = mediaUrlResolver.ResolveMediaUrl(trimmed);
+                if (!string.IsNullOrWhiteSpace(url))
+                {
+                    resolved.Add(url);
+                }
+                else if (trimmed.StartsWith('/') ||
+                         (Uri.TryCreate(trimmed, UriKind.Absolute, out var uri) &&
+                          (uri.Scheme == Uri.UriSchemeHttp || uri.Scheme == Uri.UriSchemeHttps)))
+                {
+                    resolved.Add(trimmed);
+                }
+            }
+            else
+            {
+                resolved.Add(trimmed);
+            }
+        }
+
+        return resolved;
+    }
+
+    private static List<Guid> ParseVariantIds(string? value)
     {
         if (string.IsNullOrWhiteSpace(value))
         {

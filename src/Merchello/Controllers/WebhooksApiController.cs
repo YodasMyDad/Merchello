@@ -102,6 +102,7 @@ public class WebhooksApiController(
         }
 
         var subscriptionDto = MapToDto(result.ResultObject!);
+        subscriptionDto.Secret = result.ResultObject!.Secret;
         return Created($"/api/v1/webhooks/{result.ResultObject!.Id}", subscriptionDto);
     }
 

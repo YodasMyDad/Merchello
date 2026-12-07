@@ -39,12 +39,20 @@ public class ProductQueryParameters
     /// </summary>
     public ProductStockStatusFilter StockStatusFilter { get; set; } = ProductStockStatusFilter.All;
 
+    private int? _lowStockThreshold;
+
+    internal bool HasExplicitLowStockThreshold => _lowStockThreshold.HasValue;
+
     /// <summary>
     /// Threshold for "low stock" status. Products with stock at or below this value
-    /// (but greater than 0) are considered low stock. Default: 10.
-    /// This should typically come from MerchelloSettings.LowStockThreshold.
+    /// (but greater than 0) are considered low stock. Default: 5.
+    /// When not explicitly assigned, ProductService resolves the store's configured LowStockThreshold.
     /// </summary>
-    public int LowStockThreshold { get; set; } = 10;
+    public int LowStockThreshold
+    {
+        get => _lowStockThreshold ?? 5;
+        set => _lowStockThreshold = value;
+    }
 
     /// <summary>
     /// Minimum price filter. Products with price below this value will be excluded.

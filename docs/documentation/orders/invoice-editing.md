@@ -1,10 +1,10 @@
 ---
-description: Edit unpaid Merchello invoices—adjust quantities, add products or custom items, apply discounts, override shipping, and recalculate tax.
+description: Edit unpaid Merchello invoices. Adjust quantities, add products or custom items, apply discounts, override shipping, and recalculate tax.
 ---
 
 # Invoice Editing
 
-[`IInvoiceEditService`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Accounting/Services/Interfaces/IInvoiceEditService.cs) modifies existing invoices—adjusting quantities, adding/removing products or custom items, applying discounts, overriding shipping, or exempting tax—while recalculating totals through the same calculation services used at checkout.
+[`IInvoiceEditService`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Accounting/Services/Interfaces/IInvoiceEditService.cs) modifies existing invoices (adjusting quantities, adding/removing products or custom items, applying discounts, overriding shipping, or exempting tax) while recalculating totals through the same calculation services used at checkout.
 
 !!! note "Scope and editability"
     - Invoice editing recalculates totals; it does **not** issue refunds. If an edit reduces the total below the paid amount, issue a [refund](../payments/refunds.md) (`IPaymentService.CalculatePaymentStatus()` remains the payment-status source of truth).
@@ -94,6 +94,6 @@ Exchange rates locked at invoice creation (`PricingExchangeRate`, `PricingExchan
 
 ## Related
 
-- [Orders Overview](orders-overview.md) — invoice/order model and statuses
+- [Orders Overview](orders-overview.md): invoice/order model and statuses
 - [Payment System Overview](../payments/payment-system-overview.md) and [Refunds](../payments/refunds.md)
-- [Checkout Flow](../checkout/checkout-flow.md) — shared calculation pipeline
+- [Checkout Flow](../checkout/checkout-flow.md): shared calculation pipeline

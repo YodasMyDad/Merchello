@@ -4,7 +4,7 @@ public class StoreConfigurationStorePanelDto
 {
     public string InvoiceNumberPrefix { get; set; } = "INV-";
 
-    public string Name { get; set; } = "Acme Store";
+    public string Name { get; set; } = string.Empty;
 
     public string? Email { get; set; }
 
@@ -12,15 +12,15 @@ public class StoreConfigurationStorePanelDto
 
     public string? WebsiteUrl { get; set; }
 
-    public string Address { get; set; } = "123 Commerce Street\nNew York, NY 10001\nUnited States";
+    public string Address { get; set; } = string.Empty;
 
     public Guid? LogoMediaKey { get; set; }
 
     public string? LogoUrl { get; set; }
 
-    public bool DisplayPricesIncTax { get; set; } = true;
+    public bool DisplayPricesIncTax { get; set; }
 
-    public bool ShowStockLevels { get; set; } = true;
+    public bool ShowStockLevels { get; set; }
 
     public int LowStockThreshold { get; set; } = 5;
 

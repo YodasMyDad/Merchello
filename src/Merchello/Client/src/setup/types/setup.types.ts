@@ -40,6 +40,7 @@ export interface StoreSetupStatusDto {
   currencySymbol: string;
   defaultShippingCountry: string | null;
   displayPricesIncTax: boolean;
+  isShippingTaxable?: boolean | null;
   isCurrencyLocked: boolean;
   seedDataEnabled: boolean;
   seedDataInstalled: boolean;

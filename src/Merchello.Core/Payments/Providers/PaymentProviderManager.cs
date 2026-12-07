@@ -240,6 +240,20 @@ public class PaymentProviderManager(
         }
 
         var plaintextConfiguration = setting.Configuration;
+        var modeKeyValidationError = ValidateTestModeKeyConsistency(
+            setting.ProviderAlias,
+            setting.IsTestMode,
+            plaintextConfiguration);
+        if (modeKeyValidationError != null)
+        {
+            result.Messages.Add(new ResultMessage
+            {
+                Message = modeKeyValidationError,
+                ResultMessageType = ResultMessageType.Error
+            });
+            return result;
+        }
+
         var protectedConfiguration = ProtectSettingsJson(plaintextConfiguration);
 
         using var scope = efCoreScopeProvider.CreateScope();
@@ -501,6 +515,59 @@ public class PaymentProviderManager(
         return providerSettingsProtector.IsProtected(settingsJson)
             ? settingsJson
             : providerSettingsProtector.Protect(settingsJson);
+    }
+
+    internal static string? ValidateTestModeKeyConsistency(
+        string providerAlias,
+        bool isTestMode,
+        string? configurationJson)
+    {
+        if (string.IsNullOrWhiteSpace(configurationJson))
+        {
+            return null;
+        }
+
+        var config = new PaymentProviderConfiguration(configurationJson);
+
+        if (string.Equals(providerAlias, Constants.PaymentProviders.Aliases.Stripe, StringComparison.OrdinalIgnoreCase))
+        {
+            var secretKey = config.GetValue(Constants.PaymentProviders.ConfigKeys.SecretKey)?.Trim();
+            var publishableKey = config.GetValue(Constants.PaymentProviders.ConfigKeys.PublishableKey)?.Trim();
+
+            var hasLiveKey =
+                (secretKey?.StartsWith("sk_live_", StringComparison.OrdinalIgnoreCase) == true) ||
+                (secretKey?.StartsWith("rk_live_", StringComparison.OrdinalIgnoreCase) == true) ||
+                (publishableKey?.StartsWith("pk_live_", StringComparison.OrdinalIgnoreCase) == true);
+            var hasTestKey =
+                (secretKey?.StartsWith("sk_test_", StringComparison.OrdinalIgnoreCase) == true) ||
+                (secretKey?.StartsWith("rk_test_", StringComparison.OrdinalIgnoreCase) == true) ||
+                (publishableKey?.StartsWith("pk_test_", StringComparison.OrdinalIgnoreCase) == true);
+
+            if (isTestMode && hasLiveKey)
+            {
+                return "Stripe is set to Test Mode, but a live API key (sk_live_/pk_live_) was provided. Disable Test Mode or use a test key.";
+            }
+
+            if (!isTestMode && hasTestKey)
+            {
+                return "Stripe is set to Live Mode, but a test API key (sk_test_/pk_test_) was provided. Enable Test Mode or use a live key.";
+            }
+        }
+        else if (string.Equals(providerAlias, "mollie", StringComparison.OrdinalIgnoreCase))
+        {
+            var apiKey = config.GetValue("apiKey")?.Trim();
+            if (isTestMode && apiKey?.StartsWith("live_", StringComparison.OrdinalIgnoreCase) == true)
+            {
+                return "Mollie is set to Test Mode, but a live API key (live_*) was provided. Disable Test Mode or use a test key.";
+            }
+
+            if (!isTestMode && apiKey?.StartsWith("test_", StringComparison.OrdinalIgnoreCase) == true)
+            {
+                return "Mollie is set to Live Mode, but a test API key (test_*) was provided. Enable Test Mode or use a live key.";
+            }
+        }
+
+        return null;
     }
 
     private string? UnprotectSettingsJson(string? settingsJson, string providerAlias)

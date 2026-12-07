@@ -2847,7 +2847,7 @@ namespace Merchello.Core.Sqlite.Migrations
                     b.Property<bool>("DisplayPricesIncTax")
                         .ValueGeneratedOnAdd()
                         .HasColumnType("INTEGER")
-                        .HasDefaultValue(true);
+                        .HasDefaultValue(false);
 
                     b.Property<string>("Email")
                         .IsRequired()
@@ -2892,14 +2892,14 @@ namespace Merchello.Core.Sqlite.Migrations
                     b.Property<bool>("ShowStockLevels")
                         .ValueGeneratedOnAdd()
                         .HasColumnType("INTEGER")
-                        .HasDefaultValue(true);
+                        .HasDefaultValue(false);
 
                     b.Property<string>("StoreAddress")
                         .IsRequired()
                         .ValueGeneratedOnAdd()
                         .HasMaxLength(2000)
                         .HasColumnType("TEXT")
-                        .HasDefaultValue("123 Commerce Street\nNew York, NY 10001\nUnited States");
+                        .HasDefaultValue("");
 
                     b.Property<string>("StoreCurrencyCode")
                         .HasMaxLength(3)
@@ -2929,7 +2929,7 @@ namespace Merchello.Core.Sqlite.Migrations
                         .ValueGeneratedOnAdd()
                         .HasMaxLength(200)
                         .HasColumnType("TEXT")
-                        .HasDefaultValue("Acme Store");
+                        .HasDefaultValue("");
 
                     b.Property<string>("StorePhone")
                         .HasMaxLength(50)

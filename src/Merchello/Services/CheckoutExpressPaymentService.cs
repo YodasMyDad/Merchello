@@ -834,6 +834,7 @@ public class CheckoutExpressPaymentService(
                 PaymentId = payment.Id,
                 TransactionId = transactionId,
                 RedirectUrl = redirectUrl,
+                HasPostPurchaseOffers = IsPostPurchaseRedirect(redirectUrl),
                 Status = result.Status switch
                 {
                     PaymentResultStatus.Completed => "completed",
@@ -1166,14 +1167,15 @@ public class CheckoutExpressPaymentService(
             pricingRate,
             cancellationToken);
 
+        var defaultBaseUrl = $"{CurrentHttpContext.Request.Scheme}://{CurrentHttpContext.Request.Host}";
         var paymentRequest = new PaymentRequest
         {
             InvoiceId = Guid.Empty,
             Amount = total,
             Currency = presentmentCurrency,
             MethodAlias = request.MethodAlias,
-            ReturnUrl = $"{CurrentHttpContext.Request.Scheme}://{CurrentHttpContext.Request.Host}/checkout/confirmation",
-            CancelUrl = $"{CurrentHttpContext.Request.Scheme}://{CurrentHttpContext.Request.Host}/checkout"
+            ReturnUrl = ResolveAbsoluteHttpUrl(request.ReturnUrl, $"{defaultBaseUrl}/checkout/confirmation"),
+            CancelUrl = ResolveAbsoluteHttpUrl(request.CancelUrl, $"{defaultBaseUrl}/checkout")
         };
 
         var sessionResult = await provider.Provider.CreatePaymentSessionAsync(paymentRequest, cancellationToken);
@@ -1344,8 +1346,8 @@ public class CheckoutExpressPaymentService(
                     InvoiceId = invoice.Id,
                     ProviderAlias = providerAlias,
                     MethodAlias = methodAlias,
-                    ReturnUrl = $"{baseUrl}/checkout/confirmation/{invoice.Id}",
-                    CancelUrl = $"{baseUrl}/checkout/payment",
+                    ReturnUrl = ResolveAbsoluteHttpUrl(request.ReturnUrl, $"{baseUrl}/checkout/confirmation/{invoice.Id}"),
+                    CancelUrl = ResolveAbsoluteHttpUrl(request.CancelUrl, $"{baseUrl}/checkout/payment"),
                     SavePaymentMethod = shouldSavePaymentMethod,
                     CustomerEmail = session.BillingAddress.Email,
                     CustomerName = session.BillingAddress.Name
@@ -1390,6 +1392,7 @@ public class CheckoutExpressPaymentService(
             {
                 Success = true,
                 OrderId = orderId,
+                InvoiceId = invoice.Id,
                 SdkConfiguration = result.SdkConfiguration
             });
         }
@@ -1468,7 +1471,25 @@ public class CheckoutExpressPaymentService(
                 }
             }
 
-            if (!request.InvoiceId.HasValue)
+            var currentBasket = await checkoutService.GetBasket(
+                new GetBasketParameters(),
+                cancellationToken);
+            CheckoutSession? currentSession = null;
+
+            var resolvedInvoiceId = request.InvoiceId.HasValue && request.InvoiceId.Value != Guid.Empty
+                ? request.InvoiceId.Value
+                : (Guid?)null;
+
+            if (!resolvedInvoiceId.HasValue && currentBasket != null)
+            {
+                currentSession = await checkoutSessionService.GetSessionAsync(currentBasket.Id, cancellationToken);
+                if (currentSession.InvoiceId.HasValue && currentSession.InvoiceId.Value != Guid.Empty)
+                {
+                    resolvedInvoiceId = currentSession.InvoiceId.Value;
+                }
+            }
+
+            if (!resolvedInvoiceId.HasValue)
             {
                 return CheckoutApiResult.Ok(new CaptureWidgetOrderResultDto
                 {
@@ -1477,7 +1498,7 @@ public class CheckoutExpressPaymentService(
                 });
             }
 
-            var invoice = await invoiceService.GetInvoiceAsync(request.InvoiceId.Value, cancellationToken);
+            var invoice = await invoiceService.GetInvoiceAsync(resolvedInvoiceId.Value, cancellationToken);
 
             if (invoice == null)
             {
@@ -1499,15 +1520,12 @@ public class CheckoutExpressPaymentService(
                 });
             }
 
-            var currentBasket = await checkoutService.GetBasket(
-                new GetBasketParameters(),
-                cancellationToken);
             var ownership = await guardService.ValidateInvoiceCheckoutOwnershipAsync(
                 invoice,
-                request.InvoiceId.Value,
+                resolvedInvoiceId.Value,
                 $"CaptureWidgetOrder:{providerAlias}",
                 currentBasket,
-                session: null,
+                session: currentSession,
                 cancellationToken);
             if (!ownership.IsAuthorized)
             {
@@ -1679,6 +1697,7 @@ public class CheckoutExpressPaymentService(
                 PaymentId = payment.Id,
                 TransactionId = payment.TransactionId,
                 RedirectUrl = redirectUrl,
+                HasPostPurchaseOffers = IsPostPurchaseRedirect(redirectUrl),
                 PaymentMethodSaved = paymentMethodSaved
             });
             }
@@ -2051,4 +2070,21 @@ public class CheckoutExpressPaymentService(
             CountryCode = dto.CountryCode
         };
     }
+
+    private static string ResolveAbsoluteHttpUrl(string? candidate, string fallback)
+    {
+        if (!string.IsNullOrWhiteSpace(candidate) &&
+            Uri.TryCreate(candidate.Trim(), UriKind.Absolute, out var uri) &&
+            (string.Equals(uri.Scheme, Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase) ||
+             string.Equals(uri.Scheme, Uri.UriSchemeHttp, StringComparison.OrdinalIgnoreCase)))
+        {
+            return uri.ToString();
+        }
+
+        return fallback;
+    }
+
+    private static bool IsPostPurchaseRedirect(string? redirectUrl) =>
+        !string.IsNullOrWhiteSpace(redirectUrl) &&
+        redirectUrl.StartsWith("/checkout/post-purchase/", StringComparison.OrdinalIgnoreCase);
 }

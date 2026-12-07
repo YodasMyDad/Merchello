@@ -140,7 +140,7 @@ export class MerchelloSimpleShippingWorkspaceElement extends UmbElementMixin(Lit
     this._isInitializingLocation = true;
 
     const settings = await getStoreSettings();
-    const countryCode = settings.defaultShippingCountry || "GB";
+    const countryCode = settings.defaultShippingCountry || "US";
 
     const { data, error } = await MerchelloApi.createWarehouse({
       name: "Primary Location",
@@ -443,7 +443,7 @@ export class MerchelloSimpleShippingWorkspaceElement extends UmbElementMixin(Lit
         </p>
 
         ${regions.length === 0
-          ? html`<p class="empty-hint">No destinations restricted — currently ships everywhere. Add specific countries to restrict delivery zones.</p>`
+          ? html`<p class="empty-hint">No destinations restricted. Currently ships everywhere; add specific countries to restrict delivery zones.</p>`
           : html`
               <uui-table>
                 <uui-table-head>

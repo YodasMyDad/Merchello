@@ -34,8 +34,8 @@ public class MerchelloStoreCheckoutSettings
 
     public OrderTermsSettings OrderTerms { get; set; } = new()
     {
-        ShowCheckbox = true,
+        ShowCheckbox = false,
         CheckboxText = "I agree to the {terms:Terms & Conditions} and {privacy:Privacy Policy}",
-        CheckboxRequired = true
+        CheckboxRequired = false
     };
 }

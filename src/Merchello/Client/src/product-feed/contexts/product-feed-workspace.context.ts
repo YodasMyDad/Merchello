@@ -11,6 +11,7 @@ import { UmbBooleanState, UmbObjectState, UmbStringState } from "@umbraco-cms/ba
 import { MERCHELLO_PRODUCT_FEED_ENTITY_TYPE } from "@tree/types/tree.types.js";
 import { MerchelloTreeExpansionController } from "@tree/services/tree-expansion.controller.js";
 import { MerchelloApi } from "@api/merchello-api.js";
+import { getStoreSettings } from "@api/store-settings.js";
 import type { ProductFeedDetailDto } from "@product-feed/types/product-feed.types.js";
 
 export const MERCHELLO_PRODUCT_FEED_WORKSPACE_ALIAS = "Merchello.ProductFeed.Workspace";
@@ -103,6 +104,19 @@ export class MerchelloProductFeedWorkspaceContext
             lastGenerationError: null,
             hasProductSnapshot: false,
             hasPromotionsSnapshot: false,
+          });
+          void getStoreSettings().then((storeSettings) => {
+            const current = this.#feed.getValue();
+            if (!this.#isNew || !current || current.id) return;
+            const countryCode = (storeSettings.defaultShippingCountry || "US").toUpperCase();
+            const currencyCode = (storeSettings.currencyCode || "USD").toUpperCase();
+            const isTaxExclusiveCountry = countryCode === "US" || countryCode === "CA";
+            this.#feed.setValue({
+              ...current,
+              countryCode,
+              currencyCode,
+              includeTaxInPrice: !isTaxExclusiveCountry,
+            });
           });
         },
       },

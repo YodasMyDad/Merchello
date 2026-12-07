@@ -32,16 +32,46 @@ public class StorefrontSwaggerRegistrationDriftTests
     [Fact]
     public void PublicHeadlessControllers_ShouldMapToStorefrontApiDocument()
     {
-        var storefrontControllerPath = ResolveRepoFilePath("src", "Merchello", "Controllers", "StorefrontApiController.cs");
-        var checkoutControllerPath = ResolveRepoFilePath("src", "Merchello", "Controllers", "CheckoutApiController.cs");
+        var controllerFiles = new[]
+        {
+            "StorefrontApiController.cs",
+            "StorefrontSavedPaymentMethodsController.cs",
+            "StorefrontUpsellController.cs",
+            "CheckoutApiController.cs",
+            "CheckoutPaymentsApiController.cs",
+            "CheckoutLogApiController.cs",
+            "PostPurchaseUpsellController.cs",
+            "DownloadsController.cs",
+            "ProductFeedsPublicController.cs"
+        };
 
-        var storefrontControllerText = File.ReadAllText(storefrontControllerPath);
-        var checkoutControllerText = File.ReadAllText(checkoutControllerPath);
+        foreach (var file in controllerFiles)
+        {
+            var path = ResolveRepoFilePath("src", "Merchello", "Controllers", file);
+            var text = File.ReadAllText(path);
 
-        storefrontControllerText.ShouldContain("[ApiExplorerSettings(GroupName = Core.Constants.StorefrontApiName)]");
-        checkoutControllerText.ShouldContain("[ApiExplorerSettings(GroupName = Core.Constants.StorefrontApiName)]");
-        storefrontControllerText.ShouldContain("[MapToApi(Core.Constants.StorefrontApiName)]");
-        checkoutControllerText.ShouldContain("[MapToApi(Core.Constants.StorefrontApiName)]");
+            text.ShouldContain("[ApiExplorerSettings(GroupName = Core.Constants.StorefrontApiName)]", customMessage: file);
+            text.ShouldContain("[MapToApi(Core.Constants.StorefrontApiName)]", customMessage: file);
+        }
+    }
+
+    [Fact]
+    public void WorldPayThreeDsReturn_ShouldBeExcludedFromOpenApiSpec()
+    {
+        var path = ResolveRepoFilePath("src", "Merchello", "Controllers", "CheckoutPaymentsApiController.cs");
+        var text = File.ReadAllText(path);
+
+        text.ShouldContain("[ApiExplorerSettings(IgnoreApi = true)]");
+    }
+
+    [Fact]
+    public void DownloadsController_ShouldNotUseAuthorizeAttribute_SoSpasReceive401Json()
+    {
+        var path = ResolveRepoFilePath("src", "Merchello", "Controllers", "DownloadsController.cs");
+        var text = File.ReadAllText(path);
+
+        text.ShouldNotContain("[Authorize]");
+        text.ShouldNotContain("[Authorize(");
     }
 
     private static string ResolveRepoFilePath(params string[] segments)

@@ -46,7 +46,7 @@ type UcpToggleField =
 const UCP_TOGGLE_DEFAULTS: Record<UcpToggleField, boolean> = {
   capabilityCheckout: true,
   capabilityOrder: true,
-  capabilityCart: true,
+  capabilityCart: false,
   capabilityIdentityLinking: false,
   capabilityCatalogSearch: false,
   capabilityCatalogLookup: false,
@@ -119,6 +119,10 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
   #onExternalSave = (): void => {
     void this._handleSave();
   };
+
+  public async reloadConfiguration(): Promise<void> {
+    await this._loadConfiguration();
+  }
 
   private async _loadConfiguration(): Promise<void> {
     this._isLoading = true;
@@ -586,11 +590,29 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
     }
   }
 
-  private _renderColorProperty(label: string, value: string, onChange: (event: Event) => void, description?: string): unknown {
+  private _renderColorProperty(
+    label: string,
+    value: string,
+    onChange: (event: Event) => void,
+    description?: string,
+    allowClear = false,
+    onClear?: () => void,
+  ): unknown {
     return html`
       <umb-property-layout .label=${label} .description=${description ?? ""}>
         <div slot="editor" class="color-picker-field">
           <uui-color-picker .label=${label} .value=${value} @change=${onChange}></uui-color-picker>
+          ${allowClear && value && onClear
+            ? html`
+                <uui-button
+                  look="secondary"
+                  compact
+                  label=${`Clear ${label}`}
+                  @click=${onClear}>
+                  Clear
+                </uui-button>
+              `
+            : nothing}
         </div>
       </umb-property-layout>
     `;
@@ -691,6 +713,8 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
   private _getPoliciesDatasetValue(): UmbPropertyValueData[] {
     const configuration = this._configuration!;
     return [
+      { alias: "termsUrl", value: configuration.policies.termsUrl ?? configuration.ucp.termsUrl ?? "" },
+      { alias: "privacyUrl", value: configuration.policies.privacyUrl ?? configuration.ucp.privacyUrl ?? "" },
       { alias: "termsContent", value: this._deserializeRichTextPropertyValue(configuration.policies.termsContent) },
       { alias: "privacyContent", value: this._deserializeRichTextPropertyValue(configuration.policies.privacyContent) },
     ];
@@ -700,13 +724,22 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
     if (!this._configuration) return;
     const dataset = e.target as UmbPropertyDatasetElement;
     const values = this._toPropertyValueMap(dataset.value ?? []);
+    const termsUrl = this._getStringOrNullFromPropertyValue(values.termsUrl);
+    const privacyUrl = this._getStringOrNullFromPropertyValue(values.privacyUrl);
 
     this._configuration = {
       ...this._configuration,
       policies: {
         ...this._configuration.policies,
+        termsUrl,
+        privacyUrl,
         termsContent: this._serializeRichTextPropertyValue(values.termsContent),
         privacyContent: this._serializeRichTextPropertyValue(values.privacyContent),
+      },
+      ucp: {
+        ...this._configuration.ucp,
+        termsUrl,
+        privacyUrl,
       },
     };
   }
@@ -722,8 +755,8 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
       },
       { alias: "logoPosition", value: [configuration.checkout.logoPosition] },
       { alias: "logoMaxWidth", value: configuration.checkout.logoMaxWidth },
-      { alias: "headingFontFamily", value: configuration.checkout.headingFontFamily },
-      { alias: "bodyFontFamily", value: configuration.checkout.bodyFontFamily },
+      { alias: "headingFontFamily", value: [configuration.checkout.headingFontFamily] },
+      { alias: "bodyFontFamily", value: [configuration.checkout.bodyFontFamily] },
       { alias: "billingPhoneRequired", value: configuration.checkout.billingPhoneRequired },
       { alias: "confirmationRedirectUrl", value: configuration.checkout.confirmationRedirectUrl ?? "" },
       { alias: "customScriptUrl", value: configuration.checkout.customScriptUrl ?? "" },
@@ -738,6 +771,10 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
     const dataset = e.target as UmbPropertyDatasetElement;
     const values = this._toPropertyValueMap(dataset.value ?? []);
     const logoPosition = this._getFirstDropdownValue(values.logoPosition) || this._configuration.checkout.logoPosition;
+    const headingFontFamily =
+      this._getFirstDropdownValue(values.headingFontFamily) || this._configuration.checkout.headingFontFamily;
+    const bodyFontFamily =
+      this._getFirstDropdownValue(values.bodyFontFamily) || this._configuration.checkout.bodyFontFamily;
 
     this._configuration = {
       ...this._configuration,
@@ -746,10 +783,8 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
         headerBackgroundImageMediaKey: this._getSingleMediaPickerValue(values.headerBackgroundImageMediaKey),
         logoPosition,
         logoMaxWidth: this._getNumberFromPropertyValue(values.logoMaxWidth, this._configuration.checkout.logoMaxWidth),
-        headingFontFamily:
-          this._getStringFromPropertyValue(values.headingFontFamily) || this._configuration.checkout.headingFontFamily,
-        bodyFontFamily:
-          this._getStringFromPropertyValue(values.bodyFontFamily) || this._configuration.checkout.bodyFontFamily,
+        headingFontFamily,
+        bodyFontFamily,
         billingPhoneRequired: this._getBooleanFromPropertyValue(
           values.billingPhoneRequired,
           this._configuration.checkout.billingPhoneRequired,
@@ -834,7 +869,7 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
     return [
       { alias: "defaultFromAddress", value: configuration.email.defaultFromAddress ?? "" },
       { alias: "defaultFromName", value: configuration.email.defaultFromName ?? "" },
-      { alias: "themeFontFamily", value: configuration.email.theme.fontFamily },
+      { alias: "themeFontFamily", value: [configuration.email.theme.fontFamily] },
     ];
   }
 
@@ -842,6 +877,8 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
     if (!this._configuration) return;
     const dataset = e.target as UmbPropertyDatasetElement;
     const values = this._toPropertyValueMap(dataset.value ?? []);
+    const fontFamily =
+      this._getFirstDropdownValue(values.themeFontFamily) || this._configuration.email.theme.fontFamily;
 
     this._configuration = {
       ...this._configuration,
@@ -851,7 +888,7 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
         defaultFromName: this._getStringOrNullFromPropertyValue(values.defaultFromName),
         theme: {
           ...this._configuration.email.theme,
-          fontFamily: this._getStringFromPropertyValue(values.themeFontFamily) || this._configuration.email.theme.fontFamily,
+          fontFamily,
         },
       },
     };
@@ -861,8 +898,6 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
     const configuration = this._configuration!;
     const ucp = configuration.ucp;
     return [
-      { alias: "termsUrl", value: ucp.termsUrl ?? "" },
-      { alias: "privacyUrl", value: ucp.privacyUrl ?? "" },
       { alias: "publicBaseUrl", value: ucp.publicBaseUrl ?? "" },
       { alias: "allowedAgents", value: ucp.allowedAgents?.join("\n") ?? "" },
       { alias: "capabilityCheckout", value: ucp.capabilityCheckout ?? UCP_TOGGLE_DEFAULTS.capabilityCheckout },
@@ -877,18 +912,6 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
       { alias: "extensionAp2Mandates", value: ucp.extensionAp2Mandates ?? UCP_TOGGLE_DEFAULTS.extensionAp2Mandates },
       { alias: "webhookTimeoutSeconds", value: ucp.webhookTimeoutSeconds ?? "" },
     ];
-  }
-
-  private _resolveUcpToggleOverride(
-    field: UcpToggleField,
-    existing: boolean | null | undefined,
-    incomingRaw: unknown,
-  ): boolean | null {
-    const incoming = this._getNullableBoolFromPropertyValue(incomingRaw);
-    if (existing == null && incoming === UCP_TOGGLE_DEFAULTS[field]) {
-      return null;
-    }
-    return incoming;
   }
 
   private _handleUcpDatasetChange(e: Event): void {
@@ -906,20 +929,18 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
       ...this._configuration,
       ucp: {
         ...existing,
-        termsUrl: this._getStringOrNullFromPropertyValue(values.termsUrl),
-        privacyUrl: this._getStringOrNullFromPropertyValue(values.privacyUrl),
         publicBaseUrl: this._getStringOrNullFromPropertyValue(values.publicBaseUrl),
         allowedAgents,
-        capabilityCheckout: this._resolveUcpToggleOverride("capabilityCheckout", existing.capabilityCheckout, values.capabilityCheckout),
-        capabilityOrder: this._resolveUcpToggleOverride("capabilityOrder", existing.capabilityOrder, values.capabilityOrder),
-        capabilityCart: this._resolveUcpToggleOverride("capabilityCart", existing.capabilityCart, values.capabilityCart),
-        capabilityIdentityLinking: this._resolveUcpToggleOverride("capabilityIdentityLinking", existing.capabilityIdentityLinking, values.capabilityIdentityLinking),
-        capabilityCatalogSearch: this._resolveUcpToggleOverride("capabilityCatalogSearch", existing.capabilityCatalogSearch, values.capabilityCatalogSearch),
-        capabilityCatalogLookup: this._resolveUcpToggleOverride("capabilityCatalogLookup", existing.capabilityCatalogLookup, values.capabilityCatalogLookup),
-        extensionDiscount: this._resolveUcpToggleOverride("extensionDiscount", existing.extensionDiscount, values.extensionDiscount),
-        extensionFulfillment: this._resolveUcpToggleOverride("extensionFulfillment", existing.extensionFulfillment, values.extensionFulfillment),
-        extensionBuyerConsent: this._resolveUcpToggleOverride("extensionBuyerConsent", existing.extensionBuyerConsent, values.extensionBuyerConsent),
-        extensionAp2Mandates: this._resolveUcpToggleOverride("extensionAp2Mandates", existing.extensionAp2Mandates, values.extensionAp2Mandates),
+        capabilityCheckout: this._getNullableBoolFromPropertyValue(values.capabilityCheckout),
+        capabilityOrder: this._getNullableBoolFromPropertyValue(values.capabilityOrder),
+        capabilityCart: this._getNullableBoolFromPropertyValue(values.capabilityCart),
+        capabilityIdentityLinking: this._getNullableBoolFromPropertyValue(values.capabilityIdentityLinking),
+        capabilityCatalogSearch: this._getNullableBoolFromPropertyValue(values.capabilityCatalogSearch),
+        capabilityCatalogLookup: this._getNullableBoolFromPropertyValue(values.capabilityCatalogLookup),
+        extensionDiscount: this._getNullableBoolFromPropertyValue(values.extensionDiscount),
+        extensionFulfillment: this._getNullableBoolFromPropertyValue(values.extensionFulfillment),
+        extensionBuyerConsent: this._getNullableBoolFromPropertyValue(values.extensionBuyerConsent),
+        extensionAp2Mandates: this._getNullableBoolFromPropertyValue(values.extensionAp2Mandates),
         webhookTimeoutSeconds: this._getNullableIntFromPropertyValue(values.webhookTimeoutSeconds),
       },
     };
@@ -963,7 +984,16 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
       return;
     }
 
-    this._configuration = data;
+    // Preserve any unsaved edits across tabs while updating store mode state.
+    this._configuration = {
+      ...this._configuration,
+      store: {
+        ...this._configuration.store,
+        storeMode: data.store.storeMode,
+        defaultWarehouseId: data.store.defaultWarehouseId,
+        setupCompleted: data.store.setupCompleted,
+      },
+    };
     await refreshStoreSettings();
     requestMerchelloTreeReload(this);
 
@@ -1187,16 +1217,28 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
           .value=${this._getPoliciesDatasetValue()}
           @change=${this._handlePoliciesDatasetChange}>
           <umb-property
+            alias="termsUrl"
+            label="Terms & Conditions URL"
+            description="Public URL or path (e.g. /terms) linked in the checkout footer and UCP sessions."
+            property-editor-ui-alias="Umb.PropertyEditorUi.TextBox">
+          </umb-property>
+          <umb-property
+            alias="privacyUrl"
+            label="Privacy Policy URL"
+            description="Public URL or path (e.g. /privacy) linked in the checkout footer and UCP sessions."
+            property-editor-ui-alias="Umb.PropertyEditorUi.TextBox">
+          </umb-property>
+          <umb-property
             alias="termsContent"
             label="Terms Content"
-            description="Rich content rendered for checkout Terms."
+            description="Rich content rendered in the checkout Terms side-pane modal when using the {terms:...} checkbox token."
             property-editor-ui-alias="Umb.PropertyEditorUi.Tiptap"
             .config=${this._descriptionEditorConfig}>
           </umb-property>
           <umb-property
             alias="privacyContent"
             label="Privacy Content"
-            description="Rich content rendered for checkout Privacy policy."
+            description="Rich content rendered in the checkout Privacy side-pane modal when using the {privacy:...} checkbox token."
             property-editor-ui-alias="Umb.PropertyEditorUi.Tiptap"
             .config=${this._descriptionEditorConfig}>
           </umb-property>
@@ -1225,6 +1267,17 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
             configuration.checkout.headerBackgroundColor ?? "",
             (e: Event) => this._handleCheckoutColorChange("headerBackgroundColor", e),
             "Background color for the checkout header. Used when no image is set.",
+            true,
+            () => {
+              if (!this._configuration) return;
+              this._configuration = {
+                ...this._configuration,
+                checkout: {
+                  ...this._configuration.checkout,
+                  headerBackgroundColor: null,
+                },
+              };
+            },
           )}
           <umb-property
             alias="logoPosition"
@@ -1237,7 +1290,8 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
             alias="logoMaxWidth"
             label="Logo Max Width"
             description="Maximum width in pixels for the store logo image."
-            property-editor-ui-alias="Umb.PropertyEditorUi.Integer">
+            property-editor-ui-alias="Umb.PropertyEditorUi.Integer"
+            .config=${[{ alias: "min", value: 1 }]}>
           </umb-property>
           ${this._renderColorProperty(
             "Primary Color",
@@ -1450,18 +1504,6 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
 
         <uui-box .headline=${this._t("merchello_settingsUcpHeadline", "UCP")}>
           <umb-property
-            alias="termsUrl"
-            .label=${this._t("merchello_settingsUcpTermsUrl", "Terms URL")}
-            description="URL to the store terms of service. Included as a legal link in UCP session responses."
-            property-editor-ui-alias="Umb.PropertyEditorUi.TextBox">
-          </umb-property>
-          <umb-property
-            alias="privacyUrl"
-            .label=${this._t("merchello_settingsUcpPrivacyUrl", "Privacy URL")}
-            description="URL to the store privacy policy. Included as a legal link in UCP session responses."
-            property-editor-ui-alias="Umb.PropertyEditorUi.TextBox">
-          </umb-property>
-          <umb-property
             alias="publicBaseUrl"
             label="Public Base URL"
             description="Override the public base URL used in UCP manifest URLs and strict mode. Leave empty to use the store website URL."
@@ -1470,14 +1512,15 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
           <umb-property
             alias="allowedAgents"
             label="Allowed Agents"
-            description="Restrict access to specific agent profile URIs (one per line). Use * to allow all agents. Leave empty to use the appsettings default."
+            description="Restrict access to specific agent profile URIs (one per line). Use * to allow all agents."
             property-editor-ui-alias="Umb.PropertyEditorUi.TextArea">
           </umb-property>
           <umb-property
             alias="webhookTimeoutSeconds"
             label="Webhook Timeout (seconds)"
-            description="Timeout for outbound webhook calls. Leave empty to use the appsettings default."
-            property-editor-ui-alias="Umb.PropertyEditorUi.Integer">
+            description="Timeout in seconds (1–300) for outbound UCP agent webhook calls."
+            property-editor-ui-alias="Umb.PropertyEditorUi.Integer"
+            .config=${[{ alias: "min", value: 1 }, { alias: "max", value: 300 }]}>
           </umb-property>
         </uui-box>
 
@@ -1606,6 +1649,7 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
       width: 100%;
       display: flex;
       align-items: center;
+      gap: var(--uui-size-space-2);
       min-height: 2.5rem;
     }
 

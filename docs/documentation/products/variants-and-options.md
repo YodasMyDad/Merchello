@@ -6,7 +6,33 @@ description: Configure variant options that generate distinct SKUs versus add-on
 
 Merchello's option system handles both **variant generation** (distinct SKUs like `"Red - S"`) and **add-on modifiers** (optional extras like `"Gift Wrap"`), controlled by `ProductOption.IsVariant`.
 
-> **Invariant:** `ProductOption.IsVariant` defaults to `true`. Setting `IsVariant = false` creates an add-on applied to any variant via `PriceAdjustment`, `CostAdjustment`, `SkuSuffix`, and `WeightKg`. Digital products cannot use variant options (`IsVariant = true`) — only add-ons.
+> **Invariant:** `ProductOption.IsVariant` defaults to `true`. Setting `IsVariant = false` creates an add-on applied to any variant via `PriceAdjustment`, `CostAdjustment`, `SkuSuffix`, and `WeightKg`. Digital products cannot use variant options (`IsVariant = true`), only add-ons.
+
+<div class="merch-gallery" markdown="1">
+<figure class="merch-shot" markdown="1">
+<div class="merch-shot__chrome">
+  <span class="merch-shot__dots"><span></span><span></span><span></span></span>
+  <span class="merch-shot__url">/umbraco/section/merchello/products/.../variants</span>
+  <span class="merch-shot__zoom-hint">Click to zoom</span>
+</div>
+
+![Backoffice Product Variants Matrix](../assets/screenshots/backoffice-product-variants.png){ loading=lazy }
+
+<figcaption><strong>Backoffice Variant Matrix:</strong> Auto-generated Color &times; Size SKUs with default selection, per-SKU prices, stock badges, and batch updates.</figcaption>
+</figure>
+
+<figure class="merch-shot" markdown="1">
+<div class="merch-shot__chrome">
+  <span class="merch-shot__dots"><span></span><span></span><span></span></span>
+  <span class="merch-shot__url">/classic-cotton-tee</span>
+  <span class="merch-shot__zoom-hint">Click to zoom</span>
+</div>
+
+![Storefront Variant Selector](../assets/screenshots/storefront-product-detail.png){ loading=lazy }
+
+<figcaption><strong>Storefront Experience:</strong> Option selectors resolve matching variants, SKU codes, tax-inclusive prices, and live warehouse stock.</figcaption>
+</figure>
+</div>
 
 ## Variant Options vs Add-on Options
 
@@ -55,8 +81,8 @@ public class ProductOptionValue
 
 ### Option Type vs Option UI
 
-- **`OptionTypeAlias`** — semantic attribute metadata. `MerchelloSettings` defaults to `["colour", "size", "material", "pattern"]` (extendable in `appsettings.json`, e.g., adding `"misc"`).
-- **`OptionUiAlias`** — storefront rendering mode:
+- **`OptionTypeAlias`:** semantic attribute metadata. `MerchelloSettings` defaults to `["colour", "size", "material", "pattern"]` (customizable in `appsettings.json`; configuring `OptionTypeAliases` or `OptionUiAliases` cleanly replaces the C# default array rather than appending to it).
+- **`OptionUiAlias`** (storefront rendering mode):
 
 | UI Alias | Display |
 |----------|---------|

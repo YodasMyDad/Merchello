@@ -85,7 +85,7 @@ export class MerchelloShippingSectionElement extends LightDomElement {
             : nothing}
 
           ${s.isShippingLoading && s.showSlowShippingMessage
-            ? html`<p class="text-xs text-gray-500 text-center py-2">Calculating live carrier rates — taking a little longer than usual...</p>`
+            ? html`<p class="text-xs text-gray-500 text-center py-2">Calculating live carrier rates, taking a little longer than usual...</p>`
             : nothing}
 
           <div class="${s.isShippingLoading && s.shippingGroups.length > 0 ? "opacity-50 pointer-events-none select-none" : ""} transition-opacity">
@@ -252,7 +252,7 @@ export class MerchelloShippingSectionElement extends LightDomElement {
             ? html`<p class="text-xs text-gray-500 mt-0.5">${option.deliveryDescription}</p>`
             : nothing}
           ${option.isFallbackRate
-            ? html`<p class="text-xs text-amber-700 mt-0.5">Estimated carrier rate — confirmed at payment</p>`
+            ? html`<p class="text-xs text-amber-700 mt-0.5">Estimated carrier rate (confirmed at payment)</p>`
             : nothing}
         </div>
         <div class="flex-shrink-0 text-right">

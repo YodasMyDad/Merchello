@@ -4,7 +4,7 @@ description: Build a custom ICommerceProtocolAdapter to connect external agent a
 
 # Creating Commerce Protocol Adapters
 
-Commerce protocol adapters bridge external agent/marketplace protocols (such as UCP — Universal Commerce Protocol) and Merchello's checkout, cart, catalog, and order services. Implement `ICommerceProtocolAdapter` and `ExtensionManager` discovers it automatically (pass `pluginAssemblies` to `AddMerchello()` if your adapter lives in a separate class library — see [Extension Manager](extension-manager.md)).
+Commerce protocol adapters bridge external agent/marketplace protocols (such as UCP, the Universal Commerce Protocol) and Merchello's checkout, cart, catalog, and order services. Implement `ICommerceProtocolAdapter` and `ExtensionManager` discovers it automatically (pass `pluginAssemblies` to `AddMerchello()` if your adapter lives in a separate class library; see [Extension Manager](extension-manager.md)).
 
 ## `ICommerceProtocolAdapter` Contract
 
@@ -55,8 +55,8 @@ Return standardized results using `ProtocolResponse` static factories:
 
 | Factory | HTTP Status | Default Error Code |
 | --- | ---: | --- |
-| `ProtocolResponse.Ok(data)` | 200 | — |
-| `ProtocolResponse.Created(data)` | 201 | — |
+| `ProtocolResponse.Ok(data)` | 200 | - |
+| `ProtocolResponse.Created(data)` | 201 | - |
 | `ProtocolResponse.BadRequest(message, code?, continueUrl?)` | 400 | `code ?? "bad_request"` |
 | `ProtocolResponse.Unauthorized(message, code?)` | 401 | `code ?? "unauthorized"` |
 | `ProtocolResponse.Forbidden(message, code?)` | 403 | `code ?? "profile_not_trusted"` |

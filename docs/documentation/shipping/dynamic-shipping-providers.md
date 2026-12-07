@@ -4,7 +4,7 @@ description: Compare and configure live carrier shipping providers (FedEx, UPS, 
 
 # Dynamic Shipping Providers
 
-Dynamic shipping providers fetch live rates from carrier APIs at checkout using package weights, dimensions, and full origin/destination addresses. Merchello ships with five built-in dynamic providers — **FedEx**, **UPS**, **DHL Express**, **EasyPost**, and **Shipmondo** — and auto-discovers custom `IShippingProvider` plugins via `ExtensionManager`.
+Dynamic shipping providers fetch live rates from carrier APIs at checkout using package weights, dimensions, and full origin/destination addresses. Merchello ships with five built-in dynamic providers (**FedEx**, **UPS**, **DHL Express**, **EasyPost**, and **Shipmondo**) and auto-discovers custom `IShippingProvider` plugins via `ExtensionManager`.
 
 ## Choosing a Dynamic Shipping Provider
 
@@ -32,13 +32,13 @@ Dynamic shipping providers fetch live rates from carrier APIs at checkout using 
 
 Dynamic carriers require a **two-step setup** (global credentials + per-warehouse enablement):
 
-1. **Step 1 — Configure global credentials (`Merchello > Providers > Shipping`):**
+1. **Step 1: Configure global credentials (`Merchello > Providers > Shipping`)**
    - Click the **Setup Instructions** (`?`) button on your chosen carrier for portal steps.
    - Click **Configure**, enter your **sandbox** credentials (keep `environment = sandbox`, or use an `EZTK*` key for EasyPost), and save.
    - Toggle the provider **Enabled** globally.
-2. **Step 2 — Enable on each fulfilling warehouse (`WarehouseProviderConfig`):**
+2. **Step 2: Enable on each fulfilling warehouse (`WarehouseProviderConfig`)**
    - Open **Merchello > Shipping** (in **Simple Mode**) or **Merchello > Warehouses > [Warehouse]** (in **Advanced Mode**).
-   - Confirm the warehouse has a complete **origin address** (especially **country** and **postal/ZIP code** — carriers reject quotes without them).
+   - Confirm the warehouse has a complete **origin address** (especially **country** and **postal/ZIP code**; carriers reject quotes without them).
    - Enable the carrier under the warehouse's carrier settings and optionally configure **service exclusions** (e.g., hide overnight options), a **percentage markup** (e.g., `+10%` to cover packaging/handling), or **transit-day overrides**.
 3. **Set product weights and dimensions:** Configure at least one package weight (and dimensions for accurate dimensional weight) on each shippable product. See [Package Configuration](package-configuration.md).
 4. **Verify with the backoffice Test modal:** Return to **Merchello > Providers > Shipping**, click **Test** on the carrier card, and submit a sample origin/destination quote. Verify that services and rates return cleanly before testing checkout.
@@ -66,7 +66,7 @@ Dynamic carriers require a **two-step setup** (global credentials + per-warehous
 **Supported service types (8):** `FEDEX_GROUND` (FedEx Ground), `FEDEX_2_DAY` (FedEx 2Day), `FEDEX_2_DAY_AM` (FedEx 2Day A.M.), `STANDARD_OVERNIGHT` (FedEx Standard Overnight), `PRIORITY_OVERNIGHT` (FedEx Priority Overnight), `FIRST_OVERNIGHT` (FedEx First Overnight), `INTERNATIONAL_ECONOMY` (FedEx International Economy), `INTERNATIONAL_PRIORITY` (FedEx International Priority).
 
 !!! note "FedEx sandbox trap"
-    Never enter your real production FedEx account number while `environment` is set to `sandbox` — FedEx will reject the request. Pair your sandbox API Key/Secret with FedEx's official test account `740561073`.
+    Never enter your real production FedEx account number while `environment` is set to `sandbox`; FedEx will reject the request. Pair your sandbox API Key/Secret with FedEx's official test account `740561073`.
 
 ### UPS
 
@@ -95,7 +95,7 @@ Uses the MyDHL API (`POST /rates`) with HTTP Basic Auth (`apiKey:apiSecret`) and
 
 | Key | Label | Required | Notes |
 | --- | ----- | -------- | ----- |
-| `apiKey` | API Key | Yes | MyDHL API Basic Auth username |
+| `apiKey` | API Key | Yes | Sensitive (encrypted); MyDHL API Basic Auth username |
 | `apiSecret` | API Secret | Yes | Sensitive (encrypted) |
 | `accountNumber` | Account Number | Yes | DHL Express shipper account number |
 | `environment` | Environment | Yes | `sandbox` (default) or `production` |
@@ -153,16 +153,9 @@ var quotes = await shippingQuoteService.GetQuotesForWarehouseAsync(
     cancellationToken);
 ```
 
-- **Quote caching:** `ShippingQuoteService` caches quotes for **10 minutes** using cache key prefix `shipping-quote:` and tag `shipping-quotes` (keyed by warehouse, destination, currency, and a SHA-256 hash of sorted packages).
-- **Currency conversion:** If a carrier returns rates in a different currency from the requested currency, the provider looks up the rate via `IExchangeRateCache`, multiplies, and rounds with `ICurrencyService`.
-- **Quoted rate preservation:** Dynamic selections use the key format `dyn:{provider}:{serviceCode}`. Pass `quotedCosts` in `SelectShippingRequestDto` (`POST /api/merchello/checkout/shipping`) so the checkout session locks the rate shown to the customer:
-
-```json
-{
-  "selections": { "group-guid": "dyn:fedex:FEDEX_GROUND" },
-  "quotedCosts": { "group-guid": 8.47 }
-}
-```
+- **Quote caching:** `ShippingQuoteService` caches quotes for **10 minutes** using cache key prefix `shipping-quote:` and tag `shipping-quotes` (keyed by warehouse, destination, currency, and a SHA-256 hash of sorted packages). `ShippingProviderManager` automatically invalidates `shipping-quotes` (including across load-balanced nodes) whenever a provider is saved, toggled, or deleted.
+- **Currency conversion:** Dynamic shipping providers resolve your store's base currency (`StoreCurrencyCode`) from DB-backed Backoffice Store Settings (`IMerchelloStoreSettingsService`). If a carrier returns rates in a different currency from the requested currency, the provider looks up the rate via `IExchangeRateCache`, multiplies, and rounds with `ICurrencyService`.
+- **Server-authoritative quoted rate preservation:** Dynamic selections use the key format `dyn:{provider}:{serviceCode}` in `POST /api/merchello/checkout/shipping` (`selections: { "group-guid": "dyn:fedex:FEDEX_GROUND" }`). Client-supplied prices/`quotedCosts` are ignored for security. Merchello preserves server-recorded `CheckoutSession.QuotedShippingCosts` (`Math.Min(liveCost, serverQuotedCost)` within the 30-minute fingerprinted window) so shoppers never pay more than quoted.
 
 ### Error & Fallback Handling
 
@@ -180,7 +173,7 @@ If live carrier quotes don't appear at checkout, walk through this checklist:
 1. **Check `AllowExternalCarrierShipping`:** If *any* product in the shipping group has `AllowExternalCarrierShipping = false`, **all** dynamic carrier rates are suppressed for that entire group.
 2. **Check both enablement toggles:** The provider must be enabled globally in **Merchello > Providers > Shipping** **and** enabled on the fulfilling warehouse (`WarehouseProviderConfig`) without excluding all returned services.
 3. **Check addresses & packages:** Confirm both the warehouse origin address and customer destination address include a valid country and postal/ZIP code, and that shippable products have package weights configured.
-4. **Account for the 10-minute quote cache:** Quotes are cached under prefix `shipping-quote:` (tag `shipping-quotes`) for 10 minutes. After editing credentials, markups, or exclusions, test with a slightly different destination/quantity or clear the cache so you aren't seeing a stale result.
+4. **Quote caching & invalidation:** Quotes are cached under prefix `shipping-quote:` (tag `shipping-quotes`) for 10 minutes. Saving, enabling/disabling, or deleting a shipping provider automatically invalidates cached quotes across single- and multi-node deployments.
 5. **Check currency exchange rates & logs:** If the carrier returns rates in a currency different from your store currency (for example, Shipmondo returning `DKK` on a `EUR` store), verify an active [Exchange Rate Provider](../multi-currency/exchange-rate-providers.md) has a rate for that pair, and inspect application logs for carrier API error details.
 
 ## IShippingProvider Reference
@@ -196,12 +189,12 @@ Full contract: [`IShippingProvider.cs`](https://github.com/YodasMyDad/Merchello/
 
 ## Building a Custom Dynamic Provider
 
-Extend `ShippingProviderBase` and set `ConfigCapabilities.UsesLiveRates = true` — `ExtensionManager` discovers it automatically and exposes it under **Merchello > Providers > Shipping**. See [Creating Shipping Providers](../extending/creating-shipping-providers.md) for the complete walkthrough.
+Extend `ShippingProviderBase` and set `ConfigCapabilities.UsesLiveRates = true`; `ExtensionManager` discovers it automatically and exposes it under **Merchello > Providers > Shipping**. See [Creating Shipping Providers](../extending/creating-shipping-providers.md) for the complete walkthrough.
 
 ## Next Steps
 
-- [Shipping Overview](shipping-overview.md) — flat-rate vs dynamic architecture and selection keys
-- [Package Configuration](package-configuration.md) — configuring box weights, dimensions, and HS codes
-- [Flat Rate Shipping](flat-rate-shipping.md) — pairing flat-rate options as a resilient fallback
-- [Caching](../caching/caching.md) — invalidating the `shipping-quotes` cache tag
-- [Creating Shipping Providers](../extending/creating-shipping-providers.md) — building a custom carrier integration
+- [Shipping Overview](shipping-overview.md): flat-rate vs dynamic architecture and selection keys
+- [Package Configuration](package-configuration.md): configuring box weights, dimensions, and HS codes
+- [Flat Rate Shipping](flat-rate-shipping.md): pairing flat-rate options as a resilient fallback
+- [Caching](../caching/caching.md): invalidating the `shipping-quotes` cache tag
+- [Creating Shipping Providers](../extending/creating-shipping-providers.md): building a custom carrier integration

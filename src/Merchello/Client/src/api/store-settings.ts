@@ -9,6 +9,7 @@ type StoreSettingsListener = (settings: StoreSettingsDto) => void;
 
 let cachedSettings: StoreSettingsDto | null = null;
 let loadingPromise: Promise<StoreSettingsDto> | null = null;
+let requestGeneration = 0;
 const listeners = new Set<StoreSettingsListener>();
 
 const defaultSettings: StoreSettingsDto = {
@@ -20,7 +21,7 @@ const defaultSettings: StoreSettingsDto = {
   defaultWarehouseId: null,
   setupCompleted: false,
   invoiceNumberPrefix: "INV-",
-  lowStockThreshold: 10,
+  lowStockThreshold: 5,
   discountCodeLength: 8,
   defaultDiscountPriority: 1000,
   defaultPaginationPageSize: 50,
@@ -63,21 +64,32 @@ export async function getStoreSettings(forceRefresh = false): Promise<StoreSetti
     return loadingPromise;
   }
 
-  loadingPromise = (async () => {
+  const generation = ++requestGeneration;
+  let currentPromise: Promise<StoreSettingsDto> | undefined;
+  currentPromise = (async () => {
     try {
       const { data, error } = await MerchelloApi.getSettings();
       if (error || !data) {
         return cachedSettings ?? { ...defaultSettings };
       }
+
+      // Ignore stale responses if a newer refresh or applyStoreSettings ran while in flight.
+      if (generation !== requestGeneration) {
+        return cachedSettings ?? normalizeSettings(data);
+      }
+
       cachedSettings = normalizeSettings(data);
       notifyListeners(cachedSettings);
       return cachedSettings;
     } finally {
-      loadingPromise = null;
+      if (loadingPromise === currentPromise) {
+        loadingPromise = null;
+      }
     }
   })();
 
-  return loadingPromise;
+  loadingPromise = currentPromise;
+  return currentPromise;
 }
 
 /**
@@ -91,6 +103,8 @@ export async function refreshStoreSettings(): Promise<StoreSettingsDto> {
  * Immediately applies a known StoreSettingsDto snapshot and notifies subscribers.
  */
 export function applyStoreSettings(settings: Partial<StoreSettingsDto>): StoreSettingsDto {
+  requestGeneration++;
+  loadingPromise = null;
   const merged = normalizeSettings({ ...(cachedSettings ?? defaultSettings), ...settings });
   cachedSettings = merged;
   notifyListeners(merged);
@@ -161,6 +175,7 @@ export function preloadSettings(): void {
  * Resets in-memory settings cache (primarily for unit tests).
  */
 export function resetStoreSettingsCache(): void {
+  requestGeneration++;
   cachedSettings = null;
   loadingPromise = null;
   listeners.clear();

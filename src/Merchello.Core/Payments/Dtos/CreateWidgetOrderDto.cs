@@ -25,4 +25,14 @@ public class CreateWidgetOrderDto
     /// Whether to request vaulting during session creation (provider-specific).
     /// </summary>
     public bool SavePaymentMethod { get; set; }
+
+    /// <summary>
+    /// Optional return URL for headless/SPA storefronts overriding the default /checkout/confirmation/{invoiceId} path.
+    /// </summary>
+    public string? ReturnUrl { get; set; }
+
+    /// <summary>
+    /// Optional cancel URL for headless/SPA storefronts overriding the default /checkout/payment path.
+    /// </summary>
+    public string? CancelUrl { get; set; }
 }

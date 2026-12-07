@@ -15,6 +15,41 @@ Think of a **Classic Cotton Tee** sold in 3 colours (Black, White, Navy) and 4 s
 
 Even a single-SKU product follows this model: it has 1 `ProductRoot` and 1 default `Product` (`Default = true`).
 
+```mermaid
+flowchart LR
+    Root["ProductRoot<br/>Classic Cotton Tee (/classic-cotton-tee)<br/>TaxGroupId · Description · RootImages · Options"]
+    Root --> V1["Product (Default)<br/>TEE-BLK-S · $19.99 · Stock: 184"]
+    Root --> V2["Product<br/>TEE-BLK-M · $19.99 · Stock: 235"]
+    Root --> V3["Product<br/>TEE-NVY-L · $19.99 · Stock: 206"]
+    Root --> V4["... (12 Variants total)"]
+```
+
+<div class="merch-gallery" markdown="1">
+<figure class="merch-shot" markdown="1">
+<div class="merch-shot__chrome">
+  <span class="merch-shot__dots"><span></span><span></span><span></span></span>
+  <span class="merch-shot__url">/umbraco/section/merchello/products</span>
+  <span class="merch-shot__zoom-hint">Click to zoom</span>
+</div>
+
+![Merchello Backoffice Products List](../assets/screenshots/backoffice-products-list.png){ loading=lazy }
+
+<figcaption><strong>Catalogue List:</strong> Filter products by type, collection, availability, or stock state, with instant variant counts.</figcaption>
+</figure>
+
+<figure class="merch-shot" markdown="1">
+<div class="merch-shot__chrome">
+  <span class="merch-shot__dots"><span></span><span></span><span></span></span>
+  <span class="merch-shot__url">/umbraco/section/merchello/products/classic-cotton-tee</span>
+  <span class="merch-shot__zoom-hint">Click to zoom</span>
+</div>
+
+![Merchello Product Root Detail Editor](../assets/screenshots/backoffice-product-detail.png){ loading=lazy }
+
+<figcaption><strong>Product Root Editor:</strong> Shared name, tax group, view template, Element Type properties, digital toggle, media, SEO, and variants.</figcaption>
+</figure>
+</div>
+
 !!! warning "Key invariant"
     `TaxGroupId`, `ProductTypeId`, option definitions, default packages, and `AllowExternalCarrierShipping` live on **`ProductRoot`** and flow down to every variant and order line item. SKU, net `Price`, stock (`ProductWarehouses`), and shipping restrictions live on **`Product`**.
 
@@ -29,7 +64,7 @@ Even a single-SKU product follows this model: it has 1 `ProductRoot` and 1 defau
 
 ## Product URLs
 
-Merchello serves product pages directly at root-level URLs — no Umbraco content nodes are required:
+Merchello serves product pages directly at root-level URLs. No Umbraco content nodes are required:
 
 - **Default variant:** `/{RootUrl}` (e.g., `/classic-cotton-tee`)
 - **Specific variant:** `/{RootUrl}/{VariantUrl}` (e.g., `/classic-cotton-tee/navy-large`)
@@ -56,8 +91,10 @@ var results = await productService.QueryProducts(new ProductQueryParameters
 ```
 
 - By default (`AllVariants = false`), `QueryProducts()` returns **one row per `ProductRoot`** (its default variant).
+- Filter by product type alias via `ProductTypeAlias`, and filter stock via `StockStatusFilter` (`LowStock` automatically uses your Store `LowStockThreshold`, default `5`, when `LowStockThreshold` is not explicitly set on the query).
 - When `FilterKeys` is supplied, matching variants still collapse to one result per `ProductRoot` (preferring the default variant).
 - Need a fast listing grid without full navigation graphs? Call `QueryProductsSummary()` for lightweight projected DTOs.
+- **Headless / Umbraco Content Delivery API:** All five Merchello catalog picker editors (`ProductPicker`, `CollectionPicker`, `ProductTypePicker`, `FilterGroupPicker`, `FilterValuePicker`) implement `IDeliveryApiPropertyValueConverter`, returning cycle-free, public-safe DTOs (`DeliveryApiProductDto`, etc.) without internal merchant fields like `CostOfGoods` or `SupplierSku` (see the [Headless & SPA Guide](../getting-started/headless-spa-guide.md)).
 
 ## Creating Products: Backoffice vs. Code
 
@@ -110,21 +147,21 @@ You can limit how a product ships at both the variant and root levels:
 | Concern | `ProductRoot` ([source](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Products/Models/ProductRoot.cs)) | `Product` ([source](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Products/Models/Product.cs)) |
 |---------|-------------|-----------|
 | **Identity** | `Id`, `RootName`, `RootUrl` | `Id`, `ProductRootId`, `Default`, `Name`, `Url`, `Sku`, `Gtin`, `SupplierSku` |
-| **Pricing** | — | `Price` (net store currency), `CostOfGoods`, `PreviousPrice`, `OnSale` |
+| **Pricing** | - | `Price` (net store currency), `CostOfGoods`, `PreviousPrice`, `OnSale` |
 | **Availability & Stock** | `ProductRootWarehouses` (priority) | `AvailableForPurchase`, `CanPurchase`, `ProductWarehouses` (stock), `TotalStock` |
 | **Tax & Classification** | `TaxGroupId`, `ProductTypeId`, `Collections` | Inherited from root; `Filters` assigned per variant |
 | **Options** | `ProductOptions` (variant + add-on) | `VariantOptionsKey` (comma-separated option value IDs) |
 | **Media & Content** | `RootImages`, `Description`, `ViewAlias`, `ElementTypeAlias`, `ElementPropertyData` | `Images`, `ExcludeRootProductImages` |
 | **SEO & Feeds** | `PageTitle`, `MetaDescription`, `CanonicalUrl`, `OpenGraphImage`, `NoIndex`, `GoogleShoppingFeedCategory`, `ShoppingFeedBrand`, `ShoppingFeedCondition` | `RemoveFromFeed`, variant feed overrides (`ShoppingFeed*`) |
 | **Shipping & Packages** | `IsDigitalProduct`, `AllowExternalCarrierShipping` (default `true`), `DefaultPackageConfigurations` | `ShippingRestrictionMode`, `ShippingOptions`, `AllowedShippingOptions`, `ExcludedShippingOptions`, `PackageConfigurations`, `HsCode` |
-| **Extensibility** | `ExtendedData` (`Dictionary<string, object>`) | — |
+| **Extensibility** | `ExtendedData` (`Dictionary<string, object>`) | - |
 
 ## Related Guides
 
-- [Variants, Options, and Add-ons](./variants-and-options.md) — variant matrices and non-variant add-on modifiers
-- [Product Page Routing](./product-routing.md) — virtual root-level URLs and view resolution
-- [Building Product Views](./product-views.md) — Razor templates, pricing, stock badges, and add-to-basket
-- [Digital Products](./digital-products.md) — downloadable files, signed tokens, and auto-completion
-- [Product Collections](./collections-and-categories.md) — organizing products into categories
-- [Inventory and Stock](./inventory-and-stock.md) — per-warehouse stock reservation and allocation
-- [Product Import / Export (CSV)](./product-import-export.md) — Shopify-compatible CSV imports and bulk exports
+- [Variants, Options, and Add-ons](./variants-and-options.md): variant matrices and non-variant add-on modifiers
+- [Product Page Routing](./product-routing.md): virtual root-level URLs and view resolution
+- [Building Product Views](./product-views.md): Razor templates, pricing, stock badges, and add-to-basket
+- [Digital Products](./digital-products.md): downloadable files, signed tokens, and auto-completion
+- [Product Collections](./collections-and-categories.md): organizing products into categories
+- [Inventory and Stock](./inventory-and-stock.md): per-warehouse stock reservation and allocation
+- [Product Import / Export (CSV)](./product-import-export.md): Shopify-compatible CSV imports and bulk exports

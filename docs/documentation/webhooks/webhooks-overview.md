@@ -59,6 +59,8 @@ Content-Type: application/json
 
 `TimeoutSeconds` is clamped to `1–300` seconds (defaults to `DefaultTimeoutSeconds`).
 
+The `201 Created` response returns the newly generated `secret` **once** so you can store it in your webhook consumer; subsequent `GET` and `PUT` responses omit `secret` (`null`). Rotate the secret anytime via `POST /umbraco/api/v1/webhooks/{id}/regenerate-secret`.
+
 ## Payload Envelope & Standard Headers
 
 JSON payloads are wrapped in an envelope (`camelCase` properties):
@@ -105,6 +107,9 @@ var isValid = CryptographicOperations.FixedTimeEquals(
 
 Rotate a subscription's secret anytime via `POST /umbraco/api/v1/webhooks/{id}/regenerate-secret`.
 
+!!! note "Encryption at rest"
+    Webhook signing secrets (`Secret`), authentication credentials (`AuthHeaderValue`), and custom `Headers` values are encrypted at rest via `IProviderSettingsProtector` (`dp::v1::` using ASP.NET Core Data Protection) with transparent plaintext read fallback for pre-existing rows.
+
 ## Delivery, Retries & Security
 
 - **Statuses:** `Pending` (queued), `Sending` (atomically claimed), `Succeeded` (HTTP 2xx), `Failed`, `Retrying` (waiting for `NextRetryUtc`), `Abandoned` (terminal: retries exhausted, payload > `MaxPayloadSizeBytes`, or missing subscription).
@@ -115,6 +120,8 @@ Rotate a subscription's secret anytime via `POST /umbraco/api/v1/webhooks/{id}/r
 - **Timeouts:** The named `Webhooks` `HttpClient` uses `Timeout.InfiniteTimeSpan`; per-subscription `TimeoutSeconds` is enforced via a linked `CancellationTokenSource` (URL ping uses a fixed `10s` timeout).
 
 ### Configuration (`Merchello:Webhooks` -> `WebhookSettings`)
+
+Explicitly configuring `RetryDelaysSeconds` in `appsettings.json` cleanly replaces the default array rather than appending to it:
 
 ```json
 {
@@ -139,7 +146,7 @@ Requires an authenticated Umbraco backoffice session with **Merchello** section 
 | --- | --- | --- |
 | `GET` | `/umbraco/api/v1/webhooks` | List subscriptions (paginated, filterable by `topic`, `isActive`, `searchTerm`) |
 | `GET` | `/umbraco/api/v1/webhooks/{id}` | Subscription detail + 10 most recent deliveries |
-| `POST` | `/umbraco/api/v1/webhooks` | Create subscription |
+| `POST` | `/umbraco/api/v1/webhooks` | Create subscription (returns `secret` once on `201 Created`) |
 | `PUT` | `/umbraco/api/v1/webhooks/{id}` | Update subscription |
 | `DELETE` | `/umbraco/api/v1/webhooks/{id}` | Delete subscription |
 | `POST` | `/umbraco/api/v1/webhooks/{id}/test` | Send a `test.ping` delivery and return response details |

@@ -2,7 +2,7 @@
 
 Example project demonstrating how to build custom backoffice actions for Merchello. Actions appear in the **Actions** dropdown on invoice, order, and product pages in the Umbraco backoffice.
 
-This project is a Razor Class Library (RCL) that doubles as an Umbraco backoffice package. Reference it from your site project and the actions appear automatically — no manual registration required.
+This project is a Razor Class Library (RCL) that doubles as an Umbraco backoffice package. Reference it from your site project and the actions appear automatically, with no manual registration required.
 
 ## Quick start
 
@@ -60,7 +60,7 @@ Merchello.ActionExamples/
 
 ### The `IMerchelloAction` interface
 
-Every action implements `IMerchelloAction`. Merchello discovers all implementations automatically via `ExtensionManager` — just add a class and it appears in the dropdown.
+Every action implements `IMerchelloAction`. Merchello discovers all implementations automatically via `ExtensionManager`; just add a class and it appears in the dropdown.
 
 ```csharp
 public interface IMerchelloAction
@@ -70,7 +70,7 @@ public interface IMerchelloAction
 }
 ```
 
-### `ActionMetadata` — describing your action
+### `ActionMetadata`: describing your action
 
 | Property | Type | Description |
 |---|---|---|
@@ -85,7 +85,7 @@ public interface IMerchelloAction
 | `SidebarElementTag` | `string?` | Custom element tag for `Sidebar` behavior |
 | `SidebarSize` | `string` | Modal width: `"small"`, `"medium"`, or `"large"`. Default: `"medium"` |
 
-### `ActionContext` — what your action receives
+### `ActionContext`: what your action receives
 
 When `ExecuteAsync` is called, the context contains the relevant entity IDs:
 
@@ -103,7 +103,7 @@ public record ActionContext
 
 Only the IDs relevant to the category are populated. An invoice action receives `InvoiceId`, an order action receives `InvoiceId` + `OrderId`, etc.
 
-### `ActionResult` — what your action returns
+### `ActionResult`: what your action returns
 
 ```csharp
 // Simple success/failure
@@ -180,7 +180,7 @@ public class InvoiceCsvDownloadAction : IMerchelloAction
 
 ### 3. Sidebar
 
-Opens an Umbraco sidebar modal containing your custom web component. The C# class just provides metadata — the UI logic lives in your TypeScript panel element.
+Opens an Umbraco sidebar modal containing your custom web component. The C# class just provides metadata, and the UI logic lives in your TypeScript panel element.
 
 `SidebarJsModule` tells Merchello which JS module to dynamically import before opening the sidebar. For Razor Class Libraries, ASP.NET serves static assets at `/_content/{AssemblyName}/`, so use that prefix:
 
@@ -216,7 +216,7 @@ Sidebar panels are custom elements (web components) built with Lit, using the Um
 ### How the sidebar loads your panel
 
 1. User clicks the action in the dropdown
-2. If `SidebarJsModule` is set, Merchello dynamically imports the JS module (for the bundle approach this is skipped — elements are already loaded)
+2. If `SidebarJsModule` is set, Merchello dynamically imports the JS module (for the bundle approach this is skipped because elements are already loaded)
 3. An Umbraco sidebar modal opens
 4. The modal creates your custom element by its tag name (`SidebarElementTag`)
 5. Entity IDs and a `closeModal` callback are set as properties on the element
@@ -340,10 +340,10 @@ private _formatCurrency(amount: number | null | undefined, currencyCode: string)
 
 The `Client/` folder mirrors the main Merchello backoffice build pipeline:
 
-- **`package.json`** — Dependencies: `@umbraco-cms/backoffice`, `typescript`, `vite`
-- **`tsconfig.json`** — Strict TypeScript with decorator support and bundler module resolution
-- **`vite.config.ts`** — Builds a single ES module, externalizes `@umbraco` imports (provided by the backoffice at runtime)
-- **`public/umbraco-package.json`** — Registers the bundle with Umbraco's extension system
+- **`package.json`:** dependencies (`@umbraco-cms/backoffice`, `typescript`, `vite`)
+- **`tsconfig.json`:** strict TypeScript with decorator support and bundler module resolution
+- **`vite.config.ts`:** builds a single ES module, externalizes `@umbraco` imports (provided by the backoffice at runtime)
+- **`public/umbraco-package.json`:** registers the bundle with Umbraco's extension system
 
 The Vite build externalizes all `@umbraco/*` imports because the Umbraco backoffice provides them at runtime. Your bundle only contains your own code.
 
@@ -381,7 +381,7 @@ The example panels fetch data from these Merchello API endpoints:
 | `GET /umbraco/api/v1/orders/{invoiceId}` | Invoice with orders, line items, totals | Invoice panel, Order panel |
 | `GET /umbraco/api/v1/products/{productRootId}` | Product with options, variants | Product root panel, Product panel |
 
-These are authenticated endpoints — the `credentials: "same-origin"` option on `fetch()` ensures the backoffice auth cookie is sent.
+These are authenticated endpoints. The `credentials: "same-origin"` option on `fetch()` ensures the backoffice auth cookie is sent.
 
 ## What each example demonstrates
 

@@ -17,6 +17,12 @@ public class CreateWidgetOrderResultDto
     public string? OrderId { get; set; }
 
     /// <summary>
+    /// The Merchello invoice ID created or reused for this widget order.
+    /// Pass this back to capture-order when completing payment.
+    /// </summary>
+    public Guid? InvoiceId { get; set; }
+
+    /// <summary>
     /// Error message if creation failed.
     /// </summary>
     public string? ErrorMessage { get; set; }

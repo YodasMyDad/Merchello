@@ -44,4 +44,14 @@ public class ExpressPaymentIntentRequestDto
     /// Optional shipping postal code from express wallet address.
     /// </summary>
     public string? PostalCode { get; set; }
+
+    /// <summary>
+    /// Optional return URL for headless/SPA storefronts overriding the default /checkout/confirmation path.
+    /// </summary>
+    public string? ReturnUrl { get; set; }
+
+    /// <summary>
+    /// Optional cancel URL for headless/SPA storefronts overriding the default /checkout path.
+    /// </summary>
+    public string? CancelUrl { get; set; }
 }

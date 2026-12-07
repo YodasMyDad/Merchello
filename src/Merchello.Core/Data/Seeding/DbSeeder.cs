@@ -106,9 +106,12 @@ public class DbSeeder(
             logger.LogDebug("Created tax group: {Name}", ukVat.Name);
         }
 
-        // 1b. Activate Manual Tax Provider (ensures tax calculations use the provider system)
-        await taxProviderManager.SetActiveProviderAsync("manual", cancellationToken);
-        logger.LogDebug("Activated manual tax provider");
+        // 1b. Activate Manual Tax Provider only when no tax provider is already active
+        if (await taxProviderManager.GetActiveProviderAsync(cancellationToken) == null)
+        {
+            await taxProviderManager.SetActiveProviderAsync("manual", cancellationToken);
+            logger.LogDebug("Activated manual tax provider");
+        }
 
         // 2. Create Product Types via service
         var productTypes = await CreateProductTypesAsync(cancellationToken);
@@ -287,7 +290,10 @@ public class DbSeeder(
             }
             defaultTaxGroup = taxGroupResult.ResultObject;
         }
-        await taxProviderManager.SetActiveProviderAsync("manual", cancellationToken);
+        if (await taxProviderManager.GetActiveProviderAsync(cancellationToken) == null)
+        {
+            await taxProviderManager.SetActiveProviderAsync("manual", cancellationToken);
+        }
 
         // 2. Ensure product types and collections
         var productTypes = await CreateProductTypesAsync(cancellationToken);

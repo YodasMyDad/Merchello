@@ -6,6 +6,7 @@ using Merchello.Core.Notifications.Interfaces;
 using Merchello.Core.Notifications.Warehouse;
 using Merchello.Core.Products.Models;
 using Merchello.Core.Products.Services.Interfaces;
+using Merchello.Core.Settings.Services.Interfaces;
 using Merchello.Core.Shared.Extensions;
 using Merchello.Core.Shared.Models;
 using Merchello.Core.Shipping.Factories;
@@ -28,7 +29,8 @@ public class WarehouseService(
     IProductService productService,
     IMerchelloNotificationPublisher notificationPublisher,
     ILogger<WarehouseService> logger,
-    ICacheService? cacheService = null) : IWarehouseService
+    ICacheService? cacheService = null,
+    IMerchelloStoreSettingsService? storeSettingsService = null) : IWarehouseService
 {
     /// <summary>
     /// Selects the best warehouse for a product based on priority, region serviceability, and stock availability.
@@ -1400,9 +1402,11 @@ public class WarehouseService(
         bool lowStockOnly = false,
         CancellationToken cancellationToken = default)
     {
+        var fallbackLowStockThreshold = await ResolveFallbackLowStockThresholdAsync(cancellationToken);
+
         using var scope = efCoreScopeProvider.CreateScope();
         var result = await scope.ExecuteWithContextAsync(async db =>
-            await QueryWarehouseInventoryAsync(db, warehouseId, lowStockOnly, cancellationToken));
+            await QueryWarehouseInventoryAsync(db, warehouseId, lowStockOnly, fallbackLowStockThreshold, cancellationToken));
         scope.Complete();
         return result;
     }
@@ -1414,17 +1418,32 @@ public class WarehouseService(
         Guid? warehouseId = null,
         CancellationToken cancellationToken = default)
     {
+        var fallbackLowStockThreshold = await ResolveFallbackLowStockThresholdAsync(cancellationToken);
+
         using var scope = efCoreScopeProvider.CreateScope();
         var result = await scope.ExecuteWithContextAsync(async db =>
-            await QueryWarehouseInventoryAsync(db, warehouseId, lowStockOnly: true, cancellationToken));
+            await QueryWarehouseInventoryAsync(db, warehouseId, lowStockOnly: true, fallbackLowStockThreshold, cancellationToken));
         scope.Complete();
         return result;
+    }
+
+    private async Task<int?> ResolveFallbackLowStockThresholdAsync(CancellationToken cancellationToken)
+    {
+        if (storeSettingsService == null)
+        {
+            return null;
+        }
+
+        var storeThreshold = (await storeSettingsService.GetRuntimeSettingsAsync(cancellationToken))
+            .Merchello.LowStockThreshold;
+        return storeThreshold > 0 ? storeThreshold : null;
     }
 
     private static async Task<List<WarehouseInventoryItem>> QueryWarehouseInventoryAsync(
         MerchelloDbContext db,
         Guid? warehouseId,
         bool lowStockOnly,
+        int? fallbackLowStockThreshold,
         CancellationToken cancellationToken)
     {
         IQueryable<ProductWarehouse> query = db.ProductWarehouses
@@ -1437,11 +1456,26 @@ public class WarehouseService(
 
         if (lowStockOnly)
         {
-            // Check available stock (Stock - ReservedStock) for tracked items, total Stock for untracked
-            query = query.Where(pw => pw.ReorderPoint.HasValue &&
-                (pw.TrackStock
-                    ? (pw.Stock - pw.ReservedStock) <= pw.ReorderPoint.Value
-                    : pw.Stock <= pw.ReorderPoint.Value));
+            if (fallbackLowStockThreshold is > 0)
+            {
+                var threshold = fallbackLowStockThreshold.Value;
+                query = query.Where(pw =>
+                    (pw.ReorderPoint.HasValue &&
+                        (pw.TrackStock
+                            ? (pw.Stock - pw.ReservedStock) <= pw.ReorderPoint.Value
+                            : pw.Stock <= pw.ReorderPoint.Value)) ||
+                    (!pw.ReorderPoint.HasValue &&
+                        pw.TrackStock &&
+                        (pw.Stock - pw.ReservedStock) <= threshold));
+            }
+            else
+            {
+                // Check available stock (Stock - ReservedStock) for tracked items, total Stock for untracked
+                query = query.Where(pw => pw.ReorderPoint.HasValue &&
+                    (pw.TrackStock
+                        ? (pw.Stock - pw.ReservedStock) <= pw.ReorderPoint.Value
+                        : pw.Stock <= pw.ReorderPoint.Value));
+            }
         }
 
         return await query
@@ -1454,7 +1488,7 @@ public class WarehouseService(
                 Stock = pw.Stock,
                 ReservedStock = pw.ReservedStock,
                 TrackStock = pw.TrackStock,
-                ReorderPoint = pw.ReorderPoint,
+                ReorderPoint = pw.ReorderPoint ?? (pw.TrackStock ? fallbackLowStockThreshold : null),
                 ReorderQuantity = pw.ReorderQuantity
             })
             .ToListAsync(cancellationToken);

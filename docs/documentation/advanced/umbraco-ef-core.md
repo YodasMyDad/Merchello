@@ -1,5 +1,5 @@
 ---
-description: Essential Umbraco EFCoreScope rules for Merchello — avoiding Task.WhenAll and nested transactions, gating background jobs, SQLite projection limits, and JsonElement unwrapping.
+description: Essential Umbraco EFCoreScope rules for Merchello, covering avoiding Task.WhenAll and nested transactions, gating background jobs, SQLite projection limits, and JsonElement unwrapping.
 ---
 
 # Umbraco EF Core Integration Notes
@@ -115,7 +115,7 @@ public class MyBackgroundJob(
 
 ### Aggregate Functions in `Select` Projections
 
-SQLite fails EF Core translation for `Min()` / `Max()` inside `Select` projections (`SQLite Error 1: 'no such function: ef_min'`). Select placeholders, load minimal columns separately, aggregate in memory, and patch DTOs (see `ProductService.QueryProductListAsync()`):
+SQLite fails EF Core translation for `Min()` / `Max()` inside `Select` projections (`SQLite Error 1: 'no such function: ef_min'`). Select placeholders, load minimal columns separately, aggregate in memory, and patch DTOs (see `ProductService.QueryProductsSummary()`):
 
 ```csharp
 var dtos = await query.Select(x => new Dto { Id = x.Id, MinPrice = 0, MaxPrice = 0 }).ToListAsync(ct);
@@ -149,7 +149,7 @@ src/Merchello.Core.SqlServer/  # SQL Server migrations & SqlServerMigrationProvi
 src/Merchello.Core.Sqlite/     # SQLite migrations & SqliteMigrationProvider
 ```
 
-Always generate migrations for both providers together using `.\scripts\add-migration.ps1` — never add migrations manually or for only one provider.
+Always generate migrations for both providers together using `.\scripts\add-migration.ps1`, never add migrations manually or for only one provider.
 
 ## Key Files
 

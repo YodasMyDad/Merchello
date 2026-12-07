@@ -52,10 +52,12 @@ public class CurrencyService(IOptions<MerchelloSettings> settings) : ICurrencySe
         var culture = GetCulture(currency.Code);
         if (culture == null)
         {
-            var formattedNumber = rounded.ToString($"N{currency.DecimalPlaces}", CultureInfo.InvariantCulture);
+            var isNegative = rounded < 0m;
+            var formattedNumber = Math.Abs(rounded).ToString($"N{currency.DecimalPlaces}", CultureInfo.InvariantCulture);
+            var sign = isNegative ? "-" : string.Empty;
             return currency.SymbolBefore
-                ? $"{currency.Symbol}{formattedNumber}"
-                : $"{formattedNumber}{currency.Symbol}";
+                ? $"{sign}{currency.Symbol}{formattedNumber}"
+                : $"{sign}{formattedNumber}{currency.Symbol}";
         }
 
         var clone = (CultureInfo)culture.Clone();
@@ -68,8 +70,11 @@ public class CurrencyService(IOptions<MerchelloSettings> settings) : ICurrencySe
     public string FormatWithSymbol(decimal amount, string currencySymbol, int decimalPlaces = 2)
     {
         var rounded = Math.Round(amount, decimalPlaces, settings.Value.DefaultRounding);
-        var formattedNumber = rounded.ToString($"N{decimalPlaces}", CultureInfo.InvariantCulture);
-        return $"{currencySymbol}{formattedNumber}";
+        var isNegative = rounded < 0m;
+        var formattedNumber = Math.Abs(rounded).ToString($"N{decimalPlaces}", CultureInfo.InvariantCulture);
+        return isNegative
+            ? $"-{currencySymbol}{formattedNumber}"
+            : $"{currencySymbol}{formattedNumber}";
     }
 
     public decimal Round(decimal amount, string currencyCode)

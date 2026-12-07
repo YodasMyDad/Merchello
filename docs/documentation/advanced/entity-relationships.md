@@ -104,7 +104,7 @@ Tracked stock lifecycle (`TrackStock = true`):
 | `SigningKey` | ES256 cryptographic keys for UCP protocol webhook and HTTP message signing. |
 | `ProtocolSession` | Durable UCP / commerce protocol checkout and cart session state persisted across restarts. |
 | `ProtocolIdempotencyRecord` | Durable idempotency keys and cached responses for UCP protocol mutations. |
-| `MerchelloStore` | Runtime store configuration overrides. |
+| `MerchelloStore` | Persisted store-scoped merchant configuration (single source of truth for Backoffice **Merchello > Settings**). |
 
 ## The Invoice–Order–Shipment Flow
 

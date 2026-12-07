@@ -8,6 +8,7 @@ using Microsoft.AspNetCore.DataProtection;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.Extensions.Logging;
+using Umbraco.Cms.Api.Common.Attributes;
 using Umbraco.Cms.Core.Media;
 using Umbraco.Cms.Core.PropertyEditors;
 using Umbraco.Cms.Core.Security;
@@ -20,6 +21,8 @@ namespace Merchello.Controllers;
 /// </summary>
 [Route("api/merchello/checkout/post-purchase")]
 [ApiController]
+[ApiExplorerSettings(GroupName = Core.Constants.StorefrontApiName)]
+[MapToApi(Core.Constants.StorefrontApiName)]
 public class PostPurchaseUpsellController(
     IPostPurchaseUpsellService postPurchaseService,
     IMediaService mediaService,

@@ -43,13 +43,20 @@ Default TTL is **300 seconds** (5 minutes). Domain-specific TTLs live in their o
 
 ## Distributed Cache Invalidation
 
-`ICacheService` (`CacheService`) operates on the local node's `AppCaches.RuntimeCache`. For load-balanced (multi-server) deployments, broadcast invalidations across all servers using [`DistributedCacheExtensions`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Caching/Extensions/DistributedCacheExtensions.cs) on Umbraco's `DistributedCache`, which dispatches `MerchelloCachePayload` through `MerchelloCacheRefresher` and `IServerMessenger`:
+`ICacheService` (`CacheService`) wraps Umbraco's `AppCaches.RuntimeCache` and automatically broadcasts `RemoveAsync` and `RemoveByTagAsync` invalidations across load-balanced nodes via Umbraco's `DistributedCache` (`MerchelloCacheRefresher` and `IServerMessenger`). You can also trigger explicit broadcasts via [`DistributedCacheExtensions`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Caching/Extensions/DistributedCacheExtensions.cs):
 
-| Extension Method | Payload | RuntimeCache Cleared on Every Node |
-| --- | --- | --- |
-| `ClearMerchelloCache(prefix)` | `Prefix` (domain segment, e.g., `"exchange-rates"`, `"locality"`) | Regex `^merchello:{prefix}:` |
-| `ClearMerchelloCacheKey(key)` | `Key` | Exact cache key |
-| `ClearAllMerchelloCache()` | `ClearAll = true` | Regex `^merchello:` |
+| Method / Payload | RuntimeCache Cleared on Every Node |
+| --- | --- |
+| `RemoveAsync(key)` / `ClearMerchelloCacheKey(key)` (`Key`) | Exact cache key |
+| `RemoveByTagAsync(tag)` (`Tag` + tracked `Keys`) | Tracked keys + regex `^{tag}` + mapped prefix via `MerchelloCacheRefresher.ResolvePrefixForTag(tag)` |
+| `ClearMerchelloCache(prefix)` (`Prefix`, e.g., `"exchange-rates"`, `"locality"`) | Regex `^merchello:{prefix}:` |
+| `ClearAllMerchelloCache()` (`ClearAll = true`) | Both `^merchello:` **and** `^shipping-quote:` |
+
+When a tag name differs from its cache key prefix, `MerchelloCacheRefresher.ResolvePrefixForTag(tag)` (called both locally in `CacheService.RemoveByTagAsync` and on remote nodes in `MerchelloCacheRefresher`) maps the tag to its real key prefix:
+
+- `merchello-exchange-rates` → `merchello:exchange-rates:`
+- `shipping-quotes` → `shipping-quote:` *(automatically invalidated by `ShippingProviderManager` whenever a shipping provider is saved, toggled, or deleted)*
+- `protocols` → `merchello:protocols:`
 
 ## Verified Cache Keys & Tags
 
@@ -57,16 +64,16 @@ Canonical constants live in [`Constants.CacheKeys`](https://github.com/YodasMyDa
 
 | Prefix / Key | Tag | Purpose | Source |
 | --- | --- | --- | --- |
-| `merchello:exchange-rates:` | `merchello-exchange-rates` | Currency exchange rates | `Constants.CacheKeys` |
-| `shipping-quote:` | `shipping-quotes` | Dynamic carrier rate quotes *(not `merchello:shipping:`)* | `Constants.CacheKeys` |
+| `merchello:exchange-rates:` | `merchello-exchange-rates` | Currency exchange rates *(prefix mapped via `ResolvePrefixForTag`)* | `Constants.CacheKeys` |
+| `shipping-quote:` | `shipping-quotes` | Dynamic carrier rate quotes *(not `merchello:shipping:`; prefix mapped via `ResolvePrefixForTag`)* | `Constants.CacheKeys` |
 | `merchello:locality:` / `merchello:locality:regions:` | `merchello:locality:` | Countries and regions | `Constants.CacheKeys` |
 | `merchello:tax-rate:` | `merchello:tax` | Tax rate lookups by country/region | `Constants.CacheKeys` |
-| `merchello:store-settings:` | `merchello:store-settings` | Runtime store configuration | `Constants.CacheKeys` |
+| `merchello:store-settings:` | `merchello:store-settings` | Runtime store configuration *(30m TTL with negative caching)* | `Constants.CacheKeys` |
 | `merchello:products:google-shopping-taxonomy:` | `merchello:products:google-shopping-taxonomy` | Google Shopping taxonomy | `Constants.CacheKeys` |
-| `merchello:product-feeds:` | — | Rendered product feeds | `ProductFeedService` |
-| `merchello:protocols:manifest:` / `capabilities:` / `signing-keys` / `agent-profile:` | — | UCP manifests, capabilities, ES256 keys, agent profiles | `ProtocolCacheKeys` |
-| `merchello:google-auto-discount:public-key` | — | Google auto-discount signing key | `GoogleAutoDiscountService` |
-| `merchello:upsells:active` | — | Active upsell rules *(uses `IMemoryCache`)* | `UpsellService` |
+| `merchello:product-feeds:` | - | Rendered product feeds | `ProductFeedService` |
+| `merchello:protocols:manifest:` / `capabilities:` / `signing-keys` / `agent-profile:` | `protocols` | UCP manifests, capabilities, ES256 keys, agent profiles *(prefix mapped via `ResolvePrefixForTag`)* | `ProtocolCacheKeys` |
+| `merchello:google-auto-discount:public-key` | - | Google auto-discount signing key | `GoogleAutoDiscountService` |
+| `merchello:upsells:active` | - | Active upsell rules *(uses `IMemoryCache`)* | `UpsellService` |
 
 Other scoped storage conventions:
 - **Checkout session keys:** `MerchelloCheckout_` prefix (`Constants.CacheKeys.CheckoutSessionPrefix`) and `"Basket"` (`BasketSessionKey`).
@@ -75,10 +82,10 @@ Other scoped storage conventions:
 
 ## Implementation Notes & Best Practices
 
-- `CacheService` executes async factory delegates synchronously (`.GetAwaiter().GetResult()`) inside Umbraco's synchronous `RuntimeCache.GetCacheItem<T>` API (a known Umbraco platform constraint) and tracks tag-to-key mappings in lock-protected in-memory dictionaries.
+- `CacheService` uses async per-key `SemaphoreSlim` stampede coalescing (no sync-over-async blocking) and bounded TTL-aware tag tracking (`MaxTrackedKeys = 50,000`).
 - Follow `merchello:{domain}:{identifier}` for new keys and define constants rather than repeating literal strings.
 - Never share cache keys across users/sessions; include user, currency, or location identifiers in the key.
-- Use `DistributedCacheExtensions` whenever a mutation must invalidate caches across load-balanced nodes.
+- Prefer `ICacheService.RemoveAsync` / `RemoveByTagAsync` (or `DistributedCacheExtensions` for prefix/full clears) so mutations invalidate caches across load-balanced nodes automatically.
 
 ## Related Topics
 

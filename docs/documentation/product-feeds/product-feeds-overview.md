@@ -4,7 +4,7 @@ description: Configure and serve cached Google Merchant Center XML product and p
 
 # Product Feeds (Google Shopping)
 
-Merchello generates Google Merchant Center XML product and promotions feeds from backoffice-configured feed definitions (**Settings > Product Feeds**). Snapshots are cached in the database, refreshed automatically on a schedule, and served at public XML URLs.
+Merchello generates Google Merchant Center XML product and promotions feeds from backoffice-configured feed definitions (**Merchello > Product Feed**). Snapshots are cached in the database, refreshed automatically on a schedule, and served at public XML URLs.
 
 Core generators live in [`GoogleProductFeedGenerator.cs`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/ProductFeeds/Services/GoogleProductFeedGenerator.cs) and [`GooglePromotionFeedGenerator.cs`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/ProductFeeds/Services/GooglePromotionFeedGenerator.cs).
 
@@ -38,8 +38,8 @@ Each feed supports filtering via `ProductFeedFilterConfig` (product types, colle
 
 ## Promotions Feed & Google Auto Discount
 
-- **Promotions feed (`/{slug}/promotions.xml`)** — emits Google Merchant Promotions from two sources: active Merchello `Discount` records flagged with `ShowInFeed = true`, and explicit feed-level `ManualPromotions`.
-- **Google Auto Discount** — configured per feed (`AutoDiscountConfigJson`) to emit `g:cost_of_goods_sold` and `g:auto_pricing_min_price` in the **product feed** (when `CostOfGoods > 0` and `Price > 0`). Inbound `pv2` JWT tokens are verified by `GoogleAutoDiscountMiddleware` against the configured public key URL. See [Google Auto Discount](../advanced/google-auto-discount.md).
+- **Promotions feed (`/{slug}/promotions.xml`):** emits Google Merchant Promotions from two sources: active Merchello `Discount` records flagged with `ShowInFeed = true`, and explicit feed-level `ManualPromotions`.
+- **Google Auto Discount:** configured per feed (`AutoDiscountConfigJson`) to emit `g:cost_of_goods_sold` and `g:auto_pricing_min_price` in the **product feed** (when `CostOfGoods > 0` and `Price > 0`). Inbound `pv2` JWT tokens are verified by `GoogleAutoDiscountMiddleware` against the configured public key URL. See [Google Auto Discount](../advanced/google-auto-discount.md).
 
 ## Configuration & Automatic Refresh
 

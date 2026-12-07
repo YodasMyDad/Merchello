@@ -1,5 +1,7 @@
+using Merchello.Core.Accounting.Models;
 using Merchello.Core.Accounting.Services.Interfaces;
 using Merchello.Core.Checkout.Dtos;
+using Merchello.Core.Checkout.Models;
 using Merchello.Core.Checkout.Services.Interfaces;
 using Merchello.Core.Checkout.Services.Parameters;
 using Merchello.Core.Customers.Services.Interfaces;
@@ -8,6 +10,7 @@ using Merchello.Core.Payments.Models;
 using Merchello.Core.Payments.Providers.Interfaces;
 using Merchello.Core.Payments.Services.Interfaces;
 using Merchello.Core.Payments.Services.Parameters;
+using Merchello.Core.Storefront.Services.Interfaces;
 using Microsoft.Extensions.Logging;
 using Umbraco.Cms.Core.Security;
 
@@ -25,7 +28,9 @@ public class CheckoutSavedPaymentService(
     ICustomerService customerService,
     IMemberManager memberManager,
     ICheckoutPaymentGuardService guardService,
-    ILogger<CheckoutSavedPaymentService> logger) : ICheckoutSavedPaymentService
+    ILogger<CheckoutSavedPaymentService> logger,
+    ICheckoutSessionService? checkoutSessionService = null,
+    IStorefrontContextService? storefrontContextService = null) : ICheckoutSavedPaymentService
 {
     /// <inheritdoc />
     public async Task<CheckoutApiResult> GetPaymentOptionsAsync(CancellationToken cancellationToken = default)
@@ -140,53 +145,197 @@ public class CheckoutSavedPaymentService(
             });
         }
 
-        var invoice = await invoiceService.GetInvoiceAsync(request.InvoiceId, cancellationToken);
-        if (invoice == null)
+        var currentBasket = await checkoutService.GetBasket(
+            new GetBasketParameters(),
+            cancellationToken);
+
+        Invoice? invoice = null;
+        CheckoutSession? session = null;
+        var invoiceCreatedInThisRequest = false;
+
+        if (request.InvoiceId.HasValue && request.InvoiceId.Value != Guid.Empty)
         {
-            return CheckoutApiResult.NotFound(new ProcessPaymentResultDto
+            invoice = await invoiceService.GetInvoiceAsync(request.InvoiceId.Value, cancellationToken);
+            if (invoice == null)
             {
-                Success = false,
-                ErrorMessage = "Invoice not found."
-            });
+                return CheckoutApiResult.NotFound(new ProcessPaymentResultDto
+                {
+                    Success = false,
+                    ErrorMessage = "Invoice not found."
+                });
+            }
         }
+        else
+        {
+            if (currentBasket == null || currentBasket.LineItems.Count == 0)
+            {
+                return CheckoutApiResult.BadRequest(new ProcessPaymentResultDto
+                {
+                    Success = false,
+                    ErrorMessage = "No items in basket."
+                });
+            }
+
+            session = checkoutSessionService != null
+                ? await checkoutSessionService.GetSessionAsync(currentBasket.Id, cancellationToken)
+                : new CheckoutSession
+                {
+                    BasketId = currentBasket.Id,
+                    BillingAddress = currentBasket.BillingAddress,
+                    ShippingAddress = currentBasket.ShippingAddress
+                };
+
+            // Fallback to basket addresses if volatile HTTP session expired
+            if (string.IsNullOrWhiteSpace(session.BillingAddress.Name) &&
+                !string.IsNullOrWhiteSpace(currentBasket.BillingAddress.Name))
+            {
+                session.BillingAddress = currentBasket.BillingAddress;
+                session.ShippingAddress = currentBasket.ShippingAddress;
+            }
+
+            if (guardService.BasketRequiresShipping(currentBasket) && session.SelectedShippingOptions.Count == 0)
+            {
+                return CheckoutApiResult.BadRequest(new ProcessPaymentResultDto
+                {
+                    Success = false,
+                    ErrorMessage = "Please select a shipping method before continuing."
+                });
+            }
+
+            var sessionValidation = guardService.ValidateCheckoutSession(session);
+            if (!sessionValidation.IsValid)
+            {
+                return CheckoutApiResult.BadRequest(new ProcessPaymentResultDto
+                {
+                    Success = false,
+                    ErrorMessage = sessionValidation.ErrorMessage ?? "Please complete the checkout information step first."
+                });
+            }
+
+            if (storefrontContextService != null)
+            {
+                var currencyCtx = await storefrontContextService.GetCurrencyContextAsync(cancellationToken);
+                if (currencyCtx != null && !string.IsNullOrWhiteSpace(currencyCtx.CurrencyCode))
+                {
+                    currentBasket = await checkoutService.EnsureBasketCurrencyAsync(new EnsureBasketCurrencyParameters
+                    {
+                        Basket = currentBasket,
+                        CurrencyCode = currencyCtx.CurrencyCode,
+                        CurrencySymbol = currencyCtx.CurrencySymbol
+                    }, cancellationToken);
+                }
+            }
+
+            invoice = await invoiceService.GetUnpaidInvoiceForBasketAsync(currentBasket.Id, cancellationToken);
+            if (invoice != null)
+            {
+                logger.LogInformation(
+                    "Reusing existing unpaid invoice {InvoiceId} for basket {BasketId} during saved payment",
+                    invoice.Id,
+                    currentBasket.Id);
+                if (checkoutSessionService != null)
+                {
+                    await checkoutSessionService.SetInvoiceIdAsync(currentBasket.Id, invoice.Id, cancellationToken);
+                }
+            }
+            else
+            {
+                if (storefrontContextService != null)
+                {
+                    var availability = await storefrontContextService.GetBasketAvailabilityAsync(
+                        currentBasket.LineItems,
+                        session.ShippingAddress.CountryCode,
+                        session.ShippingAddress.CountyState?.RegionCode,
+                        cancellationToken);
+
+                    if (availability != null && !availability.AllItemsAvailable)
+                    {
+                        var onlyStockBlocked = availability.Items.All(i => i.CanShipToLocation);
+                        var hasOwnReleasableReservations = onlyStockBlocked &&
+                            await invoiceService.HasReleasableUnpaidInvoiceReservationsAsync(currentBasket.Id, cancellationToken);
+
+                        if (!hasOwnReleasableReservations)
+                        {
+                            return CheckoutApiResult.BadRequest(new ProcessPaymentResultDto
+                            {
+                                Success = false,
+                                ErrorMessage = "Some items in your basket are no longer available. Please review your basket and try again."
+                            });
+                        }
+                    }
+                }
+
+                var createResult = await invoiceService.CreateOrderFromBasketAsync(
+                    currentBasket,
+                    session,
+                    source: null,
+                    cancellationToken,
+                    suppressNotifications: true);
+
+                if (!createResult.Success || createResult.ResultObject == null)
+                {
+                    var errorMsg = createResult.Messages.FirstOrDefault()?.Message ?? "Failed to create invoice";
+                    logger.LogError("Saved payment invoice creation failed for basket {BasketId}: {Error}", currentBasket.Id, errorMsg);
+                    return CheckoutApiResult.BadRequest(new ProcessPaymentResultDto
+                    {
+                        Success = false,
+                        ErrorMessage = errorMsg
+                    });
+                }
+
+                invoice = createResult.ResultObject;
+                invoiceCreatedInThisRequest = true;
+                if (checkoutSessionService != null)
+                {
+                    await checkoutSessionService.SetInvoiceIdAsync(currentBasket.Id, invoice.Id, cancellationToken);
+                }
+
+                logger.LogInformation(
+                    "Invoice {InvoiceId} created from basket {BasketId} during saved payment",
+                    invoice.Id,
+                    currentBasket.Id);
+            }
+        }
+
+        var invoiceId = invoice.Id;
 
         var savedPayableError = guardService.ValidateInvoicePayable(invoice);
         if (savedPayableError != null)
         {
-            logger.LogWarning("ProcessSavedPayment blocked for invoice {InvoiceId}: {Reason}", request.InvoiceId, savedPayableError);
+            logger.LogWarning("ProcessSavedPayment blocked for invoice {InvoiceId}: {Reason}", invoiceId, savedPayableError);
             return CheckoutApiResult.BadRequest(new ProcessPaymentResultDto
             {
                 Success = false,
-                InvoiceId = request.InvoiceId,
+                InvoiceId = invoiceId,
                 ErrorMessage = savedPayableError
             });
         }
 
-        var currentBasket = await checkoutService.GetBasket(
-            new GetBasketParameters(),
-            cancellationToken);
-        var ownership = await guardService.ValidateInvoiceCheckoutOwnershipAsync(
-            invoice,
-            request.InvoiceId,
-            "ProcessSavedPayment",
-            currentBasket,
-            session: null,
-            cancellationToken,
-            requiredCustomerId: customer.Id);
-        if (!ownership.IsAuthorized)
+        if (!invoiceCreatedInThisRequest)
         {
-            return CheckoutApiResult.Forbidden(new ProcessPaymentResultDto
+            var ownership = await guardService.ValidateInvoiceCheckoutOwnershipAsync(
+                invoice,
+                invoiceId,
+                "ProcessSavedPayment",
+                currentBasket,
+                session: session,
+                cancellationToken,
+                requiredCustomerId: customer.Id);
+            if (!ownership.IsAuthorized)
             {
-                Success = false,
-                ErrorMessage = ownership.ErrorMessage
-            });
+                return CheckoutApiResult.Forbidden(new ProcessPaymentResultDto
+                {
+                    Success = false,
+                    ErrorMessage = ownership.ErrorMessage
+                });
+            }
         }
 
         var chargeResult = await savedPaymentMethodService.ChargeAsync(
             new ChargeSavedMethodParameters
             {
                 SavedPaymentMethodId = request.SavedPaymentMethodId,
-                InvoiceId = request.InvoiceId,
+                InvoiceId = invoiceId,
                 Amount = invoice.Total,
                 Description = $"Payment for Invoice #{invoice.InvoiceNumber}",
                 IdempotencyKey = request.IdempotencyKey
@@ -207,7 +356,7 @@ public class CheckoutSavedPaymentService(
 
             logger.LogWarning(
                 "Saved payment method charge failed for invoice {InvoiceId} with method {MethodId}: {Error} (Status={Status})",
-                request.InvoiceId,
+                invoiceId,
                 request.SavedPaymentMethodId,
                 errorMessage,
                 chargeResult.ResultObject?.Status);
@@ -215,7 +364,7 @@ public class CheckoutSavedPaymentService(
             return CheckoutApiResult.Ok(new ProcessPaymentResultDto
             {
                 Success = false,
-                InvoiceId = request.InvoiceId,
+                InvoiceId = invoiceId,
                 ErrorMessage = errorMessage
             });
         }
@@ -224,7 +373,7 @@ public class CheckoutSavedPaymentService(
         var transactionId = paymentResult.TransactionId;
         if (string.IsNullOrWhiteSpace(transactionId))
         {
-            var idempotencyKey = request.InvoiceId + ":" + request.SavedPaymentMethodId + ":" +
+            var idempotencyKey = invoiceId + ":" + request.SavedPaymentMethodId + ":" +
                 (request.IdempotencyKey ?? string.Empty);
             var hashBytes = System.Security.Cryptography.SHA256.HashData(
                 System.Text.Encoding.UTF8.GetBytes(idempotencyKey));
@@ -241,7 +390,7 @@ public class CheckoutSavedPaymentService(
         var recordResult = await paymentService.RecordPaymentAsync(
             new RecordPaymentParameters
             {
-                InvoiceId = request.InvoiceId,
+                InvoiceId = invoiceId,
                 ProviderAlias = savedMethod.ProviderAlias,
                 MethodDisplayName = savedMethod.DisplayLabel,
                 TransactionId = transactionId,
@@ -261,13 +410,13 @@ public class CheckoutSavedPaymentService(
         {
             logger.LogError(
                 "Saved payment succeeded but failed to record for invoice {InvoiceId}: {Error}",
-                request.InvoiceId,
+                invoiceId,
                 recordResult.Messages.FirstOrDefault()?.Message ?? "Unknown error");
 
             return CheckoutApiResult.Ok(new ProcessPaymentResultDto
             {
                 Success = false,
-                InvoiceId = request.InvoiceId,
+                InvoiceId = invoiceId,
                 ErrorMessage = "Payment was processed but failed to record. Please contact support."
             });
         }
@@ -275,15 +424,15 @@ public class CheckoutSavedPaymentService(
         logger.LogInformation(
             "Payment processed successfully using saved method {MethodId} for invoice {InvoiceId}, TransactionId: {TransactionId}",
             request.SavedPaymentMethodId,
-            request.InvoiceId,
+            invoiceId,
             transactionId);
 
-        await invoiceService.PublishDeferredInvoiceNotificationsAsync(request.InvoiceId, cancellationToken);
-        guardService.SetConfirmationToken(request.InvoiceId);
+        await invoiceService.PublishDeferredInvoiceNotificationsAsync(invoiceId, cancellationToken);
+        guardService.SetConfirmationToken(invoiceId);
         guardService.ClearBasketCookieAndSession();
 
         var redirectUrl = await guardService.ResolvePostPurchaseRedirectAsync(
-            request.InvoiceId,
+            invoiceId,
             savedMethod.ProviderAlias,
             request.SavedPaymentMethodId,
             cancellationToken);
@@ -291,9 +440,12 @@ public class CheckoutSavedPaymentService(
         return CheckoutApiResult.Ok(new ProcessPaymentResultDto
         {
             Success = true,
-            InvoiceId = request.InvoiceId,
+            InvoiceId = invoiceId,
+            PaymentId = recordResult.ResultObject.Id,
             TransactionId = transactionId,
-            RedirectUrl = redirectUrl
+            RedirectUrl = redirectUrl,
+            HasPostPurchaseOffers = !string.IsNullOrWhiteSpace(redirectUrl) &&
+                                    redirectUrl.StartsWith("/checkout/post-purchase/", StringComparison.OrdinalIgnoreCase)
         });
     }
 

@@ -13,20 +13,20 @@ Merchello registers two OpenAPI documents in Umbraco for interactive API explora
 | Document ID | Title | Version | Base path(s) | Auth |
 | --- | --- | --- | --- | --- |
 | `merchello` | Merchello Backoffice API | `1.0` | `/umbraco/api/v1` | Umbraco backoffice OAuth (`Merchello.Section`) |
-| `merchello-storefront` | Merchello Storefront API | `1.0` | `/api/merchello/storefront`, `/api/merchello/checkout`, `/api/merchello/feeds` | Mostly anonymous (some member endpoints) |
+| `merchello-storefront` | Merchello Storefront API | `1.0` | `/api/merchello/storefront`, `/api/merchello/checkout`, `/api/merchello/downloads`, `/api/merchello/feeds` | Mostly anonymous (some member / confirmation-token endpoints) |
 
 ### Umbraco 17 (`2.x`) vs Umbraco 18 (`3.x`) OpenAPI Stack
 
 Because Umbraco 18 replaced Swashbuckle with native `Microsoft.AspNetCore.OpenApi`, the spec endpoints and customization hooks differ by major version:
 
-- **Umbraco 17 LTS (Merchello `2.x` — Swashbuckle):**
+- **Umbraco 17 LTS (Merchello `2.x`; Swashbuckle):**
   - **Swagger UI:** `https://yourdomain.com/umbraco/swagger` (select **Merchello Backoffice API** or **Merchello Storefront API** from the top dropdown alongside Umbraco's core documents).
   - **OpenAPI JSON specs:**
     ```text
     https://yourdomain.com/umbraco/swagger/merchello/swagger.json
     https://yourdomain.com/umbraco/swagger/merchello-storefront/swagger.json
     ```
-- **Umbraco 18 (Merchello `3.x` — native `Microsoft.AspNetCore.OpenApi`):**
+- **Umbraco 18 (Merchello `3.x`; native `Microsoft.AspNetCore.OpenApi`):**
   - Merchello registers both documents directly through Umbraco 18's native `AddBackOfficeOpenApiDocument(...)` pipeline (with `.WithBackOfficeAuthentication()` on `merchello`), exposing them through Umbraco 18's configured OpenAPI/Scalar UI and JSON routes without Swashbuckle.
 
 ---
@@ -36,13 +36,19 @@ Because Umbraco 18 replaced Swashbuckle with native `Microsoft.AspNetCore.OpenAp
 Controllers map to OpenAPI documents via Umbraco's `[MapToApi]` and `[ApiExplorerSettings(GroupName)]` attributes:
 
 - **Backoffice (`merchello`):** All admin controllers inherit `MerchelloApiControllerBase`, which applies `[BackOfficeRoute("api/v{version:apiVersion}")]`, `[Authorize(Policy = MerchelloAuthorizationPolicies.SectionAccessMerchello)]`, and `[MapToApi("merchello")]`. Each controller adds `[ApiVersion("1.0")]` and `[ApiExplorerSettings(GroupName = "Merchello")]`.
-- **Storefront (`merchello-storefront`):** Mapped explicitly by three controllers:
-  - `StorefrontApiController` (`/api/merchello/storefront`)
-  - `CheckoutApiController` (`/api/merchello/checkout` — state, basket, addresses, lookup, shipping, discounts, accounts, recovery)
+- **Storefront (`merchello-storefront`):** Mapped across all nine public SPA/storefront controllers so generated clients cover the entire shopper lifecycle:
+  - `StorefrontApiController` (`/api/merchello/storefront`; context, baskets, countries/regions, currency, availability)
+  - `StorefrontSavedPaymentMethodsController` (`/api/merchello/storefront/payment-methods`)
+  - `StorefrontUpsellController` (`/api/merchello/storefront/upsells`)
+  - `CheckoutApiController` (`/api/merchello/checkout`; state, basket, addresses, lookup, shipping, discounts, accounts, recovery, confirmation)
+  - `CheckoutPaymentsApiController` (`/api/merchello/checkout`; payment methods/options, pay, process, saved/direct/express payments, widget orders, returns; internal HTML bridge `worldpay/3ds-return` excluded)
+  - `CheckoutLogApiController` (`/api/merchello/checkout/log`)
+  - `PostPurchaseUpsellController` (`/api/merchello/checkout/post-purchase`)
+  - `DownloadsController` (`/api/merchello/downloads`)
   - `ProductFeedsPublicController` (`/api/merchello/feeds`)
 
 !!! note "Endpoints Not Included in `merchello-storefront` OpenAPI JSON"
-    Several public controllers are intentionally **not** mapped to `merchello-storefront` and will not appear in its OpenAPI spec: `CheckoutPaymentsApiController` (`/api/merchello/checkout` payment & express routes), `CheckoutLogApiController` (`/api/merchello/checkout/log`), `PostPurchaseUpsellController` (`/api/merchello/checkout/post-purchase`), `StorefrontUpsellController` (`/api/merchello/storefront/upsells`), `StorefrontSavedPaymentMethodsController` (`/api/merchello/storefront/payment-methods`), `DownloadsController` (`/api/merchello/downloads`), inbound webhook controllers (`/umbraco/merchello/webhooks/*`), and UCP/well-known controllers. Refer to [Storefront API](storefront-api.md), [Checkout API Reference](checkout-api.md), [Downloads API](downloads-api.md), and [Webhook API](webhook-api.md) for those contracts.
+    Inbound provider webhooks (`/umbraco/merchello/webhooks/*`), UCP agent protocol controllers (`/api/v1/*`, `/.well-known/*`), and the WorldPay 3DS HTML iframe bridge (`/api/merchello/checkout/worldpay/3ds-return`) are intentionally excluded from `merchello-storefront`. Refer to [Webhook API](webhook-api.md) and [Universal Commerce Protocol](../ucp/ucp-overview.md) for those contracts.
 
 ---
 

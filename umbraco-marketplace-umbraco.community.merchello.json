@@ -1,0 +1,66 @@
+{
+  "$schema": "https://marketplace.umbraco.com/umbraco-marketplace-schema.json",
+  "AuthorDetails": {
+    "Name": "Lee Messenger",
+    "ImageUrl": "https://github.com/YodasMyDad.png",
+    "Url": "https://github.com/YodasMyDad",
+    "SyncContributorsFromRepository": true
+  },
+  "Category": "Commerce",
+  "AlternateCategory": "Headless",
+  "Description": "Enterprise ecommerce for Umbraco v17 LTS & v18. Integrated single-page checkout, 10 payment providers, 6 shipping providers, 4 tax providers, multi-currency, headless/SPA APIs, UCP, and optional Umbraco.AI, designed to make enterprise ecommerce simple.",
+  "DocumentationUrl": "https://YodasMyDad.github.io/Merchello/",
+  "IssueTrackerUrl": "https://github.com/YodasMyDad/Merchello/issues",
+  "LicenseTypes": [
+    "Free"
+  ],
+  "PackageType": "Package",
+  "RelatedPackages": [
+    {
+      "PackageId": "Umbraco.Community.Merchello.AI",
+      "Description": "Native Umbraco.AI companion package adding backend entity adapters, 11 permission-gated read-only Copilot tools across 5 scopes, and the Merchello commerce knowledge set.",
+      "GroupTitle": "Companion Packages"
+    }
+  ],
+  "Screenshots": [
+    {
+      "ImageUrl": "https://raw.githubusercontent.com/YodasMyDad/Merchello/main/docs/documentation/assets/screenshots/backoffice-overview.png",
+      "Caption": "Overview Dashboard, First-Run Setup Wizard & Live Store KPIs"
+    },
+    {
+      "ImageUrl": "https://raw.githubusercontent.com/YodasMyDad/Merchello/main/docs/documentation/assets/screenshots/checkout-single-page.png",
+      "Caption": "Self-Hosted Single-Page Checkout with Express Wallets, Discounts & Live Shipping"
+    },
+    {
+      "ImageUrl": "https://raw.githubusercontent.com/YodasMyDad/Merchello/main/docs/documentation/assets/screenshots/backoffice-products-list.png",
+      "Caption": "Catalog Management with Variants, Add-Ons, Digital Products & Multi-Warehouse Stock"
+    },
+    {
+      "ImageUrl": "https://raw.githubusercontent.com/YodasMyDad/Merchello/main/docs/documentation/assets/screenshots/backoffice-orders-list.png",
+      "Caption": "Orders, Invoicing, Shipments, Refunds & Source Tracking"
+    },
+    {
+      "ImageUrl": "https://raw.githubusercontent.com/YodasMyDad/Merchello/main/docs/documentation/assets/screenshots/backoffice-store-settings.png",
+      "Caption": "Unified Backoffice Store Settings, Simple/Advanced Modes & Checkout Branding"
+    },
+    {
+      "ImageUrl": "https://raw.githubusercontent.com/YodasMyDad/Merchello/main/docs/documentation/assets/screenshots/backoffice-providers-payments.png",
+      "Caption": "10 Built-In Payment Providers with Integrated Test Harness & Checkout Preview"
+    }
+  ],
+  "Tags": [
+    "ecommerce",
+    "commerce",
+    "shop",
+    "checkout",
+    "products",
+    "payments",
+    "shipping",
+    "tax",
+    "multi-currency",
+    "headless",
+    "ucp",
+    "ai"
+  ],
+  "Title": "Merchello"
+}

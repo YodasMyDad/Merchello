@@ -11,7 +11,7 @@
     <Product>Merchello</Product>
     <PackageId>Umbraco.Community.Merchello</PackageId>
     <Title>Merchello</Title>
-    <Description>Enterprise ecommerce for Umbraco - making enterprise ecommerce simple</Description>
+    <Description>Enterprise ecommerce for Umbraco v17 LTS &amp; v18. Integrated single-page checkout, 10 payment providers, 6 shipping providers, 4 tax providers, multi-currency, headless/SPA APIs, UCP, and optional Umbraco.AI, designed to make enterprise ecommerce simple.</Description>
     <PackageTags>umbraco;umbraco-marketplace;ecommerce;merchello</PackageTags>
     <PackageReadmeFile>README.md</PackageReadmeFile>
     <PackageIcon>merchello.png</PackageIcon>

@@ -1052,6 +1052,10 @@ public class ServiceTestFixture : IDisposable
                     .Returns((Func<MerchelloDbContext, Task<List<WebhookSubscription>>> func) => func(dbContext));
 
                 scopeMock
+                    .Setup(s => s.ExecuteWithContextAsync(It.IsAny<Func<MerchelloDbContext, Task<PaginatedList<WebhookSubscription>>>>()))
+                    .Returns((Func<MerchelloDbContext, Task<PaginatedList<WebhookSubscription>>> func) => func(dbContext));
+
+                scopeMock
                     .Setup(s => s.ExecuteWithContextAsync(It.IsAny<Func<MerchelloDbContext, Task<OutboundDelivery?>>>()))
                     .Returns((Func<MerchelloDbContext, Task<OutboundDelivery?>> func) => func(dbContext));
 

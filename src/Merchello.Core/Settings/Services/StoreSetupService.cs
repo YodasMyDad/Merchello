@@ -48,6 +48,14 @@ public class StoreSetupService(
 
         var warehouses = await warehouseService.GetWarehouseListAsync(ct);
         var taxGroups = await taxService.GetTaxGroups(ct);
+        var activeTaxProvider = await taxProviderManager.GetActiveProviderAsync(ct);
+        bool? isShippingTaxable = null;
+        if (activeTaxProvider?.Configuration != null &&
+            bool.TryParse(activeTaxProvider.Configuration.GetValue("isShippingTaxable"), out var parsedShippingTaxable))
+        {
+            isShippingTaxable = parsedShippingTaxable;
+        }
+
         var productCount = await productService.GetProductCountAsync(ct);
         var enabledPaymentProviders = await paymentProviderManager.GetEnabledProvidersAsync(ct);
         var availablePaymentProviders = await paymentProviderManager.GetAvailableProvidersAsync(ct);
@@ -156,6 +164,7 @@ public class StoreSetupService(
             CurrencySymbol = runtime.Merchello.CurrencySymbol,
             DefaultShippingCountry = runtime.Merchello.DefaultShippingCountry,
             DisplayPricesIncTax = config.Store.DisplayPricesIncTax,
+            IsShippingTaxable = isShippingTaxable,
             IsCurrencyLocked = config.Store.IsCurrencyLocked,
             SeedDataEnabled = settings.Value.InstallSeedData,
             SeedDataInstalled = productCount > 0,
@@ -186,6 +195,7 @@ public class StoreSetupService(
             return result;
         }
 
+        var existingRuntime = await storeSettingsService.GetRuntimeSettingsAsync(ct);
         var storeMode = ParseStoreMode(request.StoreMode);
         var countryCode = request.DefaultShippingCountry.Trim().ToUpperInvariant();
         var currencyCode = request.StoreCurrencyCode.Trim().ToUpperInvariant();
@@ -199,15 +209,22 @@ public class StoreSetupService(
             return result;
         }
 
+        var willSeedAdvancedSampleWarehouses = storeMode == StoreMode.Advanced &&
+            request.InstallSampleData &&
+            settings.Value.InstallSeedData &&
+            existingWarehouses.Count == 0 &&
+            !await productService.AnyProductsExistAsync(ct);
+
         // 1. Tax provider & starter tax group
         await EnsureTaxSetupAsync(request, ct);
 
         // 2. Starter product types so merchants can create their first product immediately
         await EnsureStarterProductTypesAsync(ct);
 
-        // 3. Primary location / warehouse (reuse existing single warehouse or create new)
+        // 3. Primary location / warehouse (reuse existing single warehouse or create new, unless
+        //    Advanced sample data seeding will create the multi-region sample warehouses directly)
         Guid? defaultWarehouseId = existingWarehouses.FirstOrDefault()?.Id;
-        if (existingWarehouses.Count == 0)
+        if (existingWarehouses.Count == 0 && !willSeedAdvancedSampleWarehouses)
         {
             var warehouseResult = await CreateInitialWarehouseAsync(request, storeMode, countryCode, ct);
             if (!warehouseResult.Success || warehouseResult.ResultObject == null)
@@ -228,7 +245,7 @@ public class StoreSetupService(
             defaultWarehouseId = warehouseResult.ResultObject.Id;
         }
 
-        // 4. Persist DB-backed MerchelloStore settings & mark setup complete
+        // 4. Persist DB-backed MerchelloStore settings & mark setup complete (preserving existing store display settings)
         var saveResult = await storeSettingsService.ApplySetupStateAsync(new ApplyStoreSetupParameters
         {
             StoreMode = storeMode,
@@ -240,7 +257,10 @@ public class StoreSetupService(
             StoreAddress = BuildStoreAddressString(request, countryCode),
             StoreCurrencyCode = currencyCode,
             DefaultShippingCountry = countryCode,
-            DisplayPricesIncTax = request.DisplayPricesIncTax
+            DisplayPricesIncTax = request.DisplayPricesIncTax,
+            ShowStockLevels = existingRuntime.Merchello.ShowStockLevels,
+            LowStockThreshold = existingRuntime.Merchello.LowStockThreshold,
+            InvoiceNumberPrefix = existingRuntime.Merchello.InvoiceNumberPrefix
         }, ct);
 
         if (!saveResult.Success)
@@ -405,13 +425,18 @@ public class StoreSetupService(
 
         if (shouldUseManualProvider)
         {
-            await taxProviderManager.SaveProviderSettingsAsync(
-                "manual",
-                new Dictionary<string, string>
+            // Merge into existing manual tax provider settings so shippingTaxGroupId is preserved.
+            var mergedSettings = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            if (activeProvider?.Configuration != null)
+            {
+                foreach (var kvp in activeProvider.Configuration.GetAll())
                 {
-                    ["isShippingTaxable"] = request.IsShippingTaxable ? "true" : "false"
-                },
-                ct);
+                    mergedSettings[kvp.Key] = kvp.Value;
+                }
+            }
+
+            mergedSettings["isShippingTaxable"] = request.IsShippingTaxable ? "true" : "false";
+            await taxProviderManager.SaveProviderSettingsAsync("manual", mergedSettings, ct);
         }
     }
 
@@ -560,7 +585,7 @@ public class StoreSetupService(
             return request.StoreAddress.Trim();
         }
 
-        var parts = new[]
+        var streetAndLocalityParts = new[]
         {
             request.ShipFromAddressOne?.Trim(),
             string.Join(", ", new[]
@@ -568,11 +593,20 @@ public class StoreSetupService(
                 request.ShipFromTownCity?.Trim(),
                 request.ShipFromRegionCode?.Trim(),
                 request.ShipFromPostalCode?.Trim()
-            }.Where(x => !string.IsNullOrWhiteSpace(x))),
-            countryCode
-        }.Where(x => !string.IsNullOrWhiteSpace(x));
+            }.Where(x => !string.IsNullOrWhiteSpace(x)))
+        }.Where(x => !string.IsNullOrWhiteSpace(x)).ToList();
 
-        return string.Join("\n", parts);
+        if (streetAndLocalityParts.Count == 0)
+        {
+            return string.Empty;
+        }
+
+        if (!string.IsNullOrWhiteSpace(countryCode))
+        {
+            streetAndLocalityParts.Add(countryCode);
+        }
+
+        return string.Join("\n", streetAndLocalityParts);
     }
 
     private static StoreMode ParseStoreMode(string? value) =>

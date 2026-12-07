@@ -396,24 +396,26 @@ describe("CheckoutEngine", () => {
 
     vi.spyOn(api, "saveAddresses").mockResolvedValue({ success: true });
     vi.spyOn(api, "saveShipping").mockResolvedValue({ success: true });
-    vi.spyOn(api, "initiatePayment").mockResolvedValue({
-      success: true,
-      invoiceId: "inv-saved-1",
-      providerAlias: "stripe",
-      integrationType: IntegrationType.HostedFields,
-    });
+    const initiatePaySpy = vi.spyOn(api, "initiatePayment").mockClear();
 
     const seenKeys: string[] = [];
+    const seenInvoiceIds: Array<string | null | undefined> = [];
     vi.spyOn(api, "processSavedPayment").mockImplementation(async (req) => {
       seenKeys.push(req.idempotencyKey);
-      return { success: false, errorMessage: "Card declined" };
+      seenInvoiceIds.push(req.invoiceId);
+      return { success: false, invoiceId: "inv-saved-1", errorMessage: "Card declined" };
     });
 
     await engine.submitOrder();
     await engine.submitOrder();
 
+    // Saved payment submits directly without calling initiatePayment(methodAlias: null)
+    expect(initiatePaySpy).not.toHaveBeenCalled();
     expect(seenKeys.length).toBe(2);
     expect(seenKeys[0]).not.toBe(seenKeys[1]);
+    // First attempt lets server create invoice; retry reuses returned invoiceId
+    expect(seenInvoiceIds[0]).toBeUndefined();
+    expect(seenInvoiceIds[1]).toBe("inv-saved-1");
   });
 
   it("sanitizes malicious HTML when opening the terms modal", async () => {

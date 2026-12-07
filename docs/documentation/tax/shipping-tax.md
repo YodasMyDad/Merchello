@@ -13,7 +13,7 @@ Tax rules for shipping vary widely by jurisdiction: exempt in some states, taxed
 | **UK / EU mixed-rate VAT** (e.g., selling 20% standard items alongside 0% books or 5% reduced-rate goods) | `Proportional` | Open **Merchello > Providers > Tax > Manual Tax Rates > Configure > Shipping**, check **Shipping is taxable** (`isShippingTaxable`), and leave **Shipping Tax Group** blank. |
 | **UK / EU single flat VAT rate** (all shipping taxed at Standard VAT regardless of items) | `FixedRate` | In **Manual Tax Rates > Configure > Shipping**, check **Shipping is taxable** and choose your Standard Rate tax group (or add a country override for `GB`, `DE`, etc.). |
 | **US exempt or mixed states** (shipping exempt in certain states like Montana/California standalone delivery, taxable in others) | External engine (`ProviderCalculated`) or Manual + state overrides | For multi-state US nexus, activate **Avalara**, **Stripe Tax**, or **TaxJar**. If using Manual rates, add state-level **Shipping Tax Overrides** with **No Tax (`null`)** for exempt states. |
-| **Avalara, Stripe Tax, or TaxJar active** | `ProviderCalculated` | Handled automatically — ensure your provider's `shippingTaxCode` is set (Avalara `FR020100`, Stripe Tax `txcd_92010001`; TaxJar uses `freight_taxable` automatically). |
+| **Avalara, Stripe Tax, or TaxJar active** | `ProviderCalculated` | Handled automatically; ensure your provider's `shippingTaxCode` is set (Avalara `FR020100`, Stripe Tax `txcd_92010001`; TaxJar uses `freight_taxable` automatically). |
 
 ## Configuring Shipping Tax in the Backoffice
 
@@ -22,8 +22,8 @@ When **Manual Tax Rates** is active:
 1. Navigate to **Merchello > Providers > Tax**.
 2. Click **Configure** on **Manual Tax Rates** and switch to the **Shipping** tab.
 3. Set the global defaults:
-   - **Shipping is taxable (`isShippingTaxable`)** — unchecked (`NotTaxed`) by default.
-   - **Shipping Tax Group (`shippingTaxGroupId`)** — leave empty for **Proportional** VAT weighting, or pick a Tax Group for a **Fixed Rate**.
+   - **Shipping is taxable (`isShippingTaxable`):** unchecked (`NotTaxed`) by default.
+   - **Shipping Tax Group (`shippingTaxGroupId`):** leave empty for **Proportional** VAT weighting, or pick a Tax Group for a **Fixed Rate**.
 4. Under **Regional Shipping Tax Overrides**, add country or state/province exceptions (regional rules always override the global defaults).
 
 ## Shipping Tax Modes
@@ -124,6 +124,6 @@ Shipping tax configuration is queried at three entry points:
 
 ## Next Steps
 
-- [Tax System Overview](tax-overview.md) — Tax Groups, geographic lookup priority, and inclusive vs exclusive display
-- [Tax Providers](tax-providers.md) — configuring Manual, Avalara AvaTax, Stripe Tax, and TaxJar
-- [Shipping Overview](../shipping/shipping-overview.md) — how shipping costs flow into checkout tax
+- [Tax System Overview](tax-overview.md): Tax Groups, geographic lookup priority, and inclusive vs exclusive display
+- [Tax Providers](tax-providers.md): configuring Manual, Avalara AvaTax, Stripe Tax, and TaxJar
+- [Shipping Overview](../shipping/shipping-overview.md): how shipping costs flow into checkout tax

@@ -36,7 +36,7 @@ Content-Type: application/json
   "shippingAddress": null,
   "customItems": [
     {
-      "name": "Consultancy — design review",
+      "name": "Consultancy - design review",
       "sku": "CONS-001",
       "price": 450.00,
       "cost": 150.00,
@@ -56,7 +56,7 @@ What `CreateManualOrderAsync()` does:
 4. Returns `OperationResult<CreateManualOrderResultDto>` with the new `InvoiceId` and `InvoiceNumber`.
 
 !!! warning "Factories and tax groups"
-    Add catalog products, discounts, shipping costs, and full tax recalculation through the [invoice edit flow](invoice-editing.md), which delegates entity creation to [`InvoiceFactory`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Accounting/Factories/InvoiceFactory.cs) and [`LineItemFactory`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Accounting/Factories/LineItemFactory.cs)—never instantiate `new LineItem {}` directly (see [Factories](../advanced/factories.md)). Set `TaxGroupId` on custom items so tax providers can tax them; omitting it marks the item non-taxable.
+    Add catalog products, discounts, shipping costs, and full tax recalculation through the [invoice edit flow](invoice-editing.md), which delegates entity creation to [`InvoiceFactory`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Accounting/Factories/InvoiceFactory.cs) and [`LineItemFactory`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Accounting/Factories/LineItemFactory.cs). Never instantiate `new LineItem {}` directly (see [Factories](../advanced/factories.md)). Set `TaxGroupId` on custom items so tax providers can tax them; omitting it marks the item non-taxable.
 
 ## Draft Workflow and Source Tracking
 
@@ -104,7 +104,7 @@ Record internal or customer-visible timeline notes via `IInvoiceService.AddNoteA
 await invoiceService.AddNoteAsync(new AddInvoiceNoteParameters
 {
     InvoiceId = invoiceId,
-    Text = "Phone order — applied 10% loyalty discount.",
+    Text = "Phone order: applied 10% loyalty discount.",
     VisibleToCustomer = false,
     AuthorName = currentUser.Name
 }, ct);

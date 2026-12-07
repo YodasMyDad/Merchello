@@ -8,6 +8,18 @@ Product pages are standard Razor `.cshtml` templates placed in `~/Views/Products
 
 For a complete production example, browse the starter site's [Default.cshtml](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Site/Views/Products/Default.cshtml).
 
+<figure class="merch-shot" markdown="1">
+<div class="merch-shot__chrome">
+  <span class="merch-shot__dots"><span></span><span></span><span></span></span>
+  <span class="merch-shot__url">/classic-cotton-tee</span>
+  <span class="merch-shot__zoom-hint">Click to zoom</span>
+</div>
+
+![Starter Site Virtual Product View](../assets/screenshots/storefront-product-detail.png){ loading=lazy }
+
+<figcaption><strong>Rendered Product View:</strong> <code>Views/Products/Default.cshtml</code> combining gallery thumbnails, customer-aware tax-inclusive price, stock count, variant selectors, and Add to Basket.</figcaption>
+</figure>
+
 ## Anatomy of a Product Page
 
 ### 1. Start with a Minimal `Default.cshtml`
@@ -27,7 +39,7 @@ Every product view must declare both `@model` and `@inherits UmbracoViewPage<Mer
 
 ### 2. Render Customer-Aware Prices
 
-`Model.Price` is always the **net price in store currency**. Never display it raw — use `IStorefrontContextService.GetDisplayContextAsync()`, `ITaxService`, and `ICurrencyService` so prices respect the shopper's currency, exchange rate, and tax-inclusive setting:
+`Model.Price` is always the **net price in store currency**. Never display it raw. Use `IStorefrontContextService.GetDisplayContextAsync()`, `ITaxService`, and `ICurrencyService` so prices respect the shopper's currency, exchange rate, and tax-inclusive setting:
 
 ```html
 @inject Merchello.Core.Storefront.Services.Interfaces.IStorefrontContextService StorefrontContext
@@ -132,7 +144,7 @@ else
 
 ### 5. Serialize Variant Data for Interactive Switching
 
-Pre-calculate `displayPrice` and `formattedDisplayPrice` server-side for every variant so client-side JavaScript can update prices instantly when a shopper picks another size or colour — without duplicating tax or currency math in the browser:
+Pre-calculate `displayPrice` and `formattedDisplayPrice` server-side for every variant so client-side JavaScript can update prices instantly when a shopper picks another size or colour, without duplicating tax or currency math in the browser:
 
 ```html
 @{
@@ -244,8 +256,8 @@ To offer multiple layouts (such as `Gallery.cshtml` or `Digital.cshtml`), add ex
 
 ## Next Steps
 
-- [Price Display](../storefront/price-display.md) — tax-inclusive pricing, multi-currency conversion, and formatting helpers
-- [Product Availability](../storefront/product-availability.md) — location-aware stock and warehouse rules
-- [Basket API (JavaScript)](../shopping/basket-api.md) — mini-cart updates, quantity changes, and shipping estimates
-- [Element Type Properties](./element-type-properties.md) — custom Umbraco properties on products
-- [Variants, Options, and Add-ons](./variants-and-options.md) — variant matrices and add-on configuration
+- [Price Display](../storefront/price-display.md): tax-inclusive pricing, multi-currency conversion, and formatting helpers
+- [Product Availability](../storefront/product-availability.md): location-aware stock and warehouse rules
+- [Basket API (JavaScript)](../shopping/basket-api.md): mini-cart updates, quantity changes, and shipping estimates
+- [Element Type Properties](./element-type-properties.md): custom Umbraco properties on products
+- [Variants, Options, and Add-ons](./variants-and-options.md): variant matrices and add-on configuration

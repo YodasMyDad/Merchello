@@ -1,10 +1,22 @@
 ---
-description: Run built-in Merchello catalog health checks to detect missing warehouses, unpublished variants, and missing product media.
+description: Run built-in Merchello configuration and catalog health checks to detect go-live readiness issues, missing warehouses, unpublished variants, and missing product media.
 ---
 
 # Health Checks
 
-Merchello ships built-in catalog health checks that detect data quality issues (missing warehouses, unavailable products, missing images, and missing option media) and link directly to the affected backoffice editors.
+Merchello ships built-in operational and catalog health checks that detect go-live configuration issues (missing `DownloadTokenSecret`, `InstallSeedData` enabled outside Development, test-mode payment providers, redundant merchant keys in `appsettings.json`) as well as data quality issues (missing warehouses, unavailable products, missing images, and missing option media), linking directly to the affected backoffice editors.
+
+<figure class="merch-shot" markdown="1">
+<div class="merch-shot__chrome">
+  <span class="merch-shot__dots"><span></span><span></span><span></span></span>
+  <span class="merch-shot__url">/umbraco/section/merchello/dashboard/health-checks</span>
+  <span class="merch-shot__zoom-hint">Click to zoom</span>
+</div>
+
+![Merchello Health Checks Dashboard](../assets/screenshots/backoffice-health-checks.png){ loading=lazy }
+
+<figcaption><strong>Health Checks Dashboard:</strong> Run all diagnostics in one click to surface go-live configuration issues, missing warehouses, unpublished variants, or missing imagery with direct links to fix each item.</figcaption>
+</figure>
 
 ## Built-In Health Checks
 
@@ -12,6 +24,7 @@ All checks run from the **Health Checks** dashboard in the Merchello backoffice 
 
 | Alias | Name | Sort | Failure Status | What It Checks |
 | --- | --- | ---: | --- | --- |
+| `store-configuration-readiness` | Store Configuration & Go-Live Readiness | `50` | `Error` / `Warning` | Missing/short `DownloadTokenSecret` with digital products (`Error`), `InstallSeedData` enabled outside Development (`Warning`), enabled non-manual payment providers in Test Mode outside Development (`Warning`), and redundant merchant settings in `appsettings.json` once DB store settings exist (`Warning`) |
 | `products-missing-warehouses` | Products Missing Warehouses | `100` | `Error` | Physical products (`!IsDigitalProduct`) with no warehouse assigned |
 | `unpublished-products` | Unpublished Products | `200` | `Warning` | Products/variants where `!AvailableForPurchase \|\| !CanPurchase` (links directly to the variant) |
 | `products-missing-images` | Products Missing Images | `300` | `Warning` | Product roots with no `RootImages` and no variant `Images` |
@@ -112,7 +125,7 @@ public class ProductsWithoutDescriptionHealthCheck(
 | `src/Merchello.Core/HealthChecks/Interfaces/IHealthCheck.cs` | Health check contract |
 | `src/Merchello.Core/HealthChecks/Models/` | `HealthCheckMetadata`, `HealthCheckResult`, `HealthCheckDetailPage`, `HealthCheckDetailItem`, `HealthCheckStatus` |
 | `src/Merchello.Core/HealthChecks/Services/HealthCheckService.cs` | Discovers and runs checks via `ExtensionManager` |
-| `src/Merchello.Core/HealthChecks/BuiltIn/` | Built-in catalog checks |
+| `src/Merchello.Core/HealthChecks/BuiltIn/` | 5 built-in configuration & catalog health checks |
 | `src/Merchello/Controllers/HealthChecksApiController.cs` | Admin API (`/umbraco/api/v1/health-checks`) |
 
 ## Related Topics

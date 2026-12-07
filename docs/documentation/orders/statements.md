@@ -96,7 +96,7 @@ For simple unpaid filtering inside general order queries, use `InvoiceQueryParam
 
 ## Related
 
-- [Orders Overview](orders-overview.md) — invoice hierarchy and querying
-- [Payment System Overview](../payments/payment-system-overview.md) — `CalculatePaymentStatus` source of truth
-- [Payment Links & Invoice Reminders](../payments/payment-links.md) — automated due-soon and overdue follow-ups
-- [PDF Generation](../advanced/pdf-generation.md) — underlying PdfSharp `IPdfService` rendering pipeline
+- [Orders Overview](orders-overview.md): invoice hierarchy and querying
+- [Payment System Overview](../payments/payment-system-overview.md): `CalculatePaymentStatus` source of truth
+- [Payment Links & Invoice Reminders](../payments/payment-links.md): automated due-soon and overdue follow-ups
+- [PDF Generation](../advanced/pdf-generation.md): underlying PdfSharp `IPdfService` rendering pipeline
