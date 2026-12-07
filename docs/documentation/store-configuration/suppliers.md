@@ -17,7 +17,7 @@ Source: [Supplier.cs](https://github.com/YodasMyDad/Merchello/blob/main/src/Merc
 | --- | --- |
 | `Name`, `Code` | Supplier display name and reference code (e.g. `MERCH-UK`). |
 | `ContactName`, `ContactEmail`, `ContactPhone` | Primary supplier contact details. |
-| `Address` | Business/contact address (not used as shipping origin — warehouses own ship-from addresses). |
+| `Address` | Business/contact address (not used as shipping origin; warehouses own ship-from addresses). |
 | `Warehouses` | Warehouses owned by this supplier (`Warehouse.SupplierId`). |
 | `DefaultFulfilmentProviderConfigurationId` | Default fulfilment provider for the supplier's warehouses (overridable per warehouse). |
 | `SupplierDirectProfile` (DTO) | Delivery profile for Supplier Direct (`Email`, `Ftp`, or `Sftp`, plus optional CSV formatting). |
@@ -38,18 +38,18 @@ If no registered strategy matches the configured key or type name, `OrderGroupin
 
 ## Supplier Direct Fulfilment
 
-When configured with the built-in `"supplier-direct"` fulfilment provider, Merchello transmits purchase orders directly to the supplier via **Email**, **FTP**, or **SFTP** (with optional CSV generation) and automatically creates a preparing shipment on submission (tracking numbers are entered manually — Supplier Direct does not poll or receive webhooks).
+When configured with the built-in `"supplier-direct"` fulfilment provider, Merchello transmits purchase orders directly to the supplier via **Email**, **FTP**, or **SFTP** (with optional CSV generation) and automatically creates a preparing shipment on submission (tracking numbers are entered manually; Supplier Direct does not poll or receive webhooks).
 
 Supplier Direct supports two submission trigger modes (`SupplierDirectSubmissionTrigger`):
 
-- **`OnPaid`** — submits automatically from the payment-created flow once the invoice is paid.
-- **`ExplicitRelease`** — held until staff explicitly release the paid order via `POST /umbraco/api/v1/orders/{orderId}/fulfillment/release` (paid-gated, Supplier Direct only).
+- **`OnPaid`:** submits automatically from the payment-created flow once the invoice is paid.
+- **`ExplicitRelease`:** held until staff explicitly release the paid order via `POST /umbraco/api/v1/orders/{orderId}/fulfillment/release` (paid-gated, Supplier Direct only).
 
 See [Fulfilment Overview](../fulfilment/fulfilment-overview.md) and [Supplier Direct](../fulfilment/supplier-direct.md) for full setup details.
 
 ## Next Steps
 
-- [Store Settings & Modes](./store-settings.md) — switching between Simple and Advanced Mode
-- [Warehouses](./warehouses.md) — linking warehouses to suppliers and fulfilment overrides
-- [Supplier Direct](../fulfilment/supplier-direct.md) — configuring Email, FTP/SFTP, and CSV profiles
-- [Order Grouping](../shipping/order-grouping.md) — default warehouse grouping and custom strategies
+- [Store Settings & Modes](./store-settings.md): switching between Simple and Advanced Mode
+- [Warehouses](./warehouses.md): linking warehouses to suppliers and fulfilment overrides
+- [Supplier Direct](../fulfilment/supplier-direct.md): configuring Email, FTP/SFTP, and CSV profiles
+- [Order Grouping](../shipping/order-grouping.md): default warehouse grouping and custom strategies

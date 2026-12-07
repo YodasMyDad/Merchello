@@ -10,11 +10,11 @@ Address lookup providers power checkout address autocomplete and resolution. Mer
 
 Extend `AddressLookupProviderBase` (implements `IAddressLookupProvider`) and override:
 
-1. `Metadata` — unique immutable `Alias`, display details, `RequiresApiCredentials`, optional `SupportedCountries` (`null`, empty, or `["*"]` = all countries), `SetupInstructions`, and optional `IconSvg`.
-2. `GetConfigurationFieldsAsync()` — admin UI settings fields (e.g., API keys).
-3. `GetSuggestionsAsync()` — autocomplete lookup as the customer types (`Query`, `CountryCode`, `Limit`, optional `SessionId`).
-4. `GetAddressAsync()` — resolves a selected suggestion (`Id`, `CountryCode`, optional `SessionId`) into a normalized `AddressLookupAddress`.
-5. `ValidateConfigurationAsync()` *(optional)* — tests saved credentials from the backoffice.
+1. `Metadata`: unique immutable `Alias`, display details, `RequiresApiCredentials`, optional `SupportedCountries` (`null`, empty, or `["*"]` = all countries), `SetupInstructions`, and optional `IconSvg`.
+2. `GetConfigurationFieldsAsync()`: admin UI settings fields (e.g., API keys).
+3. `GetSuggestionsAsync()`: autocomplete lookup as the customer types (`Query`, `CountryCode`, `Limit`, optional `SessionId`).
+4. `GetAddressAsync()`: resolves a selected suggestion (`Id`, `CountryCode`, optional `SessionId`) into a normalized `AddressLookupAddress`.
+5. `ValidateConfigurationAsync()` *(optional)*: tests saved credentials from the backoffice.
 
 ## Full Example
 
@@ -163,8 +163,8 @@ Map external API responses to Merchello's canonical field names to avoid backend
 | `CountyState` | State, county, or province name | `state`, `county`, `province` |
 | `RegionCode` | ISO region/state code (e.g., `CA`) | `stateCode`, `provinceCode` |
 | `PostalCode` | Postal / ZIP code | `zip`, `zipCode` |
-| `Country` | Full country name | — |
-| `CountryCode` | ISO 2-letter country code | — |
+| `Country` | Full country name | - |
+| `CountryCode` | ISO 2-letter country code | - |
 
 ## Base Class Helpers
 

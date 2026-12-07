@@ -8,15 +8,15 @@ description: Manage server-side baskets in C# and Razor with ICheckoutService, i
 
 !!! info "Which should I use? C# Service vs. REST API"
     - **Use `ICheckoutService` (this page)** when rendering server-side Razor pages (like a `/basket` MVC controller), handling member login hooks (merging a guest cart into a member's account), or mutating baskets from server-side C# code.
-    - **Use the [Basket REST API](./basket-api.md)** for browser interactions — Add to Basket buttons, slide-out mini-carts, live quantity steppers, and headless SPAs (React, Vue, Alpine.js, vanilla JS).
+    - **Use the [Basket REST API](./basket-api.md)** for browser interactions. Add to Basket buttons, slide-out mini-carts, live quantity steppers, and headless SPAs (React, Vue, Alpine.js, vanilla JS).
 
 !!! warning "Single source of truth invariant"
-    Always let `ICheckoutService.CalculateBasketAsync()` compute subtotals, discounts, tax, and totals — never duplicate basket math in controllers, views, or JS. Stored basket amounts always stay in **store currency**; display currency is applied on the fly.
+    Always let `ICheckoutService.CalculateBasketAsync()` compute subtotals, discounts, tax, and totals, never duplicate basket math in controllers, views, or JS. Stored basket amounts always stay in **store currency**; display currency is applied on the fly.
 
 ## Core Concepts
 
 - **Store-currency storage:** `Basket.SubTotal`, `Discount`, `AdjustedSubTotal`, `Tax`, `Shipping`, `Total`, and line item prices are persisted in **store currency**. `Basket.Currency` and `Basket.CurrencySymbol` store the customer's display currency preference only.
-- **Anonymous-to-member basket merging:** Anonymous shoppers are tracked with the `MerchBasketId` cookie (30-day expiry, `HttpOnly`, `Secure`, `SameSite=Lax`). When a shopper signs in and you call `GetBasket(new GetBasketParameters { CustomerId = customer.Id })`, Merchello automatically merges any anonymous cookie basket into the customer's persisted basket.
+- **Anonymous-to-member basket merging:** Anonymous shoppers are tracked with the `MerchBasketId` cookie (30-day expiry, `HttpOnly`, `Secure`, `SameSite=Lax` by default; `SameSite`, `Domain`, and `Path` can be overridden via `Merchello:Cookies` for split-origin SPAs; see the [Headless & SPA Guide](../getting-started/headless-spa-guide.md)). When a shopper signs in and you call `GetBasket(new GetBasketParameters { CustomerId = customer.Id })`, Merchello automatically merges any anonymous cookie basket into the customer's persisted basket.
 - **Built-in concurrency retries:** Basket writes track `ConcurrencyStamp` and automatically retry `DbUpdateConcurrencyException` up to 3 times.
 - **Line item types:** A basket contains product variants (`LineItemType.Product`), custom items, linked add-ons (`LineItemType.Addon`), and discount rows (`LineItemType.Discount`, stored with negative amounts).
 
@@ -131,15 +131,16 @@ public async Task<IActionResult> Basket(
 {
     var basket = await checkoutService.GetBasket(new GetBasketParameters(), ct);
     var displayContext = await storefrontContext.GetDisplayContextAsync(ct);
+    var currencySymbol = (await storeSettingsService.GetRuntimeSettingsAsync(ct)).Merchello.CurrencySymbol;
 
     if (basket == null || basket.LineItems.Count == 0)
     {
-        ViewBag.BasketData = storefrontDtoMapper.MapBasket(null, displayContext, _settings.CurrencySymbol);
+        ViewBag.BasketData = storefrontDtoMapper.MapBasket(null, displayContext, currencySymbol);
     }
     else
     {
         var availability = await storefrontContext.GetBasketAvailabilityAsync(basket.LineItems, ct: ct);
-        ViewBag.BasketData = storefrontDtoMapper.MapBasket(basket, displayContext, _settings.CurrencySymbol, availability);
+        ViewBag.BasketData = storefrontDtoMapper.MapBasket(basket, displayContext, currencySymbol, availability);
     }
 
     return CurrentTemplate(model);
@@ -148,6 +149,6 @@ public async Task<IActionResult> Basket(
 
 ## Next Steps
 
-- [Basket API (JavaScript)](./basket-api.md) — client-side `fetch()` recipes for Add to Cart, mini-carts, and shipping estimates
-- [Checkout Flow](../checkout/checkout-flow.md) — transition shoppers from basket to built-in or headless checkout
-- [Storefront Context](../storefront/storefront-context.md) — country, currency, and availability services
+- [Basket API (JavaScript)](./basket-api.md): client-side `fetch()` recipes for Add to Cart, mini-carts, and shipping estimates
+- [Checkout Flow](../checkout/checkout-flow.md): transition shoppers from basket to built-in or headless checkout
+- [Storefront Context](../storefront/storefront-context.md): country, currency, and availability services

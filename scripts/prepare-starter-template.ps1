@@ -143,10 +143,13 @@ Get-ChildItem -Path $projectDir -Recurse -Include "*.cs", "*.cshtml" | ForEach-O
     }
 }
 
-# Strip Umbraco instance ID and Unattended section from appsettings.json
+# Strip dangling $schema, Umbraco instance ID, and Unattended section from appsettings.json
 $appSettingsPath = Join-Path $projectDir "appsettings.json"
 if (Test-Path $appSettingsPath) {
     $config = Get-Content -Path $appSettingsPath -Raw | ConvertFrom-Json
+    if ($config.PSObject.Properties.Name -contains '$schema') {
+        $config.PSObject.Properties.Remove('$schema')
+    }
     if ($config.Umbraco.CMS.Global.PSObject.Properties.Name -contains "Id") {
         $config.Umbraco.CMS.Global.PSObject.Properties.Remove("Id")
     }

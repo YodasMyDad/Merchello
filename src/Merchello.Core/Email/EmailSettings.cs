@@ -7,12 +7,12 @@ public class EmailSettings
 {
     /// <summary>
     /// View locations for email templates (supports format string with {0} placeholder).
-    /// Examples: "/App_Plugins/Merchello/Views/Emails/{0}.cshtml", "/Views/Emails/{0}.cshtml"
+    /// Host site templates under /Views/Emails/ take precedence over built-in package templates.
     /// </summary>
     public string[] TemplateViewLocations { get; set; } =
     [
-        "/App_Plugins/Merchello/Views/Emails/{0}.cshtml",
-        "/Views/Emails/{0}.cshtml"
+        "/Views/Emails/{0}.cshtml",
+        "/App_Plugins/Merchello/Views/Emails/{0}.cshtml"
     ];
 
     /// <summary>

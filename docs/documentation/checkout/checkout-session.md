@@ -14,7 +14,7 @@ Sources: [CheckoutSession.cs](https://github.com/YodasMyDad/Merchello/blob/main/
 |----------|------|-------------------|
 | `BasketId` | `Guid` | Basket owning this checkout session |
 | `BillingAddress`, `ShippingAddress` | `Address` | Captured checkout addresses |
-| `ShippingSameAsBilling` | `bool` | Defaults to **`true`** — whether shipping mirrors billing |
+| `ShippingSameAsBilling` | `bool` | Defaults to **`true`**; whether shipping mirrors billing |
 | `SelectedShippingOptions` | `Dictionary<Guid, string>` | GroupId (or WarehouseId) → selection key (`so:{guid}` or `dyn:{provider}:{serviceCode}`) |
 | `QuotedShippingCosts` | `Dictionary<Guid, QuotedShippingCost>` | GroupId → server-recorded quote (`Cost`, `QuotedAt`, `SelectionKey`, `BasketFingerprint`, `RatesIncludeTax`) |
 | `SelectedDeliveryDates` | `Dictionary<Guid, DateTime>` | Optional per-group requested delivery dates |
@@ -43,13 +43,16 @@ public record QuotedShippingCost(
 
 ### Session Timeouts
 
-Configured under `Merchello:Checkout` (see [Configuration Reference](../getting-started/configuration-reference.md#checkout-settings)):
+Configured under `Merchello:Checkout` (see [Configuration Reference](../getting-started/configuration-reference.md#checkout-infrastructure-settings)):
 
 - `SessionSlidingTimeoutMinutes`: **`30`** (`0` disables; refreshed on every `GetSessionAsync`)
 - `SessionAbsoluteTimeoutMinutes`: **`240`** (`0` disables)
 - `LogSessionExpirations`: **`true`**
 
-Missing or expired sessions return a fresh `CheckoutSession` reset to `CheckoutStep.Information` (with `ShippingSameAsBilling = true`).
+Merchello automatically configures ASP.NET Core `SessionOptions.IdleTimeout` to be at least `SessionSlidingTimeoutMinutes` so ASP.NET Core's 20-minute default never silently truncates active checkout sessions. Missing or expired sessions return a fresh `CheckoutSession` reset to `CheckoutStep.Information` (with `ShippingSameAsBilling = true`).
+
+!!! tip "Split-origin headless SPAs"
+    When your SPA runs on a different origin from Umbraco, configure `"Merchello:Cookies": { "SameSite": "None" }` (and optional `"Domain"`) in `appsettings.json`. Merchello automatically aligns ASP.NET Core `SessionOptions.Cookie` (`SameSite`, `Secure = CookieSecurePolicy.Always`, `Domain`) so `CheckoutSession` persists across cross-origin requests. See the [Headless & SPA Guide](../getting-started/headless-spa-guide.md).
 
 ## `ICheckoutSessionService`
 
@@ -104,6 +107,6 @@ await checkoutSessionService.ClearSessionAsync(basketId, ct);
 
 ## Next Steps
 
-- [Shipping Selection](./checkout-shipping.md) — selection key format, live quotes, and order mapping
-- [Checkout Addresses](./checkout-addresses.md) — address validation and lookup
-- [Checkout Flow Overview](./checkout-flow.md) — end-to-end checkout lifecycle
+- [Shipping Selection](./checkout-shipping.md): selection key format, live quotes, and order mapping
+- [Checkout Addresses](./checkout-addresses.md): address validation and lookup
+- [Checkout Flow Overview](./checkout-flow.md): end-to-end checkout lifecycle

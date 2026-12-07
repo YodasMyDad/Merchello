@@ -7,13 +7,13 @@ description: Authenticated Downloads API endpoints for serving HMAC-SHA256 signe
 Secure file download endpoints for purchased [digital products](../products/digital-products.md) using HMAC-SHA256 signed download tokens.
 
 **Base URL:** `/api/merchello/downloads`  
-**Authentication:** All endpoints require Umbraco member authentication (`[Authorize]`). Customers can only access their own downloads.
+**Authentication:** All endpoints enforce Umbraco member authentication explicitly and return **`401 Unauthorized` JSON** (`{ "error": "Please sign in to access your downloads." }`) rather than an HTML login redirect, making them directly usable by headless SPAs. Customers can only access their own downloads. All endpoints are included in the `merchello-storefront` OpenAPI document.
 
 ---
 
 ## How Downloads Work
 
-On payment, Merchello generates customer-bound download links using `ProductRoot.ExtendedData` settings (`DownloadLinkExpiryDays` and `MaxDownloadsPerLink`; `0` = unlimited):
+On payment, Merchello generates customer-bound download links using `ProductRoot.ExtendedData` settings (`DownloadLinkExpiryDays` and `MaxDownloadsPerLink`), falling back to `Merchello:DefaultDownloadLinkExpiryDays` (`30`) and `Merchello:DefaultMaxDownloadsPerLink` (`0` = unlimited) whenever per-product settings are unset:
 
 1. Customer opens their account or order confirmation page.
 2. Frontend fetches links via `GET /customer` or `GET /invoice/{invoiceId}`.
@@ -66,7 +66,7 @@ List all download links for the authenticated customer.
 | --- | --- | --- | --- |
 | `includeExpired` | bool | `false` | Include expired links (useful for full download history) |
 
-**Response (`200` — `DownloadLinkDto[]`):**
+**Response (`200`; `DownloadLinkDto[]`):**
 
 ```json
 [
@@ -109,4 +109,4 @@ for (const d of downloads) {
 }
 ```
 
-> **Warning:** Digital products require a customer account — guest checkout is not supported. Require sign-in or account creation whenever the basket contains digital items.
+> **Warning:** Digital products require a customer account; guest checkout is not supported. Require sign-in or account creation whenever the basket contains digital items.

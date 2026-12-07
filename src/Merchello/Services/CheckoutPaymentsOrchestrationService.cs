@@ -291,7 +291,8 @@ public class CheckoutPaymentsOrchestrationService(
                         : "Payment was not successful.",
                     InvoiceId = existingPayment.InvoiceId,
                     PaymentId = existingPayment.Id,
-                    RedirectUrl = redirectUrl
+                    RedirectUrl = redirectUrl,
+                    HasPostPurchaseOffers = IsPostPurchaseRedirect(redirectUrl)
                 };
             }
         }
@@ -374,7 +375,8 @@ public class CheckoutPaymentsOrchestrationService(
                     Message = "Payment completed successfully.",
                     InvoiceId = invoice.Id,
                     PaymentId = existingAmazonPayment.Id,
-                    RedirectUrl = existingRedirectUrl
+                    RedirectUrl = existingRedirectUrl,
+                    HasPostPurchaseOffers = IsPostPurchaseRedirect(existingRedirectUrl)
                 };
             }
 
@@ -423,7 +425,8 @@ public class CheckoutPaymentsOrchestrationService(
                     Message = "Payment completed successfully.",
                     InvoiceId = invoice.Id,
                     PaymentId = processResult.ResultObject.Id,
-                    RedirectUrl = completedRedirectUrl
+                    RedirectUrl = completedRedirectUrl,
+                    HasPostPurchaseOffers = IsPostPurchaseRedirect(completedRedirectUrl)
                 };
             }
 
@@ -477,7 +480,8 @@ public class CheckoutPaymentsOrchestrationService(
                         Message = "Payment completed successfully.",
                         InvoiceId = invoice.Id,
                         PaymentId = successfulPayment.Id,
-                        RedirectUrl = returnRedirectUrl
+                        RedirectUrl = returnRedirectUrl,
+                        HasPostPurchaseOffers = IsPostPurchaseRedirect(returnRedirectUrl)
                     };
                 }
 
@@ -1211,6 +1215,7 @@ public class CheckoutPaymentsOrchestrationService(
             PaymentId = paymentResult.Id,
             TransactionId = paymentResult.TransactionId,
             RedirectUrl = redirectUrl,
+            HasPostPurchaseOffers = IsPostPurchaseRedirect(redirectUrl),
             PaymentMethodSaved = paymentMethodSaved
         });
         }
@@ -1562,7 +1567,8 @@ public class CheckoutPaymentsOrchestrationService(
             InvoiceId = invoice.Id,
             PaymentId = result.ResultObject.Id,
             TransactionId = result.ResultObject.TransactionId,
-            RedirectUrl = redirectUrl
+            RedirectUrl = redirectUrl,
+            HasPostPurchaseOffers = IsPostPurchaseRedirect(redirectUrl)
         });
     }
 
@@ -1680,6 +1686,10 @@ public class CheckoutPaymentsOrchestrationService(
                     : kvp.Value?.Trim() ?? string.Empty
             );
     }
+
+    private static bool IsPostPurchaseRedirect(string? redirectUrl) =>
+        !string.IsNullOrWhiteSpace(redirectUrl) &&
+        redirectUrl.StartsWith("/checkout/post-purchase/", StringComparison.OrdinalIgnoreCase);
 
 }
 

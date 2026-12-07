@@ -13,6 +13,7 @@ import {
   getVaultSettings,
   loadScript,
   renderAdapterError,
+  resolveAbsoluteCheckoutApiUrl,
   waitForGlobal,
 } from "./_shared.js";
 
@@ -84,6 +85,14 @@ function showChallengeIframe(challengeData: Record<string, unknown>): Promise<st
     }
 
     const allowedOrigins = new Set<string>([window.location.origin, expectedOrigin]);
+    try {
+      const apiReturnOrigin = new URL(
+        resolveAbsoluteCheckoutApiUrl("/api/merchello/checkout/worldpay/3ds-return"),
+      ).origin;
+      allowedOrigins.add(apiReturnOrigin);
+    } catch {
+      // Ignore invalid apiBaseUrl; same-origin and challenge origin remain allowed
+    }
 
     const overlay = document.createElement("div");
     overlay.id = "worldpay-3ds-overlay";
@@ -321,7 +330,7 @@ const worldpayPaymentAdapter: IMerchelloPaymentAdapter = {
 
           const metadata: Record<string, string> = {
             ...collectDeviceData(),
-            returnUrl: `${window.location.origin}/api/merchello/checkout/worldpay/3ds-return`,
+            returnUrl: resolveAbsoluteCheckoutApiUrl("/api/merchello/checkout/worldpay/3ds-return"),
             challengeWindowSize: "390x400",
           };
           if (billing) {

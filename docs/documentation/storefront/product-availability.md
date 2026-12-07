@@ -6,7 +6,7 @@ description: Evaluate region-aware product and basket stock availability in Merc
 
 A product can have 50 units sitting in a US warehouse yet still be **unavailable** to a shopper in Germany if no warehouse serving Germany holds stock or has an eligible shipping option. Merchello's availability service combines warehouse service regions, shipping eligibility, and unreserved stock into a single check.
 
-!!! warning "Always check `availability.HasStock` — NEVER `availability.AvailableStock > 0`"
+!!! warning "Always check `availability.HasStock`, NEVER `availability.AvailableStock > 0`"
     When a product does **not** track stock (`TrackStock = false` or no `ProductWarehouses` rows), Merchello returns **`HasStock = true`** and **`AvailableStock = 0`** (so `int.MaxValue` is never exposed in Razor templates or JSON APIs). Checking `availability.AvailableStock > 0` will falsely mark untracked and digital products as out of stock!
 
 ## How Availability Is Evaluated
@@ -42,8 +42,8 @@ public record ProductLocationAvailability(
 
 Two Backoffice Store Settings control how stock appears to shoppers:
 
-- **`ShowStockLevels`** — defaults to **`true`** in Backoffice Store Settings on fresh installs (`false` fallback in `appsettings.json`); surfaced directly on `availability.ShowStockLevels`.
-- **`LowStockThreshold`** — defaults to **`5`** in Backoffice Store Settings on fresh installs (`10` fallback in `appsettings.json`); read via `IMerchelloStoreSettingsService.GetRuntimeSettingsAsync()`.
+- **`ShowStockLevels`:** defaults to **`false`** (hidden until enabled in **Merchello > Settings**); surfaced directly on `availability.ShowStockLevels`.
+- **`LowStockThreshold`:** defaults to **`5`** across Backoffice Store Settings and code; read via `IMerchelloStoreSettingsService.GetRuntimeSettingsAsync()`.
 
 ```html
 @inject Merchello.Core.Storefront.Services.Interfaces.IStorefrontContextService StorefrontContext
@@ -83,7 +83,7 @@ else
 ```
 
 !!! warning "Avoid N+1 queries on `ProductWarehouses` and catalog grids"
-    `GetProductAvailabilityAsync(product)` reads `product.ProductWarehouses` and `product.ProductRoot.ProductRootWarehouses` in memory — if you pass a lightly projected entity without `ProductWarehouses` loaded, it can fall back unexpectedly or force extra lookups. Likewise, avoid calling `GetProductAvailabilityAsync` or `GET /products/{id}/availability` once per card on a 50-item category page. On product listing pages, filter with `ProductQueryParameters.AvailabilityFilter = ProductAvailabilityFilter.Available` or load warehouse navigation properties upfront in a single query.
+    `GetProductAvailabilityAsync(product)` reads `product.ProductWarehouses` and `product.ProductRoot.ProductRootWarehouses` in memory. If you pass a lightly projected entity without `ProductWarehouses` loaded, it can fall back unexpectedly or force extra lookups. Likewise, avoid calling `GetProductAvailabilityAsync` or `GET /products/{id}/availability` once per card on a 50-item category page. On product listing pages, filter with `ProductQueryParameters.AvailabilityFilter = ProductAvailabilityFilter.Available` or load warehouse navigation properties upfront in a single query.
 
 ## Service Methods
 
@@ -138,10 +138,10 @@ var availability = await storefrontContext.GetBasketAvailabilityAsync(
 Via REST:
 
 - `GET /api/merchello/storefront/basket/availability?countryCode=GB`
-- `GET /api/merchello/storefront/basket?includeAvailability=true` *(recommended — bundles availability with basket totals in a single request)*
+- `GET /api/merchello/storefront/basket?includeAvailability=true` *(recommended; bundles availability with basket totals in a single request)*
 
 ## Next Steps
 
-- [Basket Service (C#)](../shopping/basket-service.md) — adding validated items to the basket
-- [Inventory and Stock](../products/inventory-and-stock.md) — reserve, allocate, release, and reverse stock lifecycle
-- [Store Settings](../store-configuration/store-settings.md) — configure `ShowStockLevels` and `LowStockThreshold`
+- [Basket Service (C#)](../shopping/basket-service.md): adding validated items to the basket
+- [Inventory and Stock](../products/inventory-and-stock.md): reserve, allocate, release, and reverse stock lifecycle
+- [Store Settings](../store-configuration/store-settings.md): configure `ShowStockLevels` and `LowStockThreshold`

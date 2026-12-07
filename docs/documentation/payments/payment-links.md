@@ -16,7 +16,7 @@ Staff generate shareable payment URLs directly from an order in **Merchello > Or
 4. Share the URL with the customer (or embed it in reminder emails). When the customer pays on the provider's hosted page, the provider's webhook notifies Merchello and marks the invoice **Paid**.
 
 !!! warning "Webhooks are required for automatic reconciliation"
-    Payment link checkouts happen entirely on the provider's hosted page — the customer does not have to return to your storefront. Your provider's webhook endpoint (`https://your-site.com/umbraco/merchello/webhooks/payments/{providerAlias}`) **must be configured, publicly reachable over HTTPS, and signed with a valid webhook secret**, otherwise paid links will remain **Unpaid** in Merchello until reconciled manually.
+    Payment link checkouts happen entirely on the provider's hosted page; the customer does not have to return to your storefront. Your provider's webhook endpoint (`https://your-site.com/umbraco/merchello/webhooks/payments/{providerAlias}`) **must be configured, publicly reachable over HTTPS, and signed with a valid webhook secret**, otherwise paid links will remain **Unpaid** in Merchello until reconciled manually.
 
 !!! tip "Test payment links before sending to customers"
     You can verify payment link creation safely in sandbox mode from **Merchello > Providers > Payments > [Provider] > Test**, using the **Payment Links** tab (and test webhook reconciliation on the **Webhooks** tab).
@@ -58,30 +58,22 @@ Payment links are admin-only (no storefront API), exposed by [`PaymentLinksApiCo
 
 ### Configuration
 
-`InvoiceReminderJob` reads DB-backed store settings first (**Merchello > Settings**) and falls back to `Merchello:Invoices:Reminders` in `appsettings.json` ([`InvoiceReminderSettings.cs`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Accounting/InvoiceReminderSettings.cs)):
+Invoice reminder timings are configured in **Umbraco Backoffice (`Merchello > Settings > Store`)** and read at runtime via `IMerchelloStoreSettingsService` ([`InvoiceReminderSettings.cs`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Accounting/InvoiceReminderSettings.cs)). Any `Merchello:Invoices:Reminders` keys in `appsettings.json` are used only as initial pre-DB bootstrap defaults:
 
-```json
-{
-  "Merchello": {
-    "Invoices": {
-      "Reminders": {
-        "ReminderDaysBeforeDue": 7,
-        "OverdueReminderIntervalDays": 7,
-        "MaxOverdueReminders": 3,
-        "CheckIntervalHours": 24
-      }
-    }
-  }
-}
-```
+| Setting | Default | Notes |
+|---------|---------|-------|
+| `ReminderDaysBeforeDue` | `7` | Days before `DueDate` to send the due-soon alert |
+| `OverdueReminderIntervalDays` | `7` | Days between overdue reminders (clamped `>= 1`) |
+| `MaxOverdueReminders` | `3` | Maximum overdue reminders per invoice |
+| `CheckIntervalHours` | `24` | Background job check cadence (minimum `1` hour) |
 
 ### Deduplication
 
 Sent reminders are tracked on `Invoice.ExtendedData` so repeated job runs never resend duplicate emails:
 
-- `InvoiceReminder:LastSent` — ISO-8601 UTC timestamp of the due-soon reminder
-- `InvoiceReminder:OverdueCount` — number of overdue reminders sent
-- `InvoiceReminder:LastOverdueSent` — ISO-8601 UTC timestamp of the last overdue reminder
+- `InvoiceReminder:LastSent`: ISO-8601 UTC timestamp of the due-soon reminder
+- `InvoiceReminder:OverdueCount`: number of overdue reminders sent
+- `InvoiceReminder:LastOverdueSent`: ISO-8601 UTC timestamp of the last overdue reminder
 
 ### Handling Reminders
 
@@ -115,8 +107,8 @@ public class MyOverdueHandler : INotificationAsyncHandler<InvoiceOverdueNotifica
 
 ## Next Steps
 
-- [Built-in Payment Providers](payment-providers.md) — webhook setup for Stripe, PayPal, Mollie, Quickpay, and Revolut
-- [Manual Orders](../orders/manual-orders.md) — creating phone or B2B invoices in the backoffice
-- [Email System](../email/email-overview.md) — configuring `invoice.reminder` and `invoice.overdue` templates
-- [Notification System](../notifications/notification-system.md) — writing custom notification handlers
-- [Background Jobs](../background-jobs/background-jobs.md) — `InvoiceReminderJob` lifecycle
+- [Built-in Payment Providers](payment-providers.md): webhook setup for Stripe, PayPal, Mollie, Quickpay, and Revolut
+- [Manual Orders](../orders/manual-orders.md): creating phone or B2B invoices in the backoffice
+- [Email System](../email/email-overview.md): configuring `invoice.reminder` and `invoice.overdue` templates
+- [Notification System](../notifications/notification-system.md): writing custom notification handlers
+- [Background Jobs](../background-jobs/background-jobs.md): `InvoiceReminderJob` lifecycle

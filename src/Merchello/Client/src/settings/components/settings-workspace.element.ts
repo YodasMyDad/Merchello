@@ -4,6 +4,7 @@ import {
   html,
   nothing,
   customElement,
+  query,
   state,
 } from "@umbraco-cms/backoffice/external/lit";
 import { UmbElementMixin } from "@umbraco-cms/backoffice/element-api";
@@ -11,9 +12,13 @@ import { MerchelloApi } from "@api/merchello-api.js";
 import { refreshStoreSettings, requestMerchelloTreeReload } from "@api/store-settings.js";
 import "@seed-data/components/seed-data-workspace.element.js";
 import "@settings/components/store-configuration-tabs.element.js";
+import type { MerchelloStoreConfigurationTabsElement } from "@settings/components/store-configuration-tabs.element.js";
 
 @customElement("merchello-settings-workspace")
 export class MerchelloSettingsWorkspaceElement extends UmbElementMixin(LitElement) {
+  @query("merchello-store-configuration-tabs")
+  private _configurationTabs?: MerchelloStoreConfigurationTabsElement;
+
   @state()
   private _isLoading = true;
 
@@ -36,6 +41,7 @@ export class MerchelloSettingsWorkspaceElement extends UmbElementMixin(LitElemen
     this._showSeedData = false;
     await refreshStoreSettings();
     requestMerchelloTreeReload(this);
+    await this._configurationTabs?.reloadConfiguration();
   }
 
   override render() {

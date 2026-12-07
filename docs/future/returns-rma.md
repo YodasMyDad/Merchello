@@ -145,7 +145,7 @@ Location: `src/Merchello.Core/Notifications/Return/`. All cancelable "Before" ev
 
 ### Backoffice Endpoints (`src/Merchello/Controllers/ReturnsApiController.cs`)
 
-Inherits `MerchelloApiControllerBase` (`/umbraco/api/v1/`, Umbraco backoffice `SectionAccessContent` authorization, HTTP orchestration only — no business logic or `DbContext`).
+Inherits `MerchelloApiControllerBase` (`/umbraco/api/v1/`, Umbraco backoffice `SectionAccessContent` authorization, HTTP orchestration only; no business logic or `DbContext`).
 
 | Method | Route | Operation |
 | --- | --- | --- |
@@ -173,14 +173,14 @@ Inherits `MerchelloApiControllerBase` (`/umbraco/api/v1/`, Umbraco backoffice `S
 4. **`IGiftCardService` (planned dependency):** For `ReturnType.StoreCredit`, issue a `GiftCardType.StoreCredit` card and record both `Return.GiftCardId` and `GiftCardTransaction.ReturnId` (column already scaffolded). Gate store-credit settlement cleanly until Gift Cards services ship.
 5. **Multi-currency & money math:** Set `Return.CurrencyCode` to the invoice currency, never refund from display-currency amounts, and compute `RefundAmountInStoreCurrency` from the invoice's locked `PricingExchangeRate` for reporting.
 6. **Validation, concurrency & persistence guards:**
-   - Enforce `ReturnReason.RequiresCustomerComment` on request creation; reject hard-deleting reasons referenced by `ReturnLineItem` (`DeleteBehavior.Restrict` — deactivate via `IsActive = false` instead).
+   - Enforce `ReturnReason.RequiresCustomerComment` on request creation; reject hard-deleting reasons referenced by `ReturnLineItem` (`DeleteBehavior.Restrict`; deactivate via `IsActive = false` instead).
    - Enforce strict state transitions (e.g., disallow refund before `Received`, disallow cancel after `Completed`) and prevent double-refunding via `RefundPaymentId == null` / `GiftCardId == null` checks.
    - Rely on `EFCoreScope` transactions + `DbUpdateException` handling on `RmaNumber` unique index (never call `BeginTransactionAsync()` inside `ExecuteWithContextAsync()`).
    - Always call `.UnwrapJsonElement()` when reading values from `Return.ExtendedData`, and avoid EF `Min()`/`Max()` inside SQLite `Select` projections.
 
 ## Backoffice UI (`src/Merchello/Client/src/returns/`)
 
-Built with Umbraco v17 Lit + UUI primitives (`umb-property`, typed modals, backend `statusLabel`/`statusCssClass`, `formatCurrency` — never `.toFixed()`):
+Built with Umbraco v17 Lit + UUI primitives (`umb-property`, typed modals, backend `statusLabel`/`statusCssClass`, `formatCurrency`, never `.toFixed()`):
 
 - `components/`: `returns-list.element.ts`, `return-detail.element.ts`, `return-timeline.element.ts`, `return-line-items.element.ts`
 - `modals/`: `approve-return-modal.element.ts`, `reject-return-modal.element.ts`, `receive-return-modal.element.ts`, `process-refund-modal.element.ts`

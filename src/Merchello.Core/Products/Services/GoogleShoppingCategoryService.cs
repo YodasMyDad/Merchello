@@ -4,6 +4,7 @@ using Merchello.Core.Products.Dtos;
 using Merchello.Core.Products.Models;
 using Merchello.Core.Products.Services.Interfaces;
 using Merchello.Core.Products.Services.Parameters;
+using Merchello.Core.Settings.Services.Interfaces;
 using Merchello.Core.Shared.Models;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
@@ -15,7 +16,8 @@ public class GoogleShoppingCategoryService(
     IOptions<MerchelloSettings> merchelloSettings,
     ICacheService cacheService,
     IHttpClientFactory httpClientFactory,
-    ILogger<GoogleShoppingCategoryService> logger) : IGoogleShoppingCategoryService
+    ILogger<GoogleShoppingCategoryService> logger,
+    IMerchelloStoreSettingsService? storeSettingsService = null) : IGoogleShoppingCategoryService
 {
     private const int DefaultLimit = 25;
     private const int MaxLimit = 100;
@@ -29,8 +31,9 @@ public class GoogleShoppingCategoryService(
         CancellationToken cancellationToken = default)
     {
         var configuredUrls = NormalizeTaxonomyUrls(_categorySettings.TaxonomyUrls);
-        var preferredCountryCode = ResolvePreferredCountryCode(parameters.CountryCode);
-        var source = ResolveSource(preferredCountryCode, configuredUrls);
+        var defaultStoreCountry = await ResolveStoreDefaultCountryAsync(cancellationToken);
+        var preferredCountryCode = ResolvePreferredCountryCode(parameters.CountryCode, defaultStoreCountry);
+        var source = ResolveSource(preferredCountryCode, defaultStoreCountry, configuredUrls);
         var categories = await GetCategoriesFromCacheAsync(source.CountryCode, source.SourceUrl, cancellationToken);
 
         var query = parameters.Query?.Trim();
@@ -141,15 +144,27 @@ public class GoogleShoppingCategoryService(
         return Math.Min(limit, MaxLimit);
     }
 
-    private string ResolvePreferredCountryCode(string? requestedCountryCode)
+    private async Task<string?> ResolveStoreDefaultCountryAsync(CancellationToken ct)
+    {
+        if (storeSettingsService != null)
+        {
+            var runtime = await storeSettingsService.GetRuntimeSettingsAsync(ct);
+            return NormalizeCountryCode(runtime.Merchello.DefaultShippingCountry);
+        }
+
+        return NormalizeCountryCode(_merchelloSettings.DefaultShippingCountry);
+    }
+
+    private static string ResolvePreferredCountryCode(string? requestedCountryCode, string? storeDefaultCountry)
     {
         return NormalizeCountryCode(requestedCountryCode)
-            ?? NormalizeCountryCode(_merchelloSettings.DefaultShippingCountry)
+            ?? storeDefaultCountry
             ?? Constants.FallbackCountryCode;
     }
 
-    private (string CountryCode, string SourceUrl) ResolveSource(
+    private static (string CountryCode, string SourceUrl) ResolveSource(
         string preferredCountryCode,
+        string? storeDefaultCountry,
         IReadOnlyDictionary<string, string> configuredUrls)
     {
         if (configuredUrls.TryGetValue(preferredCountryCode, out var preferredUrl))
@@ -157,7 +172,7 @@ public class GoogleShoppingCategoryService(
             return (preferredCountryCode, preferredUrl);
         }
 
-        var fallbackCountryCode = NormalizeCountryCode(_merchelloSettings.DefaultShippingCountry) ?? Constants.FallbackCountryCode;
+        var fallbackCountryCode = storeDefaultCountry ?? Constants.FallbackCountryCode;
         if (configuredUrls.TryGetValue(fallbackCountryCode, out var fallbackUrl))
         {
             return (fallbackCountryCode, fallbackUrl);

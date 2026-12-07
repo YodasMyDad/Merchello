@@ -11,7 +11,7 @@ public class ApplyStoreSetupParameters
 
     public Guid? DefaultWarehouseId { get; set; }
 
-    public string StoreName { get; set; } = "Acme Store";
+    public string StoreName { get; set; } = string.Empty;
 
     public string? StoreEmail { get; set; }
 
@@ -25,9 +25,9 @@ public class ApplyStoreSetupParameters
 
     public string? DefaultShippingCountry { get; set; }
 
-    public bool DisplayPricesIncTax { get; set; } = true;
+    public bool DisplayPricesIncTax { get; set; }
 
-    public bool ShowStockLevels { get; set; } = true;
+    public bool ShowStockLevels { get; set; }
 
     public int LowStockThreshold { get; set; } = 5;
 

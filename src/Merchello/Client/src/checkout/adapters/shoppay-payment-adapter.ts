@@ -84,6 +84,7 @@ interface ShopPaySdkConfig {
 
 interface ShopPayCreateOrderResponse {
   success?: boolean;
+  invoiceId?: string;
   orderId?: string;
   token?: string;
   checkoutUrl?: string;
@@ -235,6 +236,10 @@ async function resolveSessionRequestPayload(
 
   if (!response.ok || !data.success || !resolvedToken || !resolvedCheckoutUrl) {
     throw new Error(data.errorMessage || "Failed to create Shop Pay payment session.");
+  }
+
+  if (!session.invoiceId && data.invoiceId) {
+    session.invoiceId = data.invoiceId;
   }
 
   return {

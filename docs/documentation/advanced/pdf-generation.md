@@ -6,8 +6,8 @@ description: Generate PDF documents in Merchello using PDFsharp through IPdfServ
 
 Merchello generates PDFs using **PDFsharp** (pure .NET, no native binaries). Rendering is split into two layers:
 
-1. **`IPdfService` (`PdfService`, singleton)** — reusable document, page, header, table, footer, and drawing primitives.
-2. **Domain services (e.g., `IStatementService` / `StatementService`, scoped)** — compose business data into PDFs using `IPdfService`.
+1. **`IPdfService` (`PdfService`, singleton):** reusable document, page, header, table, footer, and drawing primitives.
+2. **Domain services (e.g., `IStatementService` / `StatementService`, scoped):** compose business data into PDFs using `IPdfService`.
 
 ## `IPdfService` Reference
 
@@ -15,14 +15,14 @@ Merchello generates PDFs using **PDFsharp** (pure .NET, no native binaries). Ren
 
 | Method | Signature / Behavior |
 | --- | --- |
-| `CreateDocument` | `CreateDocument(string title, PdfPageSize pageSize = PdfPageSize.A4)` — initializes `PdfDocument` metadata (`Author = "Merchello"`). |
-| `AddPage` | `AddPage(PdfDocument document)` — adds an A4 page and returns `(PdfPage Page, XGraphics Graphics)`. |
-| `DrawHeader` | `DrawHeader(graphics, page, title, companyName, companyAddress?)` — draws title top-left, company name/multi-line address top-right, separator line, and returns the next `Y` coordinate. |
-| `DrawTable` | `DrawTable(graphics, startY, columns, rows, leftMargin = 40)` — draws gray header (`0.9`), alternating row shading (`0.97`), cell alignment (`Left`/`Center`/`Right`), automatic word-wrapping (breaking on spaces, `-`, `_`, `/`, `.`), bottom border, and returns `Y + 10`. |
-| `DrawFooter` | `DrawFooter(graphics, page, pageNumber, totalPages, generatedDate)` — draws `Page X of Y` centered and `Generated: dd MMM yyyy HH:mm` right-aligned. |
-| `DrawText` | `DrawText(graphics, text, x, y, font?, brush?)` — defaults to `Fonts.Body` and `XBrushes.Black`. |
-| `DrawLine` | `DrawLine(graphics, y, leftMargin, rightMargin, page, thickness = 0.5)` — draws a light-gray horizontal rule. |
-| `SaveToBytes` | `SaveToBytes(PdfDocument document)` — serializes to `byte[]`. |
+| `CreateDocument` | `CreateDocument(string title, PdfPageSize pageSize = PdfPageSize.A4)`: initializes `PdfDocument` metadata (`Author = "Merchello"`). |
+| `AddPage` | `AddPage(PdfDocument document)`: adds an A4 page and returns `(PdfPage Page, XGraphics Graphics)`. |
+| `DrawHeader` | `DrawHeader(graphics, page, title, companyName, companyAddress?)`: draws title top-left, company name/multi-line address top-right, separator line, and returns the next `Y` coordinate. |
+| `DrawTable` | `DrawTable(graphics, startY, columns, rows, leftMargin = 40)`: draws gray header (`0.9`), alternating row shading (`0.97`), cell alignment (`Left`/`Center`/`Right`), automatic word-wrapping (breaking on spaces, `-`, `_`, `/`, `.`), bottom border, and returns `Y + 10`. |
+| `DrawFooter` | `DrawFooter(graphics, page, pageNumber, totalPages, generatedDate)`: draws `Page X of Y` centered and `Generated: dd MMM yyyy HH:mm` right-aligned. |
+| `DrawText` | `DrawText(graphics, text, x, y, font?, brush?)`: defaults to `Fonts.Body` and `XBrushes.Black`. |
+| `DrawLine` | `DrawLine(graphics, y, leftMargin, rightMargin, page, thickness = 0.5)`: draws a light-gray horizontal rule. |
+| `SaveToBytes` | `SaveToBytes(PdfDocument document)`: serializes to `byte[]`. |
 
 ### Fonts & Margins
 

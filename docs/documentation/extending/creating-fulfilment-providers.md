@@ -34,7 +34,7 @@ Once an invoice is fully paid, Merchello drives fulfilment automatically:
 
 ## Minimal Example
 
-Always create an `HttpClient` per request via `IHttpClientFactory` and attach authentication headers on the `HttpRequestMessage` — **never** cache `httpClientFactory.CreateClient()` in a field on a long-lived provider instance.
+Always create an `HttpClient` per request via `IHttpClientFactory` and attach authentication headers on the `HttpRequestMessage`, **never** cache `httpClientFactory.CreateClient()` in a field on a long-lived provider instance.
 
 ```csharp
 using System.Net.Http.Headers;
@@ -317,7 +317,7 @@ public override async Task<IReadOnlyList<FulfilmentInventoryLevel>> GetInventory
 | `OnPaid` | Auto-submitted from the payment-created flow once the invoice is paid |
 | `ExplicitRelease` | Staff manually release paid orders via `POST /umbraco/api/v1/orders/{orderId}/fulfillment/release` |
 
-`ExplicitRelease` is Supplier Direct-specific — dynamic 3PL providers (like ShipBob) follow `OnPaid` submission (with `FulfilmentRetryJob` retries) and webhook/polling status updates.
+`ExplicitRelease` is Supplier Direct-specific: dynamic 3PL providers (like ShipBob) follow `OnPaid` submission (with `FulfilmentRetryJob` retries) and webhook/polling status updates.
 
 Use **constructor injection only** (see [Extension Manager](extension-manager.md)). Configure providers under **Merchello > Providers > Fulfilment** and assign them to a warehouse under **Merchello > Warehouses**.
 

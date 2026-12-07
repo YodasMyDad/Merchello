@@ -119,6 +119,7 @@ export interface ExpressProcessResult {
   stale?: boolean;
   redirectUrl?: string;
   invoiceId?: string;
+  hasPostPurchaseOffers?: boolean;
   errorMessage?: string;
 }
 
@@ -159,6 +160,11 @@ export interface PaymentFlowOptions {
 }
 
 export interface PaymentHostApi {
+  /**
+   * Optional API origin (e.g. "https://api.example.com") for cross-origin SPA hosts reusing Merchello payment adapters.
+   * When omitted, relative "/api/merchello/..." paths are requested against the current origin.
+   */
+  apiBaseUrl?: string;
   IntegrationType: {
     Redirect: number;
     HostedFields: number;

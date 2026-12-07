@@ -8,7 +8,7 @@ import {
 import { UmbElementMixin } from "@umbraco-cms/backoffice/element-api";
 import { MerchelloApi } from "@api/merchello-api.js";
 import { formatCurrency, formatNumber } from "@shared/utils/formatting.js";
-import { getCurrencyCode, getCurrencySymbol } from "@api/store-settings.js";
+import { getCurrencyCode, getCurrencySymbol, getStoreSettings } from "@api/store-settings.js";
 import type {
   AnalyticsSummaryDto,
   TimeSeriesResultDto,
@@ -80,7 +80,7 @@ export class MerchelloAnalyticsWorkspaceElement extends UmbElementMixin(LitEleme
   }
 
   private async _loadSettings(): Promise<void> {
-    const { data } = await MerchelloApi.getSettings();
+    const data = await getStoreSettings();
     if (data && this.#isConnected) {
       this._currencySymbol = data.currencySymbol || getCurrencySymbol();
       this._currencyCode = data.currencyCode || getCurrencyCode();

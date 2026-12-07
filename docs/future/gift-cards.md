@@ -22,7 +22,7 @@ Related docs: [Architecture](../internal/architecture.md) · [Checkout & Payment
 
 ## Domain Model & Database Schema
 
-### `GiftCard` (`merchelloGiftCards`) — Exists
+### `GiftCard` (`merchelloGiftCards`) (Exists)
 
 | Column / Property | Type / Constraints | Notes |
 | --- | --- | --- |
@@ -44,7 +44,7 @@ Related docs: [Architecture](../internal/architecture.md) · [Checkout & Payment
 | `DateCreated`, `DateUpdated` | `DateTime` | Default `DateTime.UtcNow` |
 | `ExtendedData` | `Dictionary<string, object>` (JSON) | `ToJsonConversion(null)`; unwrap via `.UnwrapJsonElement()` |
 
-### `GiftCardTransaction` (`merchelloGiftCardTransactions`) — Exists
+### `GiftCardTransaction` (`merchelloGiftCardTransactions`) (Exists)
 
 | Column / Property | Type / Constraints | Notes |
 | --- | --- | --- |

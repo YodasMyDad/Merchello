@@ -8,16 +8,39 @@ Merchello models commerce transactions as a three-level hierarchy: **Invoices** 
 
 Domain models: [`Invoice.cs`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Accounting/Models/Invoice.cs), [`Order.cs`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Accounting/Models/Order.cs), [`OrderStatus.cs`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Accounting/Models/OrderStatus.cs). Full service catalog: [services-and-apis.md](https://github.com/YodasMyDad/Merchello/blob/main/docs/internal/services-and-apis.md).
 
-```text
-Invoice (INV-0042)
-├── Order 1 (Warehouse A)
-│   ├── Line Items (Blue T-Shirt x2, Red Cap x1)
-│   └── Shipments (Shipped / Preparing)
-├── Order 2 (Warehouse B)
-│   ├── Line Items (Wireless Mouse x1)
-│   └── Shipments (Delivered)
-└── Payments (Stripe, 89.99, Successful)
+```mermaid
+flowchart LR
+    Inv["Invoice (INV-0116)<br/>Financial Contract & Locked FX Rate"]
+    Inv --> O1["Order 1 (US East Coast)<br/>Line Items + Shipments"]
+    Inv --> O2["Order 2 (UK Fulfillment Center)<br/>Line Items + Shipments"]
+    Inv --> Pay["Payments & Refunds<br/>Idempotent Ledger"]
 ```
+
+<div class="merch-gallery" markdown="1">
+<figure class="merch-shot" markdown="1">
+<div class="merch-shot__chrome">
+  <span class="merch-shot__dots"><span></span><span></span><span></span></span>
+  <span class="merch-shot__url">/umbraco/section/merchello/orders</span>
+  <span class="merch-shot__zoom-hint">Click to zoom</span>
+</div>
+
+![Merchello Orders List](../assets/screenshots/backoffice-orders-list.png){ loading=lazy }
+
+<figcaption><strong>Orders Overview:</strong> Daily KPIs, outstanding/overdue totals, payment &amp; fulfilment badges, and multi-currency equivalents.</figcaption>
+</figure>
+
+<figure class="merch-shot" markdown="1">
+<div class="merch-shot__chrome">
+  <span class="merch-shot__dots"><span></span><span></span><span></span></span>
+  <span class="merch-shot__url">/umbraco/section/merchello/orders/inv-0116</span>
+  <span class="merch-shot__zoom-hint">Click to zoom</span>
+</div>
+
+![Multi-Warehouse Order Detail](../assets/screenshots/backoffice-order-detail.png){ loading=lazy }
+
+<figcaption><strong>Multi-Warehouse Order Detail:</strong> Per-warehouse fulfilment panels, locked Frankfurter exchange rate, customer details, and edit/cancel actions.</figcaption>
+</figure>
+</div>
 
 ## Invoices
 
@@ -36,10 +59,10 @@ Invoice (INV-0042)
 
 Exchange rates are **locked at invoice creation** and never refreshed on edit or payment. See [Multi-Currency Overview](../multi-currency/multi-currency-overview.md).
 
-- `StoreCurrencyCode` — snapshot of the store's base currency.
-- `PricingExchangeRate` — locked **presentment-to-store** rate (e.g., `1.25` when `1 GBP = 1.25 USD`). Invoice creation converts store → presentment via `storeAmount / PricingExchangeRate`; reporting converts via `presentmentAmount * PricingExchangeRate`. (Storefront display uses `StorefrontDisplayContext.ExchangeRate`, which is store-to-presentment.)
-- `PricingExchangeRateSource`, `PricingExchangeRateTimestampUtc` — rate provenance and lock time.
-- `SubTotalInStoreCurrency`, `DiscountInStoreCurrency`, `TaxInStoreCurrency`, `TotalInStoreCurrency` — store-currency equivalents for reporting.
+- `StoreCurrencyCode`: snapshot of the store's base currency.
+- `PricingExchangeRate`: locked **presentment-to-store** rate (e.g., `1.25` when `1 GBP = 1.25 USD`). Invoice creation converts store → presentment via `storeAmount / PricingExchangeRate`; reporting converts via `presentmentAmount * PricingExchangeRate`. (Storefront display uses `StorefrontDisplayContext.ExchangeRate`, which is store-to-presentment.)
+- `PricingExchangeRateSource`, `PricingExchangeRateTimestampUtc`. Rate provenance and lock time.
+- `SubTotalInStoreCurrency`, `DiscountInStoreCurrency`, `TaxInStoreCurrency`, `TotalInStoreCurrency`; store-currency equivalents for reporting.
 
 !!! warning
     Never charge customers from storefront display amounts. Charging flows always use invoice presentment totals derived via the locked `PricingExchangeRate`.
@@ -106,13 +129,13 @@ var result = await invoiceService.QueryInvoices(new InvoiceQueryParameters
 
 Supported `InvoiceQueryParameters`: `CustomerId`, `Channel`, `SourceType`, `DateFrom`/`DateTo`, `Search` (invoice number, billing/shipping name, postcode, email), `PaymentStatusFilter`, `FulfillmentStatusFilter`, `CancellationStatusFilter` (default `All`), `IncludeDeleted` (default `false`), `OrderBy` (default `DateDesc`), `NoTracking` (default `true`).
 
-- **Cancellation:** call `IInvoiceService.CancelInvoiceAsync()` (or `CancelOrderAsync()` per order)—never mutate `IsCancelled` directly. Services release reserved stock, transition unfulfilled orders, log audit notes, and populate `IsCancelled`, `DateCancelled`, `CancellationReason`, and `CancelledBy`.
+- **Cancellation:** call `IInvoiceService.CancelInvoiceAsync()` (or `CancelOrderAsync()` per order), and never mutate `IsCancelled` directly. Services release reserved stock, transition unfulfilled orders, log audit notes, and populate `IsCancelled`, `DateCancelled`, `CancellationReason`, and `CancelledBy`.
 - **Soft deletion:** call `IInvoiceService.SoftDeleteInvoicesAsync()` to set `IsDeleted = true` and `DateDeleted`. Deleted invoices are excluded unless `IncludeDeleted = true`.
 
 ## Next Steps
 
-- [Invoice Editing](invoice-editing.md) — modifying invoices post-creation
-- [Manual Orders](manual-orders.md) — creating backoffice draft orders
-- [Customer Statements](statements.md) — B2B account balances and PDF statements
+- [Invoice Editing](invoice-editing.md): modifying invoices post-creation
+- [Manual Orders](manual-orders.md): creating backoffice draft orders
+- [Customer Statements](statements.md): B2B account balances and PDF statements
 - [Payment System Overview](../payments/payment-system-overview.md) and [Refunds](../payments/refunds.md)
-- [Shipments](../shipping/shipments.md) — warehouse fulfilment
+- [Shipments](../shipping/shipments.md): warehouse fulfilment

@@ -10,6 +10,7 @@ using Merchello.Core.Storefront.Services.Interfaces;
 using Merchello.Services;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
+using Umbraco.Cms.Api.Common.Attributes;
 using Umbraco.Cms.Core.Media;
 using Umbraco.Cms.Core.PropertyEditors;
 using Umbraco.Cms.Core.Security;
@@ -22,6 +23,8 @@ namespace Merchello.Controllers;
 /// </summary>
 [ApiController]
 [Route("api/merchello/storefront/upsells")]
+[ApiExplorerSettings(GroupName = Core.Constants.StorefrontApiName)]
+[MapToApi(Core.Constants.StorefrontApiName)]
 public class StorefrontUpsellController(
     IUpsellEngine upsellEngine,
     IUpsellAnalyticsService analyticsService,

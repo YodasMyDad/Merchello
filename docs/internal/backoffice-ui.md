@@ -5,7 +5,7 @@ Source of truth for building native-feeling Umbraco v17 backoffice UI in `src/Me
 ## 1. Golden Rules
 - Use Umbraco primitives first: `umb-workspace-editor`, `umb-body-layout`, `uui-box`, `umb-property-layout`, `umb-table`. Do not build custom layout wrappers when core primitives exist.
 - Use `umb-property` / `umb-property-type-based-property` inside `umb-property-dataset` for action-enabled business fields (mandatory for product editor fields); do not default to raw `uui-input`.
-- Construct workspace routes with `UmbPathPattern` constants — never hardcode `section/.../workspace/...` strings inline.
+- Construct workspace routes with `UmbPathPattern` constants, never hardcode `section/.../workspace/...` strings inline.
 - Use Umbraco localization keys (`#general_close`, `#general_cancel`, `#buttons_save`, `#general_delete`; `this.localize.term(...)`).
 - Modal action bars: neutral Cancel/Close first, primary confirm action right-most (`look="primary"` + semantic color).
 
@@ -18,7 +18,7 @@ Source of truth for building native-feeling Umbraco v17 backoffice UI in `src/Me
 - **Modal forms:** `umb-body-layout` → `uui-box` → `uui-form` → `<form id="..." @submit=...>` → `uui-form-layout-item` (`uui-label slot="label" for="..." required` + full-width input). Validate with `form.checkValidity()`. Put action buttons in `slot="actions"` with `form="..." type="submit"` on primary button; call `_submitModal()` / `_rejectModal()` via `UmbModalBaseElement`; give initial focus to primary control (e.g. `umbFocus()`).
 
 ### UUI Control Label & Accessibility Contract (CRITICAL)
-Controls (`uui-button`, `uui-select`, `uui-toggle`, `uui-checkbox`, `uui-textarea`) warn in dev mode when `label` is missing — never rely on surrounding `umb-property-layout` or placeholder text alone:
+Controls (`uui-button`, `uui-select`, `uui-toggle`, `uui-checkbox`, `uui-textarea`) warn in dev mode when `label` is missing. Never rely on surrounding `umb-property-layout` or placeholder text alone:
 - Always set `label` on `uui-select` (maps to accessible name, not rendered visibly) and icon-only `uui-button`.
 - For hidden-label toggles: `<uui-toggle label=${term}><uui-visually-hidden>${term}</uui-visually-hidden></uui-toggle>`.
 - **Dense tables/lists:** Do **not** put visible `label="Select ..."` on row `uui-checkbox`/`uui-radio` (breaks layout). Use `aria-label` including row identity (`name || id`), support `indeterminate` on header select-all, and stop click propagation inside clickable rows.
@@ -63,7 +63,7 @@ Controls (`uui-button`, `uui-select`, `uui-toggle`, `uui-checkbox`, `uui-textare
 
 - Selection & expansion state live in tree context managers, not ad-hoc DOM state.
 - Root controls: `hideTreeRoot`, `expandTreeRoot`, `startNode` trigger clean reset + reload. Child loading uses target pagination (default page size `50`) with automatic offset fallback.
-- **Post-mutation reload contract:** Never hand-mutate tree DOM after create/move/delete/sort — dispatch `UmbRequestReloadChildrenOfEntityEvent` (node children) or `UmbRequestReloadStructureForEntityEvent` (parent/root). Avoid deprecated `UmbRequestReloadTreeItemChildrenEvent`.
+- **Post-mutation reload contract:** Never hand-mutate tree DOM after create/move/delete/sort; dispatch `UmbRequestReloadChildrenOfEntityEvent` (node children) or `UmbRequestReloadStructureForEntityEvent` (parent/root). Avoid deprecated `UmbRequestReloadTreeItemChildrenEvent`.
 - Preserve `ancestors` on tree models for trailing-slash-safe active-chain highlighting (avoids `/path-1` colliding with `/path-1-2`).
 - `umb-tree-picker-modal` persists expansion in `UmbTreeItemPickerExpansion` and supports `hideTreeRoot`, `expandTreeRoot`, `startNode`, `foldersOnly`, `filter`, `pickableFilter`.
 
@@ -72,9 +72,9 @@ Controls (`uui-button`, `uui-select`, `uui-toggle`, `uui-checkbox`, `uui-textare
 - **Manifest casing trap (CRITICAL):** `workspaceView`, `sectionView`, and `dashboard` use `meta.pathname`; `collectionView` uses `meta.pathName` (capital `N`). Never mix them.
 - **Workspace manifests:** `type: 'workspace'`, `kind: 'routable'`, `meta.entityType`; `workspaceView` (`element: () => import(...)`, sorted by descending `weight`); `workspaceAction` (`label`, `look`, `color`, `href`, `additionalOptions`).
 - **Router slot (`umb-router-slot`):** Handle `@init` (`absoluteRouterPath`) and `@change`. Always order routes: explicit routes → first-route clone at `path: ''` → catch-all `path: '**'` last. Don't mix slot fallback with routed views.
-- **Unsaved changes guard:** Entity-detail workspaces listen to `willchangestate` to trigger the discard-changes modal — do not bypass with manual `history.pushState()`.
+- **Unsaved changes guard:** Entity-detail workspaces listen to `willchangestate` to trigger the discard-changes modal. Do not bypass with manual `history.pushState()`.
 - **New-entity redirect:** `isNew -> false` redirects `create` to `edit/:id` with delayed timing in workspace controllers to avoid modal-route races.
-- **Split-view contract:** Variant paths use delimiter `_&_` and variant-scoped dataset/validation contexts — do not duplicate this wiring in views.
+- **Split-view contract:** Variant paths use delimiter `_&_` and variant-scoped dataset/validation contexts. Do not duplicate this wiring in views.
 
 ## 9. Spacing & Visual Tokens (6px UUI Grid)
 
@@ -86,5 +86,5 @@ Controls (`uui-button`, `uui-select`, `uui-toggle`, `uui-checkbox`, `uui-textare
 - **Auth & SignalR credentials:** Umbraco 17+ defaults to cookie-backed auth tokens (`__Host-umbAccessToken`). Default API credentials to `"include"` in `entrypoints/entrypoint.ts` and configure SignalR hubs with `withCredentials: true`.
 - **Reactive workspace identity:** Every routable entity workspace MUST expose a reactive RxJS `readonly unique: Observable<string | undefined>` (emitting `id` on edit, `"new"` on create, `undefined` on list views) and keep `UmbEntityContext.setUnique(...)` synchronized (`id` on edit, `null` on create, collection root unique on list views) so Umbraco and `Umbraco.AI`'s `UaiWorkspaceRegistryContext` track the active entity accurately.
 - **Content workspace surface (Products):** `MerchelloProductsWorkspaceContext` exposes `IS_CONTENT_WORKSPACE_CONTEXT = true`, `structure` (`variesByCulture: of(false)`, `variesBySegment: of(false)`, `contentTypeAliases` observable, `getContentTypeProperties`, `getPropertyStructureByAlias`), and `propertyStructureById`, allowing built-in Umbraco property editors (TipTap, Block List) and `Umbraco.AI.Prompt` to attach natively without hard coupling.
-- **Zero-coupling `uaiEntityAdapter` manifests (`src/ai/`):** Register `type: "uaiEntityAdapter"` manifests in `src/ai/manifest.ts` using local interface mirrors (`src/ai/types/uai-entity-adapter.types.ts`) — never add `@umbraco-ai/*` to `package.json`. When `Umbraco.AI` is not installed, Umbraco's extension registry safely ignores the extension type.
+- **Zero-coupling `uaiEntityAdapter` manifests (`src/ai/`):** Register `type: "uaiEntityAdapter"` manifests in `src/ai/manifest.ts` using local interface mirrors (`src/ai/types/uai-entity-adapter.types.ts`), never add `@umbraco-ai/*` to `package.json`. When `Umbraco.AI` is not installed, Umbraco's extension registry safely ignores the extension type.
 - **Localization (`src/localization/`):** Provide `en` localization entries including `uaiToolScope_{scopeId}Label` and `uaiToolScope_{scopeId}Description` for every Merchello AI tool scope.

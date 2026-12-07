@@ -375,7 +375,7 @@ export class MerchelloWebhookSubscriptionModalElement extends UmbModalBaseElemen
           </div>
           <span class="hint">
             ${hasSecret
-              ? "Copy this secret now — it will not be shown again once you close this dialog."
+              ? "Copy this secret now. It will not be shown again once you close this dialog."
               : "Existing secrets are hidden for security. Regenerating immediately invalidates the current secret."}
           </span>
         </uui-form-layout-item>

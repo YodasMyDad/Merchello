@@ -1,40 +1,53 @@
 site_name: Merchello Documentation
-site_description: Enterprise ecommerce for Umbraco 17 LTS (v2) and Umbraco 18 (v3) — guides for building storefronts, configuring payments, shipping, and tax, and extending Merchello
+site_description: Enterprise ecommerce for Umbraco 17 LTS (v2) and Umbraco 18 (v3). Guides for building storefronts, configuring payments, shipping, and tax, and extending Merchello.
 site_url: https://YodasMyDad.github.io/Merchello/
 repo_url: https://github.com/YodasMyDad/Merchello
 repo_name: YodasMyDad/Merchello
 edit_uri: edit/main/docs/documentation/
+copyright: Copyright &copy; Merchello Contributors | Open-source enterprise ecommerce for Umbraco
 
 docs_dir: docs/documentation
 
 theme:
   name: material
+  logo: assets/images/merchello-logo-white.png
+  favicon: assets/images/favicon.png
   palette:
-    - scheme: default
-      primary: indigo
-      accent: indigo
+    - media: "(prefers-color-scheme: light)"
+      scheme: default
+      primary: custom
+      accent: custom
       toggle:
-        icon: material/brightness-7
+        icon: material/weather-night
         name: Switch to dark mode
-    - scheme: slate
-      primary: indigo
-      accent: indigo
+    - media: "(prefers-color-scheme: dark)"
+      scheme: slate
+      primary: custom
+      accent: custom
       toggle:
-        icon: material/brightness-4
+        icon: material/weather-sunny
         name: Switch to light mode
   features:
+    - navigation.instant
+    - navigation.instant.prefetch
+    - navigation.instant.progress
     - navigation.tabs
+    - navigation.tabs.sticky
     - navigation.sections
     - navigation.path
     - navigation.footer
     - navigation.top
     - navigation.indexes
+    - navigation.tracking
     - toc.follow
     - search.suggest
     - search.highlight
     - search.share
     - content.code.copy
+    - content.code.annotate
+    - content.tabs.link
     - content.action.edit
+    - content.tooltips
   icon:
     repo: fontawesome/brands/github
   font:
@@ -46,25 +59,48 @@ plugins:
 
 markdown_extensions:
   - admonition
-  - pymdownx.details
-  - pymdownx.superfences
-  - pymdownx.highlight:
-      anchor_linenums: true
-  - pymdownx.inlinehilite
-  - pymdownx.tabbed:
-      alternate_style: true
+  - attr_list
+  - def_list
+  - footnotes
+  - md_in_html
   - tables
   - toc:
       permalink: true
-  - attr_list
-  - md_in_html
+  - pymdownx.details
+  - pymdownx.superfences:
+      custom_fences:
+        - name: mermaid
+          class: mermaid
+          format: !!python/name:pymdownx.superfences.fence_code_format
+  - pymdownx.highlight:
+      anchor_linenums: true
+      line_spans: __span
+      pygments_lang_class: true
+  - pymdownx.inlinehilite
+  - pymdownx.keys
+  - pymdownx.mark
+  - pymdownx.tabbed:
+      alternate_style: true
+  - pymdownx.tasklist:
+      custom_checkbox: true
+  - pymdownx.emoji:
+      emoji_index: !!python/name:material.extensions.emoji.twemoji
+      emoji_generator: !!python/name:material.extensions.emoji.to_svg
+
+extra_css:
+  - assets/stylesheets/extra.css
+
+extra_javascript:
+  - assets/javascripts/lightbox.js
 
 extra:
   social:
     - icon: fontawesome/brands/github
       link: https://github.com/YodasMyDad/Merchello
+      name: Merchello on GitHub
     - icon: fontawesome/solid/box
       link: https://www.nuget.org/packages/Umbraco.Community.Merchello
+      name: Merchello on NuGet
 
 nav:
   - Start Here:
@@ -76,6 +112,7 @@ nav:
       - Starter Site Walkthrough: getting-started/starter-site-walkthrough.md
       - Seed Data: getting-started/seed-data.md
       - Configuration Reference: getting-started/configuration-reference.md
+      - Headless & SPA Guide: getting-started/headless-spa-guide.md
       - Go-Live Checklist: getting-started/go-live-checklist.md
       - Upgrading (v1.x to v2 / v3): getting-started/upgrading.md
 

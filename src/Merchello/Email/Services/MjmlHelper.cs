@@ -116,9 +116,10 @@ public class MjmlHelper : IMjmlHelper
         sb.AppendLine($"<mj-section background-color=\"{HtmlEncode(_theme.PrimaryColor)}\" padding=\"20px\">");
         sb.AppendLine("  <mj-column>");
 
-        if (!string.IsNullOrEmpty(store.LogoUrl))
+        var resolvedLogoUrl = ResolveSafeEmailUrl(store.LogoUrl, store.WebsiteUrl);
+        if (!string.IsNullOrEmpty(resolvedLogoUrl))
         {
-            sb.AppendLine($"    <mj-image src=\"{HtmlEncode(store.LogoUrl)}\" alt=\"{HtmlEncode(store.Name)}\" width=\"150px\" />");
+            sb.AppendLine($"    <mj-image src=\"{HtmlEncode(resolvedLogoUrl)}\" alt=\"{HtmlEncode(store.Name)}\" width=\"150px\" />");
         }
         else
         {
@@ -145,8 +146,10 @@ public class MjmlHelper : IMjmlHelper
         {
             var addressParts = new List<string>();
             if (!string.IsNullOrEmpty(store.Address.AddressOne)) addressParts.Add(store.Address.AddressOne);
+            if (!string.IsNullOrEmpty(store.Address.AddressTwo)) addressParts.Add(store.Address.AddressTwo);
             if (!string.IsNullOrEmpty(store.Address.TownCity)) addressParts.Add(store.Address.TownCity);
             if (!string.IsNullOrEmpty(store.Address.PostalCode)) addressParts.Add(store.Address.PostalCode);
+            if (!string.IsNullOrEmpty(store.Address.Country)) addressParts.Add(store.Address.Country);
             if (addressParts.Count > 0)
             {
                 sb.AppendLine($"      <br/>{HtmlEncode(string.Join(", ", addressParts))}");
@@ -592,7 +595,7 @@ public class MjmlHelper : IMjmlHelper
             : null;
     }
 
-    private string? ResolveSafeEmailUrl(string? url)
+    private string? ResolveSafeEmailUrl(string? url, string? fallbackWebsiteUrl = null)
     {
         if (string.IsNullOrWhiteSpace(url))
         {
@@ -600,21 +603,30 @@ public class MjmlHelper : IMjmlHelper
         }
 
         var trimmed = url.Trim();
+
+        // On Unix/Linux, Uri.TryCreate("/media/logo.png", UriKind.Absolute, ...) parses as a file:// URI.
+        // Handle root-relative paths explicitly first while rejecting protocol-relative ("//...") URLs.
+        if (trimmed.StartsWith('/') && !trimmed.StartsWith("//", StringComparison.Ordinal))
+        {
+            var baseUrl = !string.IsNullOrWhiteSpace(_websiteUrl) ? _websiteUrl : fallbackWebsiteUrl;
+            if (string.IsNullOrWhiteSpace(baseUrl))
+            {
+                return null;
+            }
+
+            var combined = $"{baseUrl.TrimEnd('/')}/{trimmed.TrimStart('/')}";
+            return Uri.TryCreate(combined, UriKind.Absolute, out var combinedUri) &&
+                   combinedUri.Scheme is "http" or "https"
+                ? combinedUri.AbsoluteUri
+                : null;
+        }
+
         if (Uri.TryCreate(trimmed, UriKind.Absolute, out var absoluteUri))
         {
             return absoluteUri.Scheme is "http" or "https" ? absoluteUri.AbsoluteUri : null;
         }
 
-        if (!trimmed.StartsWith('/') || string.IsNullOrWhiteSpace(_websiteUrl))
-        {
-            return null;
-        }
-
-        var combined = $"{_websiteUrl.TrimEnd('/')}/{trimmed.TrimStart('/')}";
-        return Uri.TryCreate(combined, UriKind.Absolute, out var combinedUri) &&
-               combinedUri.Scheme is "http" or "https"
-            ? combinedUri.AbsoluteUri
-            : null;
+        return null;
     }
 
     private static string BuildMjmlAttributes(

@@ -15,6 +15,7 @@ using Merchello.Core.Checkout.Strategies.Models;
 using Merchello.Core.Locality.Dtos;
 using Merchello.Core.Locality.Models;
 using Merchello.Core.Shared.Extensions;
+using Merchello.Core.Shared.Helpers;
 using Merchello.Core.Shared.Models;
 using Merchello.Core.Shared.Models.Enums;
 using Merchello.Core.Customers.Services.Interfaces;
@@ -25,9 +26,13 @@ using Merchello.Core.Settings.Services.Interfaces;
 using Merchello.Core.Storefront.Models;
 using Merchello.Core.Storefront.Services;
 using Merchello.Core.Storefront.Services.Interfaces;
+using Merchello.Core.Upsells.Dtos;
+using Merchello.Core.Upsells.Models;
+using Merchello.Core.Upsells.Services.Interfaces;
 using Merchello.Extensions;
 using Merchello.Filters;
 using Merchello.Services;
+using Microsoft.AspNetCore.DataProtection;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.Abstractions;
@@ -70,7 +75,11 @@ public class CheckoutApiController(
     IMerchelloStoreSettingsService? storeSettingsService = null,
     IStatementService? statementService = null,
     IMemberManager? memberManager = null,
-    ICheckoutStateService? checkoutStateService = null) : ControllerBase
+    ICheckoutStateService? checkoutStateService = null,
+    IDataProtectionProvider? dataProtectionProvider = null,
+    IInvoiceService? invoiceService = null,
+    IUpsellEngine? upsellEngine = null,
+    IMediaUrlResolver? mediaUrlResolver = null) : ControllerBase
 {
     private readonly MerchelloSettings _settings = merchelloSettings.Value;
     private readonly IMerchelloStoreSettingsService? _storeSettingsService = storeSettingsService;
@@ -130,6 +139,197 @@ public class CheckoutApiController(
     }
 
     /// <summary>
+    /// Get order confirmation details for a completed invoice (headless / SPA receipt endpoint).
+    /// Requires a valid Merchello.ConfirmationToken cookie bound to <paramref name="invoiceId"/>
+    /// or an authenticated Umbraco member who owns the invoice.
+    /// </summary>
+    [HttpGet("confirmation/{invoiceId:guid}")]
+    [ProducesResponseType<OrderConfirmationDto>(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status403Forbidden)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    public async Task<IActionResult> GetOrderConfirmation(Guid invoiceId, CancellationToken ct = default)
+    {
+        // Prevent browser/proxy caching of order receipt data (matches built-in /checkout/confirmation)
+        Response.Headers["Cache-Control"] = "no-store, no-cache, must-revalidate, max-age=0";
+        Response.Headers["Pragma"] = "no-cache";
+        Response.Headers["Expires"] = "0";
+
+        var confirmationToken = Request.Cookies[Core.Constants.Cookies.ConfirmationToken];
+        var hasValidToken = dataProtectionProvider != null &&
+            ConfirmationTokenHelper.TryValidateToken(dataProtectionProvider, confirmationToken, invoiceId);
+
+        var currentMember = memberManager != null
+            ? await memberManager.GetCurrentMemberAsync()
+            : null;
+
+        if (!hasValidToken && currentMember == null)
+        {
+            logger.LogWarning(
+                "Unauthorized confirmation API access attempt for invoice {InvoiceId}. TokenState={TokenState}",
+                invoiceId,
+                string.IsNullOrWhiteSpace(confirmationToken) ? "missing" : "invalid");
+            return StatusCode(StatusCodes.Status403Forbidden, new { message = "You do not have permission to view this order confirmation." });
+        }
+
+        var invoice = invoiceService != null
+            ? await invoiceService.GetInvoiceAsync(invoiceId, ct)
+            : null;
+
+        if (currentMember != null)
+        {
+            if (invoice == null)
+            {
+                if (hasValidToken)
+                {
+                    return NotFound(new { message = "Order confirmation not found." });
+                }
+
+                return StatusCode(StatusCodes.Status403Forbidden, new { message = "You do not have permission to view this order confirmation." });
+            }
+
+            if (invoice.CustomerId != Guid.Empty)
+            {
+                var customer = customerService != null
+                    ? await customerService.GetByMemberKeyAsync(currentMember.Key, ct)
+                    : null;
+
+                if (customer == null || customer.Id != invoice.CustomerId)
+                {
+                    logger.LogWarning(
+                        "Authenticated member {MemberKey} attempted to access confirmation API for invoice {InvoiceId} owned by another customer",
+                        currentMember.Key,
+                        invoiceId);
+                    return StatusCode(StatusCodes.Status403Forbidden, new { message = "You do not have permission to view this order confirmation." });
+                }
+            }
+            else if (!hasValidToken)
+            {
+                return StatusCode(StatusCodes.Status403Forbidden, new { message = "You do not have permission to view this order confirmation." });
+            }
+        }
+
+        var confirmation = await checkoutService.GetOrderConfirmationAsync(invoiceId, ct);
+        if (confirmation == null)
+        {
+            return NotFound(new { message = "Order confirmation not found." });
+        }
+
+        var effectiveStoreCurrencyCode = _settings.StoreCurrencyCode;
+        if (_storeSettingsService != null)
+        {
+            var runtime = await _storeSettingsService.GetRuntimeSettingsAsync(ct);
+            effectiveStoreCurrencyCode = runtime.Merchello.StoreCurrencyCode;
+        }
+
+        var displayContext = await storefrontContext.GetDisplayContextAsync(ct);
+        checkoutDtoMapper.EnrichOrderConfirmationDisplay(confirmation, displayContext, effectiveStoreCurrencyCode);
+
+        if (!confirmation.IsCancelled && !confirmation.IsRefunded && upsellEngine != null)
+        {
+            try
+            {
+                var rawSuggestions = await upsellEngine.GetSuggestionsForInvoiceLocationAsync(
+                    confirmation.InvoiceId,
+                    UpsellDisplayLocation.Confirmation,
+                    ct);
+
+                confirmation.ConfirmationUpsells = rawSuggestions
+                    .Where(s => s.Products.Count > 0 || !string.IsNullOrWhiteSpace(s.Message))
+                    .Select(s => MapConfirmationUpsellSuggestionToDto(s))
+                    .ToList();
+            }
+            catch (Exception ex)
+            {
+                logger.LogWarning(ex, "Failed to load confirmation upsells for invoice {InvoiceId}", confirmation.InvoiceId);
+            }
+        }
+
+        // Defensively clear the basket cookie only if it still references the completed invoice's basket
+        if (invoice?.BasketId is Guid completedBasketId &&
+            Request.Cookies.TryGetValue(Core.Constants.Cookies.BasketId, out var basketCookie) &&
+            Guid.TryParse(basketCookie, out var cookieBasketId) &&
+            cookieBasketId == completedBasketId)
+        {
+            Response.Cookies.Delete(
+                Core.Constants.Cookies.BasketId,
+                StorefrontCookieHelper.BuildDeleteOptions(
+                    _settings.Cookies,
+                    HttpContext,
+                    httpOnly: true));
+            HttpContext.Items.Remove("merchello:Basket");
+        }
+
+        return Ok(confirmation);
+    }
+
+    private UpsellSuggestionDto MapConfirmationUpsellSuggestionToDto(UpsellSuggestion suggestion) => new()
+    {
+        UpsellRuleId = suggestion.UpsellRuleId,
+        Heading = suggestion.Heading,
+        Message = suggestion.Message,
+        CheckoutMode = suggestion.CheckoutMode,
+        DefaultChecked = suggestion.DefaultChecked,
+        DisplayStyles = suggestion.DisplayStyles,
+        Products = suggestion.Products.Select(p => new UpsellProductDto
+        {
+            ProductId = p.ProductId,
+            ProductRootId = p.ProductRootId,
+            Name = p.Name,
+            Description = p.Description,
+            Sku = p.Sku,
+            Price = p.Price,
+            FormattedPrice = p.FormattedPrice,
+            PriceIncludesTax = p.PriceIncludesTax,
+            TaxRate = p.TaxRate,
+            TaxAmount = p.TaxAmount,
+            FormattedTaxAmount = p.FormattedTaxAmount,
+            OnSale = p.OnSale,
+            PreviousPrice = p.PreviousPrice,
+            FormattedPreviousPrice = p.FormattedPreviousPrice,
+            Url = p.Url,
+            ImageUrl = ResolveFirstConfirmationImageUrl(p.Images),
+            ProductTypeName = p.ProductTypeName,
+            AvailableForPurchase = p.AvailableForPurchase,
+            HasVariants = p.HasVariants,
+            Variants = p.Variants?.Select(v => new UpsellVariantDto
+            {
+                ProductId = v.ProductId,
+                Name = v.Name,
+                Sku = v.Sku,
+                Price = v.Price,
+                FormattedPrice = v.FormattedPrice,
+                AvailableForPurchase = v.AvailableForPurchase
+            }).ToList()
+        }).ToList()
+    };
+
+    private string? ResolveFirstConfirmationImageUrl(List<string> images)
+    {
+        foreach (var image in images)
+        {
+            if (string.IsNullOrWhiteSpace(image))
+            {
+                continue;
+            }
+
+            if (image.StartsWith('/') ||
+                image.StartsWith("https://", StringComparison.OrdinalIgnoreCase) ||
+                image.StartsWith("http://", StringComparison.OrdinalIgnoreCase))
+            {
+                return image;
+            }
+
+            var resolved = mediaUrlResolver?.ResolveMediaUrl(image);
+            if (!string.IsNullOrWhiteSpace(resolved))
+            {
+                return resolved;
+            }
+        }
+
+        return null;
+    }
+
+    /// <summary>
     /// Get the current basket with formatted totals.
     /// </summary>
     [HttpGet("basket")]
@@ -140,9 +340,20 @@ public class CheckoutApiController(
 
         if (basket == null || basket.LineItems.Count == 0)
         {
-            var storeCurrencySymbol = !string.IsNullOrWhiteSpace(currencyContext.StoreCurrencyCode)
-                ? currencyService.GetCurrency(currencyContext.StoreCurrencyCode).Symbol
-                : _settings.CurrencySymbol;
+            string storeCurrencySymbol;
+            if (!string.IsNullOrWhiteSpace(currencyContext.StoreCurrencyCode))
+            {
+                storeCurrencySymbol = currencyService.GetCurrency(currencyContext.StoreCurrencyCode).Symbol;
+            }
+            else if (_storeSettingsService != null)
+            {
+                var runtime = await _storeSettingsService.GetRuntimeSettingsAsync(ct);
+                storeCurrencySymbol = runtime.Merchello.CurrencySymbol;
+            }
+            else
+            {
+                storeCurrencySymbol = _settings.CurrencySymbol;
+            }
             return Ok(new CheckoutBasketDto
             {
                 IsEmpty = true,
@@ -183,7 +394,8 @@ public class CheckoutApiController(
         var regions = await checkoutService.GetAvailableRegionsAsync(
             new GetAvailableShippingRegionsParameters { CountryCode = countryCode },
             ct);
-        var dtos = regions.Select(r => new RegionDto { RegionCode = r.RegionCode, Name = r.Name }).ToList();
+        var normalizedCountryCode = countryCode.Trim().ToUpperInvariant();
+        var dtos = regions.Select(r => new RegionDto { CountryCode = normalizedCountryCode, RegionCode = r.RegionCode, Name = r.Name }).ToList();
         return Ok(dtos);
     }
 
@@ -214,7 +426,8 @@ public class CheckoutApiController(
         var regions = await checkoutService.GetAllRegionsAsync(
             new GetAvailableBillingRegionsParameters { CountryCode = countryCode },
             ct);
-        var dtos = regions.Select(r => new RegionDto { RegionCode = r.RegionCode, Name = r.Name }).ToList();
+        var normalizedCountryCode = countryCode.Trim().ToUpperInvariant();
+        var dtos = regions.Select(r => new RegionDto { CountryCode = normalizedCountryCode, RegionCode = r.RegionCode, Name = r.Name }).ToList();
         return Ok(dtos);
     }
 
@@ -1130,7 +1343,13 @@ public class CheckoutApiController(
     public async Task<IActionResult> SignOut(CancellationToken ct)
     {
         await checkoutMemberService.SignOutAsync(ct);
-        Response.Cookies.Delete(Core.Constants.Cookies.ConfirmationToken);
+        Response.Cookies.Delete(
+            Core.Constants.Cookies.ConfirmationToken,
+            StorefrontCookieHelper.BuildDeleteOptions(
+                _settings.Cookies,
+                HttpContext,
+                httpOnly: true,
+                defaultSameSite: SameSiteMode.Strict));
         logger.LogInformation("Member signed out during checkout");
         return Ok(new { success = true });
     }
@@ -1506,13 +1725,11 @@ public class CheckoutApiController(
         Response.Cookies.Append(
             Core.Constants.Cookies.BasketId,
             basket.Id.ToString(),
-            new CookieOptions
-            {
-                Expires = DateTimeOffset.UtcNow.AddDays(30),
-                HttpOnly = true,
-                Secure = Request.IsHttps,
-                SameSite = SameSiteMode.Lax
-            });
+            StorefrontCookieHelper.BuildAppendOptions(
+                _settings.Cookies,
+                HttpContext,
+                expires: DateTimeOffset.UtcNow.AddDays(30),
+                httpOnly: true));
     }
 
     #endregion

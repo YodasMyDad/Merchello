@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Text.Json;
 using Merchello.Core.ExchangeRates.Services.Interfaces;
+using Merchello.Core.Settings.Services.Interfaces;
 using Merchello.Core.Shared.Models;
 using Merchello.Core.Shared.Services.Interfaces;
 using Merchello.Core.Shipping.Models;
@@ -17,12 +18,14 @@ public class FedExShippingProvider(
     IOptions<MerchelloSettings> settings,
     IExchangeRateCache exchangeRateCache,
     ICurrencyService currencyService,
-    IHttpClientFactory? httpClientFactory = null) : ShippingProviderBase(currencyService), IDisposable
+    IHttpClientFactory? httpClientFactory = null,
+    IMerchelloStoreSettingsService? storeSettingsService = null) : ShippingProviderBase(currencyService), IDisposable
 {
     private readonly MerchelloSettings _settings = settings.Value;
     private readonly IExchangeRateCache _exchangeRateCache = exchangeRateCache;
     private readonly ICurrencyService _currencyService = currencyService;
     private readonly IHttpClientFactory? _httpClientFactory = httpClientFactory;
+    private readonly IMerchelloStoreSettingsService? _storeSettingsService = storeSettingsService;
 
     private FedExApiClient? _apiClient;
     private bool _disposed;
@@ -354,7 +357,12 @@ public class FedExShippingProvider(
         try
         {
             // Determine request currency for conversion
-            var requestCurrency = request.CurrencyCode ?? _settings.StoreCurrencyCode;
+            var storeCurrency = _storeSettingsService != null
+                ? (await _storeSettingsService.GetRuntimeSettingsAsync(cancellationToken)).Merchello.StoreCurrencyCode
+                : _settings.StoreCurrencyCode;
+            var requestCurrency = !string.IsNullOrWhiteSpace(request.CurrencyCode)
+                ? request.CurrencyCode
+                : storeCurrency;
             List<string> errors = [];
 
             // Build origin address from warehouse

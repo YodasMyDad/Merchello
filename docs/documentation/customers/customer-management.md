@@ -4,7 +4,19 @@ description: How Merchello creates and matches customers at checkout, links Umbr
 
 # Customer Management
 
-Merchello creates and matches customers automatically at checkout—no storefront registration code is required.
+Merchello creates and matches customers automatically at checkout. No storefront registration code is required.
+
+<figure class="merch-shot" markdown="1">
+<div class="merch-shot__chrome">
+  <span class="merch-shot__dots"><span></span><span></span><span></span></span>
+  <span class="merch-shot__url">/umbraco/section/merchello/customers</span>
+  <span class="merch-shot__zoom-hint">Click to zoom</span>
+</div>
+
+![Merchello Customers Directory](../assets/screenshots/backoffice-customers.png){ loading=lazy }
+
+<figcaption><strong>Customer Directory:</strong> Search customers by name or email, inspect order counts, open customer statements, and manage B2B account terms.</figcaption>
+</figure>
 
 ## Checkout Auto-Creation and Member Linking
 
@@ -46,6 +58,6 @@ Manage customer records, `Tags`, `IsFlagged`, `AcceptsMarketing`, B2B account te
 
 ## Related Topics
 
-- [Customer Segments](customer-segments.md) — manual and criteria-based groups for discount targeting
-- [Discounts Overview](../discounts/discounts-overview.md) — segment-restricted discount eligibility
-- [Checkout Flow](../checkout/checkout-flow.md) — where `GetOrCreateByEmailAsync()` runs during checkout
+- [Customer Segments](customer-segments.md): manual and criteria-based groups for discount targeting
+- [Discounts Overview](../discounts/discounts-overview.md): segment-restricted discount eligibility
+- [Checkout Flow](../checkout/checkout-flow.md): where `GetOrCreateByEmailAsync()` runs during checkout

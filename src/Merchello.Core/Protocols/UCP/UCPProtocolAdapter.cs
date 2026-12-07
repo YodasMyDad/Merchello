@@ -127,15 +127,39 @@ public class UCPProtocolAdapter : ICommerceProtocolAdapter
         _storeSettingsService = storeSettingsService;
     }
 
-    public CommerceProtocolAdapterMetadata Metadata => new(
-        Alias: ProtocolAliases.Ucp,
-        DisplayName: "Universal Commerce Protocol",
-        Version: _protocolSettings.Ucp.Version,
-        Icon: "icon-globe",
-        Description: "UCP v2026-08-25 standard for AI agent commerce interoperability",
-        SupportsIdentityLinking: _protocolSettings.Ucp.Capabilities.IdentityLinking,
-        SupportsOrderWebhooks: _protocolSettings.Ucp.Capabilities.Order,
-        SetupInstructions: "Configure UCP settings in appsettings.json under Merchello:Protocols:Ucp or in Store Settings.");
+    public CommerceProtocolAdapterMetadata Metadata
+    {
+        get
+        {
+            var effectiveUcp = GetEffectiveUcp(GetRuntimeSettingsSafeSync());
+            return new CommerceProtocolAdapterMetadata(
+                Alias: ProtocolAliases.Ucp,
+                DisplayName: "Universal Commerce Protocol",
+                Version: effectiveUcp.Version,
+                Icon: "icon-globe",
+                Description: "UCP v2026-08-25 standard for AI agent commerce interoperability",
+                SupportsIdentityLinking: effectiveUcp.Capabilities.IdentityLinking,
+                SupportsOrderWebhooks: effectiveUcp.Capabilities.Order,
+                SetupInstructions: "Configure UCP settings in Backoffice under Merchello > Settings > UCP.");
+        }
+    }
+
+    private MerchelloStoreRuntimeSettings? GetRuntimeSettingsSafeSync()
+    {
+        if (_storeSettingsService == null)
+        {
+            return null;
+        }
+
+        try
+        {
+            return _storeSettingsService.GetRuntimeSettings();
+        }
+        catch
+        {
+            return null;
+        }
+    }
 
     public bool IsEnabled => true;
 

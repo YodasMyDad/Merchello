@@ -129,6 +129,73 @@ public class StorefrontDtoMapperTests
         dto.Currency.CurrencyCode.ShouldBe("USD");
         dto.Basket.ItemCount.ShouldBe(1);
         dto.Basket.Total.ShouldBe(10m);
+        dto.DisplayPricesIncTax.ShouldBeFalse();
+        dto.IsLoggedIn.ShouldBeFalse();
+        dto.MemberEmail.ShouldBeNull();
+    }
+
+    [Fact]
+    public void MapBasketCountAndOperationResult_WithDisplayContext_PopulatesDisplayCurrencyFields()
+    {
+        var mapper = CreateMapper("$");
+        var basket = new Basket
+        {
+            SubTotal = 100m,
+            Total = 100m,
+            LineItems =
+            [
+                new LineItem
+                {
+                    LineItemType = LineItemType.Product,
+                    Quantity = 2,
+                    Amount = 50m,
+                    Sku = "SKU-1",
+                    Name = "Widget"
+                }
+            ]
+        };
+
+        var displayContext = new StorefrontDisplayContext(
+            CurrencyCode: "EUR",
+            CurrencySymbol: "€",
+            DecimalPlaces: 2,
+            ExchangeRate: 0.90m,
+            StoreCurrencyCode: "USD",
+            DisplayPricesIncTax: true,
+            TaxCountryCode: "DE",
+            TaxRegionCode: null,
+            IsShippingTaxable: true,
+            ShippingTaxRate: 19m);
+
+        var countDto = mapper.MapBasketCount(basket, "$", displayContext);
+        countDto.ItemCount.ShouldBe(2);
+        countDto.Total.ShouldBe(100m);
+        countDto.FormattedTotal.ShouldBe("$100.00");
+        countDto.DisplayTotal.ShouldBe(90m);
+        countDto.FormattedDisplayTotal.ShouldBe("€90.00");
+        countDto.DisplayCurrencyCode.ShouldBe("EUR");
+        countDto.DisplayCurrencySymbol.ShouldBe("€");
+
+        var opDto = mapper.MapBasketOperationResult(true, "Added", basket, "$", displayContext);
+        opDto.DisplayTotal.ShouldBe(90m);
+        opDto.FormattedDisplayTotal.ShouldBe("€90.00");
+        opDto.DisplayCurrencyCode.ShouldBe("EUR");
+        opDto.DisplayCurrencySymbol.ShouldBe("€");
+
+        var contextDto = mapper.MapStorefrontContext(
+            new ShippingLocation("DE", "Germany", null, null),
+            new StorefrontCurrency("EUR", "€", 2),
+            basket,
+            "$",
+            displayContext,
+            isLoggedIn: true,
+            memberEmail: "shopper@example.com");
+
+        contextDto.DisplayPricesIncTax.ShouldBeTrue();
+        contextDto.IsLoggedIn.ShouldBeTrue();
+        contextDto.MemberEmail.ShouldBe("shopper@example.com");
+        contextDto.Basket.DisplayTotal.ShouldBe(90m);
+        contextDto.Basket.DisplayCurrencyCode.ShouldBe("EUR");
     }
 
     private static StorefrontDtoMapper CreateMapper(string expectedSymbol)
@@ -149,6 +216,9 @@ public class StorefrontDtoMapperTests
         currencyService
             .Setup(x => x.GetDecimalPlaces(It.IsAny<string>()))
             .Returns(2);
+        currencyService
+            .Setup(x => x.Round(It.IsAny<decimal>(), It.IsAny<string>()))
+            .Returns((decimal amount, string _) => Math.Round(amount, 2, MidpointRounding.AwayFromZero));
 
         currencyService
             .Setup(x => x.GetCurrency(It.IsAny<string>()))

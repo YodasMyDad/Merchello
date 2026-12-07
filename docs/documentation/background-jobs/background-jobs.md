@@ -4,7 +4,7 @@ description: Inventory, schedules, configuration defaults, and monitoring behavi
 
 # Background Jobs
 
-Merchello registers **16 hosted `BackgroundService` workers** in [`MerchelloBuilderExtensions.BackgroundJobs.cs`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello/DependencyInjection/MerchelloBuilderExtensions.BackgroundJobs.cs) (called from [`Startup.cs`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello/Startup.cs)) that start automatically with the host. All database-accessing workers gate execution through `HostedServiceRuntimeGate` — waiting for Umbraco `RuntimeLevel.Run` (plus an initial migration delay), skipping cycles during seed-data installation where applicable, and retrying transient SQLite lock contention.
+Merchello registers **16 hosted `BackgroundService` workers** in [`MerchelloBuilderExtensions.BackgroundJobs.cs`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello/DependencyInjection/MerchelloBuilderExtensions.BackgroundJobs.cs) (called from [`Startup.cs`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello/Startup.cs)) that start automatically with the host. All database-accessing workers gate execution through `HostedServiceRuntimeGate`; waiting for Umbraco `RuntimeLevel.Run` (plus an initial migration delay), skipping cycles during seed-data installation where applicable, and retrying transient SQLite lock contention.
 
 ## Job Inventory
 
@@ -14,11 +14,11 @@ Merchello registers **16 hosted `BackgroundService` workers** in [`MerchelloBuil
 | `FulfilmentPollingJob` | `PollingIntervalMinutes` (`15m`) | `Merchello:Fulfilment` | Polls 3PL providers for order/shipment status updates |
 | `FulfilmentRetryJob` | Fixed `1m` | `Merchello:Fulfilment` | Retries failed 3PL order submissions with configured backoff |
 | `FulfilmentCleanupJob` | Fixed `24h` | `Merchello:Fulfilment` | Purges expired `FulfilmentSyncLog` and `FulfilmentWebhookLog` rows |
-| `AbandonedCheckoutDetectionJob` | `CheckIntervalMinutes` (`15m`) | `Merchello:AbandonedCheckout` *(or `Merchello:Checkout:AbandonedCart`)* | Marks abandoned carts, triggers 3-stage recovery emails, expires old tokens |
+| `AbandonedCheckoutDetectionJob` | `CheckIntervalMinutes` (`15m`) | Backoffice (`Merchello > Settings > Checkout`) | Marks abandoned carts, triggers 3-stage recovery emails, expires old tokens |
 | `ProductFeedRefreshJob` | `RefreshIntervalHours` (`3h`) | `Merchello:ProductFeeds` | Rebuilds enabled Google Shopping product & promotion XML feeds |
 | `ProductSyncWorkerJob` | `WorkerIntervalSeconds` (`10s`) | `Merchello:ProductSync` | Processes queued CSV product import/export runs |
 | `ProductSyncCleanupJob` | Fixed `24h` | `Merchello:ProductSync` | Purges expired product sync runs and CSV artifact files |
-| `InvoiceReminderJob` | `CheckIntervalHours` (`24h`) | `Merchello:Invoices:Reminders` | Dispatches due-soon (`InvoiceReminderNotification`) and overdue (`InvoiceOverdueNotification`) alerts |
+| `InvoiceReminderJob` | `CheckIntervalHours` (`24h`) | Backoffice (`Merchello > Settings > Store`) | Dispatches due-soon (`InvoiceReminderNotification`) and overdue (`InvoiceOverdueNotification`) alerts |
 | `UnpaidInvoiceExpirationJob` | `UnpaidInvoiceExpirationIntervalMinutes` (`15m`) | `Merchello:Checkout` | Cancels unpaid, unconfirmed checkout ghost invoices older than `UnpaidInvoiceExpirationHours` (`24h`) and releases reserved stock |
 | `ExchangeRateRefreshJob` | `RefreshIntervalMinutes` (`60m`) | `Merchello:ExchangeRates` | Refreshes currency rates from active provider; publishes refresh/failure notifications |
 | `DiscountStatusJob` | Fixed `1m` | *(none)* | Transitions discounts `Scheduled -> Active` and `Active -> Expired` |
@@ -29,7 +29,7 @@ Merchello registers **16 hosted `BackgroundService` workers** in [`MerchelloBuil
 
 ## Configuration Defaults
 
-All configurable background job settings in `appsettings.json` (showing defaults):
+Infrastructure worker settings live in `appsettings.json` (showing defaults; configuring any retry-delay array cleanly replaces the default array rather than appending to it):
 
 ```json
 {
@@ -53,35 +53,19 @@ All configurable background job settings in `appsettings.json` (showing defaults
       "SyncLogRetentionDays": 30,
       "WebhookLogRetentionDays": 7
     },
-    "AbandonedCheckout": {
-      "CheckIntervalMinutes": 15,
-      "AbandonmentThresholdHours": 1.0,
-      "FirstEmailDelayHours": 1,
-      "ReminderEmailDelayHours": 24,
-      "FinalEmailDelayHours": 48,
-      "MaxRecoveryEmails": 3,
-      "RecoveryExpiryDays": 30
-    },
     "ProductFeeds": {
       "AutoRefreshEnabled": true,
       "RefreshIntervalHours": 3
     },
     "ProductSync": {
       "WorkerIntervalSeconds": 10,
+      "StaleRunTimeoutMinutes": 60,
       "RunRetentionDays": 90,
       "ArtifactRetentionDays": 30
     },
     "Checkout": {
       "UnpaidInvoiceExpirationHours": 24,
       "UnpaidInvoiceExpirationIntervalMinutes": 15
-    },
-    "Invoices": {
-      "Reminders": {
-        "CheckIntervalHours": 24,
-        "ReminderDaysBeforeDue": 7,
-        "OverdueReminderIntervalDays": 7,
-        "MaxOverdueReminders": 3
-      }
     },
     "ExchangeRates": {
       "RefreshIntervalMinutes": 60
@@ -98,12 +82,17 @@ All configurable background job settings in `appsettings.json` (showing defaults
 }
 ```
 
+Merchant-facing job schedules are configured in Umbraco Backoffice (**Merchello > Settings**, persisted in `MerchelloStore`) rather than `appsettings.json`:
+
+- **Abandoned Checkout (`Merchello > Settings > Checkout`):** `CheckIntervalMinutes` (`15`), `AbandonmentThresholdHours` (`1.0`), `FirstEmailDelayHours` (`1`), `ReminderEmailDelayHours` (`24`), `FinalEmailDelayHours` (`48`), `MaxRecoveryEmails` (`3`), `RecoveryExpiryDays` (`30`). Only `Merchello:AbandonedCheckout:RecoveryUrlBase` (`"/checkout/recover"`) lives in `appsettings.json`.
+- **Invoice Reminders (`Merchello > Settings > Store`):** `CheckIntervalHours` (`24`), `ReminderDaysBeforeDue` (`7`), `OverdueReminderIntervalDays` (`7`), `MaxOverdueReminders` (`3`).
+
 ### Key Toggles & Notes
 
 - **Disable unpaid checkout invoice auto-cancellation:** Set `Merchello:Checkout:UnpaidInvoiceExpirationHours` to `0`.
 - **Disable feed auto-refresh:** Set `Merchello:ProductFeeds:AutoRefreshEnabled` to `false`.
 - **Disable UCP key rotation:** Set `Merchello:Protocols:Ucp:SigningKeyRotationDays` to `0` (or negative).
-- **Abandoned checkout binding:** [`MerchelloBuilderExtensions.Configuration.cs`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello/DependencyInjection/MerchelloBuilderExtensions.Configuration.cs) binds `Merchello:AbandonedCheckout` and also honors legacy `Merchello:Checkout:AbandonedCart`.
+- **Pre-DB bootstrap:** `Merchello:AbandonedCheckout` (with legacy `Merchello:Checkout:AbandonedCart` fallback) and `Merchello:Invoices:Reminders` in `appsettings.json` only bootstrap initial defaults before Backoffice settings are saved; `StoreConfigurationHealthCheck` warns if merchant keys remain in `appsettings.json` afterward.
 
 ## Monitoring & Runtime Behavior
 

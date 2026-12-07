@@ -4,20 +4,20 @@ description: Implement IExchangeRateProvider to supply custom or real-time curre
 
 # Creating Custom Exchange Rate Providers
 
-Exchange rate providers supply currency quotes for Merchello's multi-currency storefront and invoicing. There is no base class — implement [`IExchangeRateProvider`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/ExchangeRates/Providers/Interfaces/IExchangeRateProvider.cs) directly (`Metadata`, `GetConfigurationFieldsAsync()`, `ConfigureAsync()`, `GetRatesAsync()`, `GetRateAsync()`).
+Exchange rate providers supply currency quotes for Merchello's multi-currency storefront and invoicing. There is no base class; implement [`IExchangeRateProvider`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/ExchangeRates/Providers/Interfaces/IExchangeRateProvider.cs) directly (`Metadata`, `GetConfigurationFieldsAsync()`, `ConfigureAsync()`, `GetRatesAsync()`, `GetRateAsync()`).
 
 Only one exchange rate provider is active at a time, managed by `IExchangeRateProviderManager` (`GetProvidersAsync`, `GetActiveProviderAsync`, `SetActiveProviderAsync`, `SaveProviderSettingsAsync`) under **Merchello > Providers > Exchange Rates**.
 
 ## How Multi-Currency Uses Your Quotes
 
-- **Basket amounts stay in store currency** — changing the storefront display currency never mutates stored basket totals.
+- **Basket amounts stay in store currency:** changing the storefront display currency never mutates stored basket totals.
 - **Return honest directional quotes:**
   - `GetRatesAsync(baseCurrency)` returns `1 baseCurrency = X targetCurrency` (e.g., Base `USD` → `GBP: 0.79` means 1 USD = 0.79 GBP).
   - `GetRateAsync(fromCurrency, toCurrency)` returns `1 fromCurrency = X toCurrency` (return `1m` when equal).
 - **Direction & rate locking are handled by Merchello:** `ExchangeRateCache` fetches `GetRatesAsync(storeCurrencyCode)` and derives both directions and cross-rates automatically:
   - **Display** (`StorefrontDisplayContext.ExchangeRate`, store-to-presentment, e.g., `0.80`): `storeAmount * displayRate`.
   - **Invoice creation** (`Invoice.PricingExchangeRate`, locked presentment-to-store, e.g., `1.25` for 1 GBP = 1.25 USD, with `PricingExchangeRateSource` and `PricingExchangeRateTimestampUtc`): `storeAmount / pricingRate` for presentment totals, `presentmentAmount * pricingRate` for `*InStoreCurrency` reporting fields.
-- **Caching & refresh:** `ExchangeRateCache` caches snapshots under `merchello:exchange-rates:{STORE_CURRENCY}` (tag `merchello-exchange-rates`, `Merchello:ExchangeRates:CacheTtlMinutes`, default `60`), persists the last good snapshot in `ExchangeRateProviderSetting.LastRatesJson` as a fallback, and `ExchangeRateRefreshJob` refreshes on `Merchello:ExchangeRates:RefreshIntervalMinutes` (default `60`). Do not add in-process caching inside your provider — return fresh rates with an accurate `TimestampUtc`, and return a failed `ExchangeRateResult` instead of throwing so fallbacks work cleanly.
+- **Caching & refresh:** `ExchangeRateCache` caches snapshots under `merchello:exchange-rates:{STORE_CURRENCY}` (tag `merchello-exchange-rates`, `Merchello:ExchangeRates:CacheTtlMinutes`, default `60`), persists the last good snapshot in `ExchangeRateProviderSetting.LastRatesJson` as a fallback, and `ExchangeRateRefreshJob` refreshes on `Merchello:ExchangeRates:RefreshIntervalMinutes` (default `60`). Do not add in-process caching inside your provider; return fresh rates with an accurate `TimestampUtc`, and return a failed `ExchangeRateResult` instead of throwing so fallbacks work cleanly.
 
 ## Complete Example
 

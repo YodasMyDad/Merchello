@@ -4,6 +4,7 @@ using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using Merchello.Core.Settings.Services.Interfaces;
 using Merchello.Core.Shared.Providers;
 using Merchello.Core.Shared.Services.Interfaces;
 using Merchello.Core.Tax.Providers.Models;
@@ -18,7 +19,8 @@ namespace Merchello.Core.Tax.Providers.BuiltIn;
 public class TaxJarTaxProvider(
     ICurrencyService currencyService,
     IHttpClientFactory? httpClientFactory = null,
-    ILogger<TaxJarTaxProvider>? logger = null) : TaxProviderBase, IDisposable
+    ILogger<TaxJarTaxProvider>? logger = null,
+    IMerchelloStoreSettingsService? storeSettingsService = null) : TaxProviderBase, IDisposable
 {
     private const string HttpClientName = "TaxJar";
     private const string ProductionBaseUrl = "https://api.taxjar.com/v2/";
@@ -72,10 +74,20 @@ public class TaxJarTaxProvider(
     );
 
     /// <inheritdoc />
-    public override ValueTask<IEnumerable<ProviderConfigurationField>> GetConfigurationFieldsAsync(
+    public override async ValueTask<IEnumerable<ProviderConfigurationField>> GetConfigurationFieldsAsync(
         CancellationToken cancellationToken = default)
     {
-        return ValueTask.FromResult<IEnumerable<ProviderConfigurationField>>(
+        var defaultOriginCountry = Constants.FallbackCountryCode;
+        if (storeSettingsService != null)
+        {
+            var runtime = await storeSettingsService.GetRuntimeSettingsAsync(cancellationToken);
+            if (!string.IsNullOrWhiteSpace(runtime.Merchello.DefaultShippingCountry))
+            {
+                defaultOriginCountry = runtime.Merchello.DefaultShippingCountry.Trim().ToUpperInvariant();
+            }
+        }
+
+        return
         [
             new ProviderConfigurationField
             {
@@ -107,8 +119,8 @@ public class TaxJarTaxProvider(
                 Description = "Two-letter ISO country code for your ship-from location (e.g., US)",
                 FieldType = ConfigurationFieldType.Text,
                 IsRequired = true,
-                DefaultValue = "US",
-                Placeholder = "US"
+                DefaultValue = defaultOriginCountry,
+                Placeholder = defaultOriginCountry
             },
             new ProviderConfigurationField
             {
@@ -173,7 +185,7 @@ public class TaxJarTaxProvider(
                 IsRequired = false,
                 DefaultValue = "false"
             }
-        ]);
+        ];
     }
 
     /// <inheritdoc />

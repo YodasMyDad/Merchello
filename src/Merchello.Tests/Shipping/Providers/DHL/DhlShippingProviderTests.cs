@@ -97,7 +97,8 @@ public class DhlShippingProviderTests
         }
 
         var apiKey = fields.Single(f => f.Key == "apiKey");
-        apiKey.FieldType.ShouldBe(ConfigurationFieldType.Text);
+        apiKey.FieldType.ShouldBe(ConfigurationFieldType.Password);
+        apiKey.IsSensitive.ShouldBeTrue();
         apiKey.IsRequired.ShouldBeTrue();
 
         var apiSecret = fields.Single(f => f.Key == "apiSecret");

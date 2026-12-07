@@ -2,6 +2,7 @@ using System.Collections.Concurrent;
 using System.Text.RegularExpressions;
 using Merchello.Core.Caching.Extensions;
 using Merchello.Core.Caching.Models;
+using Merchello.Core.Caching.Refreshers;
 using Merchello.Core.Caching.Services.Interfaces;
 using Microsoft.Extensions.Options;
 using Umbraco.Cms.Core.Cache;
@@ -132,8 +133,15 @@ public class CacheService(
             RemoveKeyMappings(key);
         }
 
-        // Backward-compatible fallback for legacy key schemes that treated tags as prefixes.
+        // Backward-compatible fallback for legacy key schemes that treated tags as prefixes,
+        // plus explicit prefix mapping for tags whose key prefix differs from the tag name.
         appCaches.RuntimeCache.ClearByRegex($"^{Regex.Escape(normalizedTag)}");
+        var mappedPrefix = MerchelloCacheRefresher.ResolvePrefixForTag(normalizedTag);
+        if (mappedPrefix != null)
+        {
+            appCaches.RuntimeCache.ClearByRegex($"^{Regex.Escape(mappedPrefix)}");
+        }
+
         TryBroadcastTagClear(normalizedTag, keysToRemove.Count > 0 ? keysToRemove.ToArray() : null);
         return Task.CompletedTask;
     }

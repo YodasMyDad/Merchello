@@ -46,14 +46,14 @@ public class MerchelloStoreDbMapping : IEntityTypeConfiguration<MerchelloStore>
             .HasMaxLength(20)
             .HasDefaultValue("INV-");
 
-        builder.Property(x => x.DisplayPricesIncTax).HasDefaultValue(true);
-        builder.Property(x => x.ShowStockLevels).HasDefaultValue(true);
+        builder.Property(x => x.DisplayPricesIncTax).HasDefaultValue(false);
+        builder.Property(x => x.ShowStockLevels).HasDefaultValue(false);
         builder.Property(x => x.LowStockThreshold).HasDefaultValue(5);
 
         builder.Property(x => x.StoreName)
             .IsRequired()
             .HasMaxLength(200)
-            .HasDefaultValue("Acme Store");
+            .HasDefaultValue("");
 
         builder.Property(x => x.StoreEmail).HasMaxLength(254);
         builder.Property(x => x.StorePhone).HasMaxLength(50);
@@ -61,7 +61,7 @@ public class MerchelloStoreDbMapping : IEntityTypeConfiguration<MerchelloStore>
         builder.Property(x => x.StoreAddress)
             .IsRequired()
             .HasMaxLength(2000)
-            .HasDefaultValue("123 Commerce Street\nNew York, NY 10001\nUnited States");
+            .HasDefaultValue("");
         builder.Property(x => x.Ucp)
             .HasColumnName("UcpJson")
             .ToJsonConversion(null);

@@ -30,7 +30,7 @@ public class ResultMessage
 public enum ResultMessageType { Success, Warning, Error }
 ```
 
-- **`Success` is computed** — `true` whenever `Messages` contains zero `ResultMessageType.Error` items.
+- **`Success` is computed:** `true` whenever `Messages` contains zero `ResultMessageType.Error` items.
 - **`ResultObject`** holds the created/updated entity on success, or `null` on failure.
 - **`Messages`** can carry errors, warnings, and success messages together.
 

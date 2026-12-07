@@ -13,12 +13,12 @@ Merchello uses separate migration assemblies per provider sharing one `Merchello
 | `Merchello.Core.SqlServer` | `SqlServerDbContextFactory`, `SqlServerMigrationProvider`, `SqlServerMigrationProviderSetup`, `EFCoreSqlServerComposer`, `Migrations/` | `Microsoft.Data.SqlClient` |
 
 ### Runtime Registration & Startup Migration
-1. `Startup.AddMerchello()` registers `MerchelloDbContext` via `AddUmbracoDbContext` + `options.UseUmbracoDatabaseProvider(serviceProvider)` (auto-detects Umbraco's configured provider and ignores `SqlServerEventId.SavepointsDisabledBecauseOfMARS` and `RelationalEventId.MultipleCollectionIncludeWarning`).
+1. `MerchelloBuilderExtensions.Configuration.cs` (called from `Startup.AddMerchello()`) registers `MerchelloDbContext` via `AddUmbracoDbContext(..., shareUmbracoConnection: true)` + `options.UseUmbracoDatabaseProvider(serviceProvider)` (auto-detects Umbraco's configured provider and ignores `SqlServerEventId.SavepointsDisabledBecauseOfMARS` and `RelationalEventId.MultipleCollectionIncludeWarning`).
 2. `Merchello.csproj` references both `Merchello.Core.Sqlite` and `Merchello.Core.SqlServer` so their `IComposer` implementations auto-register `IMerchelloMigrationProvider`.
 3. `RunMerchMigration` (`INotificationAsyncHandler<UmbracoApplicationStartedNotification>`) skips unless `IRuntimeState.Level == RuntimeLevel.Run`, matches `ConnectionStrings.ProviderName` to an `IMerchelloMigrationProvider`, and executes `MigrateAsync(ct)` with the provider's `MigrationsAssembly`.
 
 ### Adding Migrations
-Always use `.\scripts\add-migration.ps1` (generates matching SQLite and SQL Server migrations using each provider project as both `--project` and `--startup-project`). Never create migrations manually or for only one provider.
+Always use `.\scripts\add-migration.ps1` (generates matching SQLite and SQL Server migrations using each provider project as both `--project` and `--startup-project`). Never create migrations manually or for only one provider. Each provider currently carries 7 migrations (latest: `UnifyStoreSettingsDefaults`, aligning `merchelloStores` defaults `StoreName=""`, `StoreAddress=""`, `DisplayPricesIncTax=false`, `ShowStockLevels=false`).
 
 ## 2. Data Access & Transaction Rules (`EFCoreScope`)
 
@@ -36,8 +36,8 @@ scope.Complete();
 ```
 
 **Critical pitfalls:**
-- **No nested transactions:** Never call `db.Database.BeginTransactionAsync()` inside `ExecuteWithContextAsync()` — `EFCoreScope` already owns a transaction (`InvalidOperationException: The connection is already in a transaction`). Use unique constraints + `DbUpdateException` handling for concurrency.
-- **No SQLite projection `Min()`/`Max()`:** SQLite fails EF translation (`no such function: ef_min`). Select placeholders, load minimal columns, group/aggregate in memory, and patch DTOs (reference: `ProductService.QueryProductListAsync()`).
+- **No nested transactions:** Never call `db.Database.BeginTransactionAsync()` inside `ExecuteWithContextAsync()`; `EFCoreScope` already owns a transaction (`InvalidOperationException: The connection is already in a transaction`). Use unique constraints + `DbUpdateException` handling for concurrency.
+- **No SQLite projection `Min()`/`Max()`:** SQLite fails EF translation (`no such function: ef_min`). Select placeholders, load minimal columns, group/aggregate in memory, and patch DTOs (reference: `ProductService.QueryProductsSummary()`).
 - **`JsonElement` unwrapping:** Always call `.UnwrapJsonElement()` on `Dictionary<string, object>` / `ExtendedData` entries before `Convert.*` or `.ToString()`.
 
 ## 3. Background Jobs & SQLite Lock Handling (`HostedServiceRuntimeGate`)

@@ -5,6 +5,7 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
     <GeneratePackageOnBuild>true</GeneratePackageOnBuild>
+    <Product>Merchello AI</Product>
     <PackageId>Umbraco.Community.Merchello.AI</PackageId>
     <Title>Merchello AI</Title>
     <Description>Native Umbraco.AI integration for Merchello ecommerce on Umbraco v17+. Provides backend entity adapters, permission-gated read-only commerce tools, tool scopes, and a Merchello commerce knowledge set for Prompts and Copilot.</Description>

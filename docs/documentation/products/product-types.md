@@ -46,7 +46,7 @@ var selectedTypes = await productTypeService.GetProductTypesByIds([typeId1, type
 
 ## Querying Products by Type
 
-Filter by `ProductTypeKey` or `ProductTypeKeys` in `ProductQueryParameters`:
+Filter by `ProductTypeKey`, `ProductTypeKeys`, or `ProductTypeAlias` in `ProductQueryParameters`:
 
 ```csharp
 var singleType = await productService.QueryProducts(new ProductQueryParameters
@@ -58,9 +58,12 @@ var multipleTypes = await productService.QueryProducts(new ProductQueryParameter
 {
     ProductTypeKeys = [typeId1, typeId2]
 });
-```
 
-> **Note:** Although `ProductQueryParameters` defines a `ProductTypeAlias` property, `IProductService.QueryProducts()` currently evaluates only `ProductTypeKey` and `ProductTypeKeys`. To filter starting from an alias, look up the matching ID from `IProductTypeService.GetProductTypes()` first.
+var byAlias = await productService.QueryProducts(new ProductQueryParameters
+{
+    ProductTypeAlias = "digital-product"
+});
+```
 
 ## Next Steps
 

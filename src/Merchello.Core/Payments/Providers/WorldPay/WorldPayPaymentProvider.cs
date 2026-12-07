@@ -5,6 +5,7 @@ using System.Text.Json;
 using Merchello.Core.Payments.Models;
 using Merchello.Core.Payments.Providers.WorldPay.Models;
 using Merchello.Core.Payments.Services.Parameters;
+using Merchello.Core.Settings.Services.Interfaces;
 using Merchello.Core.Shared.Models;
 using Merchello.Core.Shared.Providers;
 using Merchello.Core.Shared.Services.Interfaces;
@@ -32,7 +33,8 @@ public class WorldPayPaymentProvider(
     ILogger<WorldPayPaymentProvider> logger,
     ICurrencyService? currencyService = null,
     IHttpClientFactory? httpClientFactory = null,
-    IOptions<MerchelloSettings>? merchelloSettings = null) : PaymentProviderBase
+    IOptions<MerchelloSettings>? merchelloSettings = null,
+    IMerchelloStoreSettingsService? storeSettingsService = null) : PaymentProviderBase
 {
     private static readonly Lazy<HttpClient> FallbackHttpClient = new(() => new HttpClient
     {
@@ -1449,7 +1451,7 @@ public class WorldPayPaymentProvider(
             return configured.Trim().ToUpperInvariant();
         }
 
-        var storeCountry = merchelloSettings?.Value.DefaultShippingCountry;
+        var storeCountry = GetEffectiveMerchelloSettings()?.DefaultShippingCountry;
         return !string.IsNullOrWhiteSpace(storeCountry)
             ? storeCountry.Trim().ToUpperInvariant()
             : "GB";
@@ -1471,7 +1473,7 @@ public class WorldPayPaymentProvider(
             return candidate.Trim().TrimEnd('/');
         }
 
-        var websiteUrl = merchelloSettings?.Value.Store?.WebsiteUrl;
+        var websiteUrl = GetEffectiveMerchelloSettings()?.Store?.WebsiteUrl;
         if (!string.IsNullOrWhiteSpace(websiteUrl) &&
             Uri.TryCreate(websiteUrl, UriKind.Absolute, out var storeUri) &&
             !string.IsNullOrWhiteSpace(storeUri.Host))
@@ -1480,6 +1482,23 @@ public class WorldPayPaymentProvider(
         }
 
         return null;
+    }
+
+    private MerchelloSettings? GetEffectiveMerchelloSettings()
+    {
+        if (storeSettingsService != null)
+        {
+            try
+            {
+                return storeSettingsService.GetRuntimeSettings().Merchello;
+            }
+            catch (Exception ex)
+            {
+                logger.LogDebug(ex, "Failed to resolve runtime store settings in WorldPayPaymentProvider; falling back to appsettings.");
+            }
+        }
+
+        return merchelloSettings?.Value;
     }
 
     private static bool VerifyWebhookAuthentication(

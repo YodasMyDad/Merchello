@@ -24,6 +24,7 @@ using Merchello.Core.Suppliers.Factories;
 using Merchello.Core.Suppliers.Services;
 using Merchello.Core.Tax.Providers;
 using Merchello.Core.Tax.Providers.Interfaces;
+using Merchello.Core.Tax.Providers.Models;
 using Merchello.Core.Warehouses.Models;
 using Merchello.Core.Warehouses.Services.Interfaces;
 using Merchello.Tests.TestInfrastructure;
@@ -399,6 +400,90 @@ public class StoreSetupServiceTests
         var status = await _setupService.GetSetupStatusAsync(CancellationToken.None);
         status.SetupCompleted.ShouldBeTrue();
         status.GettingStartedDismissed.ShouldBeTrue();
+    }
+
+    [Fact]
+    public async Task CompleteSetupAsync_OnRerun_PreservesStockDisplayLowStockThresholdAndManualShippingTaxGroup()
+    {
+        // Pre-save Backoffice store settings customized by merchant
+        await _storeSettingsService.SaveStoreConfigurationAsync(new StoreConfigurationDto
+        {
+            Store = new StoreConfigurationStorePanelDto
+            {
+                Name = "Existing Merchant",
+                StoreCurrencyCode = "GBP",
+                DefaultShippingCountry = "GB",
+                DisplayPricesIncTax = true,
+                ShowStockLevels = true,
+                LowStockThreshold = 14,
+                InvoiceNumberPrefix = "ORD-"
+            }
+        }, CancellationToken.None);
+
+        // Existing manual tax provider has a custom shippingTaxGroupId configured
+        var existingManualSettings = new Dictionary<string, string>
+        {
+            ["isShippingTaxable"] = "true",
+            ["shippingTaxGroupId"] = Guid.NewGuid().ToString()
+        };
+        var settingsJson = System.Text.Json.JsonSerializer.Serialize(existingManualSettings);
+        var manualProviderSetting = new Merchello.Core.Tax.Models.TaxProviderSetting
+        {
+            ProviderKey = "manual",
+            DisplayName = "Manual Tax",
+            IsEnabled = true,
+            SettingsJson = settingsJson
+        };
+        var mockTaxProvider = new Mock<ITaxProvider>();
+        mockTaxProvider.SetupGet(p => p.Metadata).Returns(new TaxProviderMetadata(
+            Alias: "manual",
+            DisplayName: "Manual Tax",
+            Icon: null,
+            Description: null,
+            SupportsRealTimeCalculation: false,
+            RequiresApiCredentials: false));
+        _taxProviderManagerMock
+            .Setup(x => x.GetActiveProviderAsync(It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new RegisteredTaxProvider(
+                mockTaxProvider.Object,
+                manualProviderSetting,
+                new TaxProviderConfiguration(settingsJson)));
+
+        var statusBefore = await _setupService.GetSetupStatusAsync(CancellationToken.None);
+        statusBefore.IsShippingTaxable.ShouldBe(true);
+
+        Dictionary<string, string>? savedTaxSettings = null;
+        _taxProviderManagerMock
+            .Setup(x => x.SaveProviderSettingsAsync("manual", It.IsAny<Dictionary<string, string>>(), It.IsAny<CancellationToken>()))
+            .Callback<string, Dictionary<string, string>, CancellationToken>((_, d, _) => savedTaxSettings = d)
+            .ReturnsAsync(true);
+
+        var rerunResult = await _setupService.CompleteSetupAsync(new CompleteStoreSetupDto
+        {
+            StoreMode = "simple",
+            StoreName = "Updated Merchant",
+            StoreCurrencyCode = "GBP",
+            DefaultShippingCountry = "GB",
+            DisplayPricesIncTax = true,
+            ConfigureTax = true,
+            TaxGroupName = "Standard VAT",
+            TaxRate = 20m,
+            IsShippingTaxable = false,
+            ShipFromCountryCode = "GB"
+        }, CancellationToken.None);
+
+        rerunResult.Success.ShouldBeTrue();
+
+        var runtime = await _storeSettingsService.GetRuntimeSettingsAsync(CancellationToken.None);
+        runtime.Merchello.ShowStockLevels.ShouldBeTrue();
+        runtime.Merchello.LowStockThreshold.ShouldBe(14);
+        runtime.Merchello.InvoiceNumberPrefix.ShouldBe("ORD-");
+        // Country-code-only ship-from input must NOT be persisted as a bare StoreAddress ("GB")
+        runtime.Merchello.Store.Address.ShouldBeEmpty();
+
+        savedTaxSettings.ShouldNotBeNull();
+        savedTaxSettings!["isShippingTaxable"].ShouldBe("false");
+        savedTaxSettings["shippingTaxGroupId"].ShouldBe(existingManualSettings["shippingTaxGroupId"]);
     }
 
     private static IOptionsMonitor<T> CreateOptionsMonitor<T>(T value) where T : class

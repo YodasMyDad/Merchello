@@ -3,11 +3,11 @@ using Merchello.Core.DigitalProducts.Dtos;
 using Merchello.Core.DigitalProducts.Services.Interfaces;
 using Merchello.Core.DigitalProducts.Services.Parameters;
 using Merchello.Core.Accounting.Services.Interfaces;
-using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.RateLimiting;
+using Umbraco.Cms.Api.Common.Attributes;
 using Umbraco.Cms.Core.Security;
 using Umbraco.Cms.Core.Services;
 
@@ -15,9 +15,13 @@ namespace Merchello.Controllers;
 
 /// <summary>
 /// API controller for secure digital product downloads.
+/// Enforces Umbraco member authentication explicitly so headless/SPA clients receive 401 JSON
+/// rather than an HTML login redirect.
 /// </summary>
 [ApiController]
 [Route("api/merchello/downloads")]
+[ApiExplorerSettings(GroupName = Core.Constants.StorefrontApiName)]
+[MapToApi(Core.Constants.StorefrontApiName)]
 public class DownloadsController(
     IDigitalProductService digitalProductService,
     IMediaService mediaService,
@@ -28,23 +32,22 @@ public class DownloadsController(
 {
     /// <summary>
     /// Downloads a file using a secure token.
-    /// Rate limited to prevent abuse.
+    /// Rate limited to prevent abuse. Requires an authenticated member who owns the download link.
     /// </summary>
     [HttpGet("{token}")]
-    [Authorize]
     [EnableRateLimiting("downloads")]
     public async Task<IActionResult> Download(string token, CancellationToken ct)
     {
         var member = await memberManager.GetCurrentMemberAsync();
         if (member == null)
         {
-            return Unauthorized();
+            return Unauthorized(new { error = "Please sign in to access your downloads." });
         }
 
         var customer = await customerService.GetByMemberKeyAsync(member.Key, ct);
         if (customer == null)
         {
-            return Unauthorized();
+            return Unauthorized(new { error = "Please sign in to access your downloads." });
         }
 
         var customerId = customer.Id;
@@ -184,13 +187,12 @@ public class DownloadsController(
     /// Gets all download links for the current authenticated customer.
     /// </summary>
     [HttpGet("customer")]
-    [Authorize]
     public async Task<IActionResult> GetCustomerDownloads([FromQuery] bool includeExpired = false, CancellationToken ct = default)
     {
         var member = await memberManager.GetCurrentMemberAsync();
         if (member == null)
         {
-            return Unauthorized();
+            return Unauthorized(new { error = "Please sign in to access your downloads." });
         }
 
         var customer = await customerService.GetByMemberKeyAsync(member.Key, ct);
@@ -215,14 +217,13 @@ public class DownloadsController(
     /// Requires authentication - verifies the customer owns the invoice.
     /// </summary>
     [HttpGet("invoice/{invoiceId:guid}")]
-    [Authorize]
     public async Task<IActionResult> GetInvoiceDownloads(Guid invoiceId, CancellationToken ct)
     {
         // Verify user is authenticated
         var member = await memberManager.GetCurrentMemberAsync();
         if (member == null)
         {
-            return Unauthorized();
+            return Unauthorized(new { error = "Please sign in to access your downloads." });
         }
 
         var customer = await customerService.GetByMemberKeyAsync(member.Key, ct);

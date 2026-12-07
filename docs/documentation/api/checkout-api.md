@@ -39,7 +39,13 @@ Every custom or headless checkout follows the same sequence (pass `credentials: 
      20 (Widget)       -> Load javaScriptSdkUrl + adapterUrl, render provider widget/button
                           (may call POST /{providerAlias}/create-order & capture-order or /process-payment).
      30 (DirectForm)   -> Render session.formFields inline and submit via POST /process-direct-payment.
-     (Saved method)    -> Skip POST /pay adapter flow and call POST /process-saved-payment (member auth).
+     (Saved method)    -> Call POST /process-saved-payment directly (member auth; invoiceId is optional,
+                          Merchello creates or reuses the unpaid invoice automatically).
+
+5. Post-purchase & order confirmation
+     If response.hasPostPurchaseOffers is true:
+       GET/POST /post-purchase/{invoiceId}/* (optional one-click upsells)
+     GET /confirmation/{invoiceId} (receipt, display totals, downloads, confirmation upsells)
 ```
 
 ---
@@ -95,9 +101,9 @@ Current basket with store-currency and display-currency totals (`CheckoutBasketD
 | Method | Route | Response | Notes |
 | --- | --- | --- | --- |
 | `GET` | `/shipping/countries` | `CountryDto[]` (`code`, `name`) | Filtered by warehouse service regions |
-| `GET` | `/shipping/regions/{countryCode}` | `RegionDto[]` (`regionCode`, `name`) | Filtered by warehouse service regions |
+| `GET` | `/shipping/regions/{countryCode}` | `RegionDto[]` (`countryCode`, `regionCode`, `name`) | Filtered by warehouse service regions |
 | `GET` | `/billing/countries` | `CountryDto[]` | All countries (unrestricted) |
-| `GET` | `/billing/regions/{countryCode}` | `RegionDto[]` | All regions for country |
+| `GET` | `/billing/regions/{countryCode}` | `RegionDto[]` (`countryCode`, `regionCode`, `name`) | All regions for country |
 
 ---
 
@@ -166,7 +172,7 @@ Recommended entry point for single-page and express checkouts. Sets shipping cou
 }
 ```
 
-**Response (`200` — `InitializeCheckoutResponseDto`):**
+**Response (`200`; `InitializeCheckoutResponseDto`):**
 
 ```json
 {
@@ -237,7 +243,7 @@ Returns `200` with updated `basket` and `shippingGroups`, `400` if no basket exi
 Apply a promotional code. Rate-limited to **5 attempts/minute per basket** (`429 Too Many Requests`).
 
 **Request:** `{ "code": "SUMMER20" }`  
-**Response (`200` — `ApplyDiscountResponseDto`):**
+**Response (`200`; `ApplyDiscountResponseDto`):**
 
 ```json
 {
@@ -262,8 +268,8 @@ Remove a promotional discount (`discountId`: Guid). Returns `200` (`ApplyDiscoun
 
 Render policy HTML (keys are sanitized to letters only):
 
-- `terms` / `privacy` — rendered from DB-backed store policy settings
-- Any other key — resolves logical view `Checkout/{Key}` (PascalCase), checking `~/Views/Checkout/{Key}.cshtml` first before falling back to `~/App_Plugins/Merchello/Views/Checkout/{Key}.cshtml` (internal checkout flow views such as `Singlepage`, `Confirmation`, `Layout`, etc. are blocked)
+- `terms` / `privacy`: rendered from DB-backed store policy settings
+- Any other key: resolves logical view `Checkout/{Key}` (PascalCase), checking `~/Views/Checkout/{Key}.cshtml` first before falling back to `~/App_Plugins/Merchello/Views/Checkout/{Key}.cshtml` (internal checkout flow views such as `Singlepage`, `Confirmation`, `Layout`, etc. are blocked)
 
 **Response (`200`):** `{ "success": true, "html": "<p>...</p>" }` (or `{ "success": false, "message": "..." }`).
 
@@ -277,7 +283,7 @@ Render policy HTML (keys are sanitized to letters only):
 | `POST` | `/credit-check` | `{ "email" }` | None | Checks Purchase Order credit limit. Returns `{ "hasCreditLimit", "creditLimitExceeded" }`; returns both `false` when anonymous or email does not match signed-in member |
 | `POST` | `/validate-password` | `{ "password" }` | None | Validates against Umbraco password policy → `{ "isValid", "errors": [] }` |
 | `POST` | `/sign-in` | `{ "email", "password" }` | 30 req / 5 min / IP **and** 10 req / 5 min / IP+email (`429`) | Signs in member, links customer record, and merges guest basket → `SignInResultDto` |
-| `POST` | `/sign-out` | — | None | Signs out current member and clears `Merchello.ConfirmationToken` → `{ "success": true }` |
+| `POST` | `/sign-out` | - | None | Signs out current member and clears `Merchello.ConfirmationToken` → `{ "success": true }` |
 | `POST` | `/forgot-password` | `{ "email", "resetBaseUrl"? }` | 5 req / 15 min / IP | Always returns `200` (even when rate-limited) to prevent email enumeration |
 | `POST` | `/validate-reset-token` | `{ "email", "token" }` | 10 req / min / IP (`429`) | Validates reset token → `{ "isValid", "errorMessage" }` |
 | `POST` | `/reset-password` | `{ "email", "token", "newPassword" }` | 10 req / min / IP (`429`) | Completes reset (`400` if any field is empty) → `ResetPasswordResultDto` |
@@ -342,7 +348,7 @@ Create a payment session. `POST /pay` creates the invoice from the basket first;
 }
 ```
 
-**Response (`200` — `PaymentSessionResultDto`):**
+**Response (`200`; `PaymentSessionResultDto`):**
 
 ```json
 {
@@ -382,7 +388,7 @@ Complete a client-tokenized payment (e.g., Stripe Elements `cards-elements` / `c
 }
 ```
 
-**Response (`200` — `ProcessPaymentResultDto`):**
+**Response (`200`; `ProcessPaymentResultDto`):**
 
 ```json
 {
@@ -391,33 +397,45 @@ Complete a client-tokenized payment (e.g., Stripe Elements `cards-elements` / `c
   "paymentId": "...",
   "transactionId": "pi_...",
   "redirectUrl": "/checkout/confirmation/...",
+  "hasPostPurchaseOffers": false,
   "paymentMethodSaved": false
 }
 ```
 
 ### POST `/process-direct-payment`
 
-Process a `DirectForm` payment (e.g., Purchase Order or manual payment) using `ProcessDirectPaymentDto` (`invoiceId` optional, `providerAlias`, `methodAlias`, `formData`). Returns `ProcessPaymentResultDto`.
+Process a `DirectForm` payment (e.g., Purchase Order or manual payment) using `ProcessDirectPaymentDto` (`invoiceId` optional, `providerAlias`, `methodAlias`, `formData`). Returns `ProcessPaymentResultDto` (including `hasPostPurchaseOffers`).
 
 ### POST `/process-saved-payment`
 
 Charge a vaulted payment method (requires Umbraco member authentication; returns `401` if unauthenticated, `404` if method/invoice not found).
 
+`invoiceId` is **optional**: omit it (or pass `null`) to let Merchello validate the active basket, checkout session addresses/shipping, and stock, then create or reuse the unpaid invoice automatically in a single call.
+
 **Request (`ProcessSavedPaymentMethodDto`):**
 
 ```json
 {
-  "invoiceId": "...",
+  "invoiceId": null,
   "savedPaymentMethodId": "...",
   "idempotencyKey": "unique-key-123"
 }
 ```
 
-Returns `ProcessPaymentResultDto`.
+Returns `ProcessPaymentResultDto` (including `invoiceId`, `paymentId`, and `hasPostPurchaseOffers`).
 
 ### GET `/return` and GET `/cancel`
 
-Handle provider redirect callbacks (`PaymentReturnQueryDto` query parameters: `invoiceId`, `transactionId`, `sessionId`, `provider`). Return `PaymentReturnResultDto` (`success`, `message`, `invoiceId`, `paymentId`).
+Handle provider redirect callbacks (`PaymentReturnQueryDto` query parameters: `invoiceId`, `transactionId`, `sessionId`, `provider`). Return `PaymentReturnResultDto` (`success`, `message`, `invoiceId`, `paymentId`, `redirectUrl`, `hasPostPurchaseOffers`).
+
+### GET `/confirmation/{invoiceId}`
+
+Returns the full order confirmation payload (`OrderConfirmationDto`) for headless/SPA receipt pages, including display-currency totals, `currencyDecimalPlaces`, tax-inclusive display fields, shipping groups, instant digital `downloads`, and `confirmationUpsells`.
+
+- **Security:** Sets `Cache-Control: no-store`. Authorizes access via either the Data Protection-signed `Merchello.ConfirmationToken` cookie issued at payment completion **or** an authenticated Umbraco member matching `invoice.CustomerId`. If a member is signed in and does **not** own the invoice, access is denied even with a cookie (`403 Forbidden`).
+- **Basket cleanup:** Defensively deletes `MerchBasketId` only when the browser's cookie matches `invoice.BasketId`.
+
+**Responses:** `200 OK` (`OrderConfirmationDto`), `403 Forbidden`, or `404 Not Found`.
 
 ---
 
@@ -428,10 +446,10 @@ Handle provider redirect callbacks (`PaymentReturnQueryDto` query parameters: `i
 | `GET` | `/express-methods` | Enabled express checkout methods (`ExpressCheckoutMethodDto[]`, e.g., Apple Pay, Google Pay, PayPal) |
 | `GET` | `/express-config` | Frontend SDK initialization config (`ExpressCheckoutConfigDto`) |
 | `POST` | `/express/quote` | Quote shipping and totals for an express wallet address change (`ExpressQuoteRequestDto` → `ExpressQuoteResponseDto`) |
-| `POST` | `/express` | Process express checkout (`ExpressCheckoutRequestDto` → `ExpressCheckoutResponseDto`) |
-| `POST` | `/express-payment-intent` | Create a payment intent prior to express confirmation |
-| `POST` | `/{providerAlias}/create-order` | Create a widget order (e.g., PayPal Smart Buttons) |
-| `POST` | `/{providerAlias}/capture-order` | Capture an approved widget order |
+| `POST` | `/express` | Process express checkout (`ExpressCheckoutRequestDto` → `ExpressCheckoutResponseDto`, includes `hasPostPurchaseOffers`) |
+| `POST` | `/express-payment-intent` | Create a payment intent prior to express confirmation (supports optional SPA `returnUrl` / `cancelUrl`) |
+| `POST` | `/{providerAlias}/create-order` | Create a widget order (e.g., PayPal Smart Buttons / Shop Pay; supports optional `returnUrl` / `cancelUrl` and returns `orderId` + `invoiceId`) |
+| `POST` | `/{providerAlias}/capture-order` | Capture an approved widget order (`invoiceId` optional; falls back to active checkout session; returns `hasPostPurchaseOffers`) |
 | `POST` | `/worldpay/apple-pay-validate` | Validate a Worldpay Apple Pay merchant session |
 
 ---
@@ -451,7 +469,7 @@ Ingests batched client-side checkout log entries (`CheckoutLogBatchDto`) into se
 ## Post-Purchase Upsells
 
 **Base URL:** `/api/merchello/checkout/post-purchase`  
-**Authentication:** All endpoints require a valid `Merchello.ConfirmationToken` cookie matching `invoiceId` (and if signed in, the member must own the invoice). **`POST /{invoiceId}/add` additionally requires an authenticated Umbraco member who owns the invoice** — anonymous/guest requests return `403 Forbidden`.
+**Authentication:** All endpoints require a valid `Merchello.ConfirmationToken` cookie matching `invoiceId` (and if signed in, the member must own the invoice). **`POST /{invoiceId}/add` additionally requires an authenticated Umbraco member who owns the invoice**; anonymous/guest requests return `403 Forbidden`.
 
 ### GET `/{invoiceId}`
 

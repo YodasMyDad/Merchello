@@ -4,7 +4,7 @@ description: Integrate Merchello with Umbraco.AI for contextual Copilot tools, P
 
 # Umbraco.AI Integration
 
-Merchello integrates natively with [Umbraco.AI](https://github.com/umbraco/Umbraco.AI) on Umbraco v17+, so editors and merchants can use Umbraco's AI **Prompts**, **TipTap AI toolbar**, **Contextual Copilot**, and **Knowledge Sets** directly on Merchello products, orders, customer segments, discounts, emails, and upsells — using the exact same UX as native Umbraco CMS content.
+Merchello integrates natively with [Umbraco.AI](https://github.com/umbraco/Umbraco.AI) on Umbraco v17+, so editors and merchants can use Umbraco's AI **Prompts**, **TipTap AI toolbar**, **Contextual Copilot**, and **Knowledge Sets** directly on Merchello products, orders, customer segments, discounts, emails, and upsells, using the exact same UX as native Umbraco CMS content.
 
 ## Architecture Overview
 
@@ -36,18 +36,18 @@ dotnet add package Umbraco.AI.Prompt
 dotnet add package Umbraco.AI.Agent.Copilot
 ```
 
-No manual `Program.cs` wiring is needed — `MerchelloAIComposer` automatically registers backend entity adapters and authorization services, while Umbraco.AI discovers tools, tool scopes, and the knowledge set via `IDiscoverable`.
+No manual `Program.cs` wiring is needed; `MerchelloAIComposer` automatically registers backend entity adapters and authorization services, while Umbraco.AI discovers tools, tool scopes, and the knowledge set via `IDiscoverable`.
 
 ## Supported Entities & Capabilities
 
 | Entity | Entity Type Alias | Contextual Read | Staged AI Edits & Save | Prompt Subtypes |
 | --- | --- | --- | --- | --- |
 | Products | `merchello-products` | Yes (root, description, SEO, options, variants, Element Type properties) | Yes (including TipTap description & custom Element Type fields) | Yes (Merchello Product Types) |
-| Orders / Invoices | `merchello-orders` | Yes (totals, statuses, fulfillment orders, line items — no payment secrets) | Read-only | — |
-| Customer Segments | `merchello-customers` | Yes (criteria, member count, type) | Read-only | — |
-| Discounts | `merchello-discounts` | Yes (rules, schedule, limits) | Yes (name, description, code, value, feed name) | — |
-| Emails | `merchello-emails` | Yes (topic, template, stats) | Yes (name, subject expression, description) | — |
-| Upsells | `merchello-upsells` | Yes (rules, placement, status) | Yes (name, heading, message, description) | — |
+| Orders / Invoices | `merchello-orders` | Yes (totals, statuses, fulfillment orders, line items; no payment secrets) | Read-only | - |
+| Customer Segments | `merchello-customers` | Yes (criteria, member count, type) | Read-only | - |
+| Discounts | `merchello-discounts` | Yes (rules, schedule, limits) | Yes (name, description, code, value, feed name) | - |
+| Emails | `merchello-emails` | Yes (topic, template, stats) | Yes (name, subject expression, description) | - |
+| Upsells | `merchello-upsells` | Yes (rules, placement, status) | Yes (name, heading, message, description) | - |
 
 ## Built-in Copilot Tools & Tool Scopes
 
@@ -56,7 +56,7 @@ All Merchello tools are **read-only**, follow the `merchello_*` naming conventio
 | Scope ID | Tools |
 | --- | --- |
 | `merchello-analytics-read` | `merchello_get_store_overview`, `merchello_get_sales_analytics` |
-| `merchello-catalog-read` | `merchello_search_products`, `merchello_get_product`, `merchello_get_stock_alerts` |
+| `merchello-catalog-read` | `merchello_search_products`, `merchello_get_product`, `merchello_get_stock_alerts` *(falls back to Store `LowStockThreshold`, default `5`, when per-warehouse `ReorderPoint` is unset)* |
 | `merchello-orders-read` | `merchello_search_orders`, `merchello_get_order`, `merchello_get_abandoned_checkouts` |
 | `merchello-customers-read` | `merchello_search_customers`, `merchello_get_customer` |
 | `merchello-discounts-read` | `merchello_get_discounts` |

@@ -997,7 +997,10 @@ public class ProductService(
     /// <param name="parameters"></param>
     /// <param name="cancellationToken"></param>
     /// <returns></returns>
-    private static IQueryable<Product> BuildBaseProductQuery(MerchelloDbContext db, ProductQueryParameters parameters)
+    private static IQueryable<Product> BuildBaseProductQuery(
+        MerchelloDbContext db,
+        ProductQueryParameters parameters,
+        int effectiveLowStockThreshold)
     {
         IQueryable<Product> baseQuery = db.Products;
 
@@ -1010,6 +1013,15 @@ public class ProductService(
         if (productTypeKeys.Count > 0)
         {
             baseQuery = baseQuery.Where(x => productTypeKeys.Contains(x.ProductRoot.ProductTypeId));
+        }
+
+        if (!string.IsNullOrWhiteSpace(parameters.ProductTypeAlias))
+        {
+            var aliasLower = parameters.ProductTypeAlias.Trim().ToLower();
+            baseQuery = baseQuery.Where(x =>
+                x.ProductRoot.ProductType != null &&
+                x.ProductRoot.ProductType.Alias != null &&
+                x.ProductRoot.ProductType.Alias.ToLower() == aliasLower);
         }
 
         var productRootKeys = new HashSet<Guid>();
@@ -1074,7 +1086,7 @@ public class ProductService(
 
         if (parameters.StockStatusFilter != ProductStockStatusFilter.All)
         {
-            var threshold = parameters.LowStockThreshold;
+            var threshold = effectiveLowStockThreshold;
             baseQuery = parameters.StockStatusFilter switch
             {
                 ProductStockStatusFilter.InStock => baseQuery.Where(x =>
@@ -1140,11 +1152,15 @@ public class ProductService(
 
     public async Task<PaginatedList<Product>> QueryProducts(ProductQueryParameters parameters, CancellationToken cancellationToken = default)
     {
+        var effectiveLowStockThreshold = parameters.HasExplicitLowStockThreshold
+            ? parameters.LowStockThreshold
+            : await GetLowStockThresholdAsync(cancellationToken);
+
         using var scope = efCoreScopeProvider.CreateScope();
         var result = await scope.ExecuteWithContextAsync(async db =>
         {
             // Build a base query without Includes; apply Includes only when materializing items.
-            var baseQuery = BuildBaseProductQuery(db, parameters);
+            var baseQuery = BuildBaseProductQuery(db, parameters, effectiveLowStockThreshold);
 
             // Build the result query (collapsed to one variant per root when filters are applied)
             IQueryable<Product> resultQuery;
@@ -1353,11 +1369,15 @@ public class ProductService(
     /// </summary>
     public async Task<PaginatedList<ProductListItemDto>> QueryProductsSummary(ProductQueryParameters parameters, CancellationToken cancellationToken = default)
     {
+        var effectiveLowStockThreshold = parameters.HasExplicitLowStockThreshold
+            ? parameters.LowStockThreshold
+            : await GetLowStockThresholdAsync(cancellationToken);
+
         using var scope = efCoreScopeProvider.CreateScope();
         var result = await scope.ExecuteWithContextAsync(async db =>
         {
             // Build filtered base query (shared with QueryProducts)
-            var baseQuery = BuildBaseProductQuery(db, parameters);
+            var baseQuery = BuildBaseProductQuery(db, parameters, effectiveLowStockThreshold);
 
             // Only default variants for the list view; when variant-level filters are applied,
             // match product roots where ANY variant satisfies the filter and project the root's default variant

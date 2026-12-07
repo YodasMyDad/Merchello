@@ -10,6 +10,7 @@ import type {
 import {
   type ApplePayContactLike,
   extractApplePayCustomerData,
+  fetchWithTimeout,
   formatFixedSdkAmount,
   getCustomerContext,
   loadScript,
@@ -145,7 +146,7 @@ async function renderApplePay(
 
     session.onvalidatemerchant = async (event) => {
       try {
-        const res = await fetch("/api/merchello/checkout/worldpay/apple-pay-validate", {
+        const res = await fetchWithTimeout("/api/merchello/checkout/worldpay/apple-pay-validate", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({

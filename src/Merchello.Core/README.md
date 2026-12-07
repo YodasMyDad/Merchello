@@ -5,7 +5,7 @@ Core commerce domain library for **Merchello** on Umbraco 17 LTS (`v2.x`) and Um
 ## What's Included
 
 - **Domain Models & Services** for products, variants, add-ons, digital downloads, multi-warehouse inventory, baskets, checkout orchestration, orders, invoices, discounts, upsells, customers, segments, multi-currency, email, webhooks, reporting, product feeds, and UCP.
-- **Provider Abstractions & Built-in Providers** (`IPaymentProvider`, `IShippingProvider`, `ITaxProvider`, `IFulfilmentProvider`, `IExchangeRateProvider`, `IAddressLookupProvider`, `IOrderGroupingStrategy`, `ICommerceProtocolAdapter`, and more) — reference this package from class libraries when building custom Merchello providers or notification handlers.
+- **Provider Abstractions & Built-in Providers** (`IPaymentProvider`, `IShippingProvider`, `ITaxProvider`, `IFulfilmentProvider`, `IExchangeRateProvider`, `IAddressLookupProvider`, `IOrderGroupingStrategy`, `ICommerceProtocolAdapter`, and more). Reference this package from class libraries when building custom Merchello providers or notification handlers.
 - **EF Core DbContext & Domain Factories** shared across SQLite (`Umbraco.Community.Merchello.Core.Sqlite`) and SQL Server (`Umbraco.Community.Merchello.Core.SqlServer`).
 
 ## Version Compatibility

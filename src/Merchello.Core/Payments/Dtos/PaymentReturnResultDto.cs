@@ -29,4 +29,10 @@ public class PaymentReturnResultDto
     /// Optional redirect URL (e.g., post-purchase upsell or order confirmation)
     /// </summary>
     public string? RedirectUrl { get; set; }
+
+    /// <summary>
+    /// Whether post-purchase upsell offers are active for this invoice.
+    /// Enables headless/SPA clients to route to post-purchase without parsing RedirectUrl.
+    /// </summary>
+    public bool HasPostPurchaseOffers { get; set; }
 }

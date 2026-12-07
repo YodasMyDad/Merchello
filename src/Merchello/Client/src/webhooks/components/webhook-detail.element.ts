@@ -318,7 +318,7 @@ export class MerchelloWebhookDetailElement extends UmbElementMixin(LitElement) {
         this.#notificationContext?.peek("positive", {
           data: {
             headline: "Secret regenerated",
-            message: "Copy the new HMAC secret now — it will not be shown again.",
+            message: "Copy the new HMAC secret now. It will not be shown again.",
           },
         });
       }

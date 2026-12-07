@@ -112,7 +112,7 @@ public class AcmeTaxProvider(ICurrencyService currencyService) : TaxProviderBase
 Return `TaxCalculationResult.Failed("reason")` when an external API fails or rejects a request. [`TaxOrchestrationService`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Tax/Services/TaxOrchestrationService.cs) handles failed results and unhandled exceptions differently depending on whether estimates are allowed:
 
 - **During checkout previews (`AllowEstimate == true`):** Falls back gracefully to Merchello's centralized Manual tax rates, marks the result `IsEstimated = true` (`EstimationReason = "ProviderUnavailable"`), and attaches a warning so shoppers are never blocked from browsing or entering addresses.
-- **During invoice creation (`AllowEstimate == false`):** **Fails closed** — returns `TaxOrchestrationResult.Failure(...)` so Merchello never silently creates an invoice with wrong tax when your external tax authority is unreachable.
+- **During invoice creation (`AllowEstimate == false`):** **Fails closed:** returns `TaxOrchestrationResult.Failure(...)` so Merchello never silently creates an invoice with wrong tax when your external tax authority is unreachable.
 
 ## Metadata and Configuration Helpers
 
@@ -182,7 +182,7 @@ public override async Task<TaxProviderValidationResult> ValidateConfigurationAsy
 | `ProviderCalculated` | `ShippingTaxConfigurationResult.ProviderCalculated()` | External provider computes shipping tax inside `CalculateOrderTaxAsync()` |
 
 !!! warning "Orchestration Boundary and DI"
-    - Never hardcode shipping tax rates or invoke `ITaxProvider` directly from controllers/views — always go through `ITaxOrchestrationService.CalculateAsync()` and `ITaxProviderManager.GetShippingTaxConfigurationAsync()`.
+    - Never hardcode shipping tax rates or invoke `ITaxProvider` directly from controllers/views. Always go through `ITaxOrchestrationService.CalculateAsync()` and `ITaxProviderManager.GetShippingTaxConfigurationAsync()`.
     - Use **constructor injection only** (see [Extension Manager](extension-manager.md)).
 
 ## Testing & Activating Your Provider

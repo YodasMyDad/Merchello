@@ -6,6 +6,8 @@ using Merchello.Core.Shared.Security;
 using Merchello.Core.Shared.Extensions;
 using Merchello.Core.Shared.Models;
 using Merchello.Core.Shared.Models.Enums;
+using Merchello.Core.Tax.Providers;
+using Merchello.Core.Tax.Providers.Interfaces;
 using Merchello.Core.Webhooks.Dtos;
 using Merchello.Core.Webhooks.Models;
 using Merchello.Core.Webhooks.Services.Interfaces;
@@ -25,9 +27,12 @@ public class WebhookService(
     IWebhookTopicRegistry topicRegistry,
     IWebhookDispatcher dispatcher,
     IOptions<WebhookSettings> options,
-    ILogger<WebhookService> logger) : IWebhookService
+    ILogger<WebhookService> logger,
+    IProviderSettingsProtector? providerSettingsProtector = null) : IWebhookService
 {
     private readonly WebhookSettings _settings = options.Value;
+    private readonly IProviderSettingsProtector _settingsProtector =
+        providerSettingsProtector ?? new PassthroughProviderSettingsProtector();
     private static readonly JsonSerializerOptions WebhookJsonOptions = new()
     {
         PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
@@ -88,22 +93,28 @@ public class WebhookService(
             return result;
         }
 
+        var plaintextSecret = GenerateSecret();
+        var plaintextAuthHeaderValue = parameters.AuthHeaderValue;
+        var plaintextHeaders = parameters.Headers != null
+            ? new Dictionary<string, string>(parameters.Headers)
+            : new Dictionary<string, string>();
+
         var subscription = new WebhookSubscription
         {
             Id = GuidExtensions.NewSequentialGuid,
             Name = parameters.Name,
             Topic = parameters.Topic,
             TargetUrl = parameters.TargetUrl,
-            Secret = GenerateSecret(),
+            Secret = ProtectString(plaintextSecret) ?? plaintextSecret,
             AuthType = parameters.AuthType,
             AuthHeaderName = parameters.AuthHeaderName,
-            AuthHeaderValue = parameters.AuthHeaderValue,
+            AuthHeaderValue = ProtectString(plaintextAuthHeaderValue),
             TimeoutSeconds = ClampTimeoutSeconds(
                 parameters.TimeoutSeconds > 0
                     ? parameters.TimeoutSeconds
                     : _settings.DefaultTimeoutSeconds),
             FilterExpression = parameters.FilterExpression,
-            Headers = parameters.Headers,
+            Headers = ProtectHeaders(plaintextHeaders),
             IsActive = true,
             DateCreated = DateTime.UtcNow,
             DateUpdated = DateTime.UtcNow
@@ -120,7 +131,7 @@ public class WebhookService(
 
         logger.LogInformation("Created webhook subscription {SubscriptionId} for topic {Topic}", subscription.Id, subscription.Topic);
 
-        result.ResultObject = subscription;
+        result.ResultObject = CloneUnprotected(subscription, plaintextSecret, plaintextAuthHeaderValue, plaintextHeaders);
         return result;
     }
 
@@ -159,13 +170,17 @@ public class WebhookService(
         if (parameters.IsActive.HasValue) subscription.IsActive = parameters.IsActive.Value;
         if (parameters.AuthType.HasValue) subscription.AuthType = parameters.AuthType.Value;
         if (parameters.AuthHeaderName != null) subscription.AuthHeaderName = parameters.AuthHeaderName;
-        if (parameters.AuthHeaderValue != null) subscription.AuthHeaderValue = parameters.AuthHeaderValue;
+        if (parameters.AuthHeaderValue != null) subscription.AuthHeaderValue = ProtectString(parameters.AuthHeaderValue);
         if (parameters.TimeoutSeconds.HasValue)
         {
             subscription.TimeoutSeconds = ClampTimeoutSeconds(parameters.TimeoutSeconds.Value);
         }
         if (parameters.FilterExpression != null) subscription.FilterExpression = parameters.FilterExpression;
-        if (parameters.Headers != null) subscription.Headers = parameters.Headers;
+        if (parameters.Headers != null) subscription.Headers = ProtectHeaders(parameters.Headers);
+        if (!string.IsNullOrEmpty(subscription.Secret) && !_settingsProtector.IsProtected(subscription.Secret))
+        {
+            subscription.Secret = ProtectString(subscription.Secret) ?? subscription.Secret;
+        }
 
         subscription.DateUpdated = DateTime.UtcNow;
 
@@ -179,7 +194,7 @@ public class WebhookService(
 
         logger.LogInformation("Updated webhook subscription {SubscriptionId}", subscription.Id);
 
-        result.ResultObject = subscription;
+        result.ResultObject = UnprotectSubscription(subscription);
         return result;
     }
 
@@ -211,7 +226,7 @@ public class WebhookService(
         var subscription = await scope.ExecuteWithContextAsync(async db =>
             await db.WebhookSubscriptions.AsNoTracking().FirstOrDefaultAsync(s => s.Id == id, ct));
         scope.Complete();
-        return subscription;
+        return subscription != null ? UnprotectSubscription(subscription) : null;
     }
 
     public async Task<PaginatedList<WebhookSubscription>> QuerySubscriptionsAsync(
@@ -256,7 +271,8 @@ public class WebhookService(
                 .Take(pageSize)
                 .ToListAsync(ct);
 
-            return new PaginatedList<WebhookSubscription>(items, totalCount, page, pageSize);
+            var unprotectedItems = items.Select(UnprotectSubscription).ToList();
+            return new PaginatedList<WebhookSubscription>(unprotectedItems, totalCount, page, pageSize);
         });
         scope.Complete();
         return result;
@@ -273,7 +289,7 @@ public class WebhookService(
                 .Where(s => s.Topic == topic && s.IsActive)
                 .ToListAsync(ct));
         scope.Complete();
-        return subscriptions;
+        return subscriptions.Select(UnprotectSubscription).ToList();
     }
 
     #endregion
@@ -1051,7 +1067,7 @@ public class WebhookService(
             var subscription = await db.WebhookSubscriptions.FirstOrDefaultAsync(s => s.Id == subscriptionId, ct);
             if (subscription == null) return false;
 
-            subscription.Secret = newSecret;
+            subscription.Secret = ProtectString(newSecret) ?? newSecret;
             subscription.DateUpdated = DateTime.UtcNow;
             await db.SaveChangesAsync(ct);
             return true;
@@ -1065,6 +1081,107 @@ public class WebhookService(
         }
 
         return null;
+    }
+
+    private string? ProtectString(string? value)
+    {
+        if (string.IsNullOrEmpty(value))
+        {
+            return value;
+        }
+
+        return _settingsProtector.IsProtected(value)
+            ? value
+            : _settingsProtector.Protect(value);
+    }
+
+    private string? UnprotectString(string? value)
+    {
+        if (string.IsNullOrEmpty(value) || !_settingsProtector.IsProtected(value))
+        {
+            return value;
+        }
+
+        try
+        {
+            return _settingsProtector.Unprotect(value);
+        }
+        catch (Exception ex)
+        {
+            logger.LogError(ex, "Failed to decrypt protected webhook credential. Ensure ASP.NET Core Data Protection keys are persisted.");
+            return string.Empty;
+        }
+    }
+
+    private Dictionary<string, string> ProtectHeaders(Dictionary<string, string>? headers)
+    {
+        var result = new Dictionary<string, string>();
+        if (headers == null)
+        {
+            return result;
+        }
+
+        foreach (var kvp in headers)
+        {
+            result[kvp.Key] = ProtectString(kvp.Value) ?? string.Empty;
+        }
+
+        return result;
+    }
+
+    private Dictionary<string, string> UnprotectHeaders(Dictionary<string, string>? headers)
+    {
+        var result = new Dictionary<string, string>();
+        if (headers == null)
+        {
+            return result;
+        }
+
+        foreach (var kvp in headers)
+        {
+            result[kvp.Key] = UnprotectString(kvp.Value) ?? string.Empty;
+        }
+
+        return result;
+    }
+
+    private WebhookSubscription UnprotectSubscription(WebhookSubscription subscription)
+    {
+        return CloneUnprotected(
+            subscription,
+            UnprotectString(subscription.Secret) ?? string.Empty,
+            UnprotectString(subscription.AuthHeaderValue),
+            UnprotectHeaders(subscription.Headers));
+    }
+
+    private static WebhookSubscription CloneUnprotected(
+        WebhookSubscription source,
+        string secret,
+        string? authHeaderValue,
+        Dictionary<string, string> headers)
+    {
+        return new WebhookSubscription
+        {
+            Id = source.Id,
+            Name = source.Name,
+            Topic = source.Topic,
+            TargetUrl = source.TargetUrl,
+            Secret = secret,
+            IsActive = source.IsActive,
+            AuthType = source.AuthType,
+            AuthHeaderName = source.AuthHeaderName,
+            AuthHeaderValue = authHeaderValue,
+            TimeoutSeconds = source.TimeoutSeconds,
+            FilterExpression = source.FilterExpression,
+            Headers = headers,
+            SuccessCount = source.SuccessCount,
+            FailureCount = source.FailureCount,
+            LastTriggeredUtc = source.LastTriggeredUtc,
+            LastSuccessUtc = source.LastSuccessUtc,
+            LastErrorMessage = source.LastErrorMessage,
+            DateCreated = source.DateCreated,
+            DateUpdated = source.DateUpdated
+        };
     }
 
     private static string? Truncate(string? value, int maxLength) =>

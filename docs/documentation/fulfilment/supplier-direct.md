@@ -13,7 +13,7 @@ The built-in **Supplier Direct** provider (`key: "supplier-direct"`, [`SupplierD
 
 Supports **order submission** only (`SupportsOrderCancellation`, `SupportsWebhooks`, `SupportsPolling`, `SupportsProductSync`, `SupportsInventorySync` are all `false`). `CreatesShipmentOnSubmission` is `true`, so a `Preparing` shipment is automatically created upon submission.
 
-There are **no provider-level delivery defaults** — each supplier must have a configured Supplier Direct profile or submission fails fast with a `ConfigurationError`.
+There are **no provider-level delivery defaults**. Each supplier must have a configured Supplier Direct profile or submission fails fast with a `ConfigurationError`.
 
 ## Step-by-Step Setup
 
@@ -22,7 +22,7 @@ There are **no provider-level delivery defaults** — each supplier must have a 
 3. **Configure each supplier** under **Merchello > Suppliers > [Supplier]** (or via the Suppliers Admin API below):
    - Assign **Supplier Direct** as the supplier's default fulfilment provider (or assign it on a warehouse linked to that supplier).
    - Choose `Email`, `Ftp`, or `Sftp`, set the trigger policy (`OnPaid` or `ExplicitRelease`), and enter recipient or server details.
-   - For **SFTP**, enter the server's verified **`HostFingerprint`** (required — see SFTP Security below).
+   - For **SFTP**, enter the server's verified **`HostFingerprint`** (required; see SFTP Security below).
 4. **Test with a sandbox or manual order:** Pay a test order containing a product stocked at that supplier's warehouse (or call `/orders/{orderId}/fulfillment/release` if using `ExplicitRelease`) and verify the email or uploaded CSV file.
 
 ## Delivery Methods
@@ -39,14 +39,14 @@ There are **no provider-level delivery defaults** — each supplier must have a 
     For man-in-the-middle (MITM) protection, Merchello **rejects SFTP connections when `HostFingerprint` is blank or mismatched** unless `AllowUntrustedHostKey = true` is explicitly set in connection settings (insecure; disabled by default).
 
     - **Accepted formats:** OpenSSH `SHA256:<base64>` (recommended), `MD5:<hex>`, or legacy colon-hex MD5.
-    - **Finding a server's fingerprint:** If a connection test fails because `HostFingerprint` is missing or changed, the error and log output include the server's observed `SHA256:...` fingerprint — verify it out-of-band with your supplier before saving it.
+    - **Finding a server's fingerprint:** If a connection test fails because `HostFingerprint` is missing or changed, the error and log output include the server's observed `SHA256:...` fingerprint. Verify it out-of-band with your supplier before saving it.
 
 - **Passwords encrypted at rest:** When saved on a supplier, FTP/SFTP passwords are automatically encrypted at rest using ASP.NET Core Data Protection (`IProviderSettingsProtector`) and decrypted only at upload time.
 - **Secret redaction:** All error messages pass through `SupplierDirectSecretRedactor` so passwords, tokens, and credentials are never written to logs or API error responses.
 
 ### File Naming & Idempotency (FTP/SFTP)
 
-Filenames are deterministic: `{OrderNumber}-{OrderId:N}.csv` (e.g., `sftp:/orders/incoming/ORD-0001-a1b2c3d4e5f6...csv`), sanitized by `CsvSanitizer` against path traversal and CSV formula injection. Overwrite is disabled by default — if the file already exists on the remote server during a retry, upload succeeds idempotently.
+Filenames are deterministic: `{OrderNumber}-{OrderId:N}.csv` (e.g., `sftp:/orders/incoming/ORD-0001-a1b2c3d4e5f6...csv`), sanitized by `CsvSanitizer` against path traversal and CSV formula injection. Overwrite is disabled by default. If the file already exists on the remote server during a retry, upload succeeds idempotently.
 
 ## Trigger Policies
 
@@ -91,19 +91,19 @@ Configure per-supplier delivery settings in the backoffice (**Merchello > Suppli
 
 [`CsvColumnMapping`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Fulfilment/Providers/SupplierDirect/Csv/CsvColumnMapping.cs) defines:
 
-- **`columns`** — Ordered map of internal field key → CSV header. Defaults to 14 columns: `OrderNumber`, `Sku`, `ProductName`, `Quantity`, `UnitPrice`, `RecipientName`, `Company`, `AddressOne`, `AddressTwo`, `TownCity`, `CountyState`, `PostalCode`, `CountryCode`, `Phone`. Additional built-in keys: `CustomerEmail`, `CustomerPhone`, `RequestedDeliveryDate`, `InternalNotes`, `ShippingServiceCode`, `Weight`, `Barcode`; any other key resolves from line-item then order `ExtendedData`.
-- **`staticColumns`** — Fixed `Header: Value` pairs appended to every row.
+- **`columns`:** Ordered map of internal field key → CSV header. Defaults to 14 columns: `OrderNumber`, `Sku`, `ProductName`, `Quantity`, `UnitPrice`, `RecipientName`, `Company`, `AddressOne`, `AddressTwo`, `TownCity`, `CountyState`, `PostalCode`, `CountryCode`, `Phone`. Additional built-in keys: `CustomerEmail`, `CustomerPhone`, `RequestedDeliveryDate`, `InternalNotes`, `ShippingServiceCode`, `Weight`, `Barcode`; any other key resolves from line-item then order `ExtendedData`.
+- **`staticColumns`:** Fixed `Header: Value` pairs appended to every row.
 
 ## Error Handling & Retries
 
 [`SupplierDirectErrorClassifier`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Fulfilment/Providers/SupplierDirect/SupplierDirectErrorClassifier.cs) maps failures to `ErrorClassification`:
 
-- **Retryable:** `TransientNetwork`, `TransientAuth`, `Unknown` — automatically retried by `FulfilmentRetryJob`.
+- **Retryable:** `TransientNetwork`, `TransientAuth`, `Unknown`; automatically retried by `FulfilmentRetryJob`.
 - **Non-retryable (fail fast → `OrderStatus.FulfilmentFailed`):** `ConfigurationError`, `PermissionError` (including missing `HostFingerprint` or missing supplier profile).
 
 ## Next Steps
 
-- [Fulfilment System Overview](fulfilment-overview.md) — provider resolution, retry schedule, and background jobs
-- [ShipBob Integration](shipbob.md) — REST 3PL fulfilment with webhook tracking
-- [Suppliers](../store-configuration/suppliers.md) — managing suppliers and linked warehouses
-- [Email System](../email/email-overview.md) — configuring the `fulfilment.supplier_order` email template
+- [Fulfilment System Overview](fulfilment-overview.md): provider resolution, retry schedule, and background jobs
+- [ShipBob Integration](shipbob.md): REST 3PL fulfilment with webhook tracking
+- [Suppliers](../store-configuration/suppliers.md): managing suppliers and linked warehouses
+- [Email System](../email/email-overview.md): configuring the `fulfilment.supplier_order` email template

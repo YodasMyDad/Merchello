@@ -2,6 +2,7 @@ namespace Merchello.Core.Checkout.Dtos;
 
 using Merchello.Core.DigitalProducts.Dtos;
 using Merchello.Core.Locality.Dtos;
+using Merchello.Core.Upsells.Dtos;
 
 /// <summary>
 /// DTO containing all data needed for the order confirmation page.
@@ -253,5 +254,15 @@ public class OrderConfirmationDto
     /// Discount codes applied to this order (used for analytics purchase events).
     /// </summary>
     public List<string> AppliedDiscountCodes { get; set; } = [];
+
+    /// <summary>
+    /// Decimal places for the order's locked display currency.
+    /// </summary>
+    public int CurrencyDecimalPlaces { get; set; } = 2;
+
+    /// <summary>
+    /// Confirmation-location upsell suggestions for the completed order.
+    /// </summary>
+    public List<UpsellSuggestionDto> ConfirmationUpsells { get; set; } = [];
 }
 

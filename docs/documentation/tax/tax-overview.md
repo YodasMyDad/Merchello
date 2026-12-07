@@ -4,7 +4,19 @@ description: Learn how Merchello calculates product tax using Tax Groups, geogra
 
 # Tax System Overview
 
-Merchello models product tax using **Tax Groups**, geographic **Tax Group Rates**, and a deterministic rate lookup chain. Out of the box it supports **four built-in tax providers** — **Manual Tax Rates** (`manual`), **Avalara AvaTax** (`avalara`), **Stripe Tax** (`stripe-tax`), and **TaxJar** (`taxjar`) — so you can start with simple table rates or delegate rooftop-level compliance to a real-time tax engine.
+Merchello models product tax using **Tax Groups**, geographic **Tax Group Rates**, and a deterministic rate lookup chain. Out of the box it supports **four built-in tax providers** (**Manual Tax Rates** (`manual`), **Avalara AvaTax** (`avalara`), **Stripe Tax** (`stripe-tax`), and **TaxJar** (`taxjar`)), so you can start with simple table rates or delegate rooftop-level compliance to a real-time tax engine.
+
+<figure class="merch-shot" markdown="1">
+<div class="merch-shot__chrome">
+  <span class="merch-shot__dots"><span></span><span></span><span></span></span>
+  <span class="merch-shot__url">/umbraco/section/merchello/providers/tax</span>
+  <span class="merch-shot__zoom-hint">Click to zoom</span>
+</div>
+
+![Merchello Tax Providers Workspace](../assets/screenshots/backoffice-providers-tax.png){ loading=lazy }
+
+<figcaption><strong>4 Built-In Tax Providers:</strong> Switch cleanly between Manual Tax Rates, Avalara AvaTax, Stripe Tax, and TaxJar with built-in connection testing.</figcaption>
+</figure>
 
 ## Quick Setup by Region
 
@@ -33,30 +45,31 @@ Manage Tax Groups and geographic rates in the backoffice under **Merchello > Pro
 
 **Tax Group Rates** override the group's fallback percentage by country or state/province (`TaxGroupId`, ISO `CountryCode`, optional ISO `RegionCode`, `TaxPercentage` `0`–`100`):
 
-```text
-Tax Group: "Standard Rate" (fallback: 20%)
-├── GB (country): 20%
-├── DE (country): 19%
-└── US (country: 6%)
-    ├── US-CA (state): 7.25%
-    ├── US-NY (state): 8.0%
-    └── US-TX (state): 6.25%
+```mermaid
+flowchart LR
+    TG["Tax Group: Standard Rate<br/>Fallback: 20%"]
+    TG --> GB["GB (Country): 20%"]
+    TG --> DE["DE (Country): 19%"]
+    TG --> US["US (Country): 6%"]
+    US --> CA["US-CA (State): 7.25%"]
+    US --> NY["US-NY (State): 8.0%"]
+    US --> TX["US-TX (State): 6.25%"]
 ```
 
 ## Rate Lookup Chain
 
 [`ITaxService.GetApplicableRateAsync()`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Accounting/Services/Interfaces/ITaxService.cs) resolves product tax rates in strict priority order (returning `0m` if `countryCode` is empty):
 
-1. **State/province rate** (`CountryCode` + `RegionCode`) — e.g., `US-CA` → `7.25%`
-2. **Country rate** (`CountryCode`, `RegionCode = null`) — e.g., `US-FL` (no state override) → `6%`
-3. **`TaxGroup.TaxPercentage` fallback** — e.g., `FR` (no overrides) → `20%` (`0%` if the group does not exist)
+1. **State/province rate** (`CountryCode` + `RegionCode`): e.g., `US-CA` → `7.25%`
+2. **Country rate** (`CountryCode`, `RegionCode = null`): e.g., `US-FL` (no state override) → `6%`
+3. **`TaxGroup.TaxPercentage` fallback:** e.g., `FR` (no overrides) → `20%` (`0%` if the group does not exist)
 
 !!! tip "Caching"
     Resolved rates are cached for 5 minutes via `ICacheService` under prefix `merchello:tax-rate:` (`Constants.CacheKeys.TaxRatePrefix`) and tag `merchello:tax` (`Constants.CacheTags.Tax`). Creating, updating, or deleting tax groups, rates, or shipping tax overrides automatically invalidates `merchello:tax`.
 
 ## Tax-Inclusive vs Tax-Exclusive Pricing
 
-Merchello **always stores product prices as net (tax-exclusive) amounts** in your store currency. The **Display Prices Including Tax** setting (`DisplayPricesIncTax` under **Merchello > Settings** — defaults to `true` on fresh installs; see [Store Settings & Modes](../store-configuration/store-settings.md) and [Price Display](../storefront/price-display.md)) controls how those prices are presented to shoppers:
+Merchello **always stores product prices as net (tax-exclusive) amounts** in your store currency. The **Display Prices Including Tax** setting (`DisplayPricesIncTax` under **Merchello > Settings**; defaults to `false`, with the first-run Setup Wizard automatically applying regional presets such as `true` for UK/EU/AU/NZ and `false` for US/CA; see [Store Settings & Modes](../store-configuration/store-settings.md) and [Price Display](../storefront/price-display.md)) controls how those prices are presented to shoppers:
 
 Suppose a jacket has a stored net price of **£100.00** and belongs to a **20% VAT** Tax Group:
 
@@ -87,7 +100,7 @@ When an external tax provider (Avalara, Stripe Tax, or TaxJar) is active, Merche
 5. Invoice creation locks tax amounts on the invoice and order line items.
 
 !!! warning "Orchestration boundary"
-    Controllers must never call `ITaxProvider` directly — always go through `ITaxOrchestrationService` or checkout services. Only `Product`, `Custom`, and `Addon` line item types are sent to external tax providers; `Discount` lines are excluded.
+    Controllers must never call `ITaxProvider` directly. Always go through `ITaxOrchestrationService` or checkout services. Only `Product`, `Custom`, and `Addon` line item types are sent to external tax providers; `Discount` lines are excluded.
 
 ## Admin API (`/umbraco/api/v1`)
 
@@ -128,6 +141,6 @@ Key `ITaxService` methods: `GetApplicableRateAsync()`, `GetTaxGroups()`, `GetTax
 
 ## Next Steps
 
-- [Shipping Tax](shipping-tax.md) — shipping tax modes, regional overrides, and proportional VAT math
-- [Tax Providers](tax-providers.md) — comparing and configuring Manual, Avalara AvaTax, Stripe Tax, and TaxJar
-- [Price Display](../storefront/price-display.md) — rendering tax-inclusive prices cleanly in Razor views
+- [Shipping Tax](shipping-tax.md): shipping tax modes, regional overrides, and proportional VAT math
+- [Tax Providers](tax-providers.md): comparing and configuring Manual, Avalara AvaTax, Stripe Tax, and TaxJar
+- [Price Display](../storefront/price-display.md): rendering tax-inclusive prices cleanly in Razor views

@@ -10,12 +10,15 @@ using Merchello.Core.Payments.Providers;
 using Merchello.Core.Payments.Services.Interfaces;
 using Merchello.Core.Payments.Services.Parameters;
 using Merchello.Core.Shared.Extensions;
+using Merchello.Core.Shared.Helpers;
+using Merchello.Core.Shared.Models;
 using Merchello.Core.Shared.Services.Interfaces;
 using Merchello.Core.Upsells.Services.Interfaces;
 using Merchello.Core.Upsells.Services.Parameters;
 using Microsoft.AspNetCore.DataProtection;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Options;
 using Umbraco.Cms.Core.Media;
 using Umbraco.Cms.Core.PropertyEditors;
 using Umbraco.Cms.Core.Security;
@@ -39,7 +42,8 @@ public class CheckoutPaymentGuardService(
     IHttpContextAccessor httpContextAccessor,
     ILogger<CheckoutPaymentGuardService> logger,
     IDataProtectionProvider? dataProtectionProvider = null,
-    ICurrencyService? currencyService = null) : ICheckoutPaymentGuardService
+    ICurrencyService? currencyService = null,
+    IOptions<MerchelloSettings>? merchelloSettings = null) : ICheckoutPaymentGuardService
 {
     private HttpContext CurrentHttpContext =>
         httpContextAccessor.HttpContext ?? throw new InvalidOperationException("No active HTTP context.");
@@ -520,19 +524,23 @@ public class CheckoutPaymentGuardService(
         CurrentHttpContext.Response.Cookies.Append(
             Constants.Cookies.ConfirmationToken,
             token,
-            new CookieOptions
-            {
-                HttpOnly = true,
-                Secure = CurrentHttpContext.Request.IsHttps,
-                SameSite = SameSiteMode.Strict,
-                Expires = DateTimeOffset.UtcNow.AddHours(24)
-            });
+            StorefrontCookieHelper.BuildAppendOptions(
+                merchelloSettings?.Value.Cookies,
+                CurrentHttpContext,
+                expires: DateTimeOffset.UtcNow.AddHours(24),
+                httpOnly: true,
+                defaultSameSite: SameSiteMode.Strict));
     }
 
     /// <inheritdoc />
     public void ClearBasketCookieAndSession()
     {
-        CurrentHttpContext.Response.Cookies.Delete(Constants.Cookies.BasketId);
+        CurrentHttpContext.Response.Cookies.Delete(
+            Constants.Cookies.BasketId,
+            StorefrontCookieHelper.BuildDeleteOptions(
+                merchelloSettings?.Value.Cookies,
+                CurrentHttpContext,
+                httpOnly: true));
         CurrentHttpContext.Items.Remove("merchello:Basket");
     }
 }

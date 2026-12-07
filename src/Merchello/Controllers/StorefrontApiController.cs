@@ -19,6 +19,7 @@ using Merchello.Services;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.Extensions.Options;
 using Umbraco.Cms.Api.Common.Attributes;
+using Umbraco.Cms.Core.Security;
 
 namespace Merchello.Controllers;
 
@@ -38,7 +39,8 @@ public class StorefrontApiController(
     ICurrencyService currencyService,
     IStorefrontDtoMapper storefrontDtoMapper,
     IOptions<MerchelloSettings> settings,
-    IMerchelloStoreSettingsService? storeSettingsService = null) : ControllerBase
+    IMerchelloStoreSettingsService? storeSettingsService = null,
+    IMemberManager? memberManager = null) : ControllerBase
 {
     private readonly MerchelloSettings _settings = settings.Value;
     private readonly IMerchelloStoreSettingsService? _storeSettingsService = storeSettingsService;
@@ -70,12 +72,14 @@ public class StorefrontApiController(
 
         if (!result.Success)
         {
+            var errorDisplayContext = await storefrontContext.GetDisplayContextAsync(ct);
             return BadRequest(
                 storefrontDtoMapper.MapBasketOperationResult(
                     false,
                     result.ErrorMessage ?? "Failed to add item to basket",
                     null,
-                    await GetStoreCurrencySymbolAsync(ct)));
+                    await GetStoreCurrencySymbolAsync(ct),
+                    errorDisplayContext));
         }
 
         // Apply Google auto discount if active (from middleware cookie) and token matches this product
@@ -112,12 +116,14 @@ public class StorefrontApiController(
             }
         }
 
+        var displayContext = await storefrontContext.GetDisplayContextAsync(ct);
         return Ok(
             storefrontDtoMapper.MapBasketOperationResult(
                 true,
                 "Added to basket",
                 result.Basket,
-                await GetStoreCurrencySymbolAsync(ct)));
+                await GetStoreCurrencySymbolAsync(ct),
+                displayContext));
     }
 
     /// <summary>
@@ -154,7 +160,8 @@ public class StorefrontApiController(
     public async Task<IActionResult> GetBasketCount(CancellationToken ct)
     {
         var basket = await checkoutService.GetBasket(new GetBasketParameters(), ct);
-        return Ok(storefrontDtoMapper.MapBasketCount(basket, await GetStoreCurrencySymbolAsync(ct)));
+        var displayContext = await storefrontContext.GetDisplayContextAsync(ct);
+        return Ok(storefrontDtoMapper.MapBasketCount(basket, await GetStoreCurrencySymbolAsync(ct), displayContext));
     }
 
     /// <summary>
@@ -166,12 +173,14 @@ public class StorefrontApiController(
         await checkoutService.UpdateLineItemQuantity(request.LineItemId, request.Quantity, null, ct);
 
         var basket = await checkoutService.GetBasket(new GetBasketParameters(), ct);
+        var displayContext = await storefrontContext.GetDisplayContextAsync(ct);
         return Ok(
             storefrontDtoMapper.MapBasketOperationResult(
                 true,
                 "Quantity updated",
                 basket,
-                await GetStoreCurrencySymbolAsync(ct)));
+                await GetStoreCurrencySymbolAsync(ct),
+                displayContext));
     }
 
     /// <summary>
@@ -183,12 +192,14 @@ public class StorefrontApiController(
         await checkoutService.RemoveLineItem(lineItemId, null, ct);
 
         var basket = await checkoutService.GetBasket(new GetBasketParameters(), ct);
+        var displayContext = await storefrontContext.GetDisplayContextAsync(ct);
         return Ok(
             storefrontDtoMapper.MapBasketOperationResult(
                 true,
                 "Item removed",
                 basket,
-                await GetStoreCurrencySymbolAsync(ct)));
+                await GetStoreCurrencySymbolAsync(ct),
+                displayContext));
     }
 
     /// <summary>
@@ -203,12 +214,14 @@ public class StorefrontApiController(
             await checkoutService.DeleteBasket(basket.Id, ct);
         }
 
+        var displayContext = await storefrontContext.GetDisplayContextAsync(ct);
         return Ok(
             storefrontDtoMapper.MapBasketOperationResult(
                 true,
                 "Basket cleared",
                 null,
-                await GetStoreCurrencySymbolAsync(ct)));
+                await GetStoreCurrencySymbolAsync(ct),
+                displayContext));
     }
 
 
@@ -238,12 +251,19 @@ public class StorefrontApiController(
         var location = await storefrontContext.GetShippingLocationAsync(ct);
         var currency = await storefrontContext.GetCurrencyAsync(ct);
         var basket = await checkoutService.GetBasket(new GetBasketParameters(), ct);
+        var displayContext = await storefrontContext.GetDisplayContextAsync(ct);
+        var currentMember = memberManager != null
+            ? await memberManager.GetCurrentMemberAsync()
+            : null;
 
         return Ok(storefrontDtoMapper.MapStorefrontContext(
             location,
             currency,
             basket,
-            await GetStoreCurrencySymbolAsync(ct)));
+            await GetStoreCurrencySymbolAsync(ct),
+            displayContext,
+            isLoggedIn: currentMember != null,
+            memberEmail: currentMember?.Email));
     }
 
     /// <summary>

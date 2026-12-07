@@ -4,7 +4,7 @@ description: Compare Merchello's 4 built-in tax providers (Manual, Avalara AvaTa
 
 # Tax Providers
 
-Merchello ships with **four built-in `ITaxProvider` implementations** — **Manual Tax Rates** (`manual`), **Avalara AvaTax** (`avalara`), **Stripe Tax** (`stripe-tax`), and **TaxJar** (`taxjar`) — and auto-discovers custom providers via `ExtensionManager`. Only **one** tax provider can be active at a time.
+Merchello ships with **four built-in `ITaxProvider` implementations** (**Manual Tax Rates** (`manual`), **Avalara AvaTax** (`avalara`), **Stripe Tax** (`stripe-tax`), and **TaxJar** (`taxjar`)) and auto-discovers custom providers via `ExtensionManager`. Only **one** tax provider can be active at a time.
 
 ## Choosing a Tax Provider
 
@@ -41,7 +41,7 @@ Follow this sequence in **Merchello > Providers > Tax** whenever setting up or s
 
 ## Built-in: Manual Tax Provider (`manual`)
 
-Default provider using backoffice Tax Groups, Tax Group Rates, and Shipping Tax Overrides — no external credentials required.
+Default provider using backoffice Tax Groups, Tax Group Rates, and Shipping Tax Overrides. No external credentials required.
 
 - **Line items:** resolves each taxable item's rate via `ITaxService.GetApplicableRateAsync(taxGroupId, countryCode, stateCode)` and rounds `(unitPrice * quantity) * (rate / 100)`.
 - **Shipping tax:** follows the 5-tier priority in [Shipping Tax](shipping-tax.md).
@@ -57,12 +57,12 @@ Real-time tax calculation via the Avalara AvaTax REST API (US state/county/city 
 
 | Setting | Type | Default | Description |
 | --- | --- | --- | --- |
-| `accountId` | Text (required) | — | Numeric Avalara Account ID. |
-| `licenseKey` | Password (required, sensitive) | — | Avalara License Key. |
+| `accountId` | Text (required) | - | Numeric Avalara Account ID. |
+| `licenseKey` | Password (required, sensitive) | - | Avalara License Key. |
 | `companyCode` | Text (required) | `DEFAULT` | Avalara company code. |
 | `environment` | Select (required) | `sandbox` | `sandbox` or `production`. |
 | `enableLogging` | Checkbox | `false` | Logs API traffic to `%TEMP%/avalara-merchello.log` (debugging only). |
-| `taxGroupMappings` | TaxGroupMapping | — | JSON map of Merchello `TaxGroupId` → Avalara tax code. |
+| `taxGroupMappings` | TaxGroupMapping | - | JSON map of Merchello `TaxGroupId` → Avalara tax code. |
 | `shippingTaxCode` | Text | `FR020100` | Avalara freight/shipping tax code. |
 
 - **Tax code resolution & defaults:** line items resolve `taxGroupMappings[taxGroupId]` → `item.TaxCode` → `P0000000` (general tangible goods). Non-taxable items send `NT`; shipping sends `shippingTaxCode` (default `FR020100`).
@@ -75,8 +75,8 @@ Real-time tax calculation via Stripe Tax (`Stripe.Tax.CalculationService` and `S
 
 | Setting | Type | Default | Description |
 | --- | --- | --- | --- |
-| `apiKey` | Password (required, sensitive) | — | Stripe secret API key (`sk_test_*` or `sk_live_*`). |
-| `taxGroupMappings` | TaxGroupMapping | — | JSON map of Merchello `TaxGroupId` → Stripe product tax code (`txcd_*`). |
+| `apiKey` | Password (required, sensitive) | - | Stripe secret API key (`sk_test_*` or `sk_live_*`). |
+| `taxGroupMappings` | TaxGroupMapping | - | JSON map of Merchello `TaxGroupId` → Stripe product tax code (`txcd_*`). |
 | `defaultTaxCode` | Text | `txcd_99999999` | Fallback Stripe product tax code (General - Tangible Goods). |
 | `shippingTaxCode` | Text | `txcd_92010001` | Stripe shipping tax code (`txcd_92010001`). |
 | `enableLogging` | Checkbox | `false` | Enables debug-level diagnostic logging. |
@@ -92,15 +92,15 @@ Real-time tax calculation via the TaxJar REST API v2 (`POST /v2/taxes` and `GET 
 
 | Setting | Type | Default | Description |
 | --- | --- | --- | --- |
-| `apiToken` | Password (required, sensitive) | — | TaxJar API token (`Bearer` auth). |
+| `apiToken` | Password (required, sensitive) | - | TaxJar API token (`Bearer` auth). |
 | `environment` | Select (required) | `sandbox` | `sandbox` (`api.sandbox.taxjar.com`) or `production` (`api.taxjar.com`). |
 | `fromCountry` | Text (required) | `US` | Ship-from origin ISO country code. |
-| `fromState` | Text | — | Ship-from origin state/region code. |
-| `fromZip` | Text | — | Ship-from origin postal/ZIP code. |
-| `fromCity` | Text | — | Ship-from origin city. |
-| `fromStreet` | Text | — | Ship-from origin street address. |
-| `taxGroupMappings` | TaxGroupMapping | — | JSON map of Merchello `TaxGroupId` → TaxJar `product_tax_code` (e.g., `20010`). |
-| `defaultTaxCode` | Text | — | Optional fallback TaxJar `product_tax_code` (blank = general taxable). |
+| `fromState` | Text | - | Ship-from origin state/region code. |
+| `fromZip` | Text | - | Ship-from origin postal/ZIP code. |
+| `fromCity` | Text | - | Ship-from origin city. |
+| `fromStreet` | Text | - | Ship-from origin street address. |
+| `taxGroupMappings` | TaxGroupMapping | - | JSON map of Merchello `TaxGroupId` → TaxJar `product_tax_code` (e.g., `20010`). |
+| `defaultTaxCode` | Text | - | Optional fallback TaxJar `product_tax_code` (blank = general taxable). |
 | `enableLogging` | Checkbox | `false` | Enables debug-level diagnostic logging. |
 
 - **Validation:** `ValidateConfigurationAsync()` calls `GET /v2/categories` with `x-api-version: 2022-01-24`.
@@ -117,11 +117,11 @@ Real-time tax calculation via the TaxJar REST API v2 (`POST /v2/taxes` and `GET 
 5. On success, provider line rates and shipping tax apply authoritatively; on failure, orchestration falls back to estimates (`AllowEstimate = true`) or fails closed (`AllowEstimate = false`).
 
 !!! warning "Orchestration boundary"
-    Never call `ITaxProvider` directly from controllers — always use `ITaxOrchestrationService` or checkout services. Only `Product`, `Custom`, and `Addon` line types are sent to external providers (`Discount` lines are excluded).
+    Never call `ITaxProvider` directly from controllers. Always use `ITaxOrchestrationService` or checkout services. Only `Product`, `Custom`, and `Addon` line types are sent to external providers (`Discount` lines are excluded).
 
 ## `ITaxProvider` Methods & `TaxProviderBase` Helpers
 
-Extend `TaxProviderBase` to integrate another tax engine — `ExtensionManager` discovers implementations automatically and surfaces them under **Merchello > Providers > Tax**.
+Extend `TaxProviderBase` to integrate another tax engine. `ExtensionManager` discovers implementations automatically and surfaces them under **Merchello > Providers > Tax**.
 
 | Method / Helper | Purpose |
 | --- | --- |
@@ -136,6 +136,6 @@ See [Creating Tax Providers](../extending/creating-tax-providers.md) for a compl
 
 ## Next Steps
 
-- [Tax System Overview](tax-overview.md) — Tax Groups, geographic rates, and inclusive vs exclusive display
-- [Shipping Tax](shipping-tax.md) — shipping tax modes, overrides, and proportional VAT
-- [Creating Tax Providers](../extending/creating-tax-providers.md) — building a custom tax engine integration
+- [Tax System Overview](tax-overview.md): Tax Groups, geographic rates, and inclusive vs exclusive display
+- [Shipping Tax](shipping-tax.md): shipping tax modes, overrides, and proportional VAT
+- [Creating Tax Providers](../extending/creating-tax-providers.md): building a custom tax engine integration

@@ -58,16 +58,15 @@ export class MerchelloStoreSetupWizardElement extends UmbElementMixin(LitElement
   @state() private _storeName = "";
   @state() private _storeEmail = "";
   @state() private _storePhone = "";
-  @state() private _storeWebsiteUrl = "";
   @state() private _storeAddress = "";
-  @state() private _countryCode = "GB";
-  @state() private _currencyCode = "GBP";
-  @state() private _displayPricesIncTax = true;
+  @state() private _countryCode = "US";
+  @state() private _currencyCode = "USD";
+  @state() private _displayPricesIncTax = false;
 
   @state() private _configureTax = true;
-  @state() private _taxGroupName = "UK VAT";
-  @state() private _taxRate = 20;
-  @state() private _isShippingTaxable = true;
+  @state() private _taxGroupName = "Standard Sales Tax";
+  @state() private _taxRate = 0;
+  @state() private _isShippingTaxable = false;
   @state() private _taxHint = "";
 
   @state() private _warehouseName = "";
@@ -115,6 +114,31 @@ export class MerchelloStoreSetupWizardElement extends UmbElementMixin(LitElement
     }
   }
 
+  private _inferCountryFromCurrency(currencyCode: string | null | undefined): string {
+    switch ((currencyCode ?? "").trim().toUpperCase()) {
+      case "GBP":
+        return "GB";
+      case "CAD":
+        return "CA";
+      case "AUD":
+        return "AU";
+      case "NZD":
+        return "NZ";
+      case "CHF":
+        return "CH";
+      case "JPY":
+        return "JP";
+      case "DKK":
+        return "DK";
+      case "SEK":
+        return "SE";
+      case "NOK":
+        return "NO";
+      default:
+        return "US";
+    }
+  }
+
   private _hydrateFromStatus(): void {
     if (!this.setupStatus) return;
     this.#initializedFromStatus = true;
@@ -127,25 +151,28 @@ export class MerchelloStoreSetupWizardElement extends UmbElementMixin(LitElement
         : "";
     this._storeEmail = status.storeEmail ?? "";
     this._storePhone = status.storePhone ?? "";
-    this._storeWebsiteUrl = status.storeWebsiteUrl ?? "";
     this._storeAddress =
       status.storeAddress && !status.storeAddress.includes("123 Commerce Street")
         ? status.storeAddress
         : "";
 
-    const initialCountry = (status.defaultShippingCountry || "GB").toUpperCase();
+    const initialCountry = status.defaultShippingCountry
+      ? status.defaultShippingCountry.trim().toUpperCase()
+      : this._inferCountryFromCurrency(status.storeCurrencyCode);
     this._countryCode = initialCountry;
 
     const preset = getRegionalStorePreset(initialCountry);
-    this._currencyCode = status.isCurrencyLocked
-      ? status.storeCurrencyCode
-      : status.storeCurrencyCode || preset.currencyCode;
+    this._currencyCode = status.isCurrencyLocked || status.setupCompleted
+      ? status.storeCurrencyCode || preset.currencyCode
+      : status.defaultShippingCountry
+        ? status.storeCurrencyCode || preset.currencyCode
+        : preset.currencyCode;
     this._displayPricesIncTax = status.setupCompleted
       ? status.displayPricesIncTax
       : preset.displayPricesIncTax;
     this._taxGroupName = preset.taxGroupName;
     this._taxRate = preset.taxRate;
-    this._isShippingTaxable = preset.isShippingTaxable;
+    this._isShippingTaxable = status.isShippingTaxable ?? preset.isShippingTaxable;
     this._taxHint = preset.taxHint;
     this._shippingCountryCodes = [initialCountry];
     this._shippingOptions = [
@@ -384,7 +411,7 @@ export class MerchelloStoreSetupWizardElement extends UmbElementMixin(LitElement
       storeName: this._storeName.trim(),
       storeEmail: this._storeEmail.trim() || null,
       storePhone: this._storePhone.trim() || null,
-      storeWebsiteUrl: this._storeWebsiteUrl.trim() || null,
+      storeWebsiteUrl: null,
       storeAddress: this._storeAddress.trim() || null,
       storeCurrencyCode: this._currencyCode,
       defaultShippingCountry: this._countryCode,
@@ -474,7 +501,7 @@ export class MerchelloStoreSetupWizardElement extends UmbElementMixin(LitElement
     return html`
       <uui-box headline="Choose how your store operates">
         <p class="step-intro">
-          Start simple and focus on selling — you can switch to Multi-Warehouse / Enterprise mode at any time without migrating data.
+          Start simple and focus on selling. You can switch to Multi-Warehouse / Enterprise mode at any time without migrating data.
         </p>
 
         <div class="mode-grid" role="radiogroup" aria-label="Store mode">
@@ -668,7 +695,7 @@ export class MerchelloStoreSetupWizardElement extends UmbElementMixin(LitElement
         ${existingTaxGroups > 0
           ? html`
               <p class="field-hint">
-                ${existingTaxGroups} tax group${existingTaxGroups === 1 ? " already exists" : "s already exist"} — we will keep existing groups untouched and update tax display preferences below.
+                ${existingTaxGroups} tax group${existingTaxGroups === 1 ? " already exists" : "s already exist"}. Existing groups will be kept untouched and only tax display preferences below will be updated.
               </p>
             `
           : html`
@@ -728,17 +755,21 @@ export class MerchelloStoreSetupWizardElement extends UmbElementMixin(LitElement
           </div>
         </umb-property-layout>
 
-        <umb-property-layout
-          label="Tax Shipping Costs"
-          description="Apply proportional tax to shipping charges when using Manual Tax Rates.">
-          <div slot="editor">
-            <uui-toggle
-              label="Tax shipping costs"
-              .checked=${this._isShippingTaxable}
-              @change=${(e: Event) => (this._isShippingTaxable = (e.target as HTMLInputElement).checked)}>
-            </uui-toggle>
-          </div>
-        </umb-property-layout>
+        ${existingTaxGroups > 0 || this._configureTax
+          ? html`
+              <umb-property-layout
+                label="Tax Shipping Costs"
+                description="Apply proportional tax to shipping charges when using Manual Tax Rates.">
+                <div slot="editor">
+                  <uui-toggle
+                    label="Tax shipping costs"
+                    .checked=${this._isShippingTaxable}
+                    @change=${(e: Event) => (this._isShippingTaxable = (e.target as HTMLInputElement).checked)}>
+                  </uui-toggle>
+                </div>
+              </umb-property-layout>
+            `
+          : nothing}
       </uui-box>
     `;
   }
@@ -1050,18 +1081,30 @@ export class MerchelloStoreSetupWizardElement extends UmbElementMixin(LitElement
                     : "Prices shown excl. tax"}
               </span>
             </div>
-            <div class="summary-item">
-              <span class="summary-label">Shipping Destinations</span>
-              <span class="summary-value">${regionSummary}</span>
-            </div>
-            <div class="summary-item">
-              <span class="summary-label">Shipping Rates</span>
-              <span class="summary-value">
-                ${this._shippingOptions
-                  .map((o) => `${o.name} (${o.cost === 0 ? "Free" : formatCurrency(o.cost, this._currencyCode, currencySymbol)})`)
-                  .join(", ")}
-              </span>
-            </div>
+            ${(this.setupStatus?.warehouseCount ?? 0) > 0
+              ? html`
+                  <div class="summary-item">
+                    <span class="summary-label">Shipping Configuration</span>
+                    <span class="summary-value">
+                      Preserving existing ${this.setupStatus!.warehouseCount} location${this.setupStatus!.warehouseCount === 1 ? "" : "s"}
+                      &amp; ${this.setupStatus!.shippingOptionCount} shipping option${this.setupStatus!.shippingOptionCount === 1 ? "" : "s"}
+                    </span>
+                  </div>
+                `
+              : html`
+                  <div class="summary-item">
+                    <span class="summary-label">Shipping Destinations</span>
+                    <span class="summary-value">${regionSummary}</span>
+                  </div>
+                  <div class="summary-item">
+                    <span class="summary-label">Shipping Rates</span>
+                    <span class="summary-value">
+                      ${this._shippingOptions
+                        .map((o) => `${o.name} (${o.cost === 0 ? "Free" : formatCurrency(o.cost, this._currencyCode, currencySymbol)})`)
+                        .join(", ")}
+                    </span>
+                  </div>
+                `}
           </div>
         </uui-box>
 
@@ -1086,7 +1129,7 @@ export class MerchelloStoreSetupWizardElement extends UmbElementMixin(LitElement
                 <umb-property-layout
                   label="Install Sample Data"
                   description=${isSimple
-                    ? "Populates your store with sample products, variants, customers, a WELCOME10 discount, and sample orders including a split-shipment order — all using your single store location."
+                    ? "Populates your store with sample products, variants, customers, a WELCOME10 discount, and sample orders including a split-shipment order, all using your single store location."
                     : "Populates your store with multi-warehouse UK/EU/US sample data, suppliers, products, customers, discounts, and invoices."}>
                   <div slot="editor">
                     <uui-toggle
