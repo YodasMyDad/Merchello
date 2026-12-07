@@ -166,7 +166,7 @@ export class MerchelloDiscountSummaryCardElement extends UmbElementMixin(LitElem
                 "Minimum",
                 this.discount.requirementType === DiscountRequirementType.MinimumPurchaseAmount
                   ? `${formatCurrency(this.discount.requirementValue ?? 0, this._currencyCode, this._currencySymbol)} purchase`
-                  : `${formatNumber(this.discount.requirementValue ?? 0, 0)} items`,
+                  : `${formatNumber(this.discount.requirementValue ?? 0, 0)} ${(this.discount.requirementValue ?? 0) === 1 ? "item" : "items"}`,
                 "icon-shopping-basket"
               )
             : nothing}
@@ -175,7 +175,7 @@ export class MerchelloDiscountSummaryCardElement extends UmbElementMixin(LitElem
             "Usage",
             this.discount.totalUsageLimit
               ? `${formatNumber(this.discount.currentUsageCount, 0)} / ${formatNumber(this.discount.totalUsageLimit, 0)}`
-              : `${formatNumber(this.discount.currentUsageCount, 0)} uses`,
+              : `${formatNumber(this.discount.currentUsageCount, 0)} ${this.discount.currentUsageCount === 1 ? "use" : "uses"}`,
             "icon-users"
           )}
 

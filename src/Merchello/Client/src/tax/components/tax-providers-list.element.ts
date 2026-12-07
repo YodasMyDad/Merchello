@@ -154,8 +154,7 @@ export class MerchelloTaxProvidersListElement extends UmbElementMixin(LitElement
                 `}
             <uui-button
               look="secondary"
-              compact
-              label="Test"
+              label="Test ${provider.displayName}"
               title="Test this provider"
               @click=${() => this._openTestModal(provider)}
             >
@@ -163,8 +162,7 @@ export class MerchelloTaxProvidersListElement extends UmbElementMixin(LitElement
             </uui-button>
             <uui-button
               look="secondary"
-              compact
-              label="Configure"
+              label="Configure ${provider.displayName}"
               title="Configure this provider"
               @click=${() => this._openConfigModal(provider)}
             >
@@ -199,7 +197,7 @@ export class MerchelloTaxProvidersListElement extends UmbElementMixin(LitElement
               <div class="error">
                 <uui-icon name="icon-alert"></uui-icon>
                 <span>${this._errorMessage}</span>
-                <uui-button look="primary" label="Retry" @click=${this._loadData}>
+                <uui-button look="secondary" label="Retry" @click=${this._loadData}>
                   Retry
                 </uui-button>
               </div>
@@ -266,7 +264,7 @@ export class MerchelloTaxProvidersListElement extends UmbElementMixin(LitElement
     /* Provider Cards */
     .section-description {
       color: var(--uui-color-text-alt);
-      margin-bottom: var(--uui-size-space-4);
+      margin: 0 0 var(--uui-size-space-4) 0;
     }
 
     .empty-state {
@@ -314,7 +312,7 @@ export class MerchelloTaxProvidersListElement extends UmbElementMixin(LitElement
 
     .provider-card.active {
       border-left: 4px solid var(--uui-color-positive);
-      background: linear-gradient(90deg, var(--uui-color-positive-standalone) 0%, var(--uui-color-surface) 100px);
+      background: var(--uui-color-surface);
     }
 
     .provider-main {
@@ -361,11 +359,12 @@ export class MerchelloTaxProvidersListElement extends UmbElementMixin(LitElement
     }
 
     .provider-card.active .provider-icon {
-      background: var(--uui-color-positive-standalone);
+      background: color-mix(in srgb, var(--uui-color-positive) 12%, var(--uui-color-surface));
     }
 
-    .provider-card.active .provider-icon uui-icon {
-      color: var(--uui-color-positive-contrast);
+    .provider-card.active .provider-icon uui-icon,
+    .provider-card.active .provider-icon-svg {
+      color: var(--uui-color-positive);
     }
 
     .provider-details {
@@ -398,6 +397,8 @@ export class MerchelloTaxProvidersListElement extends UmbElementMixin(LitElement
       align-items: center;
       gap: var(--uui-size-space-2);
       flex-shrink: 0;
+      flex-wrap: wrap;
+      justify-content: flex-end;
     }
 
     .active-badge {

@@ -254,6 +254,21 @@ public class CheckoutPaymentsOrchestrationService(
 
             if (existingPayment != null)
             {
+                if (query.InvoiceId.HasValue && existingPayment.InvoiceId != query.InvoiceId.Value)
+                {
+                    logger.LogWarning(
+                        "HandleReturn: transaction {TransactionId} belongs to invoice {ActualInvoiceId}, not requested invoice {RequestedInvoiceId}.",
+                        query.TransactionId,
+                        existingPayment.InvoiceId,
+                        query.InvoiceId.Value);
+
+                    return new PaymentReturnResultDto
+                    {
+                        Success = false,
+                        Message = "Payment reference does not match this order."
+                    };
+                }
+
                 var paymentInvoice = await invoiceService.GetInvoiceAsync(existingPayment.InvoiceId, cancellationToken);
                 if (paymentInvoice == null || !await guardService.ValidateReturnOwnershipAsync(paymentInvoice, cancellationToken))
                 {
@@ -269,9 +284,11 @@ public class CheckoutPaymentsOrchestrationService(
                     };
                 }
 
-                // Publish deferred notifications, set signed confirmation token, and clear basket on successful payment
+                // Publish deferred notifications, set signed confirmation token, and clear basket only once the invoice is Paid
                 string? redirectUrl = null;
-                if (existingPayment.PaymentSuccess)
+                var isSettledPaid = existingPayment.PaymentSuccess &&
+                    await paymentService.GetInvoicePaymentStatusAsync(existingPayment.InvoiceId, cancellationToken) == InvoicePaymentStatus.Paid;
+                if (isSettledPaid)
                 {
                     await invoiceService.PublishDeferredInvoiceNotificationsAsync(existingPayment.InvoiceId, cancellationToken);
                     guardService.SetConfirmationToken(existingPayment.InvoiceId);
@@ -285,10 +302,12 @@ public class CheckoutPaymentsOrchestrationService(
 
                 return new PaymentReturnResultDto
                 {
-                    Success = existingPayment.PaymentSuccess,
-                    Message = existingPayment.PaymentSuccess
+                    Success = isSettledPaid,
+                    Message = isSettledPaid
                         ? "Payment completed successfully."
-                        : "Payment was not successful.",
+                        : (existingPayment.PaymentSuccess
+                            ? "Payment did not cover the order total. Please contact support."
+                            : "Payment was not successful."),
                     InvoiceId = existingPayment.InvoiceId,
                     PaymentId = existingPayment.Id,
                     RedirectUrl = redirectUrl,
@@ -358,7 +377,8 @@ public class CheckoutPaymentsOrchestrationService(
                 string.Equals(p.PaymentProviderAlias, providerAlias, StringComparison.OrdinalIgnoreCase) &&
                 p.PaymentSuccess);
 
-            if (existingAmazonPayment != null)
+            if (existingAmazonPayment != null &&
+                await paymentService.GetInvoicePaymentStatusAsync(invoice.Id, cancellationToken) == InvoicePaymentStatus.Paid)
             {
                 await invoiceService.PublishDeferredInvoiceNotificationsAsync(invoice.Id, cancellationToken);
                 guardService.SetConfirmationToken(invoice.Id);
@@ -409,6 +429,48 @@ public class CheckoutPaymentsOrchestrationService(
 
             if (processResult.Success && processResult.ResultObject != null)
             {
+                if (processResult.ResultObject.InvoiceId != invoice.Id)
+                {
+                    logger.LogError(
+                        "HandleReturn (AmazonPay): payment {PaymentId} belongs to invoice {ActualInvoiceId}, not {ExpectedInvoiceId}.",
+                        processResult.ResultObject.Id,
+                        processResult.ResultObject.InvoiceId,
+                        invoice.Id);
+
+                    return new PaymentReturnResultDto
+                    {
+                        Success = false,
+                        Message = "Payment could not be verified for this order.",
+                        InvoiceId = invoice.Id
+                    };
+                }
+
+                if (processResult.ResultObject.PaymentResult?.Status == PaymentResultStatus.Pending)
+                {
+                    return new PaymentReturnResultDto
+                    {
+                        Success = true,
+                        Message = "Payment is being processed. Please wait for confirmation.",
+                        InvoiceId = invoice.Id
+                    };
+                }
+
+                var amazonPostStatus = await paymentService.GetInvoicePaymentStatusAsync(invoice.Id, cancellationToken);
+                if (amazonPostStatus != InvoicePaymentStatus.Paid)
+                {
+                    logger.LogWarning(
+                        "HandleReturn (AmazonPay): invoice {InvoiceId} is not fully paid after processing (Status={Status}).",
+                        invoice.Id,
+                        amazonPostStatus);
+
+                    return new PaymentReturnResultDto
+                    {
+                        Success = false,
+                        Message = "Payment did not cover the order total. Please contact support.",
+                        InvoiceId = invoice.Id
+                    };
+                }
+
                 // Publish deferred invoice/order notifications now that payment is confirmed
                 await invoiceService.PublishDeferredInvoiceNotificationsAsync(invoice.Id, cancellationToken);
                 guardService.SetConfirmationToken(invoice.Id);
@@ -454,7 +516,8 @@ public class CheckoutPaymentsOrchestrationService(
                     (string.IsNullOrWhiteSpace(providerAlias) ||
                      string.Equals(p.PaymentProviderAlias, providerAlias, StringComparison.OrdinalIgnoreCase)));
 
-                if (successfulPayment != null)
+                if (successfulPayment != null &&
+                    await paymentService.GetInvoicePaymentStatusAsync(invoice.Id, cancellationToken) == InvoicePaymentStatus.Paid)
                 {
                     if (!await guardService.ValidateReturnOwnershipAsync(invoice, cancellationToken))
                     {
@@ -1120,6 +1183,41 @@ public class CheckoutPaymentsOrchestrationService(
             });
         }
 
+        if (paymentResult.InvoiceId != request.InvoiceId)
+        {
+            logger.LogError(
+                "Payment {PaymentId} returned for invoice {RequestedInvoiceId} belongs to invoice {ActualInvoiceId}.",
+                paymentResult.Id,
+                request.InvoiceId,
+                paymentResult.InvoiceId);
+
+            return CheckoutApiResult.Ok(new ProcessPaymentResultDto
+            {
+                Success = false,
+                InvoiceId = request.InvoiceId,
+                ErrorMessage = "Payment could not be verified for this order."
+            });
+        }
+
+        var postPaymentStatus = await paymentService.GetInvoicePaymentStatusAsync(request.InvoiceId, cancellationToken);
+        if (postPaymentStatus != InvoicePaymentStatus.Paid)
+        {
+            logger.LogWarning(
+                "Payment {PaymentId} for invoice {InvoiceId} did not settle full invoice total (Status={Status}, Recorded={Amount}, InvoiceTotal={InvoiceTotal}).",
+                paymentResult.Id,
+                request.InvoiceId,
+                postPaymentStatus,
+                paymentResult.Amount,
+                invoice.Total);
+
+            return CheckoutApiResult.Ok(new ProcessPaymentResultDto
+            {
+                Success = false,
+                InvoiceId = request.InvoiceId,
+                ErrorMessage = "Payment did not cover the order total. Please contact support."
+            });
+        }
+
         logger.LogInformation(
             "Payment processed successfully for invoice {InvoiceId} with provider {Provider}, PaymentId: {PaymentId}, TransactionId: {TransactionId}",
             request.InvoiceId,
@@ -1494,7 +1592,8 @@ public class CheckoutPaymentsOrchestrationService(
             CurrencyCode = invoice.CurrencyCode,
             CustomerEmail = invoice.BillingAddress?.Email,
             CustomerName = invoice.BillingAddress?.Name,
-            FormData = sanitizedFormData
+            FormData = sanitizedFormData,
+            IdempotencyKey = request.IdempotencyKey
         };
 
         // Process the payment
@@ -1521,18 +1620,18 @@ public class CheckoutPaymentsOrchestrationService(
             });
         }
 
-        // Publish deferred invoice/order notifications now that payment is confirmed
-        await invoiceService.PublishDeferredInvoiceNotificationsAsync(invoice.Id, cancellationToken);
-
-        // Set confirmation token to authorize viewing the confirmation page
-        guardService.SetConfirmationToken(invoice.Id);
-
-        // Clear basket after successful payment
-        guardService.ClearBasketCookieAndSession();
-
         // Check if payment was recorded (may be skipped for Purchase Order)
         if (result.ResultObject == null)
         {
+            // Publish deferred invoice/order notifications now that order is confirmed (SkipPaymentRecording)
+            await invoiceService.PublishDeferredInvoiceNotificationsAsync(invoice.Id, cancellationToken);
+
+            // Set confirmation token to authorize viewing the confirmation page
+            guardService.SetConfirmationToken(invoice.Id);
+
+            // Clear basket after successful order submission
+            guardService.ClearBasketCookieAndSession();
+
             logger.LogInformation(
                 "DirectForm payment accepted for invoice {InvoiceId} with provider {Provider} (no payment recorded - awaiting payment)",
                 invoice.Id,
@@ -1547,6 +1646,74 @@ public class CheckoutPaymentsOrchestrationService(
                 RedirectUrl = "/checkout/confirmation/" + invoice.Id
             });
         }
+
+        if (result.ResultObject.InvoiceId != invoice.Id)
+        {
+            logger.LogError(
+                "DirectForm payment {PaymentId} returned for invoice {RequestedInvoiceId} belongs to invoice {ActualInvoiceId}.",
+                result.ResultObject.Id,
+                invoice.Id,
+                result.ResultObject.InvoiceId);
+
+            return CheckoutApiResult.Ok(new ProcessPaymentResultDto
+            {
+                Success = false,
+                InvoiceId = invoice.Id,
+                ErrorMessage = "Payment could not be verified for this order."
+            });
+        }
+
+        if (result.ResultObject.PaymentResult?.Status == PaymentResultStatus.Pending)
+        {
+            logger.LogInformation(
+                "DirectForm payment pending async confirmation for invoice {InvoiceId} with provider {Provider}, TransactionId: {TransactionId}",
+                invoice.Id,
+                request.ProviderAlias,
+                result.ResultObject.TransactionId);
+
+            var pendingReturnUrl = $"/checkout/return?invoiceId={invoice.Id}&provider={Uri.EscapeDataString(request.ProviderAlias)}";
+            if (!string.IsNullOrWhiteSpace(result.ResultObject.TransactionId))
+            {
+                pendingReturnUrl += $"&transactionId={Uri.EscapeDataString(result.ResultObject.TransactionId)}";
+            }
+
+            return CheckoutApiResult.Ok(new ProcessPaymentResultDto
+            {
+                Success = true,
+                InvoiceId = invoice.Id,
+                TransactionId = result.ResultObject.TransactionId,
+                Status = "pending",
+                RedirectUrl = pendingReturnUrl
+            });
+        }
+
+        var directPostPaymentStatus = await paymentService.GetInvoicePaymentStatusAsync(invoice.Id, cancellationToken);
+        if (directPostPaymentStatus != InvoicePaymentStatus.Paid)
+        {
+            logger.LogWarning(
+                "DirectForm payment {PaymentId} for invoice {InvoiceId} did not settle full invoice total (Status={Status}, Recorded={Amount}, InvoiceTotal={InvoiceTotal}).",
+                result.ResultObject.Id,
+                invoice.Id,
+                directPostPaymentStatus,
+                result.ResultObject.Amount,
+                invoice.Total);
+
+            return CheckoutApiResult.Ok(new ProcessPaymentResultDto
+            {
+                Success = false,
+                InvoiceId = invoice.Id,
+                ErrorMessage = "Payment did not cover the order total. Please contact support."
+            });
+        }
+
+        // Publish deferred invoice/order notifications now that payment is confirmed
+        await invoiceService.PublishDeferredInvoiceNotificationsAsync(invoice.Id, cancellationToken);
+
+        // Set confirmation token to authorize viewing the confirmation page
+        guardService.SetConfirmationToken(invoice.Id);
+
+        // Clear basket after successful payment
+        guardService.ClearBasketCookieAndSession();
 
         logger.LogInformation(
             "DirectForm payment processed successfully for invoice {InvoiceId} with provider {Provider}, PaymentId: {PaymentId}, TransactionId: {TransactionId}",

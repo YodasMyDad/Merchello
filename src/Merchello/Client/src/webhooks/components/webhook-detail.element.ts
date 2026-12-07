@@ -383,19 +383,19 @@ export class MerchelloWebhookDetailElement extends UmbElementMixin(LitElement) {
 
         <div class="header-actions">
           <uui-button look="secondary" label="Integration Guide" @click=${this._handleIntegrationGuide}>
-            <uui-icon name="icon-book-alt" slot="icon"></uui-icon>
+            <uui-icon name="icon-book-alt"></uui-icon>
             Integration Guide
           </uui-button>
           <uui-button look="secondary" label="Test" @click=${this._handleTest}>
-            <uui-icon name="icon-flash" slot="icon"></uui-icon>
+            <uui-icon name="icon-flash"></uui-icon>
             Test
           </uui-button>
           <uui-button look="secondary" label="Edit" @click=${this._handleEdit}>
-            <uui-icon name="icon-edit" slot="icon"></uui-icon>
+            <uui-icon name="icon-edit"></uui-icon>
             Edit
           </uui-button>
           <uui-button look="secondary" color="danger" label="Delete" @click=${this._handleDelete}>
-            <uui-icon name="icon-trash" slot="icon"></uui-icon>
+            <uui-icon name="icon-trash"></uui-icon>
             Delete
           </uui-button>
         </div>
@@ -712,6 +712,11 @@ export class MerchelloWebhookDetailElement extends UmbElementMixin(LitElement) {
       .header-actions {
         display: flex;
         gap: var(--uui-size-space-2);
+        flex-wrap: wrap;
+      }
+
+      .header-actions uui-button uui-icon {
+        margin-right: var(--uui-size-space-1);
       }
 
       .status-badge {

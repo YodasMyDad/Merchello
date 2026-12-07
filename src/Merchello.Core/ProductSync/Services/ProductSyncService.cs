@@ -1,8 +1,10 @@
 using System.Globalization;
 using System.Net;
 using System.Net.Http.Headers;
+using System.Runtime.CompilerServices;
 using System.Text;
 using System.Text.Json;
+using Ganss.Xss;
 using Merchello.Core.Accounting.Models;
 using Merchello.Core.Accounting.Services.Interfaces;
 using Merchello.Core.Data;
@@ -891,7 +893,8 @@ public class ProductSyncService(
         var resolvedTitle = Normalize(firstRow[ShopifyCsvSchema.Title]) ?? existingRoot?.RootName;
         var title = ResolveRequiredTitle(resolvedTitle, handle);
         var safeTitle = title ?? string.Empty;
-        var bodyHtml = Normalize(firstRow[ShopifyCsvSchema.BodyHtml]) ?? string.Empty;
+        var rawBodyHtml = Normalize(firstRow[ShopifyCsvSchema.BodyHtml]) ?? string.Empty;
+        var bodyHtml = SanitizeBodyHtml(rawBodyHtml);
         var vendor = Normalize(firstRow[ShopifyCsvSchema.Vendor]);
         var tags = Normalize(firstRow[ShopifyCsvSchema.Tags]);
         var productCategory = Normalize(firstRow[ShopifyCsvSchema.ProductCategory]);
@@ -1084,7 +1087,7 @@ public class ProductSyncService(
             productRootId = existingRoot.Id;
         }
 
-        var variantOptions = BuildVariantOptions(rows, optionTypeMap);
+        var variantOptions = BuildVariantOptions(rows, optionTypeMap, existingRoot);
         List<SaveProductOptionDto> addonOptions;
         if (run.Profile == ProductSyncProfile.ShopifyStrict)
         {
@@ -1197,11 +1200,11 @@ public class ProductSyncService(
 
             var variantName = BuildVariantName(row, safeTitle);
             var sku = Normalize(row[ShopifyCsvSchema.VariantSku]);
-            var gtin = Normalize(row[ShopifyCsvSchema.VariantBarcode]);
+            var gtin = Normalize(row[ShopifyCsvSchema.VariantBarcode]) ?? Normalize(row[ShopifyCsvSchema.VariantBarcodes]);
             var price = ParseDecimal(row[ShopifyCsvSchema.VariantPrice]);
             var compareAt = ParseDecimal(row[ShopifyCsvSchema.VariantCompareAtPrice]);
             var cost = ParseDecimal(row[ShopifyCsvSchema.CostPerItem]);
-            var published = ParsePublished(row[ShopifyCsvSchema.Published], fallback: true);
+            var published = ParsePublished(row[ShopifyCsvSchema.Published], fallback: publishedDefault);
 
             var resolvedPrice = price ?? variant.Price;
             var isOnSale = compareAt.HasValue && compareAt.Value > resolvedPrice;
@@ -1220,6 +1223,7 @@ public class ProductSyncService(
                     CanPurchase = published,
                     OnSale = isOnSale,
                     PreviousPrice = isOnSale ? compareAt : null,
+                    ClearPreviousPrice = !isOnSale,
                     Images = variantImageByRowNumber.TryGetValue(row.RowNumber, out var imageKeys)
                         ? imageKeys
                         : null
@@ -1356,6 +1360,8 @@ public class ProductSyncService(
         }
     }
 
+    internal int ExportBatchSize { get; set; } = 500;
+
     private async Task<(
         bool Success,
         string? ErrorMessage,
@@ -1369,177 +1375,8 @@ public class ProductSyncService(
         CancellationToken cancellationToken)
     {
         var issues = new List<ProductSyncIssue>();
-
-        List<ProductRoot> productRoots;
-        using (var scope = efCoreScopeProvider.CreateScope())
-        {
-            productRoots = await scope.ExecuteWithContextAsync(async db =>
-                await db.RootProducts
-                    .AsNoTracking()
-                    .Include(x => x.ProductType)
-                    .Include(x => x.TaxGroup)
-                    .Include(x => x.Products)
-                    .OrderBy(x => x.RootName)
-                    .ToListAsync(cancellationToken));
-            scope.Complete();
-        }
-
-        var rows = new List<ProductSyncCsvRow>();
-        var exportImageCache = new Dictionary<string, string?>(StringComparer.OrdinalIgnoreCase);
-        var nextRowNumber = 2;
-        var itemsProcessed = 0;
-        var itemsSucceeded = 0;
-        var itemsFailed = 0;
-
-        foreach (var root in productRoots)
-        {
-            cancellationToken.ThrowIfCancellationRequested();
-            itemsProcessed++;
-
-            try
-            {
-                var variants = root.Products
-                    .OrderByDescending(x => x.Default)
-                    .ThenBy(x => x.Name)
-                    .ToList();
-
-                if (variants.Count == 0)
-                {
-                    issues.Add(issueFactory.Create(
-                        run.Id,
-                        ProductSyncIssueSeverity.Warning,
-                        ProductSyncStage.Export,
-                        "product_without_variants",
-                        "Product root has no variants and was skipped.",
-                        handle: root.RootUrl));
-                    continue;
-                }
-
-                var variantOptions = root.ProductOptions
-                    .Where(x => x.IsVariant)
-                    .OrderBy(x => x.SortOrder)
-                    .ThenBy(x => x.Id)
-                    .ToList();
-
-                if (variantOptions.Count > 3)
-                {
-                    issues.Add(issueFactory.Create(
-                        run.Id,
-                        ProductSyncIssueSeverity.Warning,
-                        ProductSyncStage.Export,
-                        "variant_options_truncated",
-                        $"Product '{root.RootName}' has {variantOptions.Count} variant options. Export truncated to first 3 for Shopify compatibility.",
-                        handle: root.RootUrl));
-                }
-
-                var exportOptions = variantOptions.Take(3).ToList();
-                var optionTypeMap = exportOptions
-                    .Where(x => !string.IsNullOrWhiteSpace(x.Name))
-                    .GroupBy(x => x.Name!, StringComparer.OrdinalIgnoreCase)
-                    .ToDictionary(
-                        g => g.Key,
-                        g => g.First().OptionTypeAlias ?? InferOptionTypeAlias(g.Key),
-                        StringComparer.OrdinalIgnoreCase);
-
-                var handle = Normalize(root.RootUrl) ?? string.Empty;
-                var rootImageUrls = root.RootImages
-                    .Select(img => ResolveImageReference(img, exportImageCache))
-                    .Where(url => !string.IsNullOrWhiteSpace(url))
-                    .Cast<string>()
-                    .ToList();
-
-                for (var variantIndex = 0; variantIndex < variants.Count; variantIndex++)
-                {
-                    var variant = variants[variantIndex];
-                    var values = new Dictionary<string, string?>(StringComparer.OrdinalIgnoreCase);
-                    var row = new ProductSyncCsvRow(nextRowNumber++, values);
-
-                    row[ShopifyCsvSchema.Handle] = handle;
-                    row[ShopifyCsvSchema.Title] = root.RootName;
-                    row[ShopifyCsvSchema.BodyHtml] = ExtractTipTapMarkup(root.Description);
-                    row[ShopifyCsvSchema.Vendor] = root.ShoppingFeedBrand ?? ReadExtendedString(root.ExtendedData, ShopifyVendorKey);
-                    row[ShopifyCsvSchema.ProductCategory] = ReadExtendedString(root.ExtendedData, ShopifyProductCategoryKey);
-                    row[ShopifyCsvSchema.Type] = root.ProductType?.Name;
-                    row[ShopifyCsvSchema.Tags] = ReadExtendedString(root.ExtendedData, ShopifyTagsKey);
-                    row[ShopifyCsvSchema.Published] = variant.AvailableForPurchase ? "TRUE" : "FALSE";
-                    row[ShopifyCsvSchema.Status] = variant.AvailableForPurchase ? "active" : "draft";
-                    row[ShopifyCsvSchema.VariantSku] = variant.Sku;
-                    row[ShopifyCsvSchema.VariantPrice] = FormatDecimal(variant.Price);
-                    row[ShopifyCsvSchema.VariantCompareAtPrice] = variant.OnSale && variant.PreviousPrice.HasValue
-                        ? FormatDecimal(variant.PreviousPrice.Value)
-                        : null;
-                    row[ShopifyCsvSchema.VariantInventoryQty] = null;
-                    row[ShopifyCsvSchema.VariantBarcode] = variant.Gtin;
-                    row[ShopifyCsvSchema.VariantTaxCode] = root.TaxGroup?.Name;
-                    row[ShopifyCsvSchema.CostPerItem] = FormatDecimal(variant.CostOfGoods);
-
-                    if (variantIndex == 0 && rootImageUrls.Count > 0)
-                    {
-                        row[ShopifyCsvSchema.ImageSrc] = rootImageUrls[0];
-                        row[ShopifyCsvSchema.ImagePosition] = "1";
-                    }
-                    else
-                    {
-                        row[ShopifyCsvSchema.ImageSrc] = null;
-                    }
-
-                    row[ShopifyCsvSchema.VariantImage] = ResolveImageReference(variant.Images.FirstOrDefault(), exportImageCache);
-
-                    var variantOptionValueIds = ParseVariantOptionsKey(variant.VariantOptionsKey);
-                    for (var optionIndex = 0; optionIndex < exportOptions.Count; optionIndex++)
-                    {
-                        var option = exportOptions[optionIndex];
-                        var optionValueId = optionIndex < variantOptionValueIds.Count
-                            ? variantOptionValueIds[optionIndex]
-                            : Guid.Empty;
-
-                        var valueName = option.ProductOptionValues
-                            .FirstOrDefault(x => x.Id == optionValueId)
-                            ?.Name;
-
-                        row[$"Option{optionIndex + 1} Name"] = option.Name;
-                        row[$"Option{optionIndex + 1} Value"] = valueName;
-                    }
-
-                    if (run.Profile == ProductSyncProfile.MerchelloExtended)
-                    {
-                        row[ShopifyCsvSchema.ExtendedAddonOptionsJson] = JsonSerializer.Serialize(
-                            MapAddonOptionsForExport(root),
-                            JsonOptions);
-                        row[ShopifyCsvSchema.ExtendedOptionTypeMapJson] = JsonSerializer.Serialize(optionTypeMap, JsonOptions);
-                        row[ShopifyCsvSchema.ExtendedRootExtendedDataJson] = JsonSerializer.Serialize(root.ExtendedData, JsonOptions);
-                        row[ShopifyCsvSchema.ExtendedVariantExtendedDataJson] = null;
-                    }
-
-                    rows.Add(row);
-                }
-
-                // Emit secondary root gallery images as Shopify image continuation rows
-                for (var imageIndex = 1; imageIndex < rootImageUrls.Count; imageIndex++)
-                {
-                    var continuationValues = new Dictionary<string, string?>(StringComparer.OrdinalIgnoreCase);
-                    var continuationRow = new ProductSyncCsvRow(nextRowNumber++, continuationValues);
-                    continuationRow[ShopifyCsvSchema.Handle] = handle;
-                    continuationRow[ShopifyCsvSchema.ImageSrc] = rootImageUrls[imageIndex];
-                    continuationRow[ShopifyCsvSchema.ImagePosition] = (imageIndex + 1).ToString(CultureInfo.InvariantCulture);
-                    rows.Add(continuationRow);
-                }
-
-                itemsSucceeded++;
-            }
-            catch (Exception ex)
-            {
-                logger.LogError(ex, "Export failed for product root {ProductRootId}", root.Id);
-                itemsFailed++;
-                issues.Add(issueFactory.Create(
-                    run.Id,
-                    ProductSyncIssueSeverity.Error,
-                    ProductSyncStage.Export,
-                    "export_product_failed",
-                    ex.Message,
-                    handle: root.RootUrl));
-            }
-        }
+        var storeWebsiteUrl = await ResolveStoreWebsiteUrlAsync(cancellationToken);
+        var counters = new int[3]; // [0] processed, [1] succeeded, [2] failed
 
         var suggestedName = $"products-export-{DateTime.UtcNow:yyyyMMddHHmmss}.csv";
         var (outputFileName, outputFilePath, outputStream) = await artifactService.CreateExportArtifactAsync(suggestedName, cancellationToken);
@@ -1548,22 +1385,251 @@ public class ProductSyncService(
         {
             await using (outputStream)
             {
-                await csvMapper.WriteAsync(outputStream, run.Profile, rows, cancellationToken);
+                await csvMapper.WriteAsync(
+                    outputStream,
+                    run.Profile,
+                    StreamProductExportRowsAsync(run, storeWebsiteUrl, issues, counters, cancellationToken),
+                    cancellationToken);
             }
         }
         catch (Exception ex)
         {
-            await artifactService.DeleteIfExistsAsync(outputFilePath, cancellationToken);
+            await artifactService.DeleteIfExistsAsync(outputFilePath, CancellationToken.None);
             issues.Add(issueFactory.Create(
                 run.Id,
                 ProductSyncIssueSeverity.Error,
                 ProductSyncStage.Export,
                 "export_write_failed",
                 ex.Message));
-            return (false, ex.Message, itemsProcessed, itemsSucceeded, Math.Max(itemsFailed, 1), issues, null, null);
+            return (false, ex.Message, counters[0], counters[1], Math.Max(counters[2], 1), issues, null, null);
         }
 
+        var itemsProcessed = counters[0];
+        var itemsSucceeded = counters[1];
+        var itemsFailed = counters[2];
         return (itemsFailed == 0, itemsFailed == 0 ? null : "One or more products failed to export.", itemsProcessed, itemsSucceeded, itemsFailed, issues, outputFileName, outputFilePath);
+    }
+
+    private async IAsyncEnumerable<ProductSyncCsvRow> StreamProductExportRowsAsync(
+        ProductSyncRun run,
+        string? storeWebsiteUrl,
+        List<ProductSyncIssue> issues,
+        int[] counters,
+        [EnumeratorCancellation] CancellationToken cancellationToken)
+    {
+        var batchSize = Math.Max(1, ExportBatchSize);
+        var exportImageCache = new Dictionary<string, string?>(StringComparer.OrdinalIgnoreCase);
+        var nextRowNumber = 2;
+        Guid? lastId = null;
+
+        while (true)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+
+            List<ProductRoot> productRoots;
+            using (var scope = efCoreScopeProvider.CreateScope())
+            {
+                productRoots = await scope.ExecuteWithContextAsync(async db =>
+                {
+                    var query = db.RootProducts
+                        .AsNoTracking()
+                        .Include(x => x.ProductType)
+                        .Include(x => x.TaxGroup)
+                        .Include(x => x.Products)
+                        .AsSplitQuery();
+
+                    if (lastId.HasValue)
+                    {
+                        var cursor = lastId.Value;
+                        query = query.Where(x => x.Id.CompareTo(cursor) > 0);
+                    }
+
+                    return await query
+                        .OrderBy(x => x.Id)
+                        .Take(batchSize)
+                        .ToListAsync(cancellationToken);
+                });
+                scope.Complete();
+            }
+
+            if (productRoots.Count == 0)
+            {
+                yield break;
+            }
+
+            // Keep image cache bounded on very large catalogs
+            if (exportImageCache.Count > 50_000)
+            {
+                exportImageCache.Clear();
+            }
+
+            foreach (var root in productRoots)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                counters[0]++;
+
+                List<ProductSyncCsvRow>? rootRows = null;
+                try
+                {
+                    var variants = root.Products
+                        .OrderByDescending(x => x.Default)
+                        .ThenBy(x => x.Name)
+                        .ToList();
+
+                    if (variants.Count == 0)
+                    {
+                        issues.Add(issueFactory.Create(
+                            run.Id,
+                            ProductSyncIssueSeverity.Warning,
+                            ProductSyncStage.Export,
+                            "product_without_variants",
+                            "Product root has no variants and was skipped.",
+                            handle: root.RootUrl));
+                        continue;
+                    }
+
+                    var variantOptions = root.ProductOptions
+                        .Where(x => x.IsVariant)
+                        .OrderBy(x => x.SortOrder)
+                        .ThenBy(x => x.Id)
+                        .ToList();
+
+                    if (variantOptions.Count > 3)
+                    {
+                        issues.Add(issueFactory.Create(
+                            run.Id,
+                            ProductSyncIssueSeverity.Warning,
+                            ProductSyncStage.Export,
+                            "variant_options_truncated",
+                            $"Product '{root.RootName}' has {variantOptions.Count} variant options. Export truncated to first 3 for Shopify compatibility.",
+                            handle: root.RootUrl));
+                    }
+
+                    var exportOptions = variantOptions.Take(3).ToList();
+                    var optionTypeMap = exportOptions
+                        .Where(x => !string.IsNullOrWhiteSpace(x.Name))
+                        .GroupBy(x => x.Name!, StringComparer.OrdinalIgnoreCase)
+                        .ToDictionary(
+                            g => g.Key,
+                            g => g.First().OptionTypeAlias ?? InferOptionTypeAlias(g.Key),
+                            StringComparer.OrdinalIgnoreCase);
+
+                    var handle = Normalize(root.RootUrl) ?? string.Empty;
+                    var rootImageUrls = root.RootImages
+                        .Select(img => ResolveImageReference(img, exportImageCache, storeWebsiteUrl))
+                        .Where(url => !string.IsNullOrWhiteSpace(url))
+                        .Cast<string>()
+                        .ToList();
+
+                    rootRows = new List<ProductSyncCsvRow>(variants.Count + Math.Max(0, rootImageUrls.Count - 1));
+
+                    for (var variantIndex = 0; variantIndex < variants.Count; variantIndex++)
+                    {
+                        var variant = variants[variantIndex];
+                        var values = new Dictionary<string, string?>(StringComparer.OrdinalIgnoreCase);
+                        var row = new ProductSyncCsvRow(nextRowNumber++, values);
+
+                        row[ShopifyCsvSchema.Handle] = handle;
+                        row[ShopifyCsvSchema.Title] = root.RootName;
+                        row[ShopifyCsvSchema.BodyHtml] = ExtractTipTapMarkup(root.Description);
+                        row[ShopifyCsvSchema.Vendor] = root.ShoppingFeedBrand ?? ReadExtendedString(root.ExtendedData, ShopifyVendorKey);
+                        row[ShopifyCsvSchema.ProductCategory] = ReadExtendedString(root.ExtendedData, ShopifyProductCategoryKey);
+                        row[ShopifyCsvSchema.Type] = root.ProductType?.Name;
+                        row[ShopifyCsvSchema.Tags] = ReadExtendedString(root.ExtendedData, ShopifyTagsKey);
+                        row[ShopifyCsvSchema.Published] = variant.AvailableForPurchase ? "TRUE" : "FALSE";
+                        row[ShopifyCsvSchema.Status] = variant.AvailableForPurchase ? "active" : "draft";
+                        row[ShopifyCsvSchema.VariantSku] = variant.Sku;
+                        row[ShopifyCsvSchema.VariantPrice] = FormatDecimal(variant.Price);
+                        row[ShopifyCsvSchema.VariantCompareAtPrice] = variant.OnSale && variant.PreviousPrice.HasValue
+                            ? FormatDecimal(variant.PreviousPrice.Value)
+                            : null;
+                        row[ShopifyCsvSchema.VariantInventoryQty] = null;
+                        row[ShopifyCsvSchema.VariantBarcode] = variant.Gtin;
+                        row[ShopifyCsvSchema.VariantTaxCode] = root.TaxGroup?.Name;
+                        row[ShopifyCsvSchema.CostPerItem] = FormatDecimal(variant.CostOfGoods);
+
+                        if (variantIndex == 0 && rootImageUrls.Count > 0)
+                        {
+                            row[ShopifyCsvSchema.ImageSrc] = rootImageUrls[0];
+                            row[ShopifyCsvSchema.ImagePosition] = "1";
+                        }
+                        else
+                        {
+                            row[ShopifyCsvSchema.ImageSrc] = null;
+                        }
+
+                        row[ShopifyCsvSchema.VariantImage] = ResolveImageReference(variant.Images.FirstOrDefault(), exportImageCache, storeWebsiteUrl);
+
+                        var variantOptionValueIds = ParseVariantOptionsKey(variant.VariantOptionsKey);
+                        for (var optionIndex = 0; optionIndex < exportOptions.Count; optionIndex++)
+                        {
+                            var option = exportOptions[optionIndex];
+                            var optionValueId = optionIndex < variantOptionValueIds.Count
+                                ? variantOptionValueIds[optionIndex]
+                                : Guid.Empty;
+
+                            var valueName = option.ProductOptionValues
+                                .FirstOrDefault(x => x.Id == optionValueId)
+                                ?.Name;
+
+                            row[$"Option{optionIndex + 1} Name"] = option.Name;
+                            row[$"Option{optionIndex + 1} Value"] = valueName;
+                        }
+
+                        if (run.Profile == ProductSyncProfile.MerchelloExtended)
+                        {
+                            row[ShopifyCsvSchema.ExtendedAddonOptionsJson] = JsonSerializer.Serialize(
+                                MapAddonOptionsForExport(root),
+                                JsonOptions);
+                            row[ShopifyCsvSchema.ExtendedOptionTypeMapJson] = JsonSerializer.Serialize(optionTypeMap, JsonOptions);
+                            row[ShopifyCsvSchema.ExtendedRootExtendedDataJson] = JsonSerializer.Serialize(root.ExtendedData, JsonOptions);
+                            row[ShopifyCsvSchema.ExtendedVariantExtendedDataJson] = null;
+                        }
+
+                        rootRows.Add(row);
+                    }
+
+                    // Emit secondary root gallery images as Shopify image continuation rows
+                    for (var imageIndex = 1; imageIndex < rootImageUrls.Count; imageIndex++)
+                    {
+                        var continuationValues = new Dictionary<string, string?>(StringComparer.OrdinalIgnoreCase);
+                        var continuationRow = new ProductSyncCsvRow(nextRowNumber++, continuationValues);
+                        continuationRow[ShopifyCsvSchema.Handle] = handle;
+                        continuationRow[ShopifyCsvSchema.ImageSrc] = rootImageUrls[imageIndex];
+                        continuationRow[ShopifyCsvSchema.ImagePosition] = (imageIndex + 1).ToString(CultureInfo.InvariantCulture);
+                        rootRows.Add(continuationRow);
+                    }
+
+                    counters[1]++;
+                }
+                catch (Exception ex)
+                {
+                    logger.LogError(ex, "Export failed for product root {ProductRootId}", root.Id);
+                    counters[2]++;
+                    issues.Add(issueFactory.Create(
+                        run.Id,
+                        ProductSyncIssueSeverity.Error,
+                        ProductSyncStage.Export,
+                        "export_product_failed",
+                        ex.Message,
+                        handle: root.RootUrl));
+                }
+
+                if (rootRows != null)
+                {
+                    foreach (var row in rootRows)
+                    {
+                        yield return row;
+                    }
+                }
+            }
+
+            lastId = productRoots[^1].Id;
+            if (productRoots.Count < batchSize)
+            {
+                yield break;
+            }
+        }
     }
 
     private async Task CompleteRunAsync(
@@ -1630,6 +1696,30 @@ public class ProductSyncService(
         }
 
         return string.Join(" - ", optionValues);
+    }
+
+    internal static string SanitizeBodyHtml(string? html)
+    {
+        if (string.IsNullOrWhiteSpace(html))
+        {
+            return string.Empty;
+        }
+
+        var sanitizer = CreateHtmlSanitizer();
+        return sanitizer.Sanitize(html);
+    }
+
+    private static HtmlSanitizer CreateHtmlSanitizer()
+    {
+        var sanitizer = new HtmlSanitizer();
+        sanitizer.AllowedAttributes.Add("class");
+        sanitizer.AllowedAttributes.Add("loading");
+        sanitizer.AllowedAttributes.Add("width");
+        sanitizer.AllowedAttributes.Add("height");
+        sanitizer.AllowedSchemes.Add("https");
+        sanitizer.AllowedSchemes.Add("http");
+        sanitizer.AllowedSchemes.Add("mailto");
+        return sanitizer;
     }
 
     private static string ToTipTapJson(string? html)
@@ -1860,8 +1950,12 @@ public class ProductSyncService(
         return createResult.ResultObject;
     }
 
-    private List<SaveProductOptionDto> BuildVariantOptions(List<ProductSyncCsvRow> rows, Dictionary<string, string> optionTypeMap)
+    private List<SaveProductOptionDto> BuildVariantOptions(
+        List<ProductSyncCsvRow> rows,
+        Dictionary<string, string> optionTypeMap,
+        ProductRoot? existingRoot)
     {
+        var existingVariantOptions = existingRoot?.ProductOptions?.Where(o => o.IsVariant).ToList() ?? [];
         var options = new List<SaveProductOptionDto>();
         for (var optionIndex = 1; optionIndex <= 3; optionIndex++)
         {
@@ -1889,6 +1983,15 @@ public class ProductSyncService(
                 continue;
             }
 
+            if (string.Equals(optionName, "Title", StringComparison.OrdinalIgnoreCase) &&
+                values.All(v => string.Equals(v, "Default Title", StringComparison.OrdinalIgnoreCase)))
+            {
+                continue;
+            }
+
+            var existingOption = existingVariantOptions.FirstOrDefault(o =>
+                string.Equals(o.Name, optionName, StringComparison.OrdinalIgnoreCase));
+
             var optionTypeAlias = optionTypeMap.TryGetValue(optionName, out var mappedType)
                 ? mappedType
                 : InferOptionTypeAlias(optionName);
@@ -1899,20 +2002,30 @@ public class ProductSyncService(
 
             options.Add(new SaveProductOptionDto
             {
+                Id = existingOption?.Id,
                 Name = optionName,
-                Alias = optionName.ToLowerInvariant().Replace(" ", "-"),
+                Alias = existingOption?.Alias ?? optionName.ToLowerInvariant().Replace(" ", "-"),
                 SortOrder = optionIndex - 1,
-                OptionTypeAlias = optionTypeAlias,
-                OptionUiAlias = optionUiAlias,
+                OptionTypeAlias = existingOption?.OptionTypeAlias ?? optionTypeAlias,
+                OptionUiAlias = existingOption?.OptionUiAlias ?? optionUiAlias,
                 IsVariant = true,
                 IsMultiSelect = false,
                 IsRequired = false,
                 Values = values
-                    .Select((valueName, valueIndex) => new SaveOptionValueDto
+                    .Select((valueName, valueIndex) =>
                     {
-                        Name = valueName,
-                        FullName = $"{optionName}: {valueName}",
-                        SortOrder = valueIndex
+                        var existingValue = existingOption?.ProductOptionValues?.FirstOrDefault(v =>
+                            string.Equals(v.Name, valueName, StringComparison.OrdinalIgnoreCase));
+
+                        return new SaveOptionValueDto
+                        {
+                            Id = existingValue?.Id,
+                            Name = valueName,
+                            FullName = $"{optionName}: {valueName}",
+                            SortOrder = valueIndex,
+                            HexValue = existingValue?.HexValue,
+                            MediaKey = existingValue?.MediaKey
+                        };
                     })
                     .ToList()
             });
@@ -2493,7 +2606,8 @@ public class ProductSyncService(
 
     private string? ResolveImageReference(
         string? imageReference,
-        Dictionary<string, string?> exportImageCache)
+        Dictionary<string, string?> exportImageCache,
+        string? storeWebsiteUrl)
     {
         if (string.IsNullOrWhiteSpace(imageReference))
         {
@@ -2506,12 +2620,12 @@ public class ProductSyncService(
             return cachedUrl;
         }
 
-        var resolved = ResolveImageReferenceCore(value);
+        var resolved = ResolveImageReferenceCore(value, storeWebsiteUrl);
         exportImageCache[value] = resolved;
         return resolved;
     }
 
-    private string? ResolveImageReferenceCore(string value)
+    private string? ResolveImageReferenceCore(string value, string? storeWebsiteUrl)
     {
         if (value.StartsWith("http://", StringComparison.OrdinalIgnoreCase) ||
             value.StartsWith("https://", StringComparison.OrdinalIgnoreCase))
@@ -2521,7 +2635,7 @@ public class ProductSyncService(
 
         if (!Guid.TryParse(value, out var mediaKey))
         {
-            return value.StartsWith('/') ? BuildAbsoluteUrl(value) : value;
+            return value.StartsWith('/') ? BuildAbsoluteUrl(value, storeWebsiteUrl) : value;
         }
 
         var media = mediaService.GetById(mediaKey);
@@ -2538,10 +2652,10 @@ public class ProductSyncService(
             return null;
         }
 
-        return BuildAbsoluteUrl(mediaPath);
+        return BuildAbsoluteUrl(mediaPath, storeWebsiteUrl);
     }
 
-    private string? BuildAbsoluteUrl(string? pathOrUrl)
+    private static string? BuildAbsoluteUrl(string? pathOrUrl, string? websiteUrl)
     {
         if (string.IsNullOrWhiteSpace(pathOrUrl))
         {
@@ -2553,7 +2667,6 @@ public class ProductSyncService(
             return absolute.ToString();
         }
 
-        var websiteUrl = ResolveStoreWebsiteUrl();
         if (string.IsNullOrWhiteSpace(websiteUrl) ||
             !Uri.TryCreate(websiteUrl, UriKind.Absolute, out var baseUri))
         {
@@ -2567,13 +2680,13 @@ public class ProductSyncService(
         return new Uri(baseUri, relative).ToString();
     }
 
-    private string? ResolveStoreWebsiteUrl()
+    private async Task<string?> ResolveStoreWebsiteUrlAsync(CancellationToken ct)
     {
         if (storeSettingsService != null)
         {
             try
             {
-                var runtimeUrl = storeSettingsService.GetRuntimeSettings().Merchello.Store?.WebsiteUrl;
+                var runtimeUrl = (await storeSettingsService.GetRuntimeSettingsAsync(ct)).Merchello.Store?.WebsiteUrl;
                 if (!string.IsNullOrWhiteSpace(runtimeUrl))
                 {
                     return runtimeUrl;

@@ -289,7 +289,7 @@ export class MerchelloActionsDropdownElement extends UmbElementMixin(LitElement)
           ?disabled=${this._isExecuting}
         >
           Actions
-          <uui-icon name="icon-arrow-down" class="caret"></uui-icon>
+          <uui-icon name="icon-navigation-down" class="caret"></uui-icon>
         </uui-button>
         ${this._isOpen
           ? html`
@@ -302,7 +302,7 @@ export class MerchelloActionsDropdownElement extends UmbElementMixin(LitElement)
                       title=${action.description ?? ""}
                       @click-label=${() => this._handleActionClick(action)}
                     >
-                      ${action.icon ? html`<uui-icon slot="icon" name=${action.icon}></uui-icon>` : nothing}
+                      ${action.icon ? html`<umb-icon slot="icon" name=${action.icon}></umb-icon>` : nothing}
                     </uui-menu-item>
                   `
                 )}

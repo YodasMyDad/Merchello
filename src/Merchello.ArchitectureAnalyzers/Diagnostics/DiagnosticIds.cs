@@ -25,4 +25,8 @@ internal static class DiagnosticIds
     public const string TaxGroupIdPreservation = "MERCH021";
     public const string NoFixedCostOnDynamicShippingProvider = "MERCH022";
     public const string ShippingSelectionKeyContract = "MERCH023";
+    public const string NoNestedInventoryMutationInScope = "MERCH024";
+    public const string RequireSplitQueryForMultipleCollectionIncludes = "MERCH025";
+    public const string NoSyncStoreSettingsInAsyncContext = "MERCH026";
+    public const string NoInMemoryPagingAfterToListAsync = "MERCH027";
 }

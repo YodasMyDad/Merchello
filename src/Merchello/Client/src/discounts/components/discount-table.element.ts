@@ -118,6 +118,19 @@ export class MerchelloDiscountTableElement extends UmbElementMixin(LitElement) {
     );
   }
 
+  private _handleRowKeydown(e: KeyboardEvent, discount: DiscountListItemDto): void {
+    if (!this.clickable || (e.key !== "Enter" && e.key !== " ")) return;
+    e.preventDefault();
+    const detail: DiscountClickEventDetail = { discountId: discount.id, discount };
+    this.dispatchEvent(
+      new CustomEvent("discount-click", {
+        detail,
+        bubbles: true,
+        composed: true,
+      })
+    );
+  }
+
   private _getMethodIcon(method: DiscountMethod): string {
     return method === DiscountMethod.Automatic ? "icon-flash" : "icon-receipt-dollar";
   }
@@ -162,7 +175,9 @@ export class MerchelloDiscountTableElement extends UmbElementMixin(LitElement) {
           (discount) => html`
             <uui-table-row
               class="${this.clickable ? 'clickable' : ''}"
+              tabindex=${this.clickable ? "0" : nothing}
               @click=${(e: Event) => this._handleRowClick(e, discount)}
+              @keydown=${(e: KeyboardEvent) => this._handleRowKeydown(e, discount)}
             >
               ${this.selectable
                 ? html`
@@ -234,8 +249,10 @@ export class MerchelloDiscountTableElement extends UmbElementMixin(LitElement) {
         cursor: pointer;
       }
 
-      uui-table-row.clickable:hover {
+      uui-table-row.clickable:hover,
+      uui-table-row.clickable:focus-visible {
         background: var(--uui-color-surface-emphasis);
+        outline: none;
       }
 
       .checkbox-col {
@@ -247,13 +264,13 @@ export class MerchelloDiscountTableElement extends UmbElementMixin(LitElement) {
       }
 
       .name-cell a {
-        color: inherit;
+        color: var(--uui-color-interactive);
         text-decoration: none;
       }
 
       .name-cell a:hover {
         text-decoration: underline;
-        color: var(--uui-color-interactive);
+        color: var(--uui-color-interactive-emphasis);
       }
 
       .code {

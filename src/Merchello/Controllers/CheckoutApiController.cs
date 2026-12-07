@@ -1350,6 +1350,13 @@ public class CheckoutApiController(
                 HttpContext,
                 httpOnly: true,
                 defaultSameSite: SameSiteMode.Strict));
+        Response.Cookies.Delete(
+            Core.Constants.Cookies.BasketId,
+            StorefrontCookieHelper.BuildDeleteOptions(
+                _settings.Cookies,
+                HttpContext,
+                httpOnly: true));
+        HttpContext.Items.Remove("merchello:Basket");
         logger.LogInformation("Member signed out during checkout");
         return Ok(new { success = true });
     }

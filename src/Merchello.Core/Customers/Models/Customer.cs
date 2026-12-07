@@ -40,6 +40,26 @@ public class Customer
     public string? LastName { get; set; }
 
     /// <summary>
+    /// Optional primary phone number for the customer.
+    /// </summary>
+    public string? Phone { get; set; }
+
+    /// <summary>
+    /// Optional internal merchant notes about this customer.
+    /// </summary>
+    public string? Notes { get; set; }
+
+    /// <summary>
+    /// Whether this customer is marked tax-exempt.
+    /// </summary>
+    public bool TaxExempt { get; set; }
+
+    /// <summary>
+    /// General-purpose extended data (external IDs, SMS/WhatsApp consent, migration metadata).
+    /// </summary>
+    public Dictionary<string, object> ExtendedData { get; set; } = [];
+
+    /// <summary>
     /// Date the customer record was created (UTC)
     /// </summary>
     public DateTime DateCreated { get; set; } = DateTime.UtcNow;

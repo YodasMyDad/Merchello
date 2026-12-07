@@ -834,8 +834,8 @@ export class MerchelloVariantDetailElement extends UmbElementMixin(LitElement) {
 
       /* Info and error banners */
       .error-box {
-        background: var(--uui-color-danger-surface);
-        border-left: 3px solid var(--uui-color-danger);
+        background: color-mix(in srgb, var(--uui-color-danger) 10%, var(--uui-color-surface));
+        border-left: 4px solid var(--uui-color-danger);
       }
 
       .info-banner {

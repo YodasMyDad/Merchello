@@ -57,6 +57,7 @@ export class MerchelloEmailEditorElement extends UmbElementMixin(LitElement) {
     { path: "tab/details", component: stubComponent },
     { path: "tab/advanced", component: stubComponent },
     { path: "", redirectTo: "tab/details" },
+    { path: "**", redirectTo: "tab/details" },
   ];
 
   constructor() {
@@ -648,6 +649,7 @@ export class MerchelloEmailEditorElement extends UmbElementMixin(LitElement) {
             label="Enabled"
             .checked=${this._formData.enabled ?? true}
             @change=${this._handleEnabledChange}>
+            <uui-visually-hidden>Enabled</uui-visually-hidden>
           </uui-toggle>
         </umb-property-layout>
       </uui-box>
@@ -738,26 +740,25 @@ export class MerchelloEmailEditorElement extends UmbElementMixin(LitElement) {
               <div class="attachments-list">
                 ${this._availableAttachments.map(
                   (attachment) => html`
-                    <label class="attachment-item">
+                    <div class="attachment-item">
                       <uui-checkbox
                         label=${`Attach ${attachment.displayName}`}
-                        aria-label=${`Attach ${attachment.displayName}`}
                         .checked=${(this._formData.attachmentAliases || []).includes(attachment.alias)}
                         @change=${(e: Event) => {
                           const checkbox = e.target as HTMLInputElement;
                           this._handleAttachmentToggle(attachment.alias, checkbox.checked);
                         }}>
+                        <div class="attachment-info">
+                          ${attachment.iconSvg
+                            ? html`<span class="attachment-icon"><uui-icon name="icon-paperclip"></uui-icon></span>`
+                            : nothing}
+                          <span class="attachment-name">${attachment.displayName}</span>
+                          ${attachment.description
+                            ? html`<span class="attachment-description">${attachment.description}</span>`
+                            : nothing}
+                        </div>
                       </uui-checkbox>
-                      <div class="attachment-info">
-                        ${attachment.iconSvg
-                          ? html`<span class="attachment-icon"><uui-icon name="icon-paperclip"></uui-icon></span>`
-                          : nothing}
-                        <span class="attachment-name">${attachment.displayName}</span>
-                        ${attachment.description
-                          ? html`<span class="attachment-description">${attachment.description}</span>`
-                          : nothing}
-                      </div>
-                    </label>
+                    </div>
                   `
                 )}
               </div>
@@ -974,15 +975,26 @@ export class MerchelloEmailEditorElement extends UmbElementMixin(LitElement) {
         gap: var(--uui-size-space-3);
         flex-wrap: wrap;
         padding: var(--uui-size-space-3);
-        background: var(--uui-color-warning-standalone);
-        color: var(--uui-color-warning-contrast);
+        background: color-mix(in srgb, var(--uui-color-warning) 14%, var(--uui-color-surface));
+        color: var(--uui-color-text);
+        border: 1px solid var(--merchello-color-warning-status-background, #8a6500);
+        border-left: 4px solid var(--merchello-color-warning-status-background, #8a6500);
         border-radius: var(--uui-border-radius);
+      }
+
+      .inline-warning uui-icon {
+        color: var(--merchello-color-warning-status-background, #8a6500);
+        flex-shrink: 0;
       }
 
       .test-email-row {
         display: flex;
         gap: var(--uui-size-space-3);
         align-items: center;
+      }
+
+      .test-email-row uui-button uui-icon {
+        margin-right: var(--uui-size-space-1);
       }
 
       .test-email-row uui-input {

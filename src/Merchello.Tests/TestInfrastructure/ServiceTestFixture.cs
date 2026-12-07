@@ -45,6 +45,15 @@ using Merchello.Core.DigitalProducts.Models;
 using Merchello.Core.DigitalProducts.Services;
 using Merchello.Core.DigitalProducts.Services.Interfaces;
 using Merchello.Core.Data;
+using Merchello.Core.DataSync;
+using Merchello.Core.DataSync.Adapters;
+using Merchello.Core.DataSync.Adapters.Interfaces;
+using Merchello.Core.DataSync.Factories;
+using Merchello.Core.DataSync.Services;
+using Merchello.Core.DataSync.Services.Interfaces;
+using Merchello.Core.DataSync.Services.Processors;
+using Merchello.Core.Settings.Services.Interfaces;
+using Merchello.Tests.DataSync;
 using Merchello.Core.Email;
 using Merchello.Core.Email.Attachments;
 using Merchello.Core.Email.Handlers;
@@ -312,6 +321,7 @@ public class ServiceTestFixture : IDisposable
         services.AddScoped<IInventoryService, InventoryService>();
         services.AddScoped<IWarehouseService, WarehouseService>();
         services.AddScoped<IProductService, ProductService>();
+        services.AddScoped<IProductTypeService, ProductTypeService>();
         services.AddScoped<IProductCollectionService, ProductCollectionService>();
 
         // Customer segment services
@@ -459,13 +469,54 @@ public class ServiceTestFixture : IDisposable
         services.AddSingleton<InvoiceFactory>();
         services.AddSingleton<OrderFactory>();
         services.AddSingleton<CustomerFactory>();
+        services.AddSingleton<CustomerAddressFactory>();
         services.AddSingleton<PaymentFactory>();
         services.AddSingleton<DiscountFactory>();
         services.AddSingleton<DownloadLinkFactory>();
 
+        // DataSync (Store Migration & Import Studio)
+        var runtimeSettings = new MerchelloStoreRuntimeSettings
+        {
+            Merchello = merchelloSettings,
+            Email = emailSettings
+        };
+        var storeSettingsMock = new Mock<IMerchelloStoreSettingsService>();
+        storeSettingsMock
+            .Setup(s => s.GetRuntimeSettings())
+            .Returns(runtimeSettings);
+        storeSettingsMock
+            .Setup(s => s.GetRuntimeSettingsAsync(It.IsAny<CancellationToken>()))
+            .ReturnsAsync(runtimeSettings);
+        services.AddSingleton(storeSettingsMock.Object);
+        services.AddSingleton(Options.Create(new DataSyncSettings
+        {
+            ArtifactStoragePath = Path.Combine(Path.GetTempPath(), $"merchello-datasync-tests-{Guid.NewGuid():N}")
+        }));
+        services.AddSingleton<DataSyncSessionFactory>();
+        services.AddSingleton<DataSyncRunFactory>();
+        services.AddSingleton<DataSyncIssueFactory>();
+        services.AddSingleton<DataSyncRunRecordFactory>();
+        services.AddSingleton<DataSyncMappingPresetFactory>();
+        services.AddSingleton<IDataSyncQueueSignal, DataSyncQueueSignal>();
+        services.AddSingleton<IDataSyncCsvEngine, DataSyncCsvEngine>();
+        services.AddSingleton<IDataSyncProgressNotifier, NoOpDataSyncProgressNotifier>();
+        services.AddScoped<IDataSyncArtifactService, DataSyncArtifactService>();
+        services.AddScoped<IDataSyncMediaService, StubDataSyncMediaService>();
+        services.AddScoped<IDataSyncValidator, DataSyncValidator>();
+        services.AddScoped<IImportSourceAdapter, ShopifyCsvSourceAdapter>();
+        services.AddScoped<IImportSourceAdapter, MerchelloExtendedCsvSourceAdapter>();
+        services.AddScoped<IImportSourceAdapter, GenericCsvSourceAdapter>();
+        services.AddScoped<IImportSourceAdapter, ShopifyAdminApiSourceAdapter>();
+        services.AddScoped<IDataSyncEntityProcessor, ProductDataSyncProcessor>();
+        services.AddScoped<IDataSyncEntityProcessor, InventoryDataSyncProcessor>();
+        services.AddScoped<IDataSyncEntityProcessor, CustomerDataSyncProcessor>();
+        services.AddScoped<IDataSyncEntityProcessor, OrderDataSyncProcessor>();
+        services.AddScoped<IDataSyncService, DataSyncService>();
+
         // Additional services
         services.AddScoped<ILineItemService, LineItemService>();
         services.AddScoped<ICustomerService, CustomerService>();
+        services.AddScoped<ICustomerAddressService, CustomerAddressService>();
         services.AddScoped<IDiscountService, DiscountService>();
         services.AddScoped<IDiscountEngine, DiscountEngine>();
         services.AddScoped<IBuyXGetYCalculator, BuyXGetYCalculator>();
@@ -811,6 +862,23 @@ public class ServiceTestFixture : IDisposable
             {
                 var dbContext = dbContextFactory();
                 var scopeMock = new Mock<IEFCoreScope<MerchelloDbContext>>();
+
+                // Generic fallback for any value-returning ExecuteWithContextAsync<T> (e.g. DataSync, tuples, DTOs).
+                // Placed FIRST so all explicit setups below keep their exact priority.
+                // Intentionally rejects Task (nested Task<Task>) per the safety rule below.
+                scopeMock
+                    .Setup(s => s.ExecuteWithContextAsync(It.IsAny<Func<MerchelloDbContext, Task<It.IsAnyType>>>()))
+                    .Returns(new InvocationFunc(invocation =>
+                    {
+                        var returnType = invocation.Method.GetGenericArguments()[0];
+                        if (returnType == typeof(Task))
+                        {
+                            throw new InvalidOperationException("ExecuteWithContextAsync<Task> is not supported; return Task<bool> instead.");
+                        }
+
+                        var del = (Delegate)invocation.Arguments[0]!;
+                        return del.DynamicInvoke(dbContext)!;
+                    }));
 
                 // Setup value-returning overloads for common return types
                 // NOTE: Intentionally NOT setting up ExecuteWithContextAsync<Task> - that pattern

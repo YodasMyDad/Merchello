@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Text;
 using Merchello.Core.ProductSync.Models;
 using Merchello.Core.ProductSync.Services.Interfaces;
@@ -135,6 +136,45 @@ public class ShopifyCsvMapper(IOptions<ProductSyncSettings>? options = null) : I
         await writer.FlushAsync(cancellationToken);
     }
 
+    public async Task WriteAsync(
+        Stream destinationStream,
+        ProductSyncProfile profile,
+        IAsyncEnumerable<ProductSyncCsvRow> rows,
+        CancellationToken cancellationToken = default)
+    {
+        var headers = profile == ProductSyncProfile.ShopifyStrict
+            ? ShopifyCsvSchema.BaseExportHeaders.ToList()
+            : ShopifyCsvSchema.ExtendedExportHeaders.ToList();
+
+        await using var writer = new StreamWriter(
+            destinationStream,
+            new UTF8Encoding(encoderShouldEmitUTF8Identifier: true),
+            bufferSize: 16384,
+            leaveOpen: true);
+
+        await writer.WriteLineAsync(string.Join(",", headers.Select(EscapeCsvValue)).AsMemory(), cancellationToken);
+
+        var written = 0;
+        await foreach (var row in rows.WithCancellation(cancellationToken))
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+
+            var values = headers
+                .Select(header => row[header] ?? string.Empty)
+                .Select(EscapeCsvValue);
+
+            await writer.WriteLineAsync(string.Join(",", values).AsMemory(), cancellationToken);
+            written++;
+
+            if (written % 500 == 0)
+            {
+                await writer.FlushAsync(cancellationToken);
+            }
+        }
+
+        await writer.FlushAsync(cancellationToken);
+    }
+
     private static async IAsyncEnumerable<List<string>> ReadRecordsAsync(
         StreamReader reader,
         [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken cancellationToken)
@@ -252,12 +292,38 @@ public class ShopifyCsvMapper(IOptions<ProductSyncSettings>? options = null) : I
             return string.Empty;
         }
 
-        if (value.Contains(',') || value.Contains('"') || value.Contains('\n') || value.Contains('\r'))
+        var output = ShouldNeutralizeFormula(value)
+            ? "'" + value
+            : value;
+
+        if (output.Contains(',') || output.Contains('"') || output.Contains('\n') || output.Contains('\r'))
         {
-            return $"\"{value.Replace("\"", "\"\"")}\"";
+            return $"\"{output.Replace("\"", "\"\"", StringComparison.Ordinal)}\"";
         }
 
-        return value;
+        return output;
+    }
+
+    private static bool ShouldNeutralizeFormula(string value)
+    {
+        if (string.IsNullOrEmpty(value))
+        {
+            return false;
+        }
+
+        var first = value[0];
+        if (first is '=' or '@' or '\t' or '\r')
+        {
+            return true;
+        }
+
+        if (first is '+' or '-')
+        {
+            // Allow plain signed numbers (e.g. "-12.50") without breaking spreadsheet numeric columns.
+            return !decimal.TryParse(value, NumberStyles.Number, CultureInfo.InvariantCulture, out _);
+        }
+
+        return false;
     }
 
     private sealed class ByteCountingStream(Stream inner, int maxBytes) : Stream

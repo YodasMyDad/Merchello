@@ -175,6 +175,14 @@ export class MerchelloEmailListElement extends UmbElementMixin(LitElement) {
     navigateToEmailDetail(email.id);
   }
 
+  private _handleRowKeydown(e: KeyboardEvent, email: EmailConfigurationDto, isBusy: boolean): void {
+    if (isBusy || (e.key !== "Enter" && e.key !== " ")) {
+      return;
+    }
+    e.preventDefault();
+    this._handleEditEmail(email);
+  }
+
   private _setTogglingState(emailId: string, isToggling: boolean): void {
     if (isToggling) {
       this._isTogglingEmailIds = new Set([...this._isTogglingEmailIds, emailId]);
@@ -308,14 +316,6 @@ export class MerchelloEmailListElement extends UmbElementMixin(LitElement) {
         icon="icon-mailbox"
         headline="No emails configured"
         message="Create your first automated email to get started.">
-        <uui-button
-          slot="actions"
-          look="primary"
-          color="positive"
-          label="Add Email"
-          @click=${this._handleCreateEmail}>
-          Add Email
-        </uui-button>
       </merchello-empty-state>
     `;
   }
@@ -352,34 +352,34 @@ export class MerchelloEmailListElement extends UmbElementMixin(LitElement) {
               color="positive"
               label="Add Email"
               @click=${this._handleCreateEmail}>
-              <uui-icon name="icon-add" slot="icon"></uui-icon>
               Add Email
             </uui-button>
           </div>
         </div>
 
-      ${this._categories.length > 0
-        ? html`
-            <uui-tab-group class="tabs">
-              <uui-tab
-                label="All"
-                ?active=${!this._selectedCategory}
-                @click=${() => this._handleCategoryChange(null)}>
-                All
-              </uui-tab>
-              ${this._categories.map(
-                (cat) => html`
-                  <uui-tab
-                    label=${cat.category}
-                    ?active=${this._selectedCategory === cat.category}
-                    @click=${() => this._handleCategoryChange(cat.category)}>
-                    ${cat.category}
-                  </uui-tab>
-                `
-              )}
-            </uui-tab-group>
-          `
-        : nothing}
+        ${this._categories.length > 0
+          ? html`
+              <uui-tab-group class="tabs">
+                <uui-tab
+                  label="All"
+                  ?active=${!this._selectedCategory}
+                  @click=${() => this._handleCategoryChange(null)}>
+                  All
+                </uui-tab>
+                ${this._categories.map(
+                  (cat) => html`
+                    <uui-tab
+                      label=${cat.category}
+                      ?active=${this._selectedCategory === cat.category}
+                      @click=${() => this._handleCategoryChange(cat.category)}>
+                      ${cat.category}
+                    </uui-tab>
+                  `
+                )}
+              </uui-tab-group>
+            `
+          : nothing}
+      </div>
     `;
   }
 
@@ -391,11 +391,13 @@ export class MerchelloEmailListElement extends UmbElementMixin(LitElement) {
     return html`
       <uui-table-row
         class="clickable ${isBusy ? "busy" : ""}"
+        tabindex="0"
         @click=${() => {
           if (!isBusy) {
             this._handleEditEmail(email);
           }
-        }}>
+        }}
+        @keydown=${(e: KeyboardEvent) => this._handleRowKeydown(e, email, isBusy)}>
         <uui-table-cell>
           <div class="email-info">
             <span class="email-name">${email.name}</span>
@@ -417,8 +419,10 @@ export class MerchelloEmailListElement extends UmbElementMixin(LitElement) {
           <uui-toggle
             .checked=${email.enabled}
             ?disabled=${isBusy}
+            @click=${(e: Event) => e.stopPropagation()}
             @change=${(e: Event) => this._handleToggleEnabled(e, email)}
             label=${`Toggle ${email.name} enabled status`}>
+            <uui-visually-hidden>${email.enabled ? "Enabled" : "Disabled"}</uui-visually-hidden>
           </uui-toggle>
         </uui-table-cell>
         <uui-table-cell class="center">
@@ -450,11 +454,7 @@ export class MerchelloEmailListElement extends UmbElementMixin(LitElement) {
               ?disabled=${isBusy}
               label=${`Delete email ${email.name}`}
               @click=${(e: Event) => this._handleDeleteEmail(e, email)}>
-              ${isDeleting
-                ? "Deleting..."
-                : html`
-                    <uui-icon name="icon-trash"></uui-icon>
-                  `}
+              <uui-icon name=${isDeleting ? "icon-hourglass" : "icon-trash"}></uui-icon>
             </uui-button>
           </div>
         </uui-table-cell>
@@ -553,8 +553,10 @@ export class MerchelloEmailListElement extends UmbElementMixin(LitElement) {
         cursor: pointer;
       }
 
-      uui-table-row.clickable:hover {
+      uui-table-row.clickable:hover,
+      uui-table-row.clickable:focus-visible {
         background: var(--uui-color-surface-emphasis);
+        outline: none;
       }
 
       uui-table-row.clickable.busy {

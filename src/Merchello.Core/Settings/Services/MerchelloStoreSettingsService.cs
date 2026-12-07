@@ -268,6 +268,7 @@ public class MerchelloStoreSettingsService(
 
                         // Ensure any physical products missing a warehouse link are attached to the managed default warehouse.
                         var unlinkedRoots = await db.RootProducts
+                            .AsSplitQuery()
                             .Where(pr => !pr.IsDigitalProduct && !pr.ProductRootWarehouses.Any())
                             .Include(pr => pr.Products)
                                 .ThenInclude(p => p.ProductWarehouses)

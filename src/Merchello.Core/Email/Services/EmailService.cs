@@ -57,8 +57,8 @@ public class EmailService(
         string? entityType = null,
         CancellationToken ct = default) where TNotification : MerchelloNotification
     {
-        var context = CreateRuntimeEmailContext(config, notification);
-        var resolved = ResolveEmailFields(config, context);
+        var context = await CreateRuntimeEmailContextAsync(config, notification, ct);
+        var resolved = await ResolveEmailFieldsAsync(config, context, ct: ct);
 
         // Render the template
         string? body = null;
@@ -175,12 +175,12 @@ public class EmailService(
         TNotification notification,
         CancellationToken ct = default) where TNotification : MerchelloNotification
     {
-        var context = CreateRuntimeEmailContext(config, notification);
+        var context = await CreateRuntimeEmailContextAsync(config, notification, ct);
         List<MemoryStream> attachmentStreams = [];
 
         try
         {
-            var resolved = ResolveEmailFields(config, context);
+            var resolved = await ResolveEmailFieldsAsync(config, context, ct: ct);
 
             // Render the template
             var body = await RenderTemplateRuntimeAsync(config, context, ct);
@@ -414,7 +414,7 @@ public class EmailService(
             return true;
         }
 
-        var effectiveSettings = GetEffectiveEmailSettings();
+        var effectiveSettings = await GetEffectiveEmailSettingsAsync(ct);
         var maxRetries = Math.Max(1, effectiveSettings.MaxRetries);
         var shouldRetry = delivery.AttemptNumber < maxRetries;
 
@@ -496,12 +496,13 @@ public class EmailService(
 
         try
         {
-            var resolved = ResolveEmailFields(
+            var resolved = await ResolveEmailFieldsAsync(
                 config,
                 context,
                 toOverride: testRecipient,
                 includeCcBcc: false,
-                subjectPrefix: "[TEST] ");
+                subjectPrefix: "[TEST] ",
+                ct: ct);
 
             // Render the template
             var body = await RenderTemplateRuntimeAsync(config, context, ct);
@@ -574,7 +575,7 @@ public class EmailService(
 
         try
         {
-            var resolved = ResolveEmailFields(config, context);
+            var resolved = await ResolveEmailFieldsAsync(config, context, ct: ct);
             result.To = resolved.To;
             result.Cc = resolved.Cc;
             result.Bcc = resolved.Bcc;
@@ -641,7 +642,18 @@ public class EmailService(
 
     public EmailStoreContext GetStoreContext()
     {
-        var merchello = GetEffectiveMerchelloSettings();
+        var merchello = GetEffectiveMerchelloSettingsSync();
+        return BuildStoreContext(merchello);
+    }
+
+    private async Task<EmailStoreContext> GetStoreContextAsync(CancellationToken ct)
+    {
+        var merchello = await GetEffectiveMerchelloSettingsAsync(ct);
+        return BuildStoreContext(merchello);
+    }
+
+    private EmailStoreContext BuildStoreContext(MerchelloSettings merchello)
+    {
         var store = merchello.Store ?? _store;
 
         return new EmailStoreContext
@@ -680,9 +692,12 @@ public class EmailService(
         };
     }
 
-    private RuntimeEmailContext CreateRuntimeEmailContext(EmailConfiguration config, MerchelloNotification notification)
+    private async Task<RuntimeEmailContext> CreateRuntimeEmailContextAsync(
+        EmailConfiguration config,
+        MerchelloNotification notification,
+        CancellationToken ct)
     {
-        var storeContext = GetStoreContext();
+        var storeContext = await GetStoreContextAsync(ct);
         return new RuntimeEmailContext
         {
             StoreContext = storeContext,
@@ -705,12 +720,13 @@ public class EmailService(
         return emailModel;
     }
 
-    private ResolvedEmailFields ResolveEmailFields(
+    private async Task<ResolvedEmailFields> ResolveEmailFieldsAsync(
         EmailConfiguration config,
         RuntimeEmailContext context,
         string? toOverride = null,
         bool includeCcBcc = true,
-        string? subjectPrefix = null)
+        string? subjectPrefix = null,
+        CancellationToken ct = default)
     {
         var to = toOverride ?? ResolveTokensRuntime(config.ToExpression, context.EmailModel, context.NotificationType);
         var cc = includeCcBcc && !string.IsNullOrWhiteSpace(config.CcExpression)
@@ -719,7 +735,7 @@ public class EmailService(
         var bcc = includeCcBcc && !string.IsNullOrWhiteSpace(config.BccExpression)
             ? ResolveTokensRuntime(config.BccExpression, context.EmailModel, context.NotificationType)
             : null;
-        var effectiveEmail = GetEffectiveEmailSettings();
+        var effectiveEmail = await GetEffectiveEmailSettingsAsync(ct);
         var from = ResolveFromAddress(config, context, effectiveEmail);
         var subject = ResolveTokensRuntime(config.SubjectExpression, context.EmailModel, context.NotificationType);
         if (!string.IsNullOrWhiteSpace(subjectPrefix))
@@ -907,11 +923,11 @@ public class EmailService(
             return (config, null, $"Cannot create sample notification for topic: {config.Topic}");
         }
 
-        var context = CreateRuntimeEmailContext(config, sampleNotification);
+        var context = await CreateRuntimeEmailContextAsync(config, sampleNotification, ct);
         return (config, context, null);
     }
 
-    private EmailSettings GetEffectiveEmailSettings()
+    private async Task<EmailSettings> GetEffectiveEmailSettingsAsync(CancellationToken ct)
     {
         if (_storeSettingsService == null)
         {
@@ -920,7 +936,7 @@ public class EmailService(
 
         try
         {
-            var runtime = _storeSettingsService.GetRuntimeSettings();
+            var runtime = await _storeSettingsService.GetRuntimeSettingsAsync(ct);
             return runtime.Email;
         }
         catch (Exception ex)
@@ -931,7 +947,26 @@ public class EmailService(
         }
     }
 
-    private MerchelloSettings GetEffectiveMerchelloSettings()
+    private async Task<MerchelloSettings> GetEffectiveMerchelloSettingsAsync(CancellationToken ct)
+    {
+        if (_storeSettingsService == null)
+        {
+            return merchelloSettings.Value;
+        }
+
+        try
+        {
+            return (await _storeSettingsService.GetRuntimeSettingsAsync(ct)).Merchello;
+        }
+        catch (Exception ex)
+        {
+            logger.LogWarning(ex,
+                "Failed to resolve DB-backed Merchello settings for email context, falling back to appsettings.");
+            return merchelloSettings.Value;
+        }
+    }
+
+    private MerchelloSettings GetEffectiveMerchelloSettingsSync()
     {
         if (_storeSettingsService == null)
         {
@@ -948,10 +983,5 @@ public class EmailService(
                 "Failed to resolve DB-backed Merchello settings for email context, falling back to appsettings.");
             return merchelloSettings.Value;
         }
-    }
-
-    private StoreSettings GetEffectiveStoreSettings()
-    {
-        return GetEffectiveMerchelloSettings().Store ?? _store;
     }
 }

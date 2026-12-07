@@ -353,20 +353,20 @@ public class WebhookNotificationHandler(
     #region Baskets
 
     public Task HandleAsync(BasketCreatedNotification notification, CancellationToken ct)
-        => DispatchAsync(Constants.WebhookTopics.BasketCreated, new
+        => DispatchWithStoreCurrencyAsync(Constants.WebhookTopics.BasketCreated, storeCurrencyCode => new
         {
             notification.Basket.Id,
             notification.Basket.CustomerId,
             notification.Basket.Currency,
             DisplayCurrencyCode = notification.Basket.Currency,
-            StoreCurrencyCode = ResolveStoreCurrencyCode(),
+            StoreCurrencyCode = storeCurrencyCode,
             notification.Basket.SubTotal,
             notification.Basket.Total,
             notification.Basket.DateCreated
         }, notification.Basket.Id, "Basket", ct);
 
     public Task HandleAsync(BasketItemAddedNotification notification, CancellationToken ct)
-        => DispatchAsync(Constants.WebhookTopics.BasketUpdated, new
+        => DispatchWithStoreCurrencyAsync(Constants.WebhookTopics.BasketUpdated, storeCurrencyCode => new
         {
             notification.Basket.Id,
             Event = "item.added",
@@ -379,14 +379,14 @@ public class WebhookNotificationHandler(
                 notification.Item.Quantity
             },
             DisplayCurrencyCode = notification.Basket.Currency,
-            StoreCurrencyCode = ResolveStoreCurrencyCode(),
+            StoreCurrencyCode = storeCurrencyCode,
             notification.Basket.SubTotal,
             notification.Basket.Total,
             notification.Basket.DateUpdated
         }, notification.Basket.Id, "Basket", ct);
 
     public Task HandleAsync(BasketItemRemovedNotification notification, CancellationToken ct)
-        => DispatchAsync(Constants.WebhookTopics.BasketUpdated, new
+        => DispatchWithStoreCurrencyAsync(Constants.WebhookTopics.BasketUpdated, storeCurrencyCode => new
         {
             notification.Basket.Id,
             Event = "item.removed",
@@ -399,14 +399,14 @@ public class WebhookNotificationHandler(
                 notification.Item.Quantity
             },
             DisplayCurrencyCode = notification.Basket.Currency,
-            StoreCurrencyCode = ResolveStoreCurrencyCode(),
+            StoreCurrencyCode = storeCurrencyCode,
             notification.Basket.SubTotal,
             notification.Basket.Total,
             notification.Basket.DateUpdated
         }, notification.Basket.Id, "Basket", ct);
 
     public Task HandleAsync(BasketItemQuantityChangedNotification notification, CancellationToken ct)
-        => DispatchAsync(Constants.WebhookTopics.BasketUpdated, new
+        => DispatchWithStoreCurrencyAsync(Constants.WebhookTopics.BasketUpdated, storeCurrencyCode => new
         {
             notification.Basket.Id,
             Event = "item.quantity_changed",
@@ -421,11 +421,29 @@ public class WebhookNotificationHandler(
             notification.OldQuantity,
             notification.NewQuantity,
             DisplayCurrencyCode = notification.Basket.Currency,
-            StoreCurrencyCode = ResolveStoreCurrencyCode(),
+            StoreCurrencyCode = storeCurrencyCode,
             notification.Basket.SubTotal,
             notification.Basket.Total,
             notification.Basket.DateUpdated
         }, notification.Basket.Id, "Basket", ct);
+
+    private async Task DispatchWithStoreCurrencyAsync<T>(
+        string topic,
+        Func<string?, T> payloadFactory,
+        Guid entityId,
+        string entityType,
+        CancellationToken ct) where T : class
+    {
+        try
+        {
+            var storeCurrencyCode = await ResolveStoreCurrencyCodeAsync(ct);
+            await DispatchAsync(topic, payloadFactory(storeCurrencyCode), entityId, entityType, ct);
+        }
+        catch (Exception ex)
+        {
+            logger.LogError(ex, "Failed to dispatch webhook for topic {Topic}, entity {EntityId}", topic, entityId);
+        }
+    }
 
     public Task HandleAsync(BasketClearedNotification notification, CancellationToken ct)
         => DispatchAsync(Constants.WebhookTopics.BasketUpdated, new
@@ -582,13 +600,13 @@ public class WebhookNotificationHandler(
 
     #endregion
 
-    private string? ResolveStoreCurrencyCode()
+    private async Task<string?> ResolveStoreCurrencyCodeAsync(CancellationToken ct)
     {
         if (storeSettingsService != null)
         {
             try
             {
-                return storeSettingsService.GetRuntimeSettings().Merchello.StoreCurrencyCode;
+                return (await storeSettingsService.GetRuntimeSettingsAsync(ct)).Merchello.StoreCurrencyCode;
             }
             catch (Exception ex)
             {

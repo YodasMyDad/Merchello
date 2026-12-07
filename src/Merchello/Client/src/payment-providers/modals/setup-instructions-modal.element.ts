@@ -53,7 +53,7 @@ export class MerchelloSetupInstructionsModalElement extends UmbModalBaseElement<
         <div slot="actions">
           <uui-button
             label="Close"
-            look="primary"
+            look="secondary"
             @click=${this._handleClose}
           >
             Close

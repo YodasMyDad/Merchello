@@ -327,19 +327,17 @@ export class MerchelloSimpleShippingWorkspaceElement extends UmbElementMixin(Lit
 
     if (this._errorMessage) {
       return html`
-        <uui-box>
-          <div class="error-banner">
-            <uui-icon name="icon-alert"></uui-icon>
-            <span>${this._errorMessage}</span>
-            <uui-button look="secondary" label="Retry" @click=${this._loadData}>Retry</uui-button>
-          </div>
-        </uui-box>
+        <div class="error-banner" role="alert">
+          <uui-icon name="icon-alert"></uui-icon>
+          <span>${this._errorMessage}</span>
+          <uui-button look="secondary" compact label="Retry" @click=${this._loadData}>Retry</uui-button>
+        </div>
       `;
     }
 
     if (!this._location) {
       return html`
-        <uui-box headline="Set up shipping">
+        <uui-box headline="Set Up Shipping">
           <p class="section-description">
             Initialize your store's shipping location so you can define where you ship and configure delivery rates.
           </p>
@@ -359,23 +357,18 @@ export class MerchelloSimpleShippingWorkspaceElement extends UmbElementMixin(Lit
     const regions = this._location.serviceRegions ?? [];
 
     return html`
-      <uui-box>
-        <div slot="header" class="box-header">
-          <div>
-            <strong>Shipping Rates</strong>
-          </div>
-          <div class="box-header-actions">
-            <uui-button look="secondary" label="Live Carrier Providers" href=${getProvidersViewHref("shipping")}>
-              Carrier Providers
-            </uui-button>
-            <uui-button
-              look="primary"
-              color="positive"
-              label="Add Shipping Rate"
-              @click=${() => this._openShippingOptionModal()}>
-              Add Shipping Rate
-            </uui-button>
-          </div>
+      <uui-box headline="Shipping Rates">
+        <div slot="header-actions" class="box-header-actions">
+          <uui-button look="secondary" label="Carrier Providers" href=${getProvidersViewHref("shipping")}>
+            Carrier Providers
+          </uui-button>
+          <uui-button
+            look="primary"
+            color="positive"
+            label="Add Shipping Rate"
+            @click=${() => this._openShippingOptionModal()}>
+            Add Shipping Rate
+          </uui-button>
         </div>
         <p class="section-description">
           Configure flat-rate delivery methods, country price overrides, weight tiers, and postcode rules. Live carrier quotes (FedEx, UPS) can also be enabled under Carrier Providers.
@@ -384,60 +377,61 @@ export class MerchelloSimpleShippingWorkspaceElement extends UmbElementMixin(Lit
         ${this._shippingOptions.length === 0
           ? html`<p class="empty-hint">No shipping rates configured yet. Add a rate so customers can check out.</p>`
           : html`
-              <uui-table>
-                <uui-table-head>
-                  <uui-table-head-cell>Name</uui-table-head-cell>
-                  <uui-table-head-cell>Delivery</uui-table-head-cell>
-                  <uui-table-head-cell>Base Rate</uui-table-head-cell>
-                  <uui-table-head-cell>Rules</uui-table-head-cell>
-                  <uui-table-head-cell style="text-align: right;">Actions</uui-table-head-cell>
-                </uui-table-head>
-                ${this._shippingOptions.map(
-                  (opt) => html`
-                    <uui-table-row>
-                      <uui-table-cell>
-                        <strong>${opt.name}</strong>
-                        ${opt.isNextDay ? html`<uui-tag look="secondary" size="small">Next Day</uui-tag>` : nothing}
-                      </uui-table-cell>
-                      <uui-table-cell>${this._formatDeliveryWindow(opt)}</uui-table-cell>
-                      <uui-table-cell>
-                        ${opt.fixedCost === 0
-                          ? html`<uui-tag color="positive" look="secondary">Free</uui-tag>`
-                          : opt.fixedCost != null
-                            ? formatCurrency(opt.fixedCost)
-                            : "Regional"}
-                      </uui-table-cell>
-                      <uui-table-cell>
-                        <span class="meta-text">
-                          ${opt.costCount} rate${opt.costCount === 1 ? "" : "s"} ·
-                          ${opt.weightTierCount} tier${opt.weightTierCount === 1 ? "" : "s"} ·
-                          ${opt.exclusionCount} exclusion${opt.exclusionCount === 1 ? "" : "s"}
-                        </span>
-                      </uui-table-cell>
-                      <uui-table-cell style="text-align: right;">
-                        <div class="row-actions">
-                          <uui-button look="secondary" compact label="Edit ${opt.name}" @click=${() => this._openShippingOptionModal(opt)}>
-                            Edit
-                          </uui-button>
-                          <uui-button look="secondary" color="danger" compact label="Delete ${opt.name}" @click=${() => this._deleteShippingOption(opt)}>
-                            <uui-icon name="icon-trash"></uui-icon>
-                          </uui-button>
-                        </div>
-                      </uui-table-cell>
-                    </uui-table-row>
-                  `,
-                )}
-              </uui-table>
+              <div class="table-wrap">
+                <uui-table>
+                  <uui-table-head>
+                    <uui-table-head-cell>Name</uui-table-head-cell>
+                    <uui-table-head-cell>Delivery</uui-table-head-cell>
+                    <uui-table-head-cell>Base Rate</uui-table-head-cell>
+                    <uui-table-head-cell>Rules</uui-table-head-cell>
+                    <uui-table-head-cell class="actions-col">Actions</uui-table-head-cell>
+                  </uui-table-head>
+                  ${this._shippingOptions.map(
+                    (opt) => html`
+                      <uui-table-row>
+                        <uui-table-cell>
+                          <div class="option-name-cell">
+                            <strong>${opt.name}</strong>
+                            ${opt.isNextDay ? html`<uui-tag look="secondary">Next Day</uui-tag>` : nothing}
+                          </div>
+                        </uui-table-cell>
+                        <uui-table-cell>${this._formatDeliveryWindow(opt)}</uui-table-cell>
+                        <uui-table-cell>
+                          ${opt.fixedCost === 0
+                            ? html`<uui-tag color="positive" look="secondary">Free</uui-tag>`
+                            : opt.fixedCost != null
+                              ? formatCurrency(opt.fixedCost)
+                              : "Regional"}
+                        </uui-table-cell>
+                        <uui-table-cell>
+                          <span class="meta-text">
+                            ${opt.costCount} rate${opt.costCount === 1 ? "" : "s"} ·
+                            ${opt.weightTierCount} tier${opt.weightTierCount === 1 ? "" : "s"} ·
+                            ${opt.exclusionCount} exclusion${opt.exclusionCount === 1 ? "" : "s"}
+                          </span>
+                        </uui-table-cell>
+                        <uui-table-cell class="actions-col">
+                          <div class="row-actions">
+                            <uui-button look="secondary" compact label="Edit ${opt.name}" @click=${() => this._openShippingOptionModal(opt)}>
+                              Edit
+                            </uui-button>
+                            <uui-button look="secondary" color="danger" compact label="Delete ${opt.name}" @click=${() => this._deleteShippingOption(opt)}>
+                              <uui-icon name="icon-trash"></uui-icon>
+                            </uui-button>
+                          </div>
+                        </uui-table-cell>
+                      </uui-table-row>
+                    `,
+                  )}
+                </uui-table>
+              </div>
             `}
       </uui-box>
 
-      <uui-box>
-        <div slot="header" class="box-header">
-          <strong>Shipping Destinations</strong>
-          <uui-button look="outline" label="Add Destination" @click=${() => this._openRegionModal()}>
-            Add Destination
-          </uui-button>
-        </div>
+      <uui-box headline="Shipping Destinations">
+        <uui-button slot="header-actions" look="primary" color="positive" label="Add Destination" @click=${() => this._openRegionModal()}>
+          Add Destination
+        </uui-button>
         <p class="section-description">
           Control which countries and states/provinces you deliver to. You can include countries broadly and add state-level exclusions (for example, exclude remote regions).
         </p>
@@ -445,37 +439,39 @@ export class MerchelloSimpleShippingWorkspaceElement extends UmbElementMixin(Lit
         ${regions.length === 0
           ? html`<p class="empty-hint">No destinations restricted. Currently ships everywhere; add specific countries to restrict delivery zones.</p>`
           : html`
-              <uui-table>
-                <uui-table-head>
-                  <uui-table-head-cell>Destination</uui-table-head-cell>
-                  <uui-table-head-cell>Rule</uui-table-head-cell>
-                  <uui-table-head-cell style="text-align: right;">Actions</uui-table-head-cell>
-                </uui-table-head>
-                ${regions.map(
-                  (region) => html`
-                    <uui-table-row>
-                      <uui-table-cell>
-                        <strong>${region.countryCode === "*" ? "Worldwide (All Countries)" : (region.regionDisplay || region.countryCode)}</strong>
-                      </uui-table-cell>
-                      <uui-table-cell>
-                        <uui-tag color=${region.isExcluded ? "danger" : "positive"} look="secondary">
-                          ${region.isExcluded ? "Excluded" : "Included"}
-                        </uui-tag>
-                      </uui-table-cell>
-                      <uui-table-cell style="text-align: right;">
-                        <div class="row-actions">
-                          <uui-button look="secondary" compact label="Edit destination" @click=${() => this._openRegionModal(region)}>
-                            Edit
-                          </uui-button>
-                          <uui-button look="secondary" color="danger" compact label="Remove destination" @click=${() => this._deleteRegion(region)}>
-                            <uui-icon name="icon-trash"></uui-icon>
-                          </uui-button>
-                        </div>
-                      </uui-table-cell>
-                    </uui-table-row>
-                  `,
-                )}
-              </uui-table>
+              <div class="table-wrap">
+                <uui-table>
+                  <uui-table-head>
+                    <uui-table-head-cell>Destination</uui-table-head-cell>
+                    <uui-table-head-cell>Rule</uui-table-head-cell>
+                    <uui-table-head-cell class="actions-col">Actions</uui-table-head-cell>
+                  </uui-table-head>
+                  ${regions.map(
+                    (region) => html`
+                      <uui-table-row>
+                        <uui-table-cell>
+                          <strong>${region.countryCode === "*" ? "Worldwide (All Countries)" : (region.regionDisplay || region.countryCode)}</strong>
+                        </uui-table-cell>
+                        <uui-table-cell>
+                          <uui-tag color=${region.isExcluded ? "danger" : "positive"} look="secondary">
+                            ${region.isExcluded ? "Excluded" : "Included"}
+                          </uui-tag>
+                        </uui-table-cell>
+                        <uui-table-cell class="actions-col">
+                          <div class="row-actions">
+                            <uui-button look="secondary" compact label="Edit ${region.regionDisplay || region.countryCode}" @click=${() => this._openRegionModal(region)}>
+                              Edit
+                            </uui-button>
+                            <uui-button look="secondary" color="danger" compact label="Remove ${region.regionDisplay || region.countryCode}" @click=${() => this._deleteRegion(region)}>
+                              <uui-icon name="icon-trash"></uui-icon>
+                            </uui-button>
+                          </div>
+                        </uui-table-cell>
+                      </uui-table-row>
+                    `,
+                  )}
+                </uui-table>
+              </div>
             `}
       </uui-box>
 
@@ -602,6 +598,21 @@ export class MerchelloSimpleShippingWorkspaceElement extends UmbElementMixin(Lit
       color: var(--uui-color-text-alt);
     }
 
+    .table-wrap {
+      overflow-x: auto;
+    }
+
+    .option-name-cell {
+      display: inline-flex;
+      align-items: center;
+      gap: var(--uui-size-space-2);
+      flex-wrap: wrap;
+    }
+
+    .actions-col {
+      text-align: right;
+    }
+
     .row-actions {
       display: inline-flex;
       gap: var(--uui-size-space-2);
@@ -623,7 +634,10 @@ export class MerchelloSimpleShippingWorkspaceElement extends UmbElementMixin(Lit
       display: flex;
       align-items: center;
       gap: var(--uui-size-space-3);
-      color: var(--uui-color-danger);
+      padding: var(--uui-size-space-3) var(--uui-size-space-4);
+      border-radius: var(--uui-border-radius);
+      background: var(--uui-color-danger-standalone);
+      color: var(--uui-color-danger-contrast);
     }
   `;
 }

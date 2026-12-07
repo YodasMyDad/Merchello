@@ -200,6 +200,7 @@ export class MerchelloEmailPreviewModalElement extends UmbModalBaseElement<
           </uui-input>
           <uui-button
             look="secondary"
+            label="Send test email"
             ?disabled=${!this._testRecipient.trim() || this._isSendingTest}
             @click=${this._handleSendTest}>
             ${this._isSendingTest ? "Sending..." : "Send Test"}
@@ -276,8 +277,10 @@ export class MerchelloEmailPreviewModalElement extends UmbModalBaseElement<
 
       .warnings {
         padding: var(--uui-size-space-3);
-        background: var(--uui-color-warning-standalone);
-        color: var(--uui-color-warning-contrast);
+        background: color-mix(in srgb, var(--uui-color-warning) 14%, var(--uui-color-surface));
+        color: var(--uui-color-text);
+        border: 1px solid var(--merchello-color-warning-status-background, #8a6500);
+        border-left: 4px solid var(--merchello-color-warning-status-background, #8a6500);
         border-radius: var(--uui-border-radius);
       }
 

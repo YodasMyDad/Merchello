@@ -62,6 +62,7 @@ public class StatementService(
             // Get all invoices for this customer (including before period for opening balance and orders for description)
             var invoices = await db.Invoices
                 .AsNoTracking()
+                .AsSplitQuery()
                 .Include(i => i.Payments)
                 .Include(i => i.Orders)
                 .Where(i => i.CustomerId == parameters.CustomerId && !i.IsDeleted && !i.IsCancelled)
@@ -756,6 +757,7 @@ public class StatementService(
         CancellationToken cancellationToken = default)
     {
         var now = DateTime.UtcNow;
+        var effectiveStoreCurrency = await GetEffectiveStoreCurrencyCodeAsync(cancellationToken);
 
         using var scope = efCoreScopeProvider.CreateScope();
         var result = await scope.ExecuteWithContextAsync(async db =>
@@ -765,11 +767,11 @@ public class StatementService(
                 .Include(i => i.Payments)
                 .Include(i => i.Orders)!
                     .ThenInclude(o => o.LineItems)
+                .AsSplitQuery()
                 .Where(i => i.CustomerId == customerId && !i.IsDeleted && !i.IsCancelled)
                 .OrderBy(i => i.DueDate ?? i.DateCreated)
                 .ToListAsync(cancellationToken);
 
-            var effectiveStoreCurrency = await GetEffectiveStoreCurrencyCodeAsync(cancellationToken);
             var outstandingInvoices = new List<OrderListItemDto>();
 
             foreach (var invoice in invoices)
@@ -920,6 +922,7 @@ public class StatementService(
         CancellationToken cancellationToken = default)
     {
         var now = DateTime.UtcNow;
+        var effectiveStoreCurrency = await GetEffectiveStoreCurrencyCodeAsync(cancellationToken);
 
         // Normalize pagination
         if (parameters.Page < 1) parameters.Page = 1;
@@ -931,9 +934,6 @@ public class StatementService(
         {
             var query = db.Invoices
                 .AsNoTracking()
-                .Include(i => i.Payments)
-                .Include(i => i.Orders)!
-                    .ThenInclude(o => o.LineItems)
                 .Where(i => !i.IsDeleted && !i.IsCancelled);
 
             // Filter by customer if specified
@@ -942,16 +942,10 @@ public class StatementService(
                 query = query.Where(i => i.CustomerId == parameters.CustomerId.Value);
             }
 
-            // Filter by account customers only
+            // Filter by account customers only via SQL EXISTS (no IN-clause parameter cap)
             if (parameters.AccountCustomersOnly)
             {
-                var accountCustomerIds = await db.Customers
-                    .AsNoTracking()
-                    .Where(c => c.HasAccountTerms)
-                    .Select(c => c.Id)
-                    .ToListAsync(cancellationToken);
-
-                query = query.Where(i => accountCustomerIds.Contains(i.CustomerId));
+                query = query.Where(i => db.Customers.Any(c => c.Id == i.CustomerId && c.HasAccountTerms));
             }
 
             // Filter by due within days
@@ -971,14 +965,115 @@ public class StatementService(
                     i.BillingAddress.Email != null && i.BillingAddress.Email.ToLower().Contains(searchTerm));
             }
 
-            var invoices = await query.ToListAsync(cancellationToken);
+            // Push unsettled-invoice filtering into SQL using double aggregates (SQLite & SQL Server compatible)
+            // matching IsInvoiceSettledOrRefunded / CalculatePaymentStatus semantics.
+            const double eps = 0.00001;
+            var paymentTotalsByInvoice = db.Payments
+                .AsNoTracking()
+                .Where(p => p.PaymentSuccess &&
+                            (p.PaymentType == PaymentType.Payment ||
+                             p.PaymentType == PaymentType.Refund ||
+                             p.PaymentType == PaymentType.PartialRefund))
+                .Select(p => new
+                {
+                    p.InvoiceId,
+                    PaidAmount = p.PaymentType == PaymentType.Payment ? (double)p.Amount : 0.0,
+                    RefundAmount = p.PaymentType == PaymentType.Refund || p.PaymentType == PaymentType.PartialRefund
+                        ? Math.Abs((double)p.Amount)
+                        : 0.0
+                })
+                .GroupBy(p => p.InvoiceId)
+                .Select(g => new
+                {
+                    InvoiceId = g.Key,
+                    TotalPaid = g.Sum(x => x.PaidAmount),
+                    TotalRefunded = g.Sum(x => x.RefundAmount)
+                });
 
-            // Filter for actually unpaid invoices and compute status
-            var outstandingInvoices = new List<(Invoice Invoice, PaymentStatusDetails Status)>();
+            var outstandingQuery =
+                from i in query
+                join pt in paymentTotalsByInvoice on i.Id equals pt.InvoiceId into ptJoin
+                from pt in ptJoin.DefaultIfEmpty()
+                let totalPaid = (double?)pt.TotalPaid ?? 0.0
+                let totalRefunded = (double?)pt.TotalRefunded ?? 0.0
+                where (double)i.Total > eps &&
+                      totalPaid < (double)i.Total - eps &&
+                      !(totalRefunded > eps && (totalPaid - totalRefunded) <= eps)
+                select i;
 
-            var effectiveStoreCurrency = await GetEffectiveStoreCurrencyCodeAsync(cancellationToken);
-            foreach (var invoice in invoices)
+            // Overdue filter (every outstanding invoice already has BalanceDue > 0)
+            if (parameters.OverdueOnly == true)
             {
+                outstandingQuery = outstandingQuery.Where(i => i.DueDate.HasValue && i.DueDate.Value < now);
+            }
+            else if (parameters.OverdueOnly == false)
+            {
+                outstandingQuery = outstandingQuery.Where(i => !i.DueDate.HasValue || i.DueDate.Value >= now);
+            }
+
+            var totalCount = await outstandingQuery.CountAsync(cancellationToken);
+            if (totalCount == 0)
+            {
+                return new PaginatedList<OrderListItemDto>([], 0, parameters.Page, parameters.PageSize);
+            }
+
+            var isDescending = string.Equals(parameters.SortDirection, "desc", StringComparison.OrdinalIgnoreCase);
+            var isSqlite = db.Database.IsSqlite();
+
+            IOrderedQueryable<Invoice> sortedQuery = parameters.SortBy?.ToLowerInvariant() switch
+            {
+                "total" => isDescending
+                    ? (isSqlite
+                        ? outstandingQuery.OrderByDescending(i => (double)(i.TotalInStoreCurrency ?? (i.PricingExchangeRate.HasValue && i.PricingExchangeRate.Value > 0m ? i.Total * i.PricingExchangeRate.Value : i.Total)))
+                        : outstandingQuery.OrderByDescending(i => i.TotalInStoreCurrency ?? (i.PricingExchangeRate.HasValue && i.PricingExchangeRate.Value > 0m ? i.Total * i.PricingExchangeRate.Value : i.Total)))
+                    : (isSqlite
+                        ? outstandingQuery.OrderBy(i => (double)(i.TotalInStoreCurrency ?? (i.PricingExchangeRate.HasValue && i.PricingExchangeRate.Value > 0m ? i.Total * i.PricingExchangeRate.Value : i.Total)))
+                        : outstandingQuery.OrderBy(i => i.TotalInStoreCurrency ?? (i.PricingExchangeRate.HasValue && i.PricingExchangeRate.Value > 0m ? i.Total * i.PricingExchangeRate.Value : i.Total))),
+                "customer" => isDescending
+                    ? outstandingQuery.OrderByDescending(i => i.BillingAddress.Name ?? i.BillingAddress.Email)
+                    : outstandingQuery.OrderBy(i => i.BillingAddress.Name ?? i.BillingAddress.Email),
+                "invoicenumber" => isDescending
+                    ? outstandingQuery.OrderByDescending(i => i.InvoiceNumber)
+                    : outstandingQuery.OrderBy(i => i.InvoiceNumber),
+                _ => isDescending
+                    ? outstandingQuery
+                        .OrderBy(i => i.DueDate.HasValue ? 0 : 1)
+                        .ThenByDescending(i => i.DueDate ?? i.DateCreated)
+                    : outstandingQuery
+                        .OrderBy(i => i.DueDate.HasValue ? 0 : 1)
+                        .ThenBy(i => i.DueDate ?? i.DateCreated)
+            };
+
+            var pagedIds = await sortedQuery
+                .Skip((parameters.Page - 1) * parameters.PageSize)
+                .Take(parameters.PageSize)
+                .Select(i => i.Id)
+                .ToListAsync(cancellationToken);
+
+            if (pagedIds.Count == 0)
+            {
+                return new PaginatedList<OrderListItemDto>([], totalCount, parameters.Page, parameters.PageSize);
+            }
+
+            // Hydrate full entity graph ONLY for the current page using split queries
+            var hydratedInvoices = await db.Invoices
+                .AsNoTracking()
+                .Include(i => i.Payments)
+                .Include(i => i.Orders)!
+                    .ThenInclude(o => o.LineItems)
+                .AsSplitQuery()
+                .Where(i => pagedIds.Contains(i.Id))
+                .ToListAsync(cancellationToken);
+
+            var invoiceLookup = hydratedInvoices.ToDictionary(i => i.Id);
+            var paged = new List<OrderListItemDto>(pagedIds.Count);
+            foreach (var id in pagedIds)
+            {
+                if (!invoiceLookup.TryGetValue(id, out var invoice))
+                {
+                    continue;
+                }
+
                 var paymentStatus = paymentService.CalculatePaymentStatus(new CalculatePaymentStatusParameters
                 {
                     Payments = invoice.Payments ?? [],
@@ -988,46 +1083,8 @@ public class StatementService(
                     StoreCurrencyCode = effectiveStoreCurrency
                 });
 
-                if (IsInvoiceSettledOrRefunded(paymentStatus, invoice.Total)) continue;
-
-                var isOverdue = IsOverdue(invoice, paymentStatus, now);
-
-                // Filter by overdue only if specified
-                if (parameters.OverdueOnly == true && !isOverdue) continue;
-                if (parameters.OverdueOnly == false && isOverdue) continue;
-
-                outstandingInvoices.Add((invoice, paymentStatus));
+                paged.Add(MapOutstandingInvoice(invoice, paymentStatus, now));
             }
-
-            // Sort using store currency totals so cross-currency lists sort consistently
-            var sorted = parameters.SortBy?.ToLower() switch
-            {
-                "total" => parameters.SortDirection?.ToLower() == "desc"
-                    ? outstandingInvoices.OrderByDescending(x => x.Invoice.TotalInStoreCurrency ?? ResolveStoreCurrencyAmount(x.Invoice.Total, x.Invoice, effectiveStoreCurrency))
-                    : outstandingInvoices.OrderBy(x => x.Invoice.TotalInStoreCurrency ?? ResolveStoreCurrencyAmount(x.Invoice.Total, x.Invoice, effectiveStoreCurrency)),
-                "customer" => parameters.SortDirection?.ToLower() == "desc"
-                    ? outstandingInvoices.OrderByDescending(x => x.Invoice.BillingAddress.Name ?? x.Invoice.BillingAddress.Email)
-                    : outstandingInvoices.OrderBy(x => x.Invoice.BillingAddress.Name ?? x.Invoice.BillingAddress.Email),
-                "invoicenumber" => parameters.SortDirection?.ToLower() == "desc"
-                    ? outstandingInvoices.OrderByDescending(x => x.Invoice.InvoiceNumber)
-                    : outstandingInvoices.OrderBy(x => x.Invoice.InvoiceNumber),
-                _ => parameters.SortDirection?.ToLower() == "desc"
-                    ? outstandingInvoices
-                        .OrderBy(x => x.Invoice.DueDate.HasValue ? 0 : 1)
-                        .ThenByDescending(x => x.Invoice.DueDate ?? x.Invoice.DateCreated)
-                    : outstandingInvoices
-                        .OrderBy(x => x.Invoice.DueDate.HasValue ? 0 : 1)
-                        .ThenBy(x => x.Invoice.DueDate ?? x.Invoice.DateCreated)
-            };
-
-            var totalCount = outstandingInvoices.Count;
-
-            // Paginate
-            var paged = sorted
-                .Skip((parameters.Page - 1) * parameters.PageSize)
-                .Take(parameters.PageSize)
-                .Select(x => MapOutstandingInvoice(x.Invoice, x.Status, now))
-                .ToList();
 
             return new PaginatedList<OrderListItemDto>(paged, totalCount, parameters.Page, parameters.PageSize);
         });
@@ -1084,14 +1141,6 @@ public class StatementService(
             MaxRiskScoreSource = paymentStatus.MaxRiskScoreSource,
             RiskLevel = paymentStatus.RiskLevel
         };
-    }
-
-    private string GetEffectiveStoreCurrencyCodeSync()
-    {
-        var runtimeCurrency = _storeSettingsService?.GetRuntimeSettings().Merchello.StoreCurrencyCode;
-        return !string.IsNullOrWhiteSpace(runtimeCurrency)
-            ? runtimeCurrency
-            : _settings.StoreCurrencyCode;
     }
 
     private decimal ResolveStoreCurrencyAmount(decimal presentmentAmount, Invoice invoice, string storeCurrencyCode)

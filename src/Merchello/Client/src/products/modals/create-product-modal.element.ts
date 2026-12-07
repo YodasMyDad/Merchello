@@ -587,13 +587,14 @@ export class MerchelloCreateProductModalElement extends UmbModalBaseElement<
       gap: var(--uui-size-space-3);
       padding: var(--uui-size-space-3);
       margin-top: var(--uui-size-space-1);
-      border: 1px solid var(--uui-color-warning);
+      border: 1px solid var(--merchello-color-warning-status-background, #8a6500);
+      border-left: 4px solid var(--merchello-color-warning-status-background, #8a6500);
       border-radius: var(--uui-border-radius);
-      background: color-mix(in srgb, var(--uui-color-warning) 8%, var(--uui-color-surface));
+      background: color-mix(in srgb, var(--uui-color-warning) 14%, var(--uui-color-surface));
     }
 
     .warehouse-setup-warning-banner uui-icon {
-      color: var(--uui-color-warning-emphasis);
+      color: var(--merchello-color-warning-status-background, #8a6500);
       flex-shrink: 0;
     }
 

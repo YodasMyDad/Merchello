@@ -124,22 +124,40 @@ public class ProtocolSessionStore(
 
     public async Task<int> PruneExpiredAsync(CancellationToken ct = default)
     {
+        const int deleteChunkSize = 500;
         var cutoff = DateTimeOffset.UtcNow.AddDays(-7);
 
         using var scope = efCoreScopeProvider.CreateScope();
         var deleted = await scope.ExecuteWithContextAsync(async db =>
         {
-            // Filter DateTimeOffset in memory for SQLite provider compatibility
-            var all = await db.ProtocolSessions.ToListAsync(ct);
-            var expired = all.Where(x => x.ExpiresAtUtc < cutoff).ToList();
-            if (expired.Count == 0)
+            // Project only Id + ExpiresAtUtc without tracking (skips large StateJson payloads),
+            // filter DateTimeOffset in memory for SQLite provider compatibility,
+            // and delete in 500-ID chunks via ExecuteDeleteAsync.
+            var candidates = await db.ProtocolSessions
+                .AsNoTracking()
+                .Select(x => new { x.Id, x.ExpiresAtUtc })
+                .ToListAsync(ct);
+
+            var expiredIds = candidates
+                .Where(x => x.ExpiresAtUtc < cutoff)
+                .Select(x => x.Id)
+                .ToList();
+
+            if (expiredIds.Count == 0)
             {
                 return 0;
             }
 
-            db.ProtocolSessions.RemoveRange(expired);
-            await db.SaveChangesAsync(ct);
-            return expired.Count;
+            var totalDeleted = 0;
+            foreach (var chunk in expiredIds.Chunk(deleteChunkSize))
+            {
+                var ids = chunk.ToList();
+                totalDeleted += await db.ProtocolSessions
+                    .Where(x => ids.Contains(x.Id))
+                    .ExecuteDeleteAsync(ct);
+            }
+
+            return totalDeleted;
         });
         scope.Complete();
         return deleted;

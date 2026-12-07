@@ -21,7 +21,8 @@ public class CustomersApiController(
     ICustomerSegmentService segmentService,
     IStatementService statementService,
     IOptions<MerchelloSettings> settings,
-    IMerchelloStoreSettingsService? storeSettingsService = null) : MerchelloApiControllerBase
+    IMerchelloStoreSettingsService? storeSettingsService = null,
+    ICustomerAddressService? customerAddressService = null) : MerchelloApiControllerBase
 {
     /// <summary>
     /// Get paginated list of customers with optional search
@@ -74,6 +75,9 @@ public class CustomersApiController(
             Email = dto.Email,
             FirstName = dto.FirstName,
             LastName = dto.LastName,
+            Phone = dto.Phone,
+            Notes = dto.Notes,
+            TaxExempt = dto.TaxExempt,
             MemberKey = dto.MemberKey,
             ClearMemberKey = dto.ClearMemberKey,
             Tags = dto.Tags,
@@ -92,6 +96,26 @@ public class CustomersApiController(
         // Fetch the DTO to get the correct order count
         var customer = await customerService.GetDtoByIdAsync(id, ct);
         return Ok(customer);
+    }
+
+    /// <summary>
+    /// Get saved addresses for a customer
+    /// </summary>
+    [HttpGet("customers/{id:guid}/addresses")]
+    [ProducesResponseType<List<CustomerAddressDto>>(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    public async Task<IActionResult> GetCustomerAddresses(Guid id, CancellationToken ct)
+    {
+        var customer = await customerService.GetByIdAsync(id, ct);
+        if (customer == null)
+        {
+            return NotFound("Customer not found");
+        }
+
+        var addresses = customerAddressService != null
+            ? await customerAddressService.GetByCustomerIdAsync(id, ct)
+            : [];
+        return Ok(addresses);
     }
 
     /// <summary>

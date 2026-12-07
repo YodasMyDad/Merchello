@@ -73,8 +73,9 @@ public class AutoAddUpsellHandler(
 
             var hasShippingCountry = !string.IsNullOrWhiteSpace(basket.ShippingAddress?.CountryCode);
             var hasBillingCountry = !string.IsNullOrWhiteSpace(basket.BillingAddress?.CountryCode);
-            var defaultCountry = storeSettingsService?.GetRuntimeSettings().Merchello.DefaultShippingCountry
-                ?? merchelloSettings?.Value.DefaultShippingCountry;
+            var defaultCountry = storeSettingsService != null
+                ? (await storeSettingsService.GetRuntimeSettingsAsync(ct)).Merchello.DefaultShippingCountry
+                : merchelloSettings?.Value.DefaultShippingCountry;
             var countryCode = hasShippingCountry
                 ? basket.ShippingAddress!.CountryCode
                 : hasBillingCountry

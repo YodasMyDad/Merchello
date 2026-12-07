@@ -500,6 +500,95 @@ public class SavedPaymentMethodServiceTests : IClassFixture<ServiceTestFixture>
         idempotencyMock.Verify(x => x.ClearProcessingMarker(idempotencyKey), Times.Once);
     }
 
+    [Theory]
+    [InlineData(PaymentResultStatus.RequiresAction)]
+    [InlineData(PaymentResultStatus.Pending)]
+    public async Task ChargeAsync_NonCompletedStatusWithRealIdempotency_ClearsMarkerAndAllowsImmediateRetry(
+        PaymentResultStatus nonCompletedStatus)
+    {
+        // Arrange
+        const string providerAlias = "vault-retry-test";
+        var idempotencyKey = $"saved-charge-{nonCompletedStatus}-{Guid.NewGuid():N}";
+
+        var dataBuilder = _fixture.CreateDataBuilder();
+        var customer = dataBuilder.CreateCustomer();
+        var invoice = dataBuilder.CreateInvoice(total: 55m, customer: customer);
+        var method = dataBuilder.CreateSavedPaymentMethod(customer, providerAlias: providerAlias);
+        await dataBuilder.SaveChangesAsync();
+        _fixture.DbContext.ChangeTracker.Clear();
+
+        var attempt = 0;
+        var providerMock = new Mock<IPaymentProvider>();
+        providerMock.SetupGet(x => x.Metadata).Returns(new PaymentProviderMetadata
+        {
+            Alias = providerAlias,
+            DisplayName = "Vaulted Retry Provider",
+            SupportsVaultedPayments = true
+        });
+        providerMock
+            .Setup(x => x.ChargeVaultedMethodAsync(It.IsAny<ChargeVaultedMethodRequest>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(() =>
+            {
+                attempt++;
+                return attempt == 1
+                    ? new PaymentResult
+                    {
+                        Success = true,
+                        Status = nonCompletedStatus,
+                        TransactionId = $"txn-{nonCompletedStatus}",
+                        Amount = 55m
+                    }
+                    : PaymentResult.Completed($"txn-completed-{Guid.NewGuid():N}", 55m);
+            });
+
+        var providerManagerMock = new Mock<IPaymentProviderManager>();
+        providerManagerMock
+            .Setup(x => x.GetProviderAsync(providerAlias, true, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new RegisteredPaymentProvider(providerMock.Object, new PaymentProviderSetting
+            {
+                ProviderAlias = providerAlias,
+                DisplayName = "Vaulted Retry Provider",
+                IsEnabled = true,
+                IsVaultingEnabled = true
+            }));
+
+        var realIdempotencyService = _fixture.GetService<IPaymentIdempotencyService>();
+        var service = CreateServiceWithMocks(
+            providerManager: providerManagerMock.Object,
+            idempotencyService: realIdempotencyService);
+
+        try
+        {
+            // Act 1: provider returns RequiresAction / Pending with Success = true
+            var first = await service.ChargeAsync(new ChargeSavedMethodParameters
+            {
+                InvoiceId = invoice.Id,
+                SavedPaymentMethodId = method.Id,
+                IdempotencyKey = idempotencyKey
+            });
+
+            first.ResultObject.ShouldNotBeNull();
+            first.ResultObject.Status.ShouldBe(nonCompletedStatus);
+
+            // Act 2: immediate retry with the same idempotency key must NOT be blocked by a stuck 5-minute marker
+            var second = await service.ChargeAsync(new ChargeSavedMethodParameters
+            {
+                InvoiceId = invoice.Id,
+                SavedPaymentMethodId = method.Id,
+                IdempotencyKey = idempotencyKey
+            });
+
+            second.Success.ShouldBeTrue();
+            second.ResultObject.ShouldNotBeNull();
+            second.ResultObject.Status.ShouldBe(PaymentResultStatus.Completed);
+            attempt.ShouldBe(2);
+        }
+        finally
+        {
+            realIdempotencyService.ClearProcessingMarker(idempotencyKey);
+        }
+    }
+
     #endregion
 
     #region SaveFromCheckoutAsync Tests

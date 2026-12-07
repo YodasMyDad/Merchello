@@ -560,4 +560,293 @@ public class PaymentServiceTests : IClassFixture<ServiceTestFixture>
     }
 
     #endregion
+
+    #region Cross-Invoice Idempotency & Concurrency Regression Tests (FIN-01 / ASYNC-02)
+
+    [Fact]
+    public async Task ProcessPaymentAsync_CrossInvoiceIdempotencyKeyReplay_FailsClosed()
+    {
+        // Arrange
+        const string sharedKey = "idem-cross-invoice-replay-1";
+        var dataBuilder = _fixture.CreateDataBuilder();
+        var invoiceA = dataBuilder.CreateInvoice(total: 10m);
+        var invoiceB = dataBuilder.CreateInvoice(total: 500m);
+        await dataBuilder.SaveChangesAsync();
+        _fixture.DbContext.ChangeTracker.Clear();
+
+        var providerMock = new Mock<IPaymentProvider>();
+        providerMock.SetupGet(x => x.Metadata).Returns(new PaymentProviderMetadata
+        {
+            Alias = "replay-test",
+            DisplayName = "Replay Test Provider"
+        });
+        providerMock.Setup(x => x.GetAvailablePaymentMethods()).Returns([]);
+        providerMock
+            .Setup(x => x.ProcessPaymentAsync(It.IsAny<ProcessPaymentRequest>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync((ProcessPaymentRequest req, CancellationToken _) =>
+                PaymentResult.Completed($"txn-{Guid.NewGuid():N}", req.Amount ?? 0m));
+
+        var pmMock = new Mock<IPaymentProviderManager>();
+        pmMock
+            .Setup(x => x.GetProviderAsync("replay-test", true, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new RegisteredPaymentProvider(providerMock.Object, new PaymentProviderSetting
+            {
+                ProviderAlias = "replay-test",
+                DisplayName = "Replay Test Provider",
+                IsEnabled = true
+            }));
+
+        var service = CreateServiceWithCustomProvider(pmMock.Object);
+
+        // Act 1: pay Invoice A with sharedKey
+        var payA = await service.ProcessPaymentAsync(new ProcessPaymentRequest
+        {
+            InvoiceId = invoiceA.Id,
+            ProviderAlias = "replay-test",
+            Amount = 10m,
+            IdempotencyKey = sharedKey
+        });
+        payA.Success.ShouldBeTrue();
+        payA.ResultObject.ShouldNotBeNull();
+        payA.ResultObject.InvoiceId.ShouldBe(invoiceA.Id);
+
+        // Act 2: replay same sharedKey against Invoice B
+        var payB = await service.ProcessPaymentAsync(new ProcessPaymentRequest
+        {
+            InvoiceId = invoiceB.Id,
+            ProviderAlias = "replay-test",
+            Amount = 500m,
+            IdempotencyKey = sharedKey
+        });
+
+        // Assert: must fail closed and never return Invoice A's payment
+        payB.Success.ShouldBeFalse();
+        payB.ResultObject.ShouldBeNull();
+        payB.Messages.ShouldContain(m => m.Message != null && m.Message.Contains("different invoice", StringComparison.OrdinalIgnoreCase));
+        providerMock.Verify(x => x.ProcessPaymentAsync(It.IsAny<ProcessPaymentRequest>(), It.IsAny<CancellationToken>()), Times.Once);
+    }
+
+    [Fact]
+    public async Task RecordPaymentAsync_CrossInvoiceCollisions_RejectTransactionIdempotencyAndWebhookIds()
+    {
+        // Arrange
+        var dataBuilder = _fixture.CreateDataBuilder();
+        var invoiceA = dataBuilder.CreateInvoice(total: 50m);
+        var invoiceB = dataBuilder.CreateInvoice(total: 50m);
+        await dataBuilder.SaveChangesAsync();
+        _fixture.DbContext.ChangeTracker.Clear();
+
+        var first = await _paymentService.RecordPaymentAsync(new RecordPaymentParameters
+        {
+            InvoiceId = invoiceA.Id,
+            ProviderAlias = "stripe",
+            TransactionId = "pi_cross_invoice_1",
+            IdempotencyKey = "idem_cross_record_1",
+            WebhookEventId = "evt_cross_record_1",
+            Amount = 50m
+        });
+        first.Success.ShouldBeTrue();
+        first.ResultObject.ShouldNotBeNull();
+
+        // Act & Assert: colliding TransactionId on Invoice B
+        var txnCollision = await _paymentService.RecordPaymentAsync(new RecordPaymentParameters
+        {
+            InvoiceId = invoiceB.Id,
+            ProviderAlias = "stripe",
+            TransactionId = "pi_cross_invoice_1",
+            Amount = 50m
+        });
+        txnCollision.Success.ShouldBeFalse();
+        txnCollision.ResultObject.ShouldBeNull();
+
+        // Act & Assert: colliding IdempotencyKey on Invoice B
+        var idemCollision = await _paymentService.RecordPaymentAsync(new RecordPaymentParameters
+        {
+            InvoiceId = invoiceB.Id,
+            ProviderAlias = "stripe",
+            TransactionId = "pi_distinct_2",
+            IdempotencyKey = "idem_cross_record_1",
+            Amount = 50m
+        });
+        idemCollision.Success.ShouldBeFalse();
+        idemCollision.ResultObject.ShouldBeNull();
+
+        // Act & Assert: colliding WebhookEventId on Invoice B
+        var webhookCollision = await _paymentService.RecordPaymentAsync(new RecordPaymentParameters
+        {
+            InvoiceId = invoiceB.Id,
+            ProviderAlias = "stripe",
+            TransactionId = "pi_distinct_3",
+            WebhookEventId = "evt_cross_record_1",
+            Amount = 50m
+        });
+        webhookCollision.Success.ShouldBeFalse();
+        webhookCollision.ResultObject.ShouldBeNull();
+
+        // Same-invoice replay still succeeds idempotently
+        var sameInvoiceReplay = await _paymentService.RecordPaymentAsync(new RecordPaymentParameters
+        {
+            InvoiceId = invoiceA.Id,
+            ProviderAlias = "stripe",
+            TransactionId = "pi_cross_invoice_1",
+            Amount = 50m
+        });
+        sameInvoiceReplay.Success.ShouldBeTrue();
+        sameInvoiceReplay.ResultObject.ShouldNotBeNull();
+        sameInvoiceReplay.ResultObject.Id.ShouldBe(first.ResultObject.Id);
+    }
+
+    [Fact]
+    public async Task RefundAndManualOperations_CrossEntityIdempotencyCollisions_FailClosed()
+    {
+        // Arrange
+        var dataBuilder = _fixture.CreateDataBuilder();
+        var invoiceA = dataBuilder.CreateInvoice(total: 100m);
+        var invoiceB = dataBuilder.CreateInvoice(total: 100m);
+        await dataBuilder.SaveChangesAsync();
+        _fixture.DbContext.ChangeTracker.Clear();
+
+        // Record manual payment on Invoice A with key-manual-pay
+        var manualPayA = await _paymentService.RecordManualPaymentAsync(new RecordManualPaymentParameters
+        {
+            InvoiceId = invoiceA.Id,
+            Amount = 100m,
+            PaymentMethod = "Cash",
+            IdempotencyKey = "idem-manual-pay-a"
+        });
+        manualPayA.Success.ShouldBeTrue();
+        manualPayA.ResultObject.ShouldNotBeNull();
+
+        // Replay same manual payment key on Invoice B -> must fail closed
+        var manualPayB = await _paymentService.RecordManualPaymentAsync(new RecordManualPaymentParameters
+        {
+            InvoiceId = invoiceB.Id,
+            Amount = 100m,
+            PaymentMethod = "Cash",
+            IdempotencyKey = "idem-manual-pay-a"
+        });
+        manualPayB.Success.ShouldBeFalse();
+        manualPayB.ResultObject.ShouldBeNull();
+
+        // Pay Invoice B so we have two distinct original payments
+        var payB = await _paymentService.RecordPaymentAsync(new RecordPaymentParameters
+        {
+            InvoiceId = invoiceB.Id,
+            ProviderAlias = "manual",
+            TransactionId = $"txn-b-{Guid.NewGuid():N}",
+            Amount = 100m
+        });
+        payB.Success.ShouldBeTrue();
+        payB.ResultObject.ShouldNotBeNull();
+
+        // Process refund on Payment A with key-refund-a
+        var refundA = await _paymentService.ProcessRefundAsync(new ProcessRefundParameters
+        {
+            PaymentId = manualPayA.ResultObject.Id,
+            Amount = 20m,
+            Reason = "Refund A",
+            IdempotencyKey = "idem-refund-a"
+        });
+        refundA.Success.ShouldBeTrue();
+        refundA.ResultObject.ShouldNotBeNull();
+
+        // Replay same refund idempotency key on Payment B via ProcessRefundAsync -> must fail closed
+        var crossProcessRefund = await _paymentService.ProcessRefundAsync(new ProcessRefundParameters
+        {
+            PaymentId = payB.ResultObject.Id,
+            Amount = 20m,
+            Reason = "Refund B",
+            IdempotencyKey = "idem-refund-a"
+        });
+        crossProcessRefund.Success.ShouldBeFalse();
+        crossProcessRefund.ResultObject.ShouldBeNull();
+
+        // Record manual refund on Payment A with key-manual-refund-a
+        var manualRefundA = await _paymentService.RecordManualRefundAsync(new RecordManualRefundParameters
+        {
+            PaymentId = manualPayA.ResultObject.Id,
+            Amount = 10m,
+            Reason = "Manual Refund A",
+            IdempotencyKey = "idem-manual-refund-a"
+        });
+        manualRefundA.Success.ShouldBeTrue();
+        manualRefundA.ResultObject.ShouldNotBeNull();
+
+        // Replay same manual refund key on Payment B -> must fail closed
+        var crossManualRefund = await _paymentService.RecordManualRefundAsync(new RecordManualRefundParameters
+        {
+            PaymentId = payB.ResultObject.Id,
+            Amount = 10m,
+            Reason = "Manual Refund B",
+            IdempotencyKey = "idem-manual-refund-a"
+        });
+        crossManualRefund.Success.ShouldBeFalse();
+        crossManualRefund.ResultObject.ShouldBeNull();
+    }
+
+    [Fact]
+    public async Task ProcessPaymentAsync_ConcurrentCallsWithNullIdempotencyKey_InvokesProviderOnce()
+    {
+        // Arrange
+        var dataBuilder = _fixture.CreateDataBuilder();
+        var invoice = dataBuilder.CreateInvoice(total: 75m);
+        await dataBuilder.SaveChangesAsync();
+        _fixture.DbContext.ChangeTracker.Clear();
+
+        var providerCalls = 0;
+        var providerMock = new Mock<IPaymentProvider>();
+        providerMock.SetupGet(x => x.Metadata).Returns(new PaymentProviderMetadata
+        {
+            Alias = "concurrent-test",
+            DisplayName = "Concurrent Test Provider"
+        });
+        providerMock.Setup(x => x.GetAvailablePaymentMethods()).Returns([]);
+        providerMock
+            .Setup(x => x.ProcessPaymentAsync(It.IsAny<ProcessPaymentRequest>(), It.IsAny<CancellationToken>()))
+            .Returns(async (ProcessPaymentRequest req, CancellationToken ct) =>
+            {
+                Interlocked.Increment(ref providerCalls);
+                await Task.Delay(75, ct);
+                return PaymentResult.Completed($"txn-concurrent-{Guid.NewGuid():N}", req.Amount ?? 75m);
+            });
+
+        var pmMock = new Mock<IPaymentProviderManager>();
+        pmMock
+            .Setup(x => x.GetProviderAsync("concurrent-test", true, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new RegisteredPaymentProvider(providerMock.Object, new PaymentProviderSetting
+            {
+                ProviderAlias = "concurrent-test",
+                DisplayName = "Concurrent Test Provider",
+                IsEnabled = true
+            }));
+
+        var service = CreateServiceWithCustomProvider(pmMock.Object);
+
+        // Act: two concurrent charges against the same invoice with null idempotency key
+        var task1 = service.ProcessPaymentAsync(new ProcessPaymentRequest
+        {
+            InvoiceId = invoice.Id,
+            ProviderAlias = "concurrent-test",
+            Amount = 75m,
+            IdempotencyKey = null
+        });
+        var task2 = service.ProcessPaymentAsync(new ProcessPaymentRequest
+        {
+            InvoiceId = invoice.Id,
+            ProviderAlias = "concurrent-test",
+            Amount = 75m,
+            IdempotencyKey = null
+        });
+
+        var results = await Task.WhenAll(task1, task2);
+
+        // Assert: provider invoked exactly once; one succeeds and the second fails cleanly as already paid
+        providerCalls.ShouldBe(1);
+        results.Count(r => r.Success).ShouldBe(1);
+        results.Count(r => !r.Success).ShouldBe(1);
+        results.Single(r => !r.Success).Messages
+            .ShouldContain(m => m.Message != null && m.Message.Contains("already been paid", StringComparison.OrdinalIgnoreCase));
+    }
+
+    #endregion
 }

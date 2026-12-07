@@ -2045,9 +2045,17 @@ export class MerchelloTestPaymentProviderModalElement extends UmbModalBaseElemen
       align-items: flex-start;
       gap: var(--uui-size-space-2);
       padding: var(--uui-size-space-3);
-      background: var(--uui-color-warning-emphasis);
+      background: color-mix(in srgb, var(--uui-color-warning) 14%, var(--uui-color-surface));
+      color: var(--uui-color-text);
+      border: 1px solid var(--merchello-color-warning-status-background, #8a6500);
+      border-left: 4px solid var(--merchello-color-warning-status-background, #8a6500);
       border-radius: var(--uui-border-radius);
       font-size: 0.875rem;
+    }
+
+    .warning-box uui-icon {
+      color: var(--merchello-color-warning-status-background, #8a6500);
+      flex-shrink: 0;
     }
 
     /* Payment form container */
@@ -2095,9 +2103,16 @@ export class MerchelloTestPaymentProviderModalElement extends UmbModalBaseElemen
       display: flex;
       gap: var(--uui-size-space-2);
       padding: var(--uui-size-space-3);
-      background: var(--uui-color-warning-standalone);
-      color: var(--uui-color-warning-contrast);
+      background: color-mix(in srgb, var(--uui-color-warning) 14%, var(--uui-color-surface));
+      color: var(--uui-color-text);
+      border: 1px solid var(--merchello-color-warning-status-background, #8a6500);
+      border-left: 4px solid var(--merchello-color-warning-status-background, #8a6500);
       border-radius: var(--uui-border-radius);
+    }
+
+    .result-errors uui-icon {
+      color: var(--merchello-color-warning-status-background, #8a6500);
+      flex-shrink: 0;
     }
 
     .result-errors p {

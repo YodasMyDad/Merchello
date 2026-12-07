@@ -10,7 +10,6 @@ import { MerchelloApi } from "@api/merchello-api.js";
 import {
   getWarehouseDetailHref,
   getWarehouseCreateHref,
-  navigateToWarehouseCreate,
 } from "@shared/utils/navigation.js";
 import { badgeStyles } from "@shared/styles/badge.styles.js";
 import { collectionLayoutStyles } from "@shared/styles/collection-layout.styles.js";
@@ -67,10 +66,6 @@ export class MerchelloWarehousesListElement extends UmbElementMixin(LitElement) 
     }
 
     this._isLoading = false;
-  }
-
-  private _handleAddWarehouse(): void {
-    navigateToWarehouseCreate();
   }
 
   private async _handleDelete(e: Event, warehouse: WarehouseListDto): Promise<void> {
@@ -146,15 +141,6 @@ export class MerchelloWarehousesListElement extends UmbElementMixin(LitElement) 
         headline="No warehouses configured"
         message="Add your first warehouse to start fulfilling orders from different locations.">
       </merchello-empty-state>
-      <div class="empty-action">
-        <uui-button
-          look="primary"
-          color="positive"
-          label="Add Warehouse"
-          @click=${this._handleAddWarehouse}>
-          Add Warehouse
-        </uui-button>
-      </div>
     `;
   }
 
@@ -169,12 +155,13 @@ export class MerchelloWarehousesListElement extends UmbElementMixin(LitElement) 
 
   private _renderWarehouseRow(warehouse: WarehouseListDto): unknown {
     const isDeleting = this._isDeleting === warehouse.id;
+    const warehouseLabel = warehouse.name || "Unnamed Warehouse";
 
     return html`
       <uui-table-row>
         <uui-table-cell class="name-cell">
           <a href=${getWarehouseDetailHref(warehouse.id)} class="warehouse-link">
-            <span class="warehouse-name">${warehouse.name || "Unnamed Warehouse"}</span>
+            <span class="warehouse-name">${warehouseLabel}</span>
             ${warehouse.code ? html`<span class="warehouse-code">${warehouse.code}</span>` : nothing}
           </a>
         </uui-table-cell>
@@ -198,14 +185,14 @@ export class MerchelloWarehousesListElement extends UmbElementMixin(LitElement) 
               href=${getWarehouseDetailHref(warehouse.id)}
               look="secondary"
               compact
-              label="Edit">
+              label=${`Edit ${warehouseLabel}`}>
               <uui-icon name="icon-edit"></uui-icon>
             </uui-button>
             <uui-button
-              look="primary"
+              look="secondary"
               color="danger"
               compact
-              label="Delete"
+              label=${`Delete ${warehouseLabel}`}
               ?disabled=${isDeleting}
               @click=${(e: Event) => this._handleDelete(e, warehouse)}>
               <uui-icon name="${isDeleting ? "icon-hourglass" : "icon-trash"}"></uui-icon>
@@ -251,15 +238,18 @@ export class MerchelloWarehousesListElement extends UmbElementMixin(LitElement) 
     return html`
       <umb-body-layout header-fit-height main-no-padding>
         <div class="warehouses-container layout-container">
-          <!-- Header Actions -->
-          <div class="header-actions">
-            <uui-button
-              href=${getWarehouseCreateHref()}
-              look="primary"
-              color="positive"
-              label="Add Warehouse">
-              Add Warehouse
-            </uui-button>
+          <div class="filters">
+            <div class="filters-top">
+              <div class="header-actions">
+                <uui-button
+                  href=${getWarehouseCreateHref()}
+                  look="primary"
+                  color="positive"
+                  label="Add Warehouse">
+                  Add Warehouse
+                </uui-button>
+              </div>
+            </div>
           </div>
 
           <!-- Info Banner -->
@@ -306,7 +296,7 @@ export class MerchelloWarehousesListElement extends UmbElementMixin(LitElement) 
         background: var(--uui-color-surface);
         border: 1px solid var(--uui-color-border);
         border-radius: var(--uui-border-radius);
-        overflow: hidden;
+        overflow-x: auto;
       }
 
       .warehouse-table {
@@ -326,13 +316,12 @@ export class MerchelloWarehousesListElement extends UmbElementMixin(LitElement) 
       }
 
       .warehouse-link:hover .warehouse-name {
-        color: var(--uui-color-interactive);
         text-decoration: underline;
       }
 
       .warehouse-name {
         font-weight: 500;
-        color: var(--uui-color-text);
+        color: var(--uui-color-interactive);
       }
 
       .warehouse-code {
@@ -398,13 +387,10 @@ export class MerchelloWarehousesListElement extends UmbElementMixin(LitElement) 
         background: var(--uui-color-danger-standalone);
         color: var(--uui-color-danger-contrast);
         border-radius: var(--uui-border-radius);
-        margin-bottom: var(--uui-size-space-4);
       }
 
-      .empty-action {
-        display: flex;
-        justify-content: center;
-        margin-top: var(--uui-size-space-4);
+      .error-banner span {
+        flex: 1;
       }
     `,
   ];

@@ -2,7 +2,6 @@ using System.Globalization;
 using System.Text;
 using System.Text.Json;
 using System.Xml;
-using System.Xml.Linq;
 using Merchello.Core.Accounting.Models;
 using Merchello.Core.Accounting.Services.Interfaces;
 using Merchello.Core.Data;
@@ -83,8 +82,22 @@ public class GoogleProductFeedGenerator(
     private static readonly HashSet<string> AllowedConditions =
         new(["new", "used", "refurbished"], StringComparer.OrdinalIgnoreCase);
     private const int MaxAdditionalImageLinks = 10;
+    private const string GoogleNamespace = "http://base.google.com/ns/1.0";
+
+    internal int BatchSize { get; set; } = 500;
 
     public async Task<ProductFeedGenerationResult> GenerateAsync(ProductFeed feed, CancellationToken cancellationToken = default)
+    {
+        await using var buffer = new MemoryStream();
+        var result = await GenerateToStreamAsync(feed, buffer, cancellationToken);
+        result.Xml = Encoding.UTF8.GetString(buffer.ToArray());
+        return result;
+    }
+
+    public async Task<ProductFeedGenerationResult> GenerateToStreamAsync(
+        ProductFeed feed,
+        Stream outputStream,
+        CancellationToken cancellationToken = default)
     {
         var warnings = new List<string>();
         logger.LogDebug("Generating Google product feed for {FeedId} ({FeedSlug})", feed.Id, feed.Slug);
@@ -165,141 +178,159 @@ public class GoogleProductFeedGenerator(
             providerDisplayNames[providerKey] = provider.DisplayName;
         }
 
-        using var scope = efCoreScopeProvider.CreateScope();
-        var candidateProducts = await scope.ExecuteWithContextAsync(async db =>
-            await db.Products
-                .AsNoTracking()
-                .Include(p => p.Filters)
-                .Include(p => p.ProductWarehouses)
-                .Include(p => p.ProductRoot)
-                    .ThenInclude(pr => pr.ProductType)
-                .Include(p => p.ProductRoot)
-                    .ThenInclude(pr => pr.Collections)
-                .Include(p => p.ProductRoot)
-                    .ThenInclude(pr => pr.ProductRootWarehouses)
-                        .ThenInclude(prw => prw.Warehouse)
-                            .ThenInclude(w => w!.Supplier)
-                .Include(p => p.ProductRoot)
-                    .ThenInclude(pr => pr.ProductRootWarehouses)
-                        .ThenInclude(prw => prw.Warehouse)
-                            .ThenInclude(w => w!.ShippingOptions)
-                .AsSplitQuery()
-                .ToListAsync(cancellationToken));
-        scope.Complete();
-
-        var filteredProducts = candidateProducts
-            .Where(p => MatchesFeedFilters(p, filterConfig))
-            .Where(p => !p.RemoveFromFeed)
-            .ToList();
-
-        // Determine variant grouping from the underlying product model, not only emitted rows.
+        // Compute variant counts per root via lightweight GroupBy count query (no full entity load).
         // This keeps item_group_id stable even when feed filters/remove-from-feed hide siblings.
-        var variantCountByRoot = candidateProducts
-            .GroupBy(p => p.ProductRootId)
-            .ToDictionary(g => g.Key, g => g.Count());
+        Dictionary<Guid, int> variantCountByRoot;
+        using (var countScope = efCoreScopeProvider.CreateScope())
+        {
+            variantCountByRoot = await countScope.ExecuteWithContextAsync(async db =>
+                await db.Products
+                    .AsNoTracking()
+                    .GroupBy(p => p.ProductRootId)
+                    .Select(g => new { RootId = g.Key, Count = g.Count() })
+                    .ToDictionaryAsync(x => x.RootId, x => x.Count, cancellationToken));
+            countScope.Complete();
+        }
 
-        var promotionAssignments = await BuildPromotionAssignmentsAsync(filteredProducts, manualPromotions, warnings, cancellationToken);
-        var referencedPromotions = promotionAssignments.ReferencedPromotions;
-        var promotionIdsByProduct = promotionAssignments.PromotionIdsByProduct;
-
+        var promotionCatalog = await LoadPromotionCatalogAsync(manualPromotions, warnings, cancellationToken);
+        var usedPromotionIds = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var taxRatesByGroup = new Dictionary<Guid, decimal>();
+        var generatedItems = new List<ProductFeedGeneratedItem>();
+        var taxInclusive = feed.IncludeTaxInPrice ?? !TaxExclusiveCountries.Contains(feed.CountryCode);
+        var batchSize = Math.Max(1, BatchSize);
 
-        XNamespace g = "http://base.google.com/ns/1.0";
-        var channel = new XElement("channel",
-            new XElement("title", SanitizeXmlText(storeName)),
-            new XElement("link", SanitizeXmlText(baseUrl)),
-            new XElement("description", SanitizeXmlText($"{storeName} Google Shopping Feed")));
+        var xmlSettings = new XmlWriterSettings
+        {
+            Async = true,
+            Indent = true,
+            Encoding = new UTF8Encoding(encoderShouldEmitUTF8Identifier: false),
+            CloseOutput = false
+        };
 
-        var generatedItems = new List<ProductFeedGeneratedItem>(filteredProducts.Count);
+        await using var writer = XmlWriter.Create(outputStream, xmlSettings);
+        await writer.WriteStartDocumentAsync(standalone: true);
+        await writer.WriteStartElementAsync(null, "rss", null);
+        await writer.WriteAttributeStringAsync(null, "version", null, "2.0");
+        await writer.WriteAttributeStringAsync("xmlns", "g", null, GoogleNamespace);
+        await writer.WriteStartElementAsync(null, "channel", null);
+        await WriteElementAsync(writer, "title", SanitizeXmlText(storeName));
+        await WriteElementAsync(writer, "link", SanitizeXmlText(baseUrl));
+        await WriteElementAsync(writer, "description", SanitizeXmlText($"{storeName} Google Shopping Feed"));
 
-        foreach (var product in filteredProducts)
+        Guid? lastProductId = null;
+        var itemCount = 0;
+
+        while (true)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            var root = product.ProductRoot;
-            var item = new XElement("item");
 
-            var title = ResolveTitle(product, root) ?? product.Id.ToString();
-            var description = ResolveDescription(product, root) ?? product.Id.ToString();
-            var link = BuildProductLink(baseUrl, root.RootUrl, product.Url);
-            var (imageLink, additionalImageLinks) = ResolveImageLinks(baseUrl, product, root, mediaUrlCache);
-            var availability = ResolveAvailability(product);
-            var condition = NormalizeCondition(
-                FirstNonEmpty(product.ShoppingFeedCondition, root.ShoppingFeedCondition, "new"),
-                product.Id,
-                warnings);
-            var brand = ResolveBrand(product, root, storeName);
-
-            if (string.IsNullOrWhiteSpace(link))
+            List<Product> batch;
+            using (var batchScope = efCoreScopeProvider.CreateScope())
             {
-                warnings.Add($"Product {product.Id} has no resolvable link.");
-                link = baseUrl;
-            }
-
-            if (string.IsNullOrWhiteSpace(imageLink))
-            {
-                warnings.Add($"Product {product.Id} has no image link.");
-            }
-
-            var taxInclusive = feed.IncludeTaxInPrice ?? !TaxExclusiveCountries.Contains(feed.CountryCode);
-            var price = await ResolveDisplayPriceAsync(product.Price, root.TaxGroupId, feed.CountryCode, taxInclusive, conversionRate, feedCurrency, taxRatesByGroup, cancellationToken);
-            var hasValidSale = product.OnSale && product.PreviousPrice.HasValue && product.PreviousPrice.Value > product.Price;
-
-            item.Add(new XElement(g + "id", product.Id.ToString()));
-            item.Add(new XElement(g + "title", SanitizeXmlText(title)));
-            item.Add(new XElement(g + "description", SanitizeXmlText(description)));
-            item.Add(new XElement(g + "link", SanitizeXmlText(link)));
-            if (!string.IsNullOrWhiteSpace(imageLink))
-            {
-                item.Add(new XElement(g + "image_link", SanitizeXmlText(imageLink)));
-            }
-            foreach (var additionalImageLink in additionalImageLinks)
-            {
-                item.Add(new XElement(g + "additional_image_link", SanitizeXmlText(additionalImageLink)));
-            }
-
-            item.Add(new XElement(g + "availability", availability));
-            item.Add(new XElement(g + "price", price));
-            item.Add(new XElement(g + "condition", condition));
-
-            if (hasValidSale)
-            {
-                var previousPrice = await ResolveDisplayPriceAsync(
-                    product.PreviousPrice!.Value,
-                    root.TaxGroupId,
-                    feed.CountryCode,
-                    taxInclusive,
-                    conversionRate,
-                    feedCurrency,
-                    taxRatesByGroup,
-                    cancellationToken);
-
-                item.SetElementValue(g + "price", previousPrice);
-                item.Add(new XElement(g + "sale_price", price));
-            }
-
-            if (autoDiscountConfig.IsEnabled && product.CostOfGoods > 0 && product.Price > 0)
-            {
-                var cogsRatio = product.CostOfGoods / product.Price;
-
-                // Google requires COGS between 5% and 95% of price; COGS is always tax-exclusive
-                if (cogsRatio >= 0.05m && cogsRatio <= 0.95m)
+                batch = await batchScope.ExecuteWithContextAsync(async db =>
                 {
-                    var cogsFormatted = await ResolveDisplayPriceAsync(
-                        product.CostOfGoods,
-                        root.TaxGroupId,
-                        feed.CountryCode,
-                        taxInclusive: false,
-                        conversionRate,
-                        feedCurrency,
-                        taxRatesByGroup,
-                        cancellationToken);
-                    item.Add(new XElement(g + "cost_of_goods_sold", cogsFormatted));
+                    IQueryable<Product> query = db.Products
+                        .AsNoTracking()
+                        .Where(p => !p.RemoveFromFeed);
 
-                    // auto_pricing_min_price = COGS + (Price - COGS) * (minProfitMarginPercent / 100)
-                    var profitMargin = product.Price - product.CostOfGoods;
-                    var minPrice = product.CostOfGoods + profitMargin * (autoDiscountConfig.MinProfitMarginPercent / 100m);
-                    var minPriceFormatted = await ResolveDisplayPriceAsync(
-                        minPrice,
+                    if (filterConfig.ProductTypeIds.Count > 0)
+                    {
+                        var typeIds = filterConfig.ProductTypeIds;
+                        query = query.Where(p => typeIds.Contains(p.ProductRoot.ProductTypeId));
+                    }
+
+                    if (filterConfig.CollectionIds.Count > 0)
+                    {
+                        var collectionIds = filterConfig.CollectionIds;
+                        query = query.Where(p => p.ProductRoot.Collections.Any(c => collectionIds.Contains(c.Id)));
+                    }
+
+                    foreach (var group in filterConfig.FilterValueGroups)
+                    {
+                        if (group.FilterIds.Count == 0)
+                        {
+                            continue;
+                        }
+
+                        var groupId = group.FilterGroupId;
+                        var filterIds = group.FilterIds;
+                        query = query.Where(p => p.Filters.Any(f =>
+                            f.ProductFilterGroupId == groupId &&
+                            filterIds.Contains(f.Id)));
+                    }
+
+                    if (lastProductId.HasValue)
+                    {
+                        var cursor = lastProductId.Value;
+                        query = query.Where(p => p.Id.CompareTo(cursor) > 0);
+                    }
+
+                    return await query
+                        .OrderBy(p => p.Id)
+                        .Take(batchSize)
+                        .Include(p => p.Filters)
+                        .Include(p => p.ProductWarehouses)
+                        .Include(p => p.ProductRoot)
+                            .ThenInclude(pr => pr.ProductType)
+                        .Include(p => p.ProductRoot)
+                            .ThenInclude(pr => pr.Collections)
+                        .Include(p => p.ProductRoot)
+                            .ThenInclude(pr => pr.ProductRootWarehouses)
+                                .ThenInclude(prw => prw.Warehouse)
+                                    .ThenInclude(w => w!.Supplier)
+                        .Include(p => p.ProductRoot)
+                            .ThenInclude(pr => pr.ProductRootWarehouses)
+                                .ThenInclude(prw => prw.Warehouse)
+                                    .ThenInclude(w => w!.ShippingOptions)
+                        .AsSplitQuery()
+                        .ToListAsync(cancellationToken);
+                });
+                batchScope.Complete();
+            }
+
+            if (batch.Count == 0)
+            {
+                break;
+            }
+
+            if (mediaUrlCache.Count > 50_000)
+            {
+                mediaUrlCache.Clear();
+            }
+
+            foreach (var product in batch)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                var root = product.ProductRoot;
+                var title = ResolveTitle(product, root) ?? product.Id.ToString();
+                var description = ResolveDescription(product, root) ?? product.Id.ToString();
+                var link = BuildProductLink(baseUrl, root.RootUrl, product.Url);
+                var (imageLink, additionalImageLinks) = ResolveImageLinks(baseUrl, product, root, mediaUrlCache);
+                var availability = ResolveAvailability(product);
+                var condition = NormalizeCondition(
+                    FirstNonEmpty(product.ShoppingFeedCondition, root.ShoppingFeedCondition, "new"),
+                    product.Id,
+                    warnings);
+                var brand = ResolveBrand(product, root, storeName);
+
+                if (string.IsNullOrWhiteSpace(link))
+                {
+                    warnings.Add($"Product {product.Id} has no resolvable link.");
+                    link = baseUrl;
+                }
+
+                if (string.IsNullOrWhiteSpace(imageLink))
+                {
+                    warnings.Add($"Product {product.Id} has no image link.");
+                }
+
+                var price = await ResolveDisplayPriceAsync(product.Price, root.TaxGroupId, feed.CountryCode, taxInclusive, conversionRate, feedCurrency, taxRatesByGroup, cancellationToken);
+                var hasValidSale = product.OnSale && product.PreviousPrice.HasValue && product.PreviousPrice.Value > product.Price;
+                string? previousPrice = null;
+                if (hasValidSale)
+                {
+                    previousPrice = await ResolveDisplayPriceAsync(
+                        product.PreviousPrice!.Value,
                         root.TaxGroupId,
                         feed.CountryCode,
                         taxInclusive,
@@ -307,145 +338,243 @@ public class GoogleProductFeedGenerator(
                         feedCurrency,
                         taxRatesByGroup,
                         cancellationToken);
-                    item.Add(new XElement(g + "auto_pricing_min_price", minPriceFormatted));
                 }
-            }
 
-            if (!string.IsNullOrWhiteSpace(product.Gtin))
-            {
-                item.Add(new XElement(g + "gtin", SanitizeXmlText(product.Gtin)));
-            }
-
-            if (!string.IsNullOrWhiteSpace(product.SupplierSku))
-            {
-                item.Add(new XElement(g + "mpn", SanitizeXmlText(product.SupplierSku)));
-            }
-
-            if (string.IsNullOrWhiteSpace(product.Gtin) && string.IsNullOrWhiteSpace(product.SupplierSku))
-            {
-                item.Add(new XElement(g + "identifier_exists", "no"));
-            }
-
-            if (!string.IsNullOrWhiteSpace(brand))
-            {
-                item.Add(new XElement(g + "brand", SanitizeXmlText(brand)));
-            }
-
-            if (!string.IsNullOrWhiteSpace(root.GoogleShoppingFeedCategory))
-            {
-                item.Add(new XElement(g + "google_product_category", SanitizeXmlText(root.GoogleShoppingFeedCategory)));
-            }
-
-            if (variantCountByRoot.TryGetValue(product.ProductRootId, out var rootCount) && rootCount > 1)
-            {
-                item.Add(new XElement(g + "item_group_id", product.ProductRootId.ToString()));
-            }
-
-            AddOptionalElement(item, g + "color", FirstNonEmpty(product.ShoppingFeedColour, InferOptionValue(product, "colour"), InferOptionValue(product, "color")));
-            AddOptionalElement(item, g + "material", FirstNonEmpty(product.ShoppingFeedMaterial, InferOptionValue(product, "material")));
-            AddOptionalElement(item, g + "size", FirstNonEmpty(product.ShoppingFeedSize, InferOptionValue(product, "size")));
-            AddOptionalElement(item, g + "width", product.ShoppingFeedWidth);
-            AddOptionalElement(item, g + "height", product.ShoppingFeedHeight);
-
-            var shippingLabel = ResolveShippingLabel(
-                product,
-                feed.CountryCode,
-                enabledProviderKeys,
-                usesLiveRatesLookup,
-                providerDisplayNames);
-            AddOptionalElement(item, g + "shipping_label", shippingLabel);
-
-            var resolverContext = new ProductFeedResolverContext
-            {
-                Product = product,
-                ProductRoot = root,
-                Feed = feed
-            };
-
-            for (var slot = 0; slot <= 4; slot++)
-            {
-                if (!labelsBySlot.TryGetValue(slot, out var labelConfig))
+                await writer.WriteStartElementAsync(null, "item", null);
+                await WriteGoogleElementAsync(writer, "id", product.Id.ToString());
+                await WriteGoogleElementAsync(writer, "title", SanitizeXmlText(title));
+                await WriteGoogleElementAsync(writer, "description", SanitizeXmlText(description));
+                await WriteGoogleElementAsync(writer, "link", SanitizeXmlText(link));
+                if (!string.IsNullOrWhiteSpace(imageLink))
                 {
-                    continue;
+                    await WriteGoogleElementAsync(writer, "image_link", SanitizeXmlText(imageLink));
                 }
 
-                var value = await ResolveConfiguredValueAsync(
-                    labelConfig.SourceType,
-                    labelConfig.StaticValue,
-                    labelConfig.ResolverAlias,
-                    labelConfig.Args ?? new Dictionary<string, string>(),
-                    resolverContext,
-                    resolversByAlias,
-                    warnings,
-                    cancellationToken);
-                AddOptionalElement(item, g + $"custom_label_{slot}", value);
+                foreach (var additionalImageLink in additionalImageLinks)
+                {
+                    await WriteGoogleElementAsync(writer, "additional_image_link", SanitizeXmlText(additionalImageLink));
+                }
+
+                await WriteGoogleElementAsync(writer, "availability", availability);
+                await WriteGoogleElementAsync(writer, "price", hasValidSale ? previousPrice! : price);
+                await WriteGoogleElementAsync(writer, "condition", condition);
+
+                if (hasValidSale)
+                {
+                    await WriteGoogleElementAsync(writer, "sale_price", price);
+                }
+
+                if (autoDiscountConfig.IsEnabled && product.CostOfGoods > 0 && product.Price > 0)
+                {
+                    var cogsRatio = product.CostOfGoods / product.Price;
+
+                    // Google requires COGS between 5% and 95% of price; COGS is always tax-exclusive
+                    if (cogsRatio >= 0.05m && cogsRatio <= 0.95m)
+                    {
+                        var cogsFormatted = await ResolveDisplayPriceAsync(
+                            product.CostOfGoods,
+                            root.TaxGroupId,
+                            feed.CountryCode,
+                            taxInclusive: false,
+                            conversionRate,
+                            feedCurrency,
+                            taxRatesByGroup,
+                            cancellationToken);
+                        await WriteGoogleElementAsync(writer, "cost_of_goods_sold", cogsFormatted);
+
+                        // auto_pricing_min_price = COGS + (Price - COGS) * (minProfitMarginPercent / 100)
+                        var profitMargin = product.Price - product.CostOfGoods;
+                        var minPrice = product.CostOfGoods + profitMargin * (autoDiscountConfig.MinProfitMarginPercent / 100m);
+                        var minPriceFormatted = await ResolveDisplayPriceAsync(
+                            minPrice,
+                            root.TaxGroupId,
+                            feed.CountryCode,
+                            taxInclusive,
+                            conversionRate,
+                            feedCurrency,
+                            taxRatesByGroup,
+                            cancellationToken);
+                        await WriteGoogleElementAsync(writer, "auto_pricing_min_price", minPriceFormatted);
+                    }
+                }
+
+                if (!string.IsNullOrWhiteSpace(product.Gtin))
+                {
+                    await WriteGoogleElementAsync(writer, "gtin", SanitizeXmlText(product.Gtin));
+                }
+
+                if (!string.IsNullOrWhiteSpace(product.SupplierSku))
+                {
+                    await WriteGoogleElementAsync(writer, "mpn", SanitizeXmlText(product.SupplierSku));
+                }
+
+                if (string.IsNullOrWhiteSpace(product.Gtin) && string.IsNullOrWhiteSpace(product.SupplierSku))
+                {
+                    await WriteGoogleElementAsync(writer, "identifier_exists", "no");
+                }
+
+                if (!string.IsNullOrWhiteSpace(brand))
+                {
+                    await WriteGoogleElementAsync(writer, "brand", SanitizeXmlText(brand));
+                }
+
+                if (!string.IsNullOrWhiteSpace(root.GoogleShoppingFeedCategory))
+                {
+                    await WriteGoogleElementAsync(writer, "google_product_category", SanitizeXmlText(root.GoogleShoppingFeedCategory));
+                }
+
+                if (variantCountByRoot.TryGetValue(product.ProductRootId, out var rootCount) && rootCount > 1)
+                {
+                    await WriteGoogleElementAsync(writer, "item_group_id", product.ProductRootId.ToString());
+                }
+
+                await WriteOptionalGoogleElementAsync(writer, "color", FirstNonEmpty(product.ShoppingFeedColour, InferOptionValue(product, "colour"), InferOptionValue(product, "color")));
+                await WriteOptionalGoogleElementAsync(writer, "material", FirstNonEmpty(product.ShoppingFeedMaterial, InferOptionValue(product, "material")));
+                await WriteOptionalGoogleElementAsync(writer, "size", FirstNonEmpty(product.ShoppingFeedSize, InferOptionValue(product, "size")));
+                await WriteOptionalGoogleElementAsync(writer, "width", product.ShoppingFeedWidth);
+                await WriteOptionalGoogleElementAsync(writer, "height", product.ShoppingFeedHeight);
+
+                var shippingLabel = ResolveShippingLabel(
+                    product,
+                    feed.CountryCode,
+                    enabledProviderKeys,
+                    usesLiveRatesLookup,
+                    providerDisplayNames);
+                await WriteOptionalGoogleElementAsync(writer, "shipping_label", shippingLabel);
+
+                var resolverContext = new ProductFeedResolverContext
+                {
+                    Product = product,
+                    ProductRoot = root,
+                    Feed = feed
+                };
+
+                for (var slot = 0; slot <= 4; slot++)
+                {
+                    if (!labelsBySlot.TryGetValue(slot, out var labelConfig))
+                    {
+                        continue;
+                    }
+
+                    var value = await ResolveConfiguredValueAsync(
+                        labelConfig.SourceType,
+                        labelConfig.StaticValue,
+                        labelConfig.ResolverAlias,
+                        labelConfig.Args ?? new Dictionary<string, string>(),
+                        resolverContext,
+                        resolversByAlias,
+                        warnings,
+                        cancellationToken);
+                    await WriteOptionalGoogleElementAsync(writer, $"custom_label_{slot}", value);
+                }
+
+                foreach (var customField in supportedCustomFields)
+                {
+                    var value = await ResolveConfiguredValueAsync(
+                        customField.SourceType,
+                        customField.StaticValue,
+                        customField.ResolverAlias,
+                        customField.Args ?? new Dictionary<string, string>(),
+                        resolverContext,
+                        resolversByAlias,
+                        warnings,
+                        cancellationToken);
+                    await WriteOptionalGoogleElementAsync(writer, customField.Attribute, value);
+                }
+
+                var promotionIds = EvaluateProductPromotions(product, promotionCatalog);
+                foreach (var promotionId in promotionIds)
+                {
+                    usedPromotionIds.Add(promotionId);
+                    await WriteGoogleElementAsync(writer, "promotion_id", SanitizeXmlText(promotionId));
+                }
+
+                await writer.WriteEndElementAsync(); // </item>
+
+                generatedItems.Add(new ProductFeedGeneratedItem
+                {
+                    ProductId = product.Id,
+                    ProductRootId = product.ProductRootId,
+                    PromotionIds = promotionIds
+                });
+                itemCount++;
             }
 
-            foreach (var customField in supportedCustomFields)
+            await writer.FlushAsync();
+
+            lastProductId = batch[^1].Id;
+            if (batch.Count < batchSize)
             {
-                var value = await ResolveConfiguredValueAsync(
-                    customField.SourceType,
-                    customField.StaticValue,
-                    customField.ResolverAlias,
-                    customField.Args ?? new Dictionary<string, string>(),
-                    resolverContext,
-                    resolversByAlias,
-                    warnings,
-                    cancellationToken);
-                AddOptionalElement(item, g + customField.Attribute, value);
+                break;
             }
-
-            var promotionIds = promotionIdsByProduct.TryGetValue(product.Id, out var ids)
-                ? ids
-                : [];
-
-            foreach (var promotionId in promotionIds)
-            {
-                item.Add(new XElement(g + "promotion_id", SanitizeXmlText(promotionId)));
-            }
-
-            generatedItems.Add(new ProductFeedGeneratedItem
-            {
-                ProductId = product.Id,
-                ProductRootId = product.ProductRootId,
-                PromotionIds = promotionIds
-            });
-
-            channel.Add(item);
         }
 
-        var rss = new XElement("rss",
-            new XAttribute("version", "2.0"),
-            new XAttribute(XNamespace.Xmlns + "g", g),
-            channel);
+        await writer.WriteEndElementAsync(); // </channel>
+        await writer.WriteEndElementAsync(); // </rss>
+        await writer.WriteEndDocumentAsync();
+        await writer.FlushAsync();
 
-        var document = new XDocument(new XDeclaration("1.0", "utf-8", "yes"), rss);
+        var referencedPromotions = promotionCatalog.Definitions.Values
+            .Where(x => usedPromotionIds.Contains(x.PromotionId))
+            .OrderBy(x => x.Priority)
+            .ThenBy(x => x.EndsAtUtc ?? DateTime.MaxValue)
+            .ThenBy(x => x.PromotionId)
+            .ToList();
+
         logger.LogDebug(
             "Generated Google product feed for {FeedId} with {ItemCount} items and {WarningCount} warnings",
             feed.Id,
-            filteredProducts.Count,
+            itemCount,
             warnings.Count);
 
         return new ProductFeedGenerationResult
         {
-            Xml = document.ToString(),
-            ItemCount = filteredProducts.Count,
+            ItemCount = itemCount,
             Warnings = warnings,
             Items = generatedItems,
             ReferencedPromotions = referencedPromotions
         };
     }
 
-    private async Task<(Dictionary<Guid, List<string>> PromotionIdsByProduct, List<ProductFeedPromotionDefinition> ReferencedPromotions)> BuildPromotionAssignmentsAsync(
-        List<Product> products,
+    private static async Task WriteElementAsync(XmlWriter writer, string localName, string value)
+    {
+        await writer.WriteStartElementAsync(null, localName, null);
+        await writer.WriteStringAsync(value);
+        await writer.WriteEndElementAsync();
+    }
+
+    private static async Task WriteGoogleElementAsync(XmlWriter writer, string localName, string value)
+    {
+        await writer.WriteStartElementAsync("g", localName, GoogleNamespace);
+        await writer.WriteStringAsync(value);
+        await writer.WriteEndElementAsync();
+    }
+
+    private static async Task WriteOptionalGoogleElementAsync(XmlWriter writer, string localName, string? value)
+    {
+        var sanitized = SanitizeXmlText(value)?.Trim();
+        if (string.IsNullOrWhiteSpace(sanitized))
+        {
+            return;
+        }
+
+        await WriteGoogleElementAsync(writer, localName, sanitized);
+    }
+
+    private sealed record PromotionCatalog(
+        Dictionary<string, ProductFeedPromotionDefinition> Definitions,
+        List<(string PromotionId, Discount Discount)> EligibleDiscounts,
+        List<(string PromotionId, ProductFeedManualPromotion Manual)> EligibleManualPromotions);
+
+    private async Task<PromotionCatalog> LoadPromotionCatalogAsync(
         List<ProductFeedManualPromotion> manualPromotions,
         List<string> warnings,
         CancellationToken cancellationToken)
     {
         var now = DateTime.UtcNow;
         var definitions = new Dictionary<string, ProductFeedPromotionDefinition>(StringComparer.OrdinalIgnoreCase);
-        var idsByProduct = products.ToDictionary(p => p.Id, _ => new List<string>());
-        var discountContextByProduct = products.ToDictionary(p => p.Id, BuildDiscountContextLineItem);
+        var eligibleDiscounts = new List<(string PromotionId, Discount Discount)>();
+        var eligibleManualPromotions = new List<(string PromotionId, ProductFeedManualPromotion Manual)>();
 
         using var scope = efCoreScopeProvider.CreateScope();
         var discounts = await scope.ExecuteWithContextAsync(async db =>
@@ -538,19 +667,7 @@ public class GoogleProductFeedGenerator(
                     ? (int)Math.Ceiling(discount.RequirementValue.Value)
                     : null
             };
-
-            foreach (var product in products)
-            {
-                var contextLineItem = discountContextByProduct[product.Id];
-                var matches = DiscountTargetMatcher.DoesLineItemMatchTargetRules(contextLineItem, discount.TargetRules);
-
-                if (!matches)
-                {
-                    continue;
-                }
-
-                idsByProduct[product.Id].Add(promotionId);
-            }
+            eligibleDiscounts.Add((promotionId, discount));
         }
 
         foreach (var manual in manualPromotions)
@@ -584,44 +701,51 @@ public class GoogleProductFeedGenerator(
                 PercentOff = manual.PercentOff,
                 AmountOff = manual.AmountOff
             };
+            eligibleManualPromotions.Add((manual.PromotionId, manual));
+        }
 
-            foreach (var product in products)
+        return new PromotionCatalog(definitions, eligibleDiscounts, eligibleManualPromotions);
+    }
+
+    private static List<string> EvaluateProductPromotions(Product product, PromotionCatalog catalog)
+    {
+        if (catalog.EligibleDiscounts.Count == 0 && catalog.EligibleManualPromotions.Count == 0)
+        {
+            return [];
+        }
+
+        var matched = new List<string>();
+        DiscountContextLineItem? contextLineItem = null;
+
+        foreach (var (promotionId, discount) in catalog.EligibleDiscounts)
+        {
+            contextLineItem ??= BuildDiscountContextLineItem(product);
+            if (DiscountTargetMatcher.DoesLineItemMatchTargetRules(contextLineItem, discount.TargetRules))
             {
-                if (!MatchesFeedFilters(product, manual.FilterConfig ?? new ProductFeedFilterConfig()))
-                {
-                    continue;
-                }
-
-                idsByProduct[product.Id].Add(manual.PromotionId);
+                matched.Add(promotionId);
             }
         }
 
-        foreach (var product in products)
+        foreach (var (promotionId, manual) in catalog.EligibleManualPromotions)
         {
-            var sorted = idsByProduct[product.Id]
-                .Distinct(StringComparer.OrdinalIgnoreCase)
-                .OrderBy(id => definitions.TryGetValue(id, out var def) ? def.Priority : int.MaxValue)
-                .ThenBy(id => definitions.TryGetValue(id, out var def) ? def.EndsAtUtc ?? DateTime.MaxValue : DateTime.MaxValue)
-                .ThenBy(id => id)
-                .Take(10)
-                .ToList();
-
-            idsByProduct[product.Id] = sorted;
+            if (MatchesFeedFilters(product, manual.FilterConfig ?? new ProductFeedFilterConfig()))
+            {
+                matched.Add(promotionId);
+            }
         }
 
-        var usedIds = idsByProduct
-            .SelectMany(x => x.Value)
+        if (matched.Count == 0)
+        {
+            return matched;
+        }
+
+        return matched
             .Distinct(StringComparer.OrdinalIgnoreCase)
-            .ToHashSet(StringComparer.OrdinalIgnoreCase);
-
-        var referencedPromotions = definitions.Values
-            .Where(x => usedIds.Contains(x.PromotionId))
-            .OrderBy(x => x.Priority)
-            .ThenBy(x => x.EndsAtUtc ?? DateTime.MaxValue)
-            .ThenBy(x => x.PromotionId)
+            .OrderBy(id => catalog.Definitions.TryGetValue(id, out var def) ? def.Priority : int.MaxValue)
+            .ThenBy(id => catalog.Definitions.TryGetValue(id, out var def) ? def.EndsAtUtc ?? DateTime.MaxValue : DateTime.MaxValue)
+            .ThenBy(id => id)
+            .Take(10)
             .ToList();
-
-        return (idsByProduct, referencedPromotions);
     }
 
     private static DiscountContextLineItem BuildDiscountContextLineItem(Product product)
@@ -1152,17 +1276,6 @@ public class GoogleProductFeedGenerator(
         }
 
         return null;
-    }
-
-    private static void AddOptionalElement(XElement parent, XName name, string? value)
-    {
-        var sanitized = SanitizeXmlText(value)?.Trim();
-        if (string.IsNullOrWhiteSpace(sanitized))
-        {
-            return;
-        }
-
-        parent.Add(new XElement(name, sanitized));
     }
 
     private static string SanitizeXmlText(string? value)

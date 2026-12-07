@@ -117,7 +117,7 @@ public class UpsellEngine(
             CountryCode = invoice.ShippingAddress?.CountryCode,
             RegionCode = invoice.ShippingAddress?.CountyState?.RegionCode,
             Location = location,
-            DisplayContext = BuildInvoiceDisplayContext(invoice)
+            DisplayContext = await BuildInvoiceDisplayContextAsync(invoice, ct)
         };
 
         var activeRules = await upsellService.GetActiveUpsellRulesForLocationAsync(location, ct);
@@ -168,7 +168,7 @@ public class UpsellEngine(
         var effectiveRegionCode = string.IsNullOrWhiteSpace(context.RegionCode)
             ? null
             : context.RegionCode.Trim();
-        var displayContext = ResolveDisplayContext(context);
+        var displayContext = await ResolveDisplayContextAsync(context, ct);
         var useAbsoluteUrls = context.Location == UpsellDisplayLocation.Email;
 
         // Pre-filter by mode / auto-add BEFORE evaluation and BEFORE MaxSuggestionsPerLocation capping
@@ -708,14 +708,14 @@ public class UpsellEngine(
     // Display Context
     // =====================================================
 
-    private StorefrontDisplayContext ResolveDisplayContext(UpsellContext context)
+    private async Task<StorefrontDisplayContext> ResolveDisplayContextAsync(UpsellContext context, CancellationToken ct)
     {
         if (context.DisplayContext != null)
         {
             return context.DisplayContext;
         }
 
-        var effectiveStoreSettings = GetEffectiveStoreSettings();
+        var effectiveStoreSettings = await GetEffectiveStoreSettingsAsync(ct);
         var currencyCode = effectiveStoreSettings.StoreCurrencyCode;
         var currencyInfo = currencyService.GetCurrency(currencyCode);
         var countryCode = !string.IsNullOrWhiteSpace(context.CountryCode)
@@ -733,9 +733,9 @@ public class UpsellEngine(
             context.RegionCode);
     }
 
-    private StorefrontDisplayContext BuildInvoiceDisplayContext(Invoice invoice)
+    private async Task<StorefrontDisplayContext> BuildInvoiceDisplayContextAsync(Invoice invoice, CancellationToken ct)
     {
-        var effectiveStoreSettings = GetEffectiveStoreSettings();
+        var effectiveStoreSettings = await GetEffectiveStoreSettingsAsync(ct);
         var storeCurrencyCode = string.IsNullOrWhiteSpace(invoice.StoreCurrencyCode)
             ? effectiveStoreSettings.StoreCurrencyCode
             : invoice.StoreCurrencyCode;
@@ -811,11 +811,14 @@ public class UpsellEngine(
                 displayPrice.DecimalPlaces)
             : null;
 
-        var images = BuildProductImages(product, useAbsoluteUrls);
+        var storeWebsiteUrl = useAbsoluteUrls
+            ? (await GetEffectiveStoreSettingsAsync(ct)).Store.WebsiteUrl
+            : null;
+        var images = BuildProductImages(product, useAbsoluteUrls, storeWebsiteUrl);
         var url = BuildProductUrl(product);
         if (useAbsoluteUrls)
         {
-            url = BuildAbsoluteUrl(url);
+            url = BuildAbsoluteUrl(url, storeWebsiteUrl);
         }
 
         var variants = await BuildVariantsAsync(product, displayContext, countryCode, regionCode, ct);
@@ -904,7 +907,7 @@ public class UpsellEngine(
         };
     }
 
-    private List<string> BuildProductImages(Product product, bool useAbsoluteUrls)
+    private static List<string> BuildProductImages(Product product, bool useAbsoluteUrls, string? storeWebsiteUrl)
     {
         var images = new List<string>();
 
@@ -929,7 +932,7 @@ public class UpsellEngine(
         }
 
         return images
-            .Select(img => Guid.TryParse(img, out _) ? img : BuildAbsoluteUrl(img))
+            .Select(img => Guid.TryParse(img, out _) ? img : BuildAbsoluteUrl(img, storeWebsiteUrl))
             .Where(i => !string.IsNullOrWhiteSpace(i))
             .Select(i => i!)
             .ToList();
@@ -952,7 +955,7 @@ public class UpsellEngine(
         return $"/{rootUrl.TrimStart('/')}/{variantUrl.TrimStart('/')}";
     }
 
-    private string? BuildAbsoluteUrl(string? url)
+    private static string? BuildAbsoluteUrl(string? url, string? storeWebsiteUrl)
     {
         if (string.IsNullOrWhiteSpace(url))
         {
@@ -964,7 +967,6 @@ public class UpsellEngine(
             return url;
         }
 
-        var storeWebsiteUrl = GetEffectiveStoreSettings().Store.WebsiteUrl;
         if (string.IsNullOrWhiteSpace(storeWebsiteUrl))
         {
             return url;
@@ -973,6 +975,8 @@ public class UpsellEngine(
         return $"{storeWebsiteUrl.TrimEnd('/')}/{url.TrimStart('/')}";
     }
 
-    private MerchelloSettings GetEffectiveStoreSettings() =>
-        _storeSettingsService?.GetRuntimeSettings().Merchello ?? _storeSettings;
+    private async Task<MerchelloSettings> GetEffectiveStoreSettingsAsync(CancellationToken ct) =>
+        _storeSettingsService != null
+            ? (await _storeSettingsService.GetRuntimeSettingsAsync(ct)).Merchello
+            : _storeSettings;
 }

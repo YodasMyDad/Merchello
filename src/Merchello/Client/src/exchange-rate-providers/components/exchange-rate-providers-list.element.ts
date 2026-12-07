@@ -169,22 +169,17 @@ export class MerchelloExchangeRateProvidersListElement extends UmbElementMixin(L
     const lastUpdated = this._formatDate(this._snapshot?.lastFetchedAt ?? this._snapshot?.timestampUtc);
 
     return html`
-      <uui-box>
-        <div class="status-header">
-          <div class="status-title">
-            <uui-icon name="icon-globe"></uui-icon>
-            <span>Exchange Rate Status</span>
-          </div>
-          <uui-button
-            look="primary"
-            label="Refresh Rates"
-            ?disabled=${this._isRefreshing || !activeProvider}
-            @click=${this._refreshRates}
-          >
-            ${this._isRefreshing ? html`<uui-loader-circle></uui-loader-circle>` : html`<uui-icon name="icon-sync"></uui-icon>`}
-            ${this._isRefreshing ? "Refreshing..." : "Refresh Now"}
-          </uui-button>
-        </div>
+      <uui-box headline="Exchange Rate Status">
+        <uui-button
+          slot="header-actions"
+          look="secondary"
+          label="Refresh Now"
+          ?disabled=${this._isRefreshing || !activeProvider}
+          @click=${this._refreshRates}
+        >
+          ${this._isRefreshing ? html`<uui-loader-circle></uui-loader-circle>` : html`<uui-icon name="icon-sync"></uui-icon>`}
+          <span>${this._isRefreshing ? "Refreshing..." : "Refresh Now"}</span>
+        </uui-button>
 
         <div class="status-grid">
           <div class="status-card">
@@ -247,14 +242,15 @@ export class MerchelloExchangeRateProvidersListElement extends UmbElementMixin(L
     return html`
       <uui-box headline="Cached Exchange Rates">
         <div class="rates-toolbar">
-          <p class="section-description" style="margin:0;">
+          <p class="section-description rates-description">
             Rates are relative to store base currency <strong>${baseCurrency}</strong>
             (display multiplies by store&rarr;target; invoicing locks target&rarr;store).
           </p>
           <uui-input
+            class="rates-filter-input"
             type="search"
             label="Filter currencies"
-            placeholder="Filter currency (e.g. EUR, GBP, JPY)..."
+            placeholder="Filter (e.g. EUR, GBP)..."
             .value=${this._ratesFilter}
             @input=${(e: Event) => {
               this._ratesFilter = (e.target as HTMLInputElement).value;
@@ -337,8 +333,7 @@ export class MerchelloExchangeRateProvidersListElement extends UmbElementMixin(L
                 `}
             <uui-button
               look="secondary"
-              compact
-              label="Test"
+              label="Test ${provider.displayName}"
               title="Test this provider"
               @click=${() => this._openTestModal(provider)}
             >
@@ -346,8 +341,7 @@ export class MerchelloExchangeRateProvidersListElement extends UmbElementMixin(L
             </uui-button>
             <uui-button
               look="secondary"
-              compact
-              label="Configure"
+              label="Configure ${provider.displayName}"
               title="Configure this provider"
               @click=${() => this._openConfigModal(provider)}
             >
@@ -382,7 +376,7 @@ export class MerchelloExchangeRateProvidersListElement extends UmbElementMixin(L
               <div class="error">
                 <uui-icon name="icon-alert"></uui-icon>
                 <span>${this._errorMessage}</span>
-                <uui-button look="primary" label="Retry" @click=${this._loadData}>
+                <uui-button look="secondary" label="Retry" @click=${this._loadData}>
                   Retry
                 </uui-button>
               </div>
@@ -451,26 +445,9 @@ export class MerchelloExchangeRateProvidersListElement extends UmbElementMixin(L
     }
 
     /* Status Box */
-    .status-header {
-      display: flex;
-      justify-content: space-between;
-      align-items: center;
-      margin-bottom: var(--uui-size-space-5);
-      padding-bottom: var(--uui-size-space-4);
-      border-bottom: 1px solid var(--uui-color-border);
-    }
-
-    .status-title {
-      display: flex;
-      align-items: center;
-      gap: var(--uui-size-space-3);
-      font-size: 1.1rem;
-      font-weight: 600;
-    }
-
-    .status-title uui-icon {
-      font-size: 1.25rem;
-      color: var(--uui-color-interactive);
+    uui-box uui-button[slot="header-actions"] uui-icon,
+    uui-box uui-button[slot="header-actions"] uui-loader-circle {
+      margin-right: var(--uui-size-space-2);
     }
 
     .status-grid {
@@ -539,7 +516,15 @@ export class MerchelloExchangeRateProvidersListElement extends UmbElementMixin(L
     /* Provider Cards */
     .section-description {
       color: var(--uui-color-text-alt);
-      margin-bottom: var(--uui-size-space-4);
+      margin: 0 0 var(--uui-size-space-4) 0;
+    }
+
+    .rates-description {
+      margin: 0;
+    }
+
+    .rates-filter-input {
+      min-width: 240px;
     }
 
     .empty-state {
@@ -587,7 +572,7 @@ export class MerchelloExchangeRateProvidersListElement extends UmbElementMixin(L
 
     .provider-card.active {
       border-left: 4px solid var(--uui-color-positive);
-      background: linear-gradient(90deg, var(--uui-color-positive-standalone) 0%, var(--uui-color-surface) 100px);
+      background: var(--uui-color-surface);
     }
 
     .provider-main {
@@ -621,11 +606,11 @@ export class MerchelloExchangeRateProvidersListElement extends UmbElementMixin(L
     }
 
     .provider-card.active .provider-icon {
-      background: var(--uui-color-positive-standalone);
+      background: color-mix(in srgb, var(--uui-color-positive) 12%, var(--uui-color-surface));
     }
 
     .provider-card.active .provider-icon uui-icon {
-      color: var(--uui-color-positive-contrast);
+      color: var(--uui-color-positive);
     }
 
     .provider-details {
@@ -658,6 +643,8 @@ export class MerchelloExchangeRateProvidersListElement extends UmbElementMixin(L
       align-items: center;
       gap: var(--uui-size-space-2);
       flex-shrink: 0;
+      flex-wrap: wrap;
+      justify-content: flex-end;
     }
 
     .active-badge {

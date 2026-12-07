@@ -26,4 +26,9 @@ public class ProcessDirectPaymentDto
     /// Form data from the DirectForm fields (key-value pairs matching CheckoutFormField.Key)
     /// </summary>
     public Dictionary<string, string>? FormData { get; set; }
+
+    /// <summary>
+    /// Optional idempotency key to prevent duplicate payment processing on retries.
+    /// </summary>
+    public string? IdempotencyKey { get; set; }
 }

@@ -611,16 +611,21 @@ export class MerchelloOptionEditorModalElement extends UmbModalBaseElement<
           </uui-box>
         </div>
 
-        <div slot="actions">
-          <uui-button look="secondary" label="Cancel" @click=${() => this.modalContext?.reject()}> Cancel </uui-button>
+        <div slot="actions" class="modal-actions">
           ${!isNew
             ? html`
-                <uui-button look="primary" color="danger" @click=${this._handleDelete} label="Delete Option">
+                <uui-button
+                  class="delete-action"
+                  look="secondary"
+                  color="danger"
+                  @click=${this._handleDelete}
+                  label="Delete Option">
                   <uui-icon name="icon-trash"></uui-icon>
                   Delete Option
                 </uui-button>
               `
             : nothing}
+          <uui-button look="secondary" label="Cancel" @click=${() => this.modalContext?.reject()}> Cancel </uui-button>
           <uui-button look="primary" color="positive" label="Save" ?disabled=${this._isSaving} @click=${this._handleSave}>
             <uui-icon name="icon-check"></uui-icon>
             ${this._isSaving ? "Saving..." : "Save"}
@@ -698,7 +703,7 @@ export class MerchelloOptionEditorModalElement extends UmbModalBaseElement<
       align-items: center;
       gap: var(--uui-size-space-2);
       padding: var(--uui-size-space-3);
-      background: var(--uui-color-danger-surface);
+      background: color-mix(in srgb, var(--uui-color-danger) 10%, var(--uui-color-surface));
       color: var(--uui-color-danger);
       border-radius: var(--uui-border-radius);
       border-left: 3px solid var(--uui-color-danger);
@@ -849,11 +854,26 @@ export class MerchelloOptionEditorModalElement extends UmbModalBaseElement<
     }
 
     .info-banner.addon-info {
-      border-left-color: var(--uui-color-warning);
+      border-left-color: var(--merchello-color-warning-status-background, #8a6500);
     }
 
     .info-banner.addon-info uui-icon {
-      color: var(--uui-color-warning);
+      color: var(--merchello-color-warning-status-background, #8a6500);
+    }
+
+    .modal-actions {
+      display: flex;
+      align-items: center;
+      gap: var(--uui-size-space-2);
+      width: 100%;
+    }
+
+    .modal-actions .delete-action {
+      margin-right: auto;
+    }
+
+    .modal-actions uui-button uui-icon {
+      margin-right: var(--uui-size-space-1);
     }
 
     .empty-state {

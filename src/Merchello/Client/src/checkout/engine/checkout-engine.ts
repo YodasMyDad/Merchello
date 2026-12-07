@@ -31,7 +31,7 @@ import {
   toStripeMinorUnits,
   validateDeliveryDateSelection,
 } from "../utils/formatting.js";
-import { createIdempotencyKey, safeRedirect, sanitizeRichHtml } from "../utils/security.js";
+import { createIdempotencyKey, escapeHtml, safeRedirect, sanitizeRichHtml } from "../utils/security.js";
 import {
   hasCompleteAddress,
   isValidEmail,
@@ -391,7 +391,13 @@ export class CheckoutEngine extends EventTarget {
 
   public get isBusy(): boolean {
     const s = this._state;
-    return s.phase === "submitting" || s.phase === "redirecting" || s.isShippingLoading || s.isPaymentLoading;
+    return (
+      s.phase === "submitting" ||
+      s.phase === "redirecting" ||
+      s.isShippingLoading ||
+      s.isPaymentLoading ||
+      this._isExpressProcessing
+    );
   }
 
   public get hasRequiredAddressForPayment(): boolean {
@@ -429,7 +435,13 @@ export class CheckoutEngine extends EventTarget {
 
   public get canSubmit(): boolean {
     const s = this._state;
-    if (s.phase === "submitting" || s.phase === "redirecting" || s.isShippingLoading || s.isPaymentLoading) {
+    if (
+      s.phase === "submitting" ||
+      s.phase === "redirecting" ||
+      s.isShippingLoading ||
+      s.isPaymentLoading ||
+      this._isExpressProcessing
+    ) {
       return false;
     }
     if (!isValidEmail(s.email)) {
@@ -1036,7 +1048,7 @@ export class CheckoutEngine extends EventTarget {
     }, 8000);
 
     this._patch({
-      phase: this._state.phase === "submitting" ? "submitting" : "updatingShipping",
+      phase: this._isSubmittingOrRedirecting() ? this._state.phase : "updatingShipping",
       isShippingLoading: true,
       showSlowShippingMessage: false,
       shippingError: null,
@@ -1060,7 +1072,7 @@ export class CheckoutEngine extends EventTarget {
         controller.signal,
       );
 
-      if (controller.signal.aborted || requestId !== this._shippingRequestId) {
+      if (controller.signal.aborted || requestId !== this._shippingRequestId || this._isSubmittingOrRedirecting()) {
         return;
       }
 
@@ -1071,7 +1083,7 @@ export class CheckoutEngine extends EventTarget {
           response.basket?.errors?.some((e) => e.isShippingError || e.isStockError),
         );
         this._patch({
-          phase: "idle",
+          phase: this._isSubmittingOrRedirecting() ? this._state.phase : "idle",
           isShippingLoading: false,
           showSlowShippingMessage: false,
           hasCalculatedShipping: true,
@@ -1096,7 +1108,7 @@ export class CheckoutEngine extends EventTarget {
       const previousCurrency = this._state.basket.displayCurrencyCode || this._state.basket.currency;
 
       this._patch({
-        phase: "idle",
+        phase: this._isSubmittingOrRedirecting() ? this._state.phase : "idle",
         isShippingLoading: false,
         showSlowShippingMessage: false,
         shippingError: null,
@@ -1115,6 +1127,9 @@ export class CheckoutEngine extends EventTarget {
 
       this._syncExpressConfigAmounts();
       await this._refreshUpsellsIfNeeded();
+      if (requestId !== this._shippingRequestId || this._isSubmittingOrRedirecting()) {
+        return;
+      }
       const nextCurrency = response.basket
         ? response.basket.displayCurrencyCode || response.basket.currency
         : previousCurrency;
@@ -1125,11 +1140,11 @@ export class CheckoutEngine extends EventTarget {
         this._invalidatePaymentSessionAndScheduleReinit();
       }
     } catch (error) {
-      if (isAbortError(error) || requestId !== this._shippingRequestId) {
+      if (isAbortError(error) || requestId !== this._shippingRequestId || this._isSubmittingOrRedirecting()) {
         return;
       }
       this._patch({
-        phase: "idle",
+        phase: this._isSubmittingOrRedirecting() ? this._state.phase : "idle",
         isShippingLoading: false,
         showSlowShippingMessage: false,
         shippingError: "Unable to load shipping options. Please try again.",
@@ -1449,6 +1464,10 @@ export class CheckoutEngine extends EventTarget {
   }
 
   public async initializeSelectedPaymentForm(): Promise<PaymentSessionResultDto | null> {
+    if (this._isSubmittingOrRedirecting() || this._isExpressProcessing) {
+      return null;
+    }
+
     const method = this.selectedPaymentMethod;
     if (!method || !this.canInitializePaymentForm(method)) {
       return null;
@@ -1456,7 +1475,7 @@ export class CheckoutEngine extends EventTarget {
 
     const requestId = ++this._paymentInitRequestId;
     this._patch({
-      phase: this._state.phase === "submitting" ? "submitting" : "initializingPayment",
+      phase: this._isSubmittingOrRedirecting() ? this._state.phase : "initializingPayment",
       isPaymentFormInitializing: true,
       paymentError: null,
     });
@@ -1471,9 +1490,17 @@ export class CheckoutEngine extends EventTarget {
         }
       }
 
+      if (requestId !== this._paymentInitRequestId || this._isDisposed || this._isSubmittingOrRedirecting()) {
+        return null;
+      }
+
       // For HostedFields / Widget, persist complete addresses so session validation passes cleanly
       if (method.integrationType !== IntegrationType.DirectForm) {
         await this.captureCurrentAddresses();
+      }
+
+      if (requestId !== this._paymentInitRequestId || this._isDisposed || this._isSubmittingOrRedirecting()) {
+        return null;
       }
 
       const session = await this._api.initiatePayment({
@@ -1484,13 +1511,13 @@ export class CheckoutEngine extends EventTarget {
         savePaymentMethod: this._state.savePaymentMethod,
       });
 
-      if (requestId !== this._paymentInitRequestId || this._isDisposed) {
+      if (requestId !== this._paymentInitRequestId || this._isDisposed || this._isSubmittingOrRedirecting()) {
         return null;
       }
 
       if (!session.success) {
         this._patch({
-          phase: "idle",
+          phase: this._isSubmittingOrRedirecting() ? this._state.phase : "idle",
           isPaymentFormInitializing: false,
           paymentError: session.errorMessage || "Unable to initialize payment form.",
         });
@@ -1504,7 +1531,7 @@ export class CheckoutEngine extends EventTarget {
 
       // Wait one microtask / animation frame so container elements exist in Light DOM
       await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
-      if (requestId !== this._paymentInitRequestId || this._isDisposed) {
+      if (requestId !== this._paymentInitRequestId || this._isDisposed || this._isSubmittingOrRedirecting()) {
         return null;
       }
 
@@ -1512,12 +1539,12 @@ export class CheckoutEngine extends EventTarget {
       await this._paymentHost.handlePaymentFlow(session, {
         containerId,
         onReady: () => {
-          if (requestId === this._paymentInitRequestId) {
+          if (requestId === this._paymentInitRequestId && !this._isSubmittingOrRedirecting()) {
             this._patch({ phase: "idle", isPaymentFormInitializing: false });
           }
         },
         onError: (err) => {
-          if (requestId === this._paymentInitRequestId) {
+          if (requestId === this._paymentInitRequestId && !this._isSubmittingOrRedirecting()) {
             this._patch({
               phase: "idle",
               isPaymentFormInitializing: false,
@@ -1527,17 +1554,17 @@ export class CheckoutEngine extends EventTarget {
         },
       });
 
-      if (requestId === this._paymentInitRequestId) {
+      if (requestId === this._paymentInitRequestId && !this._isSubmittingOrRedirecting()) {
         this._patch({ phase: "idle", isPaymentFormInitializing: false });
       }
       return session;
     } catch (error) {
-      if (requestId !== this._paymentInitRequestId) {
+      if (requestId !== this._paymentInitRequestId || this._isSubmittingOrRedirecting()) {
         return null;
       }
       const message = error instanceof Error ? error.message : "Unable to initialize payment form.";
       this._patch({
-        phase: "idle",
+        phase: this._isSubmittingOrRedirecting() ? this._state.phase : "idle",
         isPaymentFormInitializing: false,
         paymentError: message,
       });
@@ -1584,7 +1611,7 @@ export class CheckoutEngine extends EventTarget {
 
       const html = response.success && response.html
         ? sanitizeRichHtml(response.html)
-        : `<p class="text-gray-500">${response.message || "No content available."}</p>`;
+        : `<p class="text-gray-500">${escapeHtml(response.message || "No content available.")}</p>`;
 
       if (response.success && response.html) {
         this._termsCache.set(cleanKey, html);
@@ -1895,7 +1922,7 @@ export class CheckoutEngine extends EventTarget {
   }
 
   public async submitOrder(): Promise<void> {
-    if (this._state.phase === "submitting" || this._state.phase === "redirecting") {
+    if (this._isSubmittingOrRedirecting() || this._isExpressProcessing) {
       return;
     }
 
@@ -1914,9 +1941,16 @@ export class CheckoutEngine extends EventTarget {
       return;
     }
 
+    // Cancel any in-flight shipping/payment-init requests & timers so background completions
+    // cannot tear down the active payment adapter or reset phase from "submitting" to "idle".
+    this._cancelBackgroundWorkForSubmission();
+
     // Set submitting BEFORE any async call to prevent phantom invoice re-init
     this._patch({
       phase: "submitting",
+      isShippingLoading: false,
+      isPaymentFormInitializing: false,
+      showSlowShippingMessage: false,
       generalError: "",
       paymentError: null,
     });
@@ -2236,6 +2270,29 @@ export class CheckoutEngine extends EventTarget {
   // Internal Helpers
   // =========================================================
 
+  private _isSubmittingOrRedirecting(): boolean {
+    return this._state.phase === "submitting" || this._state.phase === "redirecting";
+  }
+
+  private _cancelBackgroundWorkForSubmission(): void {
+    this._paymentInitRequestId++;
+    this._shippingRequestId++;
+    this._shippingAbort?.abort();
+    this._shippingAbort = null;
+    if (this._slowShippingTimer !== null) {
+      window.clearTimeout(this._slowShippingTimer);
+      this._slowShippingTimer = null;
+    }
+    if (this._postalDebounceTimer !== null) {
+      window.clearTimeout(this._postalDebounceTimer);
+      this._postalDebounceTimer = null;
+    }
+    if (this._paymentReinitTimer !== null) {
+      window.clearTimeout(this._paymentReinitTimer);
+      this._paymentReinitTimer = null;
+    }
+  }
+
   private async _processExpressCheckout(
     providerAlias: string,
     methodAlias: string,
@@ -2244,10 +2301,20 @@ export class CheckoutEngine extends EventTarget {
     providerData?: Record<string, unknown>,
     options?: { deferRedirect?: boolean },
   ): Promise<ExpressProcessResult> {
+    if (this._isSubmittingOrRedirecting() || this._isExpressProcessing) {
+      return { success: false, stale: true };
+    }
+
+    this._cancelBackgroundWorkForSubmission();
     const requestId = ++this._expressRequestId;
     this._isExpressProcessing = true;
     this._expressError = null;
-    this._patch({ generalError: "" });
+    this._patch({
+      isShippingLoading: false,
+      isPaymentFormInitializing: false,
+      showSlowShippingMessage: false,
+      generalError: "",
+    });
 
     try {
       const result = await this._api.processExpressCheckout({
@@ -2422,11 +2489,17 @@ export class CheckoutEngine extends EventTarget {
   }
 
   private _schedulePostalShippingRecalc(): void {
+    if (this._isSubmittingOrRedirecting() || this._isExpressProcessing) {
+      return;
+    }
     if (this._postalDebounceTimer !== null) {
       window.clearTimeout(this._postalDebounceTimer);
     }
     this._postalDebounceTimer = window.setTimeout(() => {
       this._postalDebounceTimer = null;
+      if (this._isDisposed || this._isSubmittingOrRedirecting() || this._isExpressProcessing) {
+        return;
+      }
       void this.recalculateShipping();
     }, 350);
   }

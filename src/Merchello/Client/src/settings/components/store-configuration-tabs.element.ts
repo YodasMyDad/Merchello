@@ -1041,7 +1041,7 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
             </p>
           </div>
           <uui-button
-            look=${isSimple ? "outline" : "secondary"}
+            look="secondary"
             label=${isSimple ? "Upgrade to Multi-Warehouse / Enterprise" : "Switch to Simple Mode"}
             .state=${this._isSwitchingMode ? "waiting" : undefined}
             ?disabled=${this._isSwitchingMode}
@@ -1134,7 +1134,7 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
             label="Logo"
             description="Media item used as the store logo."
             property-editor-ui-alias="Umb.PropertyEditorUi.MediaPicker"
-            .config=${[{ alias: "multiple", value: false }]}>
+            .config=${[{ alias: "multiple", value: false }, { alias: "validationLimit", value: { min: 0, max: 1 } }]}>
           </umb-property>
 
           <umb-property
@@ -1260,7 +1260,7 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
             label="Header Background Image"
             description="Background image displayed behind the checkout header area."
             property-editor-ui-alias="Umb.PropertyEditorUi.MediaPicker"
-            .config=${[{ alias: "multiple", value: false }]}>
+            .config=${[{ alias: "multiple", value: false }, { alias: "validationLimit", value: { min: 0, max: 1 } }]}>
           </umb-property>
           ${this._renderColorProperty(
             "Header Background Color",
@@ -1624,7 +1624,6 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
     }
 
     .tabs {
-      margin-top: var(--uui-size-space-4);
       margin-bottom: var(--uui-size-space-4);
     }
 
@@ -1663,7 +1662,7 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
     .loading {
       display: flex;
       justify-content: center;
-      padding: var(--uui-size-space-8);
+      padding: var(--uui-size-layout-2);
     }
 
     .error-box {

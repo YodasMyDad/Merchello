@@ -165,22 +165,17 @@ export class MerchelloAddressLookupProvidersListElement extends UmbElementMixin(
     const activeProvider = this._getActiveProvider();
 
     return html`
-      <uui-box>
-        <div class="status-header">
-          <div class="status-title">
-            <uui-icon name="icon-map-location"></uui-icon>
-            <span>Address Lookup Status</span>
-          </div>
-          <uui-button
-            look="secondary"
-            label="Disable"
-            ?disabled=${!activeProvider || this._isDeactivating}
-            @click=${this._deactivateProviders}
-          >
-            ${this._isDeactivating ? html`<uui-loader-circle></uui-loader-circle>` : html`<uui-icon name="icon-remove"></uui-icon>`}
-            ${this._isDeactivating ? "Disabling..." : "Disable"}
-          </uui-button>
-        </div>
+      <uui-box headline="Address Lookup Status">
+        <uui-button
+          slot="header-actions"
+          look="secondary"
+          label="Disable"
+          ?disabled=${!activeProvider || this._isDeactivating}
+          @click=${this._deactivateProviders}
+        >
+          ${this._isDeactivating ? html`<uui-loader-circle></uui-loader-circle>` : html`<uui-icon name="icon-remove"></uui-icon>`}
+          <span>${this._isDeactivating ? "Disabling..." : "Disable"}</span>
+        </uui-button>
 
         <div class="status-grid">
           <div class="status-card">
@@ -254,8 +249,8 @@ export class MerchelloAddressLookupProvidersListElement extends UmbElementMixin(
               ? html`
                   <uui-button
                     look="secondary"
-                    compact
-                    label="Disable"
+                    label="Disable ${provider.displayName}"
+                    title="Disable this provider"
                     @click=${this._deactivateProviders}
                     ?disabled=${this._isDeactivating}
                   >
@@ -265,8 +260,7 @@ export class MerchelloAddressLookupProvidersListElement extends UmbElementMixin(
               : nothing}
             <uui-button
               look="secondary"
-              compact
-              label="Test"
+              label="Test ${provider.displayName}"
               title="Test this provider"
               @click=${() => this._openTestModal(provider)}
             >
@@ -274,8 +268,7 @@ export class MerchelloAddressLookupProvidersListElement extends UmbElementMixin(
             </uui-button>
             <uui-button
               look="secondary"
-              compact
-              label="Configure"
+              label="Configure ${provider.displayName}"
               title="Configure this provider"
               @click=${() => this._openConfigModal(provider)}
             >
@@ -313,7 +306,7 @@ export class MerchelloAddressLookupProvidersListElement extends UmbElementMixin(
               <div class="error">
                 <uui-icon name="icon-alert"></uui-icon>
                 <span>${this._errorMessage}</span>
-                <uui-button look="primary" label="Retry" @click=${this._loadData}>
+                <uui-button look="secondary" label="Retry" @click=${this._loadData}>
                   Retry
                 </uui-button>
               </div>
@@ -380,27 +373,9 @@ export class MerchelloAddressLookupProvidersListElement extends UmbElementMixin(
     }
 
     /* Status Box */
-    .status-header {
-      display: flex;
-      justify-content: space-between;
-      align-items: center;
-      margin-bottom: var(--uui-size-space-5);
-      padding-bottom: var(--uui-size-space-4);
-      border-bottom: 1px solid var(--uui-color-border);
-      gap: var(--uui-size-space-3);
-    }
-
-    .status-title {
-      display: flex;
-      align-items: center;
-      gap: var(--uui-size-space-3);
-      font-size: 1.1rem;
-      font-weight: 600;
-    }
-
-    .status-title uui-icon {
-      font-size: 1.25rem;
-      color: var(--uui-color-interactive);
+    uui-box uui-button[slot="header-actions"] uui-icon,
+    uui-box uui-button[slot="header-actions"] uui-loader-circle {
+      margin-right: var(--uui-size-space-2);
     }
 
     .status-grid {
@@ -469,7 +444,7 @@ export class MerchelloAddressLookupProvidersListElement extends UmbElementMixin(
     /* Provider Cards */
     .section-description {
       color: var(--uui-color-text-alt);
-      margin-bottom: var(--uui-size-space-4);
+      margin: 0 0 var(--uui-size-space-4) 0;
     }
 
     .empty-state {
@@ -517,7 +492,7 @@ export class MerchelloAddressLookupProvidersListElement extends UmbElementMixin(
 
     .provider-card.active {
       border-left: 4px solid var(--uui-color-positive);
-      background: linear-gradient(90deg, var(--uui-color-positive-standalone) 0%, var(--uui-color-surface) 100px);
+      background: var(--uui-color-surface);
     }
 
     .provider-main {
@@ -547,6 +522,9 @@ export class MerchelloAddressLookupProvidersListElement extends UmbElementMixin(
 
     .provider-icon uui-icon,
     .provider-icon-svg {
+      display: flex;
+      align-items: center;
+      justify-content: center;
       font-size: 1.5rem;
       color: var(--uui-color-text-alt);
       width: 24px;
@@ -559,12 +537,12 @@ export class MerchelloAddressLookupProvidersListElement extends UmbElementMixin(
     }
 
     .provider-card.active .provider-icon {
-      background: var(--uui-color-positive-standalone);
+      background: color-mix(in srgb, var(--uui-color-positive) 12%, var(--uui-color-surface));
     }
 
     .provider-card.active .provider-icon uui-icon,
     .provider-card.active .provider-icon-svg {
-      color: var(--uui-color-positive-contrast);
+      color: var(--uui-color-positive);
     }
 
     .provider-details {

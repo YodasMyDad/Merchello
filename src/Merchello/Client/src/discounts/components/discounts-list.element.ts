@@ -266,7 +266,7 @@ export class MerchelloDiscountsListElement extends UmbElementMixin(LitElement) {
 
   private _renderErrorState(): unknown {
     return html`
-      <uui-box class="error-box" headline="Could not load discounts">
+      <uui-box class="error-box" headline="Could not load discounts" role="alert">
         <div class="error-content">
           <p>${this._errorMessage}</p>
           <uui-button look="secondary" label="Retry" @click=${this._loadDiscounts}>Retry</uui-button>
@@ -300,15 +300,6 @@ export class MerchelloDiscountsListElement extends UmbElementMixin(LitElement) {
         icon="icon-tag"
         headline="No discounts found"
         message="Create your first discount to offer promotions to your customers.">
-        <uui-button
-          slot="actions"
-          look="primary"
-          color="positive"
-          label="Create discount"
-          @click=${this._handleCreateDiscount}
-        >
-          Create discount
-        </uui-button>
       </merchello-empty-state>
     `;
   }
@@ -355,7 +346,7 @@ export class MerchelloDiscountsListElement extends UmbElementMixin(LitElement) {
             <div class="filters-top">
               <div class="search-box">
                 <uui-input
-                  type="text"
+                  type="search"
                   placeholder="Search discounts by name or code..."
                   .value=${this._searchTerm}
                   @input=${this._handleSearchInput}

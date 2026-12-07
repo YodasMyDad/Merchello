@@ -164,6 +164,16 @@ export class MerchelloTreeDataSource extends UmbControllerBase implements UmbTre
         ancestors: [],
       },
       {
+        entityType: MERCHELLO_PRODUCT_IMPORT_EXPORT_ENTITY_TYPE,
+        unique: "import-export",
+        name: "Import & Export",
+        hasChildren: false,
+        isFolder: false,
+        icon: "icon-page-up",
+        parent: { unique: null, entityType: MERCHELLO_ROOT_ENTITY_TYPE },
+        ancestors: [],
+      },
+      {
         entityType: MERCHELLO_DISCOUNTS_ENTITY_TYPE,
         unique: "discounts",
         name: "Discounts",
@@ -257,16 +267,6 @@ export class MerchelloTreeDataSource extends UmbControllerBase implements UmbTre
           parent: { unique: "products", entityType: MERCHELLO_PRODUCTS_ENTITY_TYPE },
           ancestors: PRODUCTS_ANCESTORS,
         },
-        {
-          entityType: MERCHELLO_PRODUCT_IMPORT_EXPORT_ENTITY_TYPE,
-          unique: "import-export",
-          name: "Import & Export",
-          hasChildren: false,
-          isFolder: false,
-          icon: "icon-page-up",
-          parent: { unique: "products", entityType: MERCHELLO_PRODUCTS_ENTITY_TYPE },
-          ancestors: PRODUCTS_ANCESTORS,
-        },
       ];
       return { data: { items: children, total: children.length, totalBefore: 0, totalAfter: 0 } };
     }
@@ -294,7 +294,7 @@ export class MerchelloTreeDataSource extends UmbControllerBase implements UmbTre
     }
 
     // Child items under Products
-    if (unique === "upsells" || unique === "import-export") {
+    if (unique === "upsells") {
       return {
         data: [
           {

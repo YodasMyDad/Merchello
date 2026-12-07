@@ -9,7 +9,7 @@ import {
 import { UmbElementMixin } from "@umbraco-cms/backoffice/element-api";
 import { Chart, registerables } from "chart.js";
 import type { TimeSeriesDataPointDto } from "@analytics/types/analytics.types.js";
-import { formatNumber, getCurrencyDecimalPlaces } from "@shared/utils/formatting.js";
+import { formatCurrency, formatNumber, getCurrencyDecimalPlaces } from "@shared/utils/formatting.js";
 
 // Register all Chart.js components
 Chart.register(...registerables);
@@ -64,7 +64,8 @@ export class MerchelloAnalyticsLineChart extends UmbElementMixin(LitElement) {
       changedProps.has("data") ||
       changedProps.has("isLoading") ||
       changedProps.has("showComparison") ||
-      changedProps.has("valuePrefix")
+      changedProps.has("valuePrefix") ||
+      changedProps.has("currencyCode")
     ) {
       if (this.isLoading || this.data.length === 0) {
         this._destroyChart();
@@ -120,6 +121,9 @@ export class MerchelloAnalyticsLineChart extends UmbElementMixin(LitElement) {
       } as typeof datasets[0]);
     }
 
+    const chartFontFamily =
+      getComputedStyle(this).fontFamily || '-apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
+
     this._chart = new Chart(this._canvas, {
       type: "line",
       data: {
@@ -141,7 +145,7 @@ export class MerchelloAnalyticsLineChart extends UmbElementMixin(LitElement) {
               usePointStyle: true,
               padding: 16,
               font: {
-                family: "'Inter', -apple-system, BlinkMacSystemFont, sans-serif",
+                family: chartFontFamily,
                 size: 12,
               },
             },
@@ -150,18 +154,18 @@ export class MerchelloAnalyticsLineChart extends UmbElementMixin(LitElement) {
             backgroundColor: "rgba(0, 0, 0, 0.8)",
             padding: 12,
             titleFont: {
-              family: "'Inter', -apple-system, BlinkMacSystemFont, sans-serif",
+              family: chartFontFamily,
               size: 13,
             },
             bodyFont: {
-              family: "'Inter', -apple-system, BlinkMacSystemFont, sans-serif",
+              family: chartFontFamily,
               size: 12,
             },
             callbacks: {
               label: (context) => {
                 const value = context.parsed.y;
                 if (value === null || value === undefined) return "";
-                return `${context.dataset.label}: ${this.valuePrefix}${this._formatNumber(value)}`;
+                return `${context.dataset.label}: ${this._formatDisplayValue(value)}`;
               },
             },
           },
@@ -173,7 +177,7 @@ export class MerchelloAnalyticsLineChart extends UmbElementMixin(LitElement) {
             },
             ticks: {
               font: {
-                family: "'Inter', -apple-system, BlinkMacSystemFont, sans-serif",
+                family: chartFontFamily,
                 size: 11,
               },
               color: "#64748b",
@@ -189,11 +193,11 @@ export class MerchelloAnalyticsLineChart extends UmbElementMixin(LitElement) {
             },
             ticks: {
               font: {
-                family: "'Inter', -apple-system, BlinkMacSystemFont, sans-serif",
+                family: chartFontFamily,
                 size: 11,
               },
               color: "#64748b",
-              callback: (value) => `${this.valuePrefix}${this._formatNumber(value as number)}`,
+              callback: (value) => this._formatAxisValue(Number(value)),
             },
           },
         },
@@ -209,15 +213,27 @@ export class MerchelloAnalyticsLineChart extends UmbElementMixin(LitElement) {
     return date.toLocaleDateString(undefined, { month: "short", day: "numeric" });
   }
 
-  private _formatNumber(value: number): string {
-    if (value >= 1000000) {
-      return formatNumber(value / 1000000, 1) + "M";
+  private _formatDisplayValue(value: number): string {
+    if (this.currencyCode) {
+      return formatCurrency(value, this.currencyCode, this.valuePrefix || undefined);
     }
-    if (value >= 1000) {
-      return formatNumber(value / 1000, 1) + "K";
+    const decimals = getCurrencyDecimalPlaces();
+    return `${this.valuePrefix}${formatNumber(value, decimals)}`;
+  }
+
+  private _formatAxisValue(value: number): string {
+    if (Math.abs(value) >= 1000000) {
+      return `${this.valuePrefix}${formatNumber(value / 1000000, 1)}M`;
     }
-    const decimals = this.currencyCode ? getCurrencyDecimalPlaces(this.currencyCode) : 2;
-    return formatNumber(value, decimals);
+    if (Math.abs(value) >= 1000) {
+      return `${this.valuePrefix}${formatNumber(value / 1000, 1)}K`;
+    }
+    return this._formatDisplayValue(value);
+  }
+
+  private _formatPercentChange(value: number): string {
+    const abs = Math.abs(value);
+    return `${formatNumber(abs, Number.isInteger(abs) ? 0 : 1)}%`;
   }
 
   /**
@@ -246,20 +262,23 @@ export class MerchelloAnalyticsLineChart extends UmbElementMixin(LitElement) {
       this.showComparison &&
       typeof percentChangeValue === "number" &&
       Number.isFinite(percentChangeValue);
-    const isPositive = hasPercentChange && percentChangeValue >= 0;
+    const isPositive = hasPercentChange && percentChangeValue > 0;
+    const isZero = hasPercentChange && percentChangeValue === 0;
 
     return html`
       <uui-box>
         <div class="chart-header">
           <div class="headline">${this.headline}</div>
           <div class="summary">
-            <span class="total-value">${hasTotalValue ? `${this.valuePrefix}${this._formatNumber(totalValue)}` : "—"}</span>
+            <span class="total-value">${hasTotalValue ? this._formatDisplayValue(totalValue) : "—"}</span>
             ${hasPercentChange
-              ? html`
-                  <span class="change ${isPositive ? "positive" : "negative"}">
-                    ${isPositive ? "↑" : "↓"} ${Math.abs(percentChangeValue)}%
-                  </span>
-                `
+              ? isZero
+                ? html`<span class="change neutral">—</span>`
+                : html`
+                    <span class="change ${isPositive ? "positive" : "negative"}">
+                      ${isPositive ? "↑" : "↓"} ${this._formatPercentChange(percentChangeValue)}
+                    </span>
+                  `
               : ""}
           </div>
         </div>
@@ -319,6 +338,10 @@ export class MerchelloAnalyticsLineChart extends UmbElementMixin(LitElement) {
     .change.negative {
       color: #dc2626;
       background: rgba(220, 38, 38, 0.1);
+    }
+
+    .change.neutral {
+      color: var(--uui-color-text-alt);
     }
 
     .chart-container {

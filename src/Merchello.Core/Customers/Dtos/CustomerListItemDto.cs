@@ -13,6 +13,12 @@ public class CustomerListItemDto
 
     public string? LastName { get; set; }
 
+    public string? Phone { get; set; }
+
+    public string? Notes { get; set; }
+
+    public bool TaxExempt { get; set; }
+
     /// <summary>
     /// Optional linked Umbraco Member key
     /// </summary>

@@ -1,4 +1,5 @@
 using Merchello.Core.Customers.Models;
+using Merchello.Core.Shared.Extensions;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Metadata.Builders;
 
@@ -27,9 +28,13 @@ public class CustomerDbMapping : IEntityTypeConfiguration<Customer>
         builder.HasIndex(x => x.MemberKey)
             .HasFilter("[MemberKey] IS NOT NULL");
 
-        // Name fields
+        // Name & profile fields
         builder.Property(x => x.FirstName).HasMaxLength(200);
         builder.Property(x => x.LastName).HasMaxLength(200);
+        builder.Property(x => x.Phone).HasMaxLength(50);
+        builder.Property(x => x.Notes).HasMaxLength(2000);
+        builder.Property(x => x.TaxExempt).HasDefaultValue(false);
+        builder.Property(x => x.ExtendedData).ToJsonConversion(null);
 
         // Timestamps
         builder.Property(x => x.DateCreated);

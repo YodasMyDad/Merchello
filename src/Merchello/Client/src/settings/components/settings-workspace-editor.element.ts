@@ -30,12 +30,13 @@ export class MerchelloSettingsWorkspaceEditorElement extends UmbLitElement {
 
   override render() {
     return html`
-      <umb-workspace-editor headline="Merchello">
+      <umb-workspace-editor headline="Store Settings">
         <uui-button
           slot="actions"
           look="primary"
           color="positive"
           label="Save settings"
+          .state=${this._isSaving ? "waiting" : undefined}
           ?disabled=${this._isSaving || !this._canSave}
           @click=${this.#handleSaveClick}>
           ${this._isSaving ? "Saving..." : "Save settings"}

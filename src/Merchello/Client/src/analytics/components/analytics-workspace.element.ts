@@ -172,7 +172,7 @@ export class MerchelloAnalyticsWorkspaceElement extends UmbElementMixin(LitEleme
   }
 
   private _formatNumber(value: number): string {
-    return value.toLocaleString();
+    return formatNumber(value);
   }
 
   private _renderKpiCards(): unknown {
@@ -260,12 +260,12 @@ export class MerchelloAnalyticsWorkspaceElement extends UmbElementMixin(LitEleme
 
   private _renderError(): unknown {
     return html`
-      <uui-box>
+      <uui-box role="alert">
         <div class="error-state">
           <uui-icon name="icon-alert"></uui-icon>
           <p>${this._errorMessage}</p>
           <uui-button
-            look="primary"
+            look="secondary"
             @click=${() => this._loadAllData()}
             label="Retry">
             Retry
@@ -277,7 +277,7 @@ export class MerchelloAnalyticsWorkspaceElement extends UmbElementMixin(LitEleme
 
   override render() {
     return html`
-      <umb-body-layout header-fit-height>
+      <umb-body-layout header-fit-height main-no-padding>
         <div class="analytics-content layout-container">
           <merchello-analytics-header
             .dateRange=${this._dateRange}
@@ -307,15 +307,13 @@ export class MerchelloAnalyticsWorkspaceElement extends UmbElementMixin(LitEleme
     .kpi-grid {
       display: grid;
       grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
-      gap: var(--uui-size-space-5);
-      margin-bottom: var(--uui-size-space-5);
+      gap: var(--uui-size-space-4);
     }
 
     .bottom-section {
       display: grid;
       grid-template-columns: 1fr 1fr;
-      gap: var(--uui-size-space-5);
-      margin-top: var(--uui-size-space-5);
+      gap: var(--uui-size-space-4);
     }
 
     @media (max-width: 1200px) {
@@ -342,14 +340,6 @@ export class MerchelloAnalyticsWorkspaceElement extends UmbElementMixin(LitEleme
     .error-state p {
       color: var(--uui-color-text-alt);
       margin: 0;
-    }
-
-    merchello-analytics-line-chart {
-      margin-bottom: var(--uui-size-space-5);
-    }
-
-    merchello-analytics-line-chart:last-of-type {
-      margin-bottom: 0;
     }
   `,
   ];

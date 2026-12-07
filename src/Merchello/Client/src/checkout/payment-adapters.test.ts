@@ -10,8 +10,13 @@ import {
 import { loadScript } from "./utils/script-loader.js";
 import paypalUnifiedAdapter from "./adapters/paypal-unified-adapter.js";
 import stripeExpressAdapter from "./adapters/stripe-express-adapter.js";
+import stripePaymentAdapter from "./adapters/stripe-payment-adapter.js";
+import stripeCardElementsAdapter from "./adapters/stripe-card-elements-adapter.js";
 import braintreePaymentAdapter from "./adapters/braintree-payment-adapter.js";
 import braintreeLocalPaymentAdapter from "./adapters/braintree-local-payment-adapter.js";
+import worldpayPaymentAdapter from "./adapters/worldpay-payment-adapter.js";
+import { IntegrationType, PaymentHost } from "./engine/payment-host.js";
+import { checkoutApi } from "./api/checkout-api.js";
 import type { ExpressCheckoutConfigDto, ExpressCheckoutMethodDto, PaymentSessionResultDto } from "./types/checkout.types.js";
 import type { ExpressHostApi } from "./types/payment-adapter.types.js";
 
@@ -398,5 +403,442 @@ describe("Payment & Express Adapters", () => {
     expect(resolveCheckoutApiUrl("/api/merchello/checkout/process-payment")).toBe(
       "/api/merchello/checkout/process-payment",
     );
+  });
+
+  it("FE-02: hosted-field adapters and DirectForm forward idempotencyKey (including WorldPay 3DS suffix)", async () => {
+    const capturedBodies: Array<Record<string, unknown>> = [];
+    const okJsonResponse = (body: Record<string, unknown>) => ({
+      ok: true,
+      status: 200,
+      json: async () => body,
+    });
+
+    // 1. Stripe Elements
+    vi.stubGlobal(
+      "Stripe",
+      vi.fn(() => ({
+        elements: vi.fn(() => ({
+          create: vi.fn(() => {
+            const handlers: Record<string, (evt: Record<string, unknown>) => void> = {};
+            return {
+              on: (event: string, fn: (evt: Record<string, unknown>) => void) => {
+                handlers[event] = fn;
+              },
+              mount: () => {
+                queueMicrotask(() => handlers["ready"]?.({}));
+              },
+              destroy: vi.fn(),
+            };
+          }),
+        })),
+        confirmPayment: vi.fn().mockResolvedValue({
+          paymentIntent: { id: "pi_elements_1", status: "succeeded" },
+        }),
+      })),
+    );
+
+    const fetchMock = vi.fn(async (_url: string, init?: RequestInit) => {
+      capturedBodies.push(JSON.parse(String(init?.body ?? "{}")) as Record<string, unknown>);
+      return okJsonResponse({ success: true, invoiceId: "inv-1" });
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    const container1 = document.createElement("div");
+    Object.defineProperty(container1, "getBoundingClientRect", {
+      value: () => ({ width: 300, height: 100 }),
+    });
+    document.body.appendChild(container1);
+    const origGetBCR = HTMLElement.prototype.getBoundingClientRect;
+    vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockReturnValue({
+      width: 300,
+      height: 100,
+      top: 0,
+      left: 0,
+      bottom: 100,
+      right: 300,
+      x: 0,
+      y: 0,
+      toJSON: () => ({}),
+    });
+
+    await stripePaymentAdapter.render(container1, {
+      success: true,
+      providerAlias: "stripe",
+      methodAlias: "cards",
+      integrationType: IntegrationType.HostedFields,
+      clientSecret: "pi_secret_1",
+      sdkConfiguration: { publishableKey: "pk_test_1" },
+    });
+    await stripePaymentAdapter.submit("inv-1", { idempotencyKey: "pay-stripe-el-1" });
+    expect(capturedBodies[capturedBodies.length - 1]?.idempotencyKey).toBe("pay-stripe-el-1");
+    stripePaymentAdapter.teardown?.();
+
+    // 2. Stripe Card Elements
+    vi.stubGlobal(
+      "Stripe",
+      vi.fn(() => ({
+        elements: vi.fn(() => ({
+          create: vi.fn(() => ({
+            on: vi.fn(),
+            mount: vi.fn(),
+            destroy: vi.fn(),
+          })),
+        })),
+        confirmCardPayment: vi.fn().mockResolvedValue({
+          paymentIntent: { id: "pi_card_1", status: "succeeded" },
+        }),
+      })),
+    );
+    const container2 = document.createElement("div");
+    document.body.appendChild(container2);
+    await stripeCardElementsAdapter.render(container2, {
+      success: true,
+      providerAlias: "stripe",
+      methodAlias: "cards-hosted",
+      integrationType: IntegrationType.HostedFields,
+      clientSecret: "pi_secret_2",
+      sdkConfiguration: { publishableKey: "pk_test_2" },
+    });
+    const cardholderInput = container2.querySelector<HTMLInputElement>("#stripe-cardholder-name");
+    if (cardholderInput) cardholderInput.value = "Jane Doe";
+    await stripeCardElementsAdapter.submit("inv-2", { idempotencyKey: "pay-stripe-card-2" });
+    expect(capturedBodies[capturedBodies.length - 1]?.idempotencyKey).toBe("pay-stripe-card-2");
+    stripeCardElementsAdapter.teardown?.();
+
+    // 3. Braintree
+    const btSdkUrl = "https://js.braintreegateway.com/web/3.136.0/js/client.min.js";
+    const btScript = document.createElement("script");
+    btScript.src = btSdkUrl;
+    document.head.appendChild(btScript);
+    vi.stubGlobal("braintree", {
+      client: { create: vi.fn().mockResolvedValue({ teardown: vi.fn() }) },
+      hostedFields: {
+        create: vi.fn().mockResolvedValue({
+          on: vi.fn(),
+          getState: () => ({ fields: { number: { isValid: true } } }),
+          tokenize: vi.fn().mockResolvedValue({ nonce: "bt-nonce-1" }),
+          teardown: vi.fn(),
+        }),
+      },
+    });
+    const container3 = document.createElement("div");
+    document.body.appendChild(container3);
+    await braintreePaymentAdapter.render(container3, {
+      success: true,
+      providerAlias: "braintree",
+      methodAlias: "cards",
+      integrationType: IntegrationType.HostedFields,
+      clientToken: "bt-tok",
+      javaScriptSdkUrl: btSdkUrl,
+      sdkConfiguration: { threeDSecureEnabled: false },
+    });
+    await braintreePaymentAdapter.submit("inv-3", { idempotencyKey: "pay-bt-3" });
+    expect(capturedBodies[capturedBodies.length - 1]?.idempotencyKey).toBe("pay-bt-3");
+    await braintreePaymentAdapter.teardown?.();
+
+    // 4. WorldPay (initial + 3DS follow-up)
+    vi.spyOn(HTMLFormElement.prototype, "submit").mockImplementation(() => undefined);
+    const wpSdkUrl = "https://try.access.worldpay.com/access-checkout/v2/checkout.js";
+    const wpScript = document.createElement("script");
+    wpScript.src = wpSdkUrl;
+    document.head.appendChild(wpScript);
+    vi.stubGlobal("Worldpay", {
+      checkout: {
+        init: vi.fn((_opts: unknown, cb: (err: null, checkout: unknown) => void) => {
+          cb(null, {
+            generateSessionState: (gcb: (err: null, state: string) => void) => gcb(null, "wp-session-1"),
+            clear: vi.fn(),
+          });
+        }),
+      },
+    });
+    let wpCall = 0;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (_url: string, init?: RequestInit) => {
+        wpCall++;
+        capturedBodies.push(JSON.parse(String(init?.body ?? "{}")) as Record<string, unknown>);
+        if (wpCall === 1) {
+          return okJsonResponse({
+            success: false,
+            status: "requiresAction",
+            actionRequired: {
+              type: "3ds_challenge",
+              challengeUrl: "https://challenge.worldpay.test/3ds",
+              challengeData: {
+                jwt: "jwt-token",
+                reference: "ref-123",
+                sessionState: "wp-session-1",
+              },
+            },
+          });
+        }
+        return okJsonResponse({ success: true, invoiceId: "inv-4" });
+      }),
+    );
+
+    const container4 = document.createElement("div");
+    document.body.appendChild(container4);
+    await worldpayPaymentAdapter.render(container4, {
+      success: true,
+      providerAlias: "worldpay",
+      methodAlias: "cards",
+      integrationType: IntegrationType.HostedFields,
+      javaScriptSdkUrl: wpSdkUrl,
+      sdkConfiguration: { merchantId: "merch-1" },
+    });
+    const wpSubmitPromise = worldpayPaymentAdapter.submit("inv-4", { idempotencyKey: "pay-wp-4" });
+    await new Promise((r) => setTimeout(r, 10));
+    window.dispatchEvent(
+      new MessageEvent("message", {
+        origin: "https://challenge.worldpay.test",
+        data: { type: "3ds-challenge-complete" },
+      }),
+    );
+    const wpResult = await wpSubmitPromise;
+    expect(wpResult.success).toBe(true);
+    expect(capturedBodies[capturedBodies.length - 2]?.idempotencyKey).toBe("pay-wp-4");
+    expect(capturedBodies[capturedBodies.length - 1]?.idempotencyKey).toBe("pay-wp-4-3ds");
+    worldpayPaymentAdapter.teardown?.();
+
+    // 5. DirectForm via PaymentHost
+    const directSpy = vi.spyOn(checkoutApi, "processDirectPayment").mockResolvedValue({ success: true });
+    const directContainer = document.createElement("div");
+    directContainer.id = "direct-form-container";
+    document.body.appendChild(directContainer);
+    const host = new PaymentHost();
+    await host.handlePaymentFlow({
+      success: true,
+      providerAlias: "manual",
+      methodAlias: "purchaseorder",
+      integrationType: IntegrationType.DirectForm,
+      formFields: [],
+    });
+    await host.submitPayment("inv-5", { idempotencyKey: "pay-direct-5" });
+    expect(directSpy).toHaveBeenCalledWith(
+      expect.objectContaining({
+        idempotencyKey: "pay-direct-5",
+      }),
+    );
+
+    HTMLElement.prototype.getBoundingClientRect = origGetBCR;
+  });
+
+  it("FE-03: Stripe Elements, Stripe Card Elements, Stripe Express, and PayPal handle HTTP 502 HTML and 400 ProblemDetails cleanly", async () => {
+    const html502Response = () => ({
+      ok: false,
+      status: 502,
+      json: async () => {
+        throw new SyntaxError("Unexpected token < in JSON");
+      },
+    });
+    const problem400Response = () => ({
+      ok: false,
+      status: 400,
+      json: async () => ({ title: "Bad Request", status: 400 }),
+    });
+
+    vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockReturnValue({
+      width: 300,
+      height: 100,
+      top: 0,
+      left: 0,
+      bottom: 100,
+      right: 300,
+      x: 0,
+      y: 0,
+      toJSON: () => ({}),
+    });
+
+    // 1. Stripe Elements: 502 HTML + 400 ProblemDetails
+    vi.stubGlobal(
+      "Stripe",
+      vi.fn(() => ({
+        elements: vi.fn(() => ({
+          create: vi.fn(() => {
+            const handlers: Record<string, (evt: Record<string, unknown>) => void> = {};
+            return {
+              on: (event: string, fn: (evt: Record<string, unknown>) => void) => {
+                handlers[event] = fn;
+              },
+              mount: () => queueMicrotask(() => handlers["ready"]?.({})),
+              destroy: vi.fn(),
+            };
+          }),
+        })),
+        confirmPayment: vi.fn().mockResolvedValue({
+          paymentIntent: { id: "pi_err_1", status: "succeeded" },
+        }),
+      })),
+    );
+    const c1 = document.createElement("div");
+    document.body.appendChild(c1);
+    await stripePaymentAdapter.render(c1, {
+      success: true,
+      providerAlias: "stripe",
+      methodAlias: "cards",
+      integrationType: IntegrationType.HostedFields,
+      clientSecret: "sec_1",
+      sdkConfiguration: { publishableKey: "pk_1" },
+    });
+
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(html502Response()));
+    const stripe502 = await stripePaymentAdapter.submit("inv-502");
+    expect(stripe502.success).toBe(false);
+    expect(stripe502.errorMessage).toContain("502");
+
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(problem400Response()));
+    const stripe400 = await stripePaymentAdapter.submit("inv-400");
+    expect(stripe400.success).toBe(false);
+    expect(stripe400.errorMessage).toBe("Bad Request");
+    stripePaymentAdapter.teardown?.();
+
+    // 2. Stripe Card Elements: 502 HTML, 400 ProblemDetails, and processing redirect
+    let cardStatus = "succeeded";
+    vi.stubGlobal(
+      "Stripe",
+      vi.fn(() => ({
+        elements: vi.fn(() => ({
+          create: vi.fn(() => ({ on: vi.fn(), mount: vi.fn(), destroy: vi.fn() })),
+        })),
+        confirmCardPayment: vi.fn(async () => ({
+          paymentIntent: { id: "pi_card_err", status: cardStatus },
+        })),
+      })),
+    );
+    const c2 = document.createElement("div");
+    document.body.appendChild(c2);
+    await stripeCardElementsAdapter.render(c2, {
+      success: true,
+      providerAlias: "stripe",
+      methodAlias: "cards-hosted",
+      integrationType: IntegrationType.HostedFields,
+      clientSecret: "sec_2",
+      sdkConfiguration: { publishableKey: "pk_2" },
+    });
+    const holder = c2.querySelector<HTMLInputElement>("#stripe-cardholder-name");
+    if (holder) holder.value = "Jane Doe";
+
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(html502Response()));
+    const card502 = await stripeCardElementsAdapter.submit("inv-c502");
+    expect(card502.success).toBe(false);
+    expect(card502.errorMessage).toContain("502");
+
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(problem400Response()));
+    const card400 = await stripeCardElementsAdapter.submit("inv-c400");
+    expect(card400.success).toBe(false);
+    expect(card400.errorMessage).toBe("Bad Request");
+
+    cardStatus = "processing";
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(problem400Response()));
+    const cardProcessing = await stripeCardElementsAdapter.submit("inv-cproc");
+    expect(cardProcessing.success).toBe(true);
+    expect(cardProcessing.status).toBe("pending");
+    expect(cardProcessing.redirectUrl).toContain("/checkout/return?invoiceId=inv-cproc");
+    stripeCardElementsAdapter.teardown?.();
+
+    // 3. Stripe Express: 502 HTML + 400 ProblemDetails on express-payment-intent
+    const expressHandlers: Record<string, (evt: Record<string, unknown>) => Promise<void> | void> = {};
+    vi.stubGlobal(
+      "Stripe",
+      vi.fn(() => ({
+        elements: vi.fn(() => ({
+          update: vi.fn(),
+          submit: vi.fn().mockResolvedValue({}),
+          create: vi.fn(() => ({
+            on: (name: string, fn: (evt: Record<string, unknown>) => void) => {
+              expressHandlers[name] = fn;
+            },
+            mount: vi.fn(),
+            destroy: vi.fn(),
+          })),
+        })),
+        confirmPayment: vi.fn(),
+      })),
+    );
+    const expressHost: ExpressHostApi = {
+      isProcessing: false,
+      error: null,
+      config: null,
+      quoteExpressCheckout: vi.fn(),
+      processExpressCheckout: vi.fn(),
+    };
+    const expressMethod: ExpressCheckoutMethodDto = {
+      providerAlias: "stripe",
+      methodAlias: "applepay",
+      displayName: "Apple Pay",
+      methodType: "ApplePay",
+      sdkConfig: { publishableKey: "pk_exp" },
+    };
+    const expressConfig: ExpressCheckoutConfigDto = {
+      methods: [expressMethod],
+      amount: 25,
+      subTotal: 25,
+      shipping: 0,
+      tax: 0,
+      currency: "USD",
+      country: "US",
+      decimalPlaces: 2,
+    };
+    const c3 = document.createElement("div");
+    document.body.appendChild(c3);
+    await stripeExpressAdapter.render(c3, expressMethod, expressConfig, expressHost);
+
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(html502Response()));
+    await expressHandlers["confirm"]?.({
+      billingDetails: { email: "a@b.com", name: "Jane" },
+      paymentFailed: vi.fn(),
+    });
+    expect(expressHost.error).toContain("502");
+    expect(expressHost.isProcessing).toBe(false);
+
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(problem400Response()));
+    await expressHandlers["confirm"]?.({
+      billingDetails: { email: "a@b.com", name: "Jane" },
+      paymentFailed: vi.fn(),
+    });
+    expect(expressHost.error).toBe("Bad Request");
+    await stripeExpressAdapter.teardownAll?.();
+
+    // 4. PayPal standard onApprove: 502 HTML + 400 ProblemDetails + network rejection (no uncaught throw)
+    let capturedPaypalCfg: Record<string, unknown> = {};
+    vi.stubGlobal("paypal", {
+      FUNDING: { PAYPAL: "paypal", PAYLATER: "paylater" },
+      Buttons: vi.fn((cfg: Record<string, unknown>) => {
+        capturedPaypalCfg = cfg;
+        return { render: vi.fn().mockResolvedValue(undefined), close: vi.fn().mockResolvedValue(undefined) };
+      }),
+    });
+    const c4 = document.createElement("div");
+    document.body.appendChild(c4);
+    await paypalUnifiedAdapter.render(c4, {
+      success: true,
+      invoiceId: "inv-pp",
+      sessionId: "sess-pp",
+      providerAlias: "paypal",
+      methodAlias: "paypal",
+      integrationType: IntegrationType.Widget,
+    });
+    const onApprove = capturedPaypalCfg.onApprove as (data: { orderID?: string }) => Promise<{
+      success: boolean;
+      errorMessage?: string;
+    }>;
+
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(html502Response()));
+    const pp502 = await onApprove({ orderID: "PP-1" });
+    expect(pp502.success).toBe(false);
+    expect(pp502.errorMessage).toContain("502");
+    expect(c4.querySelector("#paypal-errors")?.textContent).toContain("502");
+
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(problem400Response()));
+    const pp400 = await onApprove({ orderID: "PP-2" });
+    expect(pp400.success).toBe(false);
+    expect(pp400.errorMessage).toBe("Bad Request");
+
+    vi.stubGlobal("fetch", vi.fn().mockRejectedValue(new Error("Network offline")));
+    const ppNet = await onApprove({ orderID: "PP-3" });
+    expect(ppNet.success).toBe(false);
+    expect(ppNet.errorMessage).toBe("Network offline");
+    await paypalUnifiedAdapter.teardown?.();
   });
 });

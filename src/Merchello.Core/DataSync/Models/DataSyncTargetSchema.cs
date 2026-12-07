@@ -1,0 +1,186 @@
+using Merchello.Core.DataSync.Dtos;
+
+namespace Merchello.Core.DataSync.Models;
+
+public static class DataSyncTargetSchema
+{
+    public static IReadOnlyList<DataSyncTargetFieldDto> GetFields(DataSyncEntityType entityType) =>
+        entityType switch
+        {
+            DataSyncEntityType.Products => ProductFields,
+            DataSyncEntityType.Inventory => InventoryFields,
+            DataSyncEntityType.Customers => CustomerFields,
+            DataSyncEntityType.Orders => OrderFields,
+            _ => []
+        };
+
+    public static IReadOnlyList<DataSyncTargetFieldDto> ProductFields { get; } =
+    [
+        new() { Key = "Handle", Label = "Handle / URL Slug", Group = "Core", Required = true, MaxLength = 1000, Description = "Unique product root identifier and URL slug." },
+        new() { Key = "Title", Label = "Product Title", Group = "Core", Required = false, MaxLength = 500, Description = "Product root display name (populated on first row of handle)." },
+        new() { Key = "BodyHtml", Label = "Description (HTML)", Group = "Core", DataType = "html", Description = "Product rich HTML description (stored as TipTap JSON)." },
+        new() { Key = "Vendor", Label = "Vendor / Brand", Group = "Catalog", MaxLength = 150 },
+        new() { Key = "Type", Label = "Product Type", Group = "Catalog", MaxLength = 200 },
+        new() { Key = "Collection", Label = "Collection(s)", Group = "Catalog", Description = "Comma-separated collection names." },
+        new() { Key = "Tags", Label = "Tags", Group = "Catalog", Description = "Comma-separated product tags." },
+        new() { Key = "ProductCategory", Label = "Product Category", Group = "Catalog", MaxLength = 1000 },
+        new() { Key = "Published", Label = "Published", Group = "Status", DataType = "bool", Description = "TRUE/FALSE visibility; inherited across variant rows." },
+        new() { Key = "Status", Label = "Status", Group = "Status", Description = "active, draft, or archived." },
+
+        new() { Key = "Option1Name", Label = "Option 1 Name", Group = "Variants" },
+        new() { Key = "Option1Value", Label = "Option 1 Value", Group = "Variants" },
+        new() { Key = "Option2Name", Label = "Option 2 Name", Group = "Variants" },
+        new() { Key = "Option2Value", Label = "Option 2 Value", Group = "Variants" },
+        new() { Key = "Option3Name", Label = "Option 3 Name", Group = "Variants" },
+        new() { Key = "Option3Value", Label = "Option 3 Value", Group = "Variants" },
+
+        new() { Key = "VariantSku", Label = "Variant SKU", Group = "Pricing & SKU", MaxLength = 150 },
+        new() { Key = "VariantBarcode", Label = "Variant Barcode / GTIN", Group = "Pricing & SKU", MaxLength = 150 },
+        new() { Key = "VariantPrice", Label = "Variant Price", Group = "Pricing & SKU", DataType = "decimal" },
+        new() { Key = "VariantCompareAtPrice", Label = "Compare At Price", Group = "Pricing & SKU", DataType = "decimal" },
+        new() { Key = "CostPerItem", Label = "Cost Per Item (COGS)", Group = "Pricing & SKU", DataType = "decimal" },
+        new() { Key = "VariantTaxCode", Label = "Tax Group / Code", Group = "Tax" },
+        new() { Key = "VariantTaxable", Label = "Taxable", Group = "Tax", DataType = "bool" },
+
+        new() { Key = "VariantInventoryTracker", Label = "Inventory Tracker", Group = "Inventory & Shipping" },
+        new() { Key = "VariantInventoryQty", Label = "Inventory Quantity", Group = "Inventory & Shipping", DataType = "int" },
+        new() { Key = "VariantRequiresShipping", Label = "Requires Shipping", Group = "Inventory & Shipping", DataType = "bool" },
+        new() { Key = "VariantGrams", Label = "Weight", Group = "Inventory & Shipping", DataType = "decimal" },
+        new() { Key = "VariantWeightUnit", Label = "Weight Unit", Group = "Inventory & Shipping" },
+        new() { Key = "VariantPackedLength", Label = "Packed Length", Group = "Inventory & Shipping", DataType = "decimal" },
+        new() { Key = "VariantPackedWidth", Label = "Packed Width", Group = "Inventory & Shipping", DataType = "decimal" },
+        new() { Key = "VariantPackedHeight", Label = "Packed Height", Group = "Inventory & Shipping", DataType = "decimal" },
+        new() { Key = "VariantPackedDimensionUnit", Label = "Packed Dimension Unit", Group = "Inventory & Shipping" },
+        new() { Key = "HsCode", Label = "HS Code", Group = "Inventory & Shipping", MaxLength = 10 },
+
+        new() { Key = "ImageSrc", Label = "Product Image URL", Group = "Media", DataType = "url" },
+        new() { Key = "ImagePosition", Label = "Image Position", Group = "Media", DataType = "int" },
+        new() { Key = "ImageAltText", Label = "Image Alt Text", Group = "Media" },
+        new() { Key = "VariantImage", Label = "Variant Image URL", Group = "Media", DataType = "url" },
+
+        new() { Key = "SeoTitle", Label = "SEO Title", Group = "SEO & Feeds", MaxLength = 100 },
+        new() { Key = "SeoDescription", Label = "SEO Description", Group = "SEO & Feeds", MaxLength = 200 },
+        new() { Key = "GoogleProductCategory", Label = "Google Shopping Category", Group = "SEO & Feeds", MaxLength = 1000 },
+        new() { Key = "GoogleCondition", Label = "Google Shopping Condition", Group = "SEO & Feeds", MaxLength = 20 },
+
+        new() { Key = "ExtendedAddonOptionsJson", Label = "Merchello Add-on Options JSON", Group = "Merchello Extended", DataType = "json" },
+        new() { Key = "ExtendedOptionTypeMapJson", Label = "Merchello Option Type Map JSON", Group = "Merchello Extended", DataType = "json" },
+        new() { Key = "ExtendedRootExtendedDataJson", Label = "Merchello Extended Data JSON", Group = "Merchello Extended", DataType = "json" }
+    ];
+
+    public static IReadOnlyList<DataSyncTargetFieldDto> InventoryFields { get; } =
+    [
+        new() { Key = "Handle", Label = "Product Handle", Group = "Identity" },
+        new() { Key = "Sku", Label = "Variant SKU", Group = "Identity", Required = true, MaxLength = 150 },
+        new() { Key = "Title", Label = "Product Title", Group = "Identity" },
+        new() { Key = "Option1Value", Label = "Option 1 Value", Group = "Identity" },
+        new() { Key = "Option2Value", Label = "Option 2 Value", Group = "Identity" },
+        new() { Key = "Option3Value", Label = "Option 3 Value", Group = "Identity" },
+        new() { Key = "Location", Label = "Warehouse / Location", Group = "Stock" },
+        new() { Key = "Available", Label = "Available Quantity", Group = "Stock", DataType = "int" },
+        new() { Key = "OnHand", Label = "On Hand Quantity", Group = "Stock", DataType = "int" },
+        new() { Key = "Committed", Label = "Committed Quantity", Group = "Stock", DataType = "int" },
+        new() { Key = "HsCode", Label = "HS Code", Group = "Customs", MaxLength = 10 },
+        new() { Key = "CountryOfOrigin", Label = "Country of Origin", Group = "Customs", MaxLength = 10 },
+        new() { Key = "PackedLength", Label = "Packed Length", Group = "Dimensions", DataType = "decimal" },
+        new() { Key = "PackedWidth", Label = "Packed Width", Group = "Dimensions", DataType = "decimal" },
+        new() { Key = "PackedHeight", Label = "Packed Height", Group = "Dimensions", DataType = "decimal" },
+        new() { Key = "PackedDimensionUnit", Label = "Packed Dimension Unit", Group = "Dimensions" }
+    ];
+
+    public static IReadOnlyList<DataSyncTargetFieldDto> CustomerFields { get; } =
+    [
+        new() { Key = "ExternalId", Label = "External Customer ID", Group = "Identity", MaxLength = 100 },
+        new() { Key = "Email", Label = "Email", Group = "Identity", Required = true, DataType = "email", MaxLength = 254 },
+        new() { Key = "FirstName", Label = "First Name", Group = "Profile", MaxLength = 200 },
+        new() { Key = "LastName", Label = "Last Name", Group = "Profile", MaxLength = 200 },
+        new() { Key = "Phone", Label = "Phone", Group = "Profile", MaxLength = 50 },
+        new() { Key = "AcceptsEmailMarketing", Label = "Accepts Email Marketing", Group = "Consent & Flags", DataType = "bool" },
+        new() { Key = "AcceptsSmsMarketing", Label = "Accepts SMS Marketing", Group = "Consent & Flags", DataType = "bool" },
+        new() { Key = "AcceptsWhatsAppMarketing", Label = "Accepts WhatsApp Marketing", Group = "Consent & Flags", DataType = "bool" },
+        new() { Key = "TaxExempt", Label = "Tax Exempt", Group = "Consent & Flags", DataType = "bool" },
+        new() { Key = "Tags", Label = "Tags", Group = "Profile" },
+        new() { Key = "Notes", Label = "Notes", Group = "Profile", MaxLength = 2000 },
+        new() { Key = "AddressCompany", Label = "Address Company", Group = "Default Address", MaxLength = 200 },
+        new() { Key = "AddressOne", Label = "Address Line 1", Group = "Default Address", MaxLength = 500 },
+        new() { Key = "AddressTwo", Label = "Address Line 2", Group = "Default Address", MaxLength = 500 },
+        new() { Key = "AddressCity", Label = "City", Group = "Default Address", MaxLength = 200 },
+        new() { Key = "AddressProvinceCode", Label = "State / Province Code", Group = "Default Address", MaxLength = 20 },
+        new() { Key = "AddressCountryCode", Label = "Country Code", Group = "Default Address", MaxLength = 10 },
+        new() { Key = "AddressPostalCode", Label = "Postal / ZIP Code", Group = "Default Address", MaxLength = 20 },
+        new() { Key = "AddressPhone", Label = "Address Phone", Group = "Default Address", MaxLength = 50 },
+        new() { Key = "AdditionalAddressesJson", Label = "Additional Addresses JSON", Group = "Extended", DataType = "json" }
+    ];
+
+    public static IReadOnlyList<DataSyncTargetFieldDto> OrderFields { get; } =
+    [
+        new() { Key = "OrderNumber", Label = "Order / Invoice Number", Group = "Order", Required = true, MaxLength = 50 },
+        new() { Key = "ExternalOrderId", Label = "External Order ID", Group = "Order", MaxLength = 100 },
+        new() { Key = "Email", Label = "Customer Email", Group = "Order", DataType = "email", MaxLength = 254 },
+        new() { Key = "Phone", Label = "Order Phone", Group = "Order", MaxLength = 50 },
+        new() { Key = "CreatedAt", Label = "Created At (Date/Time)", Group = "Order", DataType = "datetime" },
+        new() { Key = "FinancialStatus", Label = "Financial Status", Group = "Status" },
+        new() { Key = "PaidAt", Label = "Paid At", Group = "Status", DataType = "datetime" },
+        new() { Key = "FulfillmentStatus", Label = "Fulfillment Status", Group = "Status" },
+        new() { Key = "FulfilledAt", Label = "Fulfilled At", Group = "Status", DataType = "datetime" },
+        new() { Key = "CancelledAt", Label = "Cancelled At", Group = "Status", DataType = "datetime" },
+        new() { Key = "AcceptsMarketing", Label = "Accepts Marketing", Group = "Order", DataType = "bool" },
+        new() { Key = "Source", Label = "Sales Channel / Source", Group = "Order", MaxLength = 100 },
+        new() { Key = "Location", Label = "Fulfilment Location", Group = "Order" },
+        new() { Key = "RiskLevel", Label = "Risk Level", Group = "Order" },
+        new() { Key = "Tags", Label = "Order Tags", Group = "Order" },
+        new() { Key = "Notes", Label = "Order Notes", Group = "Order" },
+        new() { Key = "NoteAttributes", Label = "Note Attributes", Group = "Order" },
+
+        new() { Key = "Currency", Label = "Currency (ISO 4217)", Group = "Financials", MaxLength = 3 },
+        new() { Key = "Subtotal", Label = "Subtotal", Group = "Financials", DataType = "decimal" },
+        new() { Key = "Shipping", Label = "Shipping", Group = "Financials", DataType = "decimal" },
+        new() { Key = "Taxes", Label = "Taxes", Group = "Financials", DataType = "decimal" },
+        new() { Key = "Duties", Label = "Duties", Group = "Financials", DataType = "decimal" },
+        new() { Key = "Total", Label = "Total", Group = "Financials", DataType = "decimal" },
+        new() { Key = "DiscountCode", Label = "Discount Code", Group = "Financials" },
+        new() { Key = "DiscountAmount", Label = "Discount Amount", Group = "Financials", DataType = "decimal" },
+        new() { Key = "RefundedAmount", Label = "Refunded Amount", Group = "Financials", DataType = "decimal" },
+        new() { Key = "OutstandingBalance", Label = "Outstanding Balance", Group = "Financials", DataType = "decimal" },
+        new() { Key = "PaymentMethod", Label = "Payment Method", Group = "Payments", MaxLength = 350 },
+        new() { Key = "PaymentReference", Label = "Payment Reference", Group = "Payments", MaxLength = 350 },
+        new() { Key = "PaymentReferences", Label = "Payment References", Group = "Payments", MaxLength = 350 },
+        new() { Key = "PaymentId", Label = "Payment ID", Group = "Payments", MaxLength = 350 },
+        new() { Key = "ShippingMethod", Label = "Shipping Method", Group = "Shipping", MaxLength = 255 },
+        new() { Key = "TrackingNumber", Label = "Tracking Number", Group = "Shipping", MaxLength = 200 },
+        new() { Key = "TrackingCompany", Label = "Carrier / Courier", Group = "Shipping", MaxLength = 100 },
+        new() { Key = "TrackingUrl", Label = "Tracking URL", Group = "Shipping", MaxLength = 1000 },
+
+        new() { Key = "LineitemQuantity", Label = "Line Item Quantity", Group = "Line Items", DataType = "int" },
+        new() { Key = "LineitemName", Label = "Line Item Name", Group = "Line Items", MaxLength = 500 },
+        new() { Key = "LineitemPrice", Label = "Line Item Price", Group = "Line Items", DataType = "decimal" },
+        new() { Key = "LineitemCompareAtPrice", Label = "Line Item Compare-At Price", Group = "Line Items", DataType = "decimal" },
+        new() { Key = "LineitemSku", Label = "Line Item SKU", Group = "Line Items", MaxLength = 100 },
+        new() { Key = "LineitemDiscount", Label = "Line Item Discount", Group = "Line Items", DataType = "decimal" },
+        new() { Key = "LineitemTaxable", Label = "Line Item Taxable", Group = "Line Items", DataType = "bool" },
+        new() { Key = "LineitemRequiresShipping", Label = "Line Item Requires Shipping", Group = "Line Items", DataType = "bool" },
+        new() { Key = "LineitemFulfillmentStatus", Label = "Line Item Fulfillment Status", Group = "Line Items" },
+
+        new() { Key = "BillingName", Label = "Billing Name", Group = "Billing Address", MaxLength = 200 },
+        new() { Key = "BillingCompany", Label = "Billing Company", Group = "Billing Address", MaxLength = 200 },
+        new() { Key = "BillingAddress1", Label = "Billing Address 1", Group = "Billing Address", MaxLength = 500 },
+        new() { Key = "BillingAddress2", Label = "Billing Address 2", Group = "Billing Address", MaxLength = 500 },
+        new() { Key = "BillingCity", Label = "Billing City", Group = "Billing Address", MaxLength = 200 },
+        new() { Key = "BillingProvince", Label = "Billing Province Code", Group = "Billing Address", MaxLength = 10 },
+        new() { Key = "BillingProvinceName", Label = "Billing Province Name", Group = "Billing Address", MaxLength = 200 },
+        new() { Key = "BillingCountry", Label = "Billing Country Code", Group = "Billing Address", MaxLength = 10 },
+        new() { Key = "BillingZip", Label = "Billing Postal Code", Group = "Billing Address", MaxLength = 20 },
+        new() { Key = "BillingPhone", Label = "Billing Phone", Group = "Billing Address", MaxLength = 50 },
+
+        new() { Key = "ShippingName", Label = "Shipping Name", Group = "Shipping Address", MaxLength = 200 },
+        new() { Key = "ShippingCompany", Label = "Shipping Company", Group = "Shipping Address", MaxLength = 200 },
+        new() { Key = "ShippingAddress1", Label = "Shipping Address 1", Group = "Shipping Address", MaxLength = 500 },
+        new() { Key = "ShippingAddress2", Label = "Shipping Address 2", Group = "Shipping Address", MaxLength = 500 },
+        new() { Key = "ShippingCity", Label = "Shipping City", Group = "Shipping Address", MaxLength = 200 },
+        new() { Key = "ShippingProvince", Label = "Shipping Province Code", Group = "Shipping Address", MaxLength = 10 },
+        new() { Key = "ShippingProvinceName", Label = "Shipping Province Name", Group = "Shipping Address", MaxLength = 200 },
+        new() { Key = "ShippingCountry", Label = "Shipping Country Code", Group = "Shipping Address", MaxLength = 10 },
+        new() { Key = "ShippingZip", Label = "Shipping Postal Code", Group = "Shipping Address", MaxLength = 20 },
+        new() { Key = "ShippingPhone", Label = "Shipping Phone", Group = "Shipping Address", MaxLength = 50 }
+    ];
+}

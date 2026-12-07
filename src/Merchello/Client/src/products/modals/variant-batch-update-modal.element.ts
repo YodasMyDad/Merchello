@@ -991,7 +991,7 @@ export class MerchelloVariantBatchUpdateModalElement extends UmbModalBaseElement
     }
 
     .row-has-error {
-      background: var(--uui-color-danger-surface);
+      background: color-mix(in srgb, var(--uui-color-danger) 10%, var(--uui-color-surface));
     }
 
     .cell-input {

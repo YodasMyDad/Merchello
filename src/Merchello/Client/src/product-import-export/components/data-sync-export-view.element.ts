@@ -1,0 +1,404 @@
+import { LitElement, css, html, nothing } from "@umbraco-cms/backoffice/external/lit";
+import { customElement, state } from "@umbraco-cms/backoffice/external/lit";
+import { UmbElementMixin } from "@umbraco-cms/backoffice/element-api";
+import { UMB_NOTIFICATION_CONTEXT } from "@umbraco-cms/backoffice/notification";
+import type { UmbNotificationContext } from "@umbraco-cms/backoffice/notification";
+import { MerchelloApi } from "@api/merchello-api.js";
+import {
+  MERCHELLO_DATA_SYNC_STUDIO_CONTEXT,
+  type MerchelloProductImportExportWorkspaceContext,
+} from "@product-import-export/contexts/product-import-export-workspace.context.js";
+import {
+  DataSyncEntityType,
+  DataSyncRunStatus,
+  type DataSyncRunDto,
+} from "@product-import-export/types/data-sync.types.js";
+import { getEntityLabel, triggerBlobDownload } from "@product-import-export/utils/data-sync-helpers.js";
+
+@customElement("merchello-data-sync-export-view")
+export class MerchelloDataSyncExportViewElement extends UmbElementMixin(LitElement) {
+  @state() private _selectedEntity: DataSyncEntityType = DataSyncEntityType.Products;
+  @state() private _formatAlias = "shopify-csv";
+  @state() private _isStarting = false;
+  @state() private _activeExportRun: DataSyncRunDto | null = null;
+  @state() private _errorMessage: string | null = null;
+
+  #studioContext?: MerchelloProductImportExportWorkspaceContext;
+  #notificationContext?: UmbNotificationContext;
+  #pollTimer?: ReturnType<typeof setInterval>;
+  #isConnected = false;
+
+  constructor() {
+    super();
+    this.consumeContext(MERCHELLO_DATA_SYNC_STUDIO_CONTEXT, (ctx) => {
+      this.#studioContext = ctx;
+      if (ctx) {
+        this.observe(ctx.liveProgress, (update) => {
+          if (!update || !this._activeExportRun || update.runId !== this._activeExportRun.id) return;
+          if (
+            update.status === DataSyncRunStatus.Completed ||
+            update.status === DataSyncRunStatus.CompletedWithErrors ||
+            update.status === DataSyncRunStatus.Failed
+          ) {
+            this._refreshExportRun(update.runId);
+          }
+        });
+      }
+    });
+    this.consumeContext(UMB_NOTIFICATION_CONTEXT, (ctx) => {
+      this.#notificationContext = ctx;
+    });
+  }
+
+  override connectedCallback(): void {
+    super.connectedCallback();
+    this.#isConnected = true;
+  }
+
+  override disconnectedCallback(): void {
+    super.disconnectedCallback();
+    this.#isConnected = false;
+    this._stopPolling();
+  }
+
+  private _stopPolling(): void {
+    if (this.#pollTimer) {
+      clearInterval(this.#pollTimer);
+      this.#pollTimer = undefined;
+    }
+  }
+
+  private async _startExport(): Promise<void> {
+    this._isStarting = true;
+    this._errorMessage = null;
+
+    const { data, error } = await MerchelloApi.startDataSyncExport({
+      entityType: this._selectedEntity,
+      sourceAdapterAlias: this._formatAlias,
+    });
+
+    if (!this.#isConnected) return;
+    this._isStarting = false;
+
+    if (error || !data) {
+      this._errorMessage = error?.message ?? "Failed to queue export run.";
+      return;
+    }
+
+    this._activeExportRun = data;
+    this._startPolling(data.id);
+  }
+
+  private _startPolling(runId: string): void {
+    this._stopPolling();
+    this.#pollTimer = setInterval(() => {
+      this._refreshExportRun(runId);
+    }, 1500);
+  }
+
+  private async _refreshExportRun(runId: string): Promise<void> {
+    const { data } = await MerchelloApi.getDataSyncRun(runId);
+    if (!this.#isConnected || !data) return;
+
+    this._activeExportRun = data;
+    if (data.status !== DataSyncRunStatus.Queued && data.status !== DataSyncRunStatus.Running) {
+      this._stopPolling();
+    }
+  }
+
+  private async _downloadExport(run: DataSyncRunDto): Promise<void> {
+    const { blob, fileName, error } = await MerchelloApi.downloadDataSyncArtifact(run.id, "export");
+    if (!this.#isConnected) return;
+
+    if (error || !blob) {
+      this.#notificationContext?.peek("danger", {
+        data: { headline: "Download failed", message: error?.message ?? "Unable to download export CSV." },
+      });
+      return;
+    }
+
+    triggerBlobDownload(blob, fileName ?? `merchello-${run.entityTypeLabel.toLowerCase()}-export.csv`);
+  }
+
+  override render() {
+    const entityOptions: Array<{ value: DataSyncEntityType; label: string; desc: string; icon: string }> = [
+      {
+        value: DataSyncEntityType.Products,
+        label: "Products",
+        desc: "All products, variants, prices, SKUs, barcodes, SEO, and media URLs.",
+        icon: "icon-box",
+      },
+      {
+        value: DataSyncEntityType.Inventory,
+        label: "Inventory",
+        desc: "Per-warehouse stock, available quantities, committed stock, and HS codes.",
+        icon: "icon-store",
+      },
+      {
+        value: DataSyncEntityType.Customers,
+        label: "Customers",
+        desc: "Customer profiles, tags, notes, tax-exempt status, and default addresses.",
+        icon: "icon-users",
+      },
+      {
+        value: DataSyncEntityType.Orders,
+        label: "Orders",
+        desc: "Invoices, line items, payments, refunds, shipping methods, and tracking numbers.",
+        icon: "icon-receipt-dollar",
+      },
+    ];
+
+    const run = this._activeExportRun;
+
+    return html`
+      <div class="export-page">
+        <uui-box headline="Export Store Data to CSV">
+          <p class="intro">
+            All exports are UTF-8 (with BOM) and automatically protected against CSV formula injection so they open safely in Excel and Google Sheets.
+          </p>
+
+          <div class="entity-grid">
+            ${entityOptions.map(
+              (opt) => html`
+                <button
+                  type="button"
+                  class="entity-card ${this._selectedEntity === opt.value ? "selected" : ""}"
+                  @click=${() => {
+                    this._selectedEntity = opt.value;
+                  }}>
+                  <div class="entity-card-head">
+                    <uui-icon name=${opt.icon}></uui-icon>
+                    <strong>${opt.label}</strong>
+                  </div>
+                  <span>${opt.desc}</span>
+                </button>
+              `
+            )}
+          </div>
+
+          ${this._selectedEntity === DataSyncEntityType.Products
+            ? html`
+                <div class="format-row">
+                  <uui-label for="export-format">Product CSV format</uui-label>
+                  <select
+                    id="export-format"
+                    class="native-select"
+                    aria-label="Product export CSV format"
+                    .value=${this._formatAlias}
+                    @change=${(e: Event) => {
+                      this._formatAlias = (e.target as HTMLSelectElement).value;
+                    }}>
+                    <option value="shopify-csv">Shopify Compatible CSV</option>
+                    <option value="merchello-extended-csv">Merchello Extended CSV (includes add-ons &amp; extended data)</option>
+                  </select>
+                </div>
+              `
+            : nothing}
+
+          ${this._errorMessage
+            ? html`<div class="alert-danger" role="alert">${this._errorMessage}</div>`
+            : nothing}
+
+          <div class="actions">
+            <uui-button
+              label="Start CSV export"
+              look="primary"
+              color="positive"
+              ?disabled=${this._isStarting}
+              @click=${this._startExport}>
+              <uui-icon name="icon-page-down"></uui-icon>
+              ${this._isStarting ? "Queuing Export..." : `Export ${getEntityLabel(this._selectedEntity)} CSV`}
+            </uui-button>
+            <uui-button
+              label="View all run history"
+              look="secondary"
+              @click=${() => this.#studioContext?.navigateToView("history")}>
+              View Run History
+            </uui-button>
+          </div>
+        </uui-box>
+
+        ${run
+          ? html`
+              <uui-box headline="Latest Export Run">
+                <div class="run-status-row">
+                  <div>
+                    <strong>${run.entityTypeLabel} Export</strong>
+                    <p class="run-msg">${run.stageMessage || run.statusLabel}</p>
+                  </div>
+                  <div class="run-actions">
+                    <span class="status-badge status-${run.statusCssClass}">${run.statusLabel}</span>
+                    ${run.hasExportArtifact
+                      ? html`
+                          <uui-button
+                            label="Download exported CSV"
+                            look="primary"
+                            color="positive"
+                            @click=${() => this._downloadExport(run)}>
+                            <uui-icon name="icon-download-alt"></uui-icon>
+                            Download CSV
+                          </uui-button>
+                        `
+                      : run.status === DataSyncRunStatus.Queued || run.status === DataSyncRunStatus.Running
+                        ? html`<uui-loader></uui-loader>`
+                        : nothing}
+                  </div>
+                </div>
+              </uui-box>
+            `
+          : nothing}
+      </div>
+    `;
+  }
+
+  static override readonly styles = css`
+    :host {
+      display: block;
+    }
+
+    .export-page {
+      padding: var(--uui-size-layout-1);
+      display: flex;
+      flex-direction: column;
+      gap: var(--uui-size-space-5);
+      max-width: 1120px;
+    }
+
+    .intro {
+      margin: 0 0 var(--uui-size-space-4) 0;
+      color: var(--uui-color-text-alt);
+    }
+
+    .entity-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+      gap: var(--uui-size-space-3);
+      margin-bottom: var(--uui-size-space-4);
+    }
+
+    .entity-card {
+      text-align: left;
+      padding: var(--uui-size-space-4);
+      border: 1px solid var(--uui-color-border);
+      border-radius: var(--uui-border-radius);
+      background: var(--uui-color-surface-alt);
+      color: var(--uui-color-text);
+      cursor: pointer;
+      display: flex;
+      flex-direction: column;
+      gap: var(--uui-size-space-2);
+      font: inherit;
+    }
+
+    .entity-card.selected {
+      border-color: var(--uui-color-positive);
+      box-shadow: inset 0 0 0 1px var(--uui-color-positive);
+      background: var(--uui-color-surface);
+    }
+
+    .entity-card-head {
+      display: flex;
+      align-items: center;
+      gap: var(--uui-size-space-2);
+    }
+
+    .entity-card span {
+      font-size: var(--uui-type-small-size);
+      color: var(--uui-color-text-alt);
+      line-height: 1.4;
+    }
+
+    .format-row {
+      display: flex;
+      flex-direction: column;
+      gap: var(--uui-size-space-1);
+      max-width: 440px;
+      margin-bottom: var(--uui-size-space-4);
+    }
+
+    .native-select {
+      padding: 8px 10px;
+      border: 1px solid var(--uui-color-border-standalone);
+      border-radius: var(--uui-border-radius);
+      background: var(--uui-color-surface);
+      color: var(--uui-color-text);
+      font: inherit;
+    }
+
+    .actions {
+      display: flex;
+      gap: var(--uui-size-space-2);
+      flex-wrap: wrap;
+    }
+
+    .alert-danger {
+      padding: var(--uui-size-space-3);
+      margin-bottom: var(--uui-size-space-3);
+      border-radius: var(--uui-border-radius);
+      background: var(--uui-color-danger-standalone);
+      color: var(--uui-color-danger-contrast);
+      font-size: var(--uui-type-small-size);
+    }
+
+    .run-status-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: var(--uui-size-space-4);
+      flex-wrap: wrap;
+    }
+
+    .run-msg {
+      margin: 4px 0 0 0;
+      font-size: var(--uui-type-small-size);
+      color: var(--uui-color-text-alt);
+    }
+
+    .run-actions {
+      display: flex;
+      align-items: center;
+      gap: var(--uui-size-space-3);
+    }
+
+    .status-badge {
+      display: inline-block;
+      padding: 2px 10px;
+      border-radius: 12px;
+      font-size: var(--uui-type-small-size);
+      font-weight: 600;
+    }
+
+    .status-positive {
+      background: var(--uui-color-positive);
+      color: #ffffff;
+    }
+
+    .status-warning {
+      background: #8a6500;
+      color: #ffffff;
+    }
+
+    .status-danger {
+      background: var(--uui-color-danger);
+      color: #ffffff;
+    }
+
+    .status-info {
+      background: var(--uui-color-interactive);
+      color: #ffffff;
+    }
+
+    .status-default {
+      background: var(--uui-color-surface-emphasis);
+      color: var(--uui-color-text);
+    }
+  `;
+}
+
+export default MerchelloDataSyncExportViewElement;
+
+declare global {
+  interface HTMLElementTagNameMap {
+    "merchello-data-sync-export-view": MerchelloDataSyncExportViewElement;
+  }
+}

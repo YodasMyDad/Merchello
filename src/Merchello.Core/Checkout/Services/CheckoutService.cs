@@ -279,6 +279,15 @@ public class CheckoutService(
                     // LineItems stored as JSON, loaded automatically with basket
                     anonBasket = await db.Baskets
                         .FirstOrDefaultAsync(b => b.Id == parsedBasketId, cancellationToken);
+
+                    // Never allow an authenticated customer to read, claim, merge, or delete another customer's basket
+                    // via a stale or cross-account MerchBasketId cookie. Preserve guest recovery when resolvedCustomerId is null.
+                    if (resolvedCustomerId.HasValue &&
+                        anonBasket?.CustomerId.HasValue == true &&
+                        anonBasket.CustomerId != resolvedCustomerId)
+                    {
+                        anonBasket = null;
+                    }
                 }
 
                 if (resolvedCustomerId.HasValue && anonBasket != null && (userBasket == null || userBasket.Id != anonBasket.Id))
@@ -1326,6 +1335,11 @@ public class CheckoutService(
     /// </summary>
     public Basket CreateBasket(string? currency = null, string? currencySymbol = null, Guid? customerId = null)
     {
+        if (!string.IsNullOrWhiteSpace(currency) && !string.IsNullOrWhiteSpace(currencySymbol))
+        {
+            return basketFactory.Create(customerId, currency, currencySymbol);
+        }
+
         var effectiveSettings = _storeSettingsService?.GetRuntimeSettings().Merchello ?? _settings;
         var resolvedCurrency = !string.IsNullOrWhiteSpace(currency)
             ? currency

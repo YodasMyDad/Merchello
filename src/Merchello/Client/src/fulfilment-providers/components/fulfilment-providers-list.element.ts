@@ -200,7 +200,7 @@ export class MerchelloFulfilmentProvidersListElement extends UmbElementMixin(Lit
     const webhookUrl = `${window.location.origin}/umbraco/merchello/webhooks/fulfilment/${provider.key}`;
 
     return html`
-      <div class="provider-card configured">
+      <div class="provider-card configured ${provider.isEnabled ? "enabled" : "disabled"}">
         <div class="provider-header">
           <div class="provider-info">
             ${this._renderProviderIcon(provider.key, provider.iconSvg, provider.icon)}
@@ -219,7 +219,7 @@ export class MerchelloFulfilmentProvidersListElement extends UmbElementMixin(Lit
               ? html`
                   <uui-button
                     look="secondary"
-                    label="Test"
+                    label="Test ${provider.displayName}"
                     title="Test this provider connection"
                     @click=${() => this._openTestModal(provider)}
                   >
@@ -229,7 +229,8 @@ export class MerchelloFulfilmentProvidersListElement extends UmbElementMixin(Lit
               : nothing}
             <uui-button
               look="secondary"
-              label="Configure"
+              label="Configure ${provider.displayName}"
+              title="Configure this provider"
               @click=${() => availableProvider && this._openConfigModal(availableProvider, provider)}
             >
               <uui-icon name="icon-settings"></uui-icon>
@@ -237,7 +238,8 @@ export class MerchelloFulfilmentProvidersListElement extends UmbElementMixin(Lit
             <uui-button
               look="secondary"
               color="danger"
-              label="Remove"
+              label="Remove ${provider.displayName}"
+              title="Remove this provider"
               @click=${() => this._deleteProvider(provider)}
             >
               <uui-icon name="icon-trash"></uui-icon>
@@ -282,7 +284,8 @@ export class MerchelloFulfilmentProvidersListElement extends UmbElementMixin(Lit
           </div>
           <uui-button
             look="primary"
-            label="Install"
+            color="positive"
+            label="Install ${provider.displayName}"
             @click=${() => this._openConfigModal(provider)}
           >
             Install
@@ -317,7 +320,7 @@ export class MerchelloFulfilmentProvidersListElement extends UmbElementMixin(Lit
               <div class="error">
                 <uui-icon name="icon-alert"></uui-icon>
                 <span>${this._errorMessage}</span>
-                <uui-button look="primary" label="Retry" @click=${this._loadProviders}>
+                <uui-button look="secondary" label="Retry" @click=${this._loadProviders}>
                   Retry
                 </uui-button>
               </div>
@@ -396,7 +399,7 @@ export class MerchelloFulfilmentProvidersListElement extends UmbElementMixin(Lit
 
     .section-description {
       color: var(--uui-color-text-alt);
-      margin-bottom: var(--uui-size-space-4);
+      margin: 0 0 var(--uui-size-space-4) 0;
     }
 
     .no-items {
@@ -417,10 +420,11 @@ export class MerchelloFulfilmentProvidersListElement extends UmbElementMixin(Lit
       padding: var(--uui-size-space-4);
     }
 
-    .provider-card.configured {
+    .provider-card.configured.enabled {
       border-left: 3px solid var(--uui-color-positive);
     }
 
+    .provider-card.configured.disabled,
     .provider-card.available {
       border-left: 3px solid var(--uui-color-border-emphasis);
     }
@@ -429,6 +433,8 @@ export class MerchelloFulfilmentProvidersListElement extends UmbElementMixin(Lit
       display: flex;
       justify-content: space-between;
       align-items: center;
+      gap: var(--uui-size-space-4);
+      flex-wrap: wrap;
     }
 
     .provider-info {
@@ -475,6 +481,7 @@ export class MerchelloFulfilmentProvidersListElement extends UmbElementMixin(Lit
       display: flex;
       align-items: center;
       gap: var(--uui-size-space-2);
+      flex-wrap: wrap;
     }
 
     .provider-description {
@@ -503,6 +510,11 @@ export class MerchelloFulfilmentProvidersListElement extends UmbElementMixin(Lit
       display: flex;
       align-items: center;
       gap: var(--uui-size-space-2);
+    }
+
+    .webhook-url-row uui-input {
+      flex: 1;
+      width: 100%;
     }
 
   `,

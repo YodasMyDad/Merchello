@@ -540,8 +540,9 @@ public class PostPurchaseUpsellService(
         var shippingDelta = currencyService.Round(Math.Max(0m, preview.ShippingTotal - currentShipping), invoice.CurrencyCode);
         var totalDelta = currencyService.Round(Math.Max(0m, preview.Total - invoice.Total), invoice.CurrencyCode);
 
+        var effectiveSettings = await GetEffectiveStoreSettingsAsync(ct);
         var unitPriceNet = parameters.Quantity > 0 ? subTotalDelta / parameters.Quantity : subTotalDelta;
-        var priceIncludesTax = GetEffectiveStoreSettings().DisplayPricesIncTax;
+        var priceIncludesTax = effectiveSettings.DisplayPricesIncTax;
 
         var shippingTaxDelta = await EstimateShippingTaxDeltaAsync(invoice, shippingDelta, taxDelta, ct);
         var productTaxDelta = currencyService.Round(Math.Max(0m, taxDelta - shippingTaxDelta), invoice.CurrencyCode);
@@ -553,7 +554,7 @@ public class PostPurchaseUpsellService(
         var netProductBase = Math.Max(0m, subTotalDelta - discountDelta);
         var taxRateBase = netProductBase > 0m ? netProductBase : subTotalDelta;
         var taxRate = taxRateBase > 0m
-            ? Math.Round((productTaxDelta / taxRateBase) * 100m, 2, GetEffectiveStoreSettings().DefaultRounding)
+            ? Math.Round((productTaxDelta / taxRateBase) * 100m, 2, effectiveSettings.DefaultRounding)
             : 0m;
         var taxLabel = taxDelta > 0
             ? priceIncludesTax ? "inc tax" : "plus tax"
@@ -570,9 +571,9 @@ public class PostPurchaseUpsellService(
             TaxAmount = taxDelta,
             ShippingDelta = currencyService.Round(displayShippingDelta, invoice.CurrencyCode),
             Total = totalDelta,
-            UnitPriceInStoreCurrency = ConvertPresentmentToStoreCurrency(invoice, unitPriceNet),
-            SubTotalInStoreCurrency = ConvertPresentmentToStoreCurrency(invoice, subTotalDelta),
-            TotalInStoreCurrency = ConvertPresentmentToStoreCurrency(invoice, totalDelta),
+            UnitPriceInStoreCurrency = ConvertPresentmentToStoreCurrency(invoice, unitPriceNet, effectiveSettings.StoreCurrencyCode),
+            SubTotalInStoreCurrency = ConvertPresentmentToStoreCurrency(invoice, subTotalDelta, effectiveSettings.StoreCurrencyCode),
+            TotalInStoreCurrency = ConvertPresentmentToStoreCurrency(invoice, totalDelta, effectiveSettings.StoreCurrencyCode),
             FormattedUnitPrice = currencyService.FormatAmount(displayUnitPrice, invoice.CurrencyCode),
             FormattedSubTotal = currencyService.FormatAmount(displaySubTotal, invoice.CurrencyCode),
             FormattedDiscountDelta = currencyService.FormatAmount(discountDelta, invoice.CurrencyCode),
@@ -696,6 +697,7 @@ public class PostPurchaseUpsellService(
             Amount = chargeAmount,
             Description = "Post-purchase upsell",
             IdempotencyKey = idempotencyKey,
+            AllowAlreadyPaidInvoice = true
         }, ct);
 
         if (!chargeResult.Success || chargeResult.ResultObject == null)
@@ -844,6 +846,7 @@ public class PostPurchaseUpsellService(
         // Record conversion analytics (net product revenue in store currency; never fail the already-captured purchase)
         try
         {
+            var effectiveSettings = await GetEffectiveStoreSettingsAsync(postChargeCt);
             var netProductPresentment = Math.Max(0m, subTotalDelta - discountDelta);
             var analyticsPresentmentAmount = netProductPresentment > 0m ? netProductPresentment : recordedChargeAmount;
 
@@ -853,7 +856,7 @@ public class PostPurchaseUpsellService(
                 ProductId = parameters.ProductId,
                 CustomerId = invoice.CustomerId,
                 InvoiceId = parameters.InvoiceId,
-                Amount = ConvertPresentmentToStoreCurrency(invoice, analyticsPresentmentAmount),
+                Amount = ConvertPresentmentToStoreCurrency(invoice, analyticsPresentmentAmount, effectiveSettings.StoreCurrencyCode),
                 DisplayLocation = UpsellDisplayLocation.Confirmation,
             }, postChargeCt);
         }
@@ -1431,9 +1434,10 @@ public class PostPurchaseUpsellService(
             return null;
         }
 
+        var effectiveSettings = await GetEffectiveStoreSettingsAsync(ct);
         var countryCode = invoice.ShippingAddress?.CountryCode
             ?? invoice.BillingAddress?.CountryCode
-            ?? GetEffectiveStoreSettings().DefaultShippingCountry
+            ?? effectiveSettings.DefaultShippingCountry
             ?? "US";
 
         var regionCode = invoice.ShippingAddress?.CountyState?.RegionCode
@@ -1447,14 +1451,14 @@ public class PostPurchaseUpsellService(
             RegionCode = regionCode,
             Location = location,
             CheckoutModeFilter = CheckoutUpsellMode.PostPurchase,
-            DisplayContext = BuildInvoiceDisplayContext(invoice)
+            DisplayContext = BuildInvoiceDisplayContext(invoice, effectiveSettings)
         };
     }
 
-    private StorefrontDisplayContext BuildInvoiceDisplayContext(Invoice invoice)
+    private StorefrontDisplayContext BuildInvoiceDisplayContext(Invoice invoice, MerchelloSettings effectiveSettings)
     {
         var storeCurrencyCode = string.IsNullOrWhiteSpace(invoice.StoreCurrencyCode)
-            ? GetEffectiveStoreSettings().StoreCurrencyCode
+            ? effectiveSettings.StoreCurrencyCode
             : invoice.StoreCurrencyCode;
 
         var currencyCode = string.IsNullOrWhiteSpace(invoice.CurrencyCode)
@@ -1483,7 +1487,7 @@ public class PostPurchaseUpsellService(
 
         var taxCountryCode = invoice.ShippingAddress?.CountryCode
             ?? invoice.BillingAddress?.CountryCode
-            ?? GetEffectiveStoreSettings().DefaultShippingCountry
+            ?? effectiveSettings.DefaultShippingCountry
             ?? "US";
 
         return new StorefrontDisplayContext(
@@ -1492,7 +1496,7 @@ public class PostPurchaseUpsellService(
             currencyInfo.DecimalPlaces,
             exchangeRate,
             storeCurrencyCode,
-            GetEffectiveStoreSettings().DisplayPricesIncTax,
+            effectiveSettings.DisplayPricesIncTax,
             taxCountryCode,
             invoice.ShippingAddress?.CountyState?.RegionCode);
     }
@@ -1724,8 +1728,9 @@ public class PostPurchaseUpsellService(
             lineItemShippingSelections[newLineItemId] = (productToAdd.WarehouseId, productToAdd.SelectionKey);
         }
 
+        var effectiveSettings = await GetEffectiveStoreSettingsAsync(ct);
         var storeCurrency = string.IsNullOrWhiteSpace(invoice.StoreCurrencyCode)
-            ? GetEffectiveStoreSettings().StoreCurrencyCode
+            ? effectiveSettings.StoreCurrencyCode
             : invoice.StoreCurrencyCode;
 
         var currencySymbol = currencyService.GetCurrency(storeCurrency).Symbol;
@@ -1774,7 +1779,7 @@ public class PostPurchaseUpsellService(
                 continue;
             }
 
-            var (newShippingCost, shippingError) = ResolveGroupShippingCost(group, invoice, matchingOrder);
+            var (newShippingCost, shippingError) = ResolveGroupShippingCost(group, invoice, matchingOrder, effectiveSettings.StoreCurrencyCode);
             if (shippingError != null)
             {
                 return ([], shippingError);
@@ -1854,7 +1859,8 @@ public class PostPurchaseUpsellService(
     private (decimal ShippingCost, string? ErrorMessage) ResolveGroupShippingCost(
         OrderGroup group,
         Invoice invoice,
-        Order? matchingOrder)
+        Order? matchingOrder,
+        string effectiveStoreCurrency)
     {
         var selectionKey = group.SelectedShippingOptionId;
         var isDynamicExistingOrder = matchingOrder != null &&
@@ -1878,7 +1884,7 @@ public class PostPurchaseUpsellService(
 
         if (selectedOption != null)
         {
-            return (ConvertStoreToPresentmentCurrency(invoice, selectedOption.Cost), null);
+            return (ConvertStoreToPresentmentCurrency(invoice, selectedOption.Cost, effectiveStoreCurrency), null);
         }
 
         // Never downgrade a dynamic carrier order (e.g., Express) to an unrelated cheapest flat-rate option
@@ -1899,7 +1905,7 @@ public class PostPurchaseUpsellService(
             return (matchingOrder?.ShippingCost ?? 0m, null);
         }
 
-        return (ConvertStoreToPresentmentCurrency(invoice, fallbackOption.Cost), null);
+        return (ConvertStoreToPresentmentCurrency(invoice, fallbackOption.Cost, effectiveStoreCurrency), null);
     }
 
     private static bool HasValidMultiCurrencyExchangeRate(Invoice invoice)
@@ -1914,10 +1920,10 @@ public class PostPurchaseUpsellService(
         return invoice.PricingExchangeRate is > 0m;
     }
 
-    private decimal ConvertStoreToPresentmentCurrency(Invoice invoice, decimal storeAmount)
+    private decimal ConvertStoreToPresentmentCurrency(Invoice invoice, decimal storeAmount, string effectiveStoreCurrency)
     {
         var presentmentCurrency = string.IsNullOrWhiteSpace(invoice.CurrencyCode)
-            ? GetEffectiveStoreSettings().StoreCurrencyCode
+            ? effectiveStoreCurrency
             : invoice.CurrencyCode;
 
         if (string.IsNullOrWhiteSpace(invoice.CurrencyCode) ||
@@ -1942,10 +1948,10 @@ public class PostPurchaseUpsellService(
             presentmentCurrency);
     }
 
-    private decimal ConvertPresentmentToStoreCurrency(Invoice invoice, decimal presentmentAmount)
+    private decimal ConvertPresentmentToStoreCurrency(Invoice invoice, decimal presentmentAmount, string effectiveStoreCurrency)
     {
         var storeCurrency = string.IsNullOrWhiteSpace(invoice.StoreCurrencyCode)
-            ? GetEffectiveStoreSettings().StoreCurrencyCode
+            ? effectiveStoreCurrency
             : invoice.StoreCurrencyCode;
 
         if (string.IsNullOrWhiteSpace(invoice.CurrencyCode) ||
@@ -2109,8 +2115,10 @@ public class PostPurchaseUpsellService(
         }
     }
 
-    private MerchelloSettings GetEffectiveStoreSettings() =>
-        _storeSettingsService?.GetRuntimeSettings().Merchello ?? _storeSettings;
+    private async Task<MerchelloSettings> GetEffectiveStoreSettingsAsync(CancellationToken ct) =>
+        _storeSettingsService != null
+            ? (await _storeSettingsService.GetRuntimeSettingsAsync(ct)).Merchello
+            : _storeSettings;
 
     private static UpsellSuggestionDto MapSuggestionToDto(UpsellSuggestion s) => new()
     {

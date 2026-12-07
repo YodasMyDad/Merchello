@@ -178,6 +178,7 @@ export class MerchelloEditableTextListElement extends UmbElementMixin(LitElement
               <div class="add-item-row">
                 <uui-input
                   type="text"
+                  label=${this.placeholder || "New item"}
                   .value=${this._newItemValue}
                   @input=${this._handleNewItemInput}
                   @keydown=${this._handleNewItemKeyDown}
@@ -185,14 +186,12 @@ export class MerchelloEditableTextListElement extends UmbElementMixin(LitElement
                   class="add-item-input">
                 </uui-input>
                 <uui-button
-                  compact
                   look="primary"
                   color="positive"
                   @click=${this._handleAddItem}
                   ?disabled=${!this._newItemValue.trim()}
-                  label="Add item"
-                  aria-label="Add item">
-                  <uui-icon name="icon-add"></uui-icon>
+                  label="Add item">
+                  Add
                 </uui-button>
               </div>
             `
@@ -213,6 +212,7 @@ export class MerchelloEditableTextListElement extends UmbElementMixin(LitElement
         <li class="item-row editing">
           <uui-input
             type="text"
+            label="Edit item"
             .value=${this._editingValue}
             @input=${this._handleEditInput}
             @keydown=${this._handleEditKeyDown}

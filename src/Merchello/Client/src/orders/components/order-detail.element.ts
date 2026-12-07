@@ -2155,9 +2155,11 @@ export class MerchelloOrderDetailElement extends UmbElementMixin(LitElement) {
       gap: var(--uui-size-space-2);
       padding: var(--uui-size-space-3) var(--uui-size-space-4);
       margin-bottom: var(--uui-size-space-4);
-      background-color: var(--uui-color-warning-standalone);
-      color: var(--uui-color-warning-contrast);
-      --uui-icon-color: var(--uui-color-warning-contrast);
+      background: color-mix(in srgb, var(--uui-color-warning) 14%, var(--uui-color-surface));
+      color: var(--uui-color-text);
+      border: 1px solid var(--merchello-color-warning-status-background, #8a6500);
+      border-left: 4px solid var(--merchello-color-warning-status-background, #8a6500);
+      --uui-icon-color: var(--merchello-color-warning-status-background, #8a6500);
       border-radius: var(--uui-border-radius);
       font-size: var(--uui-type-small-size);
       font-weight: 600;

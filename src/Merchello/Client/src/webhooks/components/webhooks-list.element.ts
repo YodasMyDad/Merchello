@@ -303,6 +303,14 @@ export class MerchelloWebhooksListElement extends UmbElementMixin(LitElement) {
     navigateToWebhookDetail(subscription.id);
   }
 
+  private _handleRowKeydown(e: KeyboardEvent, subscription: WebhookSubscriptionDto): void {
+    if (e.key !== "Enter" && e.key !== " ") {
+      return;
+    }
+    e.preventDefault();
+    this._handleViewDeliveries(subscription);
+  }
+
   private _renderStats(): unknown {
     if (!this._stats) return nothing;
 
@@ -359,13 +367,6 @@ export class MerchelloWebhooksListElement extends UmbElementMixin(LitElement) {
         icon="icon-link"
         headline="No webhooks configured"
         message="Create your first webhook subscription to start receiving event notifications.">
-        <uui-button
-          slot="action"
-          look="primary"
-          label="Add Webhook"
-          @click=${this._handleCreateSubscription}>
-          Add Webhook
-        </uui-button>
       </merchello-empty-state>
     `;
   }
@@ -376,7 +377,7 @@ export class MerchelloWebhooksListElement extends UmbElementMixin(LitElement) {
         <div class="filters-top">
           <div class="search-box">
             <uui-input
-              type="text"
+              type="search"
               placeholder="Search webhooks..."
               .value=${this._searchTerm}
               @input=${this._handleSearchInput}
@@ -399,40 +400,45 @@ export class MerchelloWebhooksListElement extends UmbElementMixin(LitElement) {
           <div class="header-actions">
             <uui-button
               look="primary"
+              color="positive"
               label="Add Webhook"
               @click=${this._handleCreateSubscription}>
-              <uui-icon name="icon-add" slot="icon"></uui-icon>
               Add Webhook
             </uui-button>
           </div>
         </div>
 
-      <uui-tab-group class="tabs">
-        <uui-tab
-          label="All"
-          ?active=${this._activeTab === "all"}
-          @click=${() => this._handleTabChange("all")}>
-          All
-        </uui-tab>
-        <uui-tab
-          label="Active"
-          ?active=${this._activeTab === "active"}
-          @click=${() => this._handleTabChange("active")}>
-          Active
-        </uui-tab>
-        <uui-tab
-          label="Inactive"
-          ?active=${this._activeTab === "inactive"}
-          @click=${() => this._handleTabChange("inactive")}>
-          Inactive
-        </uui-tab>
-      </uui-tab-group>
+        <uui-tab-group class="tabs">
+          <uui-tab
+            label="All"
+            ?active=${this._activeTab === "all"}
+            @click=${() => this._handleTabChange("all")}>
+            All
+          </uui-tab>
+          <uui-tab
+            label="Active"
+            ?active=${this._activeTab === "active"}
+            @click=${() => this._handleTabChange("active")}>
+            Active
+          </uui-tab>
+          <uui-tab
+            label="Inactive"
+            ?active=${this._activeTab === "inactive"}
+            @click=${() => this._handleTabChange("inactive")}>
+            Inactive
+          </uui-tab>
+        </uui-tab-group>
+      </div>
     `;
   }
 
   private _renderSubscriptionRow(subscription: WebhookSubscriptionDto): unknown {
     return html`
-      <uui-table-row class="clickable" @click=${() => this._handleViewDeliveries(subscription)}>
+      <uui-table-row
+        class="clickable"
+        tabindex="0"
+        @click=${() => this._handleViewDeliveries(subscription)}
+        @keydown=${(e: KeyboardEvent) => this._handleRowKeydown(e, subscription)}>
         <uui-table-cell>
           <div class="subscription-info">
             <span class="subscription-name">${subscription.name}</span>
@@ -446,7 +452,8 @@ export class MerchelloWebhooksListElement extends UmbElementMixin(LitElement) {
           <uui-toggle
             .checked=${subscription.isActive}
             @click=${(e: Event) => this._handleToggleActive(e, subscription)}
-            label="${subscription.isActive ? 'Active' : 'Inactive'}">
+            label=${`Toggle ${subscription.name} (${subscription.isActive ? "Active" : "Inactive"})`}>
+            <uui-visually-hidden>${subscription.isActive ? "Active" : "Inactive"}</uui-visually-hidden>
           </uui-toggle>
         </uui-table-cell>
         <uui-table-cell>
@@ -464,7 +471,7 @@ export class MerchelloWebhooksListElement extends UmbElementMixin(LitElement) {
             <uui-button
               look="secondary"
               compact
-              label="Test"
+              label=${`Send test webhook to ${subscription.name}`}
               title="Send test webhook"
               @click=${(e: Event) => this._handleTestSubscription(e, subscription)}>
               <uui-icon name="icon-flash"></uui-icon>
@@ -472,7 +479,8 @@ export class MerchelloWebhooksListElement extends UmbElementMixin(LitElement) {
             <uui-button
               look="secondary"
               compact
-              label="Edit"
+              label=${`Edit ${subscription.name}`}
+              title="Edit"
               @click=${(e: Event) => this._handleEditSubscription(e, subscription)}>
               <uui-icon name="icon-edit"></uui-icon>
             </uui-button>
@@ -480,7 +488,8 @@ export class MerchelloWebhooksListElement extends UmbElementMixin(LitElement) {
               look="secondary"
               compact
               color="danger"
-              label="Delete"
+              label=${`Delete ${subscription.name}`}
+              title="Delete"
               @click=${(e: Event) => this._handleDeleteSubscription(e, subscription)}>
               <uui-icon name="icon-trash"></uui-icon>
             </uui-button>
@@ -608,8 +617,10 @@ export class MerchelloWebhooksListElement extends UmbElementMixin(LitElement) {
         cursor: pointer;
       }
 
-      uui-table-row.clickable:hover {
+      uui-table-row.clickable:hover,
+      uui-table-row.clickable:focus-visible {
         background: var(--uui-color-surface-emphasis);
+        outline: none;
       }
 
       .subscription-info {

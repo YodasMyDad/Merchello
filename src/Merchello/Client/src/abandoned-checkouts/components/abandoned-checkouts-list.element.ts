@@ -289,6 +289,12 @@ export class MerchelloAbandonedCheckoutsListElement extends UmbElementMixin(LitE
     }
   }
 
+  private _handleRowKeydown(event: KeyboardEvent, checkout: AbandonedCheckoutListItemDto): void {
+    if (event.key !== "Enter" && event.key !== " ") return;
+    event.preventDefault();
+    void this._handleRowClick(checkout);
+  }
+
   private async _handleCopyLink(checkout: AbandonedCheckoutListItemDto): Promise<void> {
     if (this._isActionBusy("copy", checkout.id)) return;
     this._setActionBusy("copy", checkout.id, true);
@@ -443,13 +449,15 @@ export class MerchelloAbandonedCheckoutsListElement extends UmbElementMixin(LitE
 
           ${this._hasActiveFilters()
             ? html`
-                <uui-button
-                  look="secondary"
-                  label="Reset filters"
-                  @click=${this._handleResetFilters}
-                >
-                  Reset
-                </uui-button>
+                <div class="header-actions">
+                  <uui-button
+                    look="secondary"
+                    label="Reset filters"
+                    @click=${this._handleResetFilters}
+                  >
+                    Reset
+                  </uui-button>
+                </div>
               `
             : nothing}
         </div>
@@ -543,7 +551,11 @@ export class MerchelloAbandonedCheckoutsListElement extends UmbElementMixin(LitE
     const isResendBusy = this._isActionBusy("resend", checkout.id);
 
     return html`
-      <uui-table-row style="cursor:pointer" @click=${() => this._handleRowClick(checkout)}>
+      <uui-table-row
+        class="clickable"
+        tabindex="0"
+        @click=${() => this._handleRowClick(checkout)}
+        @keydown=${(e: KeyboardEvent) => this._handleRowKeydown(e, checkout)}>
         <uui-table-cell>
           <div class="customer-cell">
             <span class="customer-email">${checkout.customerEmail || "Guest checkout"}</span>
@@ -722,6 +734,16 @@ export class MerchelloAbandonedCheckoutsListElement extends UmbElementMixin(LitE
       vertical-align: middle;
     }
 
+    uui-table-row.clickable {
+      cursor: pointer;
+    }
+
+    uui-table-row.clickable:hover,
+    uui-table-row.clickable:focus-visible {
+      background: var(--uui-color-surface-emphasis);
+      outline: none;
+    }
+
     .customer-cell,
     .amount-cell,
     .email-count-cell {
@@ -730,7 +752,11 @@ export class MerchelloAbandonedCheckoutsListElement extends UmbElementMixin(LitE
       gap: var(--uui-size-space-1);
     }
 
-    .customer-email,
+    .customer-email {
+      font-weight: 600;
+      color: var(--uui-color-interactive);
+    }
+
     .amount-value {
       font-weight: 600;
       color: var(--uui-color-text);
@@ -761,6 +787,10 @@ export class MerchelloAbandonedCheckoutsListElement extends UmbElementMixin(LitE
       display: flex;
       justify-content: flex-end;
       gap: var(--uui-size-space-2);
+    }
+
+    .actions-cell uui-button uui-icon {
+      margin-right: var(--uui-size-space-1);
     }
 
     .loading {

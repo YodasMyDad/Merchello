@@ -858,8 +858,9 @@ export class MerchelloUpsellDetailElement extends UmbElementMixin(LitElement) {
                       slot="editor"
                       .checked=${this._upsell?.defaultChecked ?? false}
                       @change=${(e: Event) => this._handleInputChange("defaultChecked", (e.target as HTMLInputElement).checked)}
-                      label="Default checked"
-                    ></uui-toggle>
+                      label="Default checked">
+                      <uui-visually-hidden>Default checked</uui-visually-hidden>
+                    </uui-toggle>
                   </umb-property-layout>
                 `
                 : nothing}
@@ -933,8 +934,9 @@ export class MerchelloUpsellDetailElement extends UmbElementMixin(LitElement) {
               slot="editor"
               .checked=${this._upsell?.suppressIfInCart ?? true}
               @change=${(e: Event) => this._handleInputChange("suppressIfInCart", (e.target as HTMLInputElement).checked)}
-              label="Suppress if in cart"
-            ></uui-toggle>
+              label="Suppress if in cart">
+              <uui-visually-hidden>Suppress if in cart</uui-visually-hidden>
+            </uui-toggle>
           </umb-property-layout>
 
           <umb-property-layout
@@ -947,8 +949,9 @@ export class MerchelloUpsellDetailElement extends UmbElementMixin(LitElement) {
               ?disabled=${isPostPurchase}
               .checked=${this._upsell?.autoAddToBasket ?? false}
               @change=${(e: Event) => this._handleInputChange("autoAddToBasket", (e.target as HTMLInputElement).checked)}
-              label="Auto-add to basket"
-            ></uui-toggle>
+              label="Auto-add to basket">
+              <uui-visually-hidden>Auto-add to basket</uui-visually-hidden>
+            </uui-toggle>
           </umb-property-layout>
         </div>
       </uui-box>
@@ -1177,11 +1180,11 @@ export class MerchelloUpsellDetailElement extends UmbElementMixin(LitElement) {
         </uui-box>
         <uui-box headline="Clicks">
           <div class="stat-value">${formatNumber(p.totalClicks)}</div>
-          <div class="stat-label">CTR: ${formatNumber(p.clickThroughRate, 2)}%</div>
+          <div class="stat-label">CTR: ${formatNumber(p.clickThroughRate, 1)}%</div>
         </uui-box>
         <uui-box headline="Conversions">
           <div class="stat-value">${formatNumber(p.totalConversions)}</div>
-          <div class="stat-label">Rate: ${formatNumber(p.conversionRate, 2)}%</div>
+          <div class="stat-label">Rate: ${formatNumber(p.conversionRate, 1)}%</div>
         </uui-box>
         <uui-box headline="Revenue">
           <div class="stat-value">${formatCurrency(p.totalRevenue, this._currencyCode, this._currencySymbol)}</div>
@@ -1329,7 +1332,6 @@ export class MerchelloUpsellDetailElement extends UmbElementMixin(LitElement) {
                   ? html`
                       <uui-button
                         look="secondary"
-                        color="warning"
                         label="Deactivate"
                         ?disabled=${this._isTogglingStatus || this._isSaving}
                         @click=${this._handleDeactivate}

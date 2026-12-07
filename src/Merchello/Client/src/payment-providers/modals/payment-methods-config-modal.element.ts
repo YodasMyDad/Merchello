@@ -307,7 +307,7 @@ export class MerchelloPaymentMethodsConfigModalElement extends UmbModalBaseEleme
         <div slot="actions">
           <uui-button
             label="Close"
-            look="primary"
+            look="secondary"
             @click=${this._handleClose}
             ?disabled=${this._isSaving}
           >

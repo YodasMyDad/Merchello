@@ -20,7 +20,13 @@ public class InventoryService(
     ILogger<InventoryService> logger,
     IMerchelloStoreSettingsService? storeSettingsService = null) : IInventoryService
 {
-    private const int MaxRetryAttempts = 3;
+    private const int MaxRetryAttempts = 5;
+
+    private static readonly SemaphoreSlim[] StockLocks =
+        Enumerable.Range(0, 256).Select(_ => new SemaphoreSlim(1, 1)).ToArray();
+
+    private static SemaphoreSlim GetStockLock(Guid productId, Guid warehouseId) =>
+        StockLocks[(HashCode.Combine(productId, warehouseId) & int.MaxValue) % StockLocks.Length];
     public async Task<CrudResult<bool>> ReserveStockAsync(
         Guid productId,
         Guid warehouseId,
@@ -53,93 +59,102 @@ public class InventoryService(
 
         // Variable to capture remaining available stock for notification
         int remainingAvailable = 0;
+        var stockMutated = false;
 
-        // Retry loop for concurrency conflicts
-        for (var attempt = 1; attempt <= MaxRetryAttempts; attempt++)
+        var stockLock = GetStockLock(productId, warehouseId);
+        await stockLock.WaitAsync(cancellationToken);
+        try
         {
-            using var scope = efCoreScopeProvider.CreateScope();
-            try
+            // Retry loop for concurrency conflicts (runs on a fresh EFCoreScope per attempt)
+            for (var attempt = 1; attempt <= MaxRetryAttempts; attempt++)
             {
-                var stockMutated = await scope.ExecuteWithContextAsync<bool>(async db =>
+                using var scope = efCoreScopeProvider.CreateScope();
+                try
                 {
-                    var productWarehouse = await db.ProductWarehouses
-                        .FirstOrDefaultAsync(pw => pw.ProductId == productId && pw.WarehouseId == warehouseId, cancellationToken);
-
-                    if (productWarehouse == null)
+                    stockMutated = await scope.ExecuteWithContextAsync<bool>(async db =>
                     {
-                        result.Messages.Add(new ResultMessage
+                        var productWarehouse = await db.ProductWarehouses
+                            .FirstOrDefaultAsync(pw => pw.ProductId == productId && pw.WarehouseId == warehouseId, cancellationToken);
+
+                        if (productWarehouse == null)
                         {
-                            Message = $"Product {productId} not found in warehouse {warehouseId}",
-                            ResultMessageType = ResultMessageType.Error
-                        });
-                        return false;
-                    }
+                            result.Messages.Add(new ResultMessage
+                            {
+                                Message = $"Product {productId} not found in warehouse {warehouseId}",
+                                ResultMessageType = ResultMessageType.Error
+                            });
+                            return false;
+                        }
 
-                    // If stock tracking is disabled, reservation succeeds immediately
-                    if (!productWarehouse.TrackStock)
-                    {
-                        logger.LogInformation("Stock reservation skipped for product {ProductId} in warehouse {WarehouseId} (TrackStock=false)",
-                            productId, warehouseId);
+                        // If stock tracking is disabled, reservation succeeds immediately
+                        if (!productWarehouse.TrackStock)
+                        {
+                            logger.LogInformation("Stock reservation skipped for product {ProductId} in warehouse {WarehouseId} (TrackStock=false)",
+                                productId, warehouseId);
+                            result.ResultObject = true;
+                            remainingAvailable = int.MaxValue;
+                            return false;
+                        }
+
+                        // Check if sufficient stock is available
+                        var availableStock = productWarehouse.Stock - productWarehouse.ReservedStock;
+                        if (availableStock < quantity)
+                        {
+                            result.Messages.Add(new ResultMessage
+                            {
+                                Message = $"Insufficient stock. Available: {availableStock}, Requested: {quantity}",
+                                ResultMessageType = ResultMessageType.Error
+                            });
+                            return false;
+                        }
+
+                        // Reserve the stock
+                        productWarehouse.ReservedStock += quantity;
+                        remainingAvailable = availableStock - quantity;
+                        await db.SaveChangesAsync(cancellationToken);
+
+                        logger.LogInformation("Reserved {Quantity} units of product {ProductId} in warehouse {WarehouseId}. " +
+                                             "Reserved stock: {ReservedStock}, Available: {Available}",
+                            quantity, productId, warehouseId, productWarehouse.ReservedStock, remainingAvailable);
+
                         result.ResultObject = true;
-                        remainingAvailable = int.MaxValue;
-                        return false;
-                    }
+                        return true;
+                    });
 
-                    // Check if sufficient stock is available
-                    var availableStock = productWarehouse.Stock - productWarehouse.ReservedStock;
-                    if (availableStock < quantity)
+                    scope.Complete();
+                    break;
+                }
+                catch (DbUpdateConcurrencyException ex)
+                {
+                    logger.LogWarning(ex, "Concurrency conflict during stock reservation for product {ProductId} in warehouse {WarehouseId}, attempt {Attempt}/{MaxAttempts}",
+                        productId, warehouseId, attempt, MaxRetryAttempts);
+
+                    if (attempt == MaxRetryAttempts)
                     {
                         result.Messages.Add(new ResultMessage
                         {
-                            Message = $"Insufficient stock. Available: {availableStock}, Requested: {quantity}",
+                            Message = "Stock reservation failed due to concurrent updates. Please try again.",
                             ResultMessageType = ResultMessageType.Error
                         });
-                        return false;
+                        return result;
                     }
 
-                    // Reserve the stock
-                    productWarehouse.ReservedStock += quantity;
-                    remainingAvailable = availableStock - quantity;
-                    await db.SaveChangesAsync(cancellationToken);
-
-                    logger.LogInformation("Reserved {Quantity} units of product {ProductId} in warehouse {WarehouseId}. " +
-                                         "Reserved stock: {ReservedStock}, Available: {Available}",
-                        quantity, productId, warehouseId, productWarehouse.ReservedStock, remainingAvailable);
-
-                    result.ResultObject = true;
-                    return true;
-                });
-
-                scope.Complete();
-
-                // Publish "After" notification only when tracked stock was actually mutated
-                if (stockMutated && result.ResultObject)
-                {
-                    await notificationPublisher.PublishAsync(
-                        new StockReservedNotification(productId, warehouseId, quantity, remainingAvailable),
-                        cancellationToken);
+                    // Brief delay before retry to reduce collision likelihood
+                    await Task.Delay(10 * attempt, cancellationToken);
                 }
-
-                return result;
             }
-            catch (DbUpdateConcurrencyException ex)
-            {
-                logger.LogWarning(ex, "Concurrency conflict during stock reservation for product {ProductId} in warehouse {WarehouseId}, attempt {Attempt}/{MaxAttempts}",
-                    productId, warehouseId, attempt, MaxRetryAttempts);
+        }
+        finally
+        {
+            stockLock.Release();
+        }
 
-                if (attempt == MaxRetryAttempts)
-                {
-                    result.Messages.Add(new ResultMessage
-                    {
-                        Message = "Stock reservation failed due to concurrent updates. Please try again.",
-                        ResultMessageType = ResultMessageType.Error
-                    });
-                    return result;
-                }
-
-                // Brief delay before retry to reduce collision likelihood
-                await Task.Delay(10 * attempt, cancellationToken);
-            }
+        // Publish "After" notification outside stock lock & scope, only when tracked stock was actually mutated
+        if (stockMutated && result.ResultObject)
+        {
+            await notificationPublisher.PublishAsync(
+                new StockReservedNotification(productId, warehouseId, quantity, remainingAvailable),
+                cancellationToken);
         }
 
         return result;
@@ -175,77 +190,86 @@ public class InventoryService(
             return result;
         }
 
-        // Retry loop for concurrency conflicts
-        for (var attempt = 1; attempt <= MaxRetryAttempts; attempt++)
+        var stockMutated = false;
+        var stockLock = GetStockLock(productId, warehouseId);
+        await stockLock.WaitAsync(cancellationToken);
+        try
         {
-            using var scope = efCoreScopeProvider.CreateScope();
-            try
+            // Retry loop for concurrency conflicts (runs on a fresh EFCoreScope per attempt)
+            for (var attempt = 1; attempt <= MaxRetryAttempts; attempt++)
             {
-                var stockMutated = await scope.ExecuteWithContextAsync<bool>(async db =>
+                using var scope = efCoreScopeProvider.CreateScope();
+                try
                 {
-                    var productWarehouse = await db.ProductWarehouses
-                        .FirstOrDefaultAsync(pw => pw.ProductId == productId && pw.WarehouseId == warehouseId, cancellationToken);
+                    stockMutated = await scope.ExecuteWithContextAsync<bool>(async db =>
+                    {
+                        var productWarehouse = await db.ProductWarehouses
+                            .FirstOrDefaultAsync(pw => pw.ProductId == productId && pw.WarehouseId == warehouseId, cancellationToken);
 
-                    if (productWarehouse == null)
+                        if (productWarehouse == null)
+                        {
+                            result.Messages.Add(new ResultMessage
+                            {
+                                Message = $"Product {productId} not found in warehouse {warehouseId}",
+                                ResultMessageType = ResultMessageType.Error
+                            });
+                            return false;
+                        }
+
+                        // If stock tracking is disabled, release succeeds immediately
+                        if (!productWarehouse.TrackStock)
+                        {
+                            logger.LogInformation("Stock reservation release skipped for product {ProductId} in warehouse {WarehouseId} (TrackStock=false)",
+                                productId, warehouseId);
+                            result.ResultObject = true;
+                            return false;
+                        }
+
+                        // Release the reservation
+                        productWarehouse.ReservedStock = Math.Max(0, productWarehouse.ReservedStock - quantity);
+                        await db.SaveChangesAsync(cancellationToken);
+
+                        logger.LogInformation("Released {Quantity} units of product {ProductId} in warehouse {WarehouseId}. " +
+                                             "Reserved stock: {ReservedStock}",
+                            quantity, productId, warehouseId, productWarehouse.ReservedStock);
+
+                        result.ResultObject = true;
+                        return true;
+                    });
+
+                    scope.Complete();
+                    break;
+                }
+                catch (DbUpdateConcurrencyException ex)
+                {
+                    logger.LogWarning(ex, "Concurrency conflict during stock release for product {ProductId} in warehouse {WarehouseId}, attempt {Attempt}/{MaxAttempts}",
+                        productId, warehouseId, attempt, MaxRetryAttempts);
+
+                    if (attempt == MaxRetryAttempts)
                     {
                         result.Messages.Add(new ResultMessage
                         {
-                            Message = $"Product {productId} not found in warehouse {warehouseId}",
+                            Message = "Stock release failed due to concurrent updates. Please try again.",
                             ResultMessageType = ResultMessageType.Error
                         });
-                        return false;
+                        return result;
                     }
 
-                    // If stock tracking is disabled, release succeeds immediately
-                    if (!productWarehouse.TrackStock)
-                    {
-                        logger.LogInformation("Stock reservation release skipped for product {ProductId} in warehouse {WarehouseId} (TrackStock=false)",
-                            productId, warehouseId);
-                        result.ResultObject = true;
-                        return false;
-                    }
-
-                    // Release the reservation
-                    productWarehouse.ReservedStock = Math.Max(0, productWarehouse.ReservedStock - quantity);
-                    await db.SaveChangesAsync(cancellationToken);
-
-                    logger.LogInformation("Released {Quantity} units of product {ProductId} in warehouse {WarehouseId}. " +
-                                         "Reserved stock: {ReservedStock}",
-                        quantity, productId, warehouseId, productWarehouse.ReservedStock);
-
-                    result.ResultObject = true;
-                    return true;
-                });
-
-                scope.Complete();
-
-                // Publish "After" notification only when tracked stock was actually mutated
-                if (stockMutated && result.ResultObject)
-                {
-                    await notificationPublisher.PublishAsync(
-                        new StockReleasedNotification(productId, warehouseId, quantity),
-                        cancellationToken);
+                    await Task.Delay(10 * attempt, cancellationToken);
                 }
-
-                return result;
             }
-            catch (DbUpdateConcurrencyException ex)
-            {
-                logger.LogWarning(ex, "Concurrency conflict during stock release for product {ProductId} in warehouse {WarehouseId}, attempt {Attempt}/{MaxAttempts}",
-                    productId, warehouseId, attempt, MaxRetryAttempts);
+        }
+        finally
+        {
+            stockLock.Release();
+        }
 
-                if (attempt == MaxRetryAttempts)
-                {
-                    result.Messages.Add(new ResultMessage
-                    {
-                        Message = "Stock release failed due to concurrent updates. Please try again.",
-                        ResultMessageType = ResultMessageType.Error
-                    });
-                    return result;
-                }
-
-                await Task.Delay(10 * attempt, cancellationToken);
-            }
+        // Publish "After" notification outside stock lock & scope, only when tracked stock was actually mutated
+        if (stockMutated && result.ResultObject)
+        {
+            await notificationPublisher.PublishAsync(
+                new StockReleasedNotification(productId, warehouseId, quantity),
+                cancellationToken);
         }
 
         return result;
@@ -285,116 +309,125 @@ public class InventoryService(
         int remainingStock = 0;
         int? reorderPoint = null;
         string? productName = null;
+        var stockMutated = false;
 
-        // Retry loop for concurrency conflicts
-        for (var attempt = 1; attempt <= MaxRetryAttempts; attempt++)
+        var stockLock = GetStockLock(productId, warehouseId);
+        await stockLock.WaitAsync(cancellationToken);
+        try
         {
-            using var scope = efCoreScopeProvider.CreateScope();
-            try
+            // Retry loop for concurrency conflicts (runs on a fresh EFCoreScope per attempt)
+            for (var attempt = 1; attempt <= MaxRetryAttempts; attempt++)
             {
-                var stockMutated = await scope.ExecuteWithContextAsync<bool>(async db =>
+                using var scope = efCoreScopeProvider.CreateScope();
+                try
                 {
-                    var productWarehouse = await db.ProductWarehouses
-                        .Include(pw => pw.Product)
-                        .FirstOrDefaultAsync(pw => pw.ProductId == productId && pw.WarehouseId == warehouseId, cancellationToken);
+                    stockMutated = await scope.ExecuteWithContextAsync<bool>(async db =>
+                    {
+                        var productWarehouse = await db.ProductWarehouses
+                            .Include(pw => pw.Product)
+                            .FirstOrDefaultAsync(pw => pw.ProductId == productId && pw.WarehouseId == warehouseId, cancellationToken);
 
-                    if (productWarehouse == null)
+                        if (productWarehouse == null)
+                        {
+                            result.Messages.Add(new ResultMessage
+                            {
+                                Message = $"Product {productId} not found in warehouse {warehouseId}",
+                                ResultMessageType = ResultMessageType.Error
+                            });
+                            return false;
+                        }
+
+                        // If stock tracking is disabled, allocation succeeds immediately without modifying stock
+                        if (!productWarehouse.TrackStock)
+                        {
+                            logger.LogInformation("Stock allocation skipped for product {ProductId} in warehouse {WarehouseId} (TrackStock=false)",
+                                productId, warehouseId);
+                            result.ResultObject = true;
+                            return false;
+                        }
+
+                        // Deduct from both Stock and ReservedStock
+                        productWarehouse.Stock = Math.Max(0, productWarehouse.Stock - quantity);
+                        productWarehouse.ReservedStock = Math.Max(0, productWarehouse.ReservedStock - quantity);
+                        await db.SaveChangesAsync(cancellationToken);
+
+                        // Capture values for notifications
+                        remainingStock = productWarehouse.Stock;
+                        reorderPoint = productWarehouse.ReorderPoint;
+                        productName = productWarehouse.Product?.Name;
+
+                        logger.LogInformation("Allocated {Quantity} units of product {ProductId} from warehouse {WarehouseId}. " +
+                                             "Remaining stock: {Stock}, Reserved: {ReservedStock}",
+                            quantity, productId, warehouseId, productWarehouse.Stock, productWarehouse.ReservedStock);
+
+                        result.ResultObject = true;
+                        return true;
+                    });
+
+                    scope.Complete();
+                    break;
+                }
+                catch (DbUpdateConcurrencyException ex)
+                {
+                    logger.LogWarning(ex, "Concurrency conflict during stock allocation for product {ProductId} in warehouse {WarehouseId}, attempt {Attempt}/{MaxAttempts}",
+                        productId, warehouseId, attempt, MaxRetryAttempts);
+
+                    if (attempt == MaxRetryAttempts)
                     {
                         result.Messages.Add(new ResultMessage
                         {
-                            Message = $"Product {productId} not found in warehouse {warehouseId}",
+                            Message = "Stock allocation failed due to concurrent updates. Please try again.",
                             ResultMessageType = ResultMessageType.Error
                         });
-                        return false;
+                        return result;
                     }
 
-                    // If stock tracking is disabled, allocation succeeds immediately without modifying stock
-                    if (!productWarehouse.TrackStock)
-                    {
-                        logger.LogInformation("Stock allocation skipped for product {ProductId} in warehouse {WarehouseId} (TrackStock=false)",
-                            productId, warehouseId);
-                        result.ResultObject = true;
-                        return false;
-                    }
-
-                    // Deduct from both Stock and ReservedStock
-                    productWarehouse.Stock = Math.Max(0, productWarehouse.Stock - quantity);
-                    productWarehouse.ReservedStock = Math.Max(0, productWarehouse.ReservedStock - quantity);
-                    await db.SaveChangesAsync(cancellationToken);
-
-                    // Capture values for notifications
-                    remainingStock = productWarehouse.Stock;
-                    reorderPoint = productWarehouse.ReorderPoint;
-                    productName = productWarehouse.Product?.Name;
-
-                    logger.LogInformation("Allocated {Quantity} units of product {ProductId} from warehouse {WarehouseId}. " +
-                                         "Remaining stock: {Stock}, Reserved: {ReservedStock}",
-                        quantity, productId, warehouseId, productWarehouse.Stock, productWarehouse.ReservedStock);
-
-                    result.ResultObject = true;
-                    return true;
-                });
-
-                scope.Complete();
-
-                // Publish "After" notifications and check default reassignment ONLY when tracked stock was actually mutated
-                if (stockMutated && result.ResultObject)
-                {
-                    await notificationPublisher.PublishAsync(
-                        new StockAllocatedNotification(productId, warehouseId, quantity, remainingStock),
-                        cancellationToken);
-
-                    // Publish low stock notification if stock fell to or below the variant reorder point
-                    // (falling back to the store's LowStockThreshold when no per-warehouse reorder point is set).
-                    var effectiveReorderPoint = reorderPoint;
-                    if (!effectiveReorderPoint.HasValue && storeSettingsService != null)
-                    {
-                        var storeThreshold = (await storeSettingsService.GetRuntimeSettingsAsync(cancellationToken))
-                            .Merchello.LowStockThreshold;
-                        if (storeThreshold > 0)
-                        {
-                            effectiveReorderPoint = storeThreshold;
-                        }
-                    }
-
-                    if (effectiveReorderPoint.HasValue && remainingStock <= effectiveReorderPoint.Value)
-                    {
-                        await notificationPublisher.PublishAsync(
-                            new LowStockNotification(productId, warehouseId, productName, remainingStock, effectiveReorderPoint.Value),
-                            cancellationToken);
-                    }
-
-                    // Check if this was the default variant and stock is now 0
-                    // If so, reassign the default to another available variant
-                    if (remainingStock == 0)
-                    {
-                        var product = await GetProductByIdAsync(productId, cancellationToken);
-                        if (product?.Default == true)
-                        {
-                            await productService.EnsureDefaultVariantIsAvailableAsync(
-                                product.ProductRootId, cancellationToken);
-                        }
-                    }
+                    await Task.Delay(10 * attempt, cancellationToken);
                 }
-
-                return result;
             }
-            catch (DbUpdateConcurrencyException ex)
+        }
+        finally
+        {
+            stockLock.Release();
+        }
+
+        // Publish "After" notifications and check default reassignment outside stock lock & scope
+        if (stockMutated && result.ResultObject)
+        {
+            await notificationPublisher.PublishAsync(
+                new StockAllocatedNotification(productId, warehouseId, quantity, remainingStock),
+                cancellationToken);
+
+            // Publish low stock notification if stock fell to or below the variant reorder point
+            // (falling back to the store's LowStockThreshold when no per-warehouse reorder point is set).
+            var effectiveReorderPoint = reorderPoint;
+            if (!effectiveReorderPoint.HasValue && storeSettingsService != null)
             {
-                logger.LogWarning(ex, "Concurrency conflict during stock allocation for product {ProductId} in warehouse {WarehouseId}, attempt {Attempt}/{MaxAttempts}",
-                    productId, warehouseId, attempt, MaxRetryAttempts);
-
-                if (attempt == MaxRetryAttempts)
+                var storeThreshold = (await storeSettingsService.GetRuntimeSettingsAsync(cancellationToken))
+                    .Merchello.LowStockThreshold;
+                if (storeThreshold > 0)
                 {
-                    result.Messages.Add(new ResultMessage
-                    {
-                        Message = "Stock allocation failed due to concurrent updates. Please try again.",
-                        ResultMessageType = ResultMessageType.Error
-                    });
-                    return result;
+                    effectiveReorderPoint = storeThreshold;
                 }
+            }
 
-                await Task.Delay(10 * attempt, cancellationToken);
+            if (effectiveReorderPoint.HasValue && remainingStock <= effectiveReorderPoint.Value)
+            {
+                await notificationPublisher.PublishAsync(
+                    new LowStockNotification(productId, warehouseId, productName, remainingStock, effectiveReorderPoint.Value),
+                    cancellationToken);
+            }
+
+            // Check if this was the default variant and stock is now 0
+            // If so, reassign the default to another available variant
+            if (remainingStock == 0)
+            {
+                var product = await GetProductByIdAsync(productId, cancellationToken);
+                if (product?.Default == true)
+                {
+                    await productService.EnsureDefaultVariantIsAvailableAsync(
+                        product.ProductRootId, cancellationToken);
+                }
             }
         }
 
@@ -546,83 +579,92 @@ public class InventoryService(
         // Variables to capture for notification
         int previousStock = 0;
         int newStock = 0;
+        var stockMutated = false;
 
-        // Retry loop for concurrency conflicts
-        for (var attempt = 1; attempt <= MaxRetryAttempts; attempt++)
+        var stockLock = GetStockLock(productId, warehouseId);
+        await stockLock.WaitAsync(cancellationToken);
+        try
         {
-            using var scope = efCoreScopeProvider.CreateScope();
-            try
+            // Retry loop for concurrency conflicts (runs on a fresh EFCoreScope per attempt)
+            for (var attempt = 1; attempt <= MaxRetryAttempts; attempt++)
             {
-                var stockMutated = await scope.ExecuteWithContextAsync<bool>(async db =>
+                using var scope = efCoreScopeProvider.CreateScope();
+                try
                 {
-                    var productWarehouse = await db.ProductWarehouses
-                        .FirstOrDefaultAsync(pw => pw.ProductId == productId && pw.WarehouseId == warehouseId, cancellationToken);
+                    stockMutated = await scope.ExecuteWithContextAsync<bool>(async db =>
+                    {
+                        var productWarehouse = await db.ProductWarehouses
+                            .FirstOrDefaultAsync(pw => pw.ProductId == productId && pw.WarehouseId == warehouseId, cancellationToken);
 
-                    if (productWarehouse == null)
+                        if (productWarehouse == null)
+                        {
+                            result.Messages.Add(new ResultMessage
+                            {
+                                Message = $"Product {productId} not found in warehouse {warehouseId}",
+                                ResultMessageType = ResultMessageType.Error
+                            });
+                            return false;
+                        }
+
+                        // If stock tracking is disabled, reversal succeeds immediately without modifying stock
+                        if (!productWarehouse.TrackStock)
+                        {
+                            logger.LogInformation("Stock reversal skipped for product {ProductId} in warehouse {WarehouseId} (TrackStock=false)",
+                                productId, warehouseId);
+                            result.ResultObject = true;
+                            return false;
+                        }
+
+                        // Capture previous stock for notification
+                        previousStock = productWarehouse.Stock;
+
+                        // Add quantity back to stock (ReservedStock was already decremented during allocation)
+                        productWarehouse.Stock += quantity;
+                        newStock = productWarehouse.Stock;
+
+                        await db.SaveChangesAsync(cancellationToken);
+
+                        logger.LogInformation("Reversed allocation of {Quantity} units of product {ProductId} to warehouse {WarehouseId}. " +
+                                             "Previous stock: {PreviousStock}, New stock: {NewStock}",
+                            quantity, productId, warehouseId, previousStock, newStock);
+
+                        result.ResultObject = true;
+                        return true;
+                    });
+
+                    scope.Complete();
+                    break;
+                }
+                catch (DbUpdateConcurrencyException ex)
+                {
+                    logger.LogWarning(ex, "Concurrency conflict during stock reversal for product {ProductId} in warehouse {WarehouseId}, attempt {Attempt}/{MaxAttempts}",
+                        productId, warehouseId, attempt, MaxRetryAttempts);
+
+                    if (attempt == MaxRetryAttempts)
                     {
                         result.Messages.Add(new ResultMessage
                         {
-                            Message = $"Product {productId} not found in warehouse {warehouseId}",
+                            Message = "Stock reversal failed due to concurrent updates. Please try again.",
                             ResultMessageType = ResultMessageType.Error
                         });
-                        return false;
+                        return result;
                     }
 
-                    // If stock tracking is disabled, reversal succeeds immediately without modifying stock
-                    if (!productWarehouse.TrackStock)
-                    {
-                        logger.LogInformation("Stock reversal skipped for product {ProductId} in warehouse {WarehouseId} (TrackStock=false)",
-                            productId, warehouseId);
-                        result.ResultObject = true;
-                        return false;
-                    }
-
-                    // Capture previous stock for notification
-                    previousStock = productWarehouse.Stock;
-
-                    // Add quantity back to stock (ReservedStock was already decremented during allocation)
-                    productWarehouse.Stock += quantity;
-                    newStock = productWarehouse.Stock;
-
-                    await db.SaveChangesAsync(cancellationToken);
-
-                    logger.LogInformation("Reversed allocation of {Quantity} units of product {ProductId} to warehouse {WarehouseId}. " +
-                                         "Previous stock: {PreviousStock}, New stock: {NewStock}",
-                        quantity, productId, warehouseId, previousStock, newStock);
-
-                    result.ResultObject = true;
-                    return true;
-                });
-
-                scope.Complete();
-
-                // Publish adjustment notification only when tracked stock was actually mutated
-                if (stockMutated && result.ResultObject)
-                {
-                    await notificationPublisher.PublishAsync(
-                        new StockAdjustedNotification(productId, warehouseId, previousStock, newStock, "Shipment reversal/return"),
-                        cancellationToken);
+                    await Task.Delay(10 * attempt, cancellationToken);
                 }
-
-                return result;
             }
-            catch (DbUpdateConcurrencyException ex)
-            {
-                logger.LogWarning(ex, "Concurrency conflict during stock reversal for product {ProductId} in warehouse {WarehouseId}, attempt {Attempt}/{MaxAttempts}",
-                    productId, warehouseId, attempt, MaxRetryAttempts);
+        }
+        finally
+        {
+            stockLock.Release();
+        }
 
-                if (attempt == MaxRetryAttempts)
-                {
-                    result.Messages.Add(new ResultMessage
-                    {
-                        Message = "Stock reversal failed due to concurrent updates. Please try again.",
-                        ResultMessageType = ResultMessageType.Error
-                    });
-                    return result;
-                }
-
-                await Task.Delay(10 * attempt, cancellationToken);
-            }
+        // Publish adjustment notification outside stock lock & scope, only when tracked stock was actually mutated
+        if (stockMutated && result.ResultObject)
+        {
+            await notificationPublisher.PublishAsync(
+                new StockAdjustedNotification(productId, warehouseId, previousStock, newStock, "Shipment reversal/return"),
+                cancellationToken);
         }
 
         return result;
@@ -648,84 +690,93 @@ public class InventoryService(
 
         var previousStock = 0;
         var newStock = 0;
+        var stockMutated = false;
 
-        for (var attempt = 1; attempt <= MaxRetryAttempts; attempt++)
+        var stockLock = GetStockLock(productId, warehouseId);
+        await stockLock.WaitAsync(cancellationToken);
+        try
         {
-            using var scope = efCoreScopeProvider.CreateScope();
-            try
+            for (var attempt = 1; attempt <= MaxRetryAttempts; attempt++)
             {
-                var stockMutated = await scope.ExecuteWithContextAsync<bool>(async db =>
+                using var scope = efCoreScopeProvider.CreateScope();
+                try
                 {
-                    var productWarehouse = await db.ProductWarehouses
-                        .FirstOrDefaultAsync(pw => pw.ProductId == productId && pw.WarehouseId == warehouseId, cancellationToken);
+                    stockMutated = await scope.ExecuteWithContextAsync<bool>(async db =>
+                    {
+                        var productWarehouse = await db.ProductWarehouses
+                            .FirstOrDefaultAsync(pw => pw.ProductId == productId && pw.WarehouseId == warehouseId, cancellationToken);
 
-                    if (productWarehouse == null)
+                        if (productWarehouse == null)
+                        {
+                            result.Messages.Add(new ResultMessage
+                            {
+                                Message = $"Product {productId} not found in warehouse {warehouseId}",
+                                ResultMessageType = ResultMessageType.Error
+                            });
+                            return false;
+                        }
+
+                        if (!productWarehouse.TrackStock)
+                        {
+                            logger.LogInformation(
+                                "Stock allocation-to-reservation restore skipped for product {ProductId} in warehouse {WarehouseId} (TrackStock=false)",
+                                productId, warehouseId);
+                            result.ResultObject = true;
+                            return false;
+                        }
+
+                        previousStock = productWarehouse.Stock;
+
+                        // Atomically restore both Stock and ReservedStock so the active order keeps its reservation
+                        productWarehouse.Stock += quantity;
+                        productWarehouse.ReservedStock += quantity;
+                        newStock = productWarehouse.Stock;
+
+                        await db.SaveChangesAsync(cancellationToken);
+
+                        logger.LogInformation(
+                            "Restored allocated {Quantity} units of product {ProductId} in warehouse {WarehouseId} back to reserved stock. " +
+                            "Stock: {PreviousStock} -> {NewStock}, ReservedStock: {ReservedStock}",
+                            quantity, productId, warehouseId, previousStock, newStock, productWarehouse.ReservedStock);
+
+                        result.ResultObject = true;
+                        return true;
+                    });
+
+                    scope.Complete();
+                    break;
+                }
+                catch (DbUpdateConcurrencyException ex)
+                {
+                    logger.LogWarning(
+                        ex,
+                        "Concurrency conflict during stock restore-to-reservation for product {ProductId} in warehouse {WarehouseId}, attempt {Attempt}/{MaxAttempts}",
+                        productId, warehouseId, attempt, MaxRetryAttempts);
+
+                    if (attempt == MaxRetryAttempts)
                     {
                         result.Messages.Add(new ResultMessage
                         {
-                            Message = $"Product {productId} not found in warehouse {warehouseId}",
+                            Message = "Stock restoration failed due to concurrent updates. Please try again.",
                             ResultMessageType = ResultMessageType.Error
                         });
-                        return false;
+                        return result;
                     }
 
-                    if (!productWarehouse.TrackStock)
-                    {
-                        logger.LogInformation(
-                            "Stock allocation-to-reservation restore skipped for product {ProductId} in warehouse {WarehouseId} (TrackStock=false)",
-                            productId, warehouseId);
-                        result.ResultObject = true;
-                        return false;
-                    }
-
-                    previousStock = productWarehouse.Stock;
-
-                    // Atomically restore both Stock and ReservedStock so the active order keeps its reservation
-                    productWarehouse.Stock += quantity;
-                    productWarehouse.ReservedStock += quantity;
-                    newStock = productWarehouse.Stock;
-
-                    await db.SaveChangesAsync(cancellationToken);
-
-                    logger.LogInformation(
-                        "Restored allocated {Quantity} units of product {ProductId} in warehouse {WarehouseId} back to reserved stock. " +
-                        "Stock: {PreviousStock} -> {NewStock}, ReservedStock: {ReservedStock}",
-                        quantity, productId, warehouseId, previousStock, newStock, productWarehouse.ReservedStock);
-
-                    result.ResultObject = true;
-                    return true;
-                });
-
-                scope.Complete();
-
-                if (stockMutated && result.ResultObject)
-                {
-                    await notificationPublisher.PublishAsync(
-                        new StockAdjustedNotification(productId, warehouseId, previousStock, newStock, "Shipment cancelled/deleted - returned to reserved stock"),
-                        cancellationToken);
+                    await Task.Delay(10 * attempt, cancellationToken);
                 }
-
-                return result;
             }
-            catch (DbUpdateConcurrencyException ex)
-            {
-                logger.LogWarning(
-                    ex,
-                    "Concurrency conflict during stock restore-to-reservation for product {ProductId} in warehouse {WarehouseId}, attempt {Attempt}/{MaxAttempts}",
-                    productId, warehouseId, attempt, MaxRetryAttempts);
+        }
+        finally
+        {
+            stockLock.Release();
+        }
 
-                if (attempt == MaxRetryAttempts)
-                {
-                    result.Messages.Add(new ResultMessage
-                    {
-                        Message = "Stock restoration failed due to concurrent updates. Please try again.",
-                        ResultMessageType = ResultMessageType.Error
-                    });
-                    return result;
-                }
-
-                await Task.Delay(10 * attempt, cancellationToken);
-            }
+        if (stockMutated && result.ResultObject)
+        {
+            await notificationPublisher.PublishAsync(
+                new StockAdjustedNotification(productId, warehouseId, previousStock, newStock, "Shipment cancelled/deleted - returned to reserved stock"),
+                cancellationToken);
         }
 
         return result;

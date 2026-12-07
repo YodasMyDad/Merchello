@@ -212,4 +212,40 @@ internal static class DiagnosticDescriptors
         defaultSeverity: DiagnosticSeverity.Warning,
         isEnabledByDefault: true,
         description: "Shipping selection keys must follow the stable contract: 'so:{guid}' for flat-rate or 'dyn:{provider}:{serviceCode}' for dynamic.");
+
+    public static readonly DiagnosticDescriptor NoNestedInventoryMutationInScope = new(
+        id: DiagnosticIds.NoNestedInventoryMutationInScope,
+        title: "Do not invoke InventoryService stock mutations inside ExecuteWithContextAsync",
+        messageFormat: "Call to 'IInventoryService.{0}' is inside ExecuteWithContextAsync. Mutate stock outside the outer EF Core scope to prevent nested-scope deadlocks and leaked reservations.",
+        category: CategoryArchitecture,
+        defaultSeverity: DiagnosticSeverity.Warning,
+        isEnabledByDefault: true,
+        description: "InventoryService manages its own EFCoreScope and database locks. Invoking stock mutations inside an outer ExecuteWithContextAsync lambda causes SQLite lock contention and breaks rollback boundaries.");
+
+    public static readonly DiagnosticDescriptor RequireSplitQueryForMultipleCollectionIncludes = new(
+        id: DiagnosticIds.RequireSplitQueryForMultipleCollectionIncludes,
+        title: "Use AsSplitQuery when including multiple collection navigations",
+        messageFormat: "Query includes {0} collection navigations without calling AsSplitQuery(). Add AsSplitQuery() to prevent Cartesian product explosion.",
+        category: CategoryArchitecture,
+        defaultSeverity: DiagnosticSeverity.Warning,
+        isEnabledByDefault: true,
+        description: "Including two or more collection navigations in a single SQL query produces a Cartesian product. Add .AsSplitQuery() to the query chain.");
+
+    public static readonly DiagnosticDescriptor NoSyncStoreSettingsInAsyncContext = new(
+        id: DiagnosticIds.NoSyncStoreSettingsInAsyncContext,
+        title: "Do not call synchronous store settings getters in async contexts",
+        messageFormat: "Call to 'IMerchelloStoreSettingsService.{0}()' in an async context or ExecuteWithContextAsync risks sync-over-async deadlocks. Use GetRuntimeSettingsAsync() instead.",
+        category: CategoryArchitecture,
+        defaultSeverity: DiagnosticSeverity.Warning,
+        isEnabledByDefault: true,
+        description: "Synchronous store settings accessors block the calling thread with sync-over-async waits. Always await GetRuntimeSettingsAsync() inside async methods and EF Core scope lambdas.");
+
+    public static readonly DiagnosticDescriptor NoInMemoryPagingAfterToListAsync = new(
+        id: DiagnosticIds.NoInMemoryPagingAfterToListAsync,
+        title: "Do not page core entity sets in memory after ToListAsync",
+        messageFormat: "Method '{0}' performs in-memory Skip/Take paging after ToListAsync() on core entity set '{1}'. Push filtering, sorting, and paging into SQL.",
+        category: CategoryArchitecture,
+        defaultSeverity: DiagnosticSeverity.Warning,
+        isEnabledByDefault: true,
+        description: "Materializing entire core entity tables (Invoices, Products, RootProducts, Customers, Orders) via ToListAsync() before Skip/Take causes unbounded memory growth.");
 }

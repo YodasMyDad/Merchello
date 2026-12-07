@@ -20,6 +20,7 @@ using Merchello.Core.Tax.Models;
 using Merchello.Core.Upsells.Models;
 using Merchello.Core.Warehouses.Models;
 using Merchello.Core.Data.Interfaces;
+using Merchello.Core.DataSync.Models;
 using Merchello.Core.Auditing.Models;
 using Merchello.Core.GiftCards.Models;
 using Merchello.Core.Returns.Models;
@@ -59,6 +60,13 @@ public class MerchelloDbContext : DbContext
     public DbSet<ProductFeed> ProductFeeds => Set<ProductFeed>();
     public DbSet<ProductSyncRun> ProductSyncRuns => Set<ProductSyncRun>();
     public DbSet<ProductSyncIssue> ProductSyncIssues => Set<ProductSyncIssue>();
+
+    // Unified DataSync / Store Migration DbSets
+    public DbSet<DataSyncSession> DataSyncSessions => Set<DataSyncSession>();
+    public DbSet<DataSyncRun> DataSyncRuns => Set<DataSyncRun>();
+    public DbSet<DataSyncIssue> DataSyncIssues => Set<DataSyncIssue>();
+    public DbSet<DataSyncRunRecord> DataSyncRunRecords => Set<DataSyncRunRecord>();
+    public DbSet<DataSyncMappingPreset> DataSyncMappingPresets => Set<DataSyncMappingPreset>();
 
     // Customer DbSets
     public DbSet<Customer> Customers => Set<Customer>();

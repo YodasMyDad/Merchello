@@ -14,6 +14,7 @@ import {
   fetchWithTimeout,
   getCustomerContext,
   getVaultSettings,
+  parseJsonResponse,
   renderAdapterError,
 } from "./_shared.js";
 
@@ -334,11 +335,41 @@ const stripeCardElementsAdapter: IMerchelloPaymentAdapter = {
             methodAlias: currentSession?.methodAlias || "cards-hosted",
             paymentMethodToken: paymentIntent.id,
             transactionId: paymentIntent.id,
+            idempotencyKey: options.idempotencyKey,
             savePaymentMethod: options.savePaymentMethod ?? vault.savePaymentMethod,
             setAsDefaultMethod: options.setAsDefaultMethod ?? vault.setAsDefaultMethod,
           }),
         });
-        return (await response.json()) as ProcessPaymentResultDto;
+
+        const parsed = await parseJsonResponse<ProcessPaymentResultDto>(
+          response,
+          `Payment confirmation failed (${response.status}).`,
+        );
+
+        if (!parsed.ok || !parsed.data) {
+          if (paymentIntent.status === "processing") {
+            return {
+              success: true,
+              status: "pending",
+              invoiceId,
+              redirectUrl: `/checkout/return?invoiceId=${encodeURIComponent(invoiceId)}&provider=stripe`,
+            };
+          }
+          const msg = parsed.errorMessage || "Payment confirmation failed.";
+          setError(msg);
+          return { success: false, error: msg, errorMessage: msg };
+        }
+
+        const result = parsed.data;
+        if (!result.success && paymentIntent.status === "processing") {
+          return {
+            success: true,
+            status: "pending",
+            invoiceId,
+            redirectUrl: `/checkout/return?invoiceId=${encodeURIComponent(invoiceId)}&provider=stripe`,
+          };
+        }
+        return result;
       }
 
       return { success: false, error: "Unexpected payment state.", errorMessage: "Unexpected payment state." };

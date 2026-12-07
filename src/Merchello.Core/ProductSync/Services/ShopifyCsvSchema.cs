@@ -27,6 +27,7 @@ internal static class ShopifyCsvSchema
     public const string VariantCompareAtPrice = "Variant Compare At Price";
     public const string VariantInventoryQty = "Variant Inventory Qty";
     public const string VariantBarcode = "Variant Barcode";
+    public const string VariantBarcodes = "Variant Barcodes";
     public const string VariantImage = "Variant Image";
     public const string VariantTaxCode = "Variant Tax Code";
     public const string CostPerItem = "Cost per item";
@@ -67,6 +68,19 @@ internal static class ShopifyCsvSchema
         "Variant Requires Shipping",
         "Variant Taxable",
         "Variant Barcode",
+        "Variant Barcodes",
+        "Variant Packed Length",
+        "Variant Packed Width",
+        "Variant Packed Height",
+        "Variant Packed Dimension Unit",
+        "Option1 Linked To",
+        "Option2 Linked To",
+        "Option3 Linked To",
+        "Unit Price Total Measure",
+        "Unit Price Total Measure Unit",
+        "Unit Price Base Measure",
+        "Unit Price Base Measure Unit",
+        "HS Code",
         "Image Src",
         "Image Position",
         "Image Alt Text",
@@ -170,7 +184,12 @@ internal static class ShopifyCsvSchema
             return true;
         }
 
-        if (column.StartsWith("Metafield:", StringComparison.OrdinalIgnoreCase))
+        if (column.StartsWith("Metafield:", StringComparison.OrdinalIgnoreCase) ||
+            column.Contains("(product.metafields.", StringComparison.OrdinalIgnoreCase) ||
+            column.Contains("(variant.metafields.", StringComparison.OrdinalIgnoreCase) ||
+            column.StartsWith("Included / ", StringComparison.OrdinalIgnoreCase) ||
+            column.StartsWith("Price / ", StringComparison.OrdinalIgnoreCase) ||
+            column.StartsWith("Compare At Price / ", StringComparison.OrdinalIgnoreCase))
         {
             return true;
         }

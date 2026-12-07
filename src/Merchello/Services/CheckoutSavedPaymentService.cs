@@ -10,6 +10,7 @@ using Merchello.Core.Payments.Models;
 using Merchello.Core.Payments.Providers.Interfaces;
 using Merchello.Core.Payments.Services.Interfaces;
 using Merchello.Core.Payments.Services.Parameters;
+using Merchello.Core.Shared.Models;
 using Merchello.Core.Storefront.Services.Interfaces;
 using Microsoft.Extensions.Logging;
 using Umbraco.Cms.Core.Security;
@@ -32,6 +33,12 @@ public class CheckoutSavedPaymentService(
     ICheckoutSessionService? checkoutSessionService = null,
     IStorefrontContextService? storefrontContextService = null) : ICheckoutSavedPaymentService
 {
+    private static readonly SemaphoreSlim[] SavedCheckoutInvoiceLocks =
+        Enumerable.Range(0, 256).Select(_ => new SemaphoreSlim(1, 1)).ToArray();
+
+    private static SemaphoreSlim GetSavedCheckoutInvoiceLock(Guid invoiceId) =>
+        SavedCheckoutInvoiceLocks[(invoiceId.GetHashCode() & int.MaxValue) % SavedCheckoutInvoiceLocks.Length];
+
     /// <inheritdoc />
     public async Task<CheckoutApiResult> GetPaymentOptionsAsync(CancellationToken cancellationToken = default)
     {
@@ -331,80 +338,91 @@ public class CheckoutSavedPaymentService(
             }
         }
 
-        var chargeResult = await savedPaymentMethodService.ChargeAsync(
-            new ChargeSavedMethodParameters
-            {
-                SavedPaymentMethodId = request.SavedPaymentMethodId,
-                InvoiceId = invoiceId,
-                Amount = invoice.Total,
-                Description = $"Payment for Invoice #{invoice.InvoiceNumber}",
-                IdempotencyKey = request.IdempotencyKey
-            },
-            cancellationToken);
-
-        if (!chargeResult.Success ||
-            chargeResult.ResultObject == null ||
-            !chargeResult.ResultObject.Success ||
-            chargeResult.ResultObject.Status != PaymentResultStatus.Completed)
+        var savedInvoiceLock = GetSavedCheckoutInvoiceLock(invoiceId);
+        await savedInvoiceLock.WaitAsync(cancellationToken);
+        CrudResult<Payment> recordResult;
+        string transactionId;
+        try
         {
-            var errorMessage = chargeResult.ResultObject?.ErrorMessage
-                ?? chargeResult.Messages
-                    .Where(m => m.ResultMessageType == Core.Shared.Models.Enums.ResultMessageType.Error)
-                    .Select(m => m.Message)
-                    .FirstOrDefault()
-                ?? "Payment processing failed.";
+            var chargeResult = await savedPaymentMethodService.ChargeAsync(
+                new ChargeSavedMethodParameters
+                {
+                    SavedPaymentMethodId = request.SavedPaymentMethodId,
+                    InvoiceId = invoiceId,
+                    Amount = invoice.Total,
+                    Description = $"Payment for Invoice #{invoice.InvoiceNumber}",
+                    IdempotencyKey = request.IdempotencyKey
+                },
+                cancellationToken);
 
-            logger.LogWarning(
-                "Saved payment method charge failed for invoice {InvoiceId} with method {MethodId}: {Error} (Status={Status})",
-                invoiceId,
-                request.SavedPaymentMethodId,
-                errorMessage,
-                chargeResult.ResultObject?.Status);
-
-            return CheckoutApiResult.Ok(new ProcessPaymentResultDto
+            if (!chargeResult.Success ||
+                chargeResult.ResultObject == null ||
+                !chargeResult.ResultObject.Success ||
+                chargeResult.ResultObject.Status != PaymentResultStatus.Completed)
             {
-                Success = false,
-                InvoiceId = invoiceId,
-                ErrorMessage = errorMessage
-            });
-        }
+                var errorMessage = chargeResult.ResultObject?.ErrorMessage
+                    ?? chargeResult.Messages
+                        .Where(m => m.ResultMessageType == Core.Shared.Models.Enums.ResultMessageType.Error)
+                        .Select(m => m.Message)
+                        .FirstOrDefault()
+                    ?? "Payment processing failed.";
 
-        var paymentResult = chargeResult.ResultObject;
-        var transactionId = paymentResult.TransactionId;
-        if (string.IsNullOrWhiteSpace(transactionId))
+                logger.LogWarning(
+                    "Saved payment method charge failed for invoice {InvoiceId} with method {MethodId}: {Error} (Status={Status})",
+                    invoiceId,
+                    request.SavedPaymentMethodId,
+                    errorMessage,
+                    chargeResult.ResultObject?.Status);
+
+                return CheckoutApiResult.Ok(new ProcessPaymentResultDto
+                {
+                    Success = false,
+                    InvoiceId = invoiceId,
+                    ErrorMessage = errorMessage
+                });
+            }
+
+            var paymentResult = chargeResult.ResultObject;
+            transactionId = paymentResult.TransactionId ?? string.Empty;
+            if (string.IsNullOrWhiteSpace(transactionId))
+            {
+                var idempotencyKey = invoiceId + ":" + request.SavedPaymentMethodId + ":" +
+                    (request.IdempotencyKey ?? string.Empty);
+                var hashBytes = System.Security.Cryptography.SHA256.HashData(
+                    System.Text.Encoding.UTF8.GetBytes(idempotencyKey));
+                transactionId = "saved_" + Convert.ToHexString(hashBytes)[..16].ToLowerInvariant();
+            }
+
+            var recordedAmount = paymentResult.Amount.HasValue && paymentResult.Amount.Value > 0m
+                ? paymentResult.Amount.Value
+                : invoice.Total;
+            var hasSettlementData = !string.IsNullOrWhiteSpace(paymentResult.SettlementCurrency) ||
+                                    paymentResult.SettlementExchangeRate.HasValue ||
+                                    paymentResult.SettlementAmount.HasValue;
+
+            recordResult = await paymentService.RecordPaymentAsync(
+                new RecordPaymentParameters
+                {
+                    InvoiceId = invoiceId,
+                    ProviderAlias = savedMethod.ProviderAlias,
+                    MethodDisplayName = savedMethod.DisplayLabel,
+                    TransactionId = transactionId,
+                    IdempotencyKey = request.IdempotencyKey,
+                    Amount = recordedAmount,
+                    Description = $"Saved payment for Invoice #{invoice.InvoiceNumber}",
+                    SettlementCurrencyCode = paymentResult.SettlementCurrency,
+                    SettlementExchangeRate = paymentResult.SettlementExchangeRate,
+                    SettlementAmount = paymentResult.SettlementAmount,
+                    SettlementExchangeRateSource = hasSettlementData ? savedMethod.ProviderAlias : null,
+                    RiskScore = paymentResult.RiskScore,
+                    RiskScoreSource = paymentResult.RiskScoreSource
+                },
+                cancellationToken);
+        }
+        finally
         {
-            var idempotencyKey = invoiceId + ":" + request.SavedPaymentMethodId + ":" +
-                (request.IdempotencyKey ?? string.Empty);
-            var hashBytes = System.Security.Cryptography.SHA256.HashData(
-                System.Text.Encoding.UTF8.GetBytes(idempotencyKey));
-            transactionId = "saved_" + Convert.ToHexString(hashBytes)[..16].ToLowerInvariant();
+            savedInvoiceLock.Release();
         }
-
-        var recordedAmount = paymentResult.Amount.HasValue && paymentResult.Amount.Value > 0m
-            ? paymentResult.Amount.Value
-            : invoice.Total;
-        var hasSettlementData = !string.IsNullOrWhiteSpace(paymentResult.SettlementCurrency) ||
-                                paymentResult.SettlementExchangeRate.HasValue ||
-                                paymentResult.SettlementAmount.HasValue;
-
-        var recordResult = await paymentService.RecordPaymentAsync(
-            new RecordPaymentParameters
-            {
-                InvoiceId = invoiceId,
-                ProviderAlias = savedMethod.ProviderAlias,
-                MethodDisplayName = savedMethod.DisplayLabel,
-                TransactionId = transactionId,
-                IdempotencyKey = request.IdempotencyKey,
-                Amount = recordedAmount,
-                Description = $"Saved payment for Invoice #{invoice.InvoiceNumber}",
-                SettlementCurrencyCode = paymentResult.SettlementCurrency,
-                SettlementExchangeRate = paymentResult.SettlementExchangeRate,
-                SettlementAmount = paymentResult.SettlementAmount,
-                SettlementExchangeRateSource = hasSettlementData ? savedMethod.ProviderAlias : null,
-                RiskScore = paymentResult.RiskScore,
-                RiskScoreSource = paymentResult.RiskScoreSource
-            },
-            cancellationToken);
 
         if (!recordResult.Success || recordResult.ResultObject == null)
         {
@@ -418,6 +436,41 @@ public class CheckoutSavedPaymentService(
                 Success = false,
                 InvoiceId = invoiceId,
                 ErrorMessage = "Payment was processed but failed to record. Please contact support."
+            });
+        }
+
+        if (recordResult.ResultObject.InvoiceId != invoiceId)
+        {
+            logger.LogError(
+                "Saved payment {PaymentId} belongs to invoice {ActualInvoiceId} rather than expected invoice {ExpectedInvoiceId}.",
+                recordResult.ResultObject.Id,
+                recordResult.ResultObject.InvoiceId,
+                invoiceId);
+
+            return CheckoutApiResult.Ok(new ProcessPaymentResultDto
+            {
+                Success = false,
+                InvoiceId = invoiceId,
+                ErrorMessage = "Payment could not be verified for this order. Please contact support."
+            });
+        }
+
+        var postSavedPaymentStatus = await paymentService.GetInvoicePaymentStatusAsync(invoiceId, cancellationToken);
+        if (postSavedPaymentStatus != InvoicePaymentStatus.Paid)
+        {
+            logger.LogWarning(
+                "Saved payment {PaymentId} for invoice {InvoiceId} did not settle full invoice total (Status={Status}, Recorded={Amount}, InvoiceTotal={InvoiceTotal}).",
+                recordResult.ResultObject.Id,
+                invoiceId,
+                postSavedPaymentStatus,
+                recordResult.ResultObject.Amount,
+                invoice.Total);
+
+            return CheckoutApiResult.Ok(new ProcessPaymentResultDto
+            {
+                Success = false,
+                InvoiceId = invoiceId,
+                ErrorMessage = "Payment did not cover the order total. Please contact support."
             });
         }
 
