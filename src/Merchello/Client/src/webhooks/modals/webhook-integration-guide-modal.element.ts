@@ -16,47 +16,60 @@ Every webhook request includes these headers:
 
 | Header | Description |
 |--------|-------------|
-| \`X-Merchello-Hmac-SHA256\` | HMAC-SHA256 signature (when using HMAC-SHA256 auth) |
-| \`X-Merchello-Hmac-SHA512\` | HMAC-SHA512 signature (when using HMAC-SHA512 auth) |
-| \`X-Merchello-Topic\` | Event type (e.g., \`order.created\`) |
-| \`X-Merchello-Delivery-Id\` | Unique ID for this delivery |
-| \`X-Merchello-Timestamp\` | Unix timestamp when sent |
-| \`Content-Type\` | \`application/json\` |
+| \`X-Merchello-Hmac-SHA256\` | Base64 HMAC-SHA256 signature (when using HMAC-SHA256 auth) |
+| \`X-Merchello-Hmac-SHA512\` | Base64 HMAC-SHA512 signature (when using HMAC-SHA512 auth) |
+| \`X-Merchello-Topic\` | Event type (e.g., \`order.created\`, \`shipment.status_changed\`, or \`test.ping\`) |
+| \`X-Merchello-Delivery-Id\` | Unique delivery GUID — use this key to make your handler idempotent |
+| \`X-Merchello-Timestamp\` | Unix timestamp (seconds, UTC) when the delivery attempt was sent |
+| \`Content-Type\` | \`application/json\` (default) |
 | \`User-Agent\` | \`Merchello-Webhooks/1.0\` |
+
+Other authentication modes send:
+- **Bearer Token:** \`Authorization: Bearer <token>\`
+- **API Key:** \`<AuthHeaderName>: <key>\` (defaults to \`X-Api-Key\`)
+- **Basic Auth:** \`Authorization: Basic <base64(username:password)>\`
 
 ---
 
-## Verifying Signatures
+## Verifying HMAC Signatures
 
 To verify a webhook is genuinely from Merchello and hasn't been tampered with:
 
-1. Get the signature from the \`X-Merchello-Hmac-SHA256\` header
-2. Compute HMAC-SHA256 of the **raw request body** using your secret
-3. Compare the signatures using constant-time comparison
+1. Read the **exact raw request body bytes** (before JSON parsing or formatting)
+2. Read the signature from \`X-Merchello-Hmac-SHA256\` (or \`X-Merchello-Hmac-SHA512\` if configured for SHA-512)
+3. Compute the Base64-encoded HMAC over the raw UTF-8 body using your subscription secret
+4. Compare signatures using **constant-time comparison** (and reject missing or different-length headers)
 
-### C# Example
+### C# (ASP.NET Core)
 
 \`\`\`csharp
 using System.Security.Cryptography;
 using System.Text;
 
-public bool VerifyWebhook(string body, string signature, string secret)
+public static bool VerifyWebhook(byte[] rawBody, string? signature, string secret)
 {
-    using var hmac = new HMACSHA256(Encoding.UTF8.GetBytes(secret));
-    var hash = hmac.ComputeHash(Encoding.UTF8.GetBytes(body));
+    if (string.IsNullOrEmpty(signature))
+        return false;
+
+    var hash = HMACSHA256.HashData(Encoding.UTF8.GetBytes(secret), rawBody);
     var expected = Convert.ToBase64String(hash);
-    return signature == expected;
+
+    var sigBytes = Encoding.UTF8.GetBytes(signature);
+    var expectedBytes = Encoding.UTF8.GetBytes(expected);
+
+    return sigBytes.Length == expectedBytes.Length &&
+           CryptographicOperations.FixedTimeEquals(sigBytes, expectedBytes);
 }
 
-// Usage in ASP.NET Core
 [HttpPost("webhook")]
 public async Task<IActionResult> HandleWebhook()
 {
-    using var reader = new StreamReader(Request.Body);
-    var body = await reader.ReadToEndAsync();
+    using var ms = new MemoryStream();
+    await Request.Body.CopyToAsync(ms);
+    var rawBody = ms.ToArray();
     var signature = Request.Headers["X-Merchello-Hmac-SHA256"].FirstOrDefault();
 
-    if (!VerifyWebhook(body, signature, _webhookSecret))
+    if (!VerifyWebhook(rawBody, signature, _webhookSecret))
         return Unauthorized();
 
     // Process the webhook...
@@ -64,61 +77,71 @@ public async Task<IActionResult> HandleWebhook()
 }
 \`\`\`
 
-### Node.js Example
+### Node.js (Express)
 
 \`\`\`javascript
 const crypto = require('crypto');
 
-function verifyWebhook(body, signature, secret) {
+function verifyWebhook(rawBodyBuffer, signature, secret) {
+  if (!signature || typeof signature !== 'string') {
+    return false;
+  }
+
   const expected = crypto
     .createHmac('sha256', secret)
-    .update(body, 'utf8')
+    .update(rawBodyBuffer)
     .digest('base64');
-  return crypto.timingSafeEqual(
-    Buffer.from(signature),
-    Buffer.from(expected)
-  );
+
+  const sigBuf = Buffer.from(signature, 'utf8');
+  const expBuf = Buffer.from(expected, 'utf8');
+
+  if (sigBuf.length !== expBuf.length) {
+    return false;
+  }
+
+  return crypto.timingSafeEqual(sigBuf, expBuf);
 }
 
-// Usage in Express
 app.post('/webhook', express.raw({ type: 'application/json' }), (req, res) => {
   const signature = req.headers['x-merchello-hmac-sha256'];
-  const body = req.body.toString();
 
-  if (!verifyWebhook(body, signature, process.env.WEBHOOK_SECRET)) {
+  if (!verifyWebhook(req.body, signature, process.env.WEBHOOK_SECRET)) {
     return res.status(401).send('Invalid signature');
   }
 
-  const payload = JSON.parse(body);
+  const payload = JSON.parse(req.body.toString('utf8'));
   // Process the webhook...
   res.status(200).send('OK');
 });
 \`\`\`
 
-### Python Example
+### Python (Flask)
 
 \`\`\`python
-import hmac
-import hashlib
 import base64
+import hashlib
+import hmac
 
-def verify_webhook(body: str, signature: str, secret: str) -> bool:
+def verify_webhook(raw_body: bytes, signature: str | None, secret: str) -> bool:
+    if not signature:
+        return False
+
     expected = base64.b64encode(
         hmac.new(
             secret.encode('utf-8'),
-            body.encode('utf-8'),
+            raw_body,
             hashlib.sha256
         ).digest()
     ).decode('utf-8')
+
     return hmac.compare_digest(signature, expected)
 
-# Usage in Flask
 @app.route('/webhook', methods=['POST'])
 def handle_webhook():
     signature = request.headers.get('X-Merchello-Hmac-SHA256')
-    body = request.get_data(as_text=True)
+    raw_body = request.get_data()
 
-    if not verify_webhook(body, signature, WEBHOOK_SECRET):
+    if not verify_webhook(raw_body, signature, WEBHOOK_SECRET):
         return 'Invalid signature', 401
 
     payload = request.get_json()
@@ -130,31 +153,36 @@ def handle_webhook():
 
 ## Payload Structure
 
+Every event is wrapped in a standard JSON envelope:
+
 \`\`\`json
 {
-  "id": "3fa85f64-5717-4562-b3fc-2c963f66afa6",
+  "id": "0194f2b0-0000-7000-8000-000000000001",
   "topic": "order.created",
-  "timestamp": "2024-01-09T12:00:00Z",
-  "apiVersion": "2024-01",
+  "timestamp": "2026-01-15T12:00:00Z",
+  "api_version": "2024-01",
   "data": {
-    // Event-specific data
+    "id": "...",
+    "invoiceId": "..."
   }
 }
 \`\`\`
+
+Test deliveries sent from the backoffice use \`topic: "test.ping"\` with \`X-Merchello-Topic: test.ping\`.
 
 ---
 
 ## Best Practices
 
-1. **Always verify signatures** - Never process webhooks without validating the HMAC signature first
+1. **Always verify signatures** — Reject unsigned or invalid requests with \`401 Unauthorized\` before parsing or acting on the payload.
 
-2. **Respond quickly** - Return a 2xx status within 5 seconds. Queue the webhook for background processing if needed
+2. **Respond quickly with 2xx** — Return a \`2xx\` status within 5 seconds (queue heavy work asynchronously). Merchello treats any non-2xx response as a failure.
 
-3. **Handle retries** - Merchello retries failed deliveries with exponential backoff. Use the \`X-Merchello-Delivery-Id\` header to detect and ignore duplicates
+3. **Use final URLs (no redirects)** — For SSRF security, Merchello does not follow \`301\`/\`302\`/\`307\`/\`308\` redirects. Configure the exact final HTTPS endpoint URL.
 
-4. **Use HTTPS** - Always use HTTPS endpoints to protect the webhook payload in transit
+4. **Handle retries idempotently** — Failed deliveries are retried automatically with backoff (default: 1m, 5m, 15m, 1h) and honor \`Retry-After\` on \`429\`/\`503\`. Deduplicate using \`X-Merchello-Delivery-Id\`.
 
-5. **Log everything** - Keep logs of received webhooks for debugging and auditing
+5. **Check timestamps** — Optionally reject deliveries whose \`X-Merchello-Timestamp\` is older than 5 minutes to limit replay windows.
 `;
 
 @customElement("merchello-webhook-integration-guide-modal")

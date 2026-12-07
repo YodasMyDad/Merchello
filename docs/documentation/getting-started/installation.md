@@ -43,8 +43,8 @@ Each Merchello major version targets one Umbraco CMS major release line. All 6 N
 
 | Merchello Release Line | Umbraco CMS Range | `Umbraco.AI.Core` (optional) | Example Version |
 | --- | --- | --- | --- |
-| **`2.x`** | `[17.4.0, 18.0.0)` (Umbraco 17 LTS) | `[17.9.0, 18.0.0)` | `2.1.0` |
-| **`3.x`** | `[18.0.0, 19.0.0)` (Umbraco 18) | `[18.9.0, 19.0.0)` | `3.1.0` |
+| **`2.x`** | `[17.4.0, 18.0.0)` (Umbraco 17 LTS) | `[17.9.0, 18.0.0)` | `2.3.0` |
+| **`3.x`** | `[18.0.0, 19.0.0)` (Umbraco 18) | `[18.9.0, 19.0.0)` | `3.3.0` |
 
 !!! tip "Upgrading an existing v1.x store?"
     Read the [Upgrading Guide (v1.x → v2 / v3)](./upgrading.md) before updating packages. It covers breaking changes, security defaults, and the Umbraco 17 → 18 migration.
@@ -56,14 +56,14 @@ Scaffolds a complete working store mirroring [src/Merchello.Site](https://github
 === "Umbraco 17 LTS (v2.x)"
 
     ```bash
-    dotnet new install Umbraco.Community.Merchello.StarterSite@2.1.0
+    dotnet new install Umbraco.Community.Merchello.StarterSite@2.3.0
     dotnet new merchello-starter -n MyStore
     ```
 
 === "Umbraco 18 (v3.x)"
 
     ```bash
-    dotnet new install Umbraco.Community.Merchello.StarterSite@3.1.0
+    dotnet new install Umbraco.Community.Merchello.StarterSite@3.3.0
     dotnet new merchello-starter -n MyStore
     ```
 
@@ -82,21 +82,21 @@ Install `Umbraco.Community.Merchello` matching your Umbraco major version. If yo
 === "Umbraco 17 LTS (v2.x)"
 
     ```bash
-    dotnet add package Umbraco.Community.Merchello --version 2.1.0
+    dotnet add package Umbraco.Community.Merchello --version 2.3.0
 
     # Optional: Umbraco.AI integration (install alongside Umbraco.AI)
     dotnet add package Umbraco.AI
-    dotnet add package Umbraco.Community.Merchello.AI --version 2.1.0
+    dotnet add package Umbraco.Community.Merchello.AI --version 2.3.0
     ```
 
 === "Umbraco 18 (v3.x)"
 
     ```bash
-    dotnet add package Umbraco.Community.Merchello --version 3.1.0
+    dotnet add package Umbraco.Community.Merchello --version 3.3.0
 
     # Optional: Umbraco.AI integration (install alongside Umbraco.AI)
     dotnet add package Umbraco.AI
-    dotnet add package Umbraco.Community.Merchello.AI --version 3.1.0
+    dotnet add package Umbraco.Community.Merchello.AI --version 3.3.0
     ```
 
 ### Register in `Program.cs`
@@ -135,14 +135,16 @@ await app.RunAsync();
 
     - **Database & configuration:** `MerchelloDbContext` (sharing Umbraco's connection) and all 14 `Merchello:*` configuration sections.
     - **Services & factories:** All application services, 27 singleton domain factories, `ExtensionManager` (12 plugin interfaces), and outbound SSRF-safe `HttpClient`s.
-    - **Startup handlers (5):**
+    - **Startup & security handlers:**
         1. `RunMerchMigration`: applies SQLite or SQL Server EF Core migrations.
         2. `EnsureBuiltInPaymentProvidersHandler`: ensures the Manual Payment provider is enabled so Purchase Order works immediately.
         3. `EnsureAdminSectionAccessHandler`: grants the `Merchello.Section` section to the built-in `Administrators` group once on first run.
-        4. `InitializeMerchelloDataTypesHandler`: ensures the product description TipTap DataType exists (runs even when `InstallSeedData` is `false`).
-        5. `LogStoreConfigurationDiagnosticsHandler`: logs startup warnings if redundant merchant keys remain in `appsettings.json` once Backoffice store settings exist, or if `DownloadTokenSecret` is missing/short when digital products are configured.
+        4. `EnsureMerchelloPermissionsHandler`: performs a one-time idempotent backfill granting all 18 granular `Merchello.*` permissions to existing `Merchello.Section` user groups on upgrade.
+        5. `MerchelloUserGroupPrivilegeGuardHandler`: prevents non-Administrator users from escalating Merchello permissions or refund caps when saving User Groups.
+        6. `InitializeMerchelloDataTypesHandler`: ensures the product description TipTap DataType exists (runs even when `InstallSeedData` is `false`).
+        7. `LogStoreConfigurationDiagnosticsHandler`: logs startup warnings if redundant merchant keys remain in `appsettings.json` once Backoffice store settings exist, or if `DownloadTokenSecret` is missing/short when digital products are configured.
     - **Virtual routing:** Registers `ProductContentFinder` (when `EnableProductRendering` is `true`) for root-level product URLs and `CheckoutContentFinder` (when `EnableCheckout` is `true`) for `/checkout/*`.
-    - **Host integration & jobs:** Dedicated `SectionAccessMerchello` authorization policy, rate limiters (`downloads`, `ucp`), OpenAPI documents, SignalR editing presence hub (`MerchelloPresenceHub`), and 16 hosted background jobs (see [Background Jobs](../background-jobs/background-jobs.md)).
+    - **Host integration & jobs:** Dedicated `SectionAccessMerchello` plus 30 granular RBAC authorization policies (`MerchelloAuthorizationPolicies`), rate limiters (`downloads`, `ucp`), OpenAPI documents, SignalR editing presence hub (`MerchelloPresenceHub`), and 17 hosted background jobs gated by Umbraco scheduling-node roles (see [Background Jobs](../background-jobs/background-jobs.md)).
 
 ### Minimal `appsettings.json`
 
@@ -169,7 +171,7 @@ await app.RunAsync();
 ## First-Run Setup
 
 1. **Boot the app** (`dotnet run`) and complete the Umbraco install wizard.
-2. **Verify backoffice access:** The built-in **Administrators** group receives **Merchello** section access automatically on first run. For any other user groups (Editors, Store Managers, or API service users), go to **Settings > User Groups**, enable **Merchello** under **Allowed Sections**, and save.
+2. **Verify backoffice access:** The built-in **Administrators** group receives **Merchello** section access automatically on first run. For any other user groups (Editors, Store Managers, or API service users), go to **Users > User Groups**, enable **Merchello** under **Allowed Sections**, select the desired **Merchello permissions** (and optional store-currency Refund Cap), and save. See [Permissions & Roles (RBAC)](../store-configuration/permissions-and-rbac.md).
 3. **Complete the Setup Wizard:** Open the **Merchello** section. Fresh installs start in **Simple Mode** (single-location streamlined UI) with a guided Setup Wizard and a Getting Started checklist on the Overview dashboard. You can switch to **Advanced Mode** (multi-warehouse, suppliers, 3PL fulfilment) anytime under **Merchello > Settings**.
 
 <div class="merch-gallery" markdown="1">

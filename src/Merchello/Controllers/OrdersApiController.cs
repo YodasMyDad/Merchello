@@ -1,5 +1,6 @@
 using Asp.Versioning;
 using FluentValidation;
+using Merchello.Authorization;
 using Merchello.Core;
 using Merchello.Core.Accounting.Dtos;
 using Merchello.Core.Accounting.Extensions;
@@ -33,6 +34,7 @@ using Merchello.Core.AddressLookup.Dtos;
 using Merchello.Core.AddressLookup.Services.Interfaces;
 using Merchello.Core.AddressLookup.Services.Parameters;
 using Merchello.Services;
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
 using Umbraco.Cms.Core.Security;
@@ -60,6 +62,7 @@ public class OrdersApiController(
     /// Get paginated list of orders/invoices
     /// </summary>
     [HttpGet("orders")]
+    [Authorize(Policy = MerchelloAuthorizationPolicies.OrdersRead)]
     [ProducesResponseType<OrderPageDto>(StatusCodes.Status200OK)]
     public async Task<OrderPageDto> GetOrders([FromQuery] OrderQueryDto query, CancellationToken ct)
     {
@@ -118,6 +121,7 @@ public class OrdersApiController(
     /// Get order statistics for today
     /// </summary>
     [HttpGet("orders/stats")]
+    [Authorize(Policy = MerchelloAuthorizationPolicies.OrdersReadOrReportsRead)]
     [ProducesResponseType<OrderStatsDto>(StatusCodes.Status200OK)]
     public async Task<OrderStatsDto> GetOrderStats(CancellationToken ct)
     {
@@ -128,6 +132,7 @@ public class OrdersApiController(
     /// Get dashboard statistics with monthly metrics and percentage changes
     /// </summary>
     [HttpGet("orders/dashboard-stats")]
+    [Authorize(Policy = MerchelloAuthorizationPolicies.OrdersReadOrReportsRead)]
     [ProducesResponseType<DashboardStatsDto>(StatusCodes.Status200OK)]
     public async Task<DashboardStatsDto> GetDashboardStats(CancellationToken ct)
     {
@@ -138,6 +143,7 @@ public class OrdersApiController(
     /// Export orders within a date range for CSV generation
     /// </summary>
     [HttpPost("orders/export")]
+    [Authorize(Policy = MerchelloAuthorizationPolicies.OrdersExport)]
     [ProducesResponseType<List<OrderExportItemDto>>(StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
     public async Task<IActionResult> ExportOrders(
@@ -161,6 +167,7 @@ public class OrdersApiController(
     /// Get order/invoice details by ID
     /// </summary>
     [HttpGet("orders/{id:guid}")]
+    [Authorize(Policy = MerchelloAuthorizationPolicies.OrdersRead)]
     [ProducesResponseType<OrderDetailDto>(StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
     public async Task<IActionResult> GetOrder(Guid id, CancellationToken ct)
@@ -211,6 +218,7 @@ public class OrdersApiController(
     /// Soft-delete multiple orders/invoices
     /// </summary>
     [HttpPost("orders/delete")]
+    [Authorize(Policy = MerchelloAuthorizationPolicies.OrdersDelete)]
     [ProducesResponseType<DeleteOrdersResultDto>(StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
     public async Task<IActionResult> DeleteOrders([FromBody] DeleteOrdersDto request, CancellationToken ct)
@@ -232,6 +240,7 @@ public class OrdersApiController(
     /// Cancel an invoice and all its unfulfilled orders
     /// </summary>
     [HttpPost("orders/{invoiceId:guid}/cancel")]
+    [Authorize(Policy = MerchelloAuthorizationPolicies.OrdersWrite)]
     [ProducesResponseType<CancelInvoiceResultDto>(StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
@@ -293,6 +302,7 @@ public class OrdersApiController(
     /// Add a note to an invoice timeline
     /// </summary>
     [HttpPost("orders/{invoiceId:guid}/notes")]
+    [Authorize(Policy = MerchelloAuthorizationPolicies.OrdersWrite)]
     [ProducesResponseType<InvoiceNoteDto>(StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
@@ -334,6 +344,7 @@ public class OrdersApiController(
     /// Update billing address for an invoice
     /// </summary>
     [HttpPut("orders/{invoiceId:guid}/billing-address")]
+    [Authorize(Policy = MerchelloAuthorizationPolicies.OrdersWrite)]
     [ProducesResponseType<AddressDto>(StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
     public async Task<IActionResult> UpdateBillingAddress(Guid invoiceId, [FromBody] AddressDto request, CancellationToken ct)
@@ -353,6 +364,7 @@ public class OrdersApiController(
     /// Update shipping address for an invoice
     /// </summary>
     [HttpPut("orders/{invoiceId:guid}/shipping-address")]
+    [Authorize(Policy = MerchelloAuthorizationPolicies.OrdersWrite)]
     [ProducesResponseType<AddressDto>(StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
     public async Task<IActionResult> UpdateShippingAddress(Guid invoiceId, [FromBody] AddressDto request, CancellationToken ct)
@@ -372,6 +384,7 @@ public class OrdersApiController(
     /// Update purchase order number for an invoice
     /// </summary>
     [HttpPut("orders/{invoiceId:guid}/purchase-order")]
+    [Authorize(Policy = MerchelloAuthorizationPolicies.OrdersWrite)]
     [ProducesResponseType<UpdatePurchaseOrderResultDto>(StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
     public async Task<IActionResult> UpdatePurchaseOrder(Guid invoiceId, [FromBody] UpdatePurchaseOrderDto request, CancellationToken ct)
@@ -394,6 +407,7 @@ public class OrdersApiController(
     /// Get invoice data prepared for editing
     /// </summary>
     [HttpGet("orders/{invoiceId:guid}/edit")]
+    [Authorize(Policy = MerchelloAuthorizationPolicies.OrdersWrite)]
     [ProducesResponseType<InvoiceForEditDto>(StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
     public async Task<IActionResult> GetInvoiceForEdit(Guid invoiceId, CancellationToken ct)
@@ -414,6 +428,7 @@ public class OrdersApiController(
     /// Frontend should call this instead of calculating locally.
     /// </summary>
     [HttpPost("orders/{invoiceId:guid}/preview-edit")]
+    [Authorize(Policy = MerchelloAuthorizationPolicies.OrdersWrite)]
     [ProducesResponseType<PreviewEditResultDto>(StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
     [ProducesResponseType(StatusCodes.Status500InternalServerError)]
@@ -435,6 +450,7 @@ public class OrdersApiController(
     /// Frontend should call this instead of calculating locally.
     /// </summary>
     [HttpPost("orders/preview-discount")]
+    [Authorize(Policy = MerchelloAuthorizationPolicies.OrdersWrite)]
     [ProducesResponseType<PreviewDiscountResultDto>(StatusCodes.Status200OK)]
     public async Task<PreviewDiscountResultDto> PreviewDiscount([FromBody] PreviewDiscountRequestDto request, CancellationToken ct)
     {
@@ -445,6 +461,7 @@ public class OrdersApiController(
     /// Edit an invoice (update quantities, apply discounts, add custom items, etc.)
     /// </summary>
     [HttpPut("orders/{invoiceId:guid}/edit")]
+    [Authorize(Policy = MerchelloAuthorizationPolicies.OrdersWrite)]
     [ProducesResponseType<EditInvoiceResultDto>(StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
@@ -482,6 +499,7 @@ public class OrdersApiController(
     /// Get fulfillment summary for an invoice (used in fulfillment dialog)
     /// </summary>
     [HttpGet("orders/{invoiceId:guid}/fulfillment-summary")]
+    [Authorize(Policy = MerchelloAuthorizationPolicies.OrdersRead)]
     [ProducesResponseType<FulfillmentSummaryDto>(StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
     public async Task<IActionResult> GetFulfillmentSummary(Guid invoiceId, CancellationToken ct)
@@ -500,6 +518,7 @@ public class OrdersApiController(
     /// Explicitly release an order to Supplier Direct fulfilment.
     /// </summary>
     [HttpPost("orders/{orderId:guid}/fulfillment/release")]
+    [Authorize(Policy = MerchelloAuthorizationPolicies.OrdersFulfil)]
     [ProducesResponseType<ReleaseFulfillmentResultDto>(StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
@@ -551,6 +570,7 @@ public class OrdersApiController(
     /// Retry a failed fulfilment submission for an order.
     /// </summary>
     [HttpPost("orders/{orderId:guid}/fulfillment/retry")]
+    [Authorize(Policy = MerchelloAuthorizationPolicies.OrdersFulfil)]
     [ProducesResponseType<RetryFulfillmentResultDto>(StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
@@ -595,6 +615,7 @@ public class OrdersApiController(
     /// Create a shipment for an order
     /// </summary>
     [HttpPost("orders/{orderId:guid}/shipments")]
+    [Authorize(Policy = MerchelloAuthorizationPolicies.OrdersFulfil)]
     [ProducesResponseType<ShipmentDetailDto>(StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
@@ -620,6 +641,7 @@ public class OrdersApiController(
     /// Update shipment tracking information
     /// </summary>
     [HttpPut("shipments/{shipmentId:guid}")]
+    [Authorize(Policy = MerchelloAuthorizationPolicies.OrdersFulfil)]
     [ProducesResponseType<ShipmentDetailDto>(StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
     public async Task<IActionResult> UpdateShipment(Guid shipmentId, [FromBody] UpdateShipmentDto request, CancellationToken ct)
@@ -639,6 +661,7 @@ public class OrdersApiController(
     /// Update shipment status (e.g., Preparing -> Shipped -> Delivered)
     /// </summary>
     [HttpPut("shipments/{shipmentId:guid}/status")]
+    [Authorize(Policy = MerchelloAuthorizationPolicies.OrdersFulfil)]
     [ProducesResponseType<ShipmentDetailDto>(StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
@@ -659,6 +682,7 @@ public class OrdersApiController(
     /// Delete a shipment (releases items back to unfulfilled)
     /// </summary>
     [HttpDelete("shipments/{shipmentId:guid}")]
+    [Authorize(Policy = MerchelloAuthorizationPolicies.OrdersFulfil)]
     [ProducesResponseType(StatusCodes.Status204NoContent)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
     public async Task<IActionResult> DeleteShipment(Guid shipmentId, CancellationToken ct)
@@ -681,6 +705,7 @@ public class OrdersApiController(
     /// Create a new manual order from the admin backoffice
     /// </summary>
     [HttpPost("orders/manual")]
+    [Authorize(Policy = MerchelloAuthorizationPolicies.OrdersWrite)]
     [ProducesResponseType<CreateManualOrderResultDto>(StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
     public async Task<IActionResult> CreateManualOrder([FromBody] CreateManualOrderDto request, CancellationToken ct)
@@ -714,6 +739,7 @@ public class OrdersApiController(
     /// Search for customers by email or name for order creation
     /// </summary>
     [HttpGet("orders/customer-lookup")]
+    [Authorize(Policy = MerchelloAuthorizationPolicies.OrdersWriteOrCustomersRead)]
     [ProducesResponseType<List<CustomerLookupResultDto>>(StatusCodes.Status200OK)]
     public async Task<IActionResult> SearchCustomers(
         [FromQuery] string? email,
@@ -728,6 +754,7 @@ public class OrdersApiController(
     /// Search product variants by name or SKU for custom item autocomplete in order edit.
     /// </summary>
     [HttpGet("orders/product-autocomplete")]
+    [Authorize(Policy = MerchelloAuthorizationPolicies.CatalogReadOrOrdersRead)]
     [ProducesResponseType<List<OrderProductAutocompleteDto>>(StatusCodes.Status200OK)]
     public async Task<List<OrderProductAutocompleteDto>> SearchProductsForOrder(
         [FromQuery] string? query,
@@ -788,6 +815,7 @@ public class OrdersApiController(
     /// Get all orders for a customer by their billing email address
     /// </summary>
     [HttpGet("orders/customer/{email}")]
+    [Authorize(Policy = MerchelloAuthorizationPolicies.OrdersReadOrCustomersRead)]
     [ProducesResponseType<List<OrderListItemDto>>(StatusCodes.Status200OK)]
     public async Task<IActionResult> GetCustomerOrders(string email, CancellationToken ct)
     {
@@ -815,6 +843,7 @@ public class OrdersApiController(
     /// Get address lookup configuration for the backoffice order creation UI.
     /// </summary>
     [HttpGet("orders/address-lookup/config")]
+    [Authorize(Policy = MerchelloAuthorizationPolicies.OrdersWrite)]
     [ProducesResponseType<AddressLookupClientConfigDto>(StatusCodes.Status200OK)]
     public async Task<IActionResult> GetAddressLookupConfig(CancellationToken ct)
     {
@@ -826,6 +855,7 @@ public class OrdersApiController(
     /// Get address lookup suggestions for a query (backoffice - no rate limiting).
     /// </summary>
     [HttpPost("orders/address-lookup/suggestions")]
+    [Authorize(Policy = MerchelloAuthorizationPolicies.OrdersWrite)]
     [ProducesResponseType<AddressLookupSuggestionsResponseDto>(StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
     public async Task<IActionResult> GetAddressLookupSuggestions(
@@ -866,6 +896,7 @@ public class OrdersApiController(
     /// Resolve an address lookup suggestion into a full address (backoffice - no rate limiting).
     /// </summary>
     [HttpPost("orders/address-lookup/resolve")]
+    [Authorize(Policy = MerchelloAuthorizationPolicies.OrdersWrite)]
     [ProducesResponseType<AddressLookupResolveResponseDto>(StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
     public async Task<IActionResult> ResolveAddressLookup(
@@ -915,6 +946,7 @@ public class OrdersApiController(
     /// Apply a promotional discount to an existing invoice
     /// </summary>
     [HttpPost("orders/{invoiceId:guid}/apply-discount")]
+    [Authorize(Policy = MerchelloAuthorizationPolicies.OrdersWrite)]
     [ProducesResponseType<ApplyDiscountResultDto>(StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
@@ -970,6 +1002,7 @@ public class OrdersApiController(
     /// Get paginated list of outstanding (unpaid) invoices across all account customers
     /// </summary>
     [HttpGet("orders/outstanding")]
+    [Authorize(Policy = MerchelloAuthorizationPolicies.OrdersRead)]
     [ProducesResponseType<OutstandingOrdersPageDto>(StatusCodes.Status200OK)]
     public async Task<OutstandingOrdersPageDto> GetOutstandingOrders(
         [FromQuery] Guid? customerId = null,
@@ -1010,6 +1043,7 @@ public class OrdersApiController(
     /// Mark multiple invoices as paid (batch operation for offline payments)
     /// </summary>
     [HttpPost("orders/batch-mark-paid")]
+    [Authorize(Policy = MerchelloAuthorizationPolicies.OrdersWrite)]
     [ProducesResponseType<BatchMarkAsPaidResultDto>(StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
     public async Task<IActionResult> BatchMarkAsPaid([FromBody] BatchMarkAsPaidDto dto, CancellationToken ct)

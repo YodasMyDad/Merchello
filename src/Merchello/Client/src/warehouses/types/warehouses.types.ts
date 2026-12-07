@@ -153,3 +153,91 @@ export interface AddProductsToWarehouseDto {
 export interface RemoveProductsFromWarehouseDto {
   productRootIds: string[];
 }
+
+// Warehouse Stock & Inventory Movement Ledger DTOs
+export enum InventoryMovementType {
+  ManualSet = 0,
+  ManualAdjustment = 10,
+  Reserved = 20,
+  ReservationReleased = 30,
+  Allocated = 40,
+  AllocationReversed = 50,
+  AllocationRestoredToReservation = 60,
+  TransferOut = 70,
+  TransferIn = 80,
+  FulfilmentSync = 90,
+}
+
+export interface WarehouseInventoryItemDto {
+  productId: string;
+  productRootId: string;
+  productName?: string | null;
+  sku?: string | null;
+  stock: number;
+  reservedStock: number;
+  availableStock: number;
+  trackStock: boolean;
+  reorderPoint?: number | null;
+  reorderQuantity?: number | null;
+  isLowStock: boolean;
+}
+
+export interface WarehouseInventoryPageDto {
+  items: WarehouseInventoryItemDto[];
+  page: number;
+  pageSize: number;
+  totalItems: number;
+  totalPages: number;
+}
+
+export interface InventoryMovementDto {
+  id: string;
+  productId: string;
+  productName?: string | null;
+  sku?: string | null;
+  warehouseId: string;
+  warehouseName?: string | null;
+  movementType: InventoryMovementType;
+  movementTypeLabel: string;
+  quantityDelta: number;
+  reservedDelta: number;
+  stockBefore: number;
+  stockAfter: number;
+  reservedBefore: number;
+  reservedAfter: number;
+  reason?: string | null;
+  referenceId?: string | null;
+  referenceType?: string | null;
+  actorName?: string | null;
+  dateCreatedUtc: string;
+}
+
+export interface InventoryMovementPageDto {
+  items: InventoryMovementDto[];
+  page: number;
+  pageSize: number;
+  totalItems: number;
+  totalPages: number;
+}
+
+export interface SetWarehouseStockDto {
+  productId: string;
+  stock: number;
+  reorderPoint?: number | null;
+  reorderQuantity?: number | null;
+  reason?: string | null;
+}
+
+export interface AdjustWarehouseStockDto {
+  productId: string;
+  adjustment: number;
+  reason?: string | null;
+}
+
+export interface TransferWarehouseStockDto {
+  productId: string;
+  fromWarehouseId: string;
+  toWarehouseId: string;
+  quantity: number;
+  reason?: string | null;
+}

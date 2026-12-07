@@ -1,11 +1,21 @@
 import { html, css, nothing } from "@umbraco-cms/backoffice/external/lit";
 import { customElement, state } from "@umbraco-cms/backoffice/external/lit";
-import { UmbModalBaseElement } from "@umbraco-cms/backoffice/modal";
+import { UmbModalBaseElement, UMB_CONFIRM_MODAL, UMB_MODAL_MANAGER_CONTEXT } from "@umbraco-cms/backoffice/modal";
+import type { UmbModalManagerContext } from "@umbraco-cms/backoffice/modal";
 import type { CustomerAddressDto } from "@customers/types/customer.types.js";
 import type { CustomerEditModalData, CustomerEditModalValue } from "@customers/modals/customer-edit-modal.token.js";
+import { MERCHELLO_CUSTOMER_DSAR_MODAL } from "@customers/modals/customer-dsar-modal.token.js";
+import { MERCHELLO_CUSTOMER_ERASE_MODAL } from "@customers/modals/customer-erase-modal.token.js";
+import { MERCHELLO_CUSTOMER_MERGE_MODAL } from "@customers/modals/customer-merge-modal.token.js";
 import { MerchelloApi } from "@api/merchello-api.js";
 import { getCurrencyCode } from "@api/store-settings.js";
-import { getCurrencyStep } from "@shared/utils/formatting.js";
+import { formatDateTime, getCurrencyStep } from "@shared/utils/formatting.js";
+import { MERCHELLO_PERMISSIONS } from "@permissions/constants.js";
+import {
+  getCurrentUserPermissions,
+  hasPermission,
+  subscribePermissions,
+} from "@permissions/services/permissions.store.js";
 import "@umbraco-cms/backoffice/member";
 import "@shared/components/tag-input.element.js";
 import "@shared/components/actions-dropdown.element.js";
@@ -24,6 +34,8 @@ export class MerchelloCustomerEditModalElement extends UmbModalBaseElement<
   @state() private _phone = "";
   @state() private _notes = "";
   @state() private _taxExempt = false;
+  @state() private _taxExemptionNumber = "";
+  @state() private _originalTaxExemptionNumber = "";
   @state() private _addresses: CustomerAddressDto[] = [];
   @state() private _isLoadingAddresses = false;
   @state() private _memberKey = "";
@@ -38,13 +50,53 @@ export class MerchelloCustomerEditModalElement extends UmbModalBaseElement<
   @state() private _creditLimit = "";
   @state() private _originalCreditLimit = "";
   @state() private _isSaving = false;
+  @state() private _isDeleting = false;
   @state() private _errors: Record<string, string> = {};
+  @state() private _canWriteCustomers = false;
+  @state() private _canExportCustomers = false;
+  @state() private _canEraseCustomers = false;
 
+  #modalManager?: UmbModalManagerContext;
   #isConnected = false;
+  #unsubscribePermissions?: () => void;
+
+  constructor() {
+    super();
+    this.consumeContext(UMB_MODAL_MANAGER_CONTEXT, (context) => {
+      this.#modalManager = context;
+    });
+  }
+
+  private get _isEditMode(): boolean {
+    return Boolean(this.data?.customer?.id);
+  }
+
+  private get _isAnonymized(): boolean {
+    return Boolean(this.data?.customer?.isAnonymized);
+  }
+
+  private get _isReadOnly(): boolean {
+    return this._isAnonymized || !this._canWriteCustomers;
+  }
+
+  private _syncPermissions(): void {
+    this._canWriteCustomers = hasPermission(MERCHELLO_PERMISSIONS.customersWrite);
+    this._canExportCustomers = hasPermission(MERCHELLO_PERMISSIONS.customersExport);
+    this._canEraseCustomers = hasPermission(MERCHELLO_PERMISSIONS.customersErase);
+  }
 
   override connectedCallback(): void {
     super.connectedCallback();
     this.#isConnected = true;
+    this._syncPermissions();
+    this.#unsubscribePermissions = subscribePermissions(() => {
+      this._syncPermissions();
+    });
+    void getCurrentUserPermissions().then(() => {
+      if (this.#isConnected) {
+        this._syncPermissions();
+      }
+    });
 
     if (this.data?.customer) {
       this._email = this.data.customer.email ?? "";
@@ -53,6 +105,8 @@ export class MerchelloCustomerEditModalElement extends UmbModalBaseElement<
       this._phone = this.data.customer.phone ?? "";
       this._notes = this.data.customer.notes ?? "";
       this._taxExempt = this.data.customer.taxExempt ?? false;
+      this._taxExemptionNumber = this.data.customer.taxExemptionNumber ?? "";
+      this._originalTaxExemptionNumber = this._taxExemptionNumber;
       this._memberKey = this.data.customer.memberKey ?? "";
       this._originalMemberKey = this.data.customer.memberKey ?? "";
       this._tags = this.data.customer.tags ?? [];
@@ -66,19 +120,25 @@ export class MerchelloCustomerEditModalElement extends UmbModalBaseElement<
     }
 
     this._loadAllTags();
-    this._loadAddresses();
+    if (this._isEditMode) {
+      this._loadAddresses();
+    }
   }
 
   protected override firstUpdated(): void {
     requestAnimationFrame(() => {
-      const emailInput = this.renderRoot.querySelector<HTMLElement>("#customer-email");
-      emailInput?.focus();
+      if (!this._isReadOnly) {
+        const emailInput = this.renderRoot.querySelector<HTMLElement>("#customer-email");
+        emailInput?.focus();
+      }
     });
   }
 
   override disconnectedCallback(): void {
     super.disconnectedCallback();
     this.#isConnected = false;
+    this.#unsubscribePermissions?.();
+    this.#unsubscribePermissions = undefined;
   }
 
   private async _loadAllTags(): Promise<void> {
@@ -136,15 +196,51 @@ export class MerchelloCustomerEditModalElement extends UmbModalBaseElement<
   }
 
   private async _handleSave(): Promise<void> {
+    if (this._isReadOnly) return;
     if (!this._validateBusinessRules()) return;
+
+    this._isSaving = true;
 
     const customerId = this.data?.customer?.id;
     if (!customerId) {
-      this._errors = { general: "Customer ID is missing." };
+      const paymentTermsDays = this._hasAccountTerms && this._paymentTermsDays
+        ? Number.parseInt(this._paymentTermsDays, 10)
+        : null;
+      const creditLimit = this._hasAccountTerms && this._creditLimit
+        ? Number.parseFloat(this._creditLimit)
+        : null;
+      const taxExemptionNumber = this._taxExempt && this._taxExemptionNumber.trim()
+        ? this._taxExemptionNumber.trim()
+        : null;
+
+      const { data, error } = await MerchelloApi.createCustomer({
+        email: this._email.trim(),
+        firstName: this._firstName.trim() || null,
+        lastName: this._lastName.trim() || null,
+        phone: this._phone.trim() || null,
+        notes: this._notes.trim() || null,
+        taxExempt: this._taxExempt,
+        taxExemptionNumber,
+        memberKey: this._memberKey || null,
+        tags: this._tags,
+        isFlagged: this._isFlagged,
+        acceptsMarketing: this._acceptsMarketing,
+        hasAccountTerms: this._hasAccountTerms,
+        paymentTermsDays,
+        creditLimit,
+      });
+
+      this._isSaving = false;
+
+      if (error) {
+        this._errors = { general: error.message };
+        return;
+      }
+
+      this.value = { customer: data, isCreated: true };
+      this.modalContext?.submit();
       return;
     }
-
-    this._isSaving = true;
 
     const memberKeyChanged = this._memberKey !== this._originalMemberKey;
     const clearMemberKey = memberKeyChanged && !this._memberKey;
@@ -161,6 +257,13 @@ export class MerchelloCustomerEditModalElement extends UmbModalBaseElement<
       ? Number.parseFloat(this._creditLimit)
       : undefined;
 
+    const trimmedTaxExemptionNumber = this._taxExemptionNumber.trim();
+    const taxExemptionNumberChanged = trimmedTaxExemptionNumber !== this._originalTaxExemptionNumber.trim();
+    const clearTaxExemptionNumber = (taxExemptionNumberChanged && !trimmedTaxExemptionNumber) || !this._taxExempt;
+    const taxExemptionNumber = this._taxExempt && taxExemptionNumberChanged && trimmedTaxExemptionNumber
+      ? trimmedTaxExemptionNumber
+      : undefined;
+
     const { data, error } = await MerchelloApi.updateCustomer(customerId, {
       email: this._email.trim(),
       firstName: this._firstName.trim() || null,
@@ -168,6 +271,8 @@ export class MerchelloCustomerEditModalElement extends UmbModalBaseElement<
       phone: this._phone.trim() || null,
       notes: this._notes.trim() || null,
       taxExempt: this._taxExempt,
+      taxExemptionNumber,
+      clearTaxExemptionNumber,
       memberKey: memberKeyChanged && this._memberKey ? this._memberKey : undefined,
       clearMemberKey,
       tags: this._tags,
@@ -188,6 +293,80 @@ export class MerchelloCustomerEditModalElement extends UmbModalBaseElement<
     }
 
     this.value = { customer: data, isUpdated: true };
+    this.modalContext?.submit();
+  }
+
+  private async _openDsarModal(): Promise<void> {
+    const customer = this.data?.customer;
+    if (!customer || !this.#modalManager) return;
+
+    const modal = this.#modalManager.open(this, MERCHELLO_CUSTOMER_DSAR_MODAL, {
+      data: { customer },
+    });
+    await modal.onSubmit().catch(() => undefined);
+  }
+
+  private async _openMergeModal(): Promise<void> {
+    const customer = this.data?.customer;
+    if (!customer || !this.#modalManager) return;
+
+    const modal = this.#modalManager.open(this, MERCHELLO_CUSTOMER_MERGE_MODAL, {
+      data: { sourceCustomer: customer },
+    });
+    const result = await modal.onSubmit().catch(() => undefined);
+    if (!this.#isConnected) return;
+    if (result?.isMerged) {
+      this.value = { customer: result.result?.targetCustomer, isMerged: true };
+      this.modalContext?.submit();
+    }
+  }
+
+  private async _openEraseModal(): Promise<void> {
+    const customer = this.data?.customer;
+    if (!customer || !this.#modalManager) return;
+
+    const modal = this.#modalManager.open(this, MERCHELLO_CUSTOMER_ERASE_MODAL, {
+      data: { customer },
+    });
+    const result = await modal.onSubmit().catch(() => undefined);
+    if (!this.#isConnected) return;
+    if (result?.isErased) {
+      this.value = { isErased: true };
+      this.modalContext?.submit();
+    }
+  }
+
+  private async _handleDeleteCustomer(): Promise<void> {
+    const customer = this.data?.customer;
+    if (!customer || !this.#modalManager || this._isDeleting) return;
+
+    const confirmModal = this.#modalManager.open(this, UMB_CONFIRM_MODAL, {
+      data: {
+        headline: "Delete Customer",
+        content: `Permanently delete ${customer.email}? This revokes any saved payment methods and removes the customer record. Customers with orders or financial history cannot be hard-deleted and must use GDPR Anonymization instead.`,
+        confirmLabel: "Delete Customer",
+        color: "danger",
+      },
+    });
+
+    try {
+      await confirmModal.onSubmit();
+    } catch {
+      return;
+    }
+
+    if (!this.#isConnected) return;
+    this._isDeleting = true;
+    const { error } = await MerchelloApi.deleteCustomer(customer.id);
+    if (!this.#isConnected) return;
+    this._isDeleting = false;
+
+    if (error) {
+      this._errors = { general: error.message };
+      return;
+    }
+
+    this.value = { isDeleted: true };
     this.modalContext?.submit();
   }
 
@@ -221,16 +400,44 @@ export class MerchelloCustomerEditModalElement extends UmbModalBaseElement<
   }
 
   override render() {
+    const customer = this.data?.customer;
+    const isEdit = this._isEditMode;
+    const isReadOnly = this._isReadOnly;
+    const hasPrivacyActions =
+      isEdit &&
+      !this._isAnonymized &&
+      (this._canExportCustomers || this._canWriteCustomers || this._canEraseCustomers);
+
     return html`
       <umb-body-layout>
         <div id="header" slot="header">
-          <h3>Edit customer</h3>
-          <merchello-actions-dropdown
-            category="customer"
-            .customerId=${this.data?.customer?.id}
-          ></merchello-actions-dropdown>
+          <h3>${isEdit ? (isReadOnly ? "Customer details" : "Edit customer") : "Add customer"}</h3>
+          ${isEdit
+            ? html`
+                <merchello-actions-dropdown
+                  category="customer"
+                  .customerId=${customer?.id}
+                ></merchello-actions-dropdown>
+              `
+            : nothing}
         </div>
         <div id="main">
+          ${this._isAnonymized
+            ? html`
+                <div class="anonymized-banner" role="status">
+                  <uui-icon name="icon-lock"></uui-icon>
+                  <div>
+                    <strong>Customer PII Anonymized (Read-only)</strong>
+                    <div>
+                      This customer was anonymized${customer?.dateAnonymizedUtc
+                        ? ` on ${formatDateTime(customer.dateAnonymizedUtc)}`
+                        : ""}. Profile edits, merges, and further erasure are permanently disabled.
+                    </div>
+                  </div>
+                </div>
+              `
+            : nothing}
+
           ${this._errors.general
             ? html`
                 <div class="error-banner" role="alert">
@@ -251,6 +458,7 @@ export class MerchelloCustomerEditModalElement extends UmbModalBaseElement<
                     type="email"
                     maxlength="254"
                     required
+                    ?readonly=${isReadOnly}
                     .value=${this._email}
                     @input=${(e: Event) => {
                       this._email = (e.target as HTMLInputElement).value;
@@ -270,6 +478,7 @@ export class MerchelloCustomerEditModalElement extends UmbModalBaseElement<
                     id="customer-firstName"
                     name="customer-firstName"
                     maxlength="200"
+                    ?readonly=${isReadOnly}
                     .value=${this._firstName}
                     @input=${(e: Event) => {
                       this._firstName = (e.target as HTMLInputElement).value;
@@ -285,6 +494,7 @@ export class MerchelloCustomerEditModalElement extends UmbModalBaseElement<
                     id="customer-lastName"
                     name="customer-lastName"
                     maxlength="200"
+                    ?readonly=${isReadOnly}
                     .value=${this._lastName}
                     @input=${(e: Event) => {
                       this._lastName = (e.target as HTMLInputElement).value;
@@ -301,6 +511,7 @@ export class MerchelloCustomerEditModalElement extends UmbModalBaseElement<
                     name="customer-phone"
                     type="tel"
                     maxlength="50"
+                    ?readonly=${isReadOnly}
                     .value=${this._phone}
                     @input=${(e: Event) => {
                       this._phone = (e.target as HTMLInputElement).value;
@@ -316,6 +527,7 @@ export class MerchelloCustomerEditModalElement extends UmbModalBaseElement<
                     id="customer-notes"
                     name="customer-notes"
                     rows="3"
+                    ?readonly=${isReadOnly}
                     .value=${this._notes}
                     @input=${(e: Event) => {
                       this._notes = (e.target as HTMLTextAreaElement).value;
@@ -330,6 +542,7 @@ export class MerchelloCustomerEditModalElement extends UmbModalBaseElement<
                   <uui-toggle
                     id="customer-tax-exempt"
                     label="Tax exempt"
+                    ?disabled=${isReadOnly}
                     .checked=${this._taxExempt}
                     @change=${(e: Event) => {
                       this._taxExempt = (e.target as HTMLInputElement).checked;
@@ -339,10 +552,32 @@ export class MerchelloCustomerEditModalElement extends UmbModalBaseElement<
                   <div slot="description" class="hint">Exempt this customer from tax calculation where supported.</div>
                 </uui-form-layout-item>
 
+                ${this._taxExempt
+                  ? html`
+                      <uui-form-layout-item>
+                        <uui-label slot="label" for="customer-tax-exemption-number">Tax exemption certificate / ID</uui-label>
+                        <uui-input
+                          id="customer-tax-exemption-number"
+                          name="customer-tax-exemption-number"
+                          maxlength="100"
+                          ?readonly=${isReadOnly}
+                          .value=${this._taxExemptionNumber}
+                          @input=${(e: Event) => {
+                            this._taxExemptionNumber = (e.target as HTMLInputElement).value;
+                          }}
+                          placeholder="e.g., VAT-123456 or EXEMPT-2026"
+                          label="Tax exemption certificate or ID">
+                        </uui-input>
+                        <div slot="description" class="hint">Optional exemption certificate or resale ID passed to external tax providers and recorded on orders.</div>
+                      </uui-form-layout-item>
+                    `
+                  : nothing}
+
                 <uui-form-layout-item>
                   <uui-label slot="label">Linked member</uui-label>
                   <umb-input-member
                     max="1"
+                    ?readonly=${isReadOnly}
                     .value=${this._memberKey}
                     @change=${this._handleMemberChange}>
                   </umb-input-member>
@@ -352,11 +587,14 @@ export class MerchelloCustomerEditModalElement extends UmbModalBaseElement<
                 <uui-form-layout-item>
                   <uui-label slot="label">Tags</uui-label>
                   <merchello-tag-input
+                    ?disabled=${isReadOnly}
                     .tags=${this._tags}
                     .suggestions=${this._allTags}
                     placeholder="Add tag"
                     @tags-changed=${(e: CustomEvent<{ tags: string[] }>) => {
-                      this._tags = e.detail.tags;
+                      if (!isReadOnly) {
+                        this._tags = e.detail.tags;
+                      }
                     }}>
                   </merchello-tag-input>
                   <div slot="description" class="hint">Used for segmentation and filtering.</div>
@@ -367,6 +605,7 @@ export class MerchelloCustomerEditModalElement extends UmbModalBaseElement<
                   <uui-toggle
                     id="customer-flagged"
                     label="Flagged customer"
+                    ?disabled=${isReadOnly}
                     .checked=${this._isFlagged}
                     @change=${(e: Event) => {
                       this._isFlagged = (e.target as HTMLInputElement).checked;
@@ -381,6 +620,7 @@ export class MerchelloCustomerEditModalElement extends UmbModalBaseElement<
                   <uui-toggle
                     id="customer-marketing"
                     label="Accepts marketing"
+                    ?disabled=${isReadOnly}
                     .checked=${this._acceptsMarketing}
                     @change=${(e: Event) => {
                       this._acceptsMarketing = (e.target as HTMLInputElement).checked;
@@ -397,6 +637,7 @@ export class MerchelloCustomerEditModalElement extends UmbModalBaseElement<
                   <uui-toggle
                     id="customer-account-terms"
                     label="Allow account terms"
+                    ?disabled=${isReadOnly}
                     .checked=${this._hasAccountTerms}
                     @change=${(e: Event) => {
                       this._hasAccountTerms = (e.target as HTMLInputElement).checked;
@@ -418,6 +659,7 @@ export class MerchelloCustomerEditModalElement extends UmbModalBaseElement<
                           type="number"
                           min="1"
                           max="365"
+                          ?readonly=${isReadOnly}
                           .value=${this._paymentTermsDays}
                           @input=${(e: Event) => {
                             this._paymentTermsDays = (e.target as HTMLInputElement).value;
@@ -439,6 +681,7 @@ export class MerchelloCustomerEditModalElement extends UmbModalBaseElement<
                           type="number"
                           min="0"
                           step=${getCurrencyStep()}
+                          ?readonly=${isReadOnly}
                           .value=${this._creditLimit}
                           @input=${(e: Event) => {
                             this._creditLimit = (e.target as HTMLInputElement).value;
@@ -455,61 +698,124 @@ export class MerchelloCustomerEditModalElement extends UmbModalBaseElement<
                   : nothing}
               </uui-box>
 
-              <uui-box headline="Saved addresses">
-                ${this._isLoadingAddresses
-                  ? html`<uui-loader></uui-loader>`
-                  : this._addresses.length === 0
-                    ? html`<p class="hint">No saved addresses recorded for this customer.</p>`
-                    : html`
-                        <div class="address-list">
-                          ${this._addresses.map(
-                            (addr) => html`
-                              <div class="address-card">
-                                <div class="address-card-header">
-                                  <strong>${addr.label || addr.addressTypeLabel || "Address"}</strong>
-                                  ${addr.isDefault ? html`<uui-tag color="positive" look="primary">Default</uui-tag>` : nothing}
-                                </div>
-                                <div class="address-lines">
-                                  ${addr.name ? html`<div>${addr.name}</div>` : nothing}
-                                  ${addr.company ? html`<div>${addr.company}</div>` : nothing}
-                                  ${addr.addressOne ? html`<div>${addr.addressOne}</div>` : nothing}
-                                  ${addr.addressTwo ? html`<div>${addr.addressTwo}</div>` : nothing}
-                                  <div>
-                                    ${[addr.townCity, addr.countyStateCode || addr.countyState, addr.postalCode]
-                                      .filter(Boolean)
-                                      .join(", ")}
-                                  </div>
-                                  ${addr.countryCode || addr.country ? html`<div>${addr.countryCode || addr.country}</div>` : nothing}
-                                  ${addr.phone ? html`<div class="hint">${addr.phone}</div>` : nothing}
-                                </div>
+              ${isEdit
+                ? html`
+                    <uui-box headline="Saved addresses">
+                      ${this._isLoadingAddresses
+                        ? html`<uui-loader></uui-loader>`
+                        : this._addresses.length === 0
+                          ? html`<p class="hint">No saved addresses recorded for this customer.</p>`
+                          : html`
+                              <div class="address-list">
+                                ${this._addresses.map(
+                                  (addr) => html`
+                                    <div class="address-card">
+                                      <div class="address-card-header">
+                                        <strong>${addr.label || addr.addressTypeLabel || "Address"}</strong>
+                                        ${addr.isDefault ? html`<uui-tag color="positive" look="primary">Default</uui-tag>` : nothing}
+                                      </div>
+                                      <div class="address-lines">
+                                        ${addr.name ? html`<div>${addr.name}</div>` : nothing}
+                                        ${addr.company ? html`<div>${addr.company}</div>` : nothing}
+                                        ${addr.addressOne ? html`<div>${addr.addressOne}</div>` : nothing}
+                                        ${addr.addressTwo ? html`<div>${addr.addressTwo}</div>` : nothing}
+                                        <div>
+                                          ${[addr.townCity, addr.regionCode || addr.countyStateCode || addr.countyState, addr.postalCode]
+                                            .filter(Boolean)
+                                            .join(", ")}
+                                        </div>
+                                        ${addr.countryCode || addr.country ? html`<div>${addr.countryCode || addr.country}</div>` : nothing}
+                                        ${addr.phone ? html`<div class="hint">${addr.phone}</div>` : nothing}
+                                      </div>
+                                    </div>
+                                  `
+                                )}
                               </div>
+                            `}
+                    </uui-box>
+                  `
+                : nothing}
+
+              ${hasPrivacyActions
+                ? html`
+                    <uui-box headline="Privacy &amp; Lifecycle">
+                      <p class="hint">
+                        Manage GDPR data subject requests, deduplicate duplicate customer records, or erase personal data while keeping statutory financial totals intact.
+                      </p>
+                      <div class="lifecycle-actions">
+                        ${this._canExportCustomers
+                          ? html`
+                              <uui-button
+                                look="secondary"
+                                label="Export Customer Data (DSAR)"
+                                @click=${this._openDsarModal}>
+                                Export Data (DSAR)
+                              </uui-button>
                             `
-                          )}
-                        </div>
-                      `}
-              </uui-box>
+                          : nothing}
+                        ${this._canWriteCustomers
+                          ? html`
+                              <uui-button
+                                look="secondary"
+                                label="Merge into another customer"
+                                @click=${this._openMergeModal}>
+                                Merge into Another Customer
+                              </uui-button>
+                            `
+                          : nothing}
+                        ${this._canEraseCustomers
+                          ? html`
+                              <uui-button
+                                look="secondary"
+                                color="danger"
+                                label="Anonymize or erase customer PII (GDPR)"
+                                @click=${this._openEraseModal}>
+                                Anonymize / Erase PII (GDPR)
+                              </uui-button>
+                            `
+                          : nothing}
+                        ${this._canEraseCustomers && (customer?.orderCount ?? 0) === 0
+                          ? html`
+                              <uui-button
+                                look="outline"
+                                color="danger"
+                                label="Permanently delete customer"
+                                ?disabled=${this._isDeleting}
+                                @click=${this._handleDeleteCustomer}>
+                                ${this._isDeleting ? "Deleting..." : "Delete Customer"}
+                              </uui-button>
+                            `
+                          : nothing}
+                      </div>
+                    </uui-box>
+                  `
+                : nothing}
             </form>
           </uui-form>
         </div>
 
         <uui-button
           slot="actions"
-          label="Cancel"
+          label=${isReadOnly ? "Close" : "Cancel"}
           look="secondary"
-          ?disabled=${this._isSaving}
+          ?disabled=${this._isSaving || this._isDeleting}
           @click=${this._handleCancel}>
-          Cancel
+          ${isReadOnly ? "Close" : "Cancel"}
         </uui-button>
-        <uui-button
-          slot="actions"
-          label="Save changes"
-          look="primary"
-          color="positive"
-          form=${CUSTOMER_EDIT_FORM_ID}
-          type="submit"
-          ?disabled=${this._isSaving}>
-          ${this._isSaving ? "Saving..." : "Save changes"}
-        </uui-button>
+        ${!isReadOnly
+          ? html`
+              <uui-button
+                slot="actions"
+                label=${isEdit ? "Save changes" : "Create customer"}
+                look="primary"
+                color="positive"
+                form=${CUSTOMER_EDIT_FORM_ID}
+                type="submit"
+                ?disabled=${this._isSaving || this._isDeleting}>
+                ${this._isSaving ? "Saving..." : isEdit ? "Save changes" : "Create customer"}
+              </uui-button>
+            `
+          : nothing}
       </umb-body-layout>
     `;
   }
@@ -607,6 +913,31 @@ export class MerchelloCustomerEditModalElement extends UmbModalBaseElement<
 
     .error-banner uui-icon {
       flex-shrink: 0;
+    }
+
+    .anonymized-banner {
+      display: flex;
+      align-items: flex-start;
+      gap: var(--uui-size-space-2);
+      padding: var(--uui-size-space-3);
+      background: color-mix(in srgb, var(--uui-color-warning) 14%, var(--uui-color-surface));
+      color: var(--uui-color-text);
+      border: 1px solid var(--merchello-color-warning-status-background, #8a6500);
+      border-left: 4px solid var(--merchello-color-warning-status-background, #8a6500);
+      border-radius: var(--uui-border-radius);
+      font-size: var(--uui-type-small-size);
+    }
+
+    .anonymized-banner uui-icon {
+      color: var(--merchello-color-warning-status-background, #8a6500);
+      flex-shrink: 0;
+    }
+
+    .lifecycle-actions {
+      display: flex;
+      flex-wrap: wrap;
+      gap: var(--uui-size-space-2);
+      margin-top: var(--uui-size-space-3);
     }
   `,
   ];

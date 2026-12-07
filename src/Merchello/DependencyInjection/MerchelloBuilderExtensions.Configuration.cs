@@ -1,4 +1,5 @@
 using Merchello.Core.Accounting;
+using Merchello.Core.Authorization.Models;
 using Merchello.Core.Caching.Models;
 using Merchello.Core.Checkout;
 using Merchello.Core.Checkout.Models;
@@ -97,6 +98,8 @@ internal static partial class MerchelloBuilderExtensions
         });
         // Upsell feature settings (suggestions per location, cache duration, event retention)
         builder.Services.Configure<UpsellSettings>(builder.Config.GetSection("Merchello:Upsells"));
+        // Granular RBAC authorization mode & administrator bypass
+        builder.Services.Configure<MerchelloAuthorizationOptions>(builder.Config.GetSection("Merchello:Authorization"));
 
         return builder;
     }

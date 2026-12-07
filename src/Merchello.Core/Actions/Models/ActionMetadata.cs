@@ -56,4 +56,11 @@ public record ActionMetadata
     /// For Sidebar behavior: modal size ("small", "medium", "large").
     /// </summary>
     public string SidebarSize { get; init; } = "medium";
+
+    /// <summary>
+    /// Optional Merchello granular permission verb required to view and execute this action
+    /// (for example <c>MerchelloPermissions.Customers.Export</c>).
+    /// When <see langword="null"/>, a safe default permission is derived from <see cref="Category"/> and <see cref="Behavior"/>.
+    /// </summary>
+    public string? RequiredPermission { get; init; }
 }

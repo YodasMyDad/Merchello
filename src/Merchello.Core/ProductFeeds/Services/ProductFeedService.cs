@@ -1,8 +1,6 @@
 using System.Security.Cryptography;
-using System.Globalization;
 using System.Text;
 using System.Text.Json;
-using System.Xml.Linq;
 using Merchello.Core.Caching.Services.Interfaces;
 using Merchello.Core.Data;
 using Merchello.Core.ProductFeeds.Dtos;
@@ -12,7 +10,9 @@ using Merchello.Core.ProductFeeds.Services.Interfaces;
 using Merchello.Core.Shared.Extensions;
 using Merchello.Core.Shared.Models;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Options;
 using Umbraco.Cms.Persistence.EFCore.Scoping;
 
 namespace Merchello.Core.ProductFeeds.Services;
@@ -25,7 +25,10 @@ public class ProductFeedService(
     IGooglePromotionFeedGenerator promotionFeedGenerator,
     IProductFeedResolverRegistry resolverRegistry,
     ICacheService cacheService,
-    ILogger<ProductFeedService> logger) : IProductFeedService
+    ILogger<ProductFeedService> logger,
+    IOpenAiProductFeedGenerator? openAiProductFeedGenerator = null,
+    IOptions<ProductFeedSettings>? productFeedSettings = null,
+    IHostEnvironment? hostEnvironment = null) : IProductFeedService
 {
     private const string FeedCacheTagPrefix = "merchello:product-feeds:";
     private const string FeedCacheKeyPrefix = "merchello:product-feeds:";
@@ -38,8 +41,7 @@ public class ProductFeedService(
     private const int FeedSlugCreateMaxAttempts = 10;
     private const long MaxInlineDbFallbackBytes = 1024 * 1024; // 1 MB cap for inline DB fallback snapshots
 
-    internal string FeedArtifactDirectory { get; set; } = Path.Combine(Path.GetTempPath(), "merchello", "product-feeds");
-
+    private static readonly TimeSpan SupersededArtifactRetention = TimeSpan.FromMinutes(5);
     private static readonly char[] SlugPrefixAlphabet = "abcdefghijklmnopqrstuvwxyz0123456789".ToCharArray();
 
     private static readonly JsonSerializerOptions JsonOptions = new()
@@ -48,35 +50,32 @@ public class ProductFeedService(
         WriteIndented = false
     };
 
-    private static readonly HashSet<string> AllowedCustomAttributes = new(StringComparer.OrdinalIgnoreCase)
+    private string? _feedArtifactDirectoryOverride;
+
+    internal string FeedArtifactDirectory
     {
-        "age_group",
-        "adult",
-        "gender",
-        "pattern",
-        "size_type",
-        "size_system",
-        "lifestyle_image_link",
-        "additional_image_link",
-        "availability_date",
-        "expiration_date",
-        "sale_price_effective_date",
-        "unit_pricing_measure",
-        "unit_pricing_base_measure",
-        "multipack",
-        "is_bundle",
-        "energy_efficiency_class",
-        "min_energy_efficiency_class",
-        "max_energy_efficiency_class",
-        "material",
-        "color",
-        "shipping_label",
-        "ads_redirect",
-        "mobile_link",
-        "product_detail",
-        "product_highlight",
-        "native_commerce"
-    };
+        get => _feedArtifactDirectoryOverride ?? ResolveConfiguredArtifactDirectory();
+        set => _feedArtifactDirectoryOverride = value;
+    }
+
+    private string ResolveConfiguredArtifactDirectory()
+    {
+        var configured = productFeedSettings?.Value.ArtifactStoragePath;
+        if (!string.IsNullOrWhiteSpace(configured))
+        {
+            if (Path.IsPathRooted(configured))
+            {
+                return configured;
+            }
+
+            if (!string.IsNullOrWhiteSpace(hostEnvironment?.ContentRootPath))
+            {
+                return Path.Combine(hostEnvironment.ContentRootPath, configured);
+            }
+        }
+
+        return Path.Combine(Path.GetTempPath(), "merchello", "product-feeds");
+    }
 
     public async Task<List<ProductFeedListItemDto>> GetFeedsAsync(CancellationToken cancellationToken = default)
     {
@@ -91,32 +90,52 @@ public class ProductFeedService(
                     x.Name,
                     x.Slug,
                     x.IsEnabled,
+                    x.Channel,
+                    x.Format,
                     x.CountryCode,
                     x.CurrencyCode,
                     x.LanguageCode,
                     x.IncludeTaxInPrice,
                     x.LastGeneratedUtc,
-                    HasProductSnapshot = x.LastSuccessfulProductFeedXml != null && x.LastSuccessfulProductFeedXml != "",
-                    HasPromotionsSnapshot = x.LastSuccessfulPromotionsFeedXml != null && x.LastSuccessfulPromotionsFeedXml != "",
+                    HasDbProductSnapshot = x.LastSuccessfulProductFeedXml != null && x.LastSuccessfulProductFeedXml != "",
+                    HasDbPromotionsSnapshot = x.LastSuccessfulPromotionsFeedXml != null && x.LastSuccessfulPromotionsFeedXml != "",
                     x.LastGenerationError
                 })
                 .ToListAsync(cancellationToken));
         scope.Complete();
 
-        return feeds.Select(feed => new ProductFeedListItemDto
+        return feeds.Select(feed =>
         {
-            Id = feed.Id,
-            Name = feed.Name,
-            Slug = feed.Slug,
-            IsEnabled = feed.IsEnabled,
-            CountryCode = feed.CountryCode,
-            CurrencyCode = feed.CurrencyCode,
-            LanguageCode = feed.LanguageCode,
-            IncludeTaxInPrice = ResolveIncludeTaxInPrice(feed.CountryCode, feed.IncludeTaxInPrice),
-            LastGeneratedUtc = feed.LastGeneratedUtc,
-            HasProductSnapshot = feed.HasProductSnapshot,
-            HasPromotionsSnapshot = feed.HasPromotionsSnapshot,
-            LastGenerationError = feed.LastGenerationError
+            var channel = ProductFeedChannelCatalog.NormalizeChannel(feed.Channel);
+            var format = ProductFeedChannelCatalog.NormalizeFormat(channel, feed.Format);
+            var channelDesc = ProductFeedChannelCatalog.GetChannel(channel);
+            var formatDesc = ProductFeedChannelCatalog.GetFormatDescriptor(channel, format);
+            var hasProductSnapshot = feed.HasDbProductSnapshot ||
+                                     FindLatestArtifactFile(feed.Id, "products", formatDesc.Extension) != null;
+            var hasPromotionsSnapshot = channelDesc?.SupportsPromotions == true &&
+                                        (feed.HasDbPromotionsSnapshot || FindLatestArtifactFile(feed.Id, "promotions", "xml") != null);
+
+            return new ProductFeedListItemDto
+            {
+                Id = feed.Id,
+                Name = feed.Name,
+                Slug = feed.Slug,
+                IsEnabled = feed.IsEnabled,
+                Channel = channel,
+                ChannelLabel = channelDesc?.DisplayName ?? channel,
+                Format = format,
+                FormatLabel = formatDesc.DisplayName,
+                SupportsPromotions = channelDesc?.SupportsPromotions ?? false,
+                EndpointPath = ProductFeedChannelCatalog.BuildEndpointPath(feed.Slug, channel, format),
+                CountryCode = feed.CountryCode,
+                CurrencyCode = feed.CurrencyCode,
+                LanguageCode = feed.LanguageCode,
+                IncludeTaxInPrice = ResolveIncludeTaxInPrice(feed.CountryCode, feed.IncludeTaxInPrice),
+                LastGeneratedUtc = feed.LastGeneratedUtc,
+                HasProductSnapshot = hasProductSnapshot,
+                HasPromotionsSnapshot = hasPromotionsSnapshot,
+                LastGenerationError = feed.LastGenerationError
+            };
         }).ToList();
     }
 
@@ -136,7 +155,10 @@ public class ProductFeedService(
     {
         var result = new CrudResult<ProductFeedDetailDto>();
 
-        if (!ValidateFeedRequest(request.Name, request.CountryCode, request.CurrencyCode, request.LanguageCode, result))
+        var channel = ProductFeedChannelCatalog.NormalizeChannel(request.Channel);
+        var format = ProductFeedChannelCatalog.NormalizeFormat(channel, request.Format);
+
+        if (!ValidateFeedRequest(request.Name, channel, format, request.CountryCode, request.CurrencyCode, request.LanguageCode, request.Options, result))
         {
             return result;
         }
@@ -148,11 +170,14 @@ public class ProductFeedService(
             return result;
         }
 
-        var normalizedCustomFields = NormalizeAndValidateCustomFields(request.CustomFields ?? [], result);
+        var allowArbitraryOpenAi = request.Options?.OpenAi?.AllowCustomAttributes ?? true;
+        var normalizedCustomFields = NormalizeAndValidateCustomFields(channel, request.CustomFields ?? [], allowArbitraryOpenAi, result);
         if (!result.Success)
         {
             return result;
         }
+
+        var mappedOptions = MapOptions(request.Options, channel);
 
         using var scope = efCoreScopeProvider.CreateScope();
         var created = await scope.ExecuteWithContextAsync(async db =>
@@ -170,14 +195,21 @@ public class ProductFeedService(
                 request.CountryCode.Trim().ToUpperInvariant(),
                 request.CurrencyCode.Trim().ToUpperInvariant(),
                 request.LanguageCode.Trim().ToLowerInvariant(),
-                request.IncludeTaxInPrice ?? GetDefaultIncludeTaxInPrice(request.CountryCode));
+                request.IncludeTaxInPrice ?? GetDefaultIncludeTaxInPrice(request.CountryCode),
+                channel,
+                format);
 
             entity.IsEnabled = request.IsEnabled;
             entity.FilterConfigJson = JsonSerializer.Serialize(MapFilterConfig(request.FilterConfig), JsonOptions);
             entity.CustomLabelsJson = JsonSerializer.Serialize(MapCustomLabels(request.CustomLabels ?? []), JsonOptions);
             entity.CustomFieldsJson = JsonSerializer.Serialize(MapCustomFields(normalizedCustomFields), JsonOptions);
-            entity.ManualPromotionsJson = JsonSerializer.Serialize(MapManualPromotions(request.ManualPromotions ?? []), JsonOptions);
-            entity.AutoDiscountConfigJson = JsonSerializer.Serialize(MapAutoDiscountConfig(request.AutoDiscountConfig), JsonOptions);
+            entity.ManualPromotionsJson = JsonSerializer.Serialize(
+                channel == Constants.ProductFeedChannels.GoogleShopping ? MapManualPromotions(request.ManualPromotions ?? []) : [],
+                JsonOptions);
+            entity.AutoDiscountConfigJson = JsonSerializer.Serialize(
+                channel == Constants.ProductFeedChannels.GoogleShopping ? MapAutoDiscountConfig(request.AutoDiscountConfig) : new ProductFeedAutoDiscountConfig(),
+                JsonOptions);
+            entity.OptionsJson = JsonSerializer.Serialize(mappedOptions, JsonOptions);
 
             db.Set<ProductFeed>().Add(entity);
             await db.SaveChangesAsync(cancellationToken);
@@ -200,16 +232,44 @@ public class ProductFeedService(
     {
         var result = new CrudResult<ProductFeedDetailDto>();
 
-        if (!ValidateFeedRequest(request.Name, request.CountryCode, request.CurrencyCode, request.LanguageCode, result))
+        using var readScope = efCoreScopeProvider.CreateScope();
+        var existingChannelFormat = await readScope.ExecuteWithContextAsync(async db =>
+            await db.Set<ProductFeed>()
+                .AsNoTracking()
+                .Where(x => x.Id == id)
+                .Select(x => new { x.Channel, x.Format })
+                .FirstOrDefaultAsync(cancellationToken));
+        readScope.Complete();
+
+        if (existingChannelFormat == null)
+        {
+            result.AddErrorMessage("Feed not found.");
+            return result;
+        }
+
+        var channel = ProductFeedChannelCatalog.NormalizeChannel(
+            string.IsNullOrWhiteSpace(request.Channel) ? existingChannelFormat.Channel : request.Channel);
+        var format = ProductFeedChannelCatalog.NormalizeFormat(
+            channel,
+            string.IsNullOrWhiteSpace(request.Format)
+                ? (string.Equals(channel, existingChannelFormat.Channel, StringComparison.OrdinalIgnoreCase)
+                    ? existingChannelFormat.Format
+                    : null)
+                : request.Format);
+
+        if (!ValidateFeedRequest(request.Name, channel, format, request.CountryCode, request.CurrencyCode, request.LanguageCode, request.Options, result))
         {
             return result;
         }
 
-        var normalizedCustomFields = NormalizeAndValidateCustomFields(request.CustomFields ?? [], result);
+        var allowArbitraryOpenAi = request.Options?.OpenAi?.AllowCustomAttributes ?? true;
+        var normalizedCustomFields = NormalizeAndValidateCustomFields(channel, request.CustomFields ?? [], allowArbitraryOpenAi, result);
         if (!result.Success)
         {
             return result;
         }
+
+        var mappedOptions = MapOptions(request.Options, channel);
 
         using var scope = efCoreScopeProvider.CreateScope();
         var updated = await scope.ExecuteWithContextAsync(async db =>
@@ -240,9 +300,15 @@ public class ProductFeedService(
                 return (ProductFeed?)null;
             }
 
+            var formatOrChannelChanged =
+                !string.Equals(entity.Channel, channel, StringComparison.OrdinalIgnoreCase) ||
+                !string.Equals(entity.Format, format, StringComparison.OrdinalIgnoreCase);
+
             entity.Name = request.Name.Trim();
             entity.Slug = slug;
             entity.IsEnabled = request.IsEnabled;
+            entity.Channel = channel;
+            entity.Format = format;
             entity.CountryCode = request.CountryCode.Trim().ToUpperInvariant();
             entity.CurrencyCode = request.CurrencyCode.Trim().ToUpperInvariant();
             entity.LanguageCode = request.LanguageCode.Trim().ToLowerInvariant();
@@ -252,8 +318,21 @@ public class ProductFeedService(
             entity.FilterConfigJson = JsonSerializer.Serialize(MapFilterConfig(request.FilterConfig), JsonOptions);
             entity.CustomLabelsJson = JsonSerializer.Serialize(MapCustomLabels(request.CustomLabels ?? []), JsonOptions);
             entity.CustomFieldsJson = JsonSerializer.Serialize(MapCustomFields(normalizedCustomFields), JsonOptions);
-            entity.ManualPromotionsJson = JsonSerializer.Serialize(MapManualPromotions(request.ManualPromotions ?? []), JsonOptions);
-            entity.AutoDiscountConfigJson = JsonSerializer.Serialize(MapAutoDiscountConfig(request.AutoDiscountConfig), JsonOptions);
+            entity.ManualPromotionsJson = JsonSerializer.Serialize(
+                channel == Constants.ProductFeedChannels.GoogleShopping ? MapManualPromotions(request.ManualPromotions ?? []) : [],
+                JsonOptions);
+            entity.AutoDiscountConfigJson = JsonSerializer.Serialize(
+                channel == Constants.ProductFeedChannels.GoogleShopping ? MapAutoDiscountConfig(request.AutoDiscountConfig) : new ProductFeedAutoDiscountConfig(),
+                JsonOptions);
+            entity.OptionsJson = JsonSerializer.Serialize(mappedOptions, JsonOptions);
+
+            if (formatOrChannelChanged)
+            {
+                // Invalidate stale snapshots of the old channel/format so fallback never serves mismatched syntax.
+                entity.LastSuccessfulProductFeedXml = null;
+                entity.LastSuccessfulPromotionsFeedXml = null;
+            }
+
             entity.DateUpdated = DateTime.UtcNow;
 
             await db.SaveChangesAsync(cancellationToken);
@@ -300,8 +379,7 @@ public class ProductFeedService(
 
         await InvalidateFeedCacheAsync(id, cancellationToken);
         await InvalidateAutoDiscountMerchantIdsCacheAsync(cancellationToken);
-        CleanupFeedArtifacts(id, "products", keepFilePath: null);
-        CleanupFeedArtifacts(id, "promotions", keepFilePath: null);
+        CleanupAllFeedArtifacts(id);
         result.ResultObject = true;
         return result;
     }
@@ -323,16 +401,24 @@ public class ProductFeedService(
             return null;
         }
 
+        var channel = ProductFeedChannelCatalog.NormalizeChannel(feed.Channel);
+        var supportsPromotions = ProductFeedChannelCatalog.GetChannel(channel)?.SupportsPromotions == true;
+
         try
         {
             var (productResult, productsFilePath, productFileBytes) = await GenerateProductsArtifactAsync(feed, cancellationToken);
-            var promotionResult = await promotionFeedGenerator.GenerateAsync(feed, productResult, cancellationToken);
-            if (!string.IsNullOrWhiteSpace(promotionResult.Xml))
+            ProductPromotionFeedGenerationResult? promotionResult = null;
+
+            if (supportsPromotions)
             {
-                await WriteTextArtifactAtomicallyAsync(feed.Id, "promotions", promotionResult.Xml, cancellationToken);
+                promotionResult = await promotionFeedGenerator.GenerateAsync(feed, productResult, cancellationToken);
+                if (!string.IsNullOrWhiteSpace(promotionResult.Xml))
+                {
+                    await WriteTextArtifactAtomicallyAsync(feed.Id, "promotions", "xml", promotionResult.Xml, cancellationToken);
+                }
             }
 
-            var inlineProductXml = productFileBytes <= MaxInlineDbFallbackBytes
+            var inlineProductContent = productFileBytes <= MaxInlineDbFallbackBytes
                 ? await File.ReadAllTextAsync(productsFilePath, Encoding.UTF8, cancellationToken)
                 : null;
             var generatedAtUtc = DateTime.UtcNow;
@@ -347,12 +433,12 @@ public class ProductFeedService(
                         return false;
                     }
 
-                    if (inlineProductXml != null)
+                    if (inlineProductContent != null)
                     {
-                        tracked.LastSuccessfulProductFeedXml = inlineProductXml;
+                        tracked.LastSuccessfulProductFeedXml = inlineProductContent;
                     }
 
-                    tracked.LastSuccessfulPromotionsFeedXml = promotionResult.Xml;
+                    tracked.LastSuccessfulPromotionsFeedXml = promotionResult?.Xml;
                     tracked.LastGeneratedUtc = generatedAtUtc;
                     tracked.LastGenerationError = null;
                     tracked.DateUpdated = generatedAtUtc;
@@ -364,14 +450,18 @@ public class ProductFeedService(
 
             await InvalidateFeedCacheAsync(feed.Id, cancellationToken);
 
+            var allWarnings = promotionResult != null
+                ? new List<string>([.. productResult.Warnings, .. promotionResult.Warnings])
+                : productResult.Warnings;
+
             return new ProductFeedRebuildResultDto
             {
                 Success = true,
                 GeneratedAtUtc = generatedAtUtc,
                 ProductItemCount = productResult.ItemCount,
-                PromotionCount = promotionResult.PromotionCount,
-                WarningCount = productResult.Warnings.Count + promotionResult.Warnings.Count,
-                Warnings = [.. productResult.Warnings, .. promotionResult.Warnings]
+                PromotionCount = promotionResult?.PromotionCount ?? 0,
+                WarningCount = allWarnings.Count,
+                Warnings = allWarnings
             };
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
@@ -411,16 +501,23 @@ public class ProductFeedService(
             return null;
         }
 
+        var channel = ProductFeedChannelCatalog.NormalizeChannel(feed.Channel);
+        var supportsPromotions = ProductFeedChannelCatalog.GetChannel(channel)?.SupportsPromotions == true;
+
         try
         {
-            var productResult = await productFeedGenerator.GenerateAsync(feed, cancellationToken);
-            var promotionResult = await promotionFeedGenerator.GenerateAsync(feed, productResult, cancellationToken);
+            var productResult = await GenerateInMemoryAsync(feed, cancellationToken);
+            ProductPromotionFeedGenerationResult? promotionResult = supportsPromotions
+                ? await promotionFeedGenerator.GenerateAsync(feed, productResult, cancellationToken)
+                : null;
 
             return new ProductFeedPreviewDto
             {
                 ProductItemCount = productResult.ItemCount,
-                PromotionCount = promotionResult.PromotionCount,
-                Warnings = [.. productResult.Warnings, .. promotionResult.Warnings],
+                PromotionCount = promotionResult?.PromotionCount ?? 0,
+                Warnings = promotionResult != null
+                    ? [.. productResult.Warnings, .. promotionResult.Warnings]
+                    : productResult.Warnings,
                 SampleProductIds = productResult.Items
                     .Take(25)
                     .Select(x => x.ProductId.ToString())
@@ -460,6 +557,10 @@ public class ProductFeedService(
             return null;
         }
 
+        var channel = ProductFeedChannelCatalog.NormalizeChannel(feed.Channel);
+        var format = ProductFeedChannelCatalog.NormalizeFormat(channel, feed.Format);
+        var supportsPromotions = ProductFeedChannelCatalog.GetChannel(channel)?.SupportsPromotions == true;
+
         var maxIssues = Math.Clamp(request.MaxIssues ?? 200, 1, 1000);
         var requestedPreviewProductIds = (request.PreviewProductIds ?? [])
             .Where(x => x != Guid.Empty)
@@ -470,176 +571,25 @@ public class ProductFeedService(
 
         try
         {
-            var productResult = await productFeedGenerator.GenerateAsync(feed, cancellationToken);
-            var promotionResult = await promotionFeedGenerator.GenerateAsync(feed, productResult, cancellationToken);
+            var productResult = await GenerateInMemoryAsync(feed, cancellationToken);
+            ProductPromotionFeedGenerationResult? promotionResult = supportsPromotions
+                ? await promotionFeedGenerator.GenerateAsync(feed, productResult, cancellationToken)
+                : null;
 
-            var warnings = new List<string>();
-            warnings.AddRange(productResult.Warnings);
-            warnings.AddRange(promotionResult.Warnings);
-
-            var expectedByCountry = GetDefaultIncludeTaxInPrice(feed.CountryCode);
-            var actualTaxMode = ResolveIncludeTaxInPrice(feed.CountryCode, feed.IncludeTaxInPrice);
-            if (actualTaxMode != expectedByCountry)
-            {
-                warnings.Add(
-                    $"Tax mode differs from Google default for {feed.CountryCode}. " +
-                    $"Expected {(expectedByCountry ? "tax-inclusive" : "tax-exclusive")} " +
-                    $"but feed is set to {(actualTaxMode ? "tax-inclusive" : "tax-exclusive")}.");
-            }
-
-            var autoDiscountConfig = Deserialize(feed.AutoDiscountConfigJson, new ProductFeedAutoDiscountConfig());
-
-            var issues = new List<ProductFeedValidationIssueDto>();
-            XNamespace g = "http://base.google.com/ns/1.0";
-            var items = ParseItems(productResult.Xml);
-
-            foreach (var item in items)
-            {
-                if (issues.Count >= maxIssues)
-                {
-                    break;
-                }
-
-                var productId = GetElementValue(item, g, "id");
-                var productName = GetElementValue(item, g, "title");
-
-                ValidateRequiredField(item, g, "id", productId, productName, issues, maxIssues);
-                ValidateRequiredField(item, g, "title", productId, productName, issues, maxIssues);
-                ValidateRequiredField(item, g, "description", productId, productName, issues, maxIssues);
-                ValidateRequiredField(item, g, "link", productId, productName, issues, maxIssues);
-                ValidateRequiredField(item, g, "image_link", productId, productName, issues, maxIssues);
-                ValidateRequiredField(item, g, "availability", productId, productName, issues, maxIssues);
-                ValidateRequiredField(item, g, "price", productId, productName, issues, maxIssues);
-
-                var availability = GetElementValue(item, g, "availability");
-                if (!string.IsNullOrWhiteSpace(availability) &&
-                    availability is not ("in_stock" or "out_of_stock" or "preorder" or "backorder"))
-                {
-                    AddIssue(
-                        issues,
-                        maxIssues,
-                        severity: "error",
-                        code: "invalid_availability",
-                        message: $"Unsupported availability value '{availability}'.",
-                        productId: productId,
-                        productName: productName,
-                        field: "availability");
-                }
-
-                var price = GetElementValue(item, g, "price");
-                if (!string.IsNullOrWhiteSpace(price) && !IsValidPrice(price))
-                {
-                    AddIssue(
-                        issues,
-                        maxIssues,
-                        severity: "error",
-                        code: "invalid_price_format",
-                        message: $"Price '{price}' does not match '<amount> <ISO currency>' format.",
-                        productId: productId,
-                        productName: productName,
-                        field: "price");
-                }
-
-                ValidateAbsoluteHttpUrl(item, g, "link", productId, productName, issues, maxIssues);
-                ValidateAbsoluteHttpUrl(item, g, "image_link", productId, productName, issues, maxIssues);
-
-                var gtin = GetElementValue(item, g, "gtin");
-                var mpn = GetElementValue(item, g, "mpn");
-                var identifierExists = GetElementValue(item, g, "identifier_exists");
-                if (string.IsNullOrWhiteSpace(gtin) &&
-                    string.IsNullOrWhiteSpace(mpn) &&
-                    !string.Equals(identifierExists, "no", StringComparison.OrdinalIgnoreCase))
-                {
-                    AddIssue(
-                        issues,
-                        maxIssues,
-                        severity: "warning",
-                        code: "identifier_exists_expected_no",
-                        message: "identifier_exists should be 'no' when both gtin and mpn are missing.",
-                        productId: productId,
-                        productName: productName,
-                        field: "identifier_exists");
-                }
-
-                if (autoDiscountConfig.IsEnabled)
-                {
-                    var hasCogs = !string.IsNullOrWhiteSpace(GetElementValue(item, g, "cost_of_goods_sold"));
-                    var hasMinPrice = !string.IsNullOrWhiteSpace(GetElementValue(item, g, "auto_pricing_min_price"));
-
-                    if (!hasCogs)
-                    {
-                        AddIssue(
-                            issues,
-                            maxIssues,
-                            severity: "warning",
-                            code: "missing_cost_of_goods_sold",
-                            message: "Auto discounts enabled but product is missing cost of goods (COGS). Set CostOfGoods on the product to enable automatic pricing.",
-                            productId: productId,
-                            productName: productName,
-                            field: "cost_of_goods_sold");
-                    }
-                    else if (!hasMinPrice)
-                    {
-                        AddIssue(
-                            issues,
-                            maxIssues,
-                            severity: "warning",
-                            code: "cogs_outside_range",
-                            message: "COGS is outside the 5%-95% of price range required by Google for automatic discounts.",
-                            productId: productId,
-                            productName: productName,
-                            field: "auto_pricing_min_price");
-                    }
-                }
-            }
-
-            var itemsById = items
-                .Select(item =>
-                {
-                    var idValue = GetElementValue(item, g, "id");
-                    return new { Item = item, Id = idValue };
-                })
-                .Where(x => !string.IsNullOrWhiteSpace(x.Id))
-                .GroupBy(x => x.Id!, StringComparer.OrdinalIgnoreCase)
-                .ToDictionary(x => x.Key, x => x.First().Item, StringComparer.OrdinalIgnoreCase);
-
-            var previews = new List<ProductFeedValidationProductPreviewDto>();
-            var missingRequested = new List<string>();
-            foreach (var requestedId in requestedPreviewProductIds)
-            {
-                if (!itemsById.TryGetValue(requestedId, out var item))
-                {
-                    missingRequested.Add(requestedId);
-                    continue;
-                }
-
-                previews.Add(MapProductPreview(requestedId, item, g));
-            }
-
-            var warningIssueCount = issues.Count(x => string.Equals(x.Severity, "warning", StringComparison.OrdinalIgnoreCase));
-            var errorIssueCount = issues.Count(x => string.Equals(x.Severity, "error", StringComparison.OrdinalIgnoreCase));
-
-            return new ProductFeedValidationDto
-            {
-                ProductItemCount = productResult.ItemCount,
-                PromotionCount = promotionResult.PromotionCount,
-                WarningCount = warnings.Count + warningIssueCount,
-                ErrorCount = errorIssueCount,
-                Warnings = warnings,
-                Issues = issues,
-                SampleProductIds = productResult.Items
-                    .Take(25)
-                    .Select(x => x.ProductId.ToString())
-                    .ToList(),
-                ProductPreviews = previews,
-                MissingRequestedProductIds = missingRequested
-            };
+            return ProductFeedValidator.Validate(
+                feed,
+                productResult,
+                promotionResult,
+                requestedPreviewProductIds,
+                maxIssues);
         }
         catch (Exception ex)
         {
             logger.LogError(ex, "Product feed validation failed for feed {FeedId}", id);
             return new ProductFeedValidationDto
             {
+                Channel = channel,
+                Format = format,
                 ProductItemCount = 0,
                 PromotionCount = 0,
                 WarningCount = 0,
@@ -658,7 +608,10 @@ public class ProductFeedService(
         }
     }
 
-    public async Task<string?> GetProductsXmlFilePathAsync(string slug, CancellationToken cancellationToken = default)
+    public async Task<ProductFeedFileResult?> GetFeedFileAsync(
+        string slug,
+        string expectedFormat,
+        CancellationToken cancellationToken = default)
     {
         var feed = await GetFeedBySlugAsync(slug, cancellationToken);
         if (feed == null || !feed.IsEnabled)
@@ -666,7 +619,17 @@ public class ProductFeedService(
             return null;
         }
 
-        var cacheKey = BuildCacheKey(feed.Id, "products-file");
+        var channel = ProductFeedChannelCatalog.NormalizeChannel(feed.Channel);
+        var configuredFormat = ProductFeedChannelCatalog.NormalizeFormat(channel, feed.Format);
+        var requestedFormat = ProductFeedChannelCatalog.NormalizeFormat(channel, expectedFormat);
+
+        if (!string.Equals(configuredFormat, requestedFormat, StringComparison.OrdinalIgnoreCase))
+        {
+            return null;
+        }
+
+        var formatDesc = ProductFeedChannelCatalog.GetFormatDescriptor(channel, configuredFormat);
+        var cacheKey = BuildCacheKey(feed.Id, $"products-file:{formatDesc.Extension}");
         var cacheTag = BuildCacheTag(feed.Id);
 
         var filePath = await cacheService.GetOrCreateAsync<string?>(
@@ -676,21 +639,42 @@ public class ProductFeedService(
             tags: [cacheTag],
             cancellationToken: cancellationToken);
 
-        if (!string.IsNullOrWhiteSpace(filePath) && File.Exists(filePath))
+        if (string.IsNullOrWhiteSpace(filePath) || !File.Exists(filePath))
         {
-            return filePath;
+            await cacheService.RemoveAsync(cacheKey, cancellationToken);
+            filePath = await GenerateProductsFileWithFallbackAsync(feed.Id, cancellationToken);
         }
 
-        // File was purged externally (e.g., temp directory cleanup); regenerate once
-        await cacheService.RemoveAsync(cacheKey, cancellationToken);
-        filePath = await GenerateProductsFileWithFallbackAsync(feed.Id, cancellationToken);
-        return !string.IsNullOrWhiteSpace(filePath) && File.Exists(filePath) ? filePath : null;
+        if (string.IsNullOrWhiteSpace(filePath) || !File.Exists(filePath))
+        {
+            return null;
+        }
+
+        return new ProductFeedFileResult
+        {
+            FilePath = filePath,
+            ContentType = formatDesc.ContentType,
+            FileExtension = formatDesc.Extension,
+            FileName = $"{feed.Slug}.{formatDesc.Extension}"
+        };
+    }
+
+    public async Task<string?> GetProductsXmlFilePathAsync(string slug, CancellationToken cancellationToken = default)
+    {
+        var file = await GetFeedFileAsync(slug, Constants.ProductFeedFormats.Xml, cancellationToken);
+        return file?.FilePath;
     }
 
     public async Task<string?> GetPromotionsXmlFilePathAsync(string slug, CancellationToken cancellationToken = default)
     {
         var feed = await GetFeedBySlugAsync(slug, cancellationToken);
         if (feed == null || !feed.IsEnabled)
+        {
+            return null;
+        }
+
+        var channel = ProductFeedChannelCatalog.NormalizeChannel(feed.Channel);
+        if (ProductFeedChannelCatalog.GetChannel(channel)?.SupportsPromotions != true)
         {
             return null;
         }
@@ -754,10 +738,55 @@ public class ProductFeedService(
                 ArgsHelpText = (r as IProductFeedResolverMetadata)?.ArgsHelpText,
                 ArgsExampleJson = (r as IProductFeedResolverMetadata)?.ArgsExampleJson
             })
-            .OrderBy(r => r.Alias)
+            .OrderBy(r => r.Alias, StringComparer.OrdinalIgnoreCase)
             .ToList();
 
         return Task.FromResult(resolvers);
+    }
+
+    public async Task<ProductFeedMetadataDto> GetMetadataAsync(CancellationToken cancellationToken = default)
+    {
+        var resolvers = await GetResolversAsync(cancellationToken);
+        return new ProductFeedMetadataDto
+        {
+            Channels = [.. ProductFeedChannelCatalog.GetChannels()],
+            Resolvers = resolvers
+        };
+    }
+
+    private async Task<ProductFeedGenerationResult> GenerateInMemoryAsync(ProductFeed feed, CancellationToken cancellationToken)
+    {
+        var channel = ProductFeedChannelCatalog.NormalizeChannel(feed.Channel);
+        if (channel == Constants.ProductFeedChannels.OpenAi)
+        {
+            if (openAiProductFeedGenerator == null)
+            {
+                throw new InvalidOperationException("OpenAI product feed generator is not registered.");
+            }
+
+            return await openAiProductFeedGenerator.GenerateAsync(feed, cancellationToken);
+        }
+
+        return await productFeedGenerator.GenerateAsync(feed, cancellationToken);
+    }
+
+    private async Task<ProductFeedGenerationResult> GenerateToStreamAsync(
+        ProductFeed feed,
+        Stream outputStream,
+        CancellationToken cancellationToken)
+    {
+        var channel = ProductFeedChannelCatalog.NormalizeChannel(feed.Channel);
+        if (channel == Constants.ProductFeedChannels.OpenAi)
+        {
+            if (openAiProductFeedGenerator == null)
+            {
+                throw new InvalidOperationException("OpenAI product feed generator is not registered.");
+            }
+
+            return await openAiProductFeedGenerator.GenerateToStreamAsync(feed, outputStream, cancellationToken);
+        }
+
+        return await productFeedGenerator.GenerateToStreamAsync(feed, outputStream, cancellationToken);
     }
 
     private async Task<string?> GenerateProductsFileWithFallbackAsync(Guid feedId, CancellationToken cancellationToken)
@@ -777,10 +806,12 @@ public class ProductFeedService(
             return null;
         }
 
+        var formatDesc = ProductFeedChannelCatalog.GetFormatDescriptor(feed.Channel, feed.Format);
+
         try
         {
             var (_, filePath, fileBytes) = await GenerateProductsArtifactAsync(feed, cancellationToken);
-            var inlineProductXml = fileBytes <= MaxInlineDbFallbackBytes
+            var inlineContent = fileBytes <= MaxInlineDbFallbackBytes
                 ? await File.ReadAllTextAsync(filePath, Encoding.UTF8, cancellationToken)
                 : null;
             var generatedAtUtc = DateTime.UtcNow;
@@ -795,9 +826,9 @@ public class ProductFeedService(
                         return false;
                     }
 
-                    if (inlineProductXml != null)
+                    if (inlineContent != null)
                     {
-                        tracked.LastSuccessfulProductFeedXml = inlineProductXml;
+                        tracked.LastSuccessfulProductFeedXml = inlineContent;
                     }
 
                     tracked.LastGeneratedUtc = generatedAtUtc;
@@ -820,7 +851,7 @@ public class ProductFeedService(
             logger.LogError(ex, "Product feed generation failed for feed {FeedId}", feedId);
             await PersistGenerationErrorAsync(feedId, TruncateError(ex.Message));
 
-            var latestFile = FindLatestArtifactFile(feedId, "products");
+            var latestFile = FindLatestArtifactFile(feedId, "products", formatDesc.Extension);
             if (latestFile != null)
             {
                 return latestFile;
@@ -828,7 +859,7 @@ public class ProductFeedService(
 
             if (!string.IsNullOrWhiteSpace(feed.LastSuccessfulProductFeedXml))
             {
-                return await WriteTextArtifactAtomicallyAsync(feedId, "products", feed.LastSuccessfulProductFeedXml, CancellationToken.None);
+                return await WriteTextArtifactAtomicallyAsync(feedId, "products", formatDesc.Extension, feed.LastSuccessfulProductFeedXml, CancellationToken.None);
             }
 
             return null;
@@ -857,7 +888,7 @@ public class ProductFeedService(
             var (productResult, productsFilePath, productFileBytes) = await GenerateProductsArtifactAsync(feed, cancellationToken);
             var promotionResult = await promotionFeedGenerator.GenerateAsync(feed, productResult, cancellationToken);
             var promotionsFilePath = !string.IsNullOrWhiteSpace(promotionResult.Xml)
-                ? await WriteTextArtifactAtomicallyAsync(feed.Id, "promotions", promotionResult.Xml, cancellationToken)
+                ? await WriteTextArtifactAtomicallyAsync(feed.Id, "promotions", "xml", promotionResult.Xml, cancellationToken)
                 : null;
             var inlineProductXml = productFileBytes <= MaxInlineDbFallbackBytes
                 ? await File.ReadAllTextAsync(productsFilePath, Encoding.UTF8, cancellationToken)
@@ -900,7 +931,7 @@ public class ProductFeedService(
             logger.LogError(ex, "Promotion feed generation failed for feed {FeedId}", feedId);
             await PersistGenerationErrorAsync(feedId, TruncateError(ex.Message));
 
-            var latestFile = FindLatestArtifactFile(feedId, "promotions");
+            var latestFile = FindLatestArtifactFile(feedId, "promotions", "xml");
             if (latestFile != null)
             {
                 return latestFile;
@@ -908,7 +939,7 @@ public class ProductFeedService(
 
             if (!string.IsNullOrWhiteSpace(feed.LastSuccessfulPromotionsFeedXml))
             {
-                return await WriteTextArtifactAtomicallyAsync(feedId, "promotions", feed.LastSuccessfulPromotionsFeedXml, CancellationToken.None);
+                return await WriteTextArtifactAtomicallyAsync(feedId, "promotions", "xml", feed.LastSuccessfulPromotionsFeedXml, CancellationToken.None);
             }
 
             return null;
@@ -919,8 +950,9 @@ public class ProductFeedService(
         ProductFeed feed,
         CancellationToken cancellationToken)
     {
+        var formatDesc = ProductFeedChannelCatalog.GetFormatDescriptor(feed.Channel, feed.Format);
         Directory.CreateDirectory(FeedArtifactDirectory);
-        var finalPath = BuildVersionedArtifactPath(feed.Id, "products");
+        var finalPath = BuildVersionedArtifactPath(feed.Id, "products", formatDesc.Extension);
         var tempPath = $"{finalPath}.{Guid.NewGuid():N}.tmp";
 
         try
@@ -929,13 +961,13 @@ public class ProductFeedService(
             long fileBytes;
             await using (var fs = new FileStream(tempPath, FileMode.Create, FileAccess.Write, FileShare.None, bufferSize: 65536, useAsync: true))
             {
-                generationResult = await productFeedGenerator.GenerateToStreamAsync(feed, fs, cancellationToken);
+                generationResult = await GenerateToStreamAsync(feed, fs, cancellationToken);
                 await fs.FlushAsync(cancellationToken);
                 fileBytes = fs.Length;
             }
 
             File.Move(tempPath, finalPath, overwrite: true);
-            CleanupFeedArtifacts(feed.Id, "products", keepFilePath: finalPath);
+            CleanupFeedArtifacts(feed.Id, "products", formatDesc.Extension, keepFilePath: finalPath);
             return (generationResult, finalPath, fileBytes);
         }
         catch
@@ -948,18 +980,19 @@ public class ProductFeedService(
     private async Task<string> WriteTextArtifactAtomicallyAsync(
         Guid feedId,
         string kind,
-        string xmlContent,
+        string extension,
+        string content,
         CancellationToken cancellationToken)
     {
         Directory.CreateDirectory(FeedArtifactDirectory);
-        var finalPath = BuildVersionedArtifactPath(feedId, kind);
+        var finalPath = BuildVersionedArtifactPath(feedId, kind, extension);
         var tempPath = $"{finalPath}.{Guid.NewGuid():N}.tmp";
 
         try
         {
-            await File.WriteAllTextAsync(tempPath, xmlContent, new UTF8Encoding(encoderShouldEmitUTF8Identifier: false), cancellationToken);
+            await File.WriteAllTextAsync(tempPath, content, new UTF8Encoding(encoderShouldEmitUTF8Identifier: false), cancellationToken);
             File.Move(tempPath, finalPath, overwrite: true);
-            CleanupFeedArtifacts(feedId, kind, keepFilePath: finalPath);
+            CleanupFeedArtifacts(feedId, kind, extension, keepFilePath: finalPath);
             return finalPath;
         }
         catch
@@ -969,10 +1002,10 @@ public class ProductFeedService(
         }
     }
 
-    private string BuildVersionedArtifactPath(Guid feedId, string kind) =>
-        Path.Combine(FeedArtifactDirectory, $"{feedId:N}-{kind}-{DateTime.UtcNow.Ticks:D19}-{Guid.NewGuid():N}.xml");
+    private string BuildVersionedArtifactPath(Guid feedId, string kind, string extension) =>
+        Path.Combine(FeedArtifactDirectory, $"{feedId:N}-{kind}-{DateTime.UtcNow.Ticks:D19}-{Guid.NewGuid():N}.{extension}");
 
-    private string? FindLatestArtifactFile(Guid feedId, string kind)
+    private string? FindLatestArtifactFile(Guid feedId, string kind, string extension)
     {
         if (!Directory.Exists(FeedArtifactDirectory))
         {
@@ -982,7 +1015,7 @@ public class ProductFeedService(
         try
         {
             return Directory
-                .EnumerateFiles(FeedArtifactDirectory, $"{feedId:N}-{kind}-*.xml")
+                .EnumerateFiles(FeedArtifactDirectory, $"{feedId:N}-{kind}-*.{extension}")
                 .OrderByDescending(Path.GetFileName, StringComparer.Ordinal)
                 .FirstOrDefault();
         }
@@ -992,9 +1025,7 @@ public class ProductFeedService(
         }
     }
 
-    private static readonly TimeSpan SupersededArtifactRetention = TimeSpan.FromMinutes(5);
-
-    private void CleanupFeedArtifacts(Guid feedId, string kind, string? keepFilePath)
+    private void CleanupFeedArtifacts(Guid feedId, string kind, string extension, string? keepFilePath)
     {
         if (!Directory.Exists(FeedArtifactDirectory))
         {
@@ -1004,7 +1035,7 @@ public class ProductFeedService(
         try
         {
             var deleteBeforeUtc = DateTime.UtcNow - SupersededArtifactRetention;
-            foreach (var file in Directory.EnumerateFiles(FeedArtifactDirectory, $"{feedId:N}-{kind}-*.xml"))
+            foreach (var file in Directory.EnumerateFiles(FeedArtifactDirectory, $"{feedId:N}-{kind}-*.{extension}"))
             {
                 if (!string.IsNullOrEmpty(keepFilePath))
                 {
@@ -1013,8 +1044,6 @@ public class ProductFeedService(
                         continue;
                     }
 
-                    // Retain recently superseded artifacts briefly so concurrent PhysicalFile responses
-                    // that received the previous path from cache never race with immediate deletion.
                     if (File.GetLastWriteTimeUtc(file) > deleteBeforeUtc)
                     {
                         continue;
@@ -1026,7 +1055,27 @@ public class ProductFeedService(
         }
         catch
         {
-            // Best-effort cleanup of superseded feed artifacts; active readers may hold a file lock on Windows.
+            // Best-effort cleanup of superseded feed artifacts.
+        }
+    }
+
+    private void CleanupAllFeedArtifacts(Guid feedId)
+    {
+        if (!Directory.Exists(FeedArtifactDirectory))
+        {
+            return;
+        }
+
+        try
+        {
+            foreach (var file in Directory.EnumerateFiles(FeedArtifactDirectory, $"{feedId:N}-*"))
+            {
+                TryDeleteFile(file);
+            }
+        }
+        catch
+        {
+            // Best-effort cleanup on feed deletion.
         }
     }
 
@@ -1041,7 +1090,7 @@ public class ProductFeedService(
         }
         catch
         {
-            // Ignore transient sharing violations on superseded temp/feed files.
+            // Ignore transient sharing violations on Windows.
         }
     }
 
@@ -1104,14 +1153,26 @@ public class ProductFeedService(
 
     private static bool ValidateFeedRequest(
         string name,
+        string channel,
+        string format,
         string countryCode,
         string currencyCode,
         string languageCode,
+        ProductFeedOptionsDto? options,
         CrudResult<ProductFeedDetailDto> result)
     {
         if (string.IsNullOrWhiteSpace(name))
         {
             result.AddErrorMessage("Feed name is required.");
+        }
+
+        if (!ProductFeedChannelCatalog.IsValidChannel(channel))
+        {
+            result.AddErrorMessage($"Unsupported feed channel '{channel}'.");
+        }
+        else if (!ProductFeedChannelCatalog.IsFormatSupportedForChannel(channel, format))
+        {
+            result.AddErrorMessage($"Format '{format}' is not supported for channel '{channel}'.");
         }
 
         if (string.IsNullOrWhiteSpace(countryCode) || countryCode.Trim().Length != 2)
@@ -1129,27 +1190,71 @@ public class ProductFeedService(
             result.AddErrorMessage("Language code is required.");
         }
 
+        if (options != null)
+        {
+            if (options.MaxAdditionalImages is < 0 or > 10)
+            {
+                result.AddErrorMessage("Max additional images must be between 0 and 10.");
+            }
+
+            if (options.DefaultMinHandlingDays is < 0 || options.DefaultMaxHandlingDays is < 0)
+            {
+                result.AddErrorMessage("Handling days cannot be negative.");
+            }
+
+            if (options.DefaultMinHandlingDays.HasValue &&
+                options.DefaultMaxHandlingDays.HasValue &&
+                options.DefaultMaxHandlingDays.Value < options.DefaultMinHandlingDays.Value)
+            {
+                result.AddErrorMessage("Max handling days cannot be less than min handling days.");
+            }
+
+            if (options.OpenAi?.ReturnDeadlineInDays is <= 0)
+            {
+                result.AddErrorMessage("Return deadline in days must be greater than zero.");
+            }
+
+            if (options.OpenAi?.TargetCountries != null)
+            {
+                foreach (var targetCountry in options.OpenAi.TargetCountries)
+                {
+                    if (!string.IsNullOrWhiteSpace(targetCountry) && targetCountry.Trim().Length != 2)
+                    {
+                        result.AddErrorMessage($"Target country '{targetCountry}' must be a 2-letter ISO code.");
+                    }
+                }
+            }
+
+            if (!string.IsNullOrWhiteSpace(options.OpenAi?.StoreCountry) && options.OpenAi.StoreCountry.Trim().Length != 2)
+            {
+                result.AddErrorMessage("Store country must be a 2-letter ISO code.");
+            }
+        }
+
         return result.Success;
     }
 
-    private List<ProductFeedCustomFieldDto> NormalizeAndValidateCustomFields(
+    private static List<ProductFeedCustomFieldDto> NormalizeAndValidateCustomFields(
+        string channel,
         List<ProductFeedCustomFieldDto> customFields,
+        bool allowArbitraryForOpenAi,
         CrudResult<ProductFeedDetailDto> result)
     {
         List<ProductFeedCustomFieldDto> normalized = [];
 
         foreach (var field in customFields)
         {
-            var normalizedKey = NormalizeCustomAttribute(field.Attribute);
+            var normalizedKey = ProductFeedChannelCatalog.NormalizeAttributeName(field.Attribute);
             if (string.IsNullOrWhiteSpace(normalizedKey))
             {
                 result.AddErrorMessage("Custom field attribute cannot be empty.");
                 continue;
             }
 
-            if (!AllowedCustomAttributes.Contains(normalizedKey))
+            if (!ProductFeedChannelCatalog.IsAllowedCustomAttribute(channel, normalizedKey, allowArbitraryForOpenAi))
             {
-                result.AddErrorMessage($"Custom field '{normalizedKey}' is not in the Google attribute whitelist.");
+                var channelName = ProductFeedChannelCatalog.GetChannel(channel)?.DisplayName ?? channel;
+                result.AddErrorMessage($"Custom field '{normalizedKey}' is not allowed for {channelName}.");
                 continue;
             }
 
@@ -1166,24 +1271,9 @@ public class ProductFeedService(
         return normalized;
     }
 
-    private static string NormalizeCustomAttribute(string? attribute)
-    {
-        if (string.IsNullOrWhiteSpace(attribute))
-        {
-            return string.Empty;
-        }
-
-        var normalized = attribute.Trim().ToLowerInvariant();
-        normalized = normalized.Replace(" ", "_").Replace("-", "_");
-        return normalized;
-    }
-
     private string BuildSlug(string? requestedSlug, string name)
     {
-        var candidate = string.IsNullOrWhiteSpace(requestedSlug)
-            ? name
-            : requestedSlug;
-
+        var candidate = string.IsNullOrWhiteSpace(requestedSlug) ? name : requestedSlug;
         if (string.IsNullOrWhiteSpace(candidate))
         {
             return string.Empty;
@@ -1240,33 +1330,49 @@ public class ProductFeedService(
         }
 
         var normalized = slug.Trim();
-        return normalized.Length <= maxLength
-            ? normalized
-            : normalized[..maxLength];
+        return normalized.Length <= maxLength ? normalized : normalized[..maxLength];
     }
 
-    private async Task InvalidateFeedCacheAsync(Guid feedId, CancellationToken cancellationToken)
-    {
+    private async Task InvalidateFeedCacheAsync(Guid feedId, CancellationToken cancellationToken) =>
         await cacheService.RemoveByTagAsync(BuildCacheTag(feedId), cancellationToken);
-    }
 
-    private async Task InvalidateAutoDiscountMerchantIdsCacheAsync(CancellationToken cancellationToken)
-    {
+    private async Task InvalidateAutoDiscountMerchantIdsCacheAsync(CancellationToken cancellationToken) =>
         await cacheService.RemoveByTagAsync(AutoDiscountMerchantIdsCacheTag, cancellationToken);
-    }
 
     private static string BuildCacheTag(Guid feedId) => $"{FeedCacheTagPrefix}{feedId}";
 
     private static string BuildCacheKey(Guid feedId, string endpoint) => $"{FeedCacheKeyPrefix}{feedId}:{endpoint}";
 
-    private static ProductFeedDetailDto MapToDetailDto(ProductFeed feed)
+    private ProductFeedDetailDto MapToDetailDto(ProductFeed feed)
     {
+        var channel = ProductFeedChannelCatalog.NormalizeChannel(feed.Channel);
+        var format = ProductFeedChannelCatalog.NormalizeFormat(channel, feed.Format);
+        var channelDesc = ProductFeedChannelCatalog.GetChannel(channel);
+        var formatDesc = ProductFeedChannelCatalog.GetFormatDescriptor(channel, format);
+        var options = Deserialize(feed.OptionsJson, new ProductFeedOptions());
+        options.Google ??= new ProductFeedGoogleOptions();
+        options.OpenAi ??= new ProductFeedOpenAiOptions();
+
+        var hasProductSnapshot = !string.IsNullOrWhiteSpace(feed.LastSuccessfulProductFeedXml) ||
+                                 FindLatestArtifactFile(feed.Id, "products", formatDesc.Extension) != null;
+        var hasPromotionsSnapshot = channelDesc?.SupportsPromotions == true &&
+                                    (!string.IsNullOrWhiteSpace(feed.LastSuccessfulPromotionsFeedXml) ||
+                                     FindLatestArtifactFile(feed.Id, "promotions", "xml") != null);
+
         return new ProductFeedDetailDto
         {
             Id = feed.Id,
             Name = feed.Name,
             Slug = feed.Slug,
             IsEnabled = feed.IsEnabled,
+            Channel = channel,
+            ChannelLabel = channelDesc?.DisplayName ?? channel,
+            Format = format,
+            FormatLabel = formatDesc.DisplayName,
+            SupportsPromotions = channelDesc?.SupportsPromotions ?? false,
+            EndpointPath = ProductFeedChannelCatalog.BuildEndpointPath(feed.Slug, channel, format),
+            GzipEndpointPath = formatDesc.SupportsGzip ? ProductFeedChannelCatalog.BuildGzipEndpointPath(feed.Slug, channel, format) : null,
+            PromotionsEndpointPath = ProductFeedChannelCatalog.BuildPromotionsEndpointPath(feed.Slug, channel),
             CountryCode = feed.CountryCode,
             CurrencyCode = feed.CurrencyCode,
             LanguageCode = feed.LanguageCode,
@@ -1276,10 +1382,11 @@ public class ProductFeedService(
             CustomFields = MapCustomFieldDtos(Deserialize(feed.CustomFieldsJson, new List<ProductFeedCustomFieldConfig>())),
             ManualPromotions = MapManualPromotionDtos(Deserialize(feed.ManualPromotionsJson, new List<ProductFeedManualPromotion>())),
             AutoDiscountConfig = MapAutoDiscountConfigDto(Deserialize(feed.AutoDiscountConfigJson, new ProductFeedAutoDiscountConfig())),
+            Options = MapOptionsDto(options),
             LastGeneratedUtc = feed.LastGeneratedUtc,
             LastGenerationError = feed.LastGenerationError,
-            HasProductSnapshot = !string.IsNullOrWhiteSpace(feed.LastSuccessfulProductFeedXml),
-            HasPromotionsSnapshot = !string.IsNullOrWhiteSpace(feed.LastSuccessfulPromotionsFeedXml)
+            HasProductSnapshot = hasProductSnapshot,
+            HasPromotionsSnapshot = hasPromotionsSnapshot
         };
     }
 
@@ -1307,172 +1414,11 @@ public class ProductFeedService(
             return true;
         }
 
-        var normalized = countryCode.Trim().ToUpperInvariant();
-        return normalized is not ("US" or "CA");
+        return countryCode.Trim().ToUpperInvariant() is not ("US" or "CA");
     }
 
-    private static bool ResolveIncludeTaxInPrice(string? countryCode, bool? includeTaxInPrice)
-    {
-        return includeTaxInPrice ?? GetDefaultIncludeTaxInPrice(countryCode);
-    }
-
-    private static List<XElement> ParseItems(string xml)
-    {
-        if (string.IsNullOrWhiteSpace(xml))
-        {
-            return [];
-        }
-
-        try
-        {
-            var document = XDocument.Parse(xml);
-            return document.Descendants("item").ToList();
-        }
-        catch (Exception)
-        {
-            return [];
-        }
-    }
-
-    private static string? GetElementValue(XElement item, XNamespace g, string name)
-    {
-        return item.Element(g + name)?.Value?.Trim();
-    }
-
-    private static void ValidateRequiredField(
-        XElement item,
-        XNamespace g,
-        string field,
-        string? productId,
-        string? productName,
-        List<ProductFeedValidationIssueDto> issues,
-        int maxIssues)
-    {
-        if (!string.IsNullOrWhiteSpace(GetElementValue(item, g, field)))
-        {
-            return;
-        }
-
-        AddIssue(
-            issues,
-            maxIssues,
-            severity: "error",
-            code: "missing_required_field",
-            message: $"Required field '{field}' is missing.",
-            productId: productId,
-            productName: productName,
-            field: field);
-    }
-
-    private static void ValidateAbsoluteHttpUrl(
-        XElement item,
-        XNamespace g,
-        string field,
-        string? productId,
-        string? productName,
-        List<ProductFeedValidationIssueDto> issues,
-        int maxIssues)
-    {
-        var value = GetElementValue(item, g, field);
-        if (string.IsNullOrWhiteSpace(value))
-        {
-            return;
-        }
-
-        if (Uri.TryCreate(value, UriKind.Absolute, out var uri) &&
-            (string.Equals(uri.Scheme, Uri.UriSchemeHttp, StringComparison.OrdinalIgnoreCase) ||
-             string.Equals(uri.Scheme, Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase)))
-        {
-            return;
-        }
-
-        AddIssue(
-            issues,
-            maxIssues,
-            severity: "error",
-            code: "invalid_url",
-            message: $"Field '{field}' must be an absolute http/https URL.",
-            productId: productId,
-            productName: productName,
-            field: field);
-    }
-
-    private static bool IsValidPrice(string value)
-    {
-        var parts = value.Trim().Split(' ', StringSplitOptions.RemoveEmptyEntries);
-        if (parts.Length != 2)
-        {
-            return false;
-        }
-
-        if (!decimal.TryParse(parts[0], NumberStyles.Number, CultureInfo.InvariantCulture, out _))
-        {
-            return false;
-        }
-
-        if (parts[1].Length != 3 || parts[1].Any(c => !char.IsLetter(c)))
-        {
-            return false;
-        }
-
-        return string.Equals(parts[1], parts[1].ToUpperInvariant(), StringComparison.Ordinal);
-    }
-
-    private static void AddIssue(
-        List<ProductFeedValidationIssueDto> issues,
-        int maxIssues,
-        string severity,
-        string code,
-        string message,
-        string? productId = null,
-        string? productName = null,
-        string? field = null)
-    {
-        if (issues.Count >= maxIssues)
-        {
-            return;
-        }
-
-        issues.Add(new ProductFeedValidationIssueDto
-        {
-            Severity = severity,
-            Code = code,
-            Message = message,
-            ProductId = productId,
-            ProductName = productName,
-            Field = field
-        });
-    }
-
-    private static ProductFeedValidationProductPreviewDto MapProductPreview(string productId, XElement item, XNamespace g)
-    {
-        var fields = item.Elements()
-            .Select(element => new ProductFeedValidationPreviewFieldDto
-            {
-                Field = element.Name.LocalName,
-                Value = element.Value.Trim()
-            })
-            .ToList();
-
-        return new ProductFeedValidationProductPreviewDto
-        {
-            ProductId = productId,
-            ProductName = GetElementValue(item, g, "title"),
-            Title = GetElementValue(item, g, "title"),
-            Price = GetElementValue(item, g, "price"),
-            Availability = GetElementValue(item, g, "availability"),
-            Link = GetElementValue(item, g, "link"),
-            ImageLink = GetElementValue(item, g, "image_link"),
-            Brand = GetElementValue(item, g, "brand"),
-            Gtin = GetElementValue(item, g, "gtin"),
-            Mpn = GetElementValue(item, g, "mpn"),
-            IdentifierExists = GetElementValue(item, g, "identifier_exists"),
-            ShippingLabel = GetElementValue(item, g, "shipping_label"),
-            CostOfGoodsSold = GetElementValue(item, g, "cost_of_goods_sold"),
-            AutoPricingMinPrice = GetElementValue(item, g, "auto_pricing_min_price"),
-            Fields = fields
-        };
-    }
+    private static bool ResolveIncludeTaxInPrice(string? countryCode, bool? includeTaxInPrice) =>
+        includeTaxInPrice ?? GetDefaultIncludeTaxInPrice(countryCode);
 
     private static ProductFeedFilterConfig MapFilterConfig(ProductFeedFilterConfigDto? dto)
     {
@@ -1500,7 +1446,42 @@ public class ProductFeedService(
         {
             ProductTypeIds = (dto.ProductTypeIds ?? []).Where(id => id != Guid.Empty).Distinct().ToList(),
             CollectionIds = (dto.CollectionIds ?? []).Where(id => id != Guid.Empty).Distinct().ToList(),
-            FilterValueGroups = groupedFilters
+            FilterValueGroups = groupedFilters,
+            WarehouseIds = (dto.WarehouseIds ?? []).Where(id => id != Guid.Empty).Distinct().ToList(),
+            ExcludeOutOfStock = dto.ExcludeOutOfStock,
+            ExcludeDigitalProducts = dto.ExcludeDigitalProducts,
+            ExcludeHiddenFromSearch = dto.ExcludeHiddenFromSearch,
+            OnlyOnSale = dto.OnlyOnSale,
+            MinPrice = dto.MinPrice,
+            MaxPrice = dto.MaxPrice
+        };
+    }
+
+    private static ProductFeedFilterConfigDto MapFilterConfigDto(ProductFeedFilterConfig? model)
+    {
+        if (model == null)
+        {
+            return new ProductFeedFilterConfigDto();
+        }
+
+        return new ProductFeedFilterConfigDto
+        {
+            ProductTypeIds = model.ProductTypeIds ?? [],
+            CollectionIds = model.CollectionIds ?? [],
+            FilterValueGroups = (model.FilterValueGroups ?? [])
+                .Select(g => new ProductFeedFilterValueGroupDto
+                {
+                    FilterGroupId = g.FilterGroupId,
+                    FilterIds = g.FilterIds ?? []
+                })
+                .ToList(),
+            WarehouseIds = model.WarehouseIds ?? [],
+            ExcludeOutOfStock = model.ExcludeOutOfStock,
+            ExcludeDigitalProducts = model.ExcludeDigitalProducts,
+            ExcludeHiddenFromSearch = model.ExcludeHiddenFromSearch,
+            OnlyOnSale = model.OnlyOnSale,
+            MinPrice = model.MinPrice,
+            MaxPrice = model.MaxPrice
         };
     }
 
@@ -1513,6 +1494,7 @@ public class ProductFeedService(
             .Select(l => new ProductFeedCustomLabelConfig
             {
                 Slot = l.Slot,
+                Key = string.IsNullOrWhiteSpace(l.Key) ? null : ProductFeedChannelCatalog.NormalizeAttributeName(l.Key),
                 SourceType = string.IsNullOrWhiteSpace(l.SourceType) ? "static" : l.SourceType.Trim().ToLowerInvariant(),
                 StaticValue = l.StaticValue,
                 ResolverAlias = l.ResolverAlias,
@@ -1522,16 +1504,45 @@ public class ProductFeedService(
             .ToList();
     }
 
+    private static List<ProductFeedCustomLabelDto> MapCustomLabelDtos(List<ProductFeedCustomLabelConfig> models)
+    {
+        return models
+            .Select(m => new ProductFeedCustomLabelDto
+            {
+                Slot = m.Slot,
+                Key = m.Key,
+                SourceType = m.SourceType,
+                StaticValue = m.StaticValue,
+                ResolverAlias = m.ResolverAlias,
+                Args = m.Args ?? []
+            })
+            .ToList();
+    }
+
     private static List<ProductFeedCustomFieldConfig> MapCustomFields(List<ProductFeedCustomFieldDto> fields)
     {
         return fields
             .Select(f => new ProductFeedCustomFieldConfig
             {
-                Attribute = NormalizeCustomAttribute(f.Attribute),
+                Attribute = ProductFeedChannelCatalog.NormalizeAttributeName(f.Attribute),
                 SourceType = string.IsNullOrWhiteSpace(f.SourceType) ? "static" : f.SourceType.Trim().ToLowerInvariant(),
                 StaticValue = f.StaticValue,
                 ResolverAlias = f.ResolverAlias,
                 Args = f.Args ?? []
+            })
+            .ToList();
+    }
+
+    private static List<ProductFeedCustomFieldDto> MapCustomFieldDtos(List<ProductFeedCustomFieldConfig> models)
+    {
+        return models
+            .Select(m => new ProductFeedCustomFieldDto
+            {
+                Attribute = m.Attribute,
+                SourceType = m.SourceType,
+                StaticValue = m.StaticValue,
+                ResolverAlias = m.ResolverAlias,
+                Args = m.Args ?? []
             })
             .ToList();
     }
@@ -1553,55 +1564,6 @@ public class ProductFeedService(
                 PercentOff = p.PercentOff,
                 AmountOff = p.AmountOff,
                 FilterConfig = MapFilterConfig(p.FilterConfig ?? new ProductFeedFilterConfigDto())
-            })
-            .ToList();
-    }
-
-    private static ProductFeedFilterConfigDto MapFilterConfigDto(ProductFeedFilterConfig? model)
-    {
-        if (model == null)
-        {
-            return new ProductFeedFilterConfigDto();
-        }
-
-        return new ProductFeedFilterConfigDto
-        {
-            ProductTypeIds = model.ProductTypeIds ?? [],
-            CollectionIds = model.CollectionIds ?? [],
-            FilterValueGroups = (model.FilterValueGroups ?? [])
-                .Select(g => new ProductFeedFilterValueGroupDto
-                {
-                    FilterGroupId = g.FilterGroupId,
-                    FilterIds = g.FilterIds ?? []
-                })
-                .ToList()
-        };
-    }
-
-    private static List<ProductFeedCustomLabelDto> MapCustomLabelDtos(List<ProductFeedCustomLabelConfig> models)
-    {
-        return models
-            .Select(m => new ProductFeedCustomLabelDto
-            {
-                Slot = m.Slot,
-                SourceType = m.SourceType,
-                StaticValue = m.StaticValue,
-                ResolverAlias = m.ResolverAlias,
-                Args = m.Args ?? []
-            })
-            .ToList();
-    }
-
-    private static List<ProductFeedCustomFieldDto> MapCustomFieldDtos(List<ProductFeedCustomFieldConfig> models)
-    {
-        return models
-            .Select(m => new ProductFeedCustomFieldDto
-            {
-                Attribute = m.Attribute,
-                SourceType = m.SourceType,
-                StaticValue = m.StaticValue,
-                ResolverAlias = m.ResolverAlias,
-                Args = m.Args ?? []
             })
             .ToList();
     }
@@ -1637,19 +1599,153 @@ public class ProductFeedService(
         {
             IsEnabled = dto.IsEnabled,
             MinProfitMarginPercent = dto.MinProfitMarginPercent,
-            GoogleMerchantId = dto.GoogleMerchantId
+            GoogleMerchantId = dto.GoogleMerchantId?.Trim()
         };
     }
 
-    private static ProductFeedAutoDiscountConfigDto MapAutoDiscountConfigDto(ProductFeedAutoDiscountConfig model)
+    private static ProductFeedAutoDiscountConfigDto MapAutoDiscountConfigDto(ProductFeedAutoDiscountConfig model) => new()
     {
-        return new ProductFeedAutoDiscountConfigDto
+        IsEnabled = model.IsEnabled,
+        MinProfitMarginPercent = model.MinProfitMarginPercent,
+        GoogleMerchantId = model.GoogleMerchantId
+    };
+
+    private static ProductFeedOptions MapOptions(ProductFeedOptionsDto? dto, string channel)
+    {
+        if (dto == null)
         {
-            IsEnabled = model.IsEnabled,
-            MinProfitMarginPercent = model.MinProfitMarginPercent,
-            GoogleMerchantId = model.GoogleMerchantId
+            return new ProductFeedOptions
+            {
+                IncludeShippingRates = channel == Constants.ProductFeedChannels.OpenAi
+            };
+        }
+
+        return new ProductFeedOptions
+        {
+            ProductIdSource = string.IsNullOrWhiteSpace(dto.ProductIdSource) ? "productId" : dto.ProductIdSource.Trim(),
+            MpnSource = string.IsNullOrWhiteSpace(dto.MpnSource) ? "supplierSku" : dto.MpnSource.Trim(),
+            TitleFormat = string.IsNullOrWhiteSpace(dto.TitleFormat) ? "rootAndVariant" : dto.TitleFormat.Trim(),
+            TitlePrefix = string.IsNullOrWhiteSpace(dto.TitlePrefix) ? null : dto.TitlePrefix.Trim(),
+            TitleSuffix = string.IsNullOrWhiteSpace(dto.TitleSuffix) ? null : dto.TitleSuffix.Trim(),
+            StripHtmlFromDescription = dto.StripHtmlFromDescription,
+            TruncateLongFields = dto.TruncateLongFields,
+            DefaultBrand = string.IsNullOrWhiteSpace(dto.DefaultBrand) ? null : dto.DefaultBrand.Trim(),
+            FallbackBrandToStoreName = dto.FallbackBrandToStoreName,
+            DefaultCondition = string.IsNullOrWhiteSpace(dto.DefaultCondition) ? "new" : dto.DefaultCondition.Trim().ToLowerInvariant(),
+            DefaultProductCategory = string.IsNullOrWhiteSpace(dto.DefaultProductCategory) ? null : dto.DefaultProductCategory.Trim(),
+            IncludeAdditionalImages = dto.IncludeAdditionalImages,
+            MaxAdditionalImages = Math.Clamp(dto.MaxAdditionalImages, 0, 10),
+            UtmSource = string.IsNullOrWhiteSpace(dto.UtmSource) ? null : dto.UtmSource.Trim(),
+            UtmMedium = string.IsNullOrWhiteSpace(dto.UtmMedium) ? null : dto.UtmMedium.Trim(),
+            UtmCampaign = string.IsNullOrWhiteSpace(dto.UtmCampaign) ? null : dto.UtmCampaign.Trim(),
+            IncludeSalePrice = dto.IncludeSalePrice,
+            IncludeInventoryQuantity = dto.IncludeInventoryQuantity,
+            ScopeStockToTargetCountry = dto.ScopeStockToTargetCountry,
+            IncludeShippingRates = dto.IncludeShippingRates,
+            IncludeTaxInShipping = dto.IncludeTaxInShipping,
+            IncludeShippingLabel = dto.IncludeShippingLabel,
+            IncludeShippingWeight = dto.IncludeShippingWeight,
+            WeightUnit = ProductFeedValueHelpers.NormalizeWeightUnit(dto.WeightUnit),
+            IncludeDimensions = dto.IncludeDimensions,
+            DimensionUnit = ProductFeedValueHelpers.NormalizeDimensionUnit(dto.DimensionUnit),
+            DefaultMinHandlingDays = dto.DefaultMinHandlingDays,
+            DefaultMaxHandlingDays = dto.DefaultMaxHandlingDays,
+            HandlingCutoffTime = string.IsNullOrWhiteSpace(dto.HandlingCutoffTime) ? null : dto.HandlingCutoffTime.Trim(),
+            Google = new ProductFeedGoogleOptions
+            {
+                IncludeProductType = dto.Google?.IncludeProductType ?? true,
+                IdentifierExistsMode = string.IsNullOrWhiteSpace(dto.Google?.IdentifierExistsMode) ? "auto" : dto.Google.IdentifierExistsMode.Trim(),
+                PromotionDestinations = (dto.Google?.PromotionDestinations ?? ["Shopping_ads", "Free_listings"])
+                    .Where(d => !string.IsNullOrWhiteSpace(d))
+                    .Select(d => d.Trim())
+                    .Distinct(StringComparer.OrdinalIgnoreCase)
+                    .ToList(),
+                ReturnPolicyLabel = string.IsNullOrWhiteSpace(dto.Google?.ReturnPolicyLabel) ? null : dto.Google.ReturnPolicyLabel.Trim()
+            },
+            OpenAi = new ProductFeedOpenAiOptions
+            {
+                SellerName = string.IsNullOrWhiteSpace(dto.OpenAi?.SellerName) ? null : dto.OpenAi.SellerName.Trim(),
+                SellerUrl = string.IsNullOrWhiteSpace(dto.OpenAi?.SellerUrl) ? null : dto.OpenAi.SellerUrl.Trim(),
+                SellerPrivacyPolicyUrl = string.IsNullOrWhiteSpace(dto.OpenAi?.SellerPrivacyPolicyUrl) ? null : dto.OpenAi.SellerPrivacyPolicyUrl.Trim(),
+                SellerTosUrl = string.IsNullOrWhiteSpace(dto.OpenAi?.SellerTosUrl) ? null : dto.OpenAi.SellerTosUrl.Trim(),
+                StoreCountry = string.IsNullOrWhiteSpace(dto.OpenAi?.StoreCountry) ? null : dto.OpenAi.StoreCountry.Trim().ToUpperInvariant(),
+                TargetCountries = (dto.OpenAi?.TargetCountries ?? [])
+                    .Where(c => !string.IsNullOrWhiteSpace(c))
+                    .Select(c => c.Trim().ToUpperInvariant())
+                    .Distinct(StringComparer.OrdinalIgnoreCase)
+                    .ToList(),
+                IsEligibleSearch = dto.OpenAi?.IsEligibleSearch ?? true,
+                IsEligibleCheckout = dto.OpenAi?.IsEligibleCheckout ?? false,
+                IsAdsEligible = dto.OpenAi?.IsAdsEligible,
+                AcceptsReturns = dto.OpenAi?.AcceptsReturns,
+                ReturnDeadlineInDays = dto.OpenAi?.ReturnDeadlineInDays,
+                ReturnPolicyUrl = string.IsNullOrWhiteSpace(dto.OpenAi?.ReturnPolicyUrl) ? null : dto.OpenAi.ReturnPolicyUrl.Trim(),
+                ShippingFormat = string.IsNullOrWhiteSpace(dto.OpenAi?.ShippingFormat) ? "both" : dto.OpenAi.ShippingFormat.Trim(),
+                IncludeVariantDict = dto.OpenAi?.IncludeVariantDict ?? true,
+                IncludeAdsMetadata = dto.OpenAi?.IncludeAdsMetadata ?? true,
+                AllowCustomAttributes = dto.OpenAi?.AllowCustomAttributes ?? true
+            }
         };
     }
+
+    private static ProductFeedOptionsDto MapOptionsDto(ProductFeedOptions model) => new()
+    {
+        ProductIdSource = model.ProductIdSource,
+        MpnSource = model.MpnSource,
+        TitleFormat = model.TitleFormat,
+        TitlePrefix = model.TitlePrefix,
+        TitleSuffix = model.TitleSuffix,
+        StripHtmlFromDescription = model.StripHtmlFromDescription,
+        TruncateLongFields = model.TruncateLongFields,
+        DefaultBrand = model.DefaultBrand,
+        FallbackBrandToStoreName = model.FallbackBrandToStoreName,
+        DefaultCondition = model.DefaultCondition,
+        DefaultProductCategory = model.DefaultProductCategory,
+        IncludeAdditionalImages = model.IncludeAdditionalImages,
+        MaxAdditionalImages = model.MaxAdditionalImages,
+        UtmSource = model.UtmSource,
+        UtmMedium = model.UtmMedium,
+        UtmCampaign = model.UtmCampaign,
+        IncludeSalePrice = model.IncludeSalePrice,
+        IncludeInventoryQuantity = model.IncludeInventoryQuantity,
+        ScopeStockToTargetCountry = model.ScopeStockToTargetCountry,
+        IncludeShippingRates = model.IncludeShippingRates,
+        IncludeTaxInShipping = model.IncludeTaxInShipping,
+        IncludeShippingLabel = model.IncludeShippingLabel,
+        IncludeShippingWeight = model.IncludeShippingWeight,
+        WeightUnit = model.WeightUnit,
+        IncludeDimensions = model.IncludeDimensions,
+        DimensionUnit = model.DimensionUnit,
+        DefaultMinHandlingDays = model.DefaultMinHandlingDays,
+        DefaultMaxHandlingDays = model.DefaultMaxHandlingDays,
+        HandlingCutoffTime = model.HandlingCutoffTime,
+        Google = new ProductFeedGoogleOptionsDto
+        {
+            IncludeProductType = model.Google?.IncludeProductType ?? true,
+            IdentifierExistsMode = model.Google?.IdentifierExistsMode ?? "auto",
+            PromotionDestinations = model.Google?.PromotionDestinations ?? ["Shopping_ads", "Free_listings"],
+            ReturnPolicyLabel = model.Google?.ReturnPolicyLabel
+        },
+        OpenAi = new ProductFeedOpenAiOptionsDto
+        {
+            SellerName = model.OpenAi?.SellerName,
+            SellerUrl = model.OpenAi?.SellerUrl,
+            SellerPrivacyPolicyUrl = model.OpenAi?.SellerPrivacyPolicyUrl,
+            SellerTosUrl = model.OpenAi?.SellerTosUrl,
+            StoreCountry = model.OpenAi?.StoreCountry,
+            TargetCountries = model.OpenAi?.TargetCountries ?? [],
+            IsEligibleSearch = model.OpenAi?.IsEligibleSearch ?? true,
+            IsEligibleCheckout = model.OpenAi?.IsEligibleCheckout ?? false,
+            IsAdsEligible = model.OpenAi?.IsAdsEligible,
+            AcceptsReturns = model.OpenAi?.AcceptsReturns,
+            ReturnDeadlineInDays = model.OpenAi?.ReturnDeadlineInDays,
+            ReturnPolicyUrl = model.OpenAi?.ReturnPolicyUrl,
+            ShippingFormat = model.OpenAi?.ShippingFormat ?? "both",
+            IncludeVariantDict = model.OpenAi?.IncludeVariantDict ?? true,
+            IncludeAdsMetadata = model.OpenAi?.IncludeAdsMetadata ?? true,
+            AllowCustomAttributes = model.OpenAi?.AllowCustomAttributes ?? true
+        }
+    };
 
     public async Task<List<string>> GetAutoDiscountMerchantIdsAsync(CancellationToken cancellationToken = default)
     {
@@ -1661,7 +1757,9 @@ public class ProductFeedService(
                 var feeds = await scope.ExecuteWithContextAsync(async db =>
                     await db.Set<ProductFeed>()
                         .AsNoTracking()
-                        .Where(f => f.IsEnabled && f.AutoDiscountConfigJson != null)
+                        .Where(f => f.IsEnabled &&
+                                    f.Channel == Constants.ProductFeedChannels.GoogleShopping &&
+                                    f.AutoDiscountConfigJson != null)
                         .Select(f => f.AutoDiscountConfigJson)
                         .ToListAsync(ct));
                 scope.Complete();

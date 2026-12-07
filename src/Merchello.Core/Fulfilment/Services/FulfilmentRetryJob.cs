@@ -8,6 +8,7 @@ using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using Umbraco.Cms.Core.Services;
+using Umbraco.Cms.Core.Sync;
 
 namespace Merchello.Core.Fulfilment.Services;
 
@@ -20,7 +21,8 @@ public class FulfilmentRetryJob(
     ISeedDataInstallationState seedDataInstallationState,
     IOptions<FulfilmentSettings> settings,
     IRuntimeState runtimeState,
-    ILogger<FulfilmentRetryJob> logger) : BackgroundService
+    ILogger<FulfilmentRetryJob> logger,
+    IServerRoleAccessor? serverRoleAccessor = null) : BackgroundService
 {
     private readonly FulfilmentSettings _settings = settings.Value;
     private readonly TimeSpan _checkInterval = TimeSpan.FromMinutes(1);
@@ -31,8 +33,9 @@ public class FulfilmentRetryJob(
 
     private async Task ExecuteCoreAsync(CancellationToken stoppingToken)
     {
-        if (!await HostedServiceRuntimeGate.WaitForRunLevelAsync(
+        if (!await HostedServiceRuntimeGate.WaitForSchedulingNodeAsync(
                 runtimeState,
+                serverRoleAccessor,
                 logger,
                 nameof(FulfilmentRetryJob),
                 stoppingToken))
@@ -58,7 +61,8 @@ public class FulfilmentRetryJob(
         {
             try
             {
-                if (!seedDataInstallationState.IsInstalling)
+                if (!seedDataInstallationState.IsInstalling &&
+                    HostedServiceRuntimeGate.ShouldExecuteTick(serverRoleAccessor, logger, nameof(FulfilmentRetryJob)))
                 {
                     await HostedServiceRuntimeGate.ExecuteWithSqliteLockRetryAsync(
                         () => ProcessRetryQueueAsync(stoppingToken),

@@ -1162,7 +1162,9 @@ public class MolliePaymentProvider(
                 invoiceId: invoiceId,
                 amount: refundAmount,
                 eventId: refundEventId,
-                currencyCode: refundCurrency);
+                currencyCode: refundCurrency,
+                originalTransactionId: transactionId,
+                isCumulativeRefundAmount: amountRefunded is > 0m);
         }
 
         var effectiveStatus = !string.IsNullOrWhiteSpace(payment.Status)
@@ -1187,7 +1189,8 @@ public class MolliePaymentProvider(
             invoiceId: invoiceId,
             amount: amount,
             eventId: eventId,
-            currencyCode: currency);
+            currencyCode: currency,
+            isAuthorizedOnly: string.Equals(effectiveStatus, "authorized", StringComparison.OrdinalIgnoreCase));
     }
 
     private static string? DeriveStatusFromEventType(string? eventType)

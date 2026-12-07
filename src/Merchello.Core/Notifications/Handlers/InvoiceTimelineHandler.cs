@@ -4,6 +4,7 @@ using Merchello.Core.Data;
 using Merchello.Core.Notifications.Order;
 using Merchello.Core.Notifications.Payment;
 using Merchello.Core.Notifications.Shipment;
+using Merchello.Core.Payments.Models;
 using Merchello.Core.Shared.Services.Interfaces;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
@@ -24,6 +25,11 @@ public class InvoiceTimelineHandler(
     : INotificationAsyncHandler<OrderStatusChangedNotification>,
       INotificationAsyncHandler<ShipmentCreatedNotification>,
       INotificationAsyncHandler<PaymentCreatedNotification>,
+      INotificationAsyncHandler<PaymentCapturedNotification>,
+      INotificationAsyncHandler<PaymentVoidedNotification>,
+      INotificationAsyncHandler<PaymentFailedNotification>,
+      INotificationAsyncHandler<PaymentDisputeOpenedNotification>,
+      INotificationAsyncHandler<PaymentDisputeResolvedNotification>,
       INotificationAsyncHandler<PaymentRefundedNotification>
 {
     private static readonly ConcurrentDictionary<Guid, RefCountedSemaphore> InvoiceLocks = new();
@@ -99,9 +105,11 @@ public class InvoiceTimelineHandler(
             var payment = notification.Payment;
             var formattedAmount = currencyService.FormatAmount(payment.Amount, payment.CurrencyCode);
 
-            var description = payment.PaymentSuccess
-                ? $"Payment of {formattedAmount} received"
-                : $"Payment of {formattedAmount} failed";
+            var description = !payment.PaymentSuccess
+                ? $"Payment of {formattedAmount} failed"
+                : payment.CaptureStatus == PaymentCaptureStatus.Authorized
+                    ? $"Payment of {formattedAmount} authorized (awaiting capture)"
+                    : $"Payment of {formattedAmount} received";
 
             if (!string.IsNullOrWhiteSpace(payment.PaymentProviderAlias))
             {
@@ -134,6 +142,119 @@ public class InvoiceTimelineHandler(
         catch (Exception ex)
         {
             logger.LogWarning(ex, "Failed to handle PaymentRefundedNotification timeline entry");
+        }
+    }
+
+    public async Task HandleAsync(PaymentCapturedNotification notification, CancellationToken cancellationToken)
+    {
+        try
+        {
+            var payment = notification.Payment;
+            var formattedAmount = currencyService.FormatAmount(notification.CapturedAmount, payment.CurrencyCode);
+            var description = $"Payment of {formattedAmount} captured";
+            if (!string.IsNullOrWhiteSpace(payment.PaymentProviderAlias))
+            {
+                description += $" via {payment.PaymentProviderAlias}";
+            }
+
+            await AddTimelineEntryAsync(payment.InvoiceId, description, cancellationToken);
+        }
+        catch (Exception ex)
+        {
+            logger.LogWarning(ex, "Failed to handle PaymentCapturedNotification timeline entry");
+        }
+    }
+
+    public async Task HandleAsync(PaymentVoidedNotification notification, CancellationToken cancellationToken)
+    {
+        try
+        {
+            var payment = notification.Payment;
+            var amount = payment.AuthorizedAmount ?? payment.Amount;
+            var formattedAmount = currencyService.FormatAmount(amount, payment.CurrencyCode);
+            var description = $"Payment authorization of {formattedAmount} voided";
+            if (!string.IsNullOrWhiteSpace(notification.Reason))
+            {
+                description += $": {notification.Reason}";
+            }
+
+            await AddTimelineEntryAsync(payment.InvoiceId, description, cancellationToken);
+        }
+        catch (Exception ex)
+        {
+            logger.LogWarning(ex, "Failed to handle PaymentVoidedNotification timeline entry");
+        }
+    }
+
+    public async Task HandleAsync(PaymentFailedNotification notification, CancellationToken cancellationToken)
+    {
+        try
+        {
+            if (!notification.InvoiceId.HasValue)
+            {
+                return;
+            }
+
+            var verb = notification.IsCancelled ? "cancelled" : "failed";
+            var description = $"Payment {verb} via {notification.ProviderAlias}";
+            if (!string.IsNullOrWhiteSpace(notification.TransactionId))
+            {
+                description += $" ({notification.TransactionId})";
+            }
+
+            if (!string.IsNullOrWhiteSpace(notification.Reason))
+            {
+                description += $": {notification.Reason}";
+            }
+
+            await AddTimelineEntryAsync(notification.InvoiceId.Value, description, cancellationToken);
+        }
+        catch (Exception ex)
+        {
+            logger.LogWarning(ex, "Failed to handle PaymentFailedNotification timeline entry");
+        }
+    }
+
+    public async Task HandleAsync(PaymentDisputeOpenedNotification notification, CancellationToken cancellationToken)
+    {
+        try
+        {
+            var payment = notification.Payment;
+            var description = $"Dispute opened ({notification.DisputeId})";
+            if (notification.Amount.HasValue)
+            {
+                description += $" for {currencyService.FormatAmount(notification.Amount.Value, payment.CurrencyCode)}";
+            }
+
+            if (!string.IsNullOrWhiteSpace(notification.Reason))
+            {
+                description += $": {notification.Reason}";
+            }
+
+            await AddTimelineEntryAsync(payment.InvoiceId, description, cancellationToken);
+        }
+        catch (Exception ex)
+        {
+            logger.LogWarning(ex, "Failed to handle PaymentDisputeOpenedNotification timeline entry");
+        }
+    }
+
+    public async Task HandleAsync(PaymentDisputeResolvedNotification notification, CancellationToken cancellationToken)
+    {
+        try
+        {
+            var payment = notification.Payment;
+            var description = $"Dispute resolved ({notification.DisputeId})";
+            if (!string.IsNullOrWhiteSpace(notification.Outcome))
+            {
+                description += $" — {notification.Outcome}";
+            }
+
+            await AddTimelineEntryAsync(payment.InvoiceId, description, cancellationToken);
+        }
+        catch (Exception ex)
+        {
+            logger.LogWarning(ex, "Failed to handle PaymentDisputeResolvedNotification timeline entry");
         }
     }
 

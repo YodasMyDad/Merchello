@@ -33,6 +33,9 @@ public class UpsellEventDbMapping : IEntityTypeConfiguration<UpsellEvent>
         builder.Property(x => x.ProductId);
         builder.Property(x => x.BasketId);
         builder.Property(x => x.CustomerId);
+        builder.HasIndex(x => x.CustomerId)
+            .HasDatabaseName("IX_merchelloUpsellEvents_CustomerId")
+            .HasFilter("[CustomerId] IS NOT NULL");
         builder.Property(x => x.InvoiceId);
 
         builder.Property(x => x.Amount)

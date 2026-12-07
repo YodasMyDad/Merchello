@@ -1,0 +1,137 @@
+using Merchello.Composers;
+using Merchello.Core;
+using Merchello.Core.Authorization;
+using Merchello.Core.Authorization.Models;
+using Merchello.Core.Authorization.Services;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Options;
+using Moq;
+using Shouldly;
+using Umbraco.Cms.Core.Events;
+using Umbraco.Cms.Core.Models.Membership;
+using Umbraco.Cms.Core.Models.Membership.Permissions;
+using Umbraco.Cms.Core.Notifications;
+using Umbraco.Cms.Core.Security;
+using Umbraco.Cms.Core.Services;
+using Xunit;
+
+namespace Merchello.Tests.Security;
+
+public class MerchelloUserGroupPrivilegeGuardHandlerTests
+{
+    private static MerchelloUserGroupPrivilegeGuardHandler CreateHandler(
+        IUser? currentUser,
+        IUserGroup? existingGroup = null)
+    {
+        var security = new Mock<IBackOfficeSecurity>();
+        security.SetupGet(s => s.CurrentUser).Returns(currentUser);
+
+        var accessor = new Mock<IBackOfficeSecurityAccessor>();
+        accessor.SetupGet(a => a.BackOfficeSecurity).Returns(security.Object);
+
+        var monitor = new Mock<IOptionsMonitor<MerchelloAuthorizationOptions>>();
+        monitor.SetupGet(m => m.CurrentValue).Returns(new MerchelloAuthorizationOptions());
+        var evaluator = new MerchelloPermissionEvaluator(monitor.Object);
+
+        var groupService = new Mock<IUserGroupService>();
+        if (existingGroup != null)
+        {
+            groupService.Setup(s => s.GetAsync(existingGroup.Key)).ReturnsAsync(existingGroup);
+        }
+
+        return new MerchelloUserGroupPrivilegeGuardHandler(
+            accessor.Object,
+            evaluator,
+            groupService.Object,
+            Mock.Of<ILogger<MerchelloUserGroupPrivilegeGuardHandler>>());
+    }
+
+    private static IUser CreateUser(
+        string groupAlias,
+        IEnumerable<string> verbs,
+        IEnumerable<IGranularPermission>? granular = null)
+    {
+        var group = new Mock<IReadOnlyUserGroup>();
+        group.SetupGet(g => g.Alias).Returns(groupAlias);
+        group.SetupGet(g => g.Permissions).Returns(new HashSet<string>(verbs, StringComparer.OrdinalIgnoreCase));
+        group.SetupGet(g => g.GranularPermissions).Returns(
+            granular != null ? new HashSet<IGranularPermission>(granular) : new HashSet<IGranularPermission>());
+
+        var user = new Mock<IUser>();
+        user.SetupGet(u => u.Key).Returns(Guid.NewGuid());
+        user.SetupGet(u => u.Username).Returns("delegate-manager");
+        user.SetupGet(u => u.AllowedSections).Returns([Constants.Sections.Merchello, "users"]);
+        user.SetupGet(u => u.Groups).Returns([group.Object]);
+        return user.Object;
+    }
+
+    private static IUserGroup CreateSavingGroup(
+        Guid key,
+        bool hasIdentity,
+        IEnumerable<string> verbs,
+        IEnumerable<IGranularPermission>? granular = null)
+    {
+        var group = new Mock<IUserGroup>();
+        group.SetupGet(g => g.Key).Returns(key);
+        group.SetupGet(g => g.Alias).Returns("custom-group");
+        group.SetupGet(g => g.HasIdentity).Returns(hasIdentity);
+        group.SetupGet(g => g.Permissions).Returns(new HashSet<string>(verbs, StringComparer.OrdinalIgnoreCase));
+        group.SetupGet(g => g.GranularPermissions).Returns(
+            granular != null ? new HashSet<IGranularPermission>(granular) : new HashSet<IGranularPermission>());
+        return group.Object;
+    }
+
+    [Fact]
+    public async Task HandleAsync_BlocksNonAdminGrantingVerbTheyDoNotHold()
+    {
+        var actor = CreateUser("support-lead", [MerchelloPermissions.Orders.Read]);
+        var saving = CreateSavingGroup(Guid.NewGuid(), false, [MerchelloPermissions.Settings.Write]);
+        var handler = CreateHandler(actor);
+        var notification = new UserGroupSavingNotification(saving, new EventMessages());
+
+        await handler.HandleAsync(notification, CancellationToken.None);
+
+        notification.Cancel.ShouldBeTrue();
+    }
+
+    [Fact]
+    public async Task HandleAsync_BlocksNonAdminRaisingRefundCapAboveOwnCap()
+    {
+        var actor = CreateUser(
+            "support-lead",
+            [MerchelloPermissions.Payments.Refund],
+            [new MerchelloRefundCapGranularPermission { Permission = "cap:100|invoice" }]);
+
+        var existingKey = Guid.NewGuid();
+        var existing = CreateSavingGroup(
+            existingKey,
+            true,
+            [MerchelloPermissions.Payments.Refund],
+            [new MerchelloRefundCapGranularPermission { Permission = "cap:50|invoice" }]);
+        var saving = CreateSavingGroup(
+            existingKey,
+            true,
+            [MerchelloPermissions.Payments.Refund],
+            [new MerchelloRefundCapGranularPermission { Permission = "cap:500|invoice" }]);
+
+        var handler = CreateHandler(actor, existing);
+        var notification = new UserGroupSavingNotification(saving, new EventMessages());
+
+        await handler.HandleAsync(notification, CancellationToken.None);
+
+        notification.Cancel.ShouldBeTrue();
+    }
+
+    [Fact]
+    public async Task HandleAsync_AllowsAdminToGrantAnyVerbAndUnlimitedCap()
+    {
+        var admin = CreateUser(Umbraco.Cms.Core.Constants.Security.AdminGroupAlias, []);
+        var saving = CreateSavingGroup(Guid.NewGuid(), false, MerchelloPermissions.All);
+        var handler = CreateHandler(admin);
+        var notification = new UserGroupSavingNotification(saving, new EventMessages());
+
+        await handler.HandleAsync(notification, CancellationToken.None);
+
+        notification.Cancel.ShouldBeFalse();
+    }
+}

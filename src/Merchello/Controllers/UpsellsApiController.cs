@@ -1,5 +1,6 @@
 using System.Text.Json;
 using Asp.Versioning;
+using Merchello.Authorization;
 using Merchello.Core.Shared.Models.Enums;
 using Merchello.Core.Upsells.Dtos;
 using Merchello.Models;
@@ -7,6 +8,7 @@ using Merchello.Core.Upsells.Extensions;
 using Merchello.Core.Upsells.Models;
 using Merchello.Core.Upsells.Services.Interfaces;
 using Merchello.Core.Upsells.Services.Parameters;
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
 
@@ -24,6 +26,7 @@ public class UpsellsApiController(
     // =====================================================
 
     [HttpGet("upsells")]
+    [Authorize(Policy = MerchelloAuthorizationPolicies.DiscountsRead)]
     [ProducesResponseType<UpsellPageDto>(StatusCodes.Status200OK)]
     public async Task<UpsellPageDto> GetUpsells(
         [FromQuery] UpsellStatus? status = null,
@@ -62,6 +65,7 @@ public class UpsellsApiController(
     }
 
     [HttpGet("upsells/{id:guid}")]
+    [Authorize(Policy = MerchelloAuthorizationPolicies.DiscountsRead)]
     [ProducesResponseType<UpsellDetailDto>(StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
     public async Task<IActionResult> GetUpsell(Guid id, CancellationToken ct)
@@ -75,6 +79,7 @@ public class UpsellsApiController(
     }
 
     [HttpPost("upsells")]
+    [Authorize(Policy = MerchelloAuthorizationPolicies.DiscountsWrite)]
     [ProducesResponseType<UpsellDetailDto>(StatusCodes.Status201Created)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
     public async Task<IActionResult> CreateUpsell([FromBody] CreateUpsellDto dto, CancellationToken ct)
@@ -92,6 +97,7 @@ public class UpsellsApiController(
     }
 
     [HttpPut("upsells/{id:guid}")]
+    [Authorize(Policy = MerchelloAuthorizationPolicies.DiscountsWrite)]
     [ProducesResponseType<UpsellDetailDto>(StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
@@ -109,6 +115,7 @@ public class UpsellsApiController(
     }
 
     [HttpDelete("upsells/{id:guid}")]
+    [Authorize(Policy = MerchelloAuthorizationPolicies.DiscountsWrite)]
     [ProducesResponseType(StatusCodes.Status204NoContent)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
@@ -127,6 +134,7 @@ public class UpsellsApiController(
     // =====================================================
 
     [HttpPost("upsells/{id:guid}/activate")]
+    [Authorize(Policy = MerchelloAuthorizationPolicies.DiscountsWrite)]
     [ProducesResponseType<UpsellDetailDto>(StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
@@ -143,6 +151,7 @@ public class UpsellsApiController(
     }
 
     [HttpPost("upsells/{id:guid}/deactivate")]
+    [Authorize(Policy = MerchelloAuthorizationPolicies.DiscountsWrite)]
     [ProducesResponseType<UpsellDetailDto>(StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
@@ -163,6 +172,7 @@ public class UpsellsApiController(
     // =====================================================
 
     [HttpGet("upsells/{id:guid}/performance")]
+    [Authorize(Policy = MerchelloAuthorizationPolicies.DiscountsRead)]
     [ProducesResponseType<UpsellPerformanceDto>(StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
     public async Task<IActionResult> GetPerformance(
@@ -186,6 +196,7 @@ public class UpsellsApiController(
     }
 
     [HttpGet("upsells/dashboard")]
+    [Authorize(Policy = MerchelloAuthorizationPolicies.DiscountsReadOrReportsRead)]
     [ProducesResponseType<UpsellDashboardDto>(StatusCodes.Status200OK)]
     public async Task<UpsellDashboardDto> GetDashboard(
         [FromQuery] DateTime? startDate = null,
@@ -201,6 +212,7 @@ public class UpsellsApiController(
     }
 
     [HttpGet("upsells/summary")]
+    [Authorize(Policy = MerchelloAuthorizationPolicies.DiscountsReadOrReportsRead)]
     [ProducesResponseType<List<UpsellSummaryDto>>(StatusCodes.Status200OK)]
     public async Task<List<UpsellSummaryDto>> GetSummary(
         [FromQuery] DateTime? startDate = null,

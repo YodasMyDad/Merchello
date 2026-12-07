@@ -1,6 +1,8 @@
 using Asp.Versioning;
+using Merchello.Authorization;
 using Merchello.Core.Protocols.UCP.Dtos.Testing;
 using Merchello.Core.Protocols.UCP.Services.Interfaces;
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
 
@@ -12,6 +14,7 @@ public class UcpTestApiController(
     IUcpFlowTestService ucpFlowTestService) : MerchelloApiControllerBase
 {
     [HttpGet("ucp-test/diagnostics")]
+    [Authorize(Policy = MerchelloAuthorizationPolicies.SettingsReadOrProvidersManage)]
     [ProducesResponseType<UcpFlowDiagnosticsDto>(StatusCodes.Status200OK)]
     public async Task<IActionResult> GetDiagnostics(CancellationToken ct)
     {
@@ -20,6 +23,7 @@ public class UcpTestApiController(
     }
 
     [HttpPost("ucp-test/manifest")]
+    [Authorize(Policy = MerchelloAuthorizationPolicies.ProvidersManage)]
     [ProducesResponseType<UcpFlowStepResultDto>(StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
     public async Task<IActionResult> Manifest([FromBody] UcpTestManifestRequestDto? request, CancellationToken ct)
@@ -34,6 +38,7 @@ public class UcpTestApiController(
     }
 
     [HttpPost("ucp-test/sessions/create")]
+    [Authorize(Policy = MerchelloAuthorizationPolicies.ProvidersManage)]
     [ProducesResponseType<UcpFlowStepResultDto>(StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
     public async Task<IActionResult> CreateSession([FromBody] UcpTestCreateSessionRequestDto? request, CancellationToken ct)
@@ -48,6 +53,7 @@ public class UcpTestApiController(
     }
 
     [HttpPost("ucp-test/sessions/get")]
+    [Authorize(Policy = MerchelloAuthorizationPolicies.ProvidersManage)]
     [ProducesResponseType<UcpFlowStepResultDto>(StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
     public async Task<IActionResult> GetSession([FromBody] UcpTestGetSessionRequestDto? request, CancellationToken ct)
@@ -67,6 +73,7 @@ public class UcpTestApiController(
     }
 
     [HttpPost("ucp-test/sessions/update")]
+    [Authorize(Policy = MerchelloAuthorizationPolicies.ProvidersManage)]
     [ProducesResponseType<UcpFlowStepResultDto>(StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
     public async Task<IActionResult> UpdateSession([FromBody] UcpTestUpdateSessionRequestDto? request, CancellationToken ct)
@@ -86,6 +93,7 @@ public class UcpTestApiController(
     }
 
     [HttpPost("ucp-test/sessions/complete")]
+    [Authorize(Policy = MerchelloAuthorizationPolicies.ProvidersManage)]
     [ProducesResponseType<UcpFlowStepResultDto>(StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
     public async Task<IActionResult> CompleteSession([FromBody] UcpTestCompleteSessionRequestDto? request, CancellationToken ct)
@@ -110,6 +118,7 @@ public class UcpTestApiController(
     }
 
     [HttpPost("ucp-test/sessions/cancel")]
+    [Authorize(Policy = MerchelloAuthorizationPolicies.ProvidersManage)]
     [ProducesResponseType<UcpFlowStepResultDto>(StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
     public async Task<IActionResult> CancelSession([FromBody] UcpTestCancelSessionRequestDto? request, CancellationToken ct)
@@ -129,6 +138,7 @@ public class UcpTestApiController(
     }
 
     [HttpPost("ucp-test/orders/get")]
+    [Authorize(Policy = MerchelloAuthorizationPolicies.ProvidersManage)]
     [ProducesResponseType<UcpFlowStepResultDto>(StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
     public async Task<IActionResult> GetOrder([FromBody] UcpTestGetOrderRequestDto? request, CancellationToken ct)

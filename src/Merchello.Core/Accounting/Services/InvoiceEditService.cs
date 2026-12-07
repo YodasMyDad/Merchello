@@ -1006,6 +1006,7 @@ public class InvoiceEditService(
                         CustomerId = invoice.CustomerId,
                         CustomerEmail = invoice.BillingAddress?.Email,
                         IsTaxExempt = false,
+                        TaxExemptionNumber = GetInvoiceTaxExemptionNumber(invoice),
                         TransactionDate = DateTime.UtcNow,
                         ReferenceNumber = invoice.InvoiceNumber,
                         AllowEstimate = true
@@ -2492,6 +2493,17 @@ public class InvoiceEditService(
         }
     }
 
+    private static string? GetInvoiceTaxExemptionNumber(Invoice invoice)
+    {
+        if (invoice.ExtendedData?.TryGetValue(Constants.ExtendedDataKeys.TaxExemptionNumber, out var raw) != true)
+        {
+            return null;
+        }
+
+        var value = raw.UnwrapJsonElement()?.ToString()?.Trim();
+        return string.IsNullOrWhiteSpace(value) ? null : value;
+    }
+
     private PaymentStatusDetails CalculateInvoicePaymentStatus(
         Invoice invoice,
         decimal invoiceTotal,
@@ -2513,7 +2525,10 @@ public class InvoiceEditService(
 
         var successfulPayments = payments.Where(p => p.PaymentSuccess).ToList();
         var totalPaid = currencyService.Round(
-            successfulPayments.Where(p => p.PaymentType == PaymentType.Payment).Sum(p => p.Amount),
+            successfulPayments.Where(p => p.PaymentType == PaymentType.Payment && p.CaptureStatus == PaymentCaptureStatus.Captured).Sum(p => p.Amount),
+            currencyCode);
+        var totalAuthorized = currencyService.Round(
+            successfulPayments.Where(p => p.PaymentType == PaymentType.Payment && p.CaptureStatus == PaymentCaptureStatus.Authorized).Sum(p => p.Amount),
             currencyCode);
         var totalRefunded = currencyService.Round(
             successfulPayments.Where(p => p.PaymentType is PaymentType.Refund or PaymentType.PartialRefund).Sum(p => Math.Abs(p.Amount)),
@@ -2527,17 +2542,21 @@ public class InvoiceEditService(
                 ? InvoicePaymentStatus.Paid
                 : netPayment > 0m
                     ? InvoicePaymentStatus.PartiallyPaid
-                    : InvoicePaymentStatus.Unpaid;
+                    : totalAuthorized > 0m
+                        ? InvoicePaymentStatus.Authorized
+                        : InvoicePaymentStatus.Unpaid;
 
         return new PaymentStatusDetails
         {
             Status = status,
             StatusDisplay = PaymentStatusDetails.GetStatusDisplay(status),
             TotalPaid = totalPaid,
+            TotalAuthorized = totalAuthorized,
             TotalRefunded = totalRefunded,
             NetPayment = netPayment,
             BalanceDue = balanceDue,
-            CreditDue = creditDue
+            CreditDue = creditDue,
+            HasActiveDispute = payments.Any(p => p.IsDisputed)
         };
     }
 
@@ -3809,6 +3828,7 @@ public class InvoiceEditService(
                     CustomerId = invoice.CustomerId,
                     CustomerEmail = invoice.BillingAddress.Email,
                     IsTaxExempt = isTaxExempt,
+                    TaxExemptionNumber = GetInvoiceTaxExemptionNumber(invoice),
                     TransactionDate = DateTime.UtcNow,
                     ReferenceNumber = invoice.InvoiceNumber,
                     AllowEstimate = false

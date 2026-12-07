@@ -292,7 +292,6 @@ public class UcpOrderWebhookHandler(
         orderPayloadNode["created_time"] = DateTimeOffset.UtcNow.ToString("O");
         var payloadJson = orderPayloadNode.ToJsonString(JsonOptions);
 
-        var agentId = invoice.Source?.SourceId ?? "unknown";
         var keyId = await signingKeyStore.GetCurrentKeyIdAsync(ct);
 
         // Publish cancelable "Before" notification
@@ -394,7 +393,7 @@ public class UcpOrderWebhookHandler(
                     }
                 }
 
-                // Short bounded exponential backoff (200ms, 600ms) for transient delivery failures
+                // Short bounded exponential backoff (200ms, 800ms) for transient delivery failures
                 try
                 {
                     await Task.Delay(TimeSpan.FromMilliseconds(200 * attempt * attempt), ct);

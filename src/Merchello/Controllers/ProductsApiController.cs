@@ -1,4 +1,5 @@
 using Asp.Versioning;
+using Merchello.Authorization;
 using Merchello.Core.Products.Dtos;
 using Merchello.Core.Products.Models;
 using Merchello.Core.Products.Services;
@@ -8,6 +9,7 @@ using Merchello.Core.Settings.Services.Interfaces;
 using Merchello.Core.Shared.Models;
 using Merchello.Core.Shipping.Dtos;
 using Merchello.Core.Shipping.Services.Interfaces;
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.Extensions.Options;
@@ -37,6 +39,7 @@ public class ProductsApiController(
     /// Gets a full product root with all variants, options, and details
     /// </summary>
     [HttpGet("products/{id:guid}")]
+    [Authorize(Policy = MerchelloAuthorizationPolicies.CatalogRead)]
     [ProducesResponseType<ProductRootDetailDto>(StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
     public async Task<IActionResult> GetProductDetail(Guid id, CancellationToken ct)
@@ -53,6 +56,7 @@ public class ProductsApiController(
     /// Returns Google Shopping categories for autocomplete, resolved by store default country with US fallback.
     /// </summary>
     [HttpGet("products/google-shopping-categories")]
+    [Authorize(Policy = MerchelloAuthorizationPolicies.CatalogRead)]
     [ProducesResponseType<GoogleShoppingCategoryResultDto>(StatusCodes.Status200OK)]
     public async Task<GoogleShoppingCategoryResultDto> GetGoogleShoppingCategories(
         [FromQuery] string? query,
@@ -74,6 +78,7 @@ public class ProductsApiController(
     /// Creates a new product root with a default variant
     /// </summary>
     [HttpPost("products")]
+    [Authorize(Policy = MerchelloAuthorizationPolicies.CatalogWrite)]
     [ProducesResponseType<ProductRootDetailDto>(StatusCodes.Status201Created)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
     public async Task<IActionResult> CreateProduct([FromBody] CreateProductRootDto request, CancellationToken ct)
@@ -89,6 +94,7 @@ public class ProductsApiController(
     /// Updates an existing product root
     /// </summary>
     [HttpPut("products/{id:guid}")]
+    [Authorize(Policy = MerchelloAuthorizationPolicies.CatalogWrite)]
     [ProducesResponseType<ProductRootDetailDto>(StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
@@ -105,6 +111,7 @@ public class ProductsApiController(
     /// Deletes a product root and all its variants
     /// </summary>
     [HttpDelete("products/{id:guid}")]
+    [Authorize(Policy = MerchelloAuthorizationPolicies.CatalogDelete)]
     [ProducesResponseType(StatusCodes.Status204NoContent)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
     public async Task<IActionResult> DeleteProduct(Guid id, CancellationToken ct)
@@ -122,6 +129,7 @@ public class ProductsApiController(
     /// Gets a specific variant by product root ID and variant ID
     /// </summary>
     [HttpGet("products/{productRootId:guid}/variants/{variantId:guid}")]
+    [Authorize(Policy = MerchelloAuthorizationPolicies.CatalogRead)]
     [ProducesResponseType<ProductVariantDto>(StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
     public async Task<IActionResult> GetVariant(Guid productRootId, Guid variantId, CancellationToken ct)
@@ -140,6 +148,7 @@ public class ProductsApiController(
     /// Updates a specific variant
     /// </summary>
     [HttpPut("products/{productRootId:guid}/variants/{variantId:guid}")]
+    [Authorize(Policy = MerchelloAuthorizationPolicies.CatalogWrite)]
     [ProducesResponseType<ProductVariantDto>(StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
@@ -157,6 +166,7 @@ public class ProductsApiController(
     /// Sets a variant as the default for the product
     /// </summary>
     [HttpPut("products/{productRootId:guid}/variants/{variantId:guid}/set-default")]
+    [Authorize(Policy = MerchelloAuthorizationPolicies.CatalogWrite)]
     [ProducesResponseType(StatusCodes.Status204NoContent)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
     public async Task<IActionResult> SetDefaultVariant(Guid productRootId, Guid variantId, CancellationToken ct)
@@ -172,6 +182,7 @@ public class ProductsApiController(
     /// to detect deleted products.
     /// </summary>
     [HttpPost("products/variants/by-ids")]
+    [Authorize(Policy = MerchelloAuthorizationPolicies.CatalogReadOrOrdersRead)]
     [ProducesResponseType<List<VariantLookupDto>>(StatusCodes.Status200OK)]
     public async Task<List<VariantLookupDto>> GetVariantsByIds([FromBody] List<Guid> variantIds, CancellationToken ct)
         => await productService.GetVariantLookupsAsync(variantIds, ct);
@@ -184,6 +195,7 @@ public class ProductsApiController(
     /// Gets available shipping options for a product with exclusion status.
     /// </summary>
     [HttpGet("products/{productRootId:guid}/shipping-options")]
+    [Authorize(Policy = MerchelloAuthorizationPolicies.CatalogRead)]
     [ProducesResponseType<List<ShippingOptionExclusionDto>>(StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
     public async Task<IActionResult> GetProductShippingOptions(
@@ -199,6 +211,7 @@ public class ProductsApiController(
     /// Updates shipping exclusions for all variants (bulk mode).
     /// </summary>
     [HttpPut("products/{productRootId:guid}/shipping-exclusions")]
+    [Authorize(Policy = MerchelloAuthorizationPolicies.CatalogWrite)]
     [ProducesResponseType(StatusCodes.Status204NoContent)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
     public async Task<IActionResult> UpdateProductShippingExclusions(
@@ -219,6 +232,7 @@ public class ProductsApiController(
     /// Updates shipping exclusions for a specific variant.
     /// </summary>
     [HttpPut("products/{productRootId:guid}/variants/{variantId:guid}/shipping-exclusions")]
+    [Authorize(Policy = MerchelloAuthorizationPolicies.CatalogWrite)]
     [ProducesResponseType(StatusCodes.Status204NoContent)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
     public async Task<IActionResult> UpdateVariantShippingExclusions(
@@ -242,6 +256,7 @@ public class ProductsApiController(
     /// Used by product picker modal to determine shipping eligibility in a single API call.
     /// </summary>
     [HttpGet("products/variants/{variantId:guid}/fulfillment-options")]
+    [Authorize(Policy = MerchelloAuthorizationPolicies.CatalogReadOrOrdersRead)]
     [ProducesResponseType<ProductFulfillmentOptionsDto>(StatusCodes.Status200OK)]
     public async Task<ProductFulfillmentOptionsDto> GetFulfillmentOptionsForProduct(
         Guid variantId,
@@ -261,6 +276,7 @@ public class ProductsApiController(
     /// Unlike fulfillment-options endpoint, this does NOT check region serviceability.
     /// </summary>
     [HttpGet("products/variants/{variantId:guid}/default-warehouse")]
+    [Authorize(Policy = MerchelloAuthorizationPolicies.CatalogReadOrOrdersRead)]
     [ProducesResponseType<ProductFulfillmentOptionsDto>(StatusCodes.Status200OK)]
     public async Task<ProductFulfillmentOptionsDto> GetDefaultFulfillingWarehouse(
         Guid variantId,
@@ -275,6 +291,7 @@ public class ProductsApiController(
     /// Used by product picker modal to show price preview during addon selection.
     /// </summary>
     [HttpPost("products/variants/{variantId:guid}/preview-addon-price")]
+    [Authorize(Policy = MerchelloAuthorizationPolicies.CatalogReadOrOrdersRead)]
     [ProducesResponseType<AddonPricePreviewDto>(StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
     public async Task<IActionResult> PreviewAddonPrice(
@@ -298,6 +315,7 @@ public class ProductsApiController(
     /// Saves all product options (creates new, updates existing, deletes removed)
     /// </summary>
     [HttpPut("products/{productRootId:guid}/options")]
+    [Authorize(Policy = MerchelloAuthorizationPolicies.CatalogWrite)]
     [ProducesResponseType<List<ProductOptionDto>>(StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
@@ -314,6 +332,7 @@ public class ProductsApiController(
     #region Product List Endpoints
 
     [HttpGet("products")]
+    [Authorize(Policy = MerchelloAuthorizationPolicies.CatalogRead)]
     [ProducesResponseType<ProductPageDto>(StatusCodes.Status200OK)]
     public async Task<ProductPageDto> GetProducts([FromQuery] ProductQueryDto query, CancellationToken ct)
     {
@@ -408,6 +427,7 @@ public class ProductsApiController(
     }
 
     [HttpGet("products/types")]
+    [Authorize(Policy = MerchelloAuthorizationPolicies.CatalogRead)]
     [ProducesResponseType<List<ProductTypeDto>>(StatusCodes.Status200OK)]
     public async Task<List<ProductTypeDto>> GetProductTypes(CancellationToken ct)
     {
@@ -416,6 +436,7 @@ public class ProductsApiController(
     }
 
     [HttpPost("products/types")]
+    [Authorize(Policy = MerchelloAuthorizationPolicies.CatalogWrite)]
     [ProducesResponseType<ProductTypeDto>(StatusCodes.Status200OK)]
     [ProducesResponseType<ProblemDetails>(StatusCodes.Status400BadRequest)]
     public async Task<IActionResult> CreateProductType([FromBody] CreateProductTypeDto request, CancellationToken ct)
@@ -428,6 +449,7 @@ public class ProductsApiController(
     }
 
     [HttpPut("products/types/{id:guid}")]
+    [Authorize(Policy = MerchelloAuthorizationPolicies.CatalogWrite)]
     [ProducesResponseType<ProductTypeDto>(StatusCodes.Status200OK)]
     [ProducesResponseType<ProblemDetails>(StatusCodes.Status400BadRequest)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
@@ -441,6 +463,7 @@ public class ProductsApiController(
     }
 
     [HttpDelete("products/types/{id:guid}")]
+    [Authorize(Policy = MerchelloAuthorizationPolicies.CatalogDelete)]
     [ProducesResponseType(StatusCodes.Status204NoContent)]
     [ProducesResponseType<ProblemDetails>(StatusCodes.Status400BadRequest)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
@@ -455,6 +478,7 @@ public class ProductsApiController(
     #region Collections
 
     [HttpGet("products/collections")]
+    [Authorize(Policy = MerchelloAuthorizationPolicies.CatalogRead)]
     [ProducesResponseType<List<ProductCollectionDto>>(StatusCodes.Status200OK)]
     public async Task<List<ProductCollectionDto>> GetProductCollections(CancellationToken ct)
     {
@@ -462,6 +486,7 @@ public class ProductsApiController(
     }
 
     [HttpPost("products/collections")]
+    [Authorize(Policy = MerchelloAuthorizationPolicies.CatalogWrite)]
     [ProducesResponseType<ProductCollectionDto>(StatusCodes.Status201Created)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
     public async Task<IActionResult> CreateProductCollection([FromBody] CreateProductCollectionDto dto, CancellationToken ct)
@@ -486,6 +511,7 @@ public class ProductsApiController(
     }
 
     [HttpPut("products/collections/{id:guid}")]
+    [Authorize(Policy = MerchelloAuthorizationPolicies.CatalogWrite)]
     [ProducesResponseType<ProductCollectionDto>(StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
@@ -513,6 +539,7 @@ public class ProductsApiController(
     }
 
     [HttpDelete("products/collections/{id:guid}")]
+    [Authorize(Policy = MerchelloAuthorizationPolicies.CatalogDelete)]
     [ProducesResponseType(StatusCodes.Status204NoContent)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
@@ -534,6 +561,7 @@ public class ProductsApiController(
     /// Gets available Element Types for selection.
     /// </summary>
     [HttpGet("products/element-types")]
+    [Authorize(Policy = MerchelloAuthorizationPolicies.CatalogRead)]
     [ProducesResponseType<List<ElementTypeListItemDto>>(StatusCodes.Status200OK)]
     public IActionResult GetElementTypes()
     {
@@ -557,6 +585,7 @@ public class ProductsApiController(
     /// Returns null if no Element Type is configured or found.
     /// </summary>
     [HttpGet("products/element-type")]
+    [Authorize(Policy = MerchelloAuthorizationPolicies.CatalogRead)]
     [ProducesResponseType<ElementTypeDto>(StatusCodes.Status200OK)]
     public async Task<IActionResult> GetProductElementType([FromQuery] string? alias, CancellationToken ct)
     {
@@ -573,6 +602,7 @@ public class ProductsApiController(
     /// Views are discovered from files and compiled Razor Class Libraries.
     /// </summary>
     [HttpGet("products/views")]
+    [Authorize(Policy = MerchelloAuthorizationPolicies.CatalogRead)]
     [ProducesResponseType<IReadOnlyList<ProductViewDto>>(StatusCodes.Status200OK)]
     public IActionResult GetAvailableViews()
     {

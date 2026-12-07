@@ -40,16 +40,17 @@ export interface WebhookSubscriptionDto {
   lastSuccessUtc: string | null;
   lastErrorMessage: string | null;
   dateCreated: string;
+  secret?: string | null;
 }
 
 export interface WebhookSubscriptionDetailDto extends WebhookSubscriptionDto {
   authHeaderName?: string | null;
+  hasAuthHeaderValue?: boolean;
   apiVersion: string | null;
   timeoutSeconds: number;
   filterExpression: string | null;
   headers: Record<string, string>;
   recentDeliveries: OutboundDeliveryDto[];
-  secret?: string;
 }
 
 export interface CreateWebhookSubscriptionDto {
@@ -91,7 +92,9 @@ export interface OutboundDeliveryDto {
   responseStatusCode: number | null;
   errorMessage: string | null;
   dateCreated: string;
+  dateSent?: string | null;
   dateCompleted: string | null;
+  nextRetryUtc?: string | null;
   durationMs: number;
   attemptNumber: number;
 }

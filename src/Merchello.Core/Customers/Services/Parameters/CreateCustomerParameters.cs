@@ -24,4 +24,54 @@ public class CreateCustomerParameters
     /// Customer's last name
     /// </summary>
     public string? LastName { get; set; }
+
+    /// <summary>
+    /// Whether the customer is tax-exempt.
+    /// </summary>
+    public bool TaxExempt { get; set; }
+
+    /// <summary>
+    /// Optional tax exemption certificate number or VAT ID.
+    /// </summary>
+    public string? TaxExemptionNumber { get; set; }
+
+    /// <summary>
+    /// Optional primary phone number.
+    /// </summary>
+    public string? Phone { get; set; }
+
+    /// <summary>
+    /// Optional internal merchant notes.
+    /// </summary>
+    public string? Notes { get; set; }
+
+    /// <summary>
+    /// Optional list of customer tags.
+    /// </summary>
+    public List<string>? Tags { get; set; }
+
+    /// <summary>
+    /// Whether the customer is flagged for merchant attention.
+    /// </summary>
+    public bool IsFlagged { get; set; }
+
+    /// <summary>
+    /// Whether the customer has opted into marketing communications.
+    /// </summary>
+    public bool AcceptsMarketing { get; set; }
+
+    /// <summary>
+    /// Whether this customer can order on account with payment terms.
+    /// </summary>
+    public bool HasAccountTerms { get; set; }
+
+    /// <summary>
+    /// Payment terms in days (1-365) when <see cref="HasAccountTerms"/> is enabled.
+    /// </summary>
+    public int? PaymentTermsDays { get; set; }
+
+    /// <summary>
+    /// Optional soft credit limit in store currency.
+    /// </summary>
+    public decimal? CreditLimit { get; set; }
 }

@@ -1,6 +1,7 @@
 using System.Text.Json;
 using System.Text;
 using Asp.Versioning;
+using Merchello.Authorization;
 using Merchello.Core.Fulfilment.Dtos;
 using Merchello.Core.Fulfilment.Models;
 using Merchello.Core.Fulfilment.Providers;
@@ -10,6 +11,7 @@ using Merchello.Core.Fulfilment.Services.Parameters;
 using Merchello.Core.Shared.Dtos;
 using Merchello.Core.Shared.Extensions;
 using Merchello.Core.Shared.Providers;
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
 
@@ -29,6 +31,7 @@ public class FulfilmentProvidersApiController(
     /// Get all available fulfilment providers discovered from assemblies.
     /// </summary>
     [HttpGet("fulfilment-providers/available")]
+    [Authorize(Policy = MerchelloAuthorizationPolicies.SettingsReadOrProvidersManage)]
     [ProducesResponseType<List<FulfilmentProviderDto>>(StatusCodes.Status200OK)]
     public async Task<List<FulfilmentProviderDto>> GetAvailableProviders(CancellationToken cancellationToken = default)
     {
@@ -40,6 +43,7 @@ public class FulfilmentProvidersApiController(
     /// Get all configured fulfilment providers.
     /// </summary>
     [HttpGet("fulfilment-providers")]
+    [Authorize(Policy = MerchelloAuthorizationPolicies.SettingsReadOrProvidersManage)]
     [ProducesResponseType<List<FulfilmentProviderListItemDto>>(StatusCodes.Status200OK)]
     public async Task<List<FulfilmentProviderListItemDto>> GetProviderConfigurations(CancellationToken cancellationToken = default)
     {
@@ -56,6 +60,7 @@ public class FulfilmentProvidersApiController(
     /// Get a specific fulfilment provider configuration by ID.
     /// </summary>
     [HttpGet("fulfilment-providers/{id:guid}")]
+    [Authorize(Policy = MerchelloAuthorizationPolicies.SettingsReadOrProvidersManage)]
     [ProducesResponseType<FulfilmentProviderConfigurationDto>(StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
     public async Task<IActionResult> GetProviderConfiguration(Guid id, CancellationToken cancellationToken = default)
@@ -74,6 +79,7 @@ public class FulfilmentProvidersApiController(
     /// Get configuration fields for a fulfilment provider.
     /// </summary>
     [HttpGet("fulfilment-providers/{key}/fields")]
+    [Authorize(Policy = MerchelloAuthorizationPolicies.SettingsReadOrProvidersManage)]
     [ProducesResponseType<List<ProviderConfigurationFieldDto>>(StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
     public async Task<IActionResult> GetProviderFields(string key, CancellationToken cancellationToken = default)
@@ -94,6 +100,7 @@ public class FulfilmentProvidersApiController(
     /// Create a new fulfilment provider configuration (enable a provider).
     /// </summary>
     [HttpPost("fulfilment-providers")]
+    [Authorize(Policy = MerchelloAuthorizationPolicies.ProvidersManage)]
     [ProducesResponseType<FulfilmentProviderDto>(StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
@@ -135,6 +142,7 @@ public class FulfilmentProvidersApiController(
     /// Update a fulfilment provider configuration.
     /// </summary>
     [HttpPut("fulfilment-providers/{id:guid}")]
+    [Authorize(Policy = MerchelloAuthorizationPolicies.ProvidersManage)]
     [ProducesResponseType<FulfilmentProviderDto>(StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
@@ -188,6 +196,7 @@ public class FulfilmentProvidersApiController(
     /// Delete a fulfilment provider configuration.
     /// </summary>
     [HttpDelete("fulfilment-providers/{id:guid}")]
+    [Authorize(Policy = MerchelloAuthorizationPolicies.ProvidersManage)]
     [ProducesResponseType(StatusCodes.Status204NoContent)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
     public async Task<IActionResult> DeleteProviderConfiguration(Guid id, CancellationToken cancellationToken = default)
@@ -205,6 +214,7 @@ public class FulfilmentProvidersApiController(
     /// Toggle fulfilment provider enabled status.
     /// </summary>
     [HttpPut("fulfilment-providers/{id:guid}/toggle")]
+    [Authorize(Policy = MerchelloAuthorizationPolicies.ProvidersManage)]
     [ProducesResponseType<FulfilmentProviderDto>(StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
     public async Task<IActionResult> ToggleProvider(
@@ -233,6 +243,7 @@ public class FulfilmentProvidersApiController(
     /// </summary>
     [HttpPost("fulfilment-providers/{id:guid}/test")]
     [HttpPost("fulfilment-providers/{id:guid}/test/connection")]
+    [Authorize(Policy = MerchelloAuthorizationPolicies.ProvidersManage)]
     [ProducesResponseType<TestFulfilmentProviderDto>(StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
     public async Task<IActionResult> TestProvider(Guid id, CancellationToken cancellationToken = default)
@@ -261,6 +272,7 @@ public class FulfilmentProvidersApiController(
     /// Submits a test order payload directly to the configured provider.
     /// </summary>
     [HttpPost("fulfilment-providers/{id:guid}/test/order")]
+    [Authorize(Policy = MerchelloAuthorizationPolicies.ProvidersManage)]
     [ProducesResponseType<TestFulfilmentOrderSubmissionResultDto>(StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
     public async Task<IActionResult> TestOrderSubmission(
@@ -350,6 +362,7 @@ public class FulfilmentProvidersApiController(
     /// Gets webhook event templates supported by a fulfilment provider for simulation.
     /// </summary>
     [HttpGet("fulfilment-providers/{id:guid}/test/webhook-events")]
+    [Authorize(Policy = MerchelloAuthorizationPolicies.SettingsReadOrProvidersManage)]
     [ProducesResponseType<List<FulfilmentWebhookEventTemplateDto>>(StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
     public async Task<IActionResult> GetWebhookEventTemplates(Guid id, CancellationToken cancellationToken = default)
@@ -375,6 +388,7 @@ public class FulfilmentProvidersApiController(
     /// Simulates provider webhook parsing and applies resulting updates through fulfilment services.
     /// </summary>
     [HttpPost("fulfilment-providers/{id:guid}/test/simulate-webhook")]
+    [Authorize(Policy = MerchelloAuthorizationPolicies.ProvidersManage)]
     [ProducesResponseType<FulfilmentWebhookSimulationResultDto>(StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
     public async Task<IActionResult> SimulateWebhook(
@@ -465,6 +479,7 @@ public class FulfilmentProvidersApiController(
     /// Get configured fulfilment providers for dropdown selection.
     /// </summary>
     [HttpGet("fulfilment-providers/options")]
+    [Authorize(Policy = MerchelloAuthorizationPolicies.SettingsReadOrSettingsWriteOrProvidersManage)]
     [ProducesResponseType<List<FulfilmentProviderOptionDto>>(StatusCodes.Status200OK)]
     public async Task<List<FulfilmentProviderOptionDto>> GetProviderOptions(CancellationToken cancellationToken = default)
     {
@@ -490,6 +505,7 @@ public class FulfilmentProvidersApiController(
     /// Get paginated fulfilment sync logs.
     /// </summary>
     [HttpGet("fulfilment-providers/sync-logs")]
+    [Authorize(Policy = MerchelloAuthorizationPolicies.SettingsReadOrProvidersManage)]
     [ProducesResponseType<FulfilmentSyncLogPageDto>(StatusCodes.Status200OK)]
     public async Task<FulfilmentSyncLogPageDto> GetSyncLogs(
         [FromQuery] Guid? providerConfigurationId,
@@ -532,6 +548,7 @@ public class FulfilmentProvidersApiController(
     /// Get a specific sync log entry.
     /// </summary>
     [HttpGet("fulfilment-providers/sync-logs/{id:guid}")]
+    [Authorize(Policy = MerchelloAuthorizationPolicies.SettingsReadOrProvidersManage)]
     [ProducesResponseType<FulfilmentSyncLogDto>(StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
     public async Task<IActionResult> GetSyncLog(Guid id, CancellationToken cancellationToken = default)
@@ -556,6 +573,7 @@ public class FulfilmentProvidersApiController(
     /// </summary>
     [HttpPost("fulfilment-providers/{id:guid}/sync/products")]
     [HttpPost("fulfilment-providers/{id:guid}/test/product-sync")]
+    [Authorize(Policy = MerchelloAuthorizationPolicies.ProvidersManage)]
     [ProducesResponseType<FulfilmentSyncLogDto>(StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
     public async Task<IActionResult> TriggerProductSync(Guid id, CancellationToken cancellationToken = default)
@@ -582,6 +600,7 @@ public class FulfilmentProvidersApiController(
     /// </summary>
     [HttpPost("fulfilment-providers/{id:guid}/sync/inventory")]
     [HttpPost("fulfilment-providers/{id:guid}/test/inventory-sync")]
+    [Authorize(Policy = MerchelloAuthorizationPolicies.ProvidersManage)]
     [ProducesResponseType<FulfilmentSyncLogDto>(StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
     public async Task<IActionResult> TriggerInventorySync(Guid id, CancellationToken cancellationToken = default)

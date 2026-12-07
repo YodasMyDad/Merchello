@@ -331,7 +331,15 @@ public class OrderConfirmationService(
         }
 
         var totalPaid = invoice.Payments?
-            .Where(p => p.PaymentSuccess && p.PaymentType == PaymentType.Payment)
+            .Where(p => p.PaymentSuccess &&
+                        p.PaymentType == PaymentType.Payment &&
+                        p.CaptureStatus == PaymentCaptureStatus.Captured)
+            .Sum(p => p.Amount) ?? 0m;
+
+        var totalAuthorized = invoice.Payments?
+            .Where(p => p.PaymentSuccess &&
+                        p.PaymentType == PaymentType.Payment &&
+                        p.CaptureStatus == PaymentCaptureStatus.Authorized)
             .Sum(p => p.Amount) ?? 0m;
 
         var netPaid = totalPaid - totalRefunded;
@@ -340,7 +348,12 @@ public class OrderConfirmationService(
             return InvoicePaymentStatus.Paid;
         }
 
-        return netPaid > 0m ? InvoicePaymentStatus.PartiallyPaid : InvoicePaymentStatus.Unpaid;
+        if (netPaid > 0m)
+        {
+            return InvoicePaymentStatus.PartiallyPaid;
+        }
+
+        return totalAuthorized > 0m ? InvoicePaymentStatus.Authorized : InvoicePaymentStatus.Unpaid;
     }
 
     private static bool IsDigitalLineItem(LineItem li)

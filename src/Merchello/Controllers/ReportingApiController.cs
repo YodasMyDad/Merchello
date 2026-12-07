@@ -1,7 +1,9 @@
 using Asp.Versioning;
+using Merchello.Authorization;
 using Merchello.Core.Reporting.Dtos;
 using Merchello.Core.Reporting.Services.Interfaces;
 using Merchello.Core.Reporting.Services.Parameters;
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
 
@@ -9,6 +11,7 @@ namespace Merchello.Controllers;
 
 [ApiVersion("1.0")]
 [ApiExplorerSettings(GroupName = "Merchello")]
+[Authorize(Policy = MerchelloAuthorizationPolicies.ReportsRead)]
 public class ReportingApiController(
     IReportingService reportingService) : MerchelloApiControllerBase
 {

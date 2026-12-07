@@ -9,7 +9,11 @@ export function getStatusesForDeliveryTab(tab: DeliveryFilterTab): OutboundDeliv
     case "failed":
       return [OutboundDeliveryStatus.Failed, OutboundDeliveryStatus.Abandoned];
     case "pending":
-      return [OutboundDeliveryStatus.Pending, OutboundDeliveryStatus.Retrying];
+      return [
+        OutboundDeliveryStatus.Pending,
+        OutboundDeliveryStatus.Sending,
+        OutboundDeliveryStatus.Retrying,
+      ];
     default:
       return undefined;
   }

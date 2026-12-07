@@ -32,7 +32,8 @@ export const badgeStyles = css`
     color: #fff;
   }
 
-  .badge.awaiting {
+  .badge.awaiting,
+  .badge.authorized {
     background: var(--merchello-color-warning-status-background, #8a6500);
     color: #fff;
   }

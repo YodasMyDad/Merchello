@@ -1,4 +1,5 @@
 using Asp.Versioning;
+using Merchello.Authorization;
 using Merchello.Core;
 using Merchello.Core.Caching.Services.Interfaces;
 using Merchello.Core.Data;
@@ -8,6 +9,7 @@ using Merchello.Core.Settings.Models;
 using Merchello.Core.Settings.Services.Interfaces;
 using Merchello.Core.Shared.Models;
 using Merchello.Core.Shared.Services.Interfaces;
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.Extensions.Logging;
@@ -34,6 +36,7 @@ public class SeedDataApiController(
     /// Gets seed-data enablement and install status.
     /// </summary>
     [HttpGet("seed-data/status")]
+    [Authorize(Policy = MerchelloAuthorizationPolicies.SettingsRead)]
     [ProducesResponseType<SeedDataStatusDto>(StatusCodes.Status200OK)]
     public async Task<IActionResult> GetStatus(CancellationToken cancellationToken)
     {
@@ -51,6 +54,7 @@ public class SeedDataApiController(
     /// Installs seed data once when enabled.
     /// </summary>
     [HttpPost("seed-data/install")]
+    [Authorize(Policy = MerchelloAuthorizationPolicies.SettingsWrite)]
     [ProducesResponseType<InstallSeedDataResultDto>(StatusCodes.Status200OK)]
     [ProducesResponseType<InstallSeedDataResultDto>(StatusCodes.Status400BadRequest)]
     [ProducesResponseType<InstallSeedDataResultDto>(StatusCodes.Status500InternalServerError)]

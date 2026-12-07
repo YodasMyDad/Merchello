@@ -5,12 +5,21 @@ vi.mock("@umbraco-cms/backoffice/auth", () => ({
   UMB_AUTH_CONTEXT: Symbol("UMB_AUTH_CONTEXT"),
 }));
 
+vi.mock("@umbraco-cms/backoffice/current-user", () => ({
+  UMB_CURRENT_USER_CONTEXT: Symbol("UMB_CURRENT_USER_CONTEXT"),
+}));
+
 vi.mock("@api/merchello-api.js", () => ({
   setApiConfig: vi.fn(),
 }));
 
 vi.mock("@api/store-settings.js", () => ({
   preloadSettings: vi.fn(),
+}));
+
+vi.mock("@permissions/services/permissions.store.js", () => ({
+  preloadPermissions: vi.fn(),
+  setCurrentPermissionsUserId: vi.fn(),
 }));
 
 import { onInit, onUnload } from "@entrypoints/entrypoint.js";

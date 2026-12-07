@@ -94,6 +94,7 @@ public static class Constants
         public const string TaxGroupId = "TaxGroupId";
         public const string TaxGroupName = "TaxGroupName";
         public const string IsTaxExempt = "IsTaxExempt";
+        public const string TaxExemptionNumber = "TaxExemptionNumber";
         public const string EffectiveShippingTaxRate = "EffectiveShippingTaxRate";
         public const string TaxProviderAlias = "TaxProviderAlias";
         public const string TaxProviderTransactionId = "TaxProviderTransactionId";
@@ -304,10 +305,13 @@ public static class Constants
         public const string CustomerCreated = "customer.created";
         public const string CustomerUpdated = "customer.updated";
         public const string CustomerDeleted = "customer.deleted";
+        public const string CustomerMerged = "customer.merged";
+        public const string CustomerErased = "customer.erased";
 
         // Shipments
         public const string ShipmentCreated = "shipment.created";
         public const string ShipmentUpdated = "shipment.updated";
+        public const string ShipmentStatusChanged = "shipment.status_changed";
 
         // Discounts
         public const string DiscountCreated = "discount.created";
@@ -551,5 +555,26 @@ public static class Constants
         /// Unknown/other source.
         /// </summary>
         public const string Other = "other";
+    }
+
+    /// <summary>
+    /// Built-in product feed channel identifiers.
+    /// </summary>
+    public static class ProductFeedChannels
+    {
+        public const string GoogleShopping = "google-shopping";
+        public const string OpenAi = "openai";
+    }
+
+    /// <summary>
+    /// Supported product feed output formats.
+    /// </summary>
+    public static class ProductFeedFormats
+    {
+        public const string Xml = "xml";
+        public const string Jsonl = "jsonl";
+        public const string Json = "json";
+        public const string Csv = "csv";
+        public const string Tsv = "tsv";
     }
 }

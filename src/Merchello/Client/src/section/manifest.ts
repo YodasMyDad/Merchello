@@ -78,6 +78,10 @@ export const manifests: Array<UmbExtensionManifest> = [
         alias: "Umb.Condition.SectionAlias",
         match: "Merchello.Section",
       },
+      {
+        alias: "Merchello.Condition.Permission",
+        match: "Merchello.Settings.Read",
+      },
     ],
   },
 ];

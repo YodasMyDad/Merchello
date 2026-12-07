@@ -102,6 +102,14 @@ When an external tax provider (Avalara, Stripe Tax, or TaxJar) is active, Merche
 !!! warning "Orchestration boundary"
     Controllers must never call `ITaxProvider` directly. Always go through `ITaxOrchestrationService` or checkout services. Only `Product`, `Custom`, and `Addon` line item types are sent to external tax providers; `Discount` lines are excluded.
 
+## Customer Tax Exemptions
+
+For B2B or tax-exempt buyers, configure `Customer.TaxExempt = true` and an optional certificate or VAT registration ID in `Customer.TaxExemptionNumber` (editable under **Merchello > Customers** or via `POST/PUT /umbraco/api/v1/customers`):
+
+- **Authenticated checkout & invoicing:** When a basket or invoice is linked to a tax-exempt `Customer`, `BasketCalculationService`, `InvoiceService`, and `InvoiceEditService` set `TaxOrchestrationRequest.IsTaxExempt = true` and forward `TaxExemptionNumber` to the active tax provider (for example, Avalara AvaTax `exemptionNo`).
+- **Zero-tax calculation:** Both product tax and shipping tax resolve to `0` (`TaxableShipping = 0`, `Tax = 0`) for verified tax-exempt customers so net line prices and net shipping remain authoritative.
+- **Audit preservation:** When GDPR erasure anonymizes a customer, `TaxExemptionNumber` is scrubbed as PII while historical invoice totals and tax jurisdiction codes remain preserved.
+
 ## Admin API (`/umbraco/api/v1`)
 
 | Method & Route | Purpose |

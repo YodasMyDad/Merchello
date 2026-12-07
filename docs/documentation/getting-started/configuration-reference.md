@@ -98,6 +98,15 @@ Explicitly configuring any of these arrays replaces the default list cleanly (no
 | `OptionUiAliases` | `["dropdown", "colour", "image", "checkbox", "radiobutton"]` | Storefront UI rendering modes for product options. |
 | `ProductViewLocations` | `["~/Views/Products/"]` | Virtual path prefixes scanned for product Razor views (e.g. `ViewAlias = "Gallery"` resolves to `~/Views/Products/Gallery.cshtml`). |
 
+## Authorization & RBAC Settings
+
+Bound from `"Merchello:Authorization"` to [MerchelloAuthorizationOptions.cs](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Authorization/Models/MerchelloAuthorizationOptions.cs). See [Permissions & Roles (RBAC)](../store-configuration/permissions-and-rbac.md) for all 18 Umbraco User Group permissions and store-currency refund caps:
+
+| Setting | Type | Default | Description |
+| --- | --- | --- | --- |
+| `EnforcementMode` | `MerchelloAuthorizationEnforcementMode` | `"Enforce"` | Granular RBAC rollout mode: `"Enforce"` (denies unauthorized calls with `403`), `"AuditOnly"` (logs missing permissions/caps while allowing requests), or `"LegacySectionOnly"` (checks `Merchello.Section` only). |
+| `AdministratorsBypassGranularPermissions` | `bool` | `true` | When `true`, Umbraco **Administrators** with `Merchello.Section` access implicitly hold all Merchello permissions and an unlimited refund cap. |
+
 ## Storefront Cookie Settings
 
 Bound from `"Merchello:Cookies"` to [StorefrontCookieSettings.cs](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Shared/Models/StorefrontCookieSettings.cs). Configure this section for split-origin headless SPAs whose frontend runs on a different origin from Umbraco:
@@ -119,6 +128,8 @@ Bound from `"Merchello:Checkout"` to [CheckoutSettings.cs](https://github.com/Yo
 | `LogSessionExpirations` | `true` | Log warnings when checkout sessions expire. |
 | `UnpaidInvoiceExpirationHours` | `24` | Hours after which unpaid, unconfirmed checkout ghost invoices (zero payments, no PO, unpublished notifications) are auto-cancelled and reserved stock released (`0` disables). |
 | `UnpaidInvoiceExpirationIntervalMinutes` | `15` | Interval in minutes between `UnpaidInvoiceExpirationJob` cleanup sweeps. |
+| `AnonymousBasketRetentionDays` | `30` | Days after which inactive anonymous baskets (`CustomerId == null`) with no active abandoned checkout link or unpaid invoice are purged by `BasketCleanupJob` (`0` disables). |
+| `BasketCleanupIntervalHours` | `6` | Interval in hours between `BasketCleanupJob` sweeps. |
 
 ## Abandoned Checkout Infrastructure
 
@@ -179,8 +190,9 @@ Bound from `"Merchello:Fulfilment"` to [FulfilmentSettings.cs](https://github.co
 
 | Section & Setting | Default | Description |
 | --- | --- | --- |
-| `ProductFeeds:AutoRefreshEnabled` | `true` | Enables scheduled XML feed rebuilds (`ProductFeedSettings`). |
+| `ProductFeeds:AutoRefreshEnabled` | `true` | Enables scheduled Google Shopping & OpenAI feed rebuilds (`ProductFeedSettings`). |
 | `ProductFeeds:RefreshIntervalHours` | `3` | Hours between feed rebuilds. |
+| `ProductFeeds:ArtifactStoragePath` | `"App_Data/ProductFeeds"` | Local directory where generated feed artifacts (`xml`, `jsonl`, `json`, `csv`, `tsv`) are persisted atomically. |
 | `ProductFeeds:GoogleAutoDiscountPublicKeyUrl` | `"https://www.gstatic.com/shopping/merchant/auto_discount/signing_key.json"` | Google ES256 public key URL for verifying auto-discount JWTs. |
 | `ProductSync:WorkerIntervalSeconds` | `10` | Polling interval for queued CSV runs (`ProductSyncSettings`). |
 | `ProductSync:StaleRunTimeoutMinutes` | `60` | Minutes after which a stuck running CSV import/export job is marked failed so the queue can recover. |
@@ -220,4 +232,4 @@ Bound from `"Merchello:Protocols"` to [ProtocolSettings.cs](https://github.com/Y
 - [Store Settings & Modes](../store-configuration/store-settings.md): all backoffice-managed merchant settings, defaults, and Simple vs Advanced Mode
 - [Go-Live Checklist](./go-live-checklist.md): production security, payment, shipping, tax, and health check verification
 - [Seed Data](./seed-data.md): local development sample data
-- [Background Jobs](../background-jobs/background-jobs.md): schedule and tuning for all 16 hosted workers
+- [Background Jobs](../background-jobs/background-jobs.md): schedule, clustered node guards, and tuning for all 17 hosted workers

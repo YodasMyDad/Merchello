@@ -18,13 +18,19 @@ public class AbandonedCheckoutConversionHandler(
     IAbandonedCheckoutService abandonedCheckoutService,
     IInvoiceService invoiceService,
     ILogger<AbandonedCheckoutConversionHandler> logger)
-    : INotificationAsyncHandler<PaymentCreatedNotification>
+    : INotificationAsyncHandler<PaymentCreatedNotification>,
+      INotificationAsyncHandler<PaymentCapturedNotification>
 {
-    public async Task HandleAsync(PaymentCreatedNotification notification, CancellationToken ct)
+    public Task HandleAsync(PaymentCreatedNotification notification, CancellationToken ct)
+        => HandlePaymentAsync(notification.Payment, ct);
+
+    public Task HandleAsync(PaymentCapturedNotification notification, CancellationToken ct)
+        => HandlePaymentAsync(notification.Payment, ct);
+
+    private async Task HandlePaymentAsync(Accounting.Models.Payment payment, CancellationToken ct)
     {
         try
         {
-            var payment = notification.Payment;
             if (!payment.PaymentSuccess || payment.PaymentType != PaymentType.Payment)
             {
                 return;
@@ -56,7 +62,7 @@ public class AbandonedCheckoutConversionHandler(
         }
         catch (Exception ex)
         {
-            logger.LogError(ex, "Failed to mark abandoned checkout as converted for invoice {InvoiceId}.", notification.Payment.InvoiceId);
+            logger.LogError(ex, "Failed to mark abandoned checkout as converted for invoice {InvoiceId}.", payment.InvoiceId);
         }
     }
 }

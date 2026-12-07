@@ -1,10 +1,12 @@
 using System.Globalization;
 using Asp.Versioning;
+using Merchello.Authorization;
 using Merchello.Core.Shared.Dtos;
 using Merchello.Core.Shared.Providers;
 using Merchello.Core.Tax.Dtos;
 using Merchello.Core.Tax.Providers;
 using Merchello.Core.Tax.Providers.Interfaces;
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
 
@@ -22,6 +24,7 @@ public class TaxProvidersApiController(
     /// Get all available tax providers.
     /// </summary>
     [HttpGet("tax-providers")]
+    [Authorize(Policy = MerchelloAuthorizationPolicies.SettingsReadOrProvidersManage)]
     [ProducesResponseType<List<TaxProviderDto>>(StatusCodes.Status200OK)]
     public async Task<List<TaxProviderDto>> GetProviders(CancellationToken cancellationToken = default)
     {
@@ -34,6 +37,7 @@ public class TaxProvidersApiController(
     /// Get the currently active tax provider.
     /// </summary>
     [HttpGet("tax-providers/active")]
+    [Authorize(Policy = MerchelloAuthorizationPolicies.SettingsReadOrProvidersManage)]
     [ProducesResponseType<TaxProviderDto>(StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
     public async Task<IActionResult> GetActiveProvider(CancellationToken cancellationToken = default)
@@ -51,6 +55,7 @@ public class TaxProvidersApiController(
     /// Get configuration fields for a tax provider.
     /// </summary>
     [HttpGet("tax-providers/{alias}/fields")]
+    [Authorize(Policy = MerchelloAuthorizationPolicies.SettingsReadOrProvidersManage)]
     [ProducesResponseType<List<ProviderConfigurationFieldDto>>(StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
     public async Task<IActionResult> GetProviderFields(string alias, CancellationToken cancellationToken = default)
@@ -74,6 +79,7 @@ public class TaxProvidersApiController(
     /// Activate a tax provider (only one can be active at a time).
     /// </summary>
     [HttpPut("tax-providers/{alias}/activate")]
+    [Authorize(Policy = MerchelloAuthorizationPolicies.ProvidersManage)]
     [ProducesResponseType(StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
@@ -101,6 +107,7 @@ public class TaxProvidersApiController(
     /// Save tax provider configuration settings.
     /// </summary>
     [HttpPut("tax-providers/{alias}/settings")]
+    [Authorize(Policy = MerchelloAuthorizationPolicies.ProvidersManage)]
     [ProducesResponseType(StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
@@ -147,6 +154,7 @@ public class TaxProvidersApiController(
     /// Test/validate a tax provider's configuration.
     /// </summary>
     [HttpPost("tax-providers/{alias}/test")]
+    [Authorize(Policy = MerchelloAuthorizationPolicies.ProvidersManage)]
     [ProducesResponseType<TestTaxProviderResultDto>(StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
     public async Task<IActionResult> TestProvider(string alias, CancellationToken cancellationToken = default)

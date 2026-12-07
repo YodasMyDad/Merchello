@@ -1,6 +1,8 @@
 using Asp.Versioning;
+using Merchello.Authorization;
 using Merchello.Core.ProductFeeds.Dtos;
 using Merchello.Core.ProductFeeds.Services.Interfaces;
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
 
@@ -12,6 +14,7 @@ public class ProductFeedsApiController(
     IProductFeedService productFeedService) : MerchelloApiControllerBase
 {
     [HttpGet("product-feeds")]
+    [Authorize(Policy = MerchelloAuthorizationPolicies.CatalogRead)]
     [ProducesResponseType<List<ProductFeedListItemDto>>(StatusCodes.Status200OK)]
     public async Task<List<ProductFeedListItemDto>> GetFeeds(CancellationToken ct)
     {
@@ -19,6 +22,7 @@ public class ProductFeedsApiController(
     }
 
     [HttpGet("product-feeds/{id:guid}")]
+    [Authorize(Policy = MerchelloAuthorizationPolicies.CatalogRead)]
     [ProducesResponseType<ProductFeedDetailDto>(StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
     public async Task<IActionResult> GetFeed(Guid id, CancellationToken ct)
@@ -33,6 +37,7 @@ public class ProductFeedsApiController(
     }
 
     [HttpPost("product-feeds")]
+    [Authorize(Policy = MerchelloAuthorizationPolicies.CatalogWrite)]
     [ProducesResponseType<ProductFeedDetailDto>(StatusCodes.Status201Created)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
     public async Task<IActionResult> CreateFeed([FromBody] CreateProductFeedDto request, CancellationToken ct)
@@ -47,6 +52,7 @@ public class ProductFeedsApiController(
     }
 
     [HttpPut("product-feeds/{id:guid}")]
+    [Authorize(Policy = MerchelloAuthorizationPolicies.CatalogWrite)]
     [ProducesResponseType<ProductFeedDetailDto>(StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
@@ -62,6 +68,7 @@ public class ProductFeedsApiController(
     }
 
     [HttpDelete("product-feeds/{id:guid}")]
+    [Authorize(Policy = MerchelloAuthorizationPolicies.CatalogDelete)]
     [ProducesResponseType(StatusCodes.Status204NoContent)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
     public async Task<IActionResult> DeleteFeed(Guid id, CancellationToken ct)
@@ -76,6 +83,7 @@ public class ProductFeedsApiController(
     }
 
     [HttpPost("product-feeds/{id:guid}/rebuild")]
+    [Authorize(Policy = MerchelloAuthorizationPolicies.CatalogWrite)]
     [ProducesResponseType<ProductFeedRebuildResultDto>(StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
     public async Task<IActionResult> Rebuild(Guid id, CancellationToken ct)
@@ -90,6 +98,7 @@ public class ProductFeedsApiController(
     }
 
     [HttpGet("product-feeds/{id:guid}/preview")]
+    [Authorize(Policy = MerchelloAuthorizationPolicies.CatalogRead)]
     [ProducesResponseType<ProductFeedPreviewDto>(StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
     public async Task<IActionResult> Preview(Guid id, CancellationToken ct)
@@ -104,6 +113,7 @@ public class ProductFeedsApiController(
     }
 
     [HttpPost("product-feeds/{id:guid}/validate")]
+    [Authorize(Policy = MerchelloAuthorizationPolicies.CatalogRead)]
     [ProducesResponseType<ProductFeedValidationDto>(StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
     public async Task<IActionResult> Validate(Guid id, [FromBody] ValidateProductFeedDto request, CancellationToken ct)
@@ -118,9 +128,18 @@ public class ProductFeedsApiController(
     }
 
     [HttpGet("product-feeds/resolvers")]
+    [Authorize(Policy = MerchelloAuthorizationPolicies.CatalogRead)]
     [ProducesResponseType<List<ProductFeedResolverDescriptorDto>>(StatusCodes.Status200OK)]
     public async Task<List<ProductFeedResolverDescriptorDto>> GetResolvers(CancellationToken ct)
     {
         return await productFeedService.GetResolversAsync(ct);
+    }
+
+    [HttpGet("product-feeds/metadata")]
+    [Authorize(Policy = MerchelloAuthorizationPolicies.CatalogRead)]
+    [ProducesResponseType<ProductFeedMetadataDto>(StatusCodes.Status200OK)]
+    public async Task<ProductFeedMetadataDto> GetMetadata(CancellationToken ct)
+    {
+        return await productFeedService.GetMetadataAsync(ct);
     }
 }

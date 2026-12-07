@@ -1,5 +1,6 @@
 using Merchello.AI.Constants;
 using Merchello.AI.Security;
+using Merchello.Core.Authorization;
 using Merchello.Core.Customers.Services.Interfaces;
 using Merchello.Core.Discounts.Models;
 using Merchello.Core.Discounts.Services.Interfaces;
@@ -30,9 +31,10 @@ public sealed class GetStoreOverviewTool(
     {
         using var scope = serviceScopeFactory.CreateScope();
         var authorizer = scope.ServiceProvider.GetRequiredService<IMerchelloAIToolAuthorizer>();
-        if (!authorizer.CanAccessMerchello())
+        if (!authorizer.HasPermission(MerchelloPermissions.Reports.Read) &&
+            !authorizer.HasPermission(MerchelloPermissions.Settings.Read))
         {
-            return MerchelloAIToolResults.Unauthorized();
+            return MerchelloAIToolResults.Unauthorized(MerchelloPermissions.Reports.Read);
         }
 
         var storeSettingsService = scope.ServiceProvider.GetRequiredService<IMerchelloStoreSettingsService>();

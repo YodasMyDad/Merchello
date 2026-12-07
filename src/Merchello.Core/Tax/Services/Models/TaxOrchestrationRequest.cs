@@ -21,6 +21,8 @@ public class TaxOrchestrationRequest
 
     public bool IsTaxExempt { get; init; }
 
+    public string? TaxExemptionNumber { get; init; }
+
     public DateTime? TransactionDate { get; init; }
 
     public string? ReferenceNumber { get; init; }

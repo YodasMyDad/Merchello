@@ -1,0 +1,33 @@
+using Merchello.Core.Notifications.Base;
+
+namespace Merchello.Core.Notifications.Payment;
+
+/// <summary>
+/// Published when a chargeback/dispute on a payment is resolved/closed.
+/// </summary>
+public class PaymentDisputeResolvedNotification(
+    Accounting.Models.Payment payment,
+    string disputeId,
+    string? outcome = null,
+    decimal? amount = null) : MerchelloNotification
+{
+    /// <summary>
+    /// Gets the payment whose dispute was resolved.
+    /// </summary>
+    public Accounting.Models.Payment Payment { get; } = payment;
+
+    /// <summary>
+    /// Gets the provider dispute ID.
+    /// </summary>
+    public string DisputeId { get; } = disputeId;
+
+    /// <summary>
+    /// Gets the provider resolution outcome (e.g., "won", "lost").
+    /// </summary>
+    public string? Outcome { get; } = outcome;
+
+    /// <summary>
+    /// Gets the disputed amount if reported.
+    /// </summary>
+    public decimal? Amount { get; } = amount;
+}

@@ -12,6 +12,7 @@ public class MockHttpMessageHandler : HttpMessageHandler
     public HttpStatusCode ResponseStatusCode { get; set; } = HttpStatusCode.OK;
     public string ResponseContent { get; set; } = "{}";
     public Exception? ExceptionToThrow { get; set; }
+    public Func<HttpRequestMessage, CancellationToken, Task<HttpResponseMessage>>? CustomResponder { get; set; }
     public List<HttpRequestMessage> ReceivedRequests { get; } = [];
     public List<string> CapturedRequestBodies { get; } = [];
 
@@ -30,6 +31,11 @@ public class MockHttpMessageHandler : HttpMessageHandler
             throw ExceptionToThrow;
         }
 
+        if (CustomResponder != null)
+        {
+            return await CustomResponder(request, cancellationToken);
+        }
+
         return new HttpResponseMessage(ResponseStatusCode)
         {
             Content = new StringContent(ResponseContent)
@@ -41,6 +47,7 @@ public class MockHttpMessageHandler : HttpMessageHandler
         ResponseStatusCode = HttpStatusCode.OK;
         ResponseContent = "{}";
         ExceptionToThrow = null;
+        CustomResponder = null;
         ReceivedRequests.Clear();
         CapturedRequestBodies.Clear();
     }

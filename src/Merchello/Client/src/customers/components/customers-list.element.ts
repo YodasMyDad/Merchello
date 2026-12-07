@@ -11,7 +11,14 @@ import { MerchelloApi } from "@api/merchello-api.js";
 import { getStoreSettings } from "@api/store-settings.js";
 import { formatShortDate } from "@shared/utils/formatting.js";
 import { MERCHELLO_CUSTOMER_EDIT_MODAL } from "@customers/modals/customer-edit-modal.token.js";
+import { MERCHELLO_CUSTOMER_MERGE_MODAL } from "@customers/modals/customer-merge-modal.token.js";
 import { MERCHELLO_CUSTOMER_ORDERS_MODAL } from "@orders/modals/customer-orders-modal.token.js";
+import { MERCHELLO_PERMISSIONS } from "@permissions/constants.js";
+import {
+  getCurrentUserPermissions,
+  hasPermission,
+  subscribePermissions,
+} from "@permissions/services/permissions.store.js";
 import "@shared/components/pagination.element.js";
 import "@shared/components/merchello-empty-state.element.js";
 import { collectionLayoutStyles } from "@shared/styles/collection-layout.styles.js";
@@ -26,12 +33,16 @@ export class MerchelloCustomersListElement extends UmbElementMixin(LitElement) {
   @state() private _totalItems = 0;
   @state() private _totalPages = 0;
   @state() private _searchTerm = "";
+  @state() private _includeAnonymized = false;
+  @state() private _canWriteCustomers = false;
+  @state() private _canReadOrders = false;
 
   private _searchDebounceTimer: ReturnType<typeof setTimeout> | null = null;
   #modalManager?: UmbModalManagerContext;
   #notificationContext?: UmbNotificationContext;
   #isConnected = false;
   #loadRequestId = 0;
+  #unsubscribePermissions?: () => void;
 
   constructor() {
     super();
@@ -46,21 +57,36 @@ export class MerchelloCustomersListElement extends UmbElementMixin(LitElement) {
   override connectedCallback(): void {
     super.connectedCallback();
     this.#isConnected = true;
+    this._syncPermissions();
+    this.#unsubscribePermissions = subscribePermissions(() => {
+      this._syncPermissions();
+    });
     this._initializeAndLoad();
   }
 
   override disconnectedCallback(): void {
     super.disconnectedCallback();
     this.#isConnected = false;
+    this.#unsubscribePermissions?.();
+    this.#unsubscribePermissions = undefined;
     if (this._searchDebounceTimer) {
       clearTimeout(this._searchDebounceTimer);
     }
   }
 
+  private _syncPermissions(): void {
+    this._canWriteCustomers = hasPermission(MERCHELLO_PERMISSIONS.customersWrite);
+    this._canReadOrders = hasPermission(MERCHELLO_PERMISSIONS.ordersRead);
+  }
+
   private async _initializeAndLoad(): Promise<void> {
-    const settings = await getStoreSettings();
+    const [settings] = await Promise.all([
+      getStoreSettings(),
+      getCurrentUserPermissions(),
+    ]);
     if (!this.#isConnected) return;
 
+    this._syncPermissions();
     this._pageSize = settings.defaultPaginationPageSize;
     this._loadCustomers();
   }
@@ -73,6 +99,7 @@ export class MerchelloCustomersListElement extends UmbElementMixin(LitElement) {
     const params: CustomerListParams = {
       page: this._page,
       pageSize: this._pageSize,
+      includeAnonymized: this._includeAnonymized,
     };
 
     if (this._searchTerm.trim()) {
@@ -154,6 +181,41 @@ export class MerchelloCustomersListElement extends UmbElementMixin(LitElement) {
     });
   }
 
+  private async _handleCreateCustomer(): Promise<void> {
+    const modal = this.#modalManager?.open(this, MERCHELLO_CUSTOMER_EDIT_MODAL, {
+      data: {},
+    });
+
+    const result = await modal?.onSubmit().catch(() => undefined);
+    if (!this.#isConnected) return;
+
+    if (result?.isCreated) {
+      this.#notificationContext?.peek("positive", {
+        data: { headline: "Customer created", message: "The customer record has been created." },
+      });
+      this._loadCustomers();
+    }
+  }
+
+  private async _handleMergeCustomers(): Promise<void> {
+    const modal = this.#modalManager?.open(this, MERCHELLO_CUSTOMER_MERGE_MODAL, {
+      data: {},
+    });
+
+    const result = await modal?.onSubmit().catch(() => undefined);
+    if (!this.#isConnected) return;
+
+    if (result?.isMerged) {
+      this.#notificationContext?.peek("positive", {
+        data: {
+          headline: "Customers merged",
+          message: "Customer records have been merged into the surviving profile.",
+        },
+      });
+      this._loadCustomers();
+    }
+  }
+
   private async _handleEditCustomer(customer: CustomerListItemDto): Promise<void> {
     const modal = this.#modalManager?.open(this, MERCHELLO_CUSTOMER_EDIT_MODAL, {
       data: { customer },
@@ -164,7 +226,22 @@ export class MerchelloCustomersListElement extends UmbElementMixin(LitElement) {
 
     if (result?.isUpdated) {
       this.#notificationContext?.peek("positive", {
-        data: { headline: "Customer updated", message: "Customer details have been updated." }
+        data: { headline: "Customer updated", message: "Customer details have been updated." },
+      });
+      this._loadCustomers();
+    } else if (result?.isDeleted) {
+      this.#notificationContext?.peek("positive", {
+        data: { headline: "Customer deleted", message: "The customer record has been permanently deleted." },
+      });
+      this._loadCustomers();
+    } else if (result?.isErased) {
+      this.#notificationContext?.peek("positive", {
+        data: { headline: "Customer anonymized", message: "Customer PII has been scrubbed and financial totals preserved." },
+      });
+      this._loadCustomers();
+    } else if (result?.isMerged) {
+      this.#notificationContext?.peek("positive", {
+        data: { headline: "Customers merged", message: "Customer records have been merged." },
       });
       this._loadCustomers();
     }
@@ -240,6 +317,36 @@ export class MerchelloCustomersListElement extends UmbElementMixin(LitElement) {
                 : nothing}
             </uui-input>
           </div>
+          <div class="header-actions">
+            <uui-toggle
+              label="Show anonymized customers"
+              .checked=${this._includeAnonymized}
+              @change=${(e: Event) => {
+                this._includeAnonymized = (e.target as HTMLInputElement).checked;
+                this._page = 1;
+                this._loadCustomers();
+              }}>
+              Show anonymized
+            </uui-toggle>
+            ${this._canWriteCustomers
+              ? html`
+                  <uui-button
+                    look="secondary"
+                    label="Merge customers"
+                    @click=${this._handleMergeCustomers}>
+                    Merge customers
+                  </uui-button>
+                  <uui-button
+                    look="primary"
+                    color="positive"
+                    label="Add customer"
+                    @click=${this._handleCreateCustomer}>
+                    <uui-icon name="icon-add"></uui-icon>
+                    Add customer
+                  </uui-button>
+                `
+              : nothing}
+          </div>
         </div>
       </div>
     `;
@@ -252,13 +359,18 @@ export class MerchelloCustomersListElement extends UmbElementMixin(LitElement) {
       <uui-table-row>
         <uui-table-cell>
           <div class="customer-info">
-            <button
-              type="button"
-              class="customer-name-link"
-              aria-label=${`Edit ${customerName}`}
-              @click=${() => this._handleEditCustomer(customer)}>
-              ${customerName}
-            </button>
+            <div class="customer-name-row">
+              <button
+                type="button"
+                class="customer-name-link"
+                aria-label=${`${this._canWriteCustomers && !customer.isAnonymized ? "Edit" : "View"} ${customerName}`}
+                @click=${() => this._handleEditCustomer(customer)}>
+                ${customerName}
+              </button>
+              ${customer.isAnonymized
+                ? html`<span class="anonymized-badge">Anonymized</span>`
+                : nothing}
+            </div>
           </div>
         </uui-table-cell>
         <uui-table-cell>${customer.email}</uui-table-cell>
@@ -269,19 +381,23 @@ export class MerchelloCustomersListElement extends UmbElementMixin(LitElement) {
             <uui-button
               look="secondary"
               compact
-              label=${`Edit ${customerName}`}
+              label=${`${this._canWriteCustomers && !customer.isAnonymized ? "Edit" : "View"} ${customerName}`}
               @click=${() => this._handleEditCustomer(customer)}>
-              <uui-icon name="icon-edit"></uui-icon>
+              <uui-icon name=${this._canWriteCustomers && !customer.isAnonymized ? "icon-edit" : "icon-eye"}></uui-icon>
             </uui-button>
-            <uui-button
-              look="secondary"
-              compact
-              ?disabled=${!customer.email}
-              title=${customer.email ? `View orders for ${customerName}` : "Customer has no email address"}
-              label=${customer.email ? `View orders for ${customerName}` : "No email address on file"}
-              @click=${() => this._handleViewOrders(customer)}>
-              <uui-icon name="icon-receipt-dollar"></uui-icon>
-            </uui-button>
+            ${this._canReadOrders
+              ? html`
+                  <uui-button
+                    look="secondary"
+                    compact
+                    ?disabled=${!customer.email}
+                    title=${customer.email ? `View orders for ${customerName}` : "Customer has no email address"}
+                    label=${customer.email ? `View orders for ${customerName}` : "No email address on file"}
+                    @click=${() => this._handleViewOrders(customer)}>
+                    <uui-icon name="icon-receipt-dollar"></uui-icon>
+                  </uui-button>
+                `
+              : nothing}
           </div>
         </uui-table-cell>
       </uui-table-row>
@@ -378,6 +494,22 @@ export class MerchelloCustomersListElement extends UmbElementMixin(LitElement) {
         display: flex;
         flex-direction: column;
         gap: var(--uui-size-space-1);
+      }
+
+      .customer-name-row {
+        display: flex;
+        align-items: center;
+        gap: var(--uui-size-space-2);
+      }
+
+      .anonymized-badge {
+        display: inline-block;
+        padding: 2px 8px;
+        border-radius: 10px;
+        font-size: 0.75rem;
+        font-weight: 600;
+        background: var(--merchello-color-warning-status-background, #8a6500);
+        color: #fff;
       }
 
       .customer-name-link {

@@ -27,6 +27,7 @@ export class MerchelloWebhookTestModalElement extends UmbModalBaseElement<
     this._errorMessage = null;
 
     const { data, error } = await MerchelloApi.testWebhookSubscription(subscription.id);
+    if (!this.isConnected) return;
 
     this._isTesting = false;
 
@@ -37,11 +38,12 @@ export class MerchelloWebhookTestModalElement extends UmbModalBaseElement<
 
     if (data) {
       this._result = data;
+      this.value = { tested: true };
     }
   }
 
   private _handleClose(): void {
-    this.value = { tested: this._result?.success ?? false };
+    this.value = { tested: this._result !== null };
     this.modalContext?.submit();
   }
 
@@ -138,8 +140,7 @@ export class MerchelloWebhookTestModalElement extends UmbModalBaseElement<
           <uui-box>
             <div class="test-section">
               <p class="description">
-                Send a test webhook to verify your endpoint is configured correctly.
-                A sample payload for the "${subscription?.topicDisplayName || subscription?.topic}" event will be sent.
+                Send a <code>test.ping</code> webhook event to verify your endpoint, authentication, and custom headers are configured correctly.
               </p>
 
               <uui-button

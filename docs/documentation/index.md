@@ -215,7 +215,7 @@ Merchello ships one dedicated major release line per Umbraco major version. All 
 
     ```bash
     # Umbraco 17 LTS (use the latest 3.x version for Umbraco 18)
-    dotnet new install Umbraco.Community.Merchello.StarterSite@2.1.0
+    dotnet new install Umbraco.Community.Merchello.StarterSite@2.3.0
     dotnet new merchello-starter -n MyStore
     ```
 
@@ -225,11 +225,11 @@ Merchello ships one dedicated major release line per Umbraco major version. All 
 
     ```bash
     # Umbraco 17 LTS (use the latest 3.x version for Umbraco 18)
-    dotnet add package Umbraco.Community.Merchello --version 2.1.0
+    dotnet add package Umbraco.Community.Merchello --version 2.3.0
 
     # Optional: Native Umbraco.AI Copilot tools, entity adapters & knowledge set
     dotnet add package Umbraco.AI
-    dotnet add package Umbraco.Community.Merchello.AI --version 2.1.0
+    dotnet add package Umbraco.Community.Merchello.AI --version 2.3.0
     ```
 
     Register Merchello in `Program.cs` and add minimal local `appsettings.json` (store currency, shipping country, branding, and display toggles are configured in the first-run **Setup Wizard** and **Merchello > Settings**):
@@ -317,7 +317,7 @@ Building a custom storefront on Merchello follows five clear steps from `dotnet 
 
     ---
 
-    **10** payment providers, **6** shipping providers (flat-rate + live carriers), **4** tax engines, proportional shipping tax, saved cards, and refunds.
+    **10** payment providers (with manual capture, void & webhook reconciliation), **6** shipping providers (flat-rate + live carriers), **4** tax engines (with B2B exemptions), proportional shipping tax, saved cards, and role-capped refunds.
 
     [Payments](payments/payment-system-overview.md) &middot; [Payment Providers](payments/payment-providers.md) &middot; [Shipping](shipping/shipping-overview.md) &middot; [Tax](tax/tax-overview.md) &middot; [Multi-Currency](multi-currency/multi-currency-overview.md)
 
@@ -325,15 +325,15 @@ Building a custom storefront on Merchello follows five clear steps from `dotnet 
 
     ---
 
-    Multi-warehouse order grouping, invoice editing, B2B statements, customer segments, ShipBob 3PL, Supplier Direct, MJML emails, webhooks, and analytics.
+    Multi-warehouse order grouping, inventory movement ledger, granular RBAC permissions, GDPR DSAR exports &amp; PII erasure, customer merging, B2B statements, ShipBob 3PL, Supplier Direct, MJML emails, and webhooks.
 
-    [Orders](orders/orders-overview.md) &middot; [Customers &amp; Segments](customers/customer-management.md) &middot; [Fulfilment](fulfilment/fulfilment-overview.md) &middot; [Reporting](reporting/reporting-overview.md) &middot; [Emails](email/email-overview.md) &middot; [Webhooks](webhooks/webhooks-overview.md)
+    [Orders](orders/orders-overview.md) &middot; [Customers &amp; GDPR](customers/gdpr-and-privacy.md) &middot; [Permissions (RBAC)](store-configuration/permissions-and-rbac.md) &middot; [Fulfilment](fulfilment/fulfilment-overview.md) &middot; [Reporting](reporting/reporting-overview.md) &middot; [Webhooks](webhooks/webhooks-overview.md)
 
 -   :material-code-braces-box:{ .lg .middle .merch-icon--emerald } **Extending, AI &amp; APIs**
 
     ---
 
-    12 `ExtensionManager` plugin interfaces, prioritized notifications, Umbraco.AI Copilot tools, Universal Commerce Protocol (UCP), Google Shopping feeds, and OpenAPI docs.
+    12 `ExtensionManager` plugin interfaces, prioritized notifications, Umbraco.AI Copilot tools, Universal Commerce Protocol (UCP), Google Shopping &amp; OpenAI product feeds, and OpenAPI docs.
 
     [Extension Manager](extending/extension-manager.md) &middot; [Notifications](notifications/notification-system.md) &middot; [Backoffice UI](backoffice/backoffice-overview.md) &middot; [Umbraco.AI](ai/umbraco-ai.md) &middot; [UCP](ucp/ucp-overview.md) &middot; [API Reference](api/storefront-api.md)
 

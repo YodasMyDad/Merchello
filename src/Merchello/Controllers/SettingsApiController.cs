@@ -1,4 +1,5 @@
 using Asp.Versioning;
+using Merchello.Authorization;
 using Merchello.Core.Data;
 using Merchello.Core.Locality.Services.Interfaces;
 using Merchello.Core.Settings.Dtos;
@@ -7,6 +8,7 @@ using Merchello.Core.Settings.Services.Interfaces;
 using Merchello.Core.Shared.Dtos;
 using Merchello.Core.Shared.Models;
 using Merchello.Core.Shared.Services.Interfaces;
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.Extensions.Configuration;
@@ -65,6 +67,7 @@ public class SettingsApiController(
     /// Switches the store between Simple (single-location) and Advanced (multi-warehouse) mode.
     /// </summary>
     [HttpPut("settings/store-mode")]
+    [Authorize(Policy = MerchelloAuthorizationPolicies.SettingsWrite)]
     [ProducesResponseType<StoreConfigurationDto>(StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
     public async Task<IActionResult> SwitchStoreMode(
@@ -111,6 +114,7 @@ public class SettingsApiController(
     /// Gets the DB-backed full store configuration payload for the root settings workspace.
     /// </summary>
     [HttpGet("settings/store-configuration")]
+    [Authorize(Policy = MerchelloAuthorizationPolicies.SettingsRead)]
     [ProducesResponseType<StoreConfigurationDto>(StatusCodes.Status200OK)]
     public async Task<IActionResult> GetStoreConfiguration(CancellationToken ct)
     {
@@ -122,6 +126,7 @@ public class SettingsApiController(
     /// Saves the DB-backed full store configuration payload for the root settings workspace.
     /// </summary>
     [HttpPut("settings/store-configuration")]
+    [Authorize(Policy = MerchelloAuthorizationPolicies.SettingsWrite)]
     [ProducesResponseType<StoreConfigurationDto>(StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
     public async Task<IActionResult> SaveStoreConfiguration(

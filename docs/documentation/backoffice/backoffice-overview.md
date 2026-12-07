@@ -49,13 +49,13 @@ Clicking the **Merchello** root node opens **Store Configuration** across 5 tabs
 | --- | --- | --- |
 | **Orders** | `Outstanding`, `Abandoned Checkouts` | View/edit invoices and orders, process payments/refunds/cancellations, manage shipments, release Supplier Direct orders, export data, track unpaid balances and abandoned cart recovery |
 | **Products** | `Upsells`, `Import & Export` | Manage product roots, variants, add-on options, pricing, stock, digital files, Element Type properties, upsell rules & analytics, and Shopify-format [CSV import/export](../products/product-import-export.md) |
-| **Customers** | `Customers`, `Segments` | Customer directory, order history, statements, tags, and manual or criteria-based segments |
+| **Customers** | `Customers`, `Segments` | Customer directory (manual creation, editing, B2B tax exemptions & terms), order history, statements, tags, atomic customer merging, GDPR DSAR export & Right-to-Erasure anonymization, and manual or criteria-based segments |
 | **Collections** / **Filters** / **Product Types** | - | Catalog merchandising, faceted search filter groups/values, and product classifications |
-| **Product Feed** | - | Google Shopping product and promotions XML feeds and custom value resolvers |
+| **Product Feed** | - | Google Shopping (XML + Promotions) and OpenAI Commerce (`jsonl`/`json`/`csv`/`tsv`) product feeds and custom value resolvers |
 | **Analytics** | - | Revenue summaries, order trends, AOV, and product/country breakdowns |
 | **Discounts** | - | Promotional and automatic discounts, BOGO, free shipping, eligibility rules, and usage tracking |
 | **Shipping** *(Simple Mode)* | - | Single-warehouse shipping destinations, flat-rate options, weight tiers, postcode rules, and live carrier settings |
-| **Suppliers** / **Warehouses** *(Advanced Mode)* | - | Supplier records, multi-warehouse locations, service regions, shipping options, 3PL fulfilment assignment, and stock priority |
+| **Suppliers** / **Warehouses** *(Advanced Mode)* | - | Supplier records, multi-warehouse locations, direct stock controls & immutable inventory movement ledger, service regions, shipping options, 3PL fulfilment assignment, and stock priority |
 | **Emails** | - | Topic-to-MJML email configurations, token browser, live previews, and test sends |
 | **Providers** | `Payments`, `Shipping`, `Tax`, `Fulfilment`, `Exchange Rates`, `Address Lookup` | Configure built-in and custom providers in one workspace |
 | **Webhooks** | - | Outbound webhook subscriptions, HMAC signing, URL ping/test, and delivery logs |
@@ -72,7 +72,7 @@ Clicking the **Merchello** root node opens **Store Configuration** across 5 tabs
 
 ## Security, Property Editors, Presence & Umbraco.AI
 
-- **Section Authorization (`Merchello.Section`):** All Merchello backoffice API controllers (`MerchelloApiControllerBase`) and the real-time editing hub (`MerchelloPresenceHub`) enforce `MerchelloAuthorizationPolicies.SectionAccessMerchello`, verifying access to `Merchello.Section` rather than generic content permissions.
+- **Granular RBAC & Refund Caps:** All Merchello backoffice API controllers (`MerchelloApiControllerBase`) and the real-time editing hub (`MerchelloPresenceHub`) enforce `MerchelloAuthorizationPolicies.SectionAccessMerchello` plus 18 native Umbraco User Group permission verbs (`Merchello.*`) and store-currency Refund Caps (`MerchelloRefundCap`). Navigation tree items, workspace actions, and modals automatically adapt to the current user's effective permissions via `GET /umbraco/api/v1/permissions/current` and the `Merchello.Condition.Permission` Umbraco extension condition. See [Permissions & Roles (RBAC)](../store-configuration/permissions-and-rbac.md).
 - **Umbraco Property Editors:** Six picker editors (`Product Picker`, `Collection Picker`, `Product Type Picker`, `Filter Group Picker`, `Filter Value Picker`, `Google Shopping Category Picker`) let editors reference Merchello entities directly on Umbraco document types. The five catalog pickers implement `IDeliveryApiPropertyValueConverter` so Umbraco's Content Delivery API returns clean, public-safe DTOs for headless SPAs (see [Headless & SPA Guide](../getting-started/headless-spa-guide.md)).
 - **Real-time Editing Presence:** SignalR presence tracking (`MerchelloPresenceHub`) displays who is actively viewing or editing an entity in the backoffice.
 - **Native Umbraco.AI Entity Adapters:** Core Merchello ships passive `uaiEntityAdapter` manifests in `src/Merchello/Client/src/ai/` for **Products**, **Orders**, **Customers**, **Discounts**, **Emails**, and **Upsells** with zero runtime dependency on `@umbraco-ai/*`. Install the optional `Umbraco.Community.Merchello.AI` package to enable Copilot tools, Prompt authoring, and `MerchelloKnowledgeSet`; see [Umbraco.AI Integration](../ai/umbraco-ai.md).
@@ -85,6 +85,8 @@ Clicking the **Merchello** root node opens **Store Configuration** across 5 tabs
 
 ## Related Topics
 
+- [Permissions & Roles (RBAC)](../store-configuration/permissions-and-rbac.md)
+- [GDPR, Privacy & Merging](../customers/gdpr-and-privacy.md)
 - [Store Settings & Modes](../store-configuration/store-settings.md)
 - [Umbraco.AI Integration](../ai/umbraco-ai.md)
 - [Product Import / Export (CSV)](../products/product-import-export.md)

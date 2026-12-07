@@ -14,6 +14,8 @@ using Merchello.Core.Shipping.Models;
 using Merchello.Core.Shipping.Providers;
 using Merchello.Core.Shipping.Providers.Interfaces;
 using Merchello.Core.Shipping.Services.Interfaces;
+using Merchello.Core.Tax.Providers.Interfaces;
+using Merchello.Core.Tax.Providers.Models;
 using Merchello.Core.Warehouses.Models;
 using Merchello.Tests.TestInfrastructure;
 using Microsoft.AspNetCore.Http;
@@ -536,8 +538,585 @@ public class GoogleProductFeedGeneratorIntegrationTests : IClassFixture<ServiceT
         var result = await generator.GenerateAsync(feed);
         var item = GetSingleItem(result.Xml);
 
+        // Google Shopping spec discourages HTML markup in descriptions, so StripHtmlFromDescription defaults to true.
+        GetGoogleElementValue(item, "description")
+            .ShouldBe("Rendered HTML description.");
+    }
+
+    [Fact]
+    public async Task GenerateAsync_TipTapDescriptionWithStripHtmlDisabled_PreservesMarkupInsteadOfRawJson()
+    {
+        var taxServiceMock = new Mock<ITaxService>();
+        taxServiceMock
+            .Setup(x => x.GetApplicableRateAsync(It.IsAny<Guid>(), It.IsAny<string>(), It.IsAny<string?>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(20m);
+
+        var generator = CreateGenerator(taxServiceMock);
+        var dataBuilder = _fixture.CreateDataBuilder();
+        var taxGroup = dataBuilder.CreateTaxGroup("Standard", 20m);
+        var warehouse = dataBuilder.CreateWarehouse("Main Warehouse", "US");
+        warehouse.SetServiceRegions(
+        [
+            new WarehouseServiceRegion
+            {
+                CountryCode = "US",
+                IsExcluded = false
+            }
+        ]);
+
+        var productRoot = dataBuilder.CreateProductRoot("TipTap Markup Root", taxGroup);
+        productRoot.RootUrl = "tiptap-markup-root";
+        productRoot.Description = JsonSerializer.Serialize(new
+        {
+            markup = "<p>Rendered <strong>HTML</strong> description.</p>",
+            blocks = (object?)null
+        });
+
+        var product = dataBuilder.CreateProduct("TipTap Markup Variant", productRoot, price: 100m);
+        product.Url = "https://test.example.com/products/tiptap-markup";
+        product.Images = ["https://cdn.example.com/images/tiptap-markup.jpg"];
+
+        dataBuilder.AddWarehouseToProductRoot(productRoot, warehouse);
+        dataBuilder.CreateProductWarehouse(product, warehouse, stock: 10);
+
+        await dataBuilder.SaveChangesAsync();
+        _fixture.DbContext.ChangeTracker.Clear();
+
+        var feed = new ProductFeed
+        {
+            Id = Guid.NewGuid(),
+            Name = "TipTap Raw Markup Feed",
+            Slug = $"tiptap-markup-feed-{Guid.NewGuid():N}",
+            IsEnabled = true,
+            CountryCode = "US",
+            CurrencyCode = "USD",
+            LanguageCode = "en",
+            IncludeTaxInPrice = false,
+            OptionsJson = JsonSerializer.Serialize(new ProductFeedOptions
+            {
+                StripHtmlFromDescription = false
+            }, JsonOptions)
+        };
+
+        var result = await generator.GenerateAsync(feed);
+        var item = GetSingleItem(result.Xml);
+
         GetGoogleElementValue(item, "description")
             .ShouldBe("<p>Rendered <strong>HTML</strong> description.</p>");
+    }
+
+    [Fact]
+    public async Task GenerateAsync_DimensionsAndWeight_EmitsSpecCompliantProductAndShippingDimensions()
+    {
+        var taxServiceMock = new Mock<ITaxService>();
+        taxServiceMock
+            .Setup(x => x.GetApplicableRateAsync(It.IsAny<Guid>(), It.IsAny<string>(), It.IsAny<string?>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(0m);
+
+        var generator = CreateGenerator(taxServiceMock);
+        var dataBuilder = _fixture.CreateDataBuilder();
+        var taxGroup = dataBuilder.CreateTaxGroup("Standard", 0m);
+        var warehouse = dataBuilder.CreateWarehouse("Main Warehouse", "US");
+        warehouse.SetServiceRegions([new WarehouseServiceRegion { CountryCode = "US", IsExcluded = false }]);
+
+        var productRoot = dataBuilder.CreateProductRoot("Weighted Widget", taxGroup);
+        productRoot.RootUrl = "weighted-widget";
+        productRoot.DefaultPackageConfigurations =
+        [
+            new ProductPackage
+            {
+                Weight = 2m, // 2 kg
+                LengthCm = 30m,
+                WidthCm = 20m,
+                HeightCm = 10m
+            }
+        ];
+
+        var product = dataBuilder.CreateProduct("Widget Standard", productRoot, price: 49.99m);
+        product.Url = "https://test.example.com/products/weighted-widget";
+        product.Images = ["https://cdn.example.com/images/widget.jpg"];
+        product.ShoppingFeedWidth = "12 in";
+        product.ShoppingFeedHeight = "8 in";
+
+        dataBuilder.AddWarehouseToProductRoot(productRoot, warehouse);
+        dataBuilder.CreateProductWarehouse(product, warehouse, stock: 10);
+
+        await dataBuilder.SaveChangesAsync();
+        _fixture.DbContext.ChangeTracker.Clear();
+
+        var feed = new ProductFeed
+        {
+            Id = Guid.NewGuid(),
+            Name = "Dimensions Feed",
+            Slug = $"dims-feed-{Guid.NewGuid():N}",
+            IsEnabled = true,
+            CountryCode = "US",
+            CurrencyCode = "USD",
+            LanguageCode = "en",
+            IncludeTaxInPrice = false,
+            OptionsJson = JsonSerializer.Serialize(new ProductFeedOptions
+            {
+                IncludeShippingWeight = true,
+                IncludeDimensions = true,
+                WeightUnit = "kg",
+                DimensionUnit = "cm"
+            }, JsonOptions)
+        };
+
+        var result = await generator.GenerateAsync(feed);
+        var item = GetSingleItem(result.Xml);
+
+        // Spec-compliant names: product_width & product_height (NOT legacy invalid width/height)
+        GetGoogleElementValue(item, "width").ShouldBeNull();
+        GetGoogleElementValue(item, "height").ShouldBeNull();
+        GetGoogleElementValue(item, "product_width").ShouldBe("12 in");
+        GetGoogleElementValue(item, "product_height").ShouldBe("8 in");
+        GetGoogleElementValue(item, "shipping_weight").ShouldBe("2 kg");
+        GetGoogleElementValue(item, "shipping_length").ShouldBe("30 cm");
+        GetGoogleElementValue(item, "shipping_width").ShouldBe("20 cm");
+        GetGoogleElementValue(item, "shipping_height").ShouldBe("10 cm");
+    }
+
+    [Fact]
+    public async Task GenerateAsync_FlatRateShippingEnabled_EmitsStructuredShippingHandlingCutoffAndProductType()
+    {
+        var taxServiceMock = new Mock<ITaxService>();
+        taxServiceMock
+            .Setup(x => x.GetApplicableRateAsync(It.IsAny<Guid>(), It.IsAny<string>(), It.IsAny<string?>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(20m);
+
+        var shippingProviderManagerMock = new Mock<IShippingProviderManager>();
+        shippingProviderManagerMock
+            .Setup(x => x.GetEnabledProvidersAsync(It.IsAny<CancellationToken>()))
+            .ReturnsAsync([CreateRegisteredProvider("flat-rate", "Flat Rate", usesLiveRates: false)]);
+
+        var shippingCostResolverMock = new Mock<IShippingCostResolver>();
+        shippingCostResolverMock
+            .Setup(x => x.GetTotalShippingCost(It.IsAny<ShippingOption>(), "GB", null, It.IsAny<decimal?>(), It.IsAny<string?>()))
+            .Returns(10m);
+
+        var taxProviderManagerMock = new Mock<ITaxProviderManager>();
+        taxProviderManagerMock
+            .Setup(x => x.GetShippingTaxConfigurationAsync("GB", null, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(ShippingTaxConfigurationResult.FixedRate(20m));
+
+        var generator = CreateGenerator(
+            taxServiceMock,
+            shippingProviderManagerMock,
+            shippingCostResolver: shippingCostResolverMock.Object,
+            taxProviderManager: taxProviderManagerMock.Object);
+
+        var dataBuilder = _fixture.CreateDataBuilder();
+        var taxGroup = dataBuilder.CreateTaxGroup("Standard", 20m);
+        var productType = dataBuilder.CreateProductType("Apparel");
+        var collection = dataBuilder.CreateProductCollection("Winter Coats");
+        var warehouse = dataBuilder.CreateWarehouse("UK Hub", "GB");
+        warehouse.SetServiceRegions([new WarehouseServiceRegion { CountryCode = "GB", IsExcluded = false }]);
+
+        var option = dataBuilder.CreateShippingOption("Standard Tracked", warehouse, fixedCost: 10m);
+        option.ProviderKey = "flat-rate";
+        option.DaysFrom = 2;
+        option.DaysTo = 4;
+
+        var productRoot = dataBuilder.CreateProductRoot("Winter Parka", taxGroup, productType);
+        productRoot.RootUrl = "winter-parka";
+        productRoot.Collections.Add(collection);
+
+        var product = dataBuilder.CreateProduct("Parka Large", productRoot, price: 100m);
+        product.Url = "https://test.example.com/products/winter-parka";
+        product.Images = ["https://cdn.example.com/images/parka.jpg"];
+
+        dataBuilder.AddWarehouseToProductRoot(productRoot, warehouse);
+        dataBuilder.CreateProductWarehouse(product, warehouse, stock: 10);
+
+        await dataBuilder.SaveChangesAsync();
+        _fixture.DbContext.ChangeTracker.Clear();
+
+        var feed = new ProductFeed
+        {
+            Id = Guid.NewGuid(),
+            Name = "UK Shipping Feed",
+            Slug = $"uk-shipping-feed-{Guid.NewGuid():N}",
+            IsEnabled = true,
+            CountryCode = "GB",
+            CurrencyCode = "USD",
+            LanguageCode = "en",
+            IncludeTaxInPrice = true,
+            OptionsJson = JsonSerializer.Serialize(new ProductFeedOptions
+            {
+                IncludeShippingRates = true,
+                IncludeTaxInShipping = true,
+                DefaultMinHandlingDays = 1,
+                DefaultMaxHandlingDays = 2,
+                HandlingCutoffTime = "14:00",
+                Google = new ProductFeedGoogleOptions
+                {
+                    IncludeProductType = true,
+                    ReturnPolicyLabel = "uk_30_day_returns"
+                }
+            }, JsonOptions)
+        };
+
+        var result = await generator.GenerateAsync(feed);
+        var item = GetSingleItem(result.Xml);
+        XNamespace g = "http://base.google.com/ns/1.0";
+
+        GetGoogleElementValue(item, "product_type").ShouldBe("Apparel > Winter Coats");
+        GetGoogleElementValue(item, "return_policy_label").ShouldBe("uk_30_day_returns");
+        GetGoogleElementValue(item, "handling_cutoff_time").ShouldBe("14:00");
+
+        var shipping = item.Element(g + "shipping");
+        shipping.ShouldNotBeNull();
+        shipping!.Element(g + "country")?.Value.ShouldBe("GB");
+        shipping.Element(g + "service")?.Value.ShouldBe("Standard Tracked");
+        shipping.Element(g + "price")?.Value.ShouldBe("12.00 USD"); // 10 + 20% shipping tax
+        shipping.Element(g + "min_handling_time")?.Value.ShouldBe("1");
+        shipping.Element(g + "max_handling_time")?.Value.ShouldBe("2");
+        shipping.Element(g + "min_transit_time")?.Value.ShouldBe("2");
+        shipping.Element(g + "max_transit_time")?.Value.ShouldBe("4");
+    }
+
+    [Fact]
+    public async Task GenerateAsync_CustomFieldOverrideStructuredDetailAndRepeatableHighlights_NoDuplicateSingleTags()
+    {
+        var taxServiceMock = new Mock<ITaxService>();
+        taxServiceMock
+            .Setup(x => x.GetApplicableRateAsync(It.IsAny<Guid>(), It.IsAny<string>(), It.IsAny<string?>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(0m);
+
+        var generator = CreateGenerator(taxServiceMock);
+        var (_, feed) = await SeedProductScenarioAsync(countryCode: "US", includeTaxInPrice: false);
+
+        feed.CustomFieldsJson = JsonSerializer.Serialize(new List<ProductFeedCustomFieldConfig>
+        {
+            new()
+            {
+                Attribute = "brand",
+                SourceType = "static",
+                StaticValue = "Custom Override Brand"
+            },
+            new()
+            {
+                Attribute = "product_highlight",
+                SourceType = "static",
+                StaticValue = "Organic 100% cotton\nMachine washable\nEthically sourced"
+            },
+            new()
+            {
+                Attribute = "product_detail",
+                SourceType = "static",
+                StaticValue = "Materials:Fabric:Organic Cotton\nCare:Wash:Cold Gentle"
+            }
+        }, JsonOptions);
+
+        var result = await generator.GenerateAsync(feed);
+        var item = GetSingleItem(result.Xml);
+        XNamespace g = "http://base.google.com/ns/1.0";
+
+        // Overridden core attribute must appear ONLY ONCE with the override value
+        GetGoogleElementValues(item, "brand").ShouldBe(["Custom Override Brand"]);
+
+        // Repeatable highlights emit multiple tags
+        GetGoogleElementValues(item, "product_highlight").ShouldBe(
+        [
+            "Organic 100% cotton",
+            "Machine washable",
+            "Ethically sourced"
+        ]);
+
+        // Structured nested product_detail elements
+        var details = item.Elements(g + "product_detail").ToList();
+        details.Count.ShouldBe(2);
+        details[0].Element(g + "section_name")?.Value.ShouldBe("Materials");
+        details[0].Element(g + "attribute_name")?.Value.ShouldBe("Fabric");
+        details[0].Element(g + "attribute_value")?.Value.ShouldBe("Organic Cotton");
+        details[1].Element(g + "section_name")?.Value.ShouldBe("Care");
+        details[1].Element(g + "attribute_name")?.Value.ShouldBe("Wash");
+        details[1].Element(g + "attribute_value")?.Value.ShouldBe("Cold Gentle");
+    }
+
+    [Fact]
+    public async Task GenerateAsync_SelectionFilters_HonorsOutOfStockDigitalHiddenOnSaleAndPriceRange()
+    {
+        var taxServiceMock = new Mock<ITaxService>();
+        taxServiceMock
+            .Setup(x => x.GetApplicableRateAsync(It.IsAny<Guid>(), It.IsAny<string>(), It.IsAny<string?>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(0m);
+
+        var generator = CreateGenerator(taxServiceMock);
+        var dataBuilder = _fixture.CreateDataBuilder();
+        var taxGroup = dataBuilder.CreateTaxGroup("Standard", 0m);
+        var warehouse = dataBuilder.CreateWarehouse("Main", "US");
+        warehouse.SetServiceRegions([new WarehouseServiceRegion { CountryCode = "US", IsExcluded = false }]);
+
+        // 1. Matching physical, visible, in-stock, on-sale, $40 product
+        var matchingRoot = dataBuilder.CreateProductRoot("Matching Tee", taxGroup);
+        matchingRoot.RootUrl = "matching-tee";
+        var matching = dataBuilder.CreateProduct("Matching Variant", matchingRoot, price: 40m);
+        matching.OnSale = true;
+        matching.PreviousPrice = 60m;
+        matching.Images = ["https://cdn.example.com/match.jpg"];
+        dataBuilder.AddWarehouseToProductRoot(matchingRoot, warehouse);
+        dataBuilder.CreateProductWarehouse(matching, warehouse, stock: 5);
+
+        // 2. Out-of-stock product
+        var oosRoot = dataBuilder.CreateProductRoot("OOS Tee", taxGroup);
+        oosRoot.RootUrl = "oos-tee";
+        var oos = dataBuilder.CreateProduct("OOS Variant", oosRoot, price: 40m);
+        oos.OnSale = true;
+        oos.PreviousPrice = 60m;
+        oos.Images = ["https://cdn.example.com/oos.jpg"];
+        dataBuilder.AddWarehouseToProductRoot(oosRoot, warehouse);
+        dataBuilder.CreateProductWarehouse(oos, warehouse, stock: 0);
+
+        // 3. Digital product
+        var digitalRoot = dataBuilder.CreateProductRoot("Ebook", taxGroup);
+        digitalRoot.RootUrl = "ebook";
+        digitalRoot.IsDigitalProduct = true;
+        var digital = dataBuilder.CreateProduct("PDF", digitalRoot, price: 40m);
+        digital.OnSale = true;
+        digital.PreviousPrice = 60m;
+        digital.Images = ["https://cdn.example.com/pdf.jpg"];
+        dataBuilder.AddWarehouseToProductRoot(digitalRoot, warehouse);
+        dataBuilder.CreateProductWarehouse(digital, warehouse, stock: 100, trackStock: false);
+
+        // 4. Hidden from search product
+        var hiddenRoot = dataBuilder.CreateProductRoot("Hidden Item", taxGroup);
+        hiddenRoot.RootUrl = "hidden-item";
+        hiddenRoot.NoIndex = true;
+        var hidden = dataBuilder.CreateProduct("Hidden Variant", hiddenRoot, price: 40m);
+        hidden.OnSale = true;
+        hidden.PreviousPrice = 60m;
+        hidden.Images = ["https://cdn.example.com/hidden.jpg"];
+        dataBuilder.AddWarehouseToProductRoot(hiddenRoot, warehouse);
+        dataBuilder.CreateProductWarehouse(hidden, warehouse, stock: 10);
+
+        // 5. Too expensive ($120 > maxPrice $80)
+        var priceyRoot = dataBuilder.CreateProductRoot("Pricey Coat", taxGroup);
+        priceyRoot.RootUrl = "pricey-coat";
+        var pricey = dataBuilder.CreateProduct("Pricey Variant", priceyRoot, price: 120m);
+        pricey.OnSale = true;
+        pricey.PreviousPrice = 150m;
+        pricey.Images = ["https://cdn.example.com/pricey.jpg"];
+        dataBuilder.AddWarehouseToProductRoot(priceyRoot, warehouse);
+        dataBuilder.CreateProductWarehouse(pricey, warehouse, stock: 10);
+
+        // 6. Not on sale
+        var regularRoot = dataBuilder.CreateProductRoot("Regular Tee", taxGroup);
+        regularRoot.RootUrl = "regular-tee";
+        var regular = dataBuilder.CreateProduct("Regular Variant", regularRoot, price: 40m);
+        regular.OnSale = false;
+        regular.Images = ["https://cdn.example.com/regular.jpg"];
+        dataBuilder.AddWarehouseToProductRoot(regularRoot, warehouse);
+        dataBuilder.CreateProductWarehouse(regular, warehouse, stock: 10);
+
+        await dataBuilder.SaveChangesAsync();
+        _fixture.DbContext.ChangeTracker.Clear();
+
+        var feed = new ProductFeed
+        {
+            Id = Guid.NewGuid(),
+            Name = "Filtered Sale Feed",
+            Slug = $"filtered-sale-{Guid.NewGuid():N}",
+            IsEnabled = true,
+            CountryCode = "US",
+            CurrencyCode = "USD",
+            LanguageCode = "en",
+            IncludeTaxInPrice = false,
+            FilterConfigJson = JsonSerializer.Serialize(new ProductFeedFilterConfig
+            {
+                ExcludeOutOfStock = true,
+                ExcludeDigitalProducts = true,
+                ExcludeHiddenFromSearch = true,
+                OnlyOnSale = true,
+                MinPrice = 20m,
+                MaxPrice = 80m
+            }, JsonOptions)
+        };
+
+        var result = await generator.GenerateAsync(feed);
+        result.ItemCount.ShouldBe(1);
+        var item = GetSingleItem(result.Xml);
+        GetGoogleElementValue(item, "id").ShouldBe(matching.Id.ToString());
+        GetGoogleElementValue(item, "price").ShouldBe("60.00 USD");
+        GetGoogleElementValue(item, "sale_price").ShouldBe("40.00 USD");
+    }
+
+    [Fact]
+    public async Task GenerateAsync_SkuIdMpnUtmAndIdentifierExists_HonorsFeedOptions()
+    {
+        var taxServiceMock = new Mock<ITaxService>();
+        taxServiceMock
+            .Setup(x => x.GetApplicableRateAsync(It.IsAny<Guid>(), It.IsAny<string>(), It.IsAny<string?>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(0m);
+
+        var generator = CreateGenerator(taxServiceMock);
+        var dataBuilder = _fixture.CreateDataBuilder();
+        var taxGroup = dataBuilder.CreateTaxGroup("Standard", 0m);
+        var warehouse = dataBuilder.CreateWarehouse("Main", "US");
+        warehouse.SetServiceRegions([new WarehouseServiceRegion { CountryCode = "US", IsExcluded = false }]);
+
+        var productRoot = dataBuilder.CreateProductRoot("Handmade Bowl", taxGroup);
+        productRoot.RootUrl = "handmade-bowl";
+        var product = dataBuilder.CreateProduct("Oak", productRoot, price: 35m);
+        product.Sku = "BOWL-OAK-01";
+        product.SupplierSku = null;
+        product.Gtin = null;
+        product.Url = "https://test.example.com/products/handmade-bowl?ref=home";
+        product.Images = ["https://cdn.example.com/bowl.jpg"];
+
+        dataBuilder.AddWarehouseToProductRoot(productRoot, warehouse);
+        dataBuilder.CreateProductWarehouse(product, warehouse, stock: 5);
+
+        await dataBuilder.SaveChangesAsync();
+        _fixture.DbContext.ChangeTracker.Clear();
+
+        var feed = new ProductFeed
+        {
+            Id = Guid.NewGuid(),
+            Name = "SKU & UTM Feed",
+            Slug = $"sku-utm-{Guid.NewGuid():N}",
+            IsEnabled = true,
+            CountryCode = "US",
+            CurrencyCode = "USD",
+            LanguageCode = "en",
+            IncludeTaxInPrice = false,
+            OptionsJson = JsonSerializer.Serialize(new ProductFeedOptions
+            {
+                ProductIdSource = "sku",
+                MpnSource = "none",
+                FallbackBrandToStoreName = false,
+                UtmSource = "google",
+                UtmMedium = "shopping",
+                UtmCampaign = "spring-2026",
+                TitlePrefix = "Artisan",
+                TitleSuffix = "Studio",
+                Google = new ProductFeedGoogleOptions
+                {
+                    IdentifierExistsMode = "auto"
+                }
+            }, JsonOptions)
+        };
+
+        var result = await generator.GenerateAsync(feed);
+        var item = GetSingleItem(result.Xml);
+
+        GetGoogleElementValue(item, "id").ShouldBe("BOWL-OAK-01");
+        result.Items.Single().ItemId.ShouldBe("BOWL-OAK-01");
+        result.Items.Single().ProductId.ShouldBe(product.Id);
+        GetGoogleElementValue(item, "title").ShouldBe("Artisan Handmade Bowl - Oak Studio");
+        GetGoogleElementValue(item, "mpn").ShouldBeNull();
+        GetGoogleElementValue(item, "identifier_exists").ShouldBe("no");
+        var link = GetGoogleElementValue(item, "link");
+        link.ShouldContain("ref=home");
+        link.ShouldContain("utm_source=google");
+        link.ShouldContain("utm_medium=shopping");
+        link.ShouldContain("utm_campaign=spring-2026");
+    }
+
+    [Fact]
+    public async Task GenerateAsync_ShippingRestrictionModeAllowList_OnlyEmitsAllowedShippingOption()
+    {
+        var taxServiceMock = new Mock<ITaxService>();
+        taxServiceMock
+            .Setup(x => x.GetApplicableRateAsync(It.IsAny<Guid>(), It.IsAny<string>(), It.IsAny<string?>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(0m);
+
+        var shippingProviderManagerMock = new Mock<IShippingProviderManager>();
+        shippingProviderManagerMock
+            .Setup(x => x.GetEnabledProvidersAsync(It.IsAny<CancellationToken>()))
+            .ReturnsAsync([CreateRegisteredProvider("flat-rate", "Flat Rate", usesLiveRates: false)]);
+
+        var generator = CreateGenerator(taxServiceMock, shippingProviderManagerMock);
+        var dataBuilder = _fixture.CreateDataBuilder();
+        var taxGroup = dataBuilder.CreateTaxGroup("Standard", 0m);
+        var warehouse = dataBuilder.CreateWarehouse("Main", "US");
+        warehouse.SetServiceRegions([new WarehouseServiceRegion { CountryCode = "US", IsExcluded = false }]);
+
+        var blockedOption = dataBuilder.CreateShippingOption("A-Budget Mail", warehouse, fixedCost: 3m);
+        blockedOption.ProviderKey = "flat-rate";
+        var allowedOption = dataBuilder.CreateShippingOption("Z-Insured Freight", warehouse, fixedCost: 25m);
+        allowedOption.ProviderKey = "flat-rate";
+
+        var productRoot = dataBuilder.CreateProductRoot("Fragile Sculpture", taxGroup);
+        productRoot.RootUrl = "fragile-sculpture";
+        var product = dataBuilder.CreateProduct("Large", productRoot, price: 300m);
+        product.Images = ["https://cdn.example.com/sculpture.jpg"];
+        product.ShippingRestrictionMode = ShippingRestrictionMode.AllowList;
+        product.AllowedShippingOptions.Add(allowedOption);
+
+        dataBuilder.AddWarehouseToProductRoot(productRoot, warehouse);
+        dataBuilder.CreateProductWarehouse(product, warehouse, stock: 3);
+
+        await dataBuilder.SaveChangesAsync();
+        _fixture.DbContext.ChangeTracker.Clear();
+
+        var feed = new ProductFeed
+        {
+            Id = Guid.NewGuid(),
+            Name = "Restricted Shipping Feed",
+            Slug = $"restricted-ship-{Guid.NewGuid():N}",
+            IsEnabled = true,
+            CountryCode = "US",
+            CurrencyCode = "USD",
+            LanguageCode = "en",
+            IncludeTaxInPrice = false
+        };
+
+        var result = await generator.GenerateAsync(feed);
+        var item = GetSingleItem(result.Xml);
+        GetGoogleElementValue(item, "shipping_label").ShouldBe("Z-Insured Freight");
+    }
+
+    [Fact]
+    public async Task GenerateAsync_CountryScopedStock_MarksOutOfStockWhenTargetCountryWarehouseHasZeroStock()
+    {
+        var taxServiceMock = new Mock<ITaxService>();
+        taxServiceMock
+            .Setup(x => x.GetApplicableRateAsync(It.IsAny<Guid>(), It.IsAny<string>(), It.IsAny<string?>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(0m);
+
+        var generator = CreateGenerator(taxServiceMock);
+        var dataBuilder = _fixture.CreateDataBuilder();
+        var taxGroup = dataBuilder.CreateTaxGroup("Standard", 0m);
+
+        var usWarehouse = dataBuilder.CreateWarehouse("US Warehouse", "US");
+        usWarehouse.SetServiceRegions([new WarehouseServiceRegion { CountryCode = "US", IsExcluded = false }]);
+        var ukWarehouse = dataBuilder.CreateWarehouse("UK Warehouse", "GB");
+        ukWarehouse.SetServiceRegions([new WarehouseServiceRegion { CountryCode = "GB", IsExcluded = false }]);
+
+        var productRoot = dataBuilder.CreateProductRoot("Regional Shoe", taxGroup);
+        productRoot.RootUrl = "regional-shoe";
+        var product = dataBuilder.CreateProduct("Size 10", productRoot, price: 90m);
+        product.Images = ["https://cdn.example.com/shoe.jpg"];
+
+        dataBuilder.AddWarehouseToProductRoot(productRoot, usWarehouse, priorityOrder: 1);
+        dataBuilder.AddWarehouseToProductRoot(productRoot, ukWarehouse, priorityOrder: 2);
+        dataBuilder.CreateProductWarehouse(product, usWarehouse, stock: 50);
+        dataBuilder.CreateProductWarehouse(product, ukWarehouse, stock: 0);
+
+        await dataBuilder.SaveChangesAsync();
+        _fixture.DbContext.ChangeTracker.Clear();
+
+        var gbFeed = new ProductFeed
+        {
+            Id = Guid.NewGuid(),
+            Name = "GB Scoped Stock Feed",
+            Slug = $"gb-stock-{Guid.NewGuid():N}",
+            IsEnabled = true,
+            CountryCode = "GB",
+            CurrencyCode = "USD",
+            LanguageCode = "en",
+            IncludeTaxInPrice = false,
+            OptionsJson = JsonSerializer.Serialize(new ProductFeedOptions
+            {
+                ScopeStockToTargetCountry = true
+            }, JsonOptions)
+        };
+
+        var result = await generator.GenerateAsync(gbFeed);
+        var item = GetSingleItem(result.Xml);
+        GetGoogleElementValue(item, "availability").ShouldBe("out_of_stock");
     }
 
     [Fact]
@@ -651,7 +1230,9 @@ public class GoogleProductFeedGeneratorIntegrationTests : IClassFixture<ServiceT
         Mock<ITaxService> taxServiceMock,
         Mock<IShippingProviderManager>? shippingProviderManagerMock = null,
         IProductFeedResolverRegistry? resolverRegistry = null,
-        Mock<IProductFeedMediaUrlResolver>? mediaUrlResolverMock = null)
+        Mock<IProductFeedMediaUrlResolver>? mediaUrlResolverMock = null,
+        IShippingCostResolver? shippingCostResolver = null,
+        ITaxProviderManager? taxProviderManager = null)
     {
         resolverRegistry ??= CreateResolverRegistry();
 
@@ -682,7 +1263,9 @@ public class GoogleProductFeedGeneratorIntegrationTests : IClassFixture<ServiceT
             _httpContextAccessor,
             _currencyService,
             _settings,
-            NullLogger<GoogleProductFeedGenerator>.Instance);
+            NullLogger<GoogleProductFeedGenerator>.Instance,
+            shippingCostResolver: shippingCostResolver,
+            taxProviderManager: taxProviderManager);
     }
 
     private async Task<(Product Product, ProductFeed Feed)> SeedProductScenarioAsync(

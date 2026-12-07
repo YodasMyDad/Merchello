@@ -34,6 +34,7 @@ public class CustomerDbMapping : IEntityTypeConfiguration<Customer>
         builder.Property(x => x.Phone).HasMaxLength(50);
         builder.Property(x => x.Notes).HasMaxLength(2000);
         builder.Property(x => x.TaxExempt).HasDefaultValue(false);
+        builder.Property(x => x.TaxExemptionNumber).HasMaxLength(100);
         builder.Property(x => x.ExtendedData).ToJsonConversion(null);
 
         // Timestamps
@@ -45,6 +46,12 @@ public class CustomerDbMapping : IEntityTypeConfiguration<Customer>
         builder.Property(x => x.HasAccountTerms).HasDefaultValue(false);
         builder.Property(x => x.PaymentTermsDays);
         builder.Property(x => x.CreditLimit).HasPrecision(18, 4);
+
+        // GDPR / Privacy compliance anonymization metadata
+        builder.Property(x => x.IsAnonymized).HasDefaultValue(false);
+        builder.Property(x => x.DateAnonymizedUtc);
+        builder.Property(x => x.AnonymizedBy).HasMaxLength(255);
+        builder.HasIndex(x => x.IsAnonymized);
 
         // Navigation: One Customer -> Many Invoices
         builder.HasMany(x => x.Invoices)

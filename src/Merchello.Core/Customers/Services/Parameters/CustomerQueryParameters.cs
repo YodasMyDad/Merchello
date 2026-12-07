@@ -24,4 +24,9 @@ public class CustomerQueryParameters
     /// Optional set of customer IDs to exclude from results (applied before pagination).
     /// </summary>
     public HashSet<Guid>? ExcludeIds { get; set; }
+
+    /// <summary>
+    /// Whether to include GDPR-anonymized customer stubs in results. Defaults to <see langword="false"/>.
+    /// </summary>
+    public bool IncludeAnonymized { get; set; }
 }

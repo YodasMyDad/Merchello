@@ -23,6 +23,9 @@ public class PaymentStatusDto
     public decimal? InvoiceTotalInStoreCurrency { get; set; }
     public decimal TotalPaid { get; set; }
     public decimal? TotalPaidInStoreCurrency { get; set; }
+    public decimal TotalAuthorized { get; set; }
+    public decimal? TotalAuthorizedInStoreCurrency { get; set; }
+    public bool HasActiveDispute { get; set; }
     public decimal TotalRefunded { get; set; }
     public decimal? TotalRefundedInStoreCurrency { get; set; }
     public decimal NetPayment { get; set; }

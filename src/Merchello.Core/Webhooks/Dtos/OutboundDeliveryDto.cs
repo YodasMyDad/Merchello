@@ -20,7 +20,9 @@ public class OutboundDeliveryDto
     public int? ResponseStatusCode { get; set; }
     public string? ErrorMessage { get; set; }
     public DateTime DateCreated { get; set; }
+    public DateTime? DateSent { get; set; }
     public DateTime? DateCompleted { get; set; }
+    public DateTime? NextRetryUtc { get; set; }
     public int DurationMs { get; set; }
     public int AttemptNumber { get; set; }
 }

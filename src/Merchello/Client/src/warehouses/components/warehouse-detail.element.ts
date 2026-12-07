@@ -7,7 +7,15 @@ import { UMB_MODAL_MANAGER_CONTEXT, UMB_CONFIRM_MODAL } from "@umbraco-cms/backo
 import type { UmbModalManagerContext } from "@umbraco-cms/backoffice/modal";
 import { UMB_NOTIFICATION_CONTEXT } from "@umbraco-cms/backoffice/notification";
 import type { UmbNotificationContext } from "@umbraco-cms/backoffice/notification";
-import type { WarehouseDetailDto, SupplierDto, CountryInfo, ServiceRegionDto } from "@warehouses/types/warehouses.types.js";
+import type {
+  WarehouseDetailDto,
+  WarehouseListDto,
+  SupplierDto,
+  CountryInfo,
+  ServiceRegionDto,
+  WarehouseInventoryItemDto,
+  InventoryMovementDto,
+} from "@warehouses/types/warehouses.types.js";
 import type { MerchelloWarehousesWorkspaceContext } from "@warehouses/contexts/warehouses-workspace.context.js";
 import { MerchelloApi } from "@api/merchello-api.js";
 import "@shared/components/actions-dropdown.element.js";
@@ -24,14 +32,14 @@ import {
   replaceToWarehouseDetail,
 } from "@shared/utils/navigation.js";
 import { badgeStyles } from "@shared/styles/badge.styles.js";
-import { formatCurrency } from "@shared/utils/formatting.js";
+import { formatCurrency, formatDateTime } from "@shared/utils/formatting.js";
 import { getCurrencySymbol } from "@api/store-settings.js";
 import type { AddressDto, SelectOption } from "@shared/types/index.js";
 import type { PaginationState, PageChangeEventDetail } from "@shared/types/pagination.types.js";
 import "@products/components/product-table.element.js";
 import "@shared/components/pagination.element.js";
 
-type TabId = "general" | "regions" | "options" | "products";
+type TabId = "general" | "regions" | "options" | "products" | "inventory";
 
 function createEmptyAddress(): AddressDto {
   return {
@@ -82,6 +90,32 @@ export class MerchelloWarehouseDetailElement extends UmbElementMixin(LitElement)
   @state() private _isLoadingProducts = false;
   @state() private _isRemovingProducts = false;
   @state() private _productsLoaded = false;
+
+  // Inventory & Stock Ledger tab state
+  @state() private _inventoryItems: WarehouseInventoryItemDto[] = [];
+  @state() private _inventoryPage = 1;
+  private readonly _inventoryPageSize = 25;
+  @state() private _inventoryTotalPages = 0;
+  @state() private _inventoryTotalItems = 0;
+  @state() private _inventorySearch = "";
+  @state() private _inventoryLowStockOnly = false;
+  @state() private _isLoadingInventory = false;
+  @state() private _inventoryLoaded = false;
+  @state() private _allWarehouses: WarehouseListDto[] = [];
+
+  @state() private _movements: InventoryMovementDto[] = [];
+  @state() private _movementsPage = 1;
+  private readonly _movementsPageSize = 20;
+  @state() private _movementsTotalPages = 0;
+  @state() private _movementsTotalItems = 0;
+  @state() private _isLoadingMovements = false;
+
+  @state() private _activeStockAction: { mode: "adjust" | "transfer"; item: WarehouseInventoryItemDto } | null = null;
+  @state() private _stockDeltaInput = "";
+  @state() private _stockReasonInput = "";
+  @state() private _transferDestinationId = "";
+  @state() private _transferQuantityInput = "1";
+  @state() private _isSubmittingStockAction = false;
 
   #searchDebounceTimer: ReturnType<typeof setTimeout> | null = null;
   #workspaceContext?: MerchelloWarehousesWorkspaceContext;
@@ -142,6 +176,7 @@ export class MerchelloWarehouseDetailElement extends UmbElementMixin(LitElement)
       { path: "tab/regions", component: stubComponent },
       { path: "tab/options", component: stubComponent },
       { path: "tab/products", component: stubComponent },
+      { path: "tab/inventory", component: stubComponent },
       { path: "", redirectTo: "tab/general" },
       { path: "**", redirectTo: "tab/general" },
     ];
@@ -151,6 +186,7 @@ export class MerchelloWarehouseDetailElement extends UmbElementMixin(LitElement)
     if (this._activePath.includes("tab/regions")) return "regions";
     if (this._activePath.includes("tab/options")) return "options";
     if (this._activePath.includes("tab/products")) return "products";
+    if (this._activePath.includes("tab/inventory")) return "inventory";
     return "general";
   }
 
@@ -167,6 +203,10 @@ export class MerchelloWarehouseDetailElement extends UmbElementMixin(LitElement)
     // Load products when navigating to products tab
     if (this._getActiveTab() === "products" && !this._productsLoaded) {
       this._loadWarehouseProducts();
+    }
+    // Load inventory & movements when navigating to inventory tab
+    if (this._getActiveTab() === "inventory" && !this._inventoryLoaded) {
+      void this._loadInventoryTabData();
     }
   }
 
@@ -700,6 +740,203 @@ export class MerchelloWarehouseDetailElement extends UmbElementMixin(LitElement)
   private _mapToProductTableFormat(): ProductListItemDto[] {
     // ProductListItemDto is now returned directly from API - no mapping needed
     return this._warehouseProducts;
+  }
+
+  // Inventory & Ledger handlers
+  private async _loadInventoryTabData(): Promise<void> {
+    await Promise.all([
+      this._loadWarehouseInventory(),
+      this._loadInventoryMovements(),
+      this._loadAllWarehouses(),
+    ]);
+  }
+
+  private async _loadAllWarehouses(): Promise<void> {
+    const { data } = await MerchelloApi.getWarehousesList();
+    if (!this.#isConnected) return;
+    this._allWarehouses = data ?? [];
+  }
+
+  private async _loadWarehouseInventory(): Promise<void> {
+    if (!this._warehouse?.id) return;
+    this._isLoadingInventory = true;
+    const { data, error } = await MerchelloApi.getWarehouseInventory(
+      this._warehouse.id,
+      this._inventoryPage,
+      this._inventoryPageSize,
+      this._inventorySearch || undefined,
+      this._inventoryLowStockOnly
+    );
+    if (!this.#isConnected) return;
+    this._isLoadingInventory = false;
+    this._inventoryLoaded = true;
+
+    if (error) {
+      this.#notificationContext?.peek("danger", {
+        data: { headline: "Failed to load inventory", message: error.message },
+      });
+      return;
+    }
+
+    if (data) {
+      this._inventoryItems = data.items;
+      this._inventoryTotalItems = data.totalItems;
+      this._inventoryTotalPages = data.totalPages;
+    }
+  }
+
+  private async _loadInventoryMovements(): Promise<void> {
+    if (!this._warehouse?.id) return;
+    this._isLoadingMovements = true;
+    const { data, error } = await MerchelloApi.getWarehouseStockMovements(
+      this._warehouse.id,
+      this._movementsPage,
+      this._movementsPageSize
+    );
+    if (!this.#isConnected) return;
+    this._isLoadingMovements = false;
+
+    if (error) {
+      this.#notificationContext?.peek("danger", {
+        data: { headline: "Failed to load movement ledger", message: error.message },
+      });
+      return;
+    }
+
+    if (data) {
+      this._movements = data.items;
+      this._movementsTotalItems = data.totalItems;
+      this._movementsTotalPages = data.totalPages;
+    }
+  }
+
+  private _handleInventorySearchInput(e: Event): void {
+    const value = (e.target as HTMLInputElement).value;
+    if (this.#searchDebounceTimer) {
+      clearTimeout(this.#searchDebounceTimer);
+    }
+    this.#searchDebounceTimer = setTimeout(() => {
+      this._inventorySearch = value;
+      this._inventoryPage = 1;
+      void this._loadWarehouseInventory();
+    }, 300);
+  }
+
+  private _handleInventoryLowStockToggle(e: Event): void {
+    this._inventoryLowStockOnly = (e.target as HTMLInputElement).checked;
+    this._inventoryPage = 1;
+    void this._loadWarehouseInventory();
+  }
+
+  private _handleInventoryPageChange(e: CustomEvent<PageChangeEventDetail>): void {
+    this._inventoryPage = e.detail.page;
+    void this._loadWarehouseInventory();
+  }
+
+  private _handleMovementsPageChange(e: CustomEvent<PageChangeEventDetail>): void {
+    this._movementsPage = e.detail.page;
+    void this._loadInventoryMovements();
+  }
+
+  private _openAdjustStock(item: WarehouseInventoryItemDto): void {
+    this._activeStockAction = { mode: "adjust", item };
+    this._stockDeltaInput = "";
+    this._stockReasonInput = "";
+  }
+
+  private _openTransferStock(item: WarehouseInventoryItemDto): void {
+    const destinations = this._allWarehouses.filter((w) => w.id !== this._warehouse?.id);
+    this._activeStockAction = { mode: "transfer", item };
+    this._transferDestinationId = destinations[0]?.id ?? "";
+    this._transferQuantityInput = "1";
+    this._stockReasonInput = "";
+  }
+
+  private _closeStockAction(): void {
+    this._activeStockAction = null;
+    this._stockDeltaInput = "";
+    this._stockReasonInput = "";
+    this._transferQuantityInput = "1";
+  }
+
+  private _getTransferDestinationOptions(): SelectOption[] {
+    const destinations = this._allWarehouses.filter((w) => w.id !== this._warehouse?.id);
+    return destinations.map((w) => ({
+      name: w.name || w.code || w.id,
+      value: w.id,
+      selected: w.id === this._transferDestinationId,
+    }));
+  }
+
+  private async _submitStockAction(): Promise<void> {
+    if (!this._warehouse?.id || !this._activeStockAction) return;
+
+    const { mode, item } = this._activeStockAction;
+    this._isSubmittingStockAction = true;
+
+    if (mode === "adjust") {
+      const adjustment = Number.parseInt(this._stockDeltaInput, 10);
+      if (!Number.isInteger(adjustment) || adjustment === 0) {
+        this._isSubmittingStockAction = false;
+        this.#notificationContext?.peek("warning", {
+          data: { headline: "Invalid adjustment", message: "Enter a non-zero whole number (e.g., 10 or -5)." },
+        });
+        return;
+      }
+
+      const { error } = await MerchelloApi.adjustWarehouseStock(this._warehouse.id, {
+        productId: item.productId,
+        adjustment,
+        reason: this._stockReasonInput.trim() || null,
+      });
+      if (!this.#isConnected) return;
+      this._isSubmittingStockAction = false;
+
+      if (error) {
+        this.#notificationContext?.peek("danger", {
+          data: { headline: "Stock adjustment failed", message: error.message },
+        });
+        return;
+      }
+
+      this.#notificationContext?.peek("positive", {
+        data: { headline: "Stock adjusted", message: `Adjusted ${item.sku || item.productName || "item"} by ${adjustment > 0 ? `+${adjustment}` : adjustment}.` },
+      });
+    } else {
+      const quantity = Number.parseInt(this._transferQuantityInput, 10);
+      if (!Number.isInteger(quantity) || quantity <= 0 || !this._transferDestinationId) {
+        this._isSubmittingStockAction = false;
+        this.#notificationContext?.peek("warning", {
+          data: { headline: "Invalid transfer", message: "Select a destination warehouse and enter a positive whole number." },
+        });
+        return;
+      }
+
+      const { error } = await MerchelloApi.transferWarehouseStock({
+        productId: item.productId,
+        fromWarehouseId: this._warehouse.id,
+        toWarehouseId: this._transferDestinationId,
+        quantity,
+        reason: this._stockReasonInput.trim() || null,
+      });
+      if (!this.#isConnected) return;
+      this._isSubmittingStockAction = false;
+
+      if (error) {
+        this.#notificationContext?.peek("danger", {
+          data: { headline: "Stock transfer failed", message: error.message },
+        });
+        return;
+      }
+
+      this.#notificationContext?.peek("positive", {
+        data: { headline: "Stock transferred", message: `Transferred ${quantity} unit(s) of ${item.sku || item.productName || "item"}.` },
+      });
+    }
+
+    this._closeStockAction();
+    this._movementsPage = 1;
+    await Promise.all([this._loadWarehouseInventory(), this._loadInventoryMovements()]);
   }
 
   // Validation helpers
@@ -1290,6 +1527,276 @@ export class MerchelloWarehouseDetailElement extends UmbElementMixin(LitElement)
     `;
   }
 
+  private _renderInventoryTab(): unknown {
+    const isNew = this.#workspaceContext?.isNew ?? true;
+    const otherWarehouses = this._allWarehouses.filter((w) => w.id !== this._warehouse?.id);
+
+    return html`
+      <div class="tab-content">
+        ${isNew
+          ? html`
+              <div class="info-banner warning">
+                <uui-icon name="icon-alert"></uui-icon>
+                <span>Save the warehouse first before managing stock or viewing movement history.</span>
+              </div>
+            `
+          : html`
+              <uui-box headline="Stock Levels (${this._inventoryTotalItems})">
+                <div class="inventory-toolbar">
+                  <uui-input
+                    type="search"
+                    placeholder="Search SKU or product name..."
+                    .value=${this._inventorySearch}
+                    @input=${this._handleInventorySearchInput}
+                    label="Search warehouse inventory">
+                    <uui-icon name="icon-search" slot="prepend"></uui-icon>
+                  </uui-input>
+                  <uui-toggle
+                    label="Low stock only"
+                    .checked=${this._inventoryLowStockOnly}
+                    @change=${this._handleInventoryLowStockToggle}>
+                    Low stock only
+                  </uui-toggle>
+                </div>
+
+                ${this._activeStockAction
+                  ? html`
+                      <div class="stock-action-card">
+                        <div class="stock-action-header">
+                          <strong>
+                            ${this._activeStockAction.mode === "adjust" ? "Adjust Stock" : "Transfer Stock"}:
+                            ${this._activeStockAction.item.productName || this._activeStockAction.item.sku || "Variant"}
+                          </strong>
+                          <span class="stock-action-meta">
+                            On hand: ${this._activeStockAction.item.stock} · Reserved: ${this._activeStockAction.item.reservedStock} · Available: ${this._activeStockAction.item.availableStock}
+                          </span>
+                        </div>
+                        <div class="stock-action-fields">
+                          ${this._activeStockAction.mode === "adjust"
+                            ? html`
+                                <uui-input
+                                  type="number"
+                                  step="1"
+                                  placeholder="e.g. +10 or -5"
+                                  .value=${this._stockDeltaInput}
+                                  @input=${(e: Event) => {
+                                    this._stockDeltaInput = (e.target as HTMLInputElement).value;
+                                  }}
+                                  label="Adjustment delta">
+                                </uui-input>
+                              `
+                            : html`
+                                <uui-select
+                                  label="Destination warehouse"
+                                  .options=${this._getTransferDestinationOptions()}
+                                  @change=${(e: Event) => {
+                                    this._transferDestinationId = (e.target as HTMLSelectElement).value;
+                                  }}>
+                                </uui-select>
+                                <uui-input
+                                  type="number"
+                                  min="1"
+                                  step="1"
+                                  .value=${this._transferQuantityInput}
+                                  @input=${(e: Event) => {
+                                    this._transferQuantityInput = (e.target as HTMLInputElement).value;
+                                  }}
+                                  label="Transfer quantity">
+                                </uui-input>
+                              `}
+                          <uui-input
+                            type="text"
+                            maxlength="500"
+                            placeholder="Reason (optional, e.g. Cycle count / Supplier receipt)"
+                            .value=${this._stockReasonInput}
+                            @input=${(e: Event) => {
+                              this._stockReasonInput = (e.target as HTMLInputElement).value;
+                            }}
+                            label="Reason">
+                          </uui-input>
+                          <div class="stock-action-buttons">
+                            <uui-button
+                              look="secondary"
+                              label="Cancel"
+                              ?disabled=${this._isSubmittingStockAction}
+                              @click=${this._closeStockAction}>
+                              Cancel
+                            </uui-button>
+                            <uui-button
+                              look="primary"
+                              color="positive"
+                              label=${this._activeStockAction.mode === "adjust" ? "Apply Adjustment" : "Transfer Stock"}
+                              ?disabled=${this._isSubmittingStockAction}
+                              @click=${this._submitStockAction}>
+                              ${this._isSubmittingStockAction ? "Saving..." : this._activeStockAction.mode === "adjust" ? "Apply Adjustment" : "Transfer Stock"}
+                            </uui-button>
+                          </div>
+                        </div>
+                      </div>
+                    `
+                  : nothing}
+
+                ${this._isLoadingInventory
+                  ? html`<div class="loading"><uui-loader></uui-loader></div>`
+                  : this._inventoryItems.length > 0
+                    ? html`
+                        <div class="table-container">
+                          <uui-table class="data-table">
+                            <uui-table-head>
+                              <uui-table-head-cell>Product</uui-table-head-cell>
+                              <uui-table-head-cell>SKU</uui-table-head-cell>
+                              <uui-table-head-cell>On Hand</uui-table-head-cell>
+                              <uui-table-head-cell>Reserved</uui-table-head-cell>
+                              <uui-table-head-cell>Available</uui-table-head-cell>
+                              <uui-table-head-cell>Status</uui-table-head-cell>
+                              <uui-table-head-cell class="actions-header">Actions</uui-table-head-cell>
+                            </uui-table-head>
+                            ${this._inventoryItems.map(
+                              (item) => html`
+                                <uui-table-row>
+                                  <uui-table-cell>${item.productName || "-"}</uui-table-cell>
+                                  <uui-table-cell><code>${item.sku || "-"}</code></uui-table-cell>
+                                  <uui-table-cell>${item.trackStock ? item.stock : "Untracked"}</uui-table-cell>
+                                  <uui-table-cell>${item.trackStock ? item.reservedStock : "-"}</uui-table-cell>
+                                  <uui-table-cell>${item.trackStock ? item.availableStock : "-"}</uui-table-cell>
+                                  <uui-table-cell>
+                                    ${!item.trackStock
+                                      ? html`<span class="badge badge-default">Untracked</span>`
+                                      : item.availableStock <= 0
+                                        ? html`<span class="badge badge-danger">Out of Stock</span>`
+                                        : item.isLowStock
+                                          ? html`<span class="badge badge-warning">Low Stock</span>`
+                                          : html`<span class="badge badge-positive">In Stock</span>`}
+                                  </uui-table-cell>
+                                  <uui-table-cell class="actions-cell">
+                                    <uui-button
+                                      look="secondary"
+                                      compact
+                                      label=${`Adjust stock for ${item.sku || item.productName || "variant"}`}
+                                      @click=${() => this._openAdjustStock(item)}>
+                                      Adjust
+                                    </uui-button>
+                                    ${otherWarehouses.length > 0 && item.availableStock > 0
+                                      ? html`
+                                          <uui-button
+                                            look="secondary"
+                                            compact
+                                            label=${`Transfer stock for ${item.sku || item.productName || "variant"}`}
+                                            @click=${() => this._openTransferStock(item)}>
+                                            Transfer
+                                          </uui-button>
+                                        `
+                                      : nothing}
+                                  </uui-table-cell>
+                                </uui-table-row>
+                              `
+                            )}
+                          </uui-table>
+                        </div>
+
+                        ${this._inventoryTotalPages > 1
+                          ? html`
+                              <merchello-pagination
+                                .state=${{
+                                  page: this._inventoryPage,
+                                  pageSize: this._inventoryPageSize,
+                                  totalItems: this._inventoryTotalItems,
+                                  totalPages: this._inventoryTotalPages,
+                                }}
+                                .disabled=${this._isLoadingInventory}
+                                @page-change=${this._handleInventoryPageChange}>
+                              </merchello-pagination>
+                            `
+                          : nothing}
+                      `
+                    : html`
+                        <div class="empty-state">
+                          <uui-icon name="icon-box"></uui-icon>
+                          <p>No inventory records found for this warehouse</p>
+                        </div>
+                      `}
+              </uui-box>
+
+              <uui-box headline="Inventory Movement Ledger (${this._movementsTotalItems})">
+                ${this._isLoadingMovements
+                  ? html`<div class="loading"><uui-loader></uui-loader></div>`
+                  : this._movements.length > 0
+                    ? html`
+                        <div class="table-container">
+                          <uui-table class="data-table">
+                            <uui-table-head>
+                              <uui-table-head-cell>Date (UTC)</uui-table-head-cell>
+                              <uui-table-head-cell>Product / SKU</uui-table-head-cell>
+                              <uui-table-head-cell>Movement</uui-table-head-cell>
+                              <uui-table-head-cell>Stock Change</uui-table-head-cell>
+                              <uui-table-head-cell>Reserved Change</uui-table-head-cell>
+                              <uui-table-head-cell>Reason</uui-table-head-cell>
+                              <uui-table-head-cell>Actor</uui-table-head-cell>
+                            </uui-table-head>
+                            ${this._movements.map(
+                              (m) => html`
+                                <uui-table-row>
+                                  <uui-table-cell>${formatDateTime(m.dateCreatedUtc)}</uui-table-cell>
+                                  <uui-table-cell>
+                                    <div>${m.productName || "-"}</div>
+                                    ${m.sku ? html`<small class="movement-sku"><code>${m.sku}</code></small>` : nothing}
+                                  </uui-table-cell>
+                                  <uui-table-cell>
+                                    <span class="badge badge-default">${m.movementTypeLabel}</span>
+                                  </uui-table-cell>
+                                  <uui-table-cell>
+                                    ${m.quantityDelta !== 0
+                                      ? html`
+                                          <span class="${m.quantityDelta > 0 ? "delta-positive" : "delta-negative"}">
+                                            ${m.quantityDelta > 0 ? `+${m.quantityDelta}` : m.quantityDelta}
+                                          </span>
+                                          <small class="movement-sku"> (${m.stockBefore} → ${m.stockAfter})</small>
+                                        `
+                                      : html`<small class="movement-sku">${m.stockAfter}</small>`}
+                                  </uui-table-cell>
+                                  <uui-table-cell>
+                                    ${m.reservedDelta !== 0
+                                      ? html`
+                                          <span>${m.reservedDelta > 0 ? `+${m.reservedDelta}` : m.reservedDelta}</span>
+                                          <small class="movement-sku"> (${m.reservedBefore} → ${m.reservedAfter})</small>
+                                        `
+                                      : html`<small class="movement-sku">${m.reservedAfter}</small>`}
+                                  </uui-table-cell>
+                                  <uui-table-cell>${m.reason || "-"}</uui-table-cell>
+                                  <uui-table-cell>${m.actorName || "System"}</uui-table-cell>
+                                </uui-table-row>
+                              `
+                            )}
+                          </uui-table>
+                        </div>
+
+                        ${this._movementsTotalPages > 1
+                          ? html`
+                              <merchello-pagination
+                                .state=${{
+                                  page: this._movementsPage,
+                                  pageSize: this._movementsPageSize,
+                                  totalItems: this._movementsTotalItems,
+                                  totalPages: this._movementsTotalPages,
+                                }}
+                                .disabled=${this._isLoadingMovements}
+                                @page-change=${this._handleMovementsPageChange}>
+                              </merchello-pagination>
+                            `
+                          : nothing}
+                      `
+                    : html`
+                        <div class="empty-state">
+                          <uui-icon name="icon-history"></uui-icon>
+                          <p>No inventory movements recorded yet</p>
+                        </div>
+                      `}
+              </uui-box>
+            `}
+      </div>
+    `;
+  }
+
   private _renderTabContent(): unknown {
     const activeTab = this._getActiveTab();
     switch (activeTab) {
@@ -1301,6 +1808,8 @@ export class MerchelloWarehouseDetailElement extends UmbElementMixin(LitElement)
         return this._renderOptionsTab();
       case "products":
         return this._renderProductsTab();
+      case "inventory":
+        return this._renderInventoryTab();
       default:
         return this._renderGeneralTab();
     }
@@ -1383,6 +1892,12 @@ export class MerchelloWarehouseDetailElement extends UmbElementMixin(LitElement)
               href="${this._routerPath}/tab/products"
               ?active=${this._getActiveTab() === "products"}>
               Products
+            </uui-tab>
+            <uui-tab
+              label="Inventory"
+              href="${this._routerPath}/tab/inventory"
+              ?active=${this._getActiveTab() === "inventory"}>
+              Inventory
             </uui-tab>
           </uui-tab-group>
 
@@ -1744,6 +2259,71 @@ export class MerchelloWarehouseDetailElement extends UmbElementMixin(LitElement)
         display: flex;
         justify-content: center;
         padding: var(--uui-size-space-6);
+      }
+
+      .inventory-toolbar {
+        display: flex;
+        align-items: center;
+        gap: var(--uui-size-space-4);
+        margin-bottom: var(--uui-size-space-4);
+        flex-wrap: wrap;
+      }
+
+      .inventory-toolbar uui-input {
+        flex: 1 1 260px;
+        max-width: 420px;
+      }
+
+      .stock-action-card {
+        padding: var(--uui-size-space-4);
+        margin-bottom: var(--uui-size-space-4);
+        background: var(--uui-color-surface-alt);
+        border: 1px solid var(--uui-color-border);
+        border-radius: var(--uui-border-radius);
+        display: flex;
+        flex-direction: column;
+        gap: var(--uui-size-space-3);
+      }
+
+      .stock-action-header {
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        gap: var(--uui-size-space-3);
+        flex-wrap: wrap;
+      }
+
+      .stock-action-meta,
+      .movement-sku {
+        color: var(--uui-color-text-alt);
+        font-size: var(--uui-type-small-size);
+      }
+
+      .stock-action-fields {
+        display: flex;
+        align-items: center;
+        gap: var(--uui-size-space-3);
+        flex-wrap: wrap;
+      }
+
+      .stock-action-fields uui-input[type="text"] {
+        flex: 1 1 240px;
+      }
+
+      .stock-action-buttons {
+        display: flex;
+        gap: var(--uui-size-space-2);
+        margin-left: auto;
+      }
+
+      .delta-positive {
+        color: var(--uui-color-positive);
+        font-weight: 600;
+      }
+
+      .delta-negative {
+        color: var(--uui-color-danger);
+        font-weight: 600;
       }
 
       @media (max-width: 768px) {

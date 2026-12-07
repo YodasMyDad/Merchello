@@ -193,9 +193,16 @@ export class MerchelloWebhookDetailElement extends UmbElementMixin(LitElement) {
   private async _handleTest(): Promise<void> {
     if (!this.#modalManager || !this._subscription) return;
 
-    this.#modalManager.open(this, MERCHELLO_WEBHOOK_TEST_MODAL, {
+    const modal = this.#modalManager.open(this, MERCHELLO_WEBHOOK_TEST_MODAL, {
       data: { subscription: this._subscription },
     });
+
+    const result = await modal.onSubmit().catch(() => modal.getValue());
+    if (!this.#isConnected) return;
+    if (result?.tested) {
+      this.#workspaceContext?.reloadSubscription();
+      this._loadDeliveries();
+    }
   }
 
   private _handleIntegrationGuide(): void {
@@ -336,8 +343,10 @@ export class MerchelloWebhookDetailElement extends UmbElementMixin(LitElement) {
       data: { deliveryId: delivery.id },
     });
 
-    const result = await modal.onSubmit().catch(() => undefined);
+    const result = await modal.onSubmit().catch(() => modal.getValue());
+    if (!this.#isConnected) return;
     if (result?.retried) {
+      this.#workspaceContext?.reloadSubscription();
       this._loadDeliveries();
     }
   }
@@ -346,6 +355,7 @@ export class MerchelloWebhookDetailElement extends UmbElementMixin(LitElement) {
     e.stopPropagation();
 
     const { error } = await MerchelloApi.retryDelivery(delivery.id);
+    if (!this.#isConnected) return;
 
     if (error) {
       this.#notificationContext?.peek("danger", {
@@ -355,9 +365,18 @@ export class MerchelloWebhookDetailElement extends UmbElementMixin(LitElement) {
     }
 
     this.#notificationContext?.peek("positive", {
-      data: { headline: "Retry queued", message: "The delivery has been queued for retry." },
+      data: { headline: "Retry attempted", message: "The delivery retry has been executed." },
     });
+    this.#workspaceContext?.reloadSubscription();
     this._loadDeliveries();
+  }
+
+  private _handleDeliveryRowKeydown(e: KeyboardEvent, delivery: OutboundDeliveryDto): void {
+    if (e.key !== "Enter" && e.key !== " ") {
+      return;
+    }
+    e.preventDefault();
+    this._handleViewDelivery(delivery);
   }
 
   private _renderHeader(): unknown {
@@ -432,6 +451,14 @@ export class MerchelloWebhookDetailElement extends UmbElementMixin(LitElement) {
               <span class="info-label">Created</span>
               <span class="info-value">${formatRelativeDate(sub.dateCreated)}</span>
             </div>
+            ${Object.keys(sub.headers ?? {}).length > 0
+              ? html`
+                  <div class="info-item">
+                    <span class="info-label">Custom Headers</span>
+                    <span class="info-value">${Object.keys(sub.headers).join(", ")}</span>
+                  </div>
+                `
+              : nothing}
             ${sub.authType === WebhookAuthType.HmacSha256 || sub.authType === WebhookAuthType.HmacSha512 || sub.secret
               ? (() => {
                   const activeSecret = this._revealedSecret ?? sub.secret ?? "";
@@ -466,6 +493,9 @@ export class MerchelloWebhookDetailElement extends UmbElementMixin(LitElement) {
                           <uui-icon name="icon-refresh"></uui-icon>
                         </uui-button>
                       </div>
+                      ${!hasSecret
+                        ? html`<span class="secret-hint">Hidden for security. Regenerate to issue and view a new signing secret.</span>`
+                        : nothing}
                     </div>
                   `;
                 })()
@@ -528,10 +558,15 @@ export class MerchelloWebhookDetailElement extends UmbElementMixin(LitElement) {
   private _renderDeliveryRow(delivery: OutboundDeliveryDto): unknown {
     const canRetry =
       delivery.status === OutboundDeliveryStatus.Failed ||
-      delivery.status === OutboundDeliveryStatus.Abandoned;
+      delivery.status === OutboundDeliveryStatus.Abandoned ||
+      delivery.status === OutboundDeliveryStatus.Retrying;
 
     return html`
-      <uui-table-row class="clickable" @click=${() => this._handleViewDelivery(delivery)}>
+      <uui-table-row
+        class="clickable"
+        tabindex="0"
+        @click=${() => this._handleViewDelivery(delivery)}
+        @keydown=${(e: KeyboardEvent) => this._handleDeliveryRowKeydown(e, delivery)}>
         <uui-table-cell>${formatRelativeDate(delivery.dateCreated)}</uui-table-cell>
         <uui-table-cell class="center">
           <span class="badge ${delivery.statusCssClass}">
@@ -787,6 +822,11 @@ export class MerchelloWebhookDetailElement extends UmbElementMixin(LitElement) {
         border-radius: var(--uui-border-radius);
         font-family: monospace;
         font-size: 0.875rem;
+      }
+
+      .secret-hint {
+        font-size: var(--uui-type-small-size);
+        color: var(--uui-color-text-alt);
       }
 
       .stats-cards {

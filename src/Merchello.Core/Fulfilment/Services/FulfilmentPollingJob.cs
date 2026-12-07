@@ -8,6 +8,7 @@ using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using Umbraco.Cms.Core.Services;
+using Umbraco.Cms.Core.Sync;
 
 namespace Merchello.Core.Fulfilment.Services;
 
@@ -21,7 +22,8 @@ public class FulfilmentPollingJob(
     ISeedDataInstallationState seedDataInstallationState,
     IOptions<FulfilmentSettings> settings,
     IRuntimeState runtimeState,
-    ILogger<FulfilmentPollingJob> logger) : BackgroundService
+    ILogger<FulfilmentPollingJob> logger,
+    IServerRoleAccessor? serverRoleAccessor = null) : BackgroundService
 {
     private readonly FulfilmentSettings _settings = settings.Value;
     private readonly TimeSpan _initialDelay = TimeSpan.FromMinutes(3);
@@ -31,8 +33,9 @@ public class FulfilmentPollingJob(
 
     private async Task ExecuteCoreAsync(CancellationToken stoppingToken)
     {
-        if (!await HostedServiceRuntimeGate.WaitForRunLevelAsync(
+        if (!await HostedServiceRuntimeGate.WaitForSchedulingNodeAsync(
                 runtimeState,
+                serverRoleAccessor,
                 logger,
                 nameof(FulfilmentPollingJob),
                 stoppingToken))
@@ -62,7 +65,8 @@ public class FulfilmentPollingJob(
         {
             try
             {
-                if (!seedDataInstallationState.IsInstalling)
+                if (!seedDataInstallationState.IsInstalling &&
+                    HostedServiceRuntimeGate.ShouldExecuteTick(serverRoleAccessor, logger, nameof(FulfilmentPollingJob)))
                 {
                     await HostedServiceRuntimeGate.ExecuteWithSqliteLockRetryAsync(
                         () => PollAllProvidersAsync(stoppingToken),

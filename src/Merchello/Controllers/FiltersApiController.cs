@@ -1,7 +1,9 @@
 using Asp.Versioning;
+using Merchello.Authorization;
 using Merchello.Core.Products.Dtos;
 using Merchello.Core.Products.Services.Interfaces;
 using Merchello.Core.Products.Services.Parameters;
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
 
@@ -18,6 +20,7 @@ public class FiltersApiController(IProductFilterService productFilterService) : 
     /// Get all filter groups with their filters
     /// </summary>
     [HttpGet("filter-groups")]
+    [Authorize(Policy = MerchelloAuthorizationPolicies.CatalogRead)]
     [ProducesResponseType<List<ProductFilterGroupDto>>(StatusCodes.Status200OK)]
     public async Task<List<ProductFilterGroupDto>> GetFilterGroups([FromQuery] int maxResults = 1000, CancellationToken ct = default)
     {
@@ -39,6 +42,7 @@ public class FiltersApiController(IProductFilterService productFilterService) : 
     /// Get a single filter group by ID
     /// </summary>
     [HttpGet("filter-groups/{id:guid}")]
+    [Authorize(Policy = MerchelloAuthorizationPolicies.CatalogRead)]
     [ProducesResponseType<ProductFilterGroupDto>(StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
     public async Task<IActionResult> GetFilterGroup(Guid id, CancellationToken ct)
@@ -59,6 +63,7 @@ public class FiltersApiController(IProductFilterService productFilterService) : 
     /// Create a new filter group
     /// </summary>
     [HttpPost("filter-groups")]
+    [Authorize(Policy = MerchelloAuthorizationPolicies.CatalogWrite)]
     [ProducesResponseType<ProductFilterGroupDto>(StatusCodes.Status201Created)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
     public async Task<IActionResult> CreateFilterGroup([FromBody] CreateFilterGroupDto dto, CancellationToken ct)
@@ -79,6 +84,7 @@ public class FiltersApiController(IProductFilterService productFilterService) : 
     /// Update an existing filter group
     /// </summary>
     [HttpPut("filter-groups/{id:guid}")]
+    [Authorize(Policy = MerchelloAuthorizationPolicies.CatalogWrite)]
     [ProducesResponseType<ProductFilterGroupDto>(StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
@@ -104,6 +110,7 @@ public class FiltersApiController(IProductFilterService productFilterService) : 
     /// Delete a filter group
     /// </summary>
     [HttpDelete("filter-groups/{id:guid}")]
+    [Authorize(Policy = MerchelloAuthorizationPolicies.CatalogDelete)]
     [ProducesResponseType(StatusCodes.Status204NoContent)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
@@ -127,6 +134,7 @@ public class FiltersApiController(IProductFilterService productFilterService) : 
     /// Reorder filter groups
     /// </summary>
     [HttpPut("filter-groups/reorder")]
+    [Authorize(Policy = MerchelloAuthorizationPolicies.CatalogWrite)]
     [ProducesResponseType(StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
     public async Task<IActionResult> ReorderFilterGroups([FromBody] List<Guid> orderedIds, CancellationToken ct)
@@ -144,6 +152,7 @@ public class FiltersApiController(IProductFilterService productFilterService) : 
     /// Create a new filter within a group
     /// </summary>
     [HttpPost("filter-groups/{groupId:guid}/filters")]
+    [Authorize(Policy = MerchelloAuthorizationPolicies.CatalogWrite)]
     [ProducesResponseType<ProductFilterDto>(StatusCodes.Status201Created)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
@@ -174,6 +183,7 @@ public class FiltersApiController(IProductFilterService productFilterService) : 
     /// Get a single filter by ID
     /// </summary>
     [HttpGet("filters/{id:guid}")]
+    [Authorize(Policy = MerchelloAuthorizationPolicies.CatalogRead)]
     [ProducesResponseType<ProductFilterDto>(StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
     public async Task<IActionResult> GetFilter(Guid id, CancellationToken ct)
@@ -192,6 +202,7 @@ public class FiltersApiController(IProductFilterService productFilterService) : 
     /// Update a filter
     /// </summary>
     [HttpPut("filters/{id:guid}")]
+    [Authorize(Policy = MerchelloAuthorizationPolicies.CatalogWrite)]
     [ProducesResponseType<ProductFilterDto>(StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
@@ -223,6 +234,7 @@ public class FiltersApiController(IProductFilterService productFilterService) : 
     /// Delete a filter
     /// </summary>
     [HttpDelete("filters/{id:guid}")]
+    [Authorize(Policy = MerchelloAuthorizationPolicies.CatalogDelete)]
     [ProducesResponseType(StatusCodes.Status204NoContent)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
@@ -246,6 +258,7 @@ public class FiltersApiController(IProductFilterService productFilterService) : 
     /// Reorder filters within a group
     /// </summary>
     [HttpPut("filter-groups/{groupId:guid}/filters/reorder")]
+    [Authorize(Policy = MerchelloAuthorizationPolicies.CatalogWrite)]
     [ProducesResponseType(StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
     public async Task<IActionResult> ReorderFilters(Guid groupId, [FromBody] List<Guid> orderedIds, CancellationToken ct)
@@ -263,6 +276,7 @@ public class FiltersApiController(IProductFilterService productFilterService) : 
     /// Assign filters to a product (replaces existing assignments)
     /// </summary>
     [HttpPut("products/{productId:guid}/filters")]
+    [Authorize(Policy = MerchelloAuthorizationPolicies.CatalogWrite)]
     [ProducesResponseType(StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
@@ -285,6 +299,7 @@ public class FiltersApiController(IProductFilterService productFilterService) : 
     /// Get filters assigned to a product
     /// </summary>
     [HttpGet("products/{productId:guid}/filters")]
+    [Authorize(Policy = MerchelloAuthorizationPolicies.CatalogRead)]
     [ProducesResponseType<List<ProductFilterDto>>(StatusCodes.Status200OK)]
     public async Task<List<ProductFilterDto>> GetFiltersForProduct(Guid productId, CancellationToken ct)
     {

@@ -3,6 +3,7 @@ using System.Text;
 using Merchello.Core.Fulfilment.Models;
 using Merchello.Core.Fulfilment.Providers.Interfaces;
 using Merchello.Core.Fulfilment.Services.Interfaces;
+using Merchello.Core.Shared.RateLimiting.Interfaces;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
@@ -19,16 +20,23 @@ namespace Merchello.Controllers;
 public class FulfilmentWebhookController(
     IFulfilmentProviderManager providerManager,
     IFulfilmentService fulfilmentService,
-    ILogger<FulfilmentWebhookController> logger) : ControllerBase
+    ILogger<FulfilmentWebhookController> logger,
+    IRateLimiter? rateLimiter = null) : ControllerBase
 {
+    private const long MaxWebhookPayloadBytes = 2 * 1024 * 1024;
+    private const int MaxWebhooksPerMinute = 120;
+    private static readonly TimeSpan RateLimitWindow = TimeSpan.FromMinutes(1);
 
     /// <summary>
     /// Receive webhook from fulfilment provider (3PL).
     /// </summary>
     [HttpPost("{providerKey}")]
+    [RequestSizeLimit(MaxWebhookPayloadBytes)]
     [ProducesResponseType(StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
+    [ProducesResponseType(StatusCodes.Status429TooManyRequests)]
+    [ProducesResponseType(StatusCodes.Status500InternalServerError)]
     public async Task<IActionResult> HandleWebhook(
         string providerKey,
         CancellationToken cancellationToken = default)
@@ -36,6 +44,21 @@ public class FulfilmentWebhookController(
         var remoteIp = HttpContext.Connection.RemoteIpAddress?.ToString();
         logger.LogInformation("Received fulfilment webhook for provider: {Provider} from {RemoteIp}",
             providerKey, remoteIp);
+
+        if (rateLimiter != null && !string.IsNullOrEmpty(remoteIp))
+        {
+            var rateLimitKey = $"fulfilment_webhook_rate_{providerKey}_{remoteIp}";
+            var rateLimit = rateLimiter.TryAcquire(rateLimitKey, MaxWebhooksPerMinute, RateLimitWindow);
+            if (!rateLimit.IsAllowed)
+            {
+                logger.LogWarning(
+                    "Fulfilment webhook rate limit exceeded for provider {Provider} from IP {RemoteIp}. Count: {Count}",
+                    providerKey,
+                    remoteIp,
+                    rateLimit.CurrentCount);
+                return StatusCode(StatusCodes.Status429TooManyRequests, "Too many requests.");
+            }
+        }
 
         // Get the provider
         var registeredProvider = await providerManager.GetProviderAsync(
@@ -103,14 +126,14 @@ public class FulfilmentWebhookController(
         }
         catch (Exception ex)
         {
-            await ReleaseWebhookLogForRetryAsync(providerConfigId, messageId, cancellationToken);
+            await ReleaseWebhookLogForRetryAsync(providerConfigId, messageId);
             logger.LogError(ex, "Error processing fulfilment webhook for provider: {Provider}", providerKey);
-            return BadRequest("Webhook processing failed.");
+            return StatusCode(StatusCodes.Status500InternalServerError, "Webhook processing failed.");
         }
 
         if (!result.Success)
         {
-            await ReleaseWebhookLogForRetryAsync(providerConfigId, messageId, cancellationToken);
+            await ReleaseWebhookLogForRetryAsync(providerConfigId, messageId);
             logger.LogWarning("Fulfilment webhook processing failed for provider: {Provider}. Error: {Error}",
                 providerKey, result.ErrorMessage);
             return BadRequest(result.ErrorMessage);
@@ -174,7 +197,7 @@ public class FulfilmentWebhookController(
 
         if (processingErrors.Count > 0)
         {
-            await ReleaseWebhookLogForRetryAsync(providerConfigId, messageId, cancellationToken);
+            await ReleaseWebhookLogForRetryAsync(providerConfigId, messageId);
             return StatusCode(
                 StatusCodes.Status500InternalServerError,
                 "Failed to apply one or more fulfilment webhook updates.");
@@ -268,12 +291,12 @@ public class FulfilmentWebhookController(
                 "Failed to finalize webhook log. ProviderConfig: {ProviderConfigId}, MessageId: {MessageId}",
                 providerConfigId.Value,
                 messageId);
-            await ReleaseWebhookLogForRetryAsync(providerConfigId, messageId, cancellationToken);
+            await ReleaseWebhookLogForRetryAsync(providerConfigId, messageId);
             return false;
         }
     }
 
-    private async Task ReleaseWebhookLogForRetryAsync(Guid? providerConfigId, string messageId, CancellationToken cancellationToken)
+    private async Task ReleaseWebhookLogForRetryAsync(Guid? providerConfigId, string messageId)
     {
         if (!providerConfigId.HasValue || string.IsNullOrWhiteSpace(messageId))
         {
@@ -282,7 +305,7 @@ public class FulfilmentWebhookController(
 
         try
         {
-            await fulfilmentService.RemoveWebhookLogAsync(providerConfigId.Value, messageId, cancellationToken);
+            await fulfilmentService.RemoveWebhookLogAsync(providerConfigId.Value, messageId, CancellationToken.None);
         }
         catch (Exception ex)
         {

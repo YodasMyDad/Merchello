@@ -791,7 +791,10 @@ public class CheckoutExpressPaymentService(
                     SettlementAmount = result.SettlementAmount,
                     SettlementExchangeRateSource = hasExpressSettlement ? request.ProviderAlias : null,
                     RiskScore = result.RiskScore,
-                    RiskScoreSource = result.RiskScoreSource
+                    RiskScoreSource = result.RiskScoreSource,
+                    CaptureStatus = result.Status == PaymentResultStatus.Authorized
+                        ? PaymentCaptureStatus.Authorized
+                        : PaymentCaptureStatus.Captured
                 },
                 cancellationToken);
 
@@ -827,7 +830,10 @@ public class CheckoutExpressPaymentService(
             }
 
             var postExpressPaymentStatus = await paymentService.GetInvoicePaymentStatusAsync(invoice.Id, cancellationToken);
-            if (postExpressPaymentStatus != InvoicePaymentStatus.Paid)
+            var isExpressSettledOrAuthorized = postExpressPaymentStatus == InvoicePaymentStatus.Paid ||
+                                               (postExpressPaymentStatus == InvoicePaymentStatus.Authorized &&
+                                                payment.Amount >= invoice.Total);
+            if (!isExpressSettledOrAuthorized)
             {
                 logger.LogWarning(
                     "Express checkout payment {PaymentId} for invoice {InvoiceId} did not settle full invoice total (Status={Status}, Recorded={Amount}, InvoiceTotal={InvoiceTotal}).",

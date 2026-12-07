@@ -61,6 +61,30 @@ export const manifests: Array<UmbExtensionManifest> = [
     js: () => import("@customers/modals/customer-edit-modal.element.js"),
   },
 
+  // Customer DSAR export modal
+  {
+    type: "modal",
+    alias: "Merchello.Customer.Dsar.Modal",
+    name: "Customer DSAR Export Modal",
+    js: () => import("@customers/modals/customer-dsar-modal.element.js"),
+  },
+
+  // Customer GDPR erasure modal
+  {
+    type: "modal",
+    alias: "Merchello.Customer.Erase.Modal",
+    name: "Customer GDPR Erasure Modal",
+    js: () => import("@customers/modals/customer-erase-modal.element.js"),
+  },
+
+  // Customer merge modal
+  {
+    type: "modal",
+    alias: "Merchello.Customer.Merge.Modal",
+    name: "Customer Merge Modal",
+    js: () => import("@customers/modals/customer-merge-modal.element.js"),
+  },
+
   // Customer picker modal (for adding members to segments)
   {
     type: "modal",

@@ -17,9 +17,24 @@ public record PaymentStatusDetails
     public string StatusDisplay { get; init; } = string.Empty;
 
     /// <summary>
-    /// Total amount paid (sum of successful Payment type transactions).
+    /// Total amount paid (sum of successful captured Payment type transactions).
     /// </summary>
     public decimal TotalPaid { get; init; }
+
+    /// <summary>
+    /// Total amount currently authorized (held) awaiting manual capture.
+    /// </summary>
+    public decimal TotalAuthorized { get; init; }
+
+    /// <summary>
+    /// Total amount authorized in store currency (for multi-currency orders).
+    /// </summary>
+    public decimal? TotalAuthorizedInStoreCurrency { get; init; }
+
+    /// <summary>
+    /// Whether any payment on the invoice currently has an open dispute/chargeback.
+    /// </summary>
+    public bool HasActiveDispute { get; init; }
 
     /// <summary>
     /// Total amount refunded (sum of Refund/PartialRefund transactions).
@@ -109,6 +124,7 @@ public record PaymentStatusDetails
         InvoicePaymentStatus.PartiallyPaid => "Partially Paid",
         InvoicePaymentStatus.PartiallyRefunded => "Partially Refunded",
         InvoicePaymentStatus.Refunded => "Refunded",
+        InvoicePaymentStatus.Authorized => "Authorized",
         InvoicePaymentStatus.AwaitingPayment => "Awaiting Payment",
         _ => "Unpaid"
     };

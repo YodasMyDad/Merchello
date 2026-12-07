@@ -987,7 +987,8 @@ public class QuickpayPaymentProvider(
                     currencyCode: currency));
             }
 
-            var eventType = latestCompletedOp.Type?.Trim().ToLowerInvariant() switch
+            var normalizedOpType = latestCompletedOp.Type?.Trim().ToLowerInvariant();
+            var eventType = normalizedOpType switch
             {
                 "capture" => WebhookEventType.PaymentCompleted,
                 "authorize" => payment.Accepted ? WebhookEventType.PaymentCompleted : WebhookEventType.PaymentFailed,
@@ -1002,7 +1003,9 @@ public class QuickpayPaymentProvider(
                 invoiceId: invoiceId,
                 amount: amount,
                 eventId: eventId,
-                currencyCode: currency));
+                currencyCode: currency,
+                originalTransactionId: normalizedOpType == "refund" ? transactionId : null,
+                isAuthorizedOnly: normalizedOpType == "authorize" && payment.Accepted));
         }
         catch (JsonException ex)
         {

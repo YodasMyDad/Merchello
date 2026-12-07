@@ -17,6 +17,16 @@ public class UpdateCustomerDto
     public bool? TaxExempt { get; set; }
 
     /// <summary>
+    /// Optional tax exemption certificate number or VAT ID. Null = unchanged; empty string or ClearTaxExemptionNumber clears it.
+    /// </summary>
+    public string? TaxExemptionNumber { get; set; }
+
+    /// <summary>
+    /// When true, explicitly clears the TaxExemptionNumber (sets to null).
+    /// </summary>
+    public bool ClearTaxExemptionNumber { get; set; }
+
+    /// <summary>
     /// Optional Umbraco Member key to link to this customer.
     /// Pass null to clear the link, or omit to leave unchanged.
     /// </summary>

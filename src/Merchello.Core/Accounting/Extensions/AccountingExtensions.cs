@@ -78,6 +78,7 @@ public static class AccountingExtensions
             InvoicePaymentStatus.Paid => "paid",
             InvoicePaymentStatus.PartiallyPaid => "partial",
             InvoicePaymentStatus.Refunded or InvoicePaymentStatus.PartiallyRefunded => "refunded",
+            InvoicePaymentStatus.Authorized => "authorized",
             InvoicePaymentStatus.AwaitingPayment => "awaiting",
             _ => "unpaid"
         };

@@ -1,0 +1,107 @@
+---
+description: Configure granular role-based access control (RBAC) for Merchello in Umbraco User Groups, including 18 capability permissions, store-currency refund caps, rollout modes, and zero-breaking-change upgrades.
+---
+
+# Permissions & Roles (RBAC)
+
+Merchello integrates directly with **Umbraco User Groups** (`Users > User Groups`) to provide native, granular role-based access control (RBAC) alongside Umbraco's standard `Merchello.Section` section access. Instead of granting all-or-nothing access to every user who opens the Merchello section, enterprise teams can separate catalog editors, order/fulfilment operators, refund-capped support agents, customer/GDPR officers, analysts, and provider administrators.
+
+## How It Works
+
+Every Merchello backoffice endpoint and SignalR hub requires:
+
+1. **Section access (`Merchello.Section`):** The user must belong to an Umbraco User Group with **Merchello** enabled under **Allowed Sections** (`MerchelloAuthorizationPolicies.SectionAccessMerchello`).
+2. **Granular capability permission (`Merchello.*`):** Each API action, backoffice tree node, workspace action, and Umbraco.AI tool verifies one or more native Umbraco User Group permission verbs stored in `umbracoUserGroup2Permission`.
+3. **Optional refund cap (`MerchelloRefundCap`):** Refund endpoints (`POST /payments/{id}/refund` and `POST /payments/{id}/preview-refund`) additionally evaluate any per-group store-currency refund limit configured under Umbraco's native granular permissions UI.
+
+Permissions are **additive (union)** across all Umbraco User Groups a user belongs to. If a user belongs to multiple groups, they receive the union of all granted `Merchello.*` verbs and the most permissive refund cap (any group with `Merchello.Payments.Refund` and **no cap** grants unlimited refunds; otherwise the highest numeric cap wins).
+
+## Built-in Permission Verbs (18)
+
+Configure permissions under **Users > User Groups > [Group] > Merchello permissions**. All verbs follow Umbraco's `{Product}.{Domain}.{Action}` naming convention and are defined in [`MerchelloPermissions.cs`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Authorization/MerchelloPermissions.cs):
+
+| Category | Permission Verb | Label | Capabilities |
+| --- | --- | --- | --- |
+| **Catalog** | `Merchello.Catalog.Read` | View Catalog | View products, variants, collections, product types, filters, and product feeds |
+| **Catalog** | `Merchello.Catalog.Write` | Edit Catalog | Create and edit products, variants, collections, types, filters, feeds, and product CSV imports |
+| **Catalog** | `Merchello.Catalog.Delete` | Delete Catalog Items | Permanently delete products, collections, types, filters, and feeds |
+| **Orders & Fulfilment** | `Merchello.Orders.Read` | View Orders | View orders, invoices, payments, shipments, outstanding balances, and abandoned checkouts |
+| **Orders & Fulfilment** | `Merchello.Orders.Write` | Edit Orders & Payments | Create manual orders, edit invoices, record/capture/void payments, manage payment links, resend recovery emails |
+| **Orders & Fulfilment** | `Merchello.Orders.Fulfil` | Fulfil Orders & Shipments | Create, update, release (`ExplicitRelease`), and delete shipments and 3PL fulfilment submissions |
+| **Orders & Fulfilment** | `Merchello.Orders.Delete` | Cancel & Delete Orders | Cancel invoices and delete draft or test orders |
+| **Refunds** | `Merchello.Payments.Refund` | Process Refunds | Preview and issue provider or manual refunds (subject to any configured `MerchelloRefundCap`) |
+| **Discounts & Merchandising** | `Merchello.Discounts.Read` | View Discounts & Upsells | View promotional discounts, voucher codes, and upsell rules |
+| **Discounts & Merchandising** | `Merchello.Discounts.Write` | Manage Discounts & Upsells | Create, edit, activate, and delete discounts and upsell rules |
+| **Customers & Privacy** | `Merchello.Customers.Read` | View Customers | View customer profiles, saved addresses, segments, and GDPR privacy summaries |
+| **Customers & Privacy** | `Merchello.Customers.Write` | Manage Customers & Merge | Create, edit, segment, and merge customers and manage saved payment methods |
+| **Customers & Privacy** | `Merchello.Customers.Export` | Export Customer PII & DSAR | Download GDPR DSAR packages, customer PDF statements, customer CSV exports, and order CSV exports *(order exports require both `Orders.Read` and `Customers.Export`)* |
+| **Customers & Privacy** | `Merchello.Customers.Erase` | Delete & Anonymize Customers | Permanently delete zero-history customers or execute GDPR Right-to-Erasure PII anonymization |
+| **Reports & Analytics** | `Merchello.Reports.Read` | View Analytics & Reports | View sales analytics, revenue dashboards, and reporting breakdowns |
+| **Settings & Providers** | `Merchello.Settings.Read` | View Store & Provider Settings | View store configuration, warehouses, shipping, tax, providers, emails, webhooks, notifications, and health checks |
+| **Settings & Providers** | `Merchello.Settings.Write` | Edit Store Settings | Edit store settings, warehouses, suppliers, shipping options, tax groups, emails, webhooks, and seed data |
+| **Settings & Providers** | `Merchello.Providers.Manage` | Manage Providers & Credentials | Configure payment, shipping, tax, fulfilment, exchange rate, and address lookup providers, credentials, connection tests, and webhook simulation |
+
+!!! info "Order CSV export requires two permissions (`OrdersExport`)"
+    Because order exports include customer billing names and addresses, `POST /umbraco/api/v1/orders/export` enforces the composite `MerchelloAuthorizationPolicies.OrdersExport` policy requiring **both** `Merchello.Orders.Read` and `Merchello.Customers.Export`.
+
+## Store-Currency Refund Caps
+
+Merchello registers a native Umbraco granular permission (`MerchelloRefundCap`, mapped via `MerchelloRefundCapPermissionMapper`) that lets administrators cap the maximum refund amount members of a User Group can issue:
+
+- **Store-currency evaluation:** All refund caps are configured and enforced in your **store base currency**. For multi-currency invoices, Merchello converts the requested presentment-currency refund into store currency using the invoice's locked `PricingExchangeRate` before comparing against the cap.
+- **Per-refund vs cumulative per-invoice:** Toggle **Enforce cumulatively per invoice** (`EnforcePerInvoiceCumulative`) to prevent splitting a large refund into multiple smaller refunds beneath the cap. When enabled, Merchello sums prior successful refunds on the invoice (in store currency) plus the requested refund amount.
+- **Multi-group precedence:** When a user belongs to multiple groups with `Merchello.Payments.Refund`, any group without a refund cap grants unlimited refunds; if all refund-granting groups define caps, the highest `MaxRefundAmount` applies (and cumulative enforcement applies only if every highest-cap group requires it).
+- **UI & API enforcement:** `POST /umbraco/api/v1/payments/{id}/preview-refund` returns `userMaxRefundAmount`, `enforceRefundCapPerInvoice`, `requestedAmountInStoreCurrency`, `existingRefundedInStoreCurrency`, `isRefundLimitExceeded`, and `refundLimitExceededReason` so the refund modal warns operators immediately. `POST /umbraco/api/v1/payments/{id}/refund` re-evaluates the cap server-side via `IRefundAuthorizationService` before contacting any payment provider and returns `403 Forbidden` (`ProblemDetails`) if exceeded.
+
+See [Refunds](../payments/refunds.md#role-based-refund-caps) for API response fields and examples.
+
+## Configuration & Rollout Modes (`Merchello:Authorization`)
+
+Bound from `Merchello:Authorization` in `appsettings.json` to [`MerchelloAuthorizationOptions`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Authorization/Models/MerchelloAuthorizationOptions.cs):
+
+```json
+{
+  "Merchello": {
+    "Authorization": {
+      "EnforcementMode": "Enforce",
+      "AdministratorsBypassGranularPermissions": true
+    }
+  }
+}
+```
+
+| Setting | Default | Description |
+| --- | --- | --- |
+| `EnforcementMode` | `"Enforce"` | Controls how granular capability policies and refund caps behave: **`Enforce`** denies unauthorized requests with `403 Forbidden`; **`AuditOnly`** logs warnings for missing permissions/caps while allowing requests (ideal for staged rollouts); **`LegacySectionOnly`** reverts to checking `Merchello.Section` only. |
+| `AdministratorsBypassGranularPermissions` | `true` | When `true`, members of Umbraco's built-in **Administrators** (`admin`) group who have access to `Merchello.Section` implicitly receive all 18 Merchello permissions and an unlimited refund cap. Set to `false` if you want even Administrators explicitly governed by assigned verbs and caps. |
+
+## Zero-Breaking-Change Upgrades & Privilege Guard
+
+- **Automatic one-time backfill (`EnsureMerchelloPermissionsHandler`):** On first startup after upgrading to Merchello `v2.3` / `v3.3`, Merchello runs an idempotent backfill tracked by the Umbraco key-value flag `Merchello.GranularPermissionsSeeded.v1`. Every existing User Group that already has `Merchello.Section` access receives all 18 `Merchello.*` permission verbs automatically, so no existing editor, store manager, or API user loses access on upgrade. You can then narrow permissions per group at your own pace.
+- **Privilege escalation guard (`MerchelloUserGroupPrivilegeGuardHandler`):** Subscribes to Umbraco's `UserGroupSavingNotification` and blocks non-Administrator users from granting any `Merchello.*` permission verb or raising/removing a `MerchelloRefundCap` beyond what they themselves hold.
+
+## Extending with Custom Permissions
+
+### Current User Permissions Endpoint
+
+Fetch the authenticated backoffice user's effective permissions and refund cap:
+
+```http
+GET /umbraco/api/v1/permissions/current
+```
+
+Returns `CurrentUserPermissionsDto` (`isAdministrator`, `enforcementMode`, `permissions[]`, `hasUnlimitedRefundCap`, `maxRefundAmount`, `enforceRefundCapPerInvoice`, `storeCurrencyCode`, `storeCurrencySymbol`).
+
+### Custom Merchello Actions & Backoffice UI Conditions
+
+- **Server-side actions (`IMerchelloAction`):** Set `RequiredPermission` on [`ActionMetadata`](../advanced/actions-system.md) (for example, `MerchelloPermissions.Orders.Write`). `ActionsApiController` automatically filters `GET /umbraco/api/v1/actions` and blocks `POST /umbraco/api/v1/actions/execute` when the caller lacks the required verb.
+- **Custom Umbraco manifests:** Gate backoffice workspace views, actions, or dashboards using the built-in `Merchello.Condition.Permission` Umbraco extension condition (`permissions` / `match: "any" | "all"`).
+- **Umbraco.AI Copilot tools:** `Umbraco.Community.Merchello.AI` enforces granular read verbs per tool via `IMerchelloAIToolAuthorizer` (see [Umbraco.AI Integration](../ai/umbraco-ai.md#built-in-copilot-tools-tool-scopes)).
+
+## Related Guides
+
+- [Admin API Overview](../api/admin-api.md)
+- [Refunds](../payments/refunds.md)
+- [GDPR, Privacy & Merging](../customers/gdpr-and-privacy.md)
+- [Configuration Reference](../getting-started/configuration-reference.md)
+- [Upgrading Guide](../getting-started/upgrading.md)

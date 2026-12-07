@@ -1019,6 +1019,40 @@ public class BraintreePaymentProvider(
         }
     }
 
+    /// <inheritdoc />
+    public override async Task<PaymentVoidResult> VoidPaymentAsync(
+        string transactionId,
+        CancellationToken cancellationToken = default)
+    {
+        if (_gateway is null)
+        {
+            return PaymentVoidResult.Failure("Braintree is not configured.");
+        }
+
+        try
+        {
+            var result = await _gateway.Transaction.VoidAsync(transactionId);
+            if (result.IsSuccess())
+            {
+                return PaymentVoidResult.Successful(result.Target?.Id ?? transactionId);
+            }
+
+            return PaymentVoidResult.Failure(result.Message);
+        }
+        catch (NotFoundException)
+        {
+            return PaymentVoidResult.Failure("Transaction not found.");
+        }
+        catch (AuthorizationException ex)
+        {
+            return PaymentVoidResult.Failure($"Authorization failed: {ex.Message}");
+        }
+        catch (Exception ex)
+        {
+            return PaymentVoidResult.Failure(ex.Message);
+        }
+    }
+
     // =====================================================
     // Refunds
     // =====================================================
@@ -1382,7 +1416,9 @@ public class BraintreePaymentProvider(
             transactionId: dispute.Id,
             amount: dispute.Amount,
             eventId: BuildNotificationEventId(notification, dispute.Id),
-            currencyCode: dispute.CurrencyIsoCode);
+            currencyCode: dispute.CurrencyIsoCode,
+            originalTransactionId: dispute.Transaction?.Id,
+            reason: dispute.Reason.ToString());
     }
 
     private WebhookProcessingResult HandleDisputeLost(WebhookNotification notification)
@@ -1398,7 +1434,10 @@ public class BraintreePaymentProvider(
             transactionId: dispute.Id,
             amount: dispute.Amount,
             eventId: BuildNotificationEventId(notification, dispute.Id),
-            currencyCode: dispute.CurrencyIsoCode);
+            currencyCode: dispute.CurrencyIsoCode,
+            originalTransactionId: dispute.Transaction?.Id,
+            reason: dispute.Reason.ToString(),
+            disputeOutcome: "lost");
     }
 
     private WebhookProcessingResult HandleDisputeWon(WebhookNotification notification)
@@ -1414,7 +1453,10 @@ public class BraintreePaymentProvider(
             transactionId: dispute.Id,
             amount: dispute.Amount,
             eventId: BuildNotificationEventId(notification, dispute.Id),
-            currencyCode: dispute.CurrencyIsoCode);
+            currencyCode: dispute.CurrencyIsoCode,
+            originalTransactionId: dispute.Transaction?.Id,
+            reason: dispute.Reason.ToString(),
+            disputeOutcome: "won");
     }
 
     private static WebhookProcessingResult HandleLocalPaymentCompleted(WebhookNotification notification)
@@ -1461,7 +1503,9 @@ public class BraintreePaymentProvider(
         return WebhookProcessingResult.Successful(
             eventType: WebhookEventType.RefundCompleted,
             transactionId: localPayment.PaymentId,
-            eventId: BuildNotificationEventId(notification, localPayment.PaymentId));
+            eventId: BuildNotificationEventId(notification, localPayment.PaymentId),
+            originalTransactionId: localPayment.PaymentId,
+            reason: "Local payment reversed");
     }
 
     private static WebhookProcessingResult HandleLocalPaymentExpired(WebhookNotification notification)

@@ -12,6 +12,7 @@ import { MERCHELLO_PRODUCT_FEED_ENTITY_TYPE } from "@tree/types/tree.types.js";
 import { MerchelloTreeExpansionController } from "@tree/services/tree-expansion.controller.js";
 import { MerchelloApi } from "@api/merchello-api.js";
 import { getStoreSettings } from "@api/store-settings.js";
+import { createDefaultProductFeedOptions } from "@product-feed/types/product-feed.types.js";
 import type { ProductFeedDetailDto } from "@product-feed/types/product-feed.types.js";
 
 export const MERCHELLO_PRODUCT_FEED_WORKSPACE_ALIAS = "Merchello.ProductFeed.Workspace";
@@ -83,6 +84,14 @@ export class MerchelloProductFeedWorkspaceContext
             name: "",
             slug: "",
             isEnabled: true,
+            channel: "google-shopping",
+            channelLabel: "Google Shopping",
+            format: "xml",
+            formatLabel: "XML (RSS 2.0)",
+            supportsPromotions: true,
+            endpointPath: "",
+            gzipEndpointPath: null,
+            promotionsEndpointPath: null,
             countryCode: "US",
             currencyCode: "USD",
             languageCode: "en",
@@ -91,6 +100,13 @@ export class MerchelloProductFeedWorkspaceContext
               productTypeIds: [],
               collectionIds: [],
               filterValueGroups: [],
+              warehouseIds: [],
+              excludeOutOfStock: false,
+              excludeDigitalProducts: false,
+              excludeHiddenFromSearch: false,
+              onlyOnSale: false,
+              minPrice: null,
+              maxPrice: null,
             },
             customLabels: [],
             customFields: [],
@@ -100,6 +116,7 @@ export class MerchelloProductFeedWorkspaceContext
               minProfitMarginPercent: 20,
               googleMerchantId: null,
             },
+            options: createDefaultProductFeedOptions("google-shopping"),
             lastGeneratedUtc: null,
             lastGenerationError: null,
             hasProductSnapshot: false,

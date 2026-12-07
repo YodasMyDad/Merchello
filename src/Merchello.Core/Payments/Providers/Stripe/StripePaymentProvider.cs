@@ -1143,6 +1143,33 @@ public class StripePaymentProvider(
         }
     }
 
+    /// <inheritdoc />
+    public override async Task<PaymentVoidResult> VoidPaymentAsync(
+        string transactionId,
+        CancellationToken cancellationToken = default)
+    {
+        if (_client is null)
+        {
+            return PaymentVoidResult.Failure("Stripe is not configured.");
+        }
+
+        try
+        {
+            var paymentIntentService = new PaymentIntentService(_client);
+            var cancelled = await paymentIntentService.CancelAsync(
+                transactionId,
+                cancellationToken: cancellationToken);
+
+            return PaymentVoidResult.Successful(cancelled.Id);
+        }
+        catch (StripeException ex)
+        {
+            return PaymentVoidResult.Failure(
+                errorMessage: ex.Message,
+                errorCode: ex.StripeError?.Code);
+        }
+    }
+
     // =====================================================
     // Refunds
     // =====================================================
@@ -1343,6 +1370,7 @@ public class StripePaymentProvider(
             {
                 "checkout.session.completed" or "checkout.session.async_payment_succeeded" or "payment_intent.succeeded" => WebhookEventType.PaymentCompleted,
                 "checkout.session.async_payment_failed" or "payment_intent.payment_failed" => WebhookEventType.PaymentFailed,
+                "payment_intent.canceled" => WebhookEventType.PaymentCancelled,
                 "charge.refunded" => WebhookEventType.RefundCompleted,
                 "charge.dispute.created" => WebhookEventType.DisputeOpened,
                 "charge.dispute.closed" => WebhookEventType.DisputeResolved,
@@ -1381,6 +1409,9 @@ public class StripePaymentProvider(
 
             case "payment_intent.payment_failed":
                 return HandlePaymentIntentFailed(stripeEvent);
+
+            case "payment_intent.canceled":
+                return HandlePaymentIntentCanceled(stripeEvent);
 
             case "charge.refunded":
                 return HandleChargeRefunded(stripeEvent);
@@ -1530,7 +1561,35 @@ public class StripePaymentProvider(
             eventType: WebhookEventType.PaymentFailed,
             transactionId: paymentIntent.Id,
             invoiceId: invoiceId,
-            eventId: stripeEvent.Id);
+            amount: paymentIntent.Amount > 0 ? ConvertFromStripeAmount(paymentIntent.Amount, paymentIntent.Currency) : null,
+            eventId: stripeEvent.Id,
+            currencyCode: paymentIntent.Currency,
+            reason: paymentIntent.LastPaymentError?.Message);
+    }
+
+    private WebhookProcessingResult HandlePaymentIntentCanceled(Event stripeEvent)
+    {
+        var paymentIntent = stripeEvent.Data.Object as PaymentIntent;
+        if (paymentIntent is null)
+        {
+            return WebhookProcessingResult.Failure("Could not parse payment intent.");
+        }
+
+        Guid? invoiceId = null;
+        if (paymentIntent.Metadata?.TryGetValue("invoiceId", out var invoiceIdStr) == true &&
+            Guid.TryParse(invoiceIdStr, out var parsedInvoiceId))
+        {
+            invoiceId = parsedInvoiceId;
+        }
+
+        return WebhookProcessingResult.Successful(
+            eventType: WebhookEventType.PaymentCancelled,
+            transactionId: paymentIntent.Id,
+            invoiceId: invoiceId,
+            amount: paymentIntent.Amount > 0 ? ConvertFromStripeAmount(paymentIntent.Amount, paymentIntent.Currency) : null,
+            eventId: stripeEvent.Id,
+            currencyCode: paymentIntent.Currency,
+            reason: paymentIntent.CancellationReason);
     }
 
     private WebhookProcessingResult HandleChargeRefunded(Event stripeEvent)
@@ -1541,6 +1600,13 @@ public class StripePaymentProvider(
             return WebhookProcessingResult.Failure("Could not parse charge.");
         }
 
+        Guid? invoiceId = null;
+        if (charge.Metadata?.TryGetValue("invoiceId", out var invoiceIdStr) == true &&
+            Guid.TryParse(invoiceIdStr, out var parsedInvoiceId))
+        {
+            invoiceId = parsedInvoiceId;
+        }
+
         // Get the latest refund from the charge
         var refund = charge.Refunds?.Data?.FirstOrDefault();
         var refundAmount = refund?.Amount ?? charge.AmountRefunded;
@@ -1548,9 +1614,13 @@ public class StripePaymentProvider(
         return WebhookProcessingResult.Successful(
             eventType: WebhookEventType.RefundCompleted,
             transactionId: refund?.Id ?? charge.Id,
+            invoiceId: invoiceId,
             amount: ConvertFromStripeAmount(refundAmount, charge.Currency),
             eventId: stripeEvent.Id,
-            currencyCode: charge.Currency);
+            currencyCode: charge.Currency,
+            originalTransactionId: charge.PaymentIntentId ?? charge.Id,
+            reason: refund?.Reason,
+            isCumulativeRefundAmount: refund is null);
     }
 
     private WebhookProcessingResult HandleDisputeCreated(Event stripeEvent)
@@ -1566,7 +1636,9 @@ public class StripePaymentProvider(
             transactionId: dispute.Id,
             amount: ConvertFromStripeAmount(dispute.Amount, dispute.Currency),
             eventId: stripeEvent.Id,
-            currencyCode: dispute.Currency);
+            currencyCode: dispute.Currency,
+            originalTransactionId: dispute.PaymentIntentId ?? dispute.ChargeId,
+            reason: dispute.Reason);
     }
 
     private WebhookProcessingResult HandleDisputeClosed(Event stripeEvent)
@@ -1582,7 +1654,10 @@ public class StripePaymentProvider(
             transactionId: dispute.Id,
             amount: ConvertFromStripeAmount(dispute.Amount, dispute.Currency),
             eventId: stripeEvent.Id,
-            currencyCode: dispute.Currency);
+            currencyCode: dispute.Currency,
+            originalTransactionId: dispute.PaymentIntentId ?? dispute.ChargeId,
+            reason: dispute.Reason,
+            disputeOutcome: dispute.Status);
     }
 
     // =====================================================

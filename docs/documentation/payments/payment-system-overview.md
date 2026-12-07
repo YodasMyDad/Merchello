@@ -68,7 +68,9 @@ flowchart TB
 |----------|-------------|
 | `Status` | [`InvoicePaymentStatus`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Payments/Models/InvoicePaymentStatus.cs): `Unpaid`, `AwaitingPayment`, `PartiallyPaid`, `Paid`, `PartiallyRefunded`, `Refunded` |
 | `StatusDisplay` | Human-readable label (e.g., `"Partially Refunded"`) |
-| `TotalPaid` / `TotalPaidInStoreCurrency` | Sum of successful `PaymentType.Payment` rows |
+| `TotalPaid` / `TotalPaidInStoreCurrency` | Sum of successful captured `PaymentType.Payment` rows |
+| `TotalAuthorized` / `TotalAuthorizedInStoreCurrency` | Sum of successful authorized (uncaptured) `PaymentType.Payment` rows awaiting capture or void |
+| `HasActiveDispute` | `true` when any payment on the invoice has an open chargeback/dispute |
 | `TotalRefunded` / `TotalRefundedInStoreCurrency` | Sum of `Math.Abs(Amount)` across successful refund rows (positive) |
 | `NetPayment` / `NetPaymentInStoreCurrency` | `TotalPaid - TotalRefunded` |
 | `BalanceDue` / `BalanceDueInStoreCurrency` | Remaining amount due (clamped to `0`) |
@@ -111,7 +113,19 @@ Processing pipeline:
 2. **Provider lookup:** Resolves the provider with `requireEnabled: false`, so disabled providers still process delayed webhooks for in-flight orders. Supports both raw JSON bodies and Braintree's `application/x-www-form-urlencoded` (`bt_signature` / `bt_payload`).
 3. **Signature verification:** Calls `provider.ValidateWebhookAsync()`, which fails closed (`false` by default) if the signature is missing, invalid, or the webhook secret is not configured.
 4. **Parsing & deduplication:** Calls `provider.ProcessWebhookAsync()` and deduplicates via `WebhookEventId` and `TransactionId`.
-5. **Recording & notifications:** Persists the payment via `RecordPaymentAsync()` and publishes deferred invoice/order notifications.
+5. **Recording, reconciliation & notifications:**
+   - `PaymentCompleted`: persists the payment via `RecordPaymentAsync()` (honoring `PaymentCaptureStatus.Authorized` vs `Captured`, transitioning authorized payments to captured, and backfilling async settlement/risk data) and publishes deferred invoice/order notifications.
+   - `PaymentFailed` / `PaymentCancelled`: reconciles failures and authorization cancellations via `RecordPaymentFailureAsync()` and publishes `PaymentFailedNotification`.
+   - `RefundCompleted`: reconciles gateway-initiated refunds via `RecordWebhookRefundAsync()` (supporting both per-refund and cumulative provider amounts) so Merchello balances stay aligned even when a refund is issued in the gateway dashboard.
+   - `DisputeOpened` / `DisputeResolved`: reconciles chargebacks via `RecordPaymentDisputeAsync()` and publishes `PaymentDisputeOpenedNotification` / `PaymentDisputeResolvedNotification`. On dispute open, `PaymentDisputeOrderHoldHandler` (priority `1600`) automatically places unshipped orders (`Pending`, `ReadyToFulfill`, `Processing`) into `OnHold` to prevent dispatch while the dispute is under review.
+
+## Manual Payment Capture & Authorization Voiding
+
+For authorize-then-capture workflows (where a gateway places a hold on funds at checkout and funds are captured later, e.g. on dispatch), `Payment` tracks [`PaymentCaptureStatus`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Payments/Models/PaymentCaptureStatus.cs) (`Captured`, `Authorized`, `Voided`), `AuthorizedAmount`, and `DateCapturedUtc`:
+
+- **Capture funds (full or partial):** `POST /umbraco/api/v1/payments/{id}/capture` (or `IPaymentService.CapturePaymentAsync()`) captures an authorized payment through the gateway (`Stripe`, `PayPal`, `Braintree`, `WorldPay`, `Mollie`, `Quickpay`, `Revolut` where supported) or records a local manual capture (`isManualCapture: true`). Requires `Merchello.Orders.Write`.
+- **Void authorization:** `POST /umbraco/api/v1/payments/{id}/void` (or `IPaymentService.VoidAuthorizationAsync()`) releases an uncaptured authorization before settlement (`isManualVoid: true` for local-only recording). Requires `Merchello.Orders.Write`.
+- Authorized-only payments are reflected in `PaymentStatusDetails.TotalAuthorized` without counting as settled `TotalPaid` until captured, and cannot be refunded until captured.
 
 See [Built-in Payment Providers](payment-providers.md) for per-provider webhook URLs and events, and [Webhook API](../api/webhook-api.md) for contract details.
 
@@ -137,6 +151,9 @@ Full interface: [`IPaymentService.cs`](https://github.com/YodasMyDad/Merchello/b
 | Processing | `CreatePaymentSessionAsync(CreatePaymentSessionParameters)` | Create provider session (rate-limited: 10/min per invoice) |
 | Processing | `ProcessPaymentAsync(ProcessPaymentRequest)` | Confirm payment after client interaction and record it |
 | Processing | `RecordPaymentAsync(RecordPaymentParameters)` | Persist a payment (from webhook, return URL, or saved charge) |
+| Capture & Void | `CapturePaymentAsync(CapturePaymentParameters)` | Capture an authorized payment (full/partial) via provider or manually |
+| Capture & Void | `VoidAuthorizationAsync(VoidPaymentParameters)` | Void/release an uncaptured authorization via provider or manually |
+| Reconciliation | `RecordPaymentFailureAsync`, `RecordWebhookRefundAsync`, `RecordPaymentDisputeAsync` | Reconcile async gateway failures, external dashboard refunds, and chargeback disputes |
 | Refunds | `ProcessRefundAsync(ProcessRefundParameters)` | Refund via provider and record negative child `Payment` |
 | Refunds | `PreviewRefundAsync(PreviewRefundParameters)` | Calculate refundable/requested amounts and provider capabilities |
 | Refunds | `RecordManualRefundAsync(RecordManualRefundParameters)` | Record an externally processed refund |
@@ -158,6 +175,10 @@ Handlers execute in ascending `[NotificationHandlerPriority(N)]` order (default 
 | `PaymentCreatedNotification` | No | `DigitalProductPaymentHandler` (1500), `AbandonedCheckoutConversionHandler` (1500), `FulfilmentOrderSubmissionHandler` (1800), `PaymentPostPurchaseHandler` (1900), `InvoiceTimelineHandler` (2000), emails (`payment.created`, `invoice.paid`), webhook (`invoice.paid`) |
 | `PaymentRefundingNotification` | Yes | Pre-refund validation before calling the provider |
 | `PaymentRefundedNotification` | No | `InvoiceTimelineHandler` (2000), emails (`payment.refunded`, `invoice.refunded`), webhook (`invoice.refunded`) |
+| `PaymentCapturingNotification` / `PaymentCapturedNotification` | Yes / No | Pre-capture validation and post-capture timeline/fulfilment handling |
+| `PaymentVoidingNotification` / `PaymentVoidedNotification` | Yes / No | Pre-void validation and post-void timeline logging |
+| `PaymentFailedNotification` | No | Failed/cancelled payment reconciliation and invoice timeline logging |
+| `PaymentDisputeOpenedNotification` / `PaymentDisputeResolvedNotification` | No | `PaymentDisputeOrderHoldHandler` (1600, auto-holds unshipped orders on dispute open) and `InvoiceTimelineHandler` (2000) |
 
 ## Provider Interface Summary
 

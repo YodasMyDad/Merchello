@@ -846,7 +846,8 @@ public class RevolutPaymentProvider(
             invoiceId: invoiceId,
             amount: amount,
             eventId: eventId,
-            currencyCode: currency);
+            currencyCode: currency,
+            isAuthorizedOnly: string.Equals(eventName, "ORDER_AUTHORISED", StringComparison.OrdinalIgnoreCase));
     }
 
     // =====================================================

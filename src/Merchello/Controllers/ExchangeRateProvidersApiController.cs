@@ -1,4 +1,5 @@
 using Asp.Versioning;
+using Merchello.Authorization;
 using Merchello.Core.ExchangeRates.Dtos;
 using Merchello.Core.ExchangeRates.Models;
 using Merchello.Core.ExchangeRates.Providers;
@@ -8,6 +9,7 @@ using Merchello.Core.Settings.Services.Interfaces;
 using Merchello.Core.Shared.Dtos;
 using Merchello.Core.Shared.Models;
 using Merchello.Core.Shared.Providers;
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.Extensions.Options;
@@ -31,6 +33,7 @@ public class ExchangeRateProvidersApiController(
     /// Get all available exchange rate providers discovered from assemblies
     /// </summary>
     [HttpGet("exchange-rate-providers/available")]
+    [Authorize(Policy = MerchelloAuthorizationPolicies.SettingsReadOrProvidersManage)]
     [ProducesResponseType<List<ExchangeRateProviderDto>>(StatusCodes.Status200OK)]
     public async Task<List<ExchangeRateProviderDto>> GetAvailableProviders(CancellationToken cancellationToken = default)
     {
@@ -43,6 +46,7 @@ public class ExchangeRateProvidersApiController(
     /// Get all exchange rate providers with their settings
     /// </summary>
     [HttpGet("exchange-rate-providers")]
+    [Authorize(Policy = MerchelloAuthorizationPolicies.SettingsReadOrProvidersManage)]
     [ProducesResponseType<List<ExchangeRateProviderDto>>(StatusCodes.Status200OK)]
     public async Task<List<ExchangeRateProviderDto>> GetProviders(CancellationToken cancellationToken = default)
     {
@@ -55,6 +59,7 @@ public class ExchangeRateProvidersApiController(
     /// Get configuration fields for an exchange rate provider
     /// </summary>
     [HttpGet("exchange-rate-providers/{alias}/fields")]
+    [Authorize(Policy = MerchelloAuthorizationPolicies.SettingsReadOrProvidersManage)]
     [ProducesResponseType<List<ProviderConfigurationFieldDto>>(StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
     public async Task<IActionResult> GetProviderFields(string alias, CancellationToken cancellationToken = default)
@@ -78,6 +83,7 @@ public class ExchangeRateProvidersApiController(
     /// Activate an exchange rate provider (only one can be active at a time)
     /// </summary>
     [HttpPut("exchange-rate-providers/{alias}/activate")]
+    [Authorize(Policy = MerchelloAuthorizationPolicies.ProvidersManage)]
     [ProducesResponseType(StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
@@ -108,6 +114,7 @@ public class ExchangeRateProvidersApiController(
     /// Save exchange rate provider configuration settings
     /// </summary>
     [HttpPut("exchange-rate-providers/{alias}/settings")]
+    [Authorize(Policy = MerchelloAuthorizationPolicies.ProvidersManage)]
     [ProducesResponseType(StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
@@ -149,6 +156,7 @@ public class ExchangeRateProvidersApiController(
     /// Test an exchange rate provider by fetching rates
     /// </summary>
     [HttpPost("exchange-rate-providers/{alias}/test")]
+    [Authorize(Policy = MerchelloAuthorizationPolicies.ProvidersManage)]
     [ProducesResponseType<TestExchangeRateProviderResultDto>(StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
     public async Task<IActionResult> TestProvider(string alias, CancellationToken cancellationToken = default)
@@ -214,6 +222,7 @@ public class ExchangeRateProvidersApiController(
     /// Force refresh the exchange rate cache
     /// </summary>
     [HttpPost("exchange-rate-providers/refresh")]
+    [Authorize(Policy = MerchelloAuthorizationPolicies.ProvidersManage)]
     [ProducesResponseType(StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status500InternalServerError)]
     public async Task<IActionResult> RefreshRates(CancellationToken cancellationToken = default)
@@ -231,6 +240,7 @@ public class ExchangeRateProvidersApiController(
     /// Get the current exchange rate snapshot from cache
     /// </summary>
     [HttpGet("exchange-rate-providers/snapshot")]
+    [Authorize(Policy = MerchelloAuthorizationPolicies.SettingsReadOrProvidersManage)]
     [ProducesResponseType<ExchangeRateSnapshotDto>(StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
     public async Task<IActionResult> GetSnapshot(CancellationToken cancellationToken = default)

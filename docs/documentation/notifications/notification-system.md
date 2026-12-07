@@ -113,15 +113,15 @@ public class ConsumeEnrichedOrderHandler : INotificationAsyncHandler<OrderCreate
 
 Side-effect handlers must always catch and log exceptions without rethrowing. While `MerchelloNotificationPublisher` catches unhandled exceptions per handler to keep remaining handlers running, the `MERCH017` Roslyn analyzer flags handlers that omit `try`/`catch`. Follow the pattern in [`EmailNotificationHandler.ProcessEmailsAsync`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Email/Handlers/EmailNotificationHandler.cs#L194).
 
-## Available Notifications (155 Domain Classes)
+## Available Notifications (168 Domain Classes)
 
 Standard 6-event CRUD uses `Creating*`/`Created`, `Saving*`/`Saved`, `Deleting*`/`Deleted` (`*` = cancelable):
 
 | Domain | Notifications |
 | --- | --- |
-| **Full CRUD (6)** | `Product`, `Customer` (+`CustomerPasswordResetRequested`), `CustomerSegment`, `Discount` (+`StatusChanging*`/`Changed`), `UpsellRule` (+`StatusChanging*`/`Changed`), `Supplier`, `Warehouse`, `TaxGroup`, `ShippingTaxOverride`, `ShippingOption` |
+| **Full CRUD (6)** | `Product`, `Customer` (+`CustomerPasswordResetRequested`, `CustomersMerging*`/`CustomersMerged`, `CustomerDataExporting*`/`CustomerDataExported`, `CustomerErasing*`/`CustomerErased`), `CustomerSegment`, `Discount` (+`StatusChanging*`/`Changed`), `UpsellRule` (+`StatusChanging*`/`Changed`), `Supplier`, `Warehouse`, `TaxGroup`, `ShippingTaxOverride`, `ShippingOption` |
 | **Invoices & Orders** | `Invoice` (`Saving*`/`Saved`, `Deleting*`/`Deleted`, `Cancelling*`/`Cancelled`, `Reminder`, `Overdue`, `InvoiceAggregateChanged`), `Order` (`Creating*`/`Created`, `Saving*`/`Saved`, `StatusChanging*`/`Changed`), `OrderGroupingModifying*`/`OrderGrouping` |
-| **Payments & Shipments** | `Payment` (`Creating*`/`Created`, `Refunding*`/`Refunded`), `SavedPaymentMethod` (`Creating*`/`Created`, `Deleting*`/`Deleted`), `Shipment` (`Creating*`/`Created`, `Saving*`/`Saved`, `StatusChanging*`/`Changed`) |
+| **Payments & Shipments** | `Payment` (`Creating*`/`Created`, `Capturing*`/`Captured`, `Voiding*`/`Voided`, `Refunding*`/`Refunded`, `Failed`, `DisputeOpened`, `DisputeResolved`), `SavedPaymentMethod` (`Creating*`/`Created`, `Deleting*`/`Deleted`), `Shipment` (`Creating*`/`Created`, `Saving*`/`Saved`, `StatusChanging*`/`Changed`) |
 | **Basket & Checkout** | `BasketCreated`, `BasketClearing*`/`Cleared`, `BasketItemAdding*`/`Added`, `BasketItemRemoving*`/`Removed`, `BasketItemQuantityChanging*`/`Changed`, `BasketCurrencyChanging*`/`Changed`, `CheckoutAddressesChanging*`/`Changed`, `ShippingSelectionChanging*`/`Changed`, `DiscountCodeApplying*`/`Applied`/`Removed`, `StockValidationFailedAtCheckout` |
 | **Abandoned Checkout** | `CheckoutAbandoned`, `CheckoutAbandonedFirst`, `CheckoutAbandonedReminder`, `CheckoutAbandonedFinal`, `CheckoutRecovered`, `CheckoutRecoveryConverted` |
 | **Inventory** | `StockReserving*`/`Reserved`, `StockReleasing*`/`Released`, `StockAllocating*`/`Allocated`, `StockAdjusted`, `LowStock` |
@@ -136,6 +136,7 @@ Browse all discovered notifications and registered handlers live in the backoffi
 | --- | ---: | --- |
 | [`AbandonedCheckoutConversionHandler`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Checkout/Handlers/AbandonedCheckoutConversionHandler.cs) | `1500` | Marks abandoned checkouts converted on `PaymentCreatedNotification` |
 | [`DigitalProductPaymentHandler`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/DigitalProducts/Handlers/DigitalProductPaymentHandler.cs) | `1500` | Creates download links and auto-completes digital-only orders |
+| [`PaymentDisputeOrderHoldHandler`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Payments/Handlers/PaymentDisputeOrderHoldHandler.cs) | `1600` | Automatically places unshipped orders `OnHold` on `PaymentDisputeOpenedNotification` |
 | [`FulfilmentOrderSubmissionHandler`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Fulfilment/Handlers/FulfilmentOrderSubmissionHandler.cs) | `1800` | Submits paid orders to 3PL providers (Supplier Direct respects trigger policy) |
 | [`FulfilmentCancellationHandler`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Fulfilment/Handlers/FulfilmentCancellationHandler.cs) | `1800` | Cancels orders at 3PL on cancellation status change |
 | [`FulfilmentAutoShipmentHandler`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Fulfilment/Handlers/FulfilmentAutoShipmentHandler.cs) | `1900` | Creates preparing shipment after internal/Supplier Direct submission |
@@ -144,7 +145,7 @@ Browse all discovered notifications and registered handlers live in the backoffi
 | [`FulfilmentTimelineHandler`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Fulfilment/Handlers/FulfilmentTimelineHandler.cs) | `2000` | Logs fulfilment submission/failure events to timeline |
 | [`UpsellEmailEnrichmentHandler`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Upsells/Services/UpsellEmailEnrichmentHandler.cs) | `2050` | Attaches upsell recommendations to `OrderCreatedNotification.State` |
 | [`EmailNotificationHandler`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Email/Handlers/EmailNotificationHandler.cs) | `2100` | Queues email deliveries (24 notifications) |
-| [`WebhookNotificationHandler`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Webhooks/Handlers/WebhookNotificationHandler.cs) | `2200` | Queues outbound webhooks (39 notifications) |
+| [`WebhookNotificationHandler`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Webhooks/Handlers/WebhookNotificationHandler.cs) | `2200` | Queues outbound webhooks (42 notifications across 39 topics) |
 | [`UpsellConversionHandler`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Upsells/Services/UpsellConversionHandler.cs) | `2200` | Attributes upsell conversions on `OrderCreatedNotification` |
 | [`AutoAddUpsellHandler`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Upsells/Services/AutoAddUpsellHandler.cs) | `2300` | Auto-adds configured upsell items on `BasketItemAddedNotification` |
 | [`AutoAddRemovalTracker`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Upsells/Services/AutoAddRemovalTracker.cs) | `2300` | Prevents re-adding shopper-removed auto-add upsells |

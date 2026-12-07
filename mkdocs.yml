@@ -119,6 +119,7 @@ nav:
   - Storefront & Checkout:
     - Store Configuration:
       - Store Settings & Modes: store-configuration/store-settings.md
+      - Permissions & Roles (RBAC): store-configuration/permissions-and-rbac.md
       - Countries and Regions: store-configuration/countries-and-regions.md
       - Warehouses: store-configuration/warehouses.md
       - Suppliers: store-configuration/suppliers.md
@@ -174,6 +175,7 @@ nav:
     - Customers:
       - Customer Management: customers/customer-management.md
       - Customer Segments: customers/customer-segments.md
+      - GDPR, Privacy & Merging: customers/gdpr-and-privacy.md
     - Orders and Invoices:
       - Orders Overview: orders/orders-overview.md
       - Invoice Editing: orders/invoice-editing.md
@@ -195,7 +197,7 @@ nav:
       - Outbound Webhooks: webhooks/webhooks-overview.md
     - Growth & Integrations:
       - Reporting and Analytics: reporting/reporting-overview.md
-      - Google Shopping Feeds: product-feeds/product-feeds-overview.md
+      - Product Feeds (Google & OpenAI): product-feeds/product-feeds-overview.md
       - Universal Commerce Protocol: ucp/ucp-overview.md
       - Umbraco.AI Integration: ai/umbraco-ai.md
 

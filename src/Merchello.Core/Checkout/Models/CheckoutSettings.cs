@@ -134,6 +134,20 @@ public class CheckoutSettings
     /// </summary>
     public int UnpaidInvoiceExpirationIntervalMinutes { get; set; } = 15;
 
+    // === Anonymous Basket Cleanup ===
+
+    /// <summary>
+    /// Days after which inactive anonymous baskets (CustomerId == null) with no active
+    /// abandoned checkout recovery link or unpaid checkout invoice are purged.
+    /// Default: 30 days (aligned with MerchBasketId cookie lifetime). Set to 0 to disable cleanup.
+    /// </summary>
+    public int AnonymousBasketRetentionDays { get; set; } = 30;
+
+    /// <summary>
+    /// Interval in hours between anonymous basket cleanup sweeps. Default: 6 hours.
+    /// </summary>
+    public int BasketCleanupIntervalHours { get; set; } = 6;
+
     // === Custom Scripts ===
 
     /// <summary>

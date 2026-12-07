@@ -1,10 +1,12 @@
 using System.Text.Json;
 using Asp.Versioning;
+using Merchello.Authorization;
 using Merchello.Core.Customers.Dtos;
 using Merchello.Core.Customers.Models;
 using Merchello.Core.Customers.Services.Interfaces;
 using Merchello.Core.Customers.Services.Parameters;
 using Merchello.Core.Shared.Models.Enums;
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
 
@@ -23,6 +25,7 @@ public class CustomerSegmentsApiController(
     /// Get all customer segments
     /// </summary>
     [HttpGet("customer-segments")]
+    [Authorize(Policy = MerchelloAuthorizationPolicies.CustomersReadOrDiscountsWrite)]
     [ProducesResponseType<List<CustomerSegmentListItemDto>>(StatusCodes.Status200OK)]
     public async Task<List<CustomerSegmentListItemDto>> GetSegments(CancellationToken ct)
     {
@@ -43,6 +46,7 @@ public class CustomerSegmentsApiController(
     /// Get a customer segment by ID
     /// </summary>
     [HttpGet("customer-segments/{id:guid}")]
+    [Authorize(Policy = MerchelloAuthorizationPolicies.CustomersRead)]
     [ProducesResponseType<CustomerSegmentDetailDto>(StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
     public async Task<IActionResult> GetSegment(Guid id, CancellationToken ct)
@@ -61,6 +65,7 @@ public class CustomerSegmentsApiController(
     /// Create a new customer segment
     /// </summary>
     [HttpPost("customer-segments")]
+    [Authorize(Policy = MerchelloAuthorizationPolicies.CustomersWrite)]
     [ProducesResponseType<CustomerSegmentDetailDto>(StatusCodes.Status201Created)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
     public async Task<IActionResult> CreateSegment([FromBody] CreateCustomerSegmentDto dto, CancellationToken ct)
@@ -94,6 +99,7 @@ public class CustomerSegmentsApiController(
     /// Update a customer segment
     /// </summary>
     [HttpPut("customer-segments/{id:guid}")]
+    [Authorize(Policy = MerchelloAuthorizationPolicies.CustomersWrite)]
     [ProducesResponseType<CustomerSegmentDetailDto>(StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
@@ -132,6 +138,7 @@ public class CustomerSegmentsApiController(
     /// Delete a customer segment
     /// </summary>
     [HttpDelete("customer-segments/{id:guid}")]
+    [Authorize(Policy = MerchelloAuthorizationPolicies.CustomersWrite)]
     [ProducesResponseType(StatusCodes.Status204NoContent)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
@@ -163,6 +170,7 @@ public class CustomerSegmentsApiController(
     /// Get members of a segment (paginated)
     /// </summary>
     [HttpGet("customer-segments/{id:guid}/members")]
+    [Authorize(Policy = MerchelloAuthorizationPolicies.CustomersRead)]
     [ProducesResponseType<SegmentMembersResponseDto>(StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
     public async Task<IActionResult> GetMembers(
@@ -220,6 +228,7 @@ public class CustomerSegmentsApiController(
     /// Add members to a manual segment
     /// </summary>
     [HttpPost("customer-segments/{id:guid}/members")]
+    [Authorize(Policy = MerchelloAuthorizationPolicies.CustomersWrite)]
     [ProducesResponseType(StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
@@ -255,6 +264,7 @@ public class CustomerSegmentsApiController(
     /// Remove members from a manual segment
     /// </summary>
     [HttpDelete("customer-segments/{id:guid}/members")]
+    [Authorize(Policy = MerchelloAuthorizationPolicies.CustomersWrite)]
     [ProducesResponseType(StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
@@ -289,6 +299,7 @@ public class CustomerSegmentsApiController(
     /// Preview customers matching an automated segment's criteria
     /// </summary>
     [HttpGet("customer-segments/{id:guid}/preview")]
+    [Authorize(Policy = MerchelloAuthorizationPolicies.CustomersRead)]
     [ProducesResponseType<CustomerPreviewResponseDto>(StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
     public async Task<IActionResult> PreviewMatches(
@@ -344,6 +355,7 @@ public class CustomerSegmentsApiController(
     /// Get statistics for a segment
     /// </summary>
     [HttpGet("customer-segments/{id:guid}/statistics")]
+    [Authorize(Policy = MerchelloAuthorizationPolicies.CustomersRead)]
     [ProducesResponseType<SegmentStatisticsDto>(StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
     public async Task<IActionResult> GetStatistics(Guid id, CancellationToken ct)
@@ -366,6 +378,7 @@ public class CustomerSegmentsApiController(
     /// Get available criteria fields and their metadata
     /// </summary>
     [HttpGet("customer-segments/criteria/fields")]
+    [Authorize(Policy = MerchelloAuthorizationPolicies.CustomersRead)]
     [ProducesResponseType<List<CriteriaFieldMetadataDto>>(StatusCodes.Status200OK)]
     public ActionResult<List<CriteriaFieldMetadataDto>> GetCriteriaFields()
     {
@@ -384,6 +397,7 @@ public class CustomerSegmentsApiController(
     /// Validate criteria rules
     /// </summary>
     [HttpPost("customer-segments/criteria/validate")]
+    [Authorize(Policy = MerchelloAuthorizationPolicies.CustomersRead)]
     [ProducesResponseType<CriteriaValidationResultDto>(StatusCodes.Status200OK)]
     public async Task<ActionResult<CriteriaValidationResultDto>> ValidateCriteria(
         [FromBody] List<SegmentCriteriaDto> criteria,

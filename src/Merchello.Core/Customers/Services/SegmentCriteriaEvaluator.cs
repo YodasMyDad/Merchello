@@ -189,7 +189,7 @@ public class SegmentCriteriaEvaluator(
         {
             var customer = await db.Customers
                 .AsNoTracking()
-                .Where(c => c.Id == customerId)
+                .Where(c => c.Id == customerId && !c.IsAnonymized)
                 .OrderBy(c => c.Id)
                 .FirstOrDefaultAsync(ct);
 
@@ -481,7 +481,7 @@ public class SegmentCriteriaEvaluator(
             if (tagCriteria.Count > 0 && nonTagCriteria.Criteria.Count == 0)
             {
                 var tagOnlyQuery = ApplyCoarseTagPreFilter(
-                    db.Customers.AsNoTracking(),
+                    db.Customers.AsNoTracking().Where(c => !c.IsAnonymized),
                     tagCriteria,
                     criteriaSet.MatchMode);
 
@@ -525,7 +525,7 @@ public class SegmentCriteriaEvaluator(
                         .ToListAsync(ct);
 
                     var tagCandidateQuery = ApplyCoarseTagPreFilter(
-                        db.Customers.AsNoTracking(),
+                        db.Customers.AsNoTracking().Where(c => !c.IsAnonymized),
                         tagCriteria,
                         SegmentMatchMode.Any);
 
@@ -638,7 +638,7 @@ public class SegmentCriteriaEvaluator(
             if (tagCriteria.Count > 0 && nonTagCriteria.Criteria.Count == 0)
             {
                 var tagOnlyQuery = ApplyCoarseTagPreFilter(
-                    db.Customers.AsNoTracking(),
+                    db.Customers.AsNoTracking().Where(c => !c.IsAnonymized),
                     tagCriteria,
                     criteriaSet.MatchMode);
 
@@ -667,7 +667,7 @@ public class SegmentCriteriaEvaluator(
                 var nonTagMatches = await filteredQuery.Select(c => c.Id).ToListAsync(ct);
 
                 var tagCandidateQuery = ApplyCoarseTagPreFilter(
-                    db.Customers.AsNoTracking(),
+                    db.Customers.AsNoTracking().Where(c => !c.IsAnonymized),
                     tagCriteria,
                     SegmentMatchMode.Any);
 
@@ -755,7 +755,7 @@ public class SegmentCriteriaEvaluator(
         // Main query with LEFT JOINs
         // Use null-coalescing (??) instead of ternary (agg != null ? ... : ...) so EF Core
         // translates to COALESCE in SQL — this composes correctly with subsequent .Where() clauses.
-        var query = from c in db.Customers.AsNoTracking()
+        var query = from c in db.Customers.AsNoTracking().Where(c => !c.IsAnonymized)
                     join agg in invoiceAggregates on c.Id equals agg.CustomerId into aggJoin
                     from agg in aggJoin.DefaultIfEmpty()
                     join recent in latestInvoiceData on c.Id equals recent.CustomerId into recentJoin

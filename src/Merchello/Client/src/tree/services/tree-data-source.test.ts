@@ -1,9 +1,30 @@
-import { describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 
 let mockIsSimpleMode = true;
+let mockPermissions: Set<string> | null = null; // null = grant all (admin)
 
 vi.mock("@umbraco-cms/backoffice/class-api", () => ({
   UmbControllerBase: class {},
+}));
+
+vi.mock("@permissions/services/permissions.store.js", () => ({
+  getCurrentUserPermissions: () =>
+    Promise.resolve({
+      hasSectionAccess: true,
+      isAdmin: mockPermissions === null,
+      enforcementMode: "Enforce",
+      permissions: mockPermissions ? [...mockPermissions] : [],
+      canRefund: mockPermissions === null || mockPermissions.has("Merchello.Payments.Refund"),
+      isRefundUnlimited: true,
+      maxRefundAmount: null,
+      enforceRefundCapPerInvoice: false,
+      storeCurrencyCode: "GBP",
+      storeCurrencySymbol: "£",
+    }),
+  hasPermission: (verb: string) =>
+    mockPermissions === null || mockPermissions.has(verb),
+  hasAnyPermission: (verbs: readonly string[]) =>
+    mockPermissions === null || verbs.some((v) => mockPermissions!.has(v)),
 }));
 
 vi.mock("@api/store-settings.js", () => ({
@@ -35,6 +56,10 @@ import {
 } from "@tree/types/tree.types.js";
 
 describe("tree data source", () => {
+  beforeEach(() => {
+    mockIsSimpleMode = true;
+    mockPermissions = null;
+  });
   it("adds Import & Export as a top-level root item", async () => {
     const dataSource = new MerchelloTreeDataSource({} as never);
 
@@ -129,5 +154,27 @@ describe("tree data source", () => {
     expect(entityTypes).toContain(MERCHELLO_WAREHOUSES_ENTITY_TYPE);
     expect(entityTypes).toContain(MERCHELLO_SUPPLIERS_ENTITY_TYPE);
     expect(entityTypes).not.toContain(MERCHELLO_SHIPPING_ENTITY_TYPE);
+  });
+
+  it("filters root items and Products.hasChildren based on user permissions", async () => {
+    mockPermissions = new Set(["Merchello.Catalog.Read"]);
+    const dataSource = new MerchelloTreeDataSource({} as never);
+
+    const rootResult = await dataSource.getRootItems({} as never);
+    const items = rootResult.data!.items;
+    const entityTypes = items.map((item) => item.entityType);
+
+    expect(entityTypes).toContain(MERCHELLO_PRODUCTS_ENTITY_TYPE);
+    expect(entityTypes).toContain(MERCHELLO_PRODUCT_IMPORT_EXPORT_ENTITY_TYPE);
+    expect(entityTypes).not.toContain(MERCHELLO_ORDERS_ENTITY_TYPE);
+    expect(entityTypes).not.toContain(MERCHELLO_SHIPPING_ENTITY_TYPE);
+
+    const productsNode = items.find((item) => item.unique === "products");
+    expect(productsNode?.hasChildren).toBe(false);
+
+    const productChildren = await dataSource.getChildrenOf({
+      parent: { unique: "products", entityType: MERCHELLO_PRODUCTS_ENTITY_TYPE },
+    } as never);
+    expect(productChildren.data!.items).toEqual([]);
   });
 });

@@ -1,9 +1,11 @@
 using Asp.Versioning;
+using Merchello.Authorization;
 using Merchello.Core.Email.Attachments;
 using Merchello.Core.Email.Interfaces;
 using Merchello.Core.Email.Dtos;
 using Merchello.Core.Email.Extensions;
 using Merchello.Core.Email.Services.Interfaces;
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
 
@@ -14,6 +16,7 @@ namespace Merchello.Controllers;
 /// </summary>
 [ApiVersion("1.0")]
 [ApiExplorerSettings(GroupName = "Merchello")]
+[Authorize(Policy = MerchelloAuthorizationPolicies.SettingsRead)]
 public class EmailMetadataApiController(
     IEmailTopicRegistry topicRegistry,
     IEmailTokenResolver tokenResolver,

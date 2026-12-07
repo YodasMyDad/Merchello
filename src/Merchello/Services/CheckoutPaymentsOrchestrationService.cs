@@ -108,6 +108,12 @@ public class CheckoutPaymentsOrchestrationService(
             return CheckoutApiResult.BadRequest("This invoice has already been paid.");
         }
 
+        if (invoicePaymentStatus == InvoicePaymentStatus.Authorized)
+        {
+            logger.LogWarning("Payment attempt on invoice with existing authorization: {InvoiceId}", invoiceId);
+            return CheckoutApiResult.BadRequest("This invoice already has an authorized payment awaiting capture.");
+        }
+
         if (invoicePaymentStatus == InvoicePaymentStatus.Refunded)
         {
             logger.LogWarning("Payment attempt on refunded invoice: {InvoiceId}", invoiceId);
@@ -1200,7 +1206,10 @@ public class CheckoutPaymentsOrchestrationService(
         }
 
         var postPaymentStatus = await paymentService.GetInvoicePaymentStatusAsync(request.InvoiceId, cancellationToken);
-        if (postPaymentStatus != InvoicePaymentStatus.Paid)
+        var isSettledOrAuthorized = postPaymentStatus == InvoicePaymentStatus.Paid ||
+                                    (postPaymentStatus == InvoicePaymentStatus.Authorized &&
+                                     paymentResult.Amount >= invoice.Total);
+        if (!isSettledOrAuthorized)
         {
             logger.LogWarning(
                 "Payment {PaymentId} for invoice {InvoiceId} did not settle full invoice total (Status={Status}, Recorded={Amount}, InvoiceTotal={InvoiceTotal}).",
@@ -1688,7 +1697,10 @@ public class CheckoutPaymentsOrchestrationService(
         }
 
         var directPostPaymentStatus = await paymentService.GetInvoicePaymentStatusAsync(invoice.Id, cancellationToken);
-        if (directPostPaymentStatus != InvoicePaymentStatus.Paid)
+        var isDirectSettledOrAuthorized = directPostPaymentStatus == InvoicePaymentStatus.Paid ||
+                                          (directPostPaymentStatus == InvoicePaymentStatus.Authorized &&
+                                           result.ResultObject.Amount >= invoice.Total);
+        if (!isDirectSettledOrAuthorized)
         {
             logger.LogWarning(
                 "DirectForm payment {PaymentId} for invoice {InvoiceId} did not settle full invoice total (Status={Status}, Recorded={Amount}, InvoiceTotal={InvoiceTotal}).",
