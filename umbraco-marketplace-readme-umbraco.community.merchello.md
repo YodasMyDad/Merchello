@@ -56,23 +56,26 @@ This installs everything Merchello needs behind the scenes, the backoffice secti
 
 ```bash
 # Umbraco 17 LTS (Merchello v2)
-dotnet add package Umbraco.Community.Merchello --version 2.0.0
+dotnet add package Umbraco.Community.Merchello
 
 # Umbraco 18 (Merchello v3)
-dotnet add package Umbraco.Community.Merchello --version 3.0.0
+dotnet add package Umbraco.Community.Merchello --version 3.*
 
-# Optional: Native Umbraco.AI integration
-dotnet add package Umbraco.Community.Merchello.AI --version 2.0.0 # or 3.0.0 for Umbraco 18
+# Optional: Native Umbraco.AI integration (install alongside Umbraco.AI)
+dotnet add package Umbraco.AI
+dotnet add package Umbraco.Community.Merchello.AI
 ```
 
-Wire Merchello into the Umbraco builder:
+Wire Merchello into the Umbraco builder in `Program.cs`:
 
 ```csharp
+using Merchello;
+
 builder.CreateUmbracoBuilder()
     .AddBackOffice()
     .AddWebsite()
     .AddComposers()
-      .AddMerchello()
+    .AddMerchello()
     .Build();
 ```
 
@@ -96,7 +99,7 @@ Once the site starts up, the built-in **Administrators** group is granted access
 
 Turn it on if you're **starting a fresh store**, exploring the features for the first time, or testing things like checkout, shipping, or discounts without having to build a catalogue first. Leave it off (`"InstallSeedData": false`) if you're adding Merchello to an existing site with real data, or you want to start with an empty store.
 
-When it's enabled, open the Merchello root branch in the tree after first login and click **Install Seed Data**. It takes a minute or two, and the panel disappears when it's done.
+When it's enabled, you can check **Install sample store data** on Step 5 of the first-run **Setup Wizard**, or open the Merchello root node (`Merchello → Settings`) and click **Install Sample Data**. It completes in a few seconds in Simple Mode (or ~1 minute in Advanced Mode), and the panel disappears once done.
 
 ## What's Included
 

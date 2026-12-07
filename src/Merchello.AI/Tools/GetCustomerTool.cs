@@ -8,6 +8,7 @@ using Merchello.Core.Payments.Services.Interfaces;
 using Merchello.Core.Payments.Services.Parameters;
 using Merchello.Core.Settings.Services.Interfaces;
 using Merchello.Core.Shared.Models;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
 using Umbraco.AI.Core.Tools;
 
@@ -22,12 +23,7 @@ namespace Merchello.AI.Tools;
     ScopeId = MerchelloAIConstants.ToolScopes.CustomersRead,
     Tags = ["merchello", "customers", "orders"])]
 public sealed class GetCustomerTool(
-    IMerchelloAIToolAuthorizer authorizer,
-    ICustomerService customerService,
-    IInvoiceService invoiceService,
-    IPaymentService paymentService,
-    IOptions<MerchelloSettings>? merchelloSettings = null,
-    IMerchelloStoreSettingsService? storeSettingsService = null) : AIToolBase<GetCustomerArgs>
+    IServiceScopeFactory serviceScopeFactory) : AIToolBase<GetCustomerArgs>
 {
     public override string Description =>
         "Gets a Merchello customer profile by CustomerId or Email, including tags, B2B payment terms, and recent invoice history.";
@@ -41,11 +37,14 @@ public sealed class GetCustomerTool(
         GetCustomerArgs args,
         CancellationToken cancellationToken = default)
     {
+        using var scope = serviceScopeFactory.CreateScope();
+        var authorizer = scope.ServiceProvider.GetRequiredService<IMerchelloAIToolAuthorizer>();
         if (!authorizer.CanAccessMerchello())
         {
             return MerchelloAIToolResults.Unauthorized();
         }
 
+        var customerService = scope.ServiceProvider.GetRequiredService<ICustomerService>();
         Customer? customer;
         if (args.CustomerId.HasValue && args.CustomerId.Value != Guid.Empty)
         {
@@ -64,6 +63,11 @@ public sealed class GetCustomerTool(
         {
             return MerchelloAIToolResults.NotFound("Customer was not found.");
         }
+
+        var invoiceService = scope.ServiceProvider.GetRequiredService<IInvoiceService>();
+        var paymentService = scope.ServiceProvider.GetRequiredService<IPaymentService>();
+        var storeSettingsService = scope.ServiceProvider.GetService<IMerchelloStoreSettingsService>();
+        var merchelloSettings = scope.ServiceProvider.GetService<IOptions<MerchelloSettings>>();
 
         var limit = Math.Clamp(args.RecentOrdersLimit, 0, 20);
         var invoices = limit > 0

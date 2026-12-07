@@ -19,8 +19,17 @@ public class ProductCollectionService(
     /// <summary>
     /// Creates a new ProductCollection
     /// </summary>
+    public Task<CrudResult<ProductCollection>> CreateProductCollection(
+        string name,
+        CancellationToken cancellationToken = default)
+        => CreateProductCollection(name, id: null, cancellationToken);
+
+    /// <summary>
+    /// Creates a new ProductCollection with an optional deterministic ID (returning existing if already present).
+    /// </summary>
     public async Task<CrudResult<ProductCollection>> CreateProductCollection(
         string name,
+        Guid? id,
         CancellationToken cancellationToken = default)
     {
         var result = new CrudResult<ProductCollection>();
@@ -29,7 +38,17 @@ public class ProductCollectionService(
 
         await scope.ExecuteWithContextAsync<bool>(async db =>
         {
-            collection = productCollectionFactory.Create(name);
+            if (id.HasValue && id.Value != Guid.Empty)
+            {
+                var existing = await db.ProductCollections.FindAsync([id.Value], cancellationToken);
+                if (existing != null)
+                {
+                    collection = existing;
+                    return true;
+                }
+            }
+
+            collection = productCollectionFactory.Create(name, id);
 
             db.ProductCollections.Add(collection);
             await db.SaveChangesAsyncLogged(logger, result, cancellationToken);

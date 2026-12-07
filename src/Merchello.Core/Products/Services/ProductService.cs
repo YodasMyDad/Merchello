@@ -3805,7 +3805,7 @@ public class ProductService(
         // Scan file system for physical .cshtml files
         foreach (var location in locations)
         {
-            var relativePath = location.TrimStart('~').TrimStart('/');
+            var relativePath = location.TrimStart('~').Trim('/');
             var physicalPath = Path.Combine(webHostEnvironment.ContentRootPath, relativePath);
 
             if (Directory.Exists(physicalPath))
@@ -3814,7 +3814,14 @@ public class ProductService(
                 foreach (var file in files)
                 {
                     var fileName = Path.GetFileNameWithoutExtension(file);
-                    var virtualPath = $"~/{relativePath}/{fileName}.cshtml";
+                    if (string.IsNullOrWhiteSpace(fileName) || fileName.StartsWith('_'))
+                    {
+                        continue;
+                    }
+
+                    var virtualPath = string.IsNullOrEmpty(relativePath)
+                        ? $"~/{fileName}.cshtml"
+                        : $"~/{relativePath}/{fileName}.cshtml";
                     views.Add(new ProductViewInfo(fileName, virtualPath));
                 }
             }
@@ -3830,6 +3837,11 @@ public class ProductService(
                 descriptor.RelativePath.StartsWith(loc.TrimStart('~'), StringComparison.OrdinalIgnoreCase)))
             {
                 var alias = Path.GetFileNameWithoutExtension(descriptor.RelativePath);
+                if (string.IsNullOrWhiteSpace(alias) || alias.StartsWith('_'))
+                {
+                    continue;
+                }
+
                 if (!views.Any(v => v.Alias.Equals(alias, StringComparison.OrdinalIgnoreCase)))
                 {
                     views.Add(new ProductViewInfo(alias, descriptor.RelativePath));

@@ -72,6 +72,16 @@ foreach ($item in $allItems) {
                     }
                     return
                 }
+                if ($_.Name -eq "models") {
+                    $destModels = Join-Path $destUmbraco "models"
+                    New-Item -ItemType Directory -Path $destModels -Force | Out-Null
+                    Get-ChildItem -Path $_.FullName -Force | Where-Object {
+                        $_.Name -ne "ood.flag"
+                    } | ForEach-Object {
+                        Copy-Item -Path $_.FullName -Destination $destModels -Recurse -Force
+                    }
+                    return
+                }
                 Copy-Item -Path $_.FullName -Destination $destUmbraco -Recurse -Force
             }
             continue
@@ -112,8 +122,10 @@ Rename-Item -Path $oldCsproj -NewName "Merchello.Site.Web.csproj"
 # Read and transform the .csproj
 $csprojContent = Get-Content -Path $newCsproj -Raw
 
-# Replace ProjectReference with PackageReference
+# Replace ProjectReference with PackageReference and strip dev-only ActionExamples reference
 $csprojContent = $csprojContent -replace '<ProjectReference Include="\.\.\\Merchello\\Merchello\.csproj"\s*/>', "<PackageReference Include=""Umbraco.Community.Merchello"" Version=""$Version"" />"
+$csprojContent = $csprojContent -replace '(?s)\r?\n\s*<!--#if \(IncludeActionExamples\) -->.*?<!--#endif -->', ''
+$csprojContent = $csprojContent -replace '\r?\n\s*<ProjectReference Include="\.\.\\Merchello\.ActionExamples\\Merchello\.ActionExamples\.csproj"\s*/>', ''
 
 # Remove _ContentIncludedByDefault lines
 $csprojContent = ($csprojContent -split "`n" | Where-Object { $_ -notmatch '<_ContentIncludedByDefault Remove=' }) -join "`n"

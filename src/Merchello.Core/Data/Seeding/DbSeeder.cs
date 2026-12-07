@@ -20,6 +20,7 @@ using Merchello.Core.Products.Services.Parameters;
 using Merchello.Core.Settings.Models;
 using Merchello.Core.Shipping.Services.Interfaces;
 using Merchello.Core.Shared.Extensions;
+using Merchello.Core.Shared.Services;
 using Merchello.Core.Shipping.Services.Parameters;
 using Merchello.Core.Suppliers.Models;
 using Merchello.Core.Suppliers.Services.Interfaces;
@@ -359,20 +360,25 @@ public class DbSeeder(
 
             primaryWarehouse = warehouseResult.ResultObject;
         }
-        else if (primaryWarehouse.ShippingOptions.Count == 0 && shippingOptionService != null)
+        else if (shippingOptionService != null)
         {
-            await shippingOptionService.CreateAsync(
-                new Merchello.Core.Shipping.Dtos.CreateShippingOptionDto
-                {
-                    Name = "Standard Shipping",
-                    WarehouseId = primaryWarehouse.Id,
-                    FixedCost = 4.99m,
-                    DaysFrom = 3,
-                    DaysTo = 5,
-                    IsEnabled = true
-                },
-                cancellationToken);
-            primaryWarehouse = await warehouseService.GetWarehouseByIdAsync(primaryWarehouse.Id, cancellationToken) ?? primaryWarehouse;
+            var existingOptions = await shippingOptionService.GetAllAsync(cancellationToken);
+            var hasWarehouseShippingOption = existingOptions.Any(o => o.WarehouseId == primaryWarehouse.Id);
+            if (!hasWarehouseShippingOption)
+            {
+                await shippingOptionService.CreateAsync(
+                    new Merchello.Core.Shipping.Dtos.CreateShippingOptionDto
+                    {
+                        Name = "Standard Shipping",
+                        WarehouseId = primaryWarehouse.Id,
+                        FixedCost = 4.99m,
+                        DaysFrom = 3,
+                        DaysTo = 5,
+                        IsEnabled = true
+                    },
+                    cancellationToken);
+                primaryWarehouse = await warehouseService.GetWarehouseByIdAsync(primaryWarehouse.Id, cancellationToken) ?? primaryWarehouse;
+            }
         }
 
         var singleWarehouseArray = new[] { primaryWarehouse };
@@ -386,6 +392,10 @@ public class DbSeeder(
             .Select(k => collections[k])
             .ToList();
         var hoodieCollections = new[] { "clothing", "hoodies" }
+            .Where(collections.ContainsKey)
+            .Select(k => collections[k])
+            .ToList();
+        var bagCollections = new[] { "bags", "accessories" }
             .Where(collections.ContainsKey)
             .Select(k => collections[k])
             .ToList();
@@ -455,7 +465,7 @@ public class DbSeeder(
             18.00m,
             defaultTaxGroup,
             productTypes.GetValueOrDefault("bag", fallbackType),
-            accessoryCollections,
+            bagCollections,
             0.3m,
             null,
             null,
@@ -608,7 +618,11 @@ public class DbSeeder(
             SelectedShippingOptions = selectedShipping
         };
 
-        var invoiceResult = await invoiceService.CreateOrderFromBasketAsync(basket, session, source: null, cancellationToken);
+        var invoiceResult = await HostedServiceRuntimeGate.ExecuteWithSqliteLockRetryAsync(
+            () => invoiceService.CreateOrderFromBasketAsync(basket, session, source: null, cancellationToken),
+            logger,
+            "seed simple-mode split-shipment order creation",
+            cancellationToken);
         if (!invoiceResult.Success || invoiceResult.ResultObject?.Orders is not { Count: > 0 } orders)
         {
             return;
@@ -616,66 +630,98 @@ public class DbSeeder(
 
         var invoice = invoiceResult.ResultObject;
         var random = new Random(101);
-        await RecordPaymentForScenarioAsync(invoice, PaymentScenario.ManualFull, random, ["Card", "Bank Transfer"], cancellationToken);
+        await HostedServiceRuntimeGate.ExecuteWithSqliteLockRetryAsync(
+            () => RecordPaymentForScenarioAsync(invoice, PaymentScenario.ManualFull, random, ["Card", "Bank Transfer"], cancellationToken),
+            logger,
+            "seed simple-mode split-shipment payment",
+            cancellationToken);
 
         // Create TWO split shipments from this single order to showcase Simple Mode split-shipment support!
         var order = orders.First();
         var productLines = order.LineItems?.Where(li => li.ProductId.HasValue).ToList() ?? [];
         if (productLines.Count >= 2)
         {
-            await TransitionOrderToStatusAsync(order.Id, OrderStatus.Processing, cancellationToken);
+            await HostedServiceRuntimeGate.ExecuteWithSqliteLockRetryAsync(
+                () => TransitionOrderToStatusAsync(order.Id, OrderStatus.Processing, cancellationToken),
+                logger,
+                "seed simple-mode split-shipment status transition",
+                cancellationToken);
 
-            var firstShipment = await shipmentService.CreateShipmentAsync(new CreateShipmentParameters
-            {
-                OrderId = order.Id,
-                LineItems = new Dictionary<Guid, int> { [productLines[0].Id] = productLines[0].Quantity },
-                Carrier = "DHL",
-                TrackingNumber = "SPLIT-SHIP-001",
-                TrackingUrl = "https://www.dhl.com/en/express/tracking.html?AWB=SPLIT-SHIP-001"
-            }, cancellationToken);
+            var firstShipment = await HostedServiceRuntimeGate.ExecuteWithSqliteLockRetryAsync(
+                () => shipmentService.CreateShipmentAsync(new CreateShipmentParameters
+                {
+                    OrderId = order.Id,
+                    LineItems = new Dictionary<Guid, int> { [productLines[0].Id] = productLines[0].Quantity },
+                    Carrier = "DHL",
+                    TrackingNumber = "SPLIT-SHIP-001",
+                    TrackingUrl = "https://www.dhl.com/en/express/tracking.html?AWB=SPLIT-SHIP-001"
+                }, cancellationToken),
+                logger,
+                "seed simple-mode first shipment creation",
+                cancellationToken);
 
             if (firstShipment.Success && firstShipment.ResultObject != null)
             {
-                await shipmentService.UpdateShipmentStatusAsync(new UpdateShipmentStatusParameters
-                {
-                    ShipmentId = firstShipment.ResultObject.Id,
-                    NewStatus = Shipping.Models.ShipmentStatus.Shipped
-                }, cancellationToken);
+                await HostedServiceRuntimeGate.ExecuteWithSqliteLockRetryAsync(
+                    () => shipmentService.UpdateShipmentStatusAsync(new UpdateShipmentStatusParameters
+                    {
+                        ShipmentId = firstShipment.ResultObject.Id,
+                        NewStatus = Shipping.Models.ShipmentStatus.Shipped
+                    }, cancellationToken),
+                    logger,
+                    "seed simple-mode first shipment status update",
+                    cancellationToken);
             }
 
-            await shipmentService.CreateShipmentAsync(new CreateShipmentParameters
-            {
-                OrderId = order.Id,
-                LineItems = new Dictionary<Guid, int> { [productLines[1].Id] = productLines[1].Quantity },
-                Carrier = "DHL",
-                TrackingNumber = "SPLIT-SHIP-002",
-                TrackingUrl = "https://www.dhl.com/en/express/tracking.html?AWB=SPLIT-SHIP-002"
-            }, cancellationToken);
+            await HostedServiceRuntimeGate.ExecuteWithSqliteLockRetryAsync(
+                () => shipmentService.CreateShipmentAsync(new CreateShipmentParameters
+                {
+                    OrderId = order.Id,
+                    LineItems = new Dictionary<Guid, int> { [productLines[1].Id] = productLines[1].Quantity },
+                    Carrier = "DHL",
+                    TrackingNumber = "SPLIT-SHIP-002",
+                    TrackingUrl = "https://www.dhl.com/en/express/tracking.html?AWB=SPLIT-SHIP-002"
+                }, cancellationToken),
+                logger,
+                "seed simple-mode second shipment creation",
+                cancellationToken);
         }
     }
 
     private async Task<Dictionary<string, ProductCollection>> CreateCollectionsAsync(CancellationToken cancellationToken)
     {
-        var collectionNames = new[]
+        // Deterministic IDs match the Starter Site's pre-exported uSync category nodes so importing
+        // uSync + installing sample data immediately populates Clothing, Accessories, Bags & Totes,
+        // and Digital Products without requiring manual collection re-picking.
+        var collectionDefinitions = new (string Alias, string Name, Guid Id)[]
         {
-            ("clothing", "Clothing"),
-            ("tshirts", "T-Shirts"),
-            ("hoodies", "Hoodies & Sweatshirts"),
-            ("polos", "Polo Shirts"),
-            ("jackets", "Jackets & Outerwear"),
-            ("headwear", "Headwear"),
-            ("bags", "Bags & Totes"),
-            ("drinkware", "Drinkware"),
-            ("accessories", "Accessories"),
-            ("digital", "Digital Products")
+            ("clothing", "Clothing", Guid.Parse("15504719-d783-4e98-9f5c-f3351b5123ef")),
+            ("tshirts", "T-Shirts", Guid.Parse("750fc459-d92d-4156-9e1d-a3c7640c68a6")),
+            ("hoodies", "Hoodies & Sweatshirts", Guid.Parse("91dc11e7-39a9-4ec4-a325-09d83c58071e")),
+            ("polos", "Polo Shirts", Guid.Parse("1ab183f8-8ca9-483e-bba6-19fbc2a44d34")),
+            ("jackets", "Jackets & Outerwear", Guid.Parse("d6b076a5-b66d-4cdc-aa89-3842025dc26e")),
+            ("headwear", "Headwear", Guid.Parse("79460bc5-2bb8-498f-aff7-460d7e152648")),
+            ("bags", "Bags & Totes", Guid.Parse("6d0e18a5-f494-4052-9c8c-8b29f8b7b6b9")),
+            ("drinkware", "Drinkware", Guid.Parse("85c1a9fb-46fe-414a-9f14-00e317d4038e")),
+            ("accessories", "Accessories", Guid.Parse("2c695878-6852-4c40-9abe-6a7eda3d0f1f")),
+            ("digital", "Digital Products", Guid.Parse("54b15294-6c94-4e01-b44d-c9db00e0652b"))
         };
 
+        var existingCollections = await productCollectionService.GetProductCollections(cancellationToken);
         Dictionary<string, ProductCollection> collections = [];
-        foreach (var (alias, name) in collectionNames)
+        foreach (var (alias, name, id) in collectionDefinitions)
         {
             try
             {
-                var result = await productCollectionService.CreateProductCollection(name, cancellationToken);
+                var existing = existingCollections.FirstOrDefault(c =>
+                    c.Id == id || string.Equals(c.Name, name, StringComparison.OrdinalIgnoreCase));
+                if (existing != null)
+                {
+                    collections[alias] = existing;
+                    continue;
+                }
+
+                var result = await productCollectionService.CreateProductCollection(name, id, cancellationToken);
                 if (result.ResultObject != null)
                 {
                     collections[alias] = result.ResultObject;
@@ -2522,8 +2568,12 @@ public class DbSeeder(
             // 4. Create invoice/orders - THIS TESTS FULL ORDER CREATION
             try
             {
-                var invoiceResult = await invoiceService.CreateOrderFromBasketAsync(
-                    basket, checkoutSession, source: null, cancellationToken);
+                var invoiceResult = await HostedServiceRuntimeGate.ExecuteWithSqliteLockRetryAsync(
+                    () => invoiceService.CreateOrderFromBasketAsync(
+                        basket, checkoutSession, source: null, cancellationToken),
+                    logger,
+                    "seed invoice creation",
+                    cancellationToken);
                 if (!invoiceResult.Success || invoiceResult.ResultObject == null)
                 {
                     logger.LogWarning("Failed to create seeded invoice for basket: {Error}", invoiceResult.Messages.FirstOrDefault()?.Message);
@@ -2593,7 +2643,11 @@ public class DbSeeder(
                 var invoiceDate = now.AddDays(-daysAgo).Date
                     .AddHours(random.Next(8, 20))
                     .AddMinutes(random.Next(0, 60));
-                await invoiceService.BackdateInvoiceAsync(invoice.Id, invoiceDate, cancellationToken);
+                await HostedServiceRuntimeGate.ExecuteWithSqliteLockRetryAsync(
+                    () => invoiceService.BackdateInvoiceAsync(invoice.Id, invoiceDate, cancellationToken),
+                    logger,
+                    "seed invoice backdate",
+                    cancellationToken);
 
                 successCount++;
             }
@@ -2821,7 +2875,11 @@ public class DbSeeder(
                 TrackingUrl = GetTrackingUrl(carrier, trackingNumber)
             };
 
-            var result = await shipmentService.CreateShipmentAsync(shipmentParams, cancellationToken);
+            var result = await HostedServiceRuntimeGate.ExecuteWithSqliteLockRetryAsync(
+                () => shipmentService.CreateShipmentAsync(shipmentParams, cancellationToken),
+                logger,
+                "seed shipment creation",
+                cancellationToken);
 
             // Update shipment status via service (simulating warehouse worker actions)
             // Completed orders: all shipments must be Delivered (otherwise handlers regress order to Shipped)
@@ -2830,11 +2888,15 @@ public class DbSeeder(
             {
                 if (status == OrderStatus.Completed)
                 {
-                    await shipmentService.UpdateShipmentStatusAsync(new UpdateShipmentStatusParameters
-                    {
-                        ShipmentId = result.ResultObject.Id,
-                        NewStatus = Shipping.Models.ShipmentStatus.Delivered
-                    }, cancellationToken);
+                    await HostedServiceRuntimeGate.ExecuteWithSqliteLockRetryAsync(
+                        () => shipmentService.UpdateShipmentStatusAsync(new UpdateShipmentStatusParameters
+                        {
+                            ShipmentId = result.ResultObject.Id,
+                            NewStatus = Shipping.Models.ShipmentStatus.Delivered
+                        }, cancellationToken),
+                        logger,
+                        "seed shipment status update",
+                        cancellationToken);
                 }
                 else
                 {
@@ -2845,11 +2907,15 @@ public class DbSeeder(
                             ? Shipping.Models.ShipmentStatus.Shipped
                             : Shipping.Models.ShipmentStatus.Delivered;
 
-                        await shipmentService.UpdateShipmentStatusAsync(new UpdateShipmentStatusParameters
-                        {
-                            ShipmentId = result.ResultObject.Id,
-                            NewStatus = newStatus
-                        }, cancellationToken);
+                        await HostedServiceRuntimeGate.ExecuteWithSqliteLockRetryAsync(
+                            () => shipmentService.UpdateShipmentStatusAsync(new UpdateShipmentStatusParameters
+                            {
+                                ShipmentId = result.ResultObject.Id,
+                                NewStatus = newStatus
+                            }, cancellationToken),
+                            logger,
+                            "seed shipment status update",
+                            cancellationToken);
                     }
                 }
             }
@@ -3348,11 +3414,15 @@ public class DbSeeder(
 
         foreach (var status in transitionPath)
         {
-            var result = await invoiceService.UpdateOrderStatusAsync(new UpdateOrderStatusParameters
-            {
-                OrderId = orderId,
-                NewStatus = status
-            }, cancellationToken);
+            var result = await HostedServiceRuntimeGate.ExecuteWithSqliteLockRetryAsync(
+                () => invoiceService.UpdateOrderStatusAsync(new UpdateOrderStatusParameters
+                {
+                    OrderId = orderId,
+                    NewStatus = status
+                }, cancellationToken),
+                logger,
+                "seed order status transition",
+                cancellationToken);
             if (!result.Success)
             {
                 // Log but don't fail - seeding should be resilient

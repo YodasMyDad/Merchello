@@ -1,6 +1,7 @@
 using Merchello.Core.Fulfilment.Providers;
 using Merchello.Core.Fulfilment.Providers.Interfaces;
 using Merchello.Core.Shared.Services;
+using Merchello.Core.Shared.Services.Interfaces;
 using Merchello.Core.Fulfilment.Services.Interfaces;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
@@ -17,6 +18,7 @@ namespace Merchello.Core.Fulfilment.Services;
 /// </summary>
 public class FulfilmentPollingJob(
     IServiceScopeFactory serviceScopeFactory,
+    ISeedDataInstallationState seedDataInstallationState,
     IOptions<FulfilmentSettings> settings,
     IRuntimeState runtimeState,
     ILogger<FulfilmentPollingJob> logger) : BackgroundService
@@ -60,11 +62,14 @@ public class FulfilmentPollingJob(
         {
             try
             {
-                await HostedServiceRuntimeGate.ExecuteWithSqliteLockRetryAsync(
-                    () => PollAllProvidersAsync(stoppingToken),
-                    logger,
-                    "fulfilment polling",
-                    stoppingToken);
+                if (!seedDataInstallationState.IsInstalling)
+                {
+                    await HostedServiceRuntimeGate.ExecuteWithSqliteLockRetryAsync(
+                        () => PollAllProvidersAsync(stoppingToken),
+                        logger,
+                        "fulfilment polling",
+                        stoppingToken);
+                }
             }
             catch (Exception ex) when (IsDatabaseNotReadyException(ex))
             {

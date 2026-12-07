@@ -240,15 +240,21 @@ export class MerchelloAnalyticsLineChart extends UmbElementMixin(LitElement) {
   override render() {
     const totalValue = this._getTotalValue();
     const percentChangeValue = this._getPercentChange();
-    const isPositive = percentChangeValue >= 0;
+    const hasTotalValue = !this.isLoading && typeof totalValue === "number" && Number.isFinite(totalValue);
+    const hasPercentChange =
+      !this.isLoading &&
+      this.showComparison &&
+      typeof percentChangeValue === "number" &&
+      Number.isFinite(percentChangeValue);
+    const isPositive = hasPercentChange && percentChangeValue >= 0;
 
     return html`
       <uui-box>
         <div class="chart-header">
           <div class="headline">${this.headline}</div>
           <div class="summary">
-            <span class="total-value">${this.valuePrefix}${this._formatNumber(totalValue)}</span>
-            ${this.showComparison
+            <span class="total-value">${hasTotalValue ? `${this.valuePrefix}${this._formatNumber(totalValue)}` : "—"}</span>
+            ${hasPercentChange
               ? html`
                   <span class="change ${isPositive ? "positive" : "negative"}">
                     ${isPositive ? "↑" : "↓"} ${Math.abs(percentChangeValue)}%
