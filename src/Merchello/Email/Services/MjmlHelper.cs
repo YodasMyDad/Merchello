@@ -603,22 +603,30 @@ public class MjmlHelper : IMjmlHelper
         }
 
         var trimmed = url.Trim();
+
+        // On Unix/Linux, Uri.TryCreate("/media/logo.png", UriKind.Absolute, ...) parses as a file:// URI.
+        // Handle root-relative paths explicitly first while rejecting protocol-relative ("//...") URLs.
+        if (trimmed.StartsWith('/') && !trimmed.StartsWith("//", StringComparison.Ordinal))
+        {
+            var baseUrl = !string.IsNullOrWhiteSpace(_websiteUrl) ? _websiteUrl : fallbackWebsiteUrl;
+            if (string.IsNullOrWhiteSpace(baseUrl))
+            {
+                return null;
+            }
+
+            var combined = $"{baseUrl.TrimEnd('/')}/{trimmed.TrimStart('/')}";
+            return Uri.TryCreate(combined, UriKind.Absolute, out var combinedUri) &&
+                   combinedUri.Scheme is "http" or "https"
+                ? combinedUri.AbsoluteUri
+                : null;
+        }
+
         if (Uri.TryCreate(trimmed, UriKind.Absolute, out var absoluteUri))
         {
             return absoluteUri.Scheme is "http" or "https" ? absoluteUri.AbsoluteUri : null;
         }
 
-        var baseUrl = !string.IsNullOrWhiteSpace(_websiteUrl) ? _websiteUrl : fallbackWebsiteUrl;
-        if (!trimmed.StartsWith('/') || string.IsNullOrWhiteSpace(baseUrl))
-        {
-            return null;
-        }
-
-        var combined = $"{baseUrl.TrimEnd('/')}/{trimmed.TrimStart('/')}";
-        return Uri.TryCreate(combined, UriKind.Absolute, out var combinedUri) &&
-               combinedUri.Scheme is "http" or "https"
-            ? combinedUri.AbsoluteUri
-            : null;
+        return null;
     }
 
     private static string BuildMjmlAttributes(
