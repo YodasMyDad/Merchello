@@ -115,7 +115,14 @@ Creates the negative refund row and publishes `PaymentRefundedNotification` with
 
 ## Backoffice API
 
-Exposed by [`PaymentsApiController`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello/Controllers/PaymentsApiController.cs):
+Exposed by [`PaymentsApiController`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello/Controllers/PaymentsApiController.cs) (requires `Merchello.Payments.Refund` permission):
+
+### Role-Based Refund Caps
+
+Umbraco User Groups can enforce a store-currency **Refund Cap** (`MerchelloRefundCap` granular permission; see [Permissions & Roles (RBAC)](../store-configuration/permissions-and-rbac.md#store-currency-refund-caps)):
+
+- **Preview check:** `POST /umbraco/api/v1/payments/{paymentId}/preview-refund` populates `requestedAmountInStoreCurrency`, `storeCurrencyCode`, `storeCurrencySymbol`, `userMaxRefundAmount`, `enforceRefundCapPerInvoice`, `existingRefundedInStoreCurrency`, `isRefundLimitExceeded`, and `refundLimitExceededReason` on `RefundPreviewDto`.
+- **Server-side enforcement:** `POST /umbraco/api/v1/payments/{paymentId}/refund` evaluates `IRefundAuthorizationService` before contacting any payment gateway. If the refund exceeds the caller's cap (either per-refund or cumulatively across prior refunds on the same invoice when `EnforcePerInvoiceCumulative` is enabled), Merchello returns **`403 Forbidden`** with a `ProblemDetails` payload containing `requestedAmountInStoreCurrency`, `existingRefundedInStoreCurrency`, `maxRefundAmount`, `storeCurrencyCode`, and `enforcePerInvoiceCumulative`.
 
 ### Process Refund (Provider or Manual)
 
@@ -176,7 +183,8 @@ if (!result.Success)
 
 ## Next Steps
 
-- [Payment System Overview](payment-system-overview.md): payment status, idempotency, and `IPaymentService`
+- [Permissions & Roles (RBAC)](../store-configuration/permissions-and-rbac.md): configuring per-group refund permissions and store-currency refund caps
+- [Payment System Overview](payment-system-overview.md): payment status, capture/void, idempotency, and `IPaymentService`
 - [Built-in Payment Providers](payment-providers.md): per-provider setup and Shop Pay `adminAccessToken` config
 - [Orders Overview](../orders/orders-overview.md): how refunds appear on invoices and statements
 - [Inventory and Stock](../products/inventory-and-stock.md): adjusting stock after a return or cancellation

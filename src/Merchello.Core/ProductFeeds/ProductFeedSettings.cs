@@ -20,4 +20,10 @@ public class ProductFeedSettings
     /// URL for Google's ES256 public key used to verify auto discount JWT signatures.
     /// </summary>
     public string GoogleAutoDiscountPublicKeyUrl { get; set; } = "https://www.gstatic.com/shopping/merchant/auto_discount/signing_key.json";
+
+    /// <summary>
+    /// Directory where generated product feed artifacts are stored on disk.
+    /// Relative paths are resolved against the host content root (or temp directory fallback).
+    /// </summary>
+    public string ArtifactStoragePath { get; set; } = "App_Data/ProductFeeds";
 }

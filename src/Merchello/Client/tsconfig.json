@@ -43,6 +43,7 @@
       "@orders/*": [ "src/orders/*" ],
       "@outstanding/*": [ "src/outstanding/*" ],
       "@payment-providers/*": [ "src/payment-providers/*" ],
+      "@permissions/*": [ "src/permissions/*" ],
       "@product-feed/*": [ "src/product-feed/*" ],
       "@product-import-export/*": [ "src/product-import-export/*" ],
       "@property-editors/*": [ "src/property-editors/*" ],

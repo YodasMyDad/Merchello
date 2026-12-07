@@ -1,7 +1,9 @@
 using Asp.Versioning;
+using Merchello.Authorization;
 using Merchello.Core.Accounting.Dtos;
 using Merchello.Core.Accounting.Services.Interfaces;
 using Merchello.Core.Locality.Services.Interfaces;
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
 
@@ -20,6 +22,7 @@ public class ShippingTaxApiController(
     /// Get all shipping tax overrides
     /// </summary>
     [HttpGet("shipping-tax-overrides")]
+    [Authorize(Policy = MerchelloAuthorizationPolicies.SettingsRead)]
     [ProducesResponseType<List<ShippingTaxOverrideDto>>(StatusCodes.Status200OK)]
     public async Task<List<ShippingTaxOverrideDto>> GetAll(CancellationToken ct)
     {
@@ -58,6 +61,7 @@ public class ShippingTaxApiController(
     /// Get a single shipping tax override by ID
     /// </summary>
     [HttpGet("shipping-tax-overrides/{id:guid}")]
+    [Authorize(Policy = MerchelloAuthorizationPolicies.SettingsRead)]
     [ProducesResponseType<ShippingTaxOverrideDto>(StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
     public async Task<IActionResult> Get(Guid id, CancellationToken ct)
@@ -95,6 +99,7 @@ public class ShippingTaxApiController(
     /// Create a new shipping tax override
     /// </summary>
     [HttpPost("shipping-tax-overrides")]
+    [Authorize(Policy = MerchelloAuthorizationPolicies.SettingsWrite)]
     [ProducesResponseType<ShippingTaxOverrideDto>(StatusCodes.Status201Created)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
     public async Task<IActionResult> Create(
@@ -147,6 +152,7 @@ public class ShippingTaxApiController(
     /// Update an existing shipping tax override
     /// </summary>
     [HttpPut("shipping-tax-overrides/{id:guid}")]
+    [Authorize(Policy = MerchelloAuthorizationPolicies.SettingsWrite)]
     [ProducesResponseType<ShippingTaxOverrideDto>(StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
@@ -202,6 +208,7 @@ public class ShippingTaxApiController(
     /// Delete a shipping tax override
     /// </summary>
     [HttpDelete("shipping-tax-overrides/{id:guid}")]
+    [Authorize(Policy = MerchelloAuthorizationPolicies.SettingsWrite)]
     [ProducesResponseType(StatusCodes.Status204NoContent)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]

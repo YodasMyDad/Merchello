@@ -25,10 +25,13 @@ public class PaymentWebhookController(
     ILogger<PaymentWebhookController> logger) : ControllerBase
 {
 
+    private const long MaxWebhookPayloadBytes = 2 * 1024 * 1024;
+
     /// <summary>
     /// Receive webhook from payment provider
     /// </summary>
     [HttpPost("{providerAlias}")]
+    [RequestSizeLimit(MaxWebhookPayloadBytes)]
     [ProducesResponseType(StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
@@ -153,7 +156,7 @@ public class PaymentWebhookController(
         catch (Exception ex)
         {
             logger.LogError(ex, "Error processing webhook for provider: {Provider}", providerAlias);
-            return BadRequest("Webhook processing failed.");
+            return StatusCode(StatusCodes.Status500InternalServerError, "Webhook processing failed.");
         }
 
         if (!result.Success)
@@ -250,6 +253,10 @@ public class PaymentWebhookController(
                                             result.SettlementExchangeRate.HasValue ||
                                             result.SettlementAmount.HasValue;
 
+                    var captureStatus = result.IsAuthorizedOnly
+                        ? PaymentCaptureStatus.Authorized
+                        : PaymentCaptureStatus.Captured;
+
                     if (existingPayment == null)
                     {
                         var paymentResult = await paymentService.RecordPaymentAsync(
@@ -261,13 +268,16 @@ public class PaymentWebhookController(
                                 WebhookEventId = webhookEventId,
                                 Amount = result.Amount.Value,
                                 CurrencyCode = result.CurrencyCode,
-                                Description = "Payment via " + providerAlias + " webhook",
+                                Description = result.IsAuthorizedOnly
+                                    ? "Authorization via " + providerAlias + " webhook"
+                                    : "Payment via " + providerAlias + " webhook",
                                 SettlementCurrencyCode = result.SettlementCurrency,
                                 SettlementExchangeRate = result.SettlementExchangeRate,
                                 SettlementAmount = result.SettlementAmount,
                                 SettlementExchangeRateSource = hasSettlementData ? providerAlias : null,
                                 RiskScore = result.RiskScore,
-                                RiskScoreSource = result.RiskScoreSource
+                                RiskScoreSource = result.RiskScoreSource,
+                                CaptureStatus = captureStatus
                             },
                             cancellationToken);
 
@@ -277,10 +287,11 @@ public class PaymentWebhookController(
                             await invoiceService.PublishDeferredInvoiceNotificationsAsync(result.InvoiceId.Value, cancellationToken);
 
                             logger.LogInformation(
-                                "Payment recorded from webhook: InvoiceId={InvoiceId}, Amount={Amount}, TransactionId={TransactionId}, RiskScore={RiskScore}",
+                                "Payment recorded from webhook: InvoiceId={InvoiceId}, Amount={Amount}, TransactionId={TransactionId}, CaptureStatus={CaptureStatus}, RiskScore={RiskScore}",
                                 result.InvoiceId,
                                 result.Amount,
                                 result.TransactionId,
+                                captureStatus,
                                 result.RiskScore);
                         }
                         else
@@ -294,11 +305,12 @@ public class PaymentWebhookController(
                             return errorMessage;
                         }
                     }
-                    else if ((hasSettlementData && existingPayment.SettlementAmount == null && string.IsNullOrWhiteSpace(existingPayment.SettlementCurrencyCode)) ||
+                    else if ((existingPayment.CaptureStatus == PaymentCaptureStatus.Authorized && !result.IsAuthorizedOnly) ||
+                             (hasSettlementData && existingPayment.SettlementAmount == null && string.IsNullOrWhiteSpace(existingPayment.SettlementCurrencyCode)) ||
                              (result.RiskScore.HasValue && !existingPayment.RiskScore.HasValue))
                     {
-                        // Backfill settlement/risk data reported asynchronously by the webhook onto the existing payment
-                        await paymentService.RecordPaymentAsync(
+                        // Transition authorized -> captured or backfill settlement/risk data reported asynchronously by the webhook
+                        var backfillResult = await paymentService.RecordPaymentAsync(
                             new RecordPaymentParameters
                             {
                                 InvoiceId = existingPayment.InvoiceId,
@@ -311,9 +323,18 @@ public class PaymentWebhookController(
                                 SettlementAmount = result.SettlementAmount,
                                 SettlementExchangeRateSource = hasSettlementData ? providerAlias : null,
                                 RiskScore = result.RiskScore,
-                                RiskScoreSource = result.RiskScoreSource
+                                RiskScoreSource = result.RiskScoreSource,
+                                CaptureStatus = captureStatus
                             },
                             cancellationToken);
+
+                        if (!backfillResult.Success)
+                        {
+                            logger.LogWarning(
+                                "Failed to update existing payment {TransactionId} from webhook: {Error}",
+                                result.TransactionId,
+                                backfillResult.Messages.FirstOrDefault()?.Message);
+                        }
                     }
                     else
                     {
@@ -325,39 +346,118 @@ public class PaymentWebhookController(
                 break;
 
             case WebhookEventType.PaymentFailed:
-                logger.LogWarning(
-                    "Payment failed event received: InvoiceId={InvoiceId}, TransactionId={TransactionId}",
-                    result.InvoiceId,
-                    result.TransactionId);
-                // Could update invoice status or send notification
-                break;
-
             case WebhookEventType.PaymentCancelled:
-                logger.LogInformation(
-                    "Payment cancelled event received: InvoiceId={InvoiceId}, TransactionId={TransactionId}",
-                    result.InvoiceId,
-                    result.TransactionId);
+                {
+                    var isCancelled = result.EventType == WebhookEventType.PaymentCancelled;
+                    var failureResult = await paymentService.RecordPaymentFailureAsync(
+                        new RecordPaymentFailureParameters
+                        {
+                            ProviderAlias = providerAlias,
+                            TransactionId = result.TransactionId,
+                            InvoiceId = result.InvoiceId,
+                            IsCancelled = isCancelled,
+                            Amount = result.Amount,
+                            CurrencyCode = result.CurrencyCode,
+                            Reason = result.Reason,
+                            WebhookEventId = webhookEventId
+                        },
+                        cancellationToken);
+
+                    if (!failureResult.Success)
+                    {
+                        var errorMessage = failureResult.Messages.FirstOrDefault()?.Message ?? "Failed to reconcile payment failure webhook.";
+                        logger.LogError(
+                            "RecordPaymentFailureAsync failed for Provider={Provider}, TransactionId={TransactionId}: {Error}",
+                            providerAlias,
+                            result.TransactionId,
+                            errorMessage);
+                        return errorMessage;
+                    }
+
+                    logger.LogInformation(
+                        "Reconciled {EventType} webhook: InvoiceId={InvoiceId}, TransactionId={TransactionId}",
+                        result.EventType,
+                        result.InvoiceId,
+                        result.TransactionId);
+                }
                 break;
 
             case WebhookEventType.RefundCompleted:
-                logger.LogInformation(
-                    "Refund completed event received: TransactionId={TransactionId}, Amount={Amount}",
-                    result.TransactionId,
-                    result.Amount);
-                // Refunds are typically initiated from backoffice, so already recorded
+                if (!string.IsNullOrWhiteSpace(result.TransactionId) || !string.IsNullOrWhiteSpace(result.OriginalTransactionId) || result.InvoiceId.HasValue)
+                {
+                    var refundResult = await paymentService.RecordWebhookRefundAsync(
+                        new RecordWebhookRefundParameters
+                        {
+                            ProviderAlias = providerAlias,
+                            RefundTransactionId = result.TransactionId ?? webhookEventId,
+                            OriginalTransactionId = result.OriginalTransactionId,
+                            InvoiceId = result.InvoiceId,
+                            Amount = result.Amount,
+                            CurrencyCode = result.CurrencyCode,
+                            WebhookEventId = webhookEventId,
+                            Reason = result.Reason,
+                            IsCumulativeAmount = result.IsCumulativeRefundAmount
+                        },
+                        cancellationToken);
+
+                    if (!refundResult.Success)
+                    {
+                        var errorMessage = refundResult.Messages.FirstOrDefault()?.Message ?? "Failed to reconcile webhook refund.";
+                        logger.LogError(
+                            "RecordWebhookRefundAsync failed for Provider={Provider}, TransactionId={TransactionId}: {Error}",
+                            providerAlias,
+                            result.TransactionId,
+                            errorMessage);
+                        return errorMessage;
+                    }
+
+                    logger.LogInformation(
+                        "Reconciled refund webhook: TransactionId={TransactionId}, OriginalTransactionId={OriginalTransactionId}, Amount={Amount}, RecordedPaymentId={RecordedPaymentId}",
+                        result.TransactionId,
+                        result.OriginalTransactionId,
+                        result.Amount,
+                        refundResult.ResultObject?.Id);
+                }
                 break;
 
             case WebhookEventType.DisputeOpened:
-                logger.LogWarning(
-                    "Dispute opened event received: TransactionId={TransactionId}",
-                    result.TransactionId);
-                // Could send notification or update status
-                break;
-
             case WebhookEventType.DisputeResolved:
-                logger.LogInformation(
-                    "Dispute resolved event received: TransactionId={TransactionId}",
-                    result.TransactionId);
+                {
+                    var isResolved = result.EventType == WebhookEventType.DisputeResolved;
+                    var disputeResult = await paymentService.RecordPaymentDisputeAsync(
+                        new RecordPaymentDisputeParameters
+                        {
+                            ProviderAlias = providerAlias,
+                            DisputeId = result.TransactionId ?? webhookEventId,
+                            OriginalTransactionId = result.OriginalTransactionId,
+                            InvoiceId = result.InvoiceId,
+                            IsResolved = isResolved,
+                            Amount = result.Amount,
+                            CurrencyCode = result.CurrencyCode,
+                            Reason = result.Reason,
+                            Outcome = result.DisputeOutcome,
+                            WebhookEventId = webhookEventId
+                        },
+                        cancellationToken);
+
+                    if (!disputeResult.Success)
+                    {
+                        var errorMessage = disputeResult.Messages.FirstOrDefault()?.Message ?? "Failed to reconcile dispute webhook.";
+                        logger.LogError(
+                            "RecordPaymentDisputeAsync failed for Provider={Provider}, DisputeId={DisputeId}: {Error}",
+                            providerAlias,
+                            result.TransactionId,
+                            errorMessage);
+                        return errorMessage;
+                    }
+
+                    logger.LogWarning(
+                        "Reconciled {EventType} webhook: DisputeId={DisputeId}, OriginalTransactionId={OriginalTransactionId}, PaymentId={PaymentId}",
+                        result.EventType,
+                        result.TransactionId,
+                        result.OriginalTransactionId,
+                        disputeResult.ResultObject?.Id);
+                }
                 break;
 
             case WebhookEventType.Unknown:

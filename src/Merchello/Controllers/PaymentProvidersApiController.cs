@@ -1,5 +1,6 @@
 using System.Text.Json;
 using Asp.Versioning;
+using Merchello.Authorization;
 using Merchello.Core.Payments.Dtos;
 using Merchello.Core.Payments.Models;
 using Merchello.Core.Payments.Providers;
@@ -11,6 +12,7 @@ using Merchello.Core.Shared.Models;
 using Merchello.Core.Shared.Dtos;
 using Merchello.Core.Shared.Providers;
 using Merchello.Core.Shared.Services.Interfaces;
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.Extensions.Options;
@@ -53,6 +55,7 @@ public class PaymentProvidersApiController(
     /// Get all available payment providers discovered from assemblies
     /// </summary>
     [HttpGet("payment-providers/available")]
+    [Authorize(Policy = MerchelloAuthorizationPolicies.SettingsReadOrProvidersManage)]
     [ProducesResponseType<List<PaymentProviderDto>>(StatusCodes.Status200OK)]
     public async Task<List<PaymentProviderDto>> GetAvailableProviders(CancellationToken cancellationToken = default)
     {
@@ -64,6 +67,7 @@ public class PaymentProvidersApiController(
     /// Get all configured payment provider settings
     /// </summary>
     [HttpGet("payment-providers")]
+    [Authorize(Policy = MerchelloAuthorizationPolicies.SettingsReadOrProvidersManage)]
     [ProducesResponseType<List<PaymentProviderSettingDto>>(StatusCodes.Status200OK)]
     public async Task<List<PaymentProviderSettingDto>> GetProviderSettings(CancellationToken cancellationToken = default)
     {
@@ -85,6 +89,7 @@ public class PaymentProvidersApiController(
     /// Get a specific payment provider setting by ID
     /// </summary>
     [HttpGet("payment-providers/{id:guid}")]
+    [Authorize(Policy = MerchelloAuthorizationPolicies.SettingsReadOrProvidersManage)]
     [ProducesResponseType<PaymentProviderSettingDto>(StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
     public async Task<IActionResult> GetProviderSetting(Guid id, CancellationToken cancellationToken = default)
@@ -103,6 +108,7 @@ public class PaymentProvidersApiController(
     /// Get configuration fields for a payment provider
     /// </summary>
     [HttpGet("payment-providers/{alias}/fields")]
+    [Authorize(Policy = MerchelloAuthorizationPolicies.SettingsReadOrProvidersManage)]
     [ProducesResponseType<List<ProviderConfigurationFieldDto>>(StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
     public async Task<IActionResult> GetProviderFields(string alias, CancellationToken cancellationToken = default)
@@ -123,6 +129,7 @@ public class PaymentProvidersApiController(
     /// Create a new payment provider setting (enable a provider)
     /// </summary>
     [HttpPost("payment-providers")]
+    [Authorize(Policy = MerchelloAuthorizationPolicies.ProvidersManage)]
     [ProducesResponseType<PaymentProviderSettingDto>(StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
@@ -168,6 +175,7 @@ public class PaymentProvidersApiController(
     /// Update a payment provider setting
     /// </summary>
     [HttpPut("payment-providers/{id:guid}")]
+    [Authorize(Policy = MerchelloAuthorizationPolicies.ProvidersManage)]
     [ProducesResponseType<PaymentProviderSettingDto>(StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
@@ -235,6 +243,7 @@ public class PaymentProvidersApiController(
     /// Delete a payment provider setting
     /// </summary>
     [HttpDelete("payment-providers/{id:guid}")]
+    [Authorize(Policy = MerchelloAuthorizationPolicies.ProvidersManage)]
     [ProducesResponseType(StatusCodes.Status204NoContent)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
     public async Task<IActionResult> DeleteProviderSetting(Guid id, CancellationToken cancellationToken = default)
@@ -252,6 +261,7 @@ public class PaymentProvidersApiController(
     /// Toggle payment provider enabled status
     /// </summary>
     [HttpPut("payment-providers/{id:guid}/toggle")]
+    [Authorize(Policy = MerchelloAuthorizationPolicies.ProvidersManage)]
     [ProducesResponseType<PaymentProviderSettingDto>(StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
     public async Task<IActionResult> ToggleProvider(
@@ -274,6 +284,7 @@ public class PaymentProvidersApiController(
     /// Reorder payment providers
     /// </summary>
     [HttpPut("payment-providers/reorder")]
+    [Authorize(Policy = MerchelloAuthorizationPolicies.ProvidersManage)]
     [ProducesResponseType(StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
     public async Task<IActionResult> ReorderProviders(
@@ -298,6 +309,7 @@ public class PaymentProvidersApiController(
     /// Test a payment provider configuration by creating a test payment session
     /// </summary>
     [HttpPost("payment-providers/{id:guid}/test")]
+    [Authorize(Policy = MerchelloAuthorizationPolicies.ProvidersManage)]
     [ProducesResponseType<TestPaymentProviderResultDto>(StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
     public async Task<IActionResult> TestProvider(
@@ -391,6 +403,7 @@ public class PaymentProvidersApiController(
     /// Process a test payment (for hosted fields/widget integration types).
     /// </summary>
     [HttpPost("payment-providers/{id:guid}/test/process-payment")]
+    [Authorize(Policy = MerchelloAuthorizationPolicies.ProvidersManage)]
     [ProducesResponseType<PaymentResult>(StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
     public async Task<IActionResult> ProcessTestPayment(
@@ -439,6 +452,7 @@ public class PaymentProvidersApiController(
     /// Get express checkout client configuration for testing.
     /// </summary>
     [HttpGet("payment-providers/{id:guid}/test/express-config")]
+    [Authorize(Policy = MerchelloAuthorizationPolicies.SettingsReadOrProvidersManage)]
     [ProducesResponseType<ExpressCheckoutClientConfig>(StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
     public async Task<IActionResult> GetTestExpressConfig(
@@ -478,6 +492,7 @@ public class PaymentProvidersApiController(
     /// Get available webhook event templates for simulation.
     /// </summary>
     [HttpGet("payment-providers/{id:guid}/test/webhook-events")]
+    [Authorize(Policy = MerchelloAuthorizationPolicies.SettingsReadOrProvidersManage)]
     [ProducesResponseType<List<WebhookEventTemplateDto>>(StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
     public async Task<IActionResult> GetWebhookEventTemplates(
@@ -514,6 +529,7 @@ public class PaymentProvidersApiController(
     /// and manual payload testing (works for any provider).
     /// </summary>
     [HttpPost("payment-providers/{id:guid}/test/simulate-webhook")]
+    [Authorize(Policy = MerchelloAuthorizationPolicies.ProvidersManage)]
     [ProducesResponseType<WebhookSimulationResultDto>(StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
     public async Task<IActionResult> SimulateWebhook(
@@ -619,6 +635,7 @@ public class PaymentProvidersApiController(
     /// Creates a test invoice and generates a payment link.
     /// </summary>
     [HttpPost("payment-providers/{id:guid}/test/payment-link")]
+    [Authorize(Policy = MerchelloAuthorizationPolicies.ProvidersManage)]
     [ProducesResponseType<TestPaymentLinkResultDto>(StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
@@ -688,6 +705,7 @@ public class PaymentProvidersApiController(
     /// multiple providers offer the same method type.
     /// </summary>
     [HttpGet("payment-providers/checkout-preview")]
+    [Authorize(Policy = MerchelloAuthorizationPolicies.SettingsReadOrProvidersManage)]
     [ProducesResponseType<CheckoutPaymentPreviewDto>(StatusCodes.Status200OK)]
     public async Task<CheckoutPaymentPreviewDto> GetCheckoutPreview(CancellationToken cancellationToken = default)
     {
@@ -703,6 +721,7 @@ public class PaymentProvidersApiController(
     /// Tests the provider's ability to create a SetupIntent or equivalent.
     /// </summary>
     [HttpPost("payment-providers/{id:guid}/test/vault-setup")]
+    [Authorize(Policy = MerchelloAuthorizationPolicies.ProvidersManage)]
     [ProducesResponseType(StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
@@ -768,6 +787,7 @@ public class PaymentProvidersApiController(
     /// Confirms the payment method was saved with the provider.
     /// </summary>
     [HttpPost("payment-providers/{id:guid}/test/vault-confirm")]
+    [Authorize(Policy = MerchelloAuthorizationPolicies.ProvidersManage)]
     [ProducesResponseType(StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
@@ -837,6 +857,7 @@ public class PaymentProvidersApiController(
     /// Test charging a vaulted payment method.
     /// </summary>
     [HttpPost("payment-providers/{id:guid}/test/vault-charge")]
+    [Authorize(Policy = MerchelloAuthorizationPolicies.ProvidersManage)]
     [ProducesResponseType(StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
@@ -901,6 +922,7 @@ public class PaymentProvidersApiController(
     /// Delete a vaulted payment method for testing.
     /// </summary>
     [HttpDelete("payment-providers/{id:guid}/test/vault/{providerMethodId}")]
+    [Authorize(Policy = MerchelloAuthorizationPolicies.ProvidersManage)]
     [ProducesResponseType(StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
@@ -954,6 +976,7 @@ public class PaymentProvidersApiController(
     /// Get all payment methods for a provider with their current settings.
     /// </summary>
     [HttpGet("payment-providers/{id:guid}/methods")]
+    [Authorize(Policy = MerchelloAuthorizationPolicies.SettingsReadOrProvidersManage)]
     [ProducesResponseType<List<PaymentMethodSettingDto>>(StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
     public async Task<IActionResult> GetProviderMethods(
@@ -1041,6 +1064,7 @@ public class PaymentProvidersApiController(
     /// Update a payment method setting (enable/disable, display name, icon, style).
     /// </summary>
     [HttpPut("payment-providers/{id:guid}/methods/{alias}")]
+    [Authorize(Policy = MerchelloAuthorizationPolicies.ProvidersManage)]
     [ProducesResponseType<List<PaymentMethodSettingDto>>(StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
@@ -1064,6 +1088,7 @@ public class PaymentProvidersApiController(
     /// Reorder payment methods for a provider.
     /// </summary>
     [HttpPut("payment-providers/{id:guid}/methods/reorder")]
+    [Authorize(Policy = MerchelloAuthorizationPolicies.ProvidersManage)]
     [ProducesResponseType(StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
     public async Task<IActionResult> ReorderMethods(

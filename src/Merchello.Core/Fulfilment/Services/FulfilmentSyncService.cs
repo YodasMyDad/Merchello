@@ -5,6 +5,7 @@ using Merchello.Core.Fulfilment.Providers.Interfaces;
 using Merchello.Core.Fulfilment.Services.Interfaces;
 using Merchello.Core.Fulfilment.Services.Parameters;
 using Merchello.Core.Notifications.Interfaces;
+using Merchello.Core.Products.Factories;
 using Merchello.Core.Products.Models;
 using Merchello.Core.Shared.Extensions;
 using Merchello.Core.Shared.Models;
@@ -23,9 +24,11 @@ public class FulfilmentSyncService(
     IFulfilmentProviderManager providerManager,
     IMerchelloNotificationPublisher notificationPublisher,
     IOptions<FulfilmentSettings> settings,
-    ILogger<FulfilmentSyncService> logger) : IFulfilmentSyncService
+    ILogger<FulfilmentSyncService> logger,
+    InventoryMovementFactory? inventoryMovementFactory = null) : IFulfilmentSyncService
 {
     private readonly FulfilmentSettings _settings = settings.Value;
+    private readonly InventoryMovementFactory _movementFactory = inventoryMovementFactory ?? new InventoryMovementFactory();
 
     /// <inheritdoc />
     public async Task<FulfilmentSyncLog> SyncProductsAsync(Guid providerConfigId, CancellationToken cancellationToken = default)
@@ -313,8 +316,11 @@ public class FulfilmentSyncService(
                         try
                         {
                             var updated = ApplyInventoryLevel(
+                                db,
                                 level,
                                 syncMode,
+                                syncLog.Id,
+                                config?.ProviderKey ?? "FulfilmentSync",
                                 productsBySku,
                                 productWarehousesByProductId);
                             if (updated)
@@ -533,8 +539,11 @@ public class FulfilmentSyncService(
     /// </summary>
     /// <returns>True if the SKU was matched to a linked warehouse and handled, false otherwise.</returns>
     private bool ApplyInventoryLevel(
+        MerchelloDbContext db,
         FulfilmentInventoryLevel level,
         InventorySyncMode syncMode,
+        Guid syncLogId,
+        string providerKey,
         Dictionary<string, Guid> productsBySku,
         Dictionary<Guid, List<ProductWarehouse>> productWarehousesByProductId)
     {
@@ -590,6 +599,7 @@ public class FulfilmentSyncService(
 
         // Apply update based on sync mode.
         // Providers report absolute available quantities; preserve local ReservedStock invariant (Stock = Available + Reserved).
+        var stockBefore = productWarehouse.Stock;
         switch (syncMode)
         {
             case InventorySyncMode.Full:
@@ -610,6 +620,22 @@ public class FulfilmentSyncService(
                         level.Sku, adjustment, productWarehouse.Stock);
                 }
                 break;
+        }
+
+        if (productWarehouse.Stock != stockBefore)
+        {
+            db.InventoryMovements.Add(_movementFactory.Create(
+                productWarehouse.ProductId,
+                productWarehouse.WarehouseId,
+                InventoryMovementType.FulfilmentSync,
+                stockBefore: stockBefore,
+                stockAfter: productWarehouse.Stock,
+                reservedBefore: productWarehouse.ReservedStock,
+                reservedAfter: productWarehouse.ReservedStock,
+                reason: $"Fulfilment {syncMode} inventory sync ({providerKey})",
+                referenceId: syncLogId,
+                referenceType: "FulfilmentSync",
+                actorName: providerKey));
         }
 
         return true;

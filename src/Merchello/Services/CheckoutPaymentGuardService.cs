@@ -160,6 +160,13 @@ public class CheckoutPaymentGuardService(
             return "This invoice has already been paid.";
         }
 
+        if (statusDetails.Status == InvoicePaymentStatus.Authorized &&
+            invoice.Total > 0m &&
+            statusDetails.TotalAuthorized >= invoice.Total)
+        {
+            return "This invoice already has an authorized payment awaiting capture.";
+        }
+
         return null;
     }
 

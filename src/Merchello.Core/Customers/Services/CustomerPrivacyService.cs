@@ -1,0 +1,1720 @@
+using Merchello.Core.Accounting.Models;
+using Merchello.Core.Auditing.Factories;
+using Merchello.Core.Auditing.Models;
+using Merchello.Core.Checkout.Models;
+using Merchello.Core.Customers.Dtos;
+using Merchello.Core.Customers.Models;
+using Merchello.Core.Customers.Services.Interfaces;
+using Merchello.Core.Customers.Services.Parameters;
+using Merchello.Core.Data;
+using Merchello.Core.Email.Services.Interfaces;
+using Merchello.Core.Locality.Dtos;
+using Merchello.Core.Locality.Factories;
+using Merchello.Core.Locality.Models;
+using Merchello.Core.Notifications.CustomerNotifications;
+using Merchello.Core.Notifications.Interfaces;
+using Merchello.Core.Payments.Services.Interfaces;
+using Merchello.Core.Settings.Services.Interfaces;
+using Merchello.Core.Shared.Extensions;
+using Merchello.Core.Shared.Models;
+using Merchello.Core.Shared.Models.Enums;
+using Merchello.Core.Subscriptions.Models;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Logging;
+using Umbraco.Cms.Persistence.EFCore.Scoping;
+
+namespace Merchello.Core.Customers.Services;
+
+/// <summary>
+/// GDPR / Privacy compliance service for DSAR data exports and right-to-erasure PII anonymization.
+/// </summary>
+public class CustomerPrivacyService(
+    IEFCoreScopeProvider<MerchelloDbContext> efCoreScopeProvider,
+    AddressFactory addressFactory,
+    AuditTrailEntryFactory auditTrailEntryFactory,
+    IMerchelloNotificationPublisher notificationPublisher,
+    ILogger<CustomerPrivacyService> logger,
+    ISavedPaymentMethodService? savedPaymentMethodService = null,
+    IEmailAttachmentStorageService? emailAttachmentStorageService = null,
+    ICustomerMemberPrivacyService? memberPrivacyService = null,
+    IMerchelloStoreSettingsService? storeSettingsService = null,
+    IEnumerable<IDsarExportContributor>? dsarContributors = null) : ICustomerPrivacyService
+{
+    private const string AnonymizedNamePlaceholder = "Anonymized";
+    private const string RedactedPlaceholder = "[Redacted]";
+    private const string GdprRedactedNotePlaceholder = "[Redacted for GDPR erasure]";
+
+    private static readonly HashSet<string> SensitiveExtendedDataSubstrings =
+        ["secret", "token", "password", "hash", "key"];
+
+    private static readonly HashSet<string> InvoicePiiExtendedDataKeys = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "TaxExemptionNumber",
+        "PaymentLinkUrl",
+        "PaymentLinkCreatedBy"
+    };
+
+    private static readonly HashSet<string> OutboundDeliveryPiiKeys = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "cc",
+        "bcc",
+        "attachments"
+    };
+
+    /// <inheritdoc />
+    public async Task<CrudResult<CustomerPrivacySummaryDto>> GetPrivacySummaryAsync(
+        Guid customerId,
+        CancellationToken ct = default)
+    {
+        var result = new CrudResult<CustomerPrivacySummaryDto>();
+
+        Customer? customer;
+        CustomerPrivacySummaryDto? summary;
+
+        using (var scope = efCoreScopeProvider.CreateScope())
+        {
+            (customer, summary) = await scope.ExecuteWithContextAsync(async db =>
+            {
+                var found = await db.Customers.AsNoTracking()
+                    .FirstOrDefaultAsync(c => c.Id == customerId, ct);
+                if (found == null)
+                {
+                    return ((Customer?)null, (CustomerPrivacySummaryDto?)null);
+                }
+
+                var normalizedEmail = found.Email.Trim().ToLowerInvariant();
+
+                var invoices = await db.Invoices.AsNoTracking()
+                    .Where(i => i.CustomerId == customerId)
+                    .Select(i => new { i.Id, i.InvoiceNumber, i.IsDeleted, i.IsCancelled })
+                    .ToListAsync(ct);
+
+                var invoiceIds = invoices.Select(i => i.Id).ToList();
+                var activeInvoiceIds = invoices
+                    .Where(i => !i.IsDeleted && !i.IsCancelled)
+                    .Select(i => i.Id)
+                    .ToList();
+
+                var openOrderInvoiceIds = activeInvoiceIds.Count > 0
+                    ? await db.Orders.AsNoTracking()
+                        .Where(o => activeInvoiceIds.Contains(o.InvoiceId) &&
+                                    o.Status != OrderStatus.Completed &&
+                                    o.Status != OrderStatus.Cancelled)
+                        .Select(o => o.InvoiceId)
+                        .ToListAsync(ct)
+                    : [];
+
+                var invoiceNumberLookup = invoices.ToDictionary(i => i.Id, i => i.InvoiceNumber);
+                var openOrderInvoiceNumbers = openOrderInvoiceIds
+                    .Distinct()
+                    .Select(id => invoiceNumberLookup.GetValueOrDefault(id) ?? id.ToString("D"))
+                    .ToList();
+
+                var orderIds = invoiceIds.Count > 0
+                    ? await db.Orders.AsNoTracking()
+                        .Where(o => invoiceIds.Contains(o.InvoiceId))
+                        .Select(o => o.Id)
+                        .ToListAsync(ct)
+                    : [];
+
+                var shipmentIds = orderIds.Count > 0
+                    ? await db.Shipments.AsNoTracking()
+                        .Where(s => orderIds.Contains(s.OrderId))
+                        .Select(s => s.Id)
+                        .ToListAsync(ct)
+                    : [];
+
+                var addressCount = await db.CustomerAddresses.AsNoTracking()
+                    .CountAsync(a => a.CustomerId == customerId, ct);
+                var savedPaymentMethodCount = await db.SavedPaymentMethods.AsNoTracking()
+                    .CountAsync(m => m.CustomerId == customerId, ct);
+                var segmentCount = await db.CustomerSegmentMembers.AsNoTracking()
+                    .CountAsync(m => m.CustomerId == customerId, ct);
+                var basketCount = await db.Baskets.AsNoTracking()
+                    .CountAsync(b => b.CustomerId == customerId, ct);
+                var abandonedCount = await db.AbandonedCheckouts.AsNoTracking()
+                    .CountAsync(a => a.CustomerId == customerId ||
+                                     (a.Email != null && a.Email.ToLower() == normalizedEmail), ct);
+                var downloadLinkCount = await db.DownloadLinks.AsNoTracking()
+                    .CountAsync(d => d.CustomerId == customerId || invoiceIds.Contains(d.InvoiceId), ct);
+                var returnCount = await db.Returns.AsNoTracking()
+                    .CountAsync(r => r.CustomerId == customerId, ct);
+
+                var subscriptions = await db.Subscriptions.AsNoTracking()
+                    .Where(s => s.CustomerId == customerId)
+                    .Select(s => s.Status)
+                    .ToListAsync(ct);
+                var activeSubscriptionCount = subscriptions.Count(IsActiveSubscriptionStatus);
+
+                var giftCards = await db.GiftCards.AsNoTracking()
+                    .Where(gc => gc.PurchasedByCustomerId == customerId ||
+                                 gc.IssuedToCustomerId == customerId ||
+                                 (gc.RecipientEmail != null && gc.RecipientEmail.ToLower() == normalizedEmail))
+                    .Select(gc => new { gc.PurchasedByCustomerId, gc.IssuedToCustomerId, gc.CurrentBalance })
+                    .ToListAsync(ct);
+                var activeBalanceGiftCards = giftCards.Count(gc =>
+                    (gc.PurchasedByCustomerId == customerId || gc.IssuedToCustomerId == customerId) &&
+                    gc.CurrentBalance > 0m);
+
+                var discountUsageCount = await db.DiscountUsages.AsNoTracking()
+                    .CountAsync(du => du.CustomerId == customerId, ct);
+
+                var outboundCount = await db.OutboundDeliveries.AsNoTracking()
+                    .CountAsync(d =>
+                        (d.EntityType == "Customer" && d.EntityId == customerId) ||
+                        (d.EntityType == "Invoice" && d.EntityId.HasValue && invoiceIds.Contains(d.EntityId.Value)) ||
+                        (d.EntityType == "Order" && d.EntityId.HasValue && orderIds.Contains(d.EntityId.Value)) ||
+                        (d.EntityType == "Shipment" && d.EntityId.HasValue && shipmentIds.Contains(d.EntityId.Value)) ||
+                        (d.EmailRecipients != null && d.EmailRecipients.ToLower().Contains(normalizedEmail)), ct);
+
+                List<string> hardDeleteBlockers = [];
+                if (invoices.Count > 0) hardDeleteBlockers.Add($"{invoices.Count} invoice(s)");
+                if (subscriptions.Count > 0) hardDeleteBlockers.Add($"{subscriptions.Count} subscription(s)");
+                if (returnCount > 0) hardDeleteBlockers.Add($"{returnCount} return(s)");
+                if (activeBalanceGiftCards > 0) hardDeleteBlockers.Add($"{activeBalanceGiftCards} active gift card(s) with balance");
+
+                List<string> erasureBlockers = [];
+                if (found.IsAnonymized)
+                {
+                    erasureBlockers.Add("Customer has already been anonymized.");
+                }
+
+                if (activeSubscriptionCount > 0)
+                {
+                    erasureBlockers.Add($"{activeSubscriptionCount} active subscription(s) must be cancelled or ended before erasure.");
+                }
+
+                var fullName = $"{found.FirstName} {found.LastName}".Trim();
+
+                var dto = new CustomerPrivacySummaryDto
+                {
+                    CustomerId = found.Id,
+                    Email = found.Email,
+                    FullName = string.IsNullOrWhiteSpace(fullName) ? null : fullName,
+                    IsAnonymized = found.IsAnonymized,
+                    DateAnonymizedUtc = found.DateAnonymizedUtc,
+                    AnonymizedBy = found.AnonymizedBy,
+                    InvoiceCount = invoices.Count,
+                    OpenOrderCount = openOrderInvoiceIds.Count,
+                    OpenOrderInvoiceNumbers = openOrderInvoiceNumbers,
+                    AddressCount = addressCount,
+                    SavedPaymentMethodCount = savedPaymentMethodCount,
+                    SegmentMembershipCount = segmentCount,
+                    BasketCount = basketCount,
+                    AbandonedCheckoutCount = abandonedCount,
+                    DownloadLinkCount = downloadLinkCount,
+                    ReturnCount = returnCount,
+                    SubscriptionCount = subscriptions.Count,
+                    ActiveSubscriptionCount = activeSubscriptionCount,
+                    GiftCardCount = giftCards.Count,
+                    ActiveBalanceGiftCardCount = activeBalanceGiftCards,
+                    DiscountUsageCount = discountUsageCount,
+                    OutboundCommunicationCount = outboundCount,
+                    HasLinkedMember = found.MemberKey.HasValue,
+                    LinkedMemberKey = found.MemberKey,
+                    CanHardDelete = hardDeleteBlockers.Count == 0,
+                    HardDeleteBlockers = hardDeleteBlockers,
+                    CanErase = erasureBlockers.Count == 0,
+                    ErasureBlockers = erasureBlockers
+                };
+
+                return (found, dto);
+            });
+            scope.Complete();
+        }
+
+        if (customer == null || summary == null)
+        {
+            result.AddErrorMessage("Customer not found.");
+            return result;
+        }
+
+        if (customer.MemberKey.HasValue && memberPrivacyService != null)
+        {
+            summary.LinkedMember = await memberPrivacyService.GetMemberSummaryAsync(customer.MemberKey.Value, ct);
+        }
+
+        result.ResultObject = summary;
+        return result;
+    }
+
+    /// <inheritdoc />
+    public async Task<CrudResult<CustomerDsarExportDto>> ExportCustomerDataAsync(
+        ExportCustomerDataParameters parameters,
+        CancellationToken ct = default)
+    {
+        var result = new CrudResult<CustomerDsarExportDto>();
+
+        Customer? customer;
+        using (var readScope = efCoreScopeProvider.CreateScope())
+        {
+            customer = await readScope.ExecuteWithContextAsync(async db =>
+                await db.Customers.AsNoTracking().FirstOrDefaultAsync(c => c.Id == parameters.CustomerId, ct));
+            readScope.Complete();
+        }
+
+        if (customer == null)
+        {
+            result.AddErrorMessage("Customer not found.");
+            return result;
+        }
+
+        var exportingNotification = new CustomerDataExportingNotification(customer, parameters);
+        if (await notificationPublisher.PublishCancelableAsync(exportingNotification, ct))
+        {
+            result.AddErrorMessage(exportingNotification.CancelReason ?? "Customer data export cancelled.");
+            return result;
+        }
+
+        var exportedAtUtc = DateTime.UtcNow;
+        var storeName = storeSettingsService != null
+            ? (await storeSettingsService.GetRuntimeSettingsAsync(ct)).Merchello.Store?.Name
+            : null;
+
+        CustomerDsarExportDto exportPackage;
+        using (var scope = efCoreScopeProvider.CreateScope())
+        {
+            exportPackage = await scope.ExecuteWithContextAsync(async db =>
+            {
+                var normalizedEmail = customer.Email.Trim().ToLowerInvariant();
+                List<ExternalProcessorChecklistItemDto> externalSystems = [];
+                var seenExternalRefs = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+                var addresses = await db.CustomerAddresses.AsNoTracking()
+                    .Where(a => a.CustomerId == customer.Id)
+                    .OrderByDescending(a => a.IsDefault)
+                    .ThenBy(a => a.DateCreated)
+                    .Select(a => new CustomerAddressDto
+                    {
+                        Id = a.Id,
+                        CustomerId = a.CustomerId,
+                        Label = a.Label,
+                        AddressType = a.AddressType,
+                        IsDefault = a.IsDefault,
+                        Name = a.Name,
+                        Company = a.Company,
+                        AddressOne = a.AddressOne,
+                        AddressTwo = a.AddressTwo,
+                        TownCity = a.TownCity,
+                        CountyState = a.CountyState,
+                        RegionCode = a.CountyStateCode,
+                        PostalCode = a.PostalCode,
+                        Country = a.Country,
+                        CountryCode = a.CountryCode,
+                        Phone = a.Phone,
+                        DateCreated = a.DateCreated
+                    })
+                    .ToListAsync(ct);
+
+                var segmentMemberships = await db.CustomerSegmentMembers.AsNoTracking()
+                    .Include(m => m.Segment)
+                    .Where(m => m.CustomerId == customer.Id)
+                    .OrderBy(m => m.DateAdded)
+                    .Select(m => new DsarSegmentMembershipDto
+                    {
+                        SegmentId = m.SegmentId,
+                        Name = m.Segment.Name,
+                        SegmentType = m.Segment.SegmentType.ToString(),
+                        DateAddedUtc = m.DateAdded
+                    })
+                    .ToListAsync(ct);
+
+                var invoices = await db.Invoices.AsNoTracking()
+                    .Include(i => i.Orders!)
+                        .ThenInclude(o => o.LineItems)
+                    .Include(i => i.Orders!)
+                        .ThenInclude(o => o.Shipments)
+                    .Include(i => i.Payments)
+                    .AsSplitQuery()
+                    .Where(i => i.CustomerId == customer.Id)
+                    .OrderByDescending(i => i.DateCreated)
+                    .ToListAsync(ct);
+
+                var invoiceIds = invoices.Select(i => i.Id).ToList();
+                var orderIds = invoices.SelectMany(i => i.Orders ?? []).Select(o => o.Id).ToList();
+                var shipmentIds = invoices.SelectMany(i => i.Orders ?? []).SelectMany(o => o.Shipments ?? []).Select(s => s.Id).ToList();
+
+                List<DsarInvoiceDto> invoiceDtos = [];
+                foreach (var invoice in invoices)
+                {
+                    CollectInvoiceExternalSystems(invoice, externalSystems, seenExternalRefs);
+
+                    var filteredNotes = (invoice.Notes ?? [])
+                        .Where(n => parameters.IncludeInternalNotes || n.VisibleToCustomer)
+                        .Select(n => new DsarInvoiceNoteDto
+                        {
+                            DateCreatedUtc = n.DateCreated,
+                            VisibleToCustomer = n.VisibleToCustomer,
+                            Description = n.Description
+                        })
+                        .ToList();
+
+                    var orderDtos = (invoice.Orders ?? []).Select(o =>
+                    {
+                        if (!string.IsNullOrWhiteSpace(o.FulfilmentProviderReference))
+                        {
+                            AddExternalRef(
+                                externalSystems,
+                                seenExternalRefs,
+                                "Fulfilment / 3PL",
+                                o.ShippingProviderKey ?? "FulfilmentProvider",
+                                o.FulfilmentProviderReference,
+                                "3PL fulfilment order reference held by external warehouse partner.");
+                        }
+
+                        return new DsarOrderDto
+                        {
+                            Id = o.Id,
+                            Status = o.Status.ToString(),
+                            ShippingServiceName = o.ShippingServiceName,
+                            ShippingCost = o.ShippingCost,
+                            RequestedDeliveryDateUtc = o.RequestedDeliveryDate,
+                            ShippedDateUtc = o.ShippedDate,
+                            CompletedDateUtc = o.CompletedDate,
+                            CancelledDateUtc = o.CancelledDate,
+                            LineItems = (o.LineItems ?? []).Select(li => new DsarLineItemDto
+                            {
+                                Id = li.Id,
+                                Sku = li.Sku,
+                                Name = li.Name,
+                                LineItemType = li.LineItemType.ToString(),
+                                Quantity = li.Quantity,
+                                UnitAmount = li.Amount,
+                                TaxRate = li.TaxRate
+                            }).ToList(),
+                            Shipments = (o.Shipments ?? []).Select(s => new DsarShipmentDto
+                            {
+                                Id = s.Id,
+                                Status = s.Status.ToString(),
+                                Carrier = s.Carrier,
+                                TrackingNumber = s.TrackingNumber,
+                                TrackingUrl = s.TrackingUrl,
+                                Address = MapAddressToDto(s.Address),
+                                DateCreatedUtc = s.DateCreated,
+                                ShippedDateUtc = s.ShippedDate,
+                                ActualDeliveryDateUtc = s.ActualDeliveryDate
+                            }).ToList()
+                        };
+                    }).ToList();
+
+                    var paymentDtos = (invoice.Payments ?? []).Select(p => new DsarPaymentDto
+                    {
+                        Id = p.Id,
+                        PaymentType = p.PaymentType.ToString(),
+                        Amount = p.Amount,
+                        CurrencyCode = p.CurrencyCode,
+                        PaymentProviderAlias = p.PaymentProviderAlias,
+                        PaymentMethod = p.PaymentMethod,
+                        TransactionId = p.TransactionId,
+                        PaymentSuccess = p.PaymentSuccess,
+                        RefundReason = p.RefundReason,
+                        DateCreatedUtc = p.DateCreated
+                    }).ToList();
+
+                    invoiceDtos.Add(new DsarInvoiceDto
+                    {
+                        Id = invoice.Id,
+                        InvoiceNumber = invoice.InvoiceNumber,
+                        Channel = invoice.Channel,
+                        PurchaseOrder = invoice.PurchaseOrder,
+                        CurrencyCode = invoice.CurrencyCode,
+                        SubTotal = invoice.SubTotal,
+                        Discount = invoice.Discount,
+                        Tax = invoice.Tax,
+                        Total = invoice.Total,
+                        IsCancelled = invoice.IsCancelled,
+                        DueDateUtc = invoice.DueDate,
+                        DateCreatedUtc = invoice.DateCreated,
+                        BillingAddress = MapAddressToDto(invoice.BillingAddress),
+                        ShippingAddress = MapAddressToDto(invoice.ShippingAddress),
+                        Orders = orderDtos,
+                        Payments = paymentDtos,
+                        Notes = filteredNotes
+                    });
+                }
+
+                var savedMethods = await db.SavedPaymentMethods.AsNoTracking()
+                    .Where(m => m.CustomerId == customer.Id)
+                    .OrderByDescending(m => m.IsDefault)
+                    .ThenByDescending(m => m.DateCreated)
+                    .ToListAsync(ct);
+
+                List<DsarSavedPaymentMethodDto> savedMethodDtos = [];
+                foreach (var m in savedMethods)
+                {
+                    if (!string.IsNullOrWhiteSpace(m.ProviderCustomerId))
+                    {
+                        AddExternalRef(
+                            externalSystems,
+                            seenExternalRefs,
+                            "Payment Gateway",
+                            m.ProviderAlias,
+                            "External customer profile",
+                            "Payment gateway customer profile associated with vaulted payment method.");
+                    }
+
+                    savedMethodDtos.Add(new DsarSavedPaymentMethodDto
+                    {
+                        Id = m.Id,
+                        ProviderAlias = m.ProviderAlias,
+                        MethodType = m.MethodType.ToString(),
+                        DisplayLabel = m.DisplayLabel,
+                        CardBrand = m.CardBrand,
+                        Last4 = m.Last4,
+                        ExpiryMonth = m.ExpiryMonth,
+                        ExpiryYear = m.ExpiryYear,
+                        BillingName = m.BillingName,
+                        BillingEmail = m.BillingEmail,
+                        IsDefault = m.IsDefault,
+                        ConsentDateUtc = m.ConsentDateUtc,
+                        ConsentIpAddress = m.ConsentIpAddress,
+                        DateCreatedUtc = m.DateCreated,
+                        DateLastUsedUtc = m.DateLastUsed
+                    });
+                }
+
+                var baskets = await db.Baskets.AsNoTracking()
+                    .Where(b => b.CustomerId == customer.Id)
+                    .OrderByDescending(b => b.DateUpdated)
+                    .ToListAsync(ct);
+
+                var basketDtos = baskets.Select(b => new DsarBasketDto
+                {
+                    Id = b.Id,
+                    Currency = b.Currency,
+                    SubTotal = b.SubTotal,
+                    Tax = b.Tax,
+                    Total = b.Total,
+                    ItemCount = b.LineItems?.Sum(li => li.Quantity) ?? 0,
+                    BillingAddress = b.BillingAddress != null ? MapAddressToDto(b.BillingAddress) : null,
+                    ShippingAddress = b.ShippingAddress != null ? MapAddressToDto(b.ShippingAddress) : null,
+                    DateCreatedUtc = b.DateCreated,
+                    DateUpdatedUtc = b.DateUpdated
+                }).ToList();
+
+                var abandonedCheckouts = await db.AbandonedCheckouts.AsNoTracking()
+                    .Where(a => a.CustomerId == customer.Id ||
+                                (a.Email != null && a.Email.ToLower() == normalizedEmail))
+                    .OrderByDescending(a => a.DateCreated)
+                    .Select(a => new DsarAbandonedCheckoutDto
+                    {
+                        Id = a.Id,
+                        Status = a.Status.ToString(),
+                        Email = a.Email,
+                        CustomerName = a.CustomerName,
+                        BasketTotal = a.BasketTotal,
+                        CurrencyCode = a.CurrencyCode,
+                        ItemCount = a.ItemCount,
+                        RecoveryEmailsSent = a.RecoveryEmailsSent,
+                        DateCreatedUtc = a.DateCreated,
+                        LastActivityUtc = a.LastActivityUtc,
+                        DateAbandonedUtc = a.DateAbandoned,
+                        DateRecoveredUtc = a.DateRecovered,
+                        DateConvertedUtc = a.DateConverted
+                    })
+                    .ToListAsync(ct);
+
+                var downloadLinks = await db.DownloadLinks.AsNoTracking()
+                    .Where(d => d.CustomerId == customer.Id || invoiceIds.Contains(d.InvoiceId))
+                    .OrderByDescending(d => d.DateCreated)
+                    .Select(d => new DsarDownloadLinkDto
+                    {
+                        Id = d.Id,
+                        InvoiceId = d.InvoiceId,
+                        FileName = d.FileName,
+                        DownloadCount = d.DownloadCount,
+                        MaxDownloads = d.MaxDownloads,
+                        ExpiresUtc = d.ExpiresUtc,
+                        LastDownloadUtc = d.LastDownloadUtc,
+                        DateCreatedUtc = d.DateCreated
+                    })
+                    .ToListAsync(ct);
+
+                var returns = await db.Returns.AsNoTracking()
+                    .Where(r => r.CustomerId == customer.Id)
+                    .OrderByDescending(r => r.DateRequested)
+                    .Select(r => new DsarReturnDto
+                    {
+                        Id = r.Id,
+                        InvoiceId = r.InvoiceId,
+                        RmaNumber = r.RmaNumber,
+                        Status = r.Status.ToString(),
+                        ReturnType = r.ReturnType.ToString(),
+                        CustomerNotes = r.CustomerNotes,
+                        RefundAmount = r.RefundAmount,
+                        RestockingFee = r.RestockingFee,
+                        CurrencyCode = r.CurrencyCode,
+                        Carrier = r.Carrier,
+                        TrackingNumber = r.TrackingNumber,
+                        DateRequestedUtc = r.DateRequested,
+                        DateCompletedUtc = r.DateCompleted
+                    })
+                    .ToListAsync(ct);
+
+                var subscriptions = await db.Subscriptions.AsNoTracking()
+                    .Where(s => s.CustomerId == customer.Id)
+                    .OrderByDescending(s => s.DateCreated)
+                    .ToListAsync(ct);
+
+                List<DsarSubscriptionDto> subscriptionDtos = [];
+                foreach (var s in subscriptions)
+                {
+                    if (!string.IsNullOrWhiteSpace(s.ProviderCustomerId))
+                    {
+                        AddExternalRef(
+                            externalSystems,
+                            seenExternalRefs,
+                            "Subscription Provider",
+                            s.PaymentProviderAlias,
+                            "External customer profile",
+                            "External subscription billing customer profile.");
+                    }
+
+                    subscriptionDtos.Add(new DsarSubscriptionDto
+                    {
+                        Id = s.Id,
+                        PlanName = s.PlanName,
+                        Status = s.Status.ToString(),
+                        PaymentProviderAlias = s.PaymentProviderAlias,
+                        BillingInterval = s.BillingInterval.ToString(),
+                        BillingIntervalCount = s.BillingIntervalCount,
+                        Amount = s.Amount,
+                        CurrencyCode = s.CurrencyCode,
+                        Quantity = s.Quantity,
+                        CurrentPeriodStartUtc = s.CurrentPeriodStart,
+                        CurrentPeriodEndUtc = s.CurrentPeriodEnd,
+                        NextBillingDateUtc = s.NextBillingDate,
+                        CancelledAtUtc = s.CancelledAt,
+                        CancellationReason = s.CancellationReason,
+                        DateCreatedUtc = s.DateCreated
+                    });
+                }
+
+                var giftCards = await db.GiftCards.AsNoTracking()
+                    .Where(gc => gc.PurchasedByCustomerId == customer.Id ||
+                                 gc.IssuedToCustomerId == customer.Id ||
+                                 (gc.RecipientEmail != null && gc.RecipientEmail.ToLower() == normalizedEmail))
+                    .OrderByDescending(gc => gc.DateCreated)
+                    .ToListAsync(ct);
+
+                var giftCardDtos = giftCards.Select(gc =>
+                {
+                    var isRecipient = gc.IssuedToCustomerId == customer.Id ||
+                                      string.Equals(gc.RecipientEmail, customer.Email, StringComparison.OrdinalIgnoreCase);
+                    var isPurchaser = gc.PurchasedByCustomerId == customer.Id;
+                    var role = isPurchaser && isRecipient ? "PurchaserAndRecipient" : isRecipient ? "Recipient" : "Purchaser";
+
+                    return new DsarGiftCardDto
+                    {
+                        Id = gc.Id,
+                        Role = role,
+                        Status = gc.Status.ToString(),
+                        InitialBalance = gc.InitialBalance,
+                        CurrentBalance = gc.CurrentBalance,
+                        CurrencyCode = gc.CurrencyCode,
+                        // Only include recipient personal data if the requesting customer IS the recipient
+                        RecipientEmail = isRecipient ? gc.RecipientEmail : null,
+                        RecipientName = isRecipient ? gc.RecipientName : null,
+                        PersonalMessage = isRecipient ? gc.PersonalMessage : null,
+                        ActivationDateUtc = gc.ActivationDate,
+                        ExpirationDateUtc = gc.ExpirationDate,
+                        DateCreatedUtc = gc.DateCreated
+                    };
+                }).ToList();
+
+                var discountUsages = await db.DiscountUsages.AsNoTracking()
+                    .Include(du => du.Discount)
+                    .Where(du => du.CustomerId == customer.Id)
+                    .OrderByDescending(du => du.DateCreated)
+                    .Select(du => new DsarDiscountUsageDto
+                    {
+                        Id = du.Id,
+                        DiscountId = du.DiscountId,
+                        DiscountName = du.Discount.Name,
+                        DiscountCode = du.Discount.Code,
+                        InvoiceId = du.InvoiceId,
+                        Amount = du.Amount,
+                        DateCreatedUtc = du.DateCreated
+                    })
+                    .ToListAsync(ct);
+
+                List<DsarOutboundCommunicationDto> communications = [];
+                if (parameters.IncludeOperationalLogs)
+                {
+                    communications = await db.OutboundDeliveries.AsNoTracking()
+                        .Where(d => d.DeliveryType == OutboundDeliveryType.Email &&
+                                    ((d.EntityType == "Customer" && d.EntityId == customer.Id) ||
+                                     (d.EntityType == "Invoice" && d.EntityId.HasValue && invoiceIds.Contains(d.EntityId.Value)) ||
+                                     (d.EntityType == "Order" && d.EntityId.HasValue && orderIds.Contains(d.EntityId.Value)) ||
+                                     (d.EntityType == "Shipment" && d.EntityId.HasValue && shipmentIds.Contains(d.EntityId.Value)) ||
+                                     (d.EmailRecipients != null && d.EmailRecipients.ToLower().Contains(normalizedEmail))))
+                        .OrderByDescending(d => d.DateCreated)
+                        .Select(d => new DsarOutboundCommunicationDto
+                        {
+                            Id = d.Id,
+                            Topic = d.Topic,
+                            Status = d.Status.ToString(),
+                            Recipient = d.EmailRecipients,
+                            Subject = d.EmailSubject,
+                            DateCreatedUtc = d.DateCreated,
+                            DateSentUtc = d.DateSent
+                        })
+                        .ToListAsync(ct);
+                }
+
+                return new CustomerDsarExportDto
+                {
+                    ExportMetadata = new DsarExportMetadataDto
+                    {
+                        SchemaVersion = "1.0",
+                        ExportedAtUtc = exportedAtUtc,
+                        StoreName = storeName,
+                        CustomerId = customer.Id,
+                        IsAnonymized = customer.IsAnonymized,
+                        DateAnonymizedUtc = customer.DateAnonymizedUtc,
+                        IncludedOperationalLogs = parameters.IncludeOperationalLogs,
+                        IncludedInternalNotes = parameters.IncludeInternalNotes
+                    },
+                    Profile = new DsarCustomerProfileDto
+                    {
+                        Id = customer.Id,
+                        Email = customer.Email,
+                        FirstName = customer.FirstName,
+                        LastName = customer.LastName,
+                        Phone = customer.Phone,
+                        AcceptsMarketing = customer.AcceptsMarketing,
+                        TaxExempt = customer.TaxExempt,
+                        TaxExemptionNumber = customer.TaxExemptionNumber,
+                        HasAccountTerms = customer.HasAccountTerms,
+                        PaymentTermsDays = customer.PaymentTermsDays,
+                        CreditLimit = customer.CreditLimit,
+                        MemberKey = customer.MemberKey,
+                        Tags = customer.Tags,
+                        InternalNotes = parameters.IncludeInternalNotes ? customer.Notes : null,
+                        DateCreatedUtc = customer.DateCreated,
+                        DateUpdatedUtc = customer.DateUpdated,
+                        ExtendedData = SanitizeExtendedData(customer.ExtendedData)
+                    },
+                    Addresses = addresses,
+                    Segments = segmentMemberships,
+                    InvoicesAndOrders = invoiceDtos,
+                    SavedPaymentMethods = savedMethodDtos,
+                    BasketsAndAbandonedCheckouts = new DsarBasketsAndAbandonedCheckoutsDto
+                    {
+                        ActiveBaskets = basketDtos,
+                        AbandonedCheckouts = abandonedCheckouts
+                    },
+                    DigitalDownloads = downloadLinks,
+                    Returns = returns,
+                    Subscriptions = subscriptionDtos,
+                    GiftCards = giftCardDtos,
+                    DiscountUsages = discountUsages,
+                    OutboundCommunications = communications,
+                    ExternalSystemsNotice = externalSystems
+                };
+            });
+            scope.Complete();
+        }
+
+        // Resolve linked Umbraco Member account outside DB scope
+        if (customer.MemberKey.HasValue && memberPrivacyService != null)
+        {
+            exportPackage.UmbracoMemberAccount = await memberPrivacyService.GetMemberSummaryAsync(customer.MemberKey.Value, ct);
+        }
+
+        // Collect optional third-party DSAR contributors
+        if (dsarContributors != null)
+        {
+            foreach (var contributor in dsarContributors)
+            {
+                if (string.IsNullOrWhiteSpace(contributor.SectionKey))
+                {
+                    continue;
+                }
+
+                try
+                {
+                    var contributed = await contributor.CollectAsync(customer.Id, customer.Email, ct);
+                    if (contributed != null)
+                    {
+                        exportPackage.ContributedData[contributor.SectionKey] = contributed;
+                    }
+                }
+                catch (Exception ex)
+                {
+                    logger.LogWarning(
+                        ex,
+                        "DSAR export contributor '{SectionKey}' failed for customer {CustomerId}",
+                        contributor.SectionKey,
+                        customer.Id);
+                }
+            }
+        }
+
+        // Record non-PII compliance audit log entry
+        using (var auditScope = efCoreScopeProvider.CreateScope())
+        {
+            await auditScope.ExecuteWithContextAsync(async db =>
+            {
+                var entry = auditTrailEntryFactory.Create(new CreateAuditTrailEntryParameters
+                {
+                    EntityType = "Customer",
+                    EntityId = customer.Id,
+                    Action = AuditAction.Exported,
+                    ActionDescription = "Generated GDPR DSAR customer data export.",
+                    UserId = parameters.ActorUserId,
+                    UserName = parameters.ActorUserName,
+                    UserEmail = parameters.ActorUserEmail,
+                    Source = "GdprDsarExport",
+                    ExtendedData = new Dictionary<string, object>
+                    {
+                        ["includeOperationalLogs"] = parameters.IncludeOperationalLogs,
+                        ["includeInternalNotes"] = parameters.IncludeInternalNotes
+                    }
+                });
+                db.AuditTrailEntries.Add(entry);
+                await db.SaveChangesAsync(ct);
+                return true;
+            });
+            auditScope.Complete();
+        }
+
+        await notificationPublisher.PublishAsync(
+            new CustomerDataExportedNotification(customer.Id, exportedAtUtc, parameters.ActorUserName),
+            ct);
+
+        result.ResultObject = exportPackage;
+        return result;
+    }
+
+    /// <inheritdoc />
+    public async Task<CrudResult<CustomerErasureResultDto>> EraseCustomerAsync(
+        EraseCustomerParameters parameters,
+        CancellationToken ct = default)
+    {
+        var result = new CrudResult<CustomerErasureResultDto>();
+
+        if (string.IsNullOrWhiteSpace(parameters.Reason))
+        {
+            result.AddErrorMessage("An erasure reason is required for compliance auditing.");
+            return result;
+        }
+
+        var reason = parameters.Reason.Trim();
+        if (reason.Length > 500)
+        {
+            reason = reason[..500];
+        }
+
+        // Pre-flight guards & metadata collection
+        Customer? customer;
+        List<string> openOrderInvoiceNumbers;
+        int activeSubscriptionCount;
+        List<(Guid MethodId, string ProviderAlias, string? ProviderCustomerId)> savedMethodsToRevoke;
+
+        using (var readScope = efCoreScopeProvider.CreateScope())
+        {
+            (customer, openOrderInvoiceNumbers, activeSubscriptionCount, savedMethodsToRevoke) =
+                await readScope.ExecuteWithContextAsync(async db =>
+                {
+                    var found = await db.Customers.AsNoTracking()
+                        .FirstOrDefaultAsync(c => c.Id == parameters.CustomerId, ct);
+                    if (found == null)
+                    {
+                        return (
+                            (Customer?)null,
+                            new List<string>(),
+                            0,
+                            new List<(Guid, string, string?)>());
+                    }
+
+                    var activeSubs = await db.Subscriptions.AsNoTracking()
+                        .Where(s => s.CustomerId == found.Id)
+                        .Select(s => s.Status)
+                        .ToListAsync(ct);
+
+                    var activeInvoices = await db.Invoices.AsNoTracking()
+                        .Where(i => i.CustomerId == found.Id && !i.IsDeleted && !i.IsCancelled)
+                        .Select(i => new { i.Id, i.InvoiceNumber })
+                        .ToListAsync(ct);
+
+                    var activeInvoiceIds = activeInvoices.Select(i => i.Id).ToList();
+                    var openOrderInvoiceIds = activeInvoiceIds.Count > 0
+                        ? await db.Orders.AsNoTracking()
+                            .Where(o => activeInvoiceIds.Contains(o.InvoiceId) &&
+                                        o.Status != OrderStatus.Completed &&
+                                        o.Status != OrderStatus.Cancelled)
+                            .Select(o => o.InvoiceId)
+                            .Distinct()
+                            .ToListAsync(ct)
+                        : [];
+
+                    var invLookup = activeInvoices.ToDictionary(i => i.Id, i => i.InvoiceNumber);
+                    var openNumbers = openOrderInvoiceIds
+                        .Select(id => invLookup.GetValueOrDefault(id) ?? id.ToString("D"))
+                        .ToList();
+
+                    var methods = await db.SavedPaymentMethods.AsNoTracking()
+                        .Where(m => m.CustomerId == found.Id)
+                        .Select(m => new { m.Id, m.ProviderAlias, m.ProviderCustomerId })
+                        .ToListAsync(ct);
+
+                    return (
+                        found,
+                        openNumbers,
+                        activeSubs.Count(IsActiveSubscriptionStatus),
+                        methods.Select(m => (m.Id, m.ProviderAlias, m.ProviderCustomerId)).ToList());
+                });
+            readScope.Complete();
+        }
+
+        if (customer == null)
+        {
+            result.AddErrorMessage("Customer not found.");
+            return result;
+        }
+
+        if (customer.IsAnonymized)
+        {
+            var dateStr = customer.DateAnonymizedUtc?.ToString("yyyy-MM-dd HH:mm:ss 'UTC'") ?? "an earlier date";
+            result.AddErrorMessage($"Customer was already anonymized on {dateStr}.");
+            return result;
+        }
+
+        if (!string.IsNullOrWhiteSpace(parameters.ConfirmationEmail) &&
+            !string.Equals(parameters.ConfirmationEmail.Trim(), customer.Email.Trim(), StringComparison.OrdinalIgnoreCase))
+        {
+            result.AddErrorMessage("Confirmation email does not match the customer's current email address.");
+            return result;
+        }
+
+        if (activeSubscriptionCount > 0)
+        {
+            result.AddErrorMessage(
+                $"Conflict: Cannot anonymize customer while {activeSubscriptionCount} active subscription(s) exist. Cancel or end all active subscriptions first.");
+            return result;
+        }
+
+        if (openOrderInvoiceNumbers.Count > 0 && !parameters.AllowEraseWithOpenOrders)
+        {
+            result.AddErrorMessage(
+                $"Conflict: Customer has open orders ({string.Join(", ", openOrderInvoiceNumbers)}). Complete or cancel them first, or explicitly override with allowEraseWithOpenOrders.");
+            return result;
+        }
+
+        // Cancelable pre-erasure notification
+        var erasingNotification = new CustomerErasingNotification(customer, parameters);
+        if (await notificationPublisher.PublishCancelableAsync(erasingNotification, ct))
+        {
+            result.AddErrorMessage(erasingNotification.CancelReason ?? "Customer erasure cancelled.");
+            return result;
+        }
+
+        List<ExternalProcessorChecklistItemDto> externalChecklist = [];
+        var seenExternalRefs = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        List<string> warnings = [];
+
+        // 1. Revoke vaulted payment methods externally BEFORE DB scrub
+        var savedMethodsRevoked = 0;
+        var savedMethodRevocationFailures = 0;
+
+        foreach (var (methodId, providerAlias, providerCustomerId) in savedMethodsToRevoke)
+        {
+            if (!string.IsNullOrWhiteSpace(providerCustomerId))
+            {
+                AddExternalRef(
+                    externalChecklist,
+                    seenExternalRefs,
+                    "Payment Gateway",
+                    providerAlias,
+                    providerCustomerId,
+                    "Verify customer profile deletion or redaction in payment gateway dashboard (GDPR Art. 19).");
+            }
+
+            if (savedPaymentMethodService != null)
+            {
+                try
+                {
+                    var revokeResult = await savedPaymentMethodService.DeleteAsync(methodId, ct);
+                    if (revokeResult.Success)
+                    {
+                        savedMethodsRevoked++;
+                    }
+                    else
+                    {
+                        savedMethodRevocationFailures++;
+                        warnings.Add(
+                            $"Could not remotely revoke saved payment method {methodId} ({providerAlias}): {string.Join("; ", revokeResult.Messages.Select(m => m.Message))}");
+                    }
+                }
+                catch (Exception ex)
+                {
+                    savedMethodRevocationFailures++;
+                    warnings.Add($"Error revoking saved payment method {methodId} ({providerAlias}): {ex.Message}");
+                    logger.LogWarning(ex, "Failed to revoke saved payment method {MethodId} during GDPR erasure", methodId);
+                }
+            }
+        }
+
+        var anonymizedAtUtc = DateTime.UtcNow;
+        var anonEmail = BuildAnonymizedEmail(customer.Id);
+        var originalEmail = customer.Email.Trim();
+        var normalizedOriginalEmail = originalEmail.ToLowerInvariant();
+        var originalFullName = $"{customer.FirstName} {customer.LastName}".Trim();
+        var originalMemberKey = customer.MemberKey;
+        var actorDisplay = parameters.ActorUserName ?? parameters.ActorUserEmail ?? "Backoffice User";
+
+        List<Guid> deliveryIdsForAttachmentCleanup = [];
+        CustomerErasureResultDto? erasureResult = null;
+
+        // 2. Single atomic EFCoreScope transaction scrubbing all 24 customer-touching tables
+        using var scope = efCoreScopeProvider.CreateScope();
+        var txSucceeded = await scope.ExecuteWithContextAsync(async db =>
+        {
+            var trackedCustomer = await db.Customers.FirstOrDefaultAsync(c => c.Id == parameters.CustomerId, ct);
+            if (trackedCustomer == null)
+            {
+                result.AddErrorMessage("Customer not found.");
+                return false;
+            }
+
+            if (trackedCustomer.IsAnonymized)
+            {
+                result.AddErrorMessage("Customer has already been anonymized.");
+                return false;
+            }
+
+            // Re-verify active subscriptions inside transaction
+            var txActiveSubs = await db.Subscriptions.AsNoTracking()
+                .Where(s => s.CustomerId == trackedCustomer.Id)
+                .Select(s => s.Status)
+                .ToListAsync(ct);
+            if (txActiveSubs.Any(IsActiveSubscriptionStatus))
+            {
+                result.AddErrorMessage("Conflict: Cannot anonymize customer while active subscriptions exist.");
+                return false;
+            }
+
+            // (1) Scrub merchelloCustomers (keep Id, DateCreated, TaxExempt; unique anonEmail satisfies UQ IX(Email))
+            trackedCustomer.Email = anonEmail;
+            trackedCustomer.MemberKey = null;
+            trackedCustomer.FirstName = null;
+            trackedCustomer.LastName = null;
+            trackedCustomer.Phone = null;
+            trackedCustomer.Notes = null;
+            trackedCustomer.TaxExemptionNumber = null;
+            trackedCustomer.TagsJson = null;
+            trackedCustomer.ExtendedData = [];
+            trackedCustomer.AcceptsMarketing = false;
+            trackedCustomer.IsFlagged = false;
+            trackedCustomer.IsAnonymized = true;
+            trackedCustomer.DateAnonymizedUtc = anonymizedAtUtc;
+            trackedCustomer.AnonymizedBy = actorDisplay.Length > 255 ? actorDisplay[..255] : actorDisplay;
+            trackedCustomer.DateUpdated = anonymizedAtUtc;
+
+            // (2) Hard-delete merchelloCustomerAddresses
+            var addresses = await db.CustomerAddresses
+                .Where(a => a.CustomerId == trackedCustomer.Id)
+                .ToListAsync(ct);
+            db.CustomerAddresses.RemoveRange(addresses);
+
+            // (3) Hard-delete merchelloCustomerSegmentMembers
+            var segmentMembers = await db.CustomerSegmentMembers
+                .Where(m => m.CustomerId == trackedCustomer.Id)
+                .ToListAsync(ct);
+            db.CustomerSegmentMembers.RemoveRange(segmentMembers);
+
+            // (4) Remove any remaining merchelloSavedPaymentMethods rows
+            var remainingMethods = await db.SavedPaymentMethods
+                .Where(m => m.CustomerId == trackedCustomer.Id)
+                .ToListAsync(ct);
+            if (remainingMethods.Count > 0)
+            {
+                db.SavedPaymentMethods.RemoveRange(remainingMethods);
+            }
+
+            // (5 & 6) Scrub merchelloAbandonedCheckouts & hard-delete merchelloBaskets
+            var abandonedCheckouts = await db.AbandonedCheckouts
+                .Where(a => a.CustomerId == trackedCustomer.Id ||
+                            (a.Email != null && a.Email.ToLower() == normalizedOriginalEmail))
+                .ToListAsync(ct);
+
+            var basketIdsToDelete = abandonedCheckouts
+                .Where(a => a.BasketId.HasValue)
+                .Select(a => a.BasketId!.Value)
+                .ToHashSet();
+
+            var customerBaskets = await db.Baskets
+                .Where(b => b.CustomerId == trackedCustomer.Id || basketIdsToDelete.Contains(b.Id))
+                .ToListAsync(ct);
+
+            foreach (var basket in customerBaskets)
+            {
+                basketIdsToDelete.Add(basket.Id);
+            }
+
+            // Also detach any other abandoned checkout pointing at those basket IDs
+            if (basketIdsToDelete.Count > 0)
+            {
+                var otherLinkedAbandoned = await db.AbandonedCheckouts
+                    .Where(a => a.BasketId.HasValue && basketIdsToDelete.Contains(a.BasketId.Value))
+                    .ToListAsync(ct);
+                foreach (var a in otherLinkedAbandoned)
+                {
+                    a.BasketId = null;
+                }
+            }
+
+            foreach (var abandoned in abandonedCheckouts)
+            {
+                abandoned.BasketId = null;
+                abandoned.CustomerId = null;
+                abandoned.Email = null;
+                abandoned.CustomerName = null;
+                abandoned.RecoveryToken = null;
+                abandoned.RecoveryTokenExpiresUtc = null;
+
+                var cleanedExtendedData = new Dictionary<string, object>(abandoned.ExtendedData, StringComparer.OrdinalIgnoreCase);
+                cleanedExtendedData.Remove("BillingAddressJson");
+                cleanedExtendedData.Remove("ShippingAddressJson");
+                abandoned.ExtendedData = cleanedExtendedData;
+
+                if (abandoned.Status != AbandonedCheckoutStatus.Converted)
+                {
+                    abandoned.Status = AbandonedCheckoutStatus.Expired;
+                    abandoned.DateExpired ??= anonymizedAtUtc;
+                }
+            }
+
+            if (customerBaskets.Count > 0)
+            {
+                db.Baskets.RemoveRange(customerBaskets);
+            }
+
+            // (7, 8, 9, 10) Scrub merchelloInvoices, merchelloOrders, merchelloShipments, merchelloPayments
+            var invoices = await db.Invoices
+                .Include(i => i.Orders!)
+                    .ThenInclude(o => o.Shipments)
+                .Include(i => i.Payments)
+                .AsSplitQuery()
+                .Where(i => i.CustomerId == trackedCustomer.Id)
+                .ToListAsync(ct);
+
+            var invoiceIds = invoices.Select(i => i.Id).ToList();
+            List<Guid> orderIds = [];
+            List<Guid> shipmentIds = [];
+            List<string> fulfilmentRefs = [];
+            var ordersScrubbed = 0;
+            var shipmentsScrubbed = 0;
+            var paymentsScrubbed = 0;
+
+            foreach (var invoice in invoices)
+            {
+                CollectInvoiceExternalSystems(invoice, externalChecklist, seenExternalRefs);
+
+                // Scrub BillingAddress IN-PLACE (OwnsOne) — preserve Country, CountryCode, CountyState, and set unique anonEmail for ReportingService
+                ScrubOwnedAddressInPlace(invoice.BillingAddress, anonEmail);
+
+                // Scrub ShippingAddress IN-PLACE (OwnsOne) — preserve Country, CountryCode, CountyState
+                ScrubOwnedAddressInPlace(invoice.ShippingAddress, emailReplacement: null);
+
+                // Scrub Invoice.Notes (JSON list — assign new List so EF tracks change)
+                if (parameters.ScrubInvoiceStaffNotes && invoice.Notes is { Count: > 0 })
+                {
+                    invoice.Notes = invoice.Notes.Select(note => new InvoiceNote
+                    {
+                        DateCreated = note.DateCreated,
+                        AuthorId = null,
+                        Author = null,
+                        VisibleToCustomer = note.VisibleToCustomer,
+                        Description = GdprRedactedNotePlaceholder
+                    }).ToList();
+                }
+                else if (invoice.Notes is { Count: > 0 })
+                {
+                    invoice.Notes = invoice.Notes.Select(note => new InvoiceNote
+                    {
+                        DateCreated = note.DateCreated,
+                        AuthorId = note.AuthorId,
+                        Author = note.Author,
+                        VisibleToCustomer = note.VisibleToCustomer,
+                        Description = RedactCustomerTokens(note.Description, originalEmail, originalFullName)
+                    }).ToList();
+                }
+
+                // Scrub PII keys from Invoice.ExtendedData while preserving tax provider & rate metadata
+                if (invoice.ExtendedData is { Count: > 0 })
+                {
+                    var scrubbedExtended = new Dictionary<string, object>(StringComparer.OrdinalIgnoreCase);
+                    foreach (var kvp in invoice.ExtendedData)
+                    {
+                        if (InvoicePiiExtendedDataKeys.Contains(kvp.Key) ||
+                            kvp.Key.StartsWith("Shopify:", StringComparison.OrdinalIgnoreCase))
+                        {
+                            continue;
+                        }
+
+                        scrubbedExtended[kvp.Key] = kvp.Value;
+                    }
+
+                    invoice.ExtendedData = scrubbedExtended;
+                }
+
+                invoice.CancellationReason = RedactCustomerTokens(invoice.CancellationReason, originalEmail, originalFullName);
+                invoice.DateUpdated = anonymizedAtUtc;
+
+                // Scrub Orders & Shipments
+                foreach (var order in invoice.Orders ?? [])
+                {
+                    orderIds.Add(order.Id);
+                    ordersScrubbed++;
+
+                    if (parameters.ScrubInvoiceStaffNotes)
+                    {
+                        order.InternalNotes = null;
+                    }
+                    else
+                    {
+                        order.InternalNotes = RedactCustomerTokens(order.InternalNotes, originalEmail, originalFullName);
+                    }
+
+                    order.CancellationReason = RedactCustomerTokens(order.CancellationReason, originalEmail, originalFullName);
+                    order.FulfilmentErrorMessage = RedactCustomerTokens(order.FulfilmentErrorMessage, originalEmail, originalFullName);
+
+                    if (!string.IsNullOrWhiteSpace(order.FulfilmentProviderReference))
+                    {
+                        fulfilmentRefs.Add(order.FulfilmentProviderReference);
+                        AddExternalRef(
+                            externalChecklist,
+                            seenExternalRefs,
+                            "Fulfilment / 3PL",
+                            order.ShippingProviderKey ?? "FulfilmentProvider",
+                            order.FulfilmentProviderReference,
+                            "Notify 3PL fulfilment partner if recipient shipping details must be erased (GDPR Art. 19).");
+                    }
+
+                    foreach (var shipment in order.Shipments ?? [])
+                    {
+                        shipmentIds.Add(shipment.Id);
+                        shipmentsScrubbed++;
+
+                        // Shipment.Address is a JSON column — assign a fresh Address via AddressFactory so EF tracks change
+                        shipment.Address = BuildScrubbedJsonAddress(shipment.Address);
+                    }
+                }
+
+                // Scrub Payments
+                foreach (var payment in invoice.Payments ?? [])
+                {
+                    paymentsScrubbed++;
+                    payment.FraudResponse = null;
+                    payment.Description = RedactCustomerTokens(payment.Description, originalEmail, originalFullName);
+                    payment.RefundReason = RedactCustomerTokens(payment.RefundReason, originalEmail, originalFullName);
+                }
+            }
+
+            // (11) Hard-delete merchelloDownloadLinks
+            var downloadLinks = await db.DownloadLinks
+                .Where(d => d.CustomerId == trackedCustomer.Id || invoiceIds.Contains(d.InvoiceId))
+                .ToListAsync(ct);
+            if (downloadLinks.Count > 0)
+            {
+                db.DownloadLinks.RemoveRange(downloadLinks);
+            }
+
+            // (12) Null CustomerId on merchelloDiscountUsages
+            var discountUsages = await db.DiscountUsages
+                .Where(du => du.CustomerId == trackedCustomer.Id)
+                .ToListAsync(ct);
+            foreach (var usage in discountUsages)
+            {
+                usage.CustomerId = null;
+            }
+
+            // (13) Null CustomerId & BasketId on merchelloUpsellEvents
+            var upsellEvents = await db.UpsellEvents
+                .Where(u => u.CustomerId == trackedCustomer.Id)
+                .ToListAsync(ct);
+            foreach (var evt in upsellEvents)
+            {
+                evt.CustomerId = null;
+                evt.BasketId = null;
+            }
+
+            // (14) Scrub merchelloOutboundDeliveries & collect delivery IDs for disk attachment cleanup
+            var deliveries = await db.OutboundDeliveries
+                .Where(d =>
+                    (d.EntityType == "Customer" && d.EntityId == trackedCustomer.Id) ||
+                    (d.EntityType == "Invoice" && d.EntityId.HasValue && invoiceIds.Contains(d.EntityId.Value)) ||
+                    (d.EntityType == "Order" && d.EntityId.HasValue && orderIds.Contains(d.EntityId.Value)) ||
+                    (d.EntityType == "Shipment" && d.EntityId.HasValue && shipmentIds.Contains(d.EntityId.Value)) ||
+                    (d.EmailRecipients != null && d.EmailRecipients.ToLower().Contains(normalizedOriginalEmail)))
+                .ToListAsync(ct);
+
+            foreach (var delivery in deliveries)
+            {
+                deliveryIdsForAttachmentCleanup.Add(delivery.Id);
+
+                if (delivery.Status is OutboundDeliveryStatus.Pending or OutboundDeliveryStatus.Retrying)
+                {
+                    delivery.Status = OutboundDeliveryStatus.Abandoned;
+                    delivery.NextRetryUtc = null;
+                }
+
+                delivery.EmailRecipients = RedactedPlaceholder;
+                delivery.EmailSubject = RedactedPlaceholder;
+                delivery.EmailBody = null;
+                delivery.RequestBody = RedactedPlaceholder;
+                delivery.ResponseBody = null;
+                delivery.ErrorMessage = RedactCustomerTokens(delivery.ErrorMessage, originalEmail, originalFullName);
+
+                if (delivery.ExtendedData is { Count: > 0 })
+                {
+                    var cleaned = new Dictionary<string, object>(StringComparer.OrdinalIgnoreCase);
+                    foreach (var kvp in delivery.ExtendedData)
+                    {
+                        if (!OutboundDeliveryPiiKeys.Contains(kvp.Key))
+                        {
+                            cleaned[kvp.Key] = kvp.Value;
+                        }
+                    }
+
+                    delivery.ExtendedData = cleaned;
+                }
+            }
+
+            // (15) Delete merchelloProtocolSessions & scrub merchelloProtocolIdempotencyRecords
+            var protocolSessions = await db.ProtocolSessions
+                .Where(ps => (ps.InvoiceId.HasValue && invoiceIds.Contains(ps.InvoiceId.Value)) ||
+                             ps.StateJson.ToLower().Contains(normalizedOriginalEmail))
+                .ToListAsync(ct);
+            if (protocolSessions.Count > 0)
+            {
+                db.ProtocolSessions.RemoveRange(protocolSessions);
+            }
+
+            var idempotencyRecords = await db.ProtocolIdempotencyRecords
+                .Where(r => r.ResponseBody != null && r.ResponseBody.ToLower().Contains(normalizedOriginalEmail))
+                .ToListAsync(ct);
+            foreach (var rec in idempotencyRecords)
+            {
+                rec.ResponseBody = RedactedPlaceholder;
+            }
+
+            // (16) Scrub merchelloFulfilmentWebhookLogs
+            var fulfilmentLogs = await db.FulfilmentWebhookLogs
+                .Where(l => l.Payload != null && l.Payload.ToLower().Contains(normalizedOriginalEmail))
+                .ToListAsync(ct);
+            foreach (var log in fulfilmentLogs)
+            {
+                log.Payload = RedactedPlaceholder;
+            }
+
+            if (fulfilmentRefs.Count > 0)
+            {
+                var distinctRefs = fulfilmentRefs.Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+                var candidateLogs = await db.FulfilmentWebhookLogs
+                    .Where(l => l.Payload != null && l.Payload != RedactedPlaceholder)
+                    .ToListAsync(ct);
+                foreach (var log in candidateLogs)
+                {
+                    if (log.Payload != null &&
+                        distinctRefs.Any(r => log.Payload.Contains(r, StringComparison.OrdinalIgnoreCase)))
+                    {
+                        log.Payload = RedactedPlaceholder;
+                    }
+                }
+            }
+
+            // (17) Scrub merchelloDataSyncRunRecords & merchelloDataSyncIssues
+            var dataSyncRecords = await db.DataSyncRunRecords
+                .Where(r => r.EntityKind == "Customer" && r.EntityId == trackedCustomer.Id)
+                .ToListAsync(ct);
+            foreach (var rec in dataSyncRecords)
+            {
+                rec.ExternalKey = anonEmail;
+            }
+
+            var dataSyncIssues = await db.DataSyncIssues
+                .Where(i =>
+                    (i.EntityKey != null && i.EntityKey.ToLower().Contains(normalizedOriginalEmail)) ||
+                    (i.RawValue != null && i.RawValue.ToLower().Contains(normalizedOriginalEmail)) ||
+                    (i.SuggestedValue != null && i.SuggestedValue.ToLower().Contains(normalizedOriginalEmail)))
+                .ToListAsync(ct);
+            foreach (var issue in dataSyncIssues)
+            {
+                issue.EntityKey = RedactCustomerTokens(issue.EntityKey, originalEmail, originalFullName);
+                issue.RawValue = RedactCustomerTokens(issue.RawValue, originalEmail, originalFullName);
+                issue.SuggestedValue = RedactCustomerTokens(issue.SuggestedValue, originalEmail, originalFullName);
+            }
+
+            // (18) Scrub merchelloReturns & merchelloReturnLineItems
+            var returns = await db.Returns
+                .Include(r => r.LineItems)
+                .Where(r => r.CustomerId == trackedCustomer.Id)
+                .ToListAsync(ct);
+            foreach (var ret in returns)
+            {
+                ret.CustomerNotes = string.Empty;
+                ret.StaffNotes = null;
+                ret.RejectionReason = null;
+                ret.ExtendedData = [];
+                ret.DateUpdated = anonymizedAtUtc;
+
+                foreach (var item in ret.LineItems ?? [])
+                {
+                    item.CustomerComments = null;
+                }
+            }
+
+            // (19) Scrub merchelloSubscriptions (only cancelled/ended reach here)
+            var subscriptions = await db.Subscriptions
+                .Where(s => s.CustomerId == trackedCustomer.Id)
+                .ToListAsync(ct);
+            foreach (var sub in subscriptions)
+            {
+                if (!string.IsNullOrWhiteSpace(sub.ProviderCustomerId))
+                {
+                    AddExternalRef(
+                        externalChecklist,
+                        seenExternalRefs,
+                        "Subscription Provider",
+                        sub.PaymentProviderAlias,
+                        sub.ProviderCustomerId,
+                        "Verify cancelled subscription customer profile redaction at provider.");
+                }
+
+                sub.ProviderCustomerId = null;
+                sub.CancellationReason = null;
+                sub.ExtendedData = [];
+                sub.DateUpdated = anonymizedAtUtc;
+            }
+
+            // (20) Scrub merchelloGiftCards (never scrub another recipient's PII when customer was only purchaser)
+            var giftCards = await db.GiftCards
+                .Where(gc => gc.PurchasedByCustomerId == trackedCustomer.Id ||
+                             gc.IssuedToCustomerId == trackedCustomer.Id ||
+                             (gc.RecipientEmail != null && gc.RecipientEmail.ToLower() == normalizedOriginalEmail))
+                .ToListAsync(ct);
+            foreach (var card in giftCards)
+            {
+                if (card.PurchasedByCustomerId == trackedCustomer.Id)
+                {
+                    card.PurchasedByCustomerId = null;
+                }
+
+                if (card.IssuedToCustomerId == trackedCustomer.Id ||
+                    string.Equals(card.RecipientEmail, originalEmail, StringComparison.OrdinalIgnoreCase))
+                {
+                    card.IssuedToCustomerId = null;
+                    card.RecipientEmail = null;
+                    card.RecipientName = null;
+                    card.PersonalMessage = null;
+                }
+
+                card.DateUpdated = anonymizedAtUtc;
+            }
+
+            // (21) Remove customerId from SpecificCustomers in Discounts & UpsellRules
+            var eligibilityRulesUpdated = await CustomerEligibilityRuleHelper.RemoveCustomerFromEligibilityRulesAsync(
+                db,
+                trackedCustomer.Id,
+                ct);
+
+            // (22) Redact existing customer AuditTrailEntries & append 1 zero-PII GDPR compliance record
+            var existingAuditEntries = await db.AuditTrailEntries
+                .Where(e => (e.EntityType == "Customer" && e.EntityId == trackedCustomer.Id) ||
+                            (e.ParentEntityType == "Customer" && e.ParentEntityId == trackedCustomer.Id))
+                .ToListAsync(ct);
+            foreach (var entry in existingAuditEntries)
+            {
+                entry.EntityReference = anonEmail;
+                entry.OldValue = null;
+                entry.NewValue = null;
+                entry.ChangesJson = null;
+                entry.ActionDescription = GdprRedactedNotePlaceholder;
+                entry.ExtendedData = [];
+            }
+
+            var complianceAuditEntry = auditTrailEntryFactory.Create(new CreateAuditTrailEntryParameters
+            {
+                EntityType = "Customer",
+                EntityId = trackedCustomer.Id,
+                EntityReference = anonEmail,
+                Action = AuditAction.Deleted,
+                ActionDescription = $"Customer PII erased under GDPR. Reason: {RedactCustomerTokens(reason, originalEmail, originalFullName)}",
+                UserId = parameters.ActorUserId,
+                UserName = parameters.ActorUserName,
+                UserEmail = parameters.ActorUserEmail,
+                Source = "GdprErasure",
+                ExtendedData = new Dictionary<string, object>
+                {
+                    ["invoicesPreservedAndScrubbed"] = invoices.Count,
+                    ["addressesDeleted"] = addresses.Count,
+                    ["savedPaymentMethodsRevoked"] = savedMethodsRevoked,
+                    ["downloadLinksDeleted"] = downloadLinks.Count,
+                    ["outboundDeliveriesScrubbed"] = deliveries.Count,
+                    ["deleteLinkedMemberRequested"] = parameters.DeleteLinkedMember
+                }
+            });
+            db.AuditTrailEntries.Add(complianceAuditEntry);
+
+            await db.SaveChangesAsync(ct);
+
+            erasureResult = new CustomerErasureResultDto
+            {
+                CustomerId = trackedCustomer.Id,
+                AnonymizedEmail = anonEmail,
+                AnonymizedAtUtc = anonymizedAtUtc,
+                AnonymizedBy = trackedCustomer.AnonymizedBy,
+                InvoicesPreservedAndScrubbed = invoices.Count,
+                OrdersScrubbed = ordersScrubbed,
+                ShipmentsScrubbed = shipmentsScrubbed,
+                PaymentsScrubbed = paymentsScrubbed,
+                AddressesDeleted = addresses.Count,
+                SegmentMembershipsDeleted = segmentMembers.Count,
+                SavedPaymentMethodsRevoked = savedMethodsRevoked,
+                SavedPaymentMethodRevocationFailures = savedMethodRevocationFailures,
+                BasketsDeleted = customerBaskets.Count,
+                AbandonedCheckoutsScrubbed = abandonedCheckouts.Count,
+                DownloadLinksDeleted = downloadLinks.Count,
+                OutboundDeliveriesScrubbed = deliveries.Count,
+                ReturnsScrubbed = returns.Count,
+                SubscriptionsScrubbed = subscriptions.Count,
+                GiftCardsScrubbed = giftCards.Count,
+                EligibilityRulesUpdated = eligibilityRulesUpdated,
+                ExternalProcessorChecklist = externalChecklist,
+                Warnings = warnings
+            };
+
+            return true;
+        });
+
+        if (!txSucceeded || erasureResult == null)
+        {
+            return result;
+        }
+
+        scope.Complete();
+
+        // 3. Delete disk email attachment folders after DB transaction commits
+        var attachmentFoldersDeleted = 0;
+        if (emailAttachmentStorageService != null && deliveryIdsForAttachmentCleanup.Count > 0)
+        {
+            foreach (var deliveryId in deliveryIdsForAttachmentCleanup.Distinct())
+            {
+                try
+                {
+                    emailAttachmentStorageService.DeleteDeliveryAttachments(deliveryId);
+                    attachmentFoldersDeleted++;
+                }
+                catch (Exception ex)
+                {
+                    warnings.Add($"Failed to delete email attachments for delivery {deliveryId}: {ex.Message}");
+                    logger.LogWarning(ex, "Failed to delete email attachments for delivery {DeliveryId} during GDPR erasure", deliveryId);
+                }
+            }
+        }
+
+        erasureResult.AttachmentFoldersDeleted = attachmentFoldersDeleted;
+
+        // 4. Optional deletion of linked Umbraco Member account
+        if (parameters.DeleteLinkedMember && originalMemberKey.HasValue)
+        {
+            if (memberPrivacyService != null)
+            {
+                try
+                {
+                    erasureResult.LinkedMemberDeleted = await memberPrivacyService.DeleteMemberAsync(originalMemberKey.Value, ct);
+                }
+                catch (Exception ex)
+                {
+                    warnings.Add($"Customer PII was erased, but linked Umbraco Member {originalMemberKey.Value} could not be deleted: {ex.Message}");
+                    logger.LogWarning(ex, "Failed to delete linked Umbraco Member {MemberKey} during GDPR erasure", originalMemberKey.Value);
+                }
+            }
+            else
+            {
+                warnings.Add($"Linked Umbraco Member {originalMemberKey.Value} could not be deleted because member privacy service is unavailable.");
+            }
+        }
+
+        // 5. Publish ZERO-PII CustomerErasedNotification (NEVER CustomerSavedNotification or CustomerDeletedNotification!)
+        await notificationPublisher.PublishAsync(
+            new CustomerErasedNotification(
+                erasureResult.CustomerId,
+                erasureResult.AnonymizedAtUtc,
+                erasureResult.AnonymizedBy,
+                erasureResult.LinkedMemberDeleted,
+                erasureResult.InvoicesPreservedAndScrubbed),
+            ct);
+
+        result.ResultObject = erasureResult;
+        result.AddSuccessMessage("Customer PII erased and anonymized successfully.");
+
+        logger.LogInformation(
+            "GDPR erased customer {CustomerId} (InvoicesPreserved={Invoices}, DeliveriesScrubbed={Deliveries}, MemberDeleted={MemberDeleted})",
+            erasureResult.CustomerId,
+            erasureResult.InvoicesPreservedAndScrubbed,
+            erasureResult.OutboundDeliveriesScrubbed,
+            erasureResult.LinkedMemberDeleted);
+
+        return result;
+    }
+
+    private static string BuildAnonymizedEmail(Guid customerId) =>
+        $"anonymized-{customerId:N}@deleted.invalid";
+
+    private static bool IsActiveSubscriptionStatus(SubscriptionStatus status) =>
+        status is SubscriptionStatus.Active
+            or SubscriptionStatus.Trialing
+            or SubscriptionStatus.Paused
+            or SubscriptionStatus.PastDue;
+
+    private static void ScrubOwnedAddressInPlace(Address address, string? emailReplacement)
+    {
+        // Preserve Country, CountryCode, CountyState.Name, and CountyState.RegionCode for tax law compliance
+        address.Name = AnonymizedNamePlaceholder;
+        address.Company = null;
+        address.AddressOne = null;
+        address.AddressTwo = null;
+        address.TownCity = null;
+        address.PostalCode = null;
+        address.Phone = null;
+        address.Email = emailReplacement;
+    }
+
+    private Address BuildScrubbedJsonAddress(Address original)
+    {
+        var scrubbed = addressFactory.CreateAddress(
+            name: AnonymizedNamePlaceholder,
+            addressOne: null,
+            addressTwo: null,
+            townCity: null,
+            postalCode: null,
+            countryCode: original.CountryCode,
+            countyState: original.CountyState?.Name,
+            regionCode: original.CountyState?.RegionCode,
+            company: null,
+            phone: null,
+            email: null);
+        scrubbed.Country = original.Country;
+        return scrubbed;
+    }
+
+    private static string? RedactCustomerTokens(string? input, string originalEmail, string originalFullName)
+    {
+        if (string.IsNullOrEmpty(input))
+        {
+            return input;
+        }
+
+        var output = input;
+        if (!string.IsNullOrWhiteSpace(originalEmail))
+        {
+            output = output.Replace(originalEmail, RedactedPlaceholder, StringComparison.OrdinalIgnoreCase);
+        }
+
+        if (!string.IsNullOrWhiteSpace(originalFullName) && originalFullName.Length >= 3)
+        {
+            output = output.Replace(originalFullName, RedactedPlaceholder, StringComparison.OrdinalIgnoreCase);
+        }
+
+        return output;
+    }
+
+    private static void CollectInvoiceExternalSystems(
+        Invoice invoice,
+        List<ExternalProcessorChecklistItemDto> checklist,
+        HashSet<string> seenRefs)
+    {
+        if (invoice.ExtendedData == null || invoice.ExtendedData.Count == 0)
+        {
+            return;
+        }
+
+        string? taxProviderAlias = null;
+        string? taxTransactionId = null;
+
+        if (invoice.ExtendedData.TryGetValue("TaxProviderAlias", out var aliasObj))
+        {
+            taxProviderAlias = aliasObj?.UnwrapJsonElement()?.ToString();
+        }
+
+        if (invoice.ExtendedData.TryGetValue("TaxProviderTransactionId", out var txObj))
+        {
+            taxTransactionId = txObj?.UnwrapJsonElement()?.ToString();
+        }
+
+        if (!string.IsNullOrWhiteSpace(taxTransactionId))
+        {
+            AddExternalRef(
+                checklist,
+                seenRefs,
+                "Tax Provider",
+                string.IsNullOrWhiteSpace(taxProviderAlias) ? "ExternalTaxProvider" : taxProviderAlias,
+                taxTransactionId,
+                "Tax transaction archived by external tax provider for statutory tax reporting.");
+        }
+    }
+
+    private static void AddExternalRef(
+        List<ExternalProcessorChecklistItemDto> checklist,
+        HashSet<string> seenRefs,
+        string category,
+        string provider,
+        string externalReference,
+        string actionRequired)
+    {
+        var key = $"{category}|{provider}|{externalReference}";
+        if (seenRefs.Add(key))
+        {
+            checklist.Add(new ExternalProcessorChecklistItemDto
+            {
+                Category = category,
+                Provider = provider,
+                ExternalReference = externalReference,
+                ActionRequired = actionRequired
+            });
+        }
+    }
+
+    private static Dictionary<string, object?> SanitizeExtendedData(Dictionary<string, object>? extendedData)
+    {
+        Dictionary<string, object?> result = [];
+        if (extendedData == null)
+        {
+            return result;
+        }
+
+        foreach (var kvp in extendedData)
+        {
+            if (SensitiveExtendedDataSubstrings.Any(s => kvp.Key.Contains(s, StringComparison.OrdinalIgnoreCase)))
+            {
+                continue;
+            }
+
+            result[kvp.Key] = kvp.Value?.UnwrapJsonElement();
+        }
+
+        return result;
+    }
+
+    private static AddressDto MapAddressToDto(Address address) => new()
+    {
+        Name = address.Name,
+        Company = address.Company,
+        AddressOne = address.AddressOne,
+        AddressTwo = address.AddressTwo,
+        TownCity = address.TownCity,
+        CountyState = string.IsNullOrWhiteSpace(address.CountyState?.Name)
+            ? address.CountyState?.RegionCode
+            : address.CountyState?.Name,
+        RegionCode = address.CountyState?.RegionCode,
+        PostalCode = address.PostalCode,
+        Country = address.Country,
+        CountryCode = address.CountryCode,
+        Email = address.Email,
+        Phone = address.Phone
+    };
+}

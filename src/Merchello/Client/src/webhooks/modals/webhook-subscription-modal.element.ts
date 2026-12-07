@@ -15,6 +15,11 @@ import { modalLayoutStyles } from "@shared/styles/modal-layout.styles.js";
 
 const WEBHOOK_SUBSCRIPTION_FORM_ID = "MerchelloWebhookSubscriptionForm";
 
+interface HeaderEntry {
+  key: string;
+  value: string;
+}
+
 @customElement("merchello-webhook-subscription-modal")
 export class MerchelloWebhookSubscriptionModalElement extends UmbModalBaseElement<
   WebhookSubscriptionModalData,
@@ -28,8 +33,11 @@ export class MerchelloWebhookSubscriptionModalElement extends UmbModalBaseElemen
   @state() private _authHeaderValue = "";
   @state() private _timeoutSeconds = 30;
   @state() private _isActive = true;
+  @state() private _headers: HeaderEntry[] = [];
   @state() private _secret = "";
+  @state() private _createdSecret: string | null = null;
   @state() private _showSecret = false;
+  @state() private _secretCopied = false;
   @state() private _isRegenerating = false;
   @state() private _isSaving = false;
   @state() private _isPinging = false;
@@ -44,6 +52,31 @@ export class MerchelloWebhookSubscriptionModalElement extends UmbModalBaseElemen
 
   private get _topics(): WebhookTopicCategoryDto[] {
     return this.data?.topics ?? [];
+  }
+
+  private _needsAuthHeaderValue(): boolean {
+    if (
+      this._authType !== WebhookAuthType.ApiKey &&
+      this._authType !== WebhookAuthType.BearerToken &&
+      this._authType !== WebhookAuthType.BasicAuth
+    ) {
+      return false;
+    }
+
+    if (!this._isEditMode) {
+      return true;
+    }
+
+    const existing = this.data?.subscription;
+    if (!existing) {
+      return true;
+    }
+
+    if (existing.authType !== this._authType) {
+      return true;
+    }
+
+    return existing.hasAuthHeaderValue === false;
   }
 
   constructor() {
@@ -65,6 +98,10 @@ export class MerchelloWebhookSubscriptionModalElement extends UmbModalBaseElemen
       this._timeoutSeconds = sub.timeoutSeconds;
       this._isActive = sub.isActive;
       this._secret = sub.secret ?? "";
+      this._headers = Object.entries(sub.headers ?? {}).map(([key, value]) => ({
+        key,
+        value,
+      }));
     }
   }
 
@@ -76,46 +113,102 @@ export class MerchelloWebhookSubscriptionModalElement extends UmbModalBaseElemen
     }
 
     const errors: Record<string, string> = {};
+    const trimmedName = this._name.trim();
+    const trimmedUrl = this._targetUrl.trim();
 
-    if (!this._name.trim()) {
+    if (!trimmedName) {
       errors.name = "Name is required";
+    } else if (trimmedName.length > 200) {
+      errors.name = "Name must be 200 characters or fewer";
     }
 
     if (!this._topic) {
       errors.topic = "Topic is required";
     }
 
-    if (!this._targetUrl.trim()) {
+    if (!trimmedUrl) {
       errors.targetUrl = "Target URL is required";
     } else {
       try {
-        new URL(this._targetUrl);
+        const parsed = new URL(trimmedUrl);
+        if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+          errors.targetUrl = "Only HTTP and HTTPS URLs are allowed";
+        }
       } catch {
         errors.targetUrl = "Invalid URL format";
       }
     }
 
+    const requiresCredential = this._needsAuthHeaderValue();
+
     if (this._authType === WebhookAuthType.ApiKey) {
       if (!this._authHeaderName.trim()) {
         errors.authHeaderName = "Header name is required for API Key auth";
       }
-      if (!this._authHeaderValue.trim() && !this._isEditMode) {
+      if (requiresCredential && !this._authHeaderValue.trim()) {
         errors.authHeaderValue = "API key value is required";
       }
     }
 
     if (this._authType === WebhookAuthType.BearerToken || this._authType === WebhookAuthType.BasicAuth) {
-      if (!this._authHeaderValue.trim() && !this._isEditMode) {
-        errors.authHeaderValue = "Auth value is required";
+      if (requiresCredential && !this._authHeaderValue.trim()) {
+        errors.authHeaderValue =
+          this._authType === WebhookAuthType.BearerToken
+            ? "Bearer token is required"
+            : "Basic auth credentials are required";
       }
     }
 
-    if (this._timeoutSeconds < 1 || this._timeoutSeconds > 120) {
-      errors.timeoutSeconds = "Timeout must be between 1 and 120 seconds";
+    if (Number.isNaN(this._timeoutSeconds) || this._timeoutSeconds < 1 || this._timeoutSeconds > 300) {
+      errors.timeoutSeconds = "Timeout must be between 1 and 300 seconds";
+    }
+
+    const seenHeaders = new Set<string>();
+    for (const entry of this._headers) {
+      const key = entry.key.trim();
+      const value = entry.value;
+      if (!key && !value.trim()) {
+        continue;
+      }
+      if (!key) {
+        errors.headers = "Header name is required when a header value is entered";
+        break;
+      }
+      const lowerKey = key.toLowerCase();
+      if (seenHeaders.has(lowerKey)) {
+        errors.headers = `Duplicate custom header name: ${key}`;
+        break;
+      }
+      seenHeaders.add(lowerKey);
     }
 
     this._errors = errors;
     return Object.keys(errors).length === 0;
+  }
+
+  private _buildHeadersRecord(): Record<string, string> {
+    const record: Record<string, string> = {};
+    for (const entry of this._headers) {
+      const key = entry.key.trim();
+      if (key) {
+        record[key] = entry.value;
+      }
+    }
+    return record;
+  }
+
+  private _handleAddHeader(): void {
+    this._headers = [...this._headers, { key: "", value: "" }];
+  }
+
+  private _handleRemoveHeader(index: number): void {
+    this._headers = this._headers.filter((_, i) => i !== index);
+  }
+
+  private _handleHeaderChange(index: number, field: "key" | "value", value: string): void {
+    this._headers = this._headers.map((entry, i) =>
+      i === index ? { ...entry, [field]: value } : entry,
+    );
   }
 
   private async _handlePingUrl(): Promise<void> {
@@ -146,7 +239,8 @@ export class MerchelloWebhookSubscriptionModalElement extends UmbModalBaseElemen
     if (data?.success) {
       this._pingResult = { success: true, message: `Connected successfully (${data.durationMs}ms)` };
     } else {
-      this._pingResult = { success: false, message: data?.errorMessage ?? "Connection failed" };
+      const fallback = data?.statusCode ? `HTTP ${data.statusCode}` : "Connection failed";
+      this._pingResult = { success: false, message: data?.errorMessage ?? fallback };
     }
   }
 
@@ -190,6 +284,7 @@ export class MerchelloWebhookSubscriptionModalElement extends UmbModalBaseElemen
       if (data?.secret) {
         this._secret = data.secret;
         this._showSecret = true;
+        this._secretCopied = false;
       }
     } finally {
       if (this.isConnected) {
@@ -199,13 +294,19 @@ export class MerchelloWebhookSubscriptionModalElement extends UmbModalBaseElemen
   }
 
   private async _handleCopySecret(): Promise<void> {
-    if (!this._secret) return;
+    const activeSecret = this._createdSecret ?? this._secret;
+    if (!activeSecret) return;
     try {
       if (!navigator.clipboard?.writeText) {
         throw new Error("Clipboard unavailable");
       }
-      await navigator.clipboard.writeText(this._secret);
-      this._errors = { ...this._errors, general: "" };
+      await navigator.clipboard.writeText(activeSecret);
+      this._secretCopied = true;
+      if (this._errors.general) {
+        const remaining = { ...this._errors };
+        delete remaining.general;
+        this._errors = remaining;
+      }
     } catch {
       this._errors = {
         ...this._errors,
@@ -222,6 +323,8 @@ export class MerchelloWebhookSubscriptionModalElement extends UmbModalBaseElemen
     this._isSaving = true;
     this._errors = {};
 
+    const headers = this._buildHeadersRecord();
+
     if (this._isEditMode) {
       const subscriptionId = this.data?.subscription?.id;
       if (!subscriptionId) {
@@ -236,9 +339,10 @@ export class MerchelloWebhookSubscriptionModalElement extends UmbModalBaseElemen
         isActive: this._isActive,
         authType: this._authType,
         timeoutSeconds: this._timeoutSeconds,
+        headers,
       };
 
-      if (this._authHeaderName.trim()) {
+      if (this._authType === WebhookAuthType.ApiKey && this._authHeaderName.trim()) {
         updateData.authHeaderName = this._authHeaderName.trim();
       }
       if (this._authHeaderValue.trim()) {
@@ -266,16 +370,17 @@ export class MerchelloWebhookSubscriptionModalElement extends UmbModalBaseElemen
       targetUrl: this._targetUrl.trim(),
       authType: this._authType,
       timeoutSeconds: this._timeoutSeconds,
+      headers,
     };
 
-    if (this._authHeaderName.trim()) {
+    if (this._authType === WebhookAuthType.ApiKey && this._authHeaderName.trim()) {
       createData.authHeaderName = this._authHeaderName.trim();
     }
     if (this._authHeaderValue.trim()) {
       createData.authHeaderValue = this._authHeaderValue.trim();
     }
 
-    const { error } = await MerchelloApi.createWebhookSubscription(createData);
+    const { data, error } = await MerchelloApi.createWebhookSubscription(createData);
     if (!this.isConnected) return;
 
     this._isSaving = false;
@@ -286,10 +391,31 @@ export class MerchelloWebhookSubscriptionModalElement extends UmbModalBaseElemen
     }
 
     this.value = { saved: true };
+
+    const isHmac =
+      this._authType === WebhookAuthType.HmacSha256 ||
+      this._authType === WebhookAuthType.HmacSha512;
+
+    if (isHmac && data?.secret) {
+      this._createdSecret = data.secret;
+      this._showSecret = true;
+      this._secretCopied = false;
+      return;
+    }
+
+    this.modalContext?.submit();
+  }
+
+  private _handleDoneAfterCreate(): void {
+    this.value = { saved: true };
     this.modalContext?.submit();
   }
 
   private _handleCancel(): void {
+    if (this._createdSecret) {
+      this._handleDoneAfterCreate();
+      return;
+    }
     this.modalContext?.reject();
   }
 
@@ -318,6 +444,80 @@ export class MerchelloWebhookSubscriptionModalElement extends UmbModalBaseElemen
     }));
   }
 
+  private _renderCreatedSecretView(): unknown {
+    return html`
+      <umb-body-layout headline="Webhook Created">
+        <div id="main">
+          ${this._errors.general
+            ? html`
+                <div class="error-banner" role="alert">
+                  <uui-icon name="icon-alert"></uui-icon>
+                  <span>${this._errors.general}</span>
+                </div>
+              `
+            : nothing}
+
+          <uui-box headline="Copy Your Signing Secret">
+            <div class="created-secret-content">
+              <div class="success-banner" role="status">
+                <uui-icon name="icon-check"></uui-icon>
+                <span>Webhook subscription "${this._name.trim()}" was created.</span>
+              </div>
+
+              <p class="secret-notice">
+                Store this signing secret securely in your webhook consumer now. For security, it will
+                <strong>not</strong> be shown again once you close this dialog (you can regenerate a new secret at any time).
+              </p>
+
+              <uui-form-layout-item>
+                <uui-label slot="label">HMAC Signing Secret</uui-label>
+                <div class="inline-input-actions">
+                  <uui-input
+                    type=${this._showSecret ? "text" : "password"}
+                    .value=${this._createdSecret ?? ""}
+                    readonly
+                    label="Generated HMAC signing secret">
+                  </uui-input>
+                  <uui-button
+                    type="button"
+                    look="secondary"
+                    compact
+                    label=${this._showSecret ? "Hide" : "Show"}
+                    @click=${() => (this._showSecret = !this._showSecret)}>
+                    <uui-icon name=${this._showSecret ? "icon-eye" : "icon-eye-slash"}></uui-icon>
+                  </uui-button>
+                  <uui-button
+                    type="button"
+                    look="primary"
+                    color="positive"
+                    compact
+                    label="Copy secret"
+                    @click=${this._handleCopySecret}>
+                    <uui-icon name="icon-documents"></uui-icon>
+                    ${this._secretCopied ? "Copied" : "Copy"}
+                  </uui-button>
+                </div>
+                ${this._secretCopied
+                  ? html`<span class="success-message" role="status">Signing secret copied to clipboard.</span>`
+                  : nothing}
+              </uui-form-layout-item>
+            </div>
+          </uui-box>
+        </div>
+
+        <uui-button
+          slot="actions"
+          type="button"
+          label="Done"
+          look="primary"
+          color="positive"
+          @click=${this._handleDoneAfterCreate}>
+          Done
+        </uui-button>
+      </umb-body-layout>
+    `;
+  }
+
   private _renderAuthFields(): unknown {
     if (this._authType === WebhookAuthType.HmacSha256 || this._authType === WebhookAuthType.HmacSha512) {
       if (!this._isEditMode) {
@@ -326,7 +526,7 @@ export class MerchelloWebhookSubscriptionModalElement extends UmbModalBaseElemen
             <uui-label slot="label">HMAC Secret</uui-label>
             <div class="info-box">
               <uui-icon name="icon-lock"></uui-icon>
-              <span>An HMAC secret will be generated automatically when you save.</span>
+              <span>An HMAC secret will be generated automatically and shown once when you save.</span>
             </div>
             <span class="hint">Use this secret to verify webhook signatures in your receiver.</span>
           </uui-form-layout-item>
@@ -373,6 +573,9 @@ export class MerchelloWebhookSubscriptionModalElement extends UmbModalBaseElemen
               <uui-icon name="icon-refresh"></uui-icon>
             </uui-button>
           </div>
+          ${this._secretCopied
+            ? html`<span class="success-message" role="status">Signing secret copied to clipboard.</span>`
+            : nothing}
           <span class="hint">
             ${hasSecret
               ? "Copy this secret now. It will not be shown again once you close this dialog."
@@ -381,6 +584,8 @@ export class MerchelloWebhookSubscriptionModalElement extends UmbModalBaseElemen
         </uui-form-layout-item>
       `;
     }
+
+    const requiresCredential = this._needsAuthHeaderValue();
 
     if (this._authType === WebhookAuthType.ApiKey) {
       return html`
@@ -391,6 +596,7 @@ export class MerchelloWebhookSubscriptionModalElement extends UmbModalBaseElemen
             name="authHeaderName"
             .value=${this._authHeaderName}
             @input=${(e: Event) => (this._authHeaderName = (e.target as HTMLInputElement).value)}
+            maxlength="100"
             placeholder="e.g., X-API-Key"
             required
             label="Header name">
@@ -398,15 +604,15 @@ export class MerchelloWebhookSubscriptionModalElement extends UmbModalBaseElemen
           ${this._errors.authHeaderName ? html`<span class="error" role="alert">${this._errors.authHeaderName}</span>` : nothing}
         </uui-form-layout-item>
         <uui-form-layout-item>
-          <uui-label slot="label" for="auth-header-value" ?required=${!this._isEditMode}>API Key</uui-label>
+          <uui-label slot="label" for="auth-header-value" ?required=${requiresCredential}>API Key</uui-label>
           <uui-input
             id="auth-header-value"
             name="authHeaderValue"
             type="password"
             .value=${this._authHeaderValue}
             @input=${(e: Event) => (this._authHeaderValue = (e.target as HTMLInputElement).value)}
-            placeholder=${this._isEditMode ? "Leave blank to keep existing" : "Enter API key"}
-            ?required=${!this._isEditMode}
+            placeholder=${requiresCredential ? "Enter API key" : "Leave blank to keep existing"}
+            ?required=${requiresCredential}
             label="API key">
           </uui-input>
           ${this._errors.authHeaderValue ? html`<span class="error" role="alert">${this._errors.authHeaderValue}</span>` : nothing}
@@ -417,15 +623,15 @@ export class MerchelloWebhookSubscriptionModalElement extends UmbModalBaseElemen
     if (this._authType === WebhookAuthType.BearerToken) {
       return html`
         <uui-form-layout-item>
-          <uui-label slot="label" for="auth-header-value" ?required=${!this._isEditMode}>Bearer Token</uui-label>
+          <uui-label slot="label" for="auth-header-value" ?required=${requiresCredential}>Bearer Token</uui-label>
           <uui-input
             id="auth-header-value"
             name="authHeaderValue"
             type="password"
             .value=${this._authHeaderValue}
             @input=${(e: Event) => (this._authHeaderValue = (e.target as HTMLInputElement).value)}
-            placeholder=${this._isEditMode ? "Leave blank to keep existing" : "Enter bearer token"}
-            ?required=${!this._isEditMode}
+            placeholder=${requiresCredential ? "Enter bearer token" : "Leave blank to keep existing"}
+            ?required=${requiresCredential}
             label="Bearer token">
           </uui-input>
           <span class="hint">Requests include: Authorization: Bearer &lt;token&gt;.</span>
@@ -437,15 +643,15 @@ export class MerchelloWebhookSubscriptionModalElement extends UmbModalBaseElemen
     if (this._authType === WebhookAuthType.BasicAuth) {
       return html`
         <uui-form-layout-item>
-          <uui-label slot="label" for="auth-header-value" ?required=${!this._isEditMode}>Credentials</uui-label>
+          <uui-label slot="label" for="auth-header-value" ?required=${requiresCredential}>Credentials</uui-label>
           <uui-input
             id="auth-header-value"
             name="authHeaderValue"
             type="password"
             .value=${this._authHeaderValue}
             @input=${(e: Event) => (this._authHeaderValue = (e.target as HTMLInputElement).value)}
-            placeholder=${this._isEditMode ? "Leave blank to keep existing" : "username:password"}
-            ?required=${!this._isEditMode}
+            placeholder=${requiresCredential ? "username:password" : "Leave blank to keep existing"}
+            ?required=${requiresCredential}
             label="Basic auth credentials">
           </uui-input>
           <span class="hint">Use username:password. Merchello sends the base64 encoded value.</span>
@@ -457,7 +663,63 @@ export class MerchelloWebhookSubscriptionModalElement extends UmbModalBaseElemen
     return nothing;
   }
 
+  private _renderCustomHeaders(): unknown {
+    return html`
+      <uui-form-layout-item>
+        <uui-label slot="label">Custom Headers</uui-label>
+        <div class="headers-editor">
+          ${this._headers.map(
+            (entry, index) => html`
+              <div class="header-row">
+                <uui-input
+                  placeholder="Header name (e.g., X-Source)"
+                  .value=${entry.key}
+                  @input=${(e: Event) =>
+                    this._handleHeaderChange(index, "key", (e.target as HTMLInputElement).value)}
+                  label=${`Custom header ${index + 1} name`}>
+                </uui-input>
+                <uui-input
+                  placeholder="Header value"
+                  .value=${entry.value}
+                  @input=${(e: Event) =>
+                    this._handleHeaderChange(index, "value", (e.target as HTMLInputElement).value)}
+                  label=${`Custom header ${index + 1} value`}>
+                </uui-input>
+                <uui-button
+                  type="button"
+                  look="secondary"
+                  color="danger"
+                  compact
+                  label=${`Remove header ${index + 1}`}
+                  @click=${() => this._handleRemoveHeader(index)}>
+                  <uui-icon name="icon-trash"></uui-icon>
+                </uui-button>
+              </div>
+            `,
+          )}
+          <div>
+            <uui-button
+              type="button"
+              look="placeholder"
+              compact
+              label="Add Header"
+              @click=${this._handleAddHeader}>
+              <uui-icon name="icon-add"></uui-icon>
+              Add Header
+            </uui-button>
+          </div>
+        </div>
+        <span class="hint">Optional HTTP headers included with each delivery (values are encrypted at rest). Reserved X-Merchello-* headers cannot be overridden.</span>
+        ${this._errors.headers ? html`<span class="error" role="alert">${this._errors.headers}</span>` : nothing}
+      </uui-form-layout-item>
+    `;
+  }
+
   override render() {
+    if (this._createdSecret) {
+      return this._renderCreatedSecretView();
+    }
+
     const headline = this._isEditMode ? "Edit Webhook" : "Add Webhook";
     const saveLabel = this._isEditMode ? "Save Changes" : "Create Webhook";
     const savingLabel = this._isEditMode ? "Saving..." : "Creating...";
@@ -484,7 +746,7 @@ export class MerchelloWebhookSubscriptionModalElement extends UmbModalBaseElemen
                     name="webhookName"
                     .value=${this._name}
                     @input=${(e: Event) => (this._name = (e.target as HTMLInputElement).value)}
-                    maxlength="255"
+                    maxlength="200"
                     required
                     placeholder="e.g., Order notifications"
                     label="Webhook name">
@@ -539,7 +801,7 @@ export class MerchelloWebhookSubscriptionModalElement extends UmbModalBaseElemen
                         </span>
                       `
                     : nothing}
-                  <span class="hint">Use an HTTPS endpoint that accepts JSON POST requests.</span>
+                  <span class="hint">Use a public HTTPS endpoint that accepts JSON POST requests (redirects are not followed).</span>
                   ${this._errors.targetUrl ? html`<span class="error" role="alert">${this._errors.targetUrl}</span>` : nothing}
                 </uui-form-layout-item>
 
@@ -548,13 +810,18 @@ export class MerchelloWebhookSubscriptionModalElement extends UmbModalBaseElemen
                   <uui-select
                     id="auth-type"
                     .options=${this._getAuthTypeSelectOptions()}
-                    @change=${(e: Event) => (this._authType = Number((e.target as HTMLSelectElement).value))}
+                    @change=${(e: Event) => {
+                      this._authType = Number((e.target as HTMLSelectElement).value);
+                      this._authHeaderValue = "";
+                    }}
                     label="Authentication type">
                   </uui-select>
                   <span class="hint">How Merchello authenticates requests sent to your endpoint.</span>
                 </uui-form-layout-item>
 
                 ${this._renderAuthFields()}
+
+                ${this._renderCustomHeaders()}
 
                 <uui-form-layout-item>
                   <uui-label slot="label" for="timeout">Timeout (seconds)</uui-label>
@@ -565,11 +832,11 @@ export class MerchelloWebhookSubscriptionModalElement extends UmbModalBaseElemen
                     .value=${String(this._timeoutSeconds)}
                     @input=${(e: Event) => (this._timeoutSeconds = Number((e.target as HTMLInputElement).value))}
                     min="1"
-                    max="120"
+                    max="300"
                     required
                     label="Timeout seconds">
                   </uui-input>
-                  <span class="hint">Maximum response wait time before a delivery is treated as failed.</span>
+                  <span class="hint">Maximum response wait time (1-300 seconds) before a delivery is treated as failed.</span>
                   ${this._errors.timeoutSeconds
                     ? html`<span class="error" role="alert">${this._errors.timeoutSeconds}</span>`
                     : nothing}
@@ -646,6 +913,41 @@ export class MerchelloWebhookSubscriptionModalElement extends UmbModalBaseElemen
       flex: 1;
     }
 
+    .headers-editor {
+      display: flex;
+      flex-direction: column;
+      gap: var(--uui-size-space-2);
+    }
+
+    .header-row {
+      display: grid;
+      grid-template-columns: 1fr 1fr auto;
+      gap: var(--uui-size-space-2);
+      align-items: center;
+    }
+
+    .created-secret-content {
+      display: flex;
+      flex-direction: column;
+      gap: var(--uui-size-space-4);
+    }
+
+    .secret-notice {
+      margin: 0;
+      line-height: 1.5;
+      color: var(--uui-color-text);
+    }
+
+    .success-banner {
+      display: flex;
+      align-items: center;
+      gap: var(--uui-size-space-2);
+      padding: var(--uui-size-space-3);
+      background: var(--uui-color-positive-standalone);
+      color: var(--uui-color-positive-contrast);
+      border-radius: var(--uui-border-radius);
+    }
+
     .hint {
       display: block;
       margin-top: var(--uui-size-space-1);
@@ -695,6 +997,10 @@ export class MerchelloWebhookSubscriptionModalElement extends UmbModalBaseElemen
       .inline-input-actions uui-button {
         width: 100%;
       }
+
+      .header-row {
+        grid-template-columns: 1fr;
+      }
     }
   `,
   ];
@@ -707,5 +1013,3 @@ declare global {
     "merchello-webhook-subscription-modal": MerchelloWebhookSubscriptionModalElement;
   }
 }
-
-

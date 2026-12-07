@@ -101,6 +101,42 @@ public class Payment
     public bool PaymentSuccess { get; set; }
 
     /// <summary>
+    /// Capture lifecycle status for auth-and-capture flows.
+    /// Defaults to Captured for standard immediate-capture payments.
+    /// </summary>
+    public PaymentCaptureStatus CaptureStatus { get; set; } = PaymentCaptureStatus.Captured;
+
+    /// <summary>
+    /// Original authorized amount before capture (preserved for partial capture auditing).
+    /// </summary>
+    public decimal? AuthorizedAmount { get; set; }
+
+    /// <summary>
+    /// UTC timestamp when an authorized payment was captured.
+    /// </summary>
+    public DateTime? DateCapturedUtc { get; set; }
+
+    /// <summary>
+    /// Whether this payment currently has an active dispute/chargeback.
+    /// </summary>
+    public bool IsDisputed { get; set; }
+
+    /// <summary>
+    /// Current or final dispute status reported by the payment provider (e.g., "open", "won", "lost").
+    /// </summary>
+    public string? DisputeStatus { get; set; }
+
+    /// <summary>
+    /// Reason reported by the payment provider for a dispute/chargeback.
+    /// </summary>
+    public string? DisputeReason { get; set; }
+
+    /// <summary>
+    /// UTC timestamp when the dispute was opened or last updated.
+    /// </summary>
+    public DateTime? DateDisputedUtc { get; set; }
+
+    /// <summary>
     /// Reason for refund (if PaymentType is Refund/PartialRefund)
     /// </summary>
     public string? RefundReason { get; set; }

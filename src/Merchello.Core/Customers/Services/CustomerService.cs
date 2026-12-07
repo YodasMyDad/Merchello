@@ -1,3 +1,4 @@
+using System.Net.Mail;
 using System.Text.Json;
 using Merchello.Core.Customers.Dtos;
 using Merchello.Core.Customers.Factories;
@@ -10,10 +11,12 @@ using Merchello.Core.Locality.Models;
 using Merchello.Core.Notifications;
 using Merchello.Core.Notifications.CustomerNotifications;
 using Merchello.Core.Notifications.Interfaces;
+using Merchello.Core.Payments.Services.Interfaces;
 using Merchello.Core.Shared.Extensions;
 using Merchello.Core.Shared.Models;
 using Merchello.Core.Shared.Models.Enums;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Umbraco.Cms.Persistence.EFCore.Scoping;
 
@@ -26,7 +29,8 @@ public class CustomerService(
     IEFCoreScopeProvider<MerchelloDbContext> efCoreScopeProvider,
     CustomerFactory customerFactory,
     IMerchelloNotificationPublisher notificationPublisher,
-    ILogger<CustomerService> logger) : ICustomerService
+    ILogger<CustomerService> logger,
+    IServiceProvider? serviceProvider = null) : ICustomerService
 {
     private const int SqlInClauseChunkSize = 500;
 
@@ -96,6 +100,24 @@ public class CustomerService(
     public async Task<CrudResult<Customer>> CreateAsync(CreateCustomerParameters parameters, CancellationToken ct = default)
     {
         var result = new CrudResult<Customer>();
+
+        if (string.IsNullOrWhiteSpace(parameters.Email) || !IsValidEmail(parameters.Email.Trim()))
+        {
+            result.AddErrorMessage("A valid email address is required");
+            return result;
+        }
+
+        if (parameters.PaymentTermsDays.HasValue && (parameters.PaymentTermsDays.Value < 1 || parameters.PaymentTermsDays.Value > 365))
+        {
+            result.AddErrorMessage("Payment terms days must be between 1 and 365");
+            return result;
+        }
+
+        if (parameters.CreditLimit.HasValue && parameters.CreditLimit.Value < 0)
+        {
+            result.AddErrorMessage("Credit limit cannot be negative");
+            return result;
+        }
 
         // Create customer object
         var newCustomer = customerFactory.Create(parameters);
@@ -283,6 +305,12 @@ public class CustomerService(
             return result;
         }
 
+        if (existing.IsAnonymized)
+        {
+            result.AddErrorMessage("Cannot update an anonymized customer");
+            return result;
+        }
+
         // Apply requested updates onto the candidate customer before publishing "Before" notification
         // so handlers inspect the proposed state and their modifications are preserved when saving.
         if (!string.IsNullOrWhiteSpace(parameters.Email))
@@ -295,6 +323,16 @@ public class CustomerService(
         if (parameters.Phone != null) existing.Phone = string.IsNullOrWhiteSpace(parameters.Phone) ? null : parameters.Phone.Trim();
         if (parameters.Notes != null) existing.Notes = string.IsNullOrWhiteSpace(parameters.Notes) ? null : parameters.Notes.Trim();
         if (parameters.TaxExempt.HasValue) existing.TaxExempt = parameters.TaxExempt.Value;
+        if (parameters.ClearTaxExemptionNumber)
+        {
+            existing.TaxExemptionNumber = null;
+        }
+        else if (parameters.TaxExemptionNumber != null)
+        {
+            existing.TaxExemptionNumber = string.IsNullOrWhiteSpace(parameters.TaxExemptionNumber)
+                ? null
+                : parameters.TaxExemptionNumber.Trim();
+        }
         if (parameters.IsFlagged.HasValue) existing.IsFlagged = parameters.IsFlagged.Value;
         if (parameters.AcceptsMarketing.HasValue) existing.AcceptsMarketing = parameters.AcceptsMarketing.Value;
 
@@ -386,6 +424,7 @@ public class CustomerService(
                 toUpdate.Phone = existing.Phone;
                 toUpdate.Notes = existing.Notes;
                 toUpdate.TaxExempt = existing.TaxExempt;
+                toUpdate.TaxExemptionNumber = existing.TaxExemptionNumber;
                 toUpdate.IsFlagged = existing.IsFlagged;
                 toUpdate.AcceptsMarketing = existing.AcceptsMarketing;
                 toUpdate.MemberKey = existing.MemberKey;
@@ -425,21 +464,30 @@ public class CustomerService(
     {
         var result = new CrudResult<bool>();
 
-        // First, fetch the customer and check for linked invoices
+        // First, fetch the customer and check financial/legal ledger blockers
         Customer? customer;
-        bool hasInvoices;
+        List<string> blockers;
+        List<Guid> savedPaymentMethodIds;
         using (var readScope = efCoreScopeProvider.CreateScope())
         {
-            (customer, hasInvoices) = await readScope.ExecuteWithContextAsync(async db =>
+            (customer, blockers, savedPaymentMethodIds) = await readScope.ExecuteWithContextAsync(async db =>
             {
                 var found = await db.Customers.AsNoTracking().FirstOrDefaultAsync(c => c.Id == customerId, ct);
                 if (found == null)
                 {
-                    return ((Customer?)null, false);
+                    return ((Customer?)null, new List<string>(), new List<Guid>());
                 }
 
-                var linked = await db.Invoices.AnyAsync(i => i.CustomerId == customerId, ct);
-                return (found, linked);
+                var foundBlockers = await GetDeleteBlockersAsync(db, customerId, ct);
+                var methodIds = foundBlockers.Count == 0
+                    ? await db.SavedPaymentMethods
+                        .AsNoTracking()
+                        .Where(m => m.CustomerId == customerId)
+                        .Select(m => m.Id)
+                        .ToListAsync(ct)
+                    : [];
+
+                return (found, foundBlockers, methodIds);
             });
             readScope.Complete();
         }
@@ -450,9 +498,10 @@ public class CustomerService(
             return result;
         }
 
-        if (hasInvoices)
+        if (blockers.Count > 0)
         {
-            result.AddErrorMessage("Cannot delete customer because they have existing invoices");
+            result.AddErrorMessage(
+                $"Cannot delete customer because they have existing {string.Join(", ", blockers)}. Use GDPR Erasure / Anonymization instead.");
             return result;
         }
 
@@ -462,6 +511,27 @@ public class CustomerService(
         {
             result.AddErrorMessage(deletingNotification.CancelReason ?? "Customer deletion cancelled");
             return result;
+        }
+
+        // Revoke vaulted payment methods at providers BEFORE deleting the customer row
+        // (resolved lazily from IServiceProvider to avoid circular DI with SavedPaymentMethodService -> ICustomerService)
+        var savedPaymentMethodService = savedPaymentMethodIds.Count > 0
+            ? serviceProvider?.GetService<ISavedPaymentMethodService>()
+            : null;
+        if (savedPaymentMethodService != null && savedPaymentMethodIds.Count > 0)
+        {
+            foreach (var methodId in savedPaymentMethodIds)
+            {
+                var revokeResult = await savedPaymentMethodService.DeleteAsync(methodId, ct);
+                if (!revokeResult.Success)
+                {
+                    logger.LogWarning(
+                        "Failed to revoke saved payment method {MethodId} while deleting customer {CustomerId}: {Errors}",
+                        methodId,
+                        customerId,
+                        string.Join("; ", revokeResult.Messages.Select(m => m.Message)));
+                }
+            }
         }
 
         // Capture customer for after-notification (before deletion)
@@ -476,10 +546,113 @@ public class CustomerService(
                 var toDelete = await db.Customers.FirstOrDefaultAsync(c => c.Id == customerId, ct);
                 if (toDelete == null) return false;
 
-                if (await db.Invoices.AnyAsync(i => i.CustomerId == customerId, ct))
+                var txBlockers = await GetDeleteBlockersAsync(db, customerId, ct);
+                if (txBlockers.Count > 0)
                 {
-                    result.AddErrorMessage("Cannot delete customer because they have existing invoices");
+                    result.AddErrorMessage(
+                        $"Cannot delete customer because they have existing {string.Join(", ", txBlockers)}. Use GDPR Erasure / Anonymization instead.");
                     return false;
+                }
+
+                // Clean up all unenforced customer references so zero orphan rows remain
+                var segmentMembers = await db.CustomerSegmentMembers
+                    .Where(m => m.CustomerId == customerId)
+                    .ToListAsync(ct);
+                if (segmentMembers.Count > 0)
+                {
+                    db.CustomerSegmentMembers.RemoveRange(segmentMembers);
+                }
+
+                var baskets = await db.Baskets
+                    .Where(b => b.CustomerId == customerId)
+                    .ToListAsync(ct);
+                var basketIds = baskets.Select(b => b.Id).ToList();
+
+                var abandonedCheckouts = await db.AbandonedCheckouts
+                    .Where(a => a.CustomerId == customerId ||
+                                (a.BasketId.HasValue && basketIds.Contains(a.BasketId.Value)))
+                    .ToListAsync(ct);
+                if (abandonedCheckouts.Count > 0)
+                {
+                    foreach (var abandoned in abandonedCheckouts)
+                    {
+                        abandoned.BasketId = null;
+                    }
+
+                    db.AbandonedCheckouts.RemoveRange(abandonedCheckouts);
+                }
+
+                if (baskets.Count > 0)
+                {
+                    db.Baskets.RemoveRange(baskets);
+                }
+
+                var downloadLinks = await db.DownloadLinks
+                    .Where(dl => dl.CustomerId == customerId)
+                    .ToListAsync(ct);
+                if (downloadLinks.Count > 0)
+                {
+                    db.DownloadLinks.RemoveRange(downloadLinks);
+                }
+
+                var discountUsages = await db.DiscountUsages
+                    .Where(du => du.CustomerId == customerId)
+                    .ToListAsync(ct);
+                foreach (var usage in discountUsages)
+                {
+                    usage.CustomerId = null;
+                }
+
+                var upsellEvents = await db.UpsellEvents
+                    .Where(ue => ue.CustomerId == customerId)
+                    .ToListAsync(ct);
+                foreach (var upsellEvent in upsellEvents)
+                {
+                    upsellEvent.CustomerId = null;
+                    upsellEvent.BasketId = null;
+                }
+
+                // Detach zero-balance gift card references
+                var zeroBalanceGiftCards = await db.GiftCards
+                    .Where(gc => gc.PurchasedByCustomerId == customerId || gc.IssuedToCustomerId == customerId)
+                    .ToListAsync(ct);
+                foreach (var giftCard in zeroBalanceGiftCards)
+                {
+                    if (giftCard.PurchasedByCustomerId == customerId)
+                    {
+                        giftCard.PurchasedByCustomerId = null;
+                    }
+
+                    if (giftCard.IssuedToCustomerId == customerId)
+                    {
+                        giftCard.IssuedToCustomerId = null;
+                    }
+                }
+
+                var dataSyncRecords = await db.DataSyncRunRecords
+                    .Where(r => r.EntityKind == "Customer" && r.EntityId == customerId)
+                    .ToListAsync(ct);
+                if (dataSyncRecords.Count > 0)
+                {
+                    db.DataSyncRunRecords.RemoveRange(dataSyncRecords);
+                }
+
+                await CustomerEligibilityRuleHelper.RemoveCustomerFromEligibilityRulesAsync(db, customerId, ct);
+
+                var remainingMethods = await db.SavedPaymentMethods
+                    .Where(m => m.CustomerId == customerId)
+                    .ToListAsync(ct);
+                if (remainingMethods.Count > 0)
+                {
+                    db.SavedPaymentMethods.RemoveRange(remainingMethods);
+                }
+
+                var addresses = await db.CustomerAddresses
+                    .Where(a => a.CustomerId == customerId)
+                    .ToListAsync(ct);
+                if (addresses.Count > 0)
+                {
+                    db.CustomerAddresses.RemoveRange(addresses);
                 }
 
                 db.Customers.Remove(toDelete);
@@ -492,7 +665,7 @@ public class CustomerService(
         catch (DbUpdateException ex) when (IsForeignKeyViolation(ex))
         {
             logger.LogWarning(ex, "Cannot delete customer {CustomerId} due to foreign key constraint", customerId);
-            result.AddErrorMessage("Cannot delete customer because they have existing invoices or related records");
+            result.AddErrorMessage("Cannot delete customer because they have existing invoices or related records. Use GDPR Erasure / Anonymization instead.");
             return result;
         }
 
@@ -520,7 +693,7 @@ public class CustomerService(
         using var scope = efCoreScopeProvider.CreateScope();
         var result = await scope.ExecuteWithContextAsync(async db =>
         {
-            var query = db.Customers.AsNoTracking();
+            var query = db.Customers.AsNoTracking().Where(c => !c.IsAnonymized);
 
             query = ApplySearchFilter(query, searchTerm);
 
@@ -547,6 +720,10 @@ public class CustomerService(
         var result = await scope.ExecuteWithContextAsync(async db =>
         {
             var query = db.Customers.AsNoTracking();
+            if (!parameters.IncludeAnonymized)
+            {
+                query = query.Where(c => !c.IsAnonymized);
+            }
 
             // Apply search filter
             query = ApplySearchFilter(query, parameters.Search);
@@ -601,7 +778,7 @@ public class CustomerService(
     {
         using var scope = efCoreScopeProvider.CreateScope();
         var count = await scope.ExecuteWithContextAsync(async db =>
-            await db.Customers.CountAsync(ct));
+            await db.Customers.CountAsync(c => !c.IsAnonymized, ct));
         scope.Complete();
         return count;
     }
@@ -793,7 +970,7 @@ public class CustomerService(
             var seenEmails = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
             // First, search registered Customers table for best matches
-            var customerQuery = db.Customers.AsNoTracking();
+            var customerQuery = db.Customers.AsNoTracking().Where(c => !c.IsAnonymized);
 
             var isUnifiedSearch = !string.IsNullOrEmpty(searchEmail) &&
                                   !string.IsNullOrEmpty(searchName) &&
@@ -928,10 +1105,11 @@ public class CustomerService(
                     .Take(100) // Limit to prevent scanning too many records
                     .ToListAsync(ct);
 
-                // Group by billing email to get unique customers (skip already-found registered customers)
+                // Group by billing email to get unique customers (skip already-found registered customers and anonymized placeholders)
                 var remainingLimit = limit - customers.Count;
                 var customerGroups = invoices
                     .Where(i => !string.IsNullOrWhiteSpace(i.BillingAddress.Email) &&
+                                !i.BillingAddress.Email!.EndsWith("@deleted.invalid", StringComparison.OrdinalIgnoreCase) &&
                                 !seenEmails.Contains(i.BillingAddress.Email!))
                     .GroupBy(i => i.BillingAddress.Email!.ToLowerInvariant())
                     .Take(remainingLimit);
@@ -998,6 +1176,7 @@ public class CustomerService(
             Phone = customer.Phone,
             Notes = customer.Notes,
             TaxExempt = customer.TaxExempt,
+            TaxExemptionNumber = customer.TaxExemptionNumber,
             MemberKey = customer.MemberKey,
             DateCreated = customer.DateCreated,
             OrderCount = orderCount,
@@ -1006,8 +1185,56 @@ public class CustomerService(
             AcceptsMarketing = customer.AcceptsMarketing,
             HasAccountTerms = customer.HasAccountTerms,
             PaymentTermsDays = customer.PaymentTermsDays,
-            CreditLimit = customer.CreditLimit
+            CreditLimit = customer.CreditLimit,
+            IsAnonymized = customer.IsAnonymized,
+            DateAnonymizedUtc = customer.DateAnonymizedUtc
         };
+    }
+
+    private static async Task<List<string>> GetDeleteBlockersAsync(
+        MerchelloDbContext db,
+        Guid customerId,
+        CancellationToken ct)
+    {
+        List<string> blockers = [];
+
+        if (await db.Invoices.AnyAsync(i => i.CustomerId == customerId, ct))
+        {
+            blockers.Add("invoices");
+        }
+
+        if (await db.Subscriptions.AnyAsync(s => s.CustomerId == customerId, ct))
+        {
+            blockers.Add("subscriptions");
+        }
+
+        if (await db.Returns.AnyAsync(r => r.CustomerId == customerId, ct))
+        {
+            blockers.Add("returns");
+        }
+
+        if (await db.GiftCards.AnyAsync(
+            gc => (gc.PurchasedByCustomerId == customerId || gc.IssuedToCustomerId == customerId) &&
+                  gc.CurrentBalance > 0m,
+            ct))
+        {
+            blockers.Add("active gift cards with remaining balance");
+        }
+
+        return blockers;
+    }
+
+    private static bool IsValidEmail(string email)
+    {
+        try
+        {
+            var address = new MailAddress(email);
+            return string.Equals(address.Address, email, StringComparison.OrdinalIgnoreCase);
+        }
+        catch (FormatException)
+        {
+            return false;
+        }
     }
 
     private static AddressDto MapAddressToDto(Address address)

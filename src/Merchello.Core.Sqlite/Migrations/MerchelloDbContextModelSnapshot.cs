@@ -413,16 +413,39 @@ namespace Merchello.Core.Sqlite.Migrations
                         .HasPrecision(18, 4)
                         .HasColumnType("TEXT");
 
+                    b.Property<decimal?>("AuthorizedAmount")
+                        .HasPrecision(18, 4)
+                        .HasColumnType("TEXT");
+
+                    b.Property<int>("CaptureStatus")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("INTEGER")
+                        .HasDefaultValue(0);
+
                     b.Property<string>("CurrencyCode")
                         .IsRequired()
                         .HasMaxLength(3)
                         .HasColumnType("TEXT");
 
+                    b.Property<DateTime?>("DateCapturedUtc")
+                        .HasColumnType("TEXT");
+
                     b.Property<DateTime>("DateCreated")
+                        .HasColumnType("TEXT");
+
+                    b.Property<DateTime?>("DateDisputedUtc")
                         .HasColumnType("TEXT");
 
                     b.Property<string>("Description")
                         .HasMaxLength(1000)
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("DisputeReason")
+                        .HasMaxLength(500)
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("DisputeStatus")
+                        .HasMaxLength(100)
                         .HasColumnType("TEXT");
 
                     b.Property<string>("FraudResponse")
@@ -435,6 +458,11 @@ namespace Merchello.Core.Sqlite.Migrations
 
                     b.Property<Guid>("InvoiceId")
                         .HasColumnType("TEXT");
+
+                    b.Property<bool>("IsDisputed")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("INTEGER")
+                        .HasDefaultValue(false);
 
                     b.Property<Guid?>("ParentPaymentId")
                         .HasColumnType("TEXT");
@@ -882,6 +910,9 @@ namespace Merchello.Core.Sqlite.Migrations
 
                     b.HasKey("Id");
 
+                    b.HasIndex("CustomerId")
+                        .HasFilter("[CustomerId] IS NOT NULL");
+
                     b.ToTable("merchelloBaskets", (string)null);
                 });
 
@@ -894,8 +925,15 @@ namespace Merchello.Core.Sqlite.Migrations
                     b.Property<bool>("AcceptsMarketing")
                         .HasColumnType("INTEGER");
 
+                    b.Property<string>("AnonymizedBy")
+                        .HasMaxLength(255)
+                        .HasColumnType("TEXT");
+
                     b.Property<decimal?>("CreditLimit")
                         .HasPrecision(18, 4)
+                        .HasColumnType("TEXT");
+
+                    b.Property<DateTime?>("DateAnonymizedUtc")
                         .HasColumnType("TEXT");
 
                     b.Property<DateTime>("DateCreated")
@@ -918,6 +956,11 @@ namespace Merchello.Core.Sqlite.Migrations
                         .HasColumnType("TEXT");
 
                     b.Property<bool>("HasAccountTerms")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("INTEGER")
+                        .HasDefaultValue(false);
+
+                    b.Property<bool>("IsAnonymized")
                         .ValueGeneratedOnAdd()
                         .HasColumnType("INTEGER")
                         .HasDefaultValue(false);
@@ -951,12 +994,18 @@ namespace Merchello.Core.Sqlite.Migrations
                         .HasColumnType("INTEGER")
                         .HasDefaultValue(false);
 
+                    b.Property<string>("TaxExemptionNumber")
+                        .HasMaxLength(100)
+                        .HasColumnType("TEXT");
+
                     b.HasKey("Id");
 
                     b.HasIndex("DateCreated");
 
                     b.HasIndex("Email")
                         .IsUnique();
+
+                    b.HasIndex("IsAnonymized");
 
                     b.HasIndex("MemberKey")
                         .HasFilter("[MemberKey] IS NOT NULL");
@@ -2119,6 +2168,13 @@ namespace Merchello.Core.Sqlite.Migrations
                     b.Property<string>("AutoDiscountConfigJson")
                         .HasColumnType("TEXT");
 
+                    b.Property<string>("Channel")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasMaxLength(50)
+                        .HasColumnType("TEXT")
+                        .HasDefaultValue("google-shopping");
+
                     b.Property<string>("CountryCode")
                         .IsRequired()
                         .HasMaxLength(2)
@@ -2143,6 +2199,13 @@ namespace Merchello.Core.Sqlite.Migrations
 
                     b.Property<string>("FilterConfigJson")
                         .HasColumnType("TEXT");
+
+                    b.Property<string>("Format")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasMaxLength(20)
+                        .HasColumnType("TEXT")
+                        .HasDefaultValue("xml");
 
                     b.Property<bool?>("IncludeTaxInPrice")
                         .HasColumnType("INTEGER");
@@ -2176,12 +2239,17 @@ namespace Merchello.Core.Sqlite.Migrations
                         .HasMaxLength(200)
                         .HasColumnType("TEXT");
 
+                    b.Property<string>("OptionsJson")
+                        .HasColumnType("TEXT");
+
                     b.Property<string>("Slug")
                         .IsRequired()
                         .HasMaxLength(200)
                         .HasColumnType("TEXT");
 
                     b.HasKey("Id");
+
+                    b.HasIndex("Channel");
 
                     b.HasIndex("IsEnabled");
 
@@ -2338,6 +2406,69 @@ namespace Merchello.Core.Sqlite.Migrations
                     b.HasIndex("Status");
 
                     b.ToTable("merchelloProductSyncRuns", (string)null);
+                });
+
+            modelBuilder.Entity("Merchello.Core.Products.Models.InventoryMovement", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("ActorName")
+                        .HasMaxLength(200)
+                        .HasColumnType("TEXT");
+
+                    b.Property<DateTime>("DateCreatedUtc")
+                        .HasColumnType("TEXT");
+
+                    b.Property<int>("MovementType")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<Guid>("ProductId")
+                        .HasColumnType("TEXT");
+
+                    b.Property<int>("QuantityDelta")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("Reason")
+                        .HasMaxLength(500)
+                        .HasColumnType("TEXT");
+
+                    b.Property<Guid?>("ReferenceId")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("ReferenceType")
+                        .HasMaxLength(50)
+                        .HasColumnType("TEXT");
+
+                    b.Property<int>("ReservedAfter")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<int>("ReservedBefore")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<int>("ReservedDelta")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<int>("StockAfter")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<int>("StockBefore")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<Guid>("WarehouseId")
+                        .HasColumnType("TEXT");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("ReferenceId")
+                        .HasFilter("[ReferenceId] IS NOT NULL");
+
+                    b.HasIndex("WarehouseId", "DateCreatedUtc");
+
+                    b.HasIndex("ProductId", "WarehouseId", "DateCreatedUtc");
+
+                    b.ToTable("merchelloInventoryMovements", (string)null);
                 });
 
             modelBuilder.Entity("Merchello.Core.Products.Models.Product", b =>
@@ -3786,6 +3917,10 @@ namespace Merchello.Core.Sqlite.Migrations
 
                     b.HasKey("Id");
 
+                    b.HasIndex("CustomerId")
+                        .HasDatabaseName("IX_merchelloUpsellEvents_CustomerId")
+                        .HasFilter("[CustomerId] IS NOT NULL");
+
                     b.HasIndex("DateCreated")
                         .HasDatabaseName("IX_merchelloUpsellEvents_DateCreated");
 
@@ -4055,6 +4190,9 @@ namespace Merchello.Core.Sqlite.Migrations
                     b.HasIndex("Status");
 
                     b.HasIndex("DeliveryType", "Status");
+
+                    b.HasIndex("EntityType", "EntityId")
+                        .HasFilter("[EntityId] IS NOT NULL");
 
                     b.HasIndex("Status", "NextRetryUtc");
 
@@ -4704,6 +4842,25 @@ namespace Merchello.Core.Sqlite.Migrations
                         .IsRequired();
 
                     b.Navigation("Run");
+                });
+
+            modelBuilder.Entity("Merchello.Core.Products.Models.InventoryMovement", b =>
+                {
+                    b.HasOne("Merchello.Core.Products.Models.Product", "Product")
+                        .WithMany()
+                        .HasForeignKey("ProductId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.HasOne("Merchello.Core.Warehouses.Models.Warehouse", "Warehouse")
+                        .WithMany()
+                        .HasForeignKey("WarehouseId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("Product");
+
+                    b.Navigation("Warehouse");
                 });
 
             modelBuilder.Entity("Merchello.Core.Products.Models.Product", b =>

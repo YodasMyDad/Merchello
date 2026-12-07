@@ -1,5 +1,6 @@
 using System.Text.Json;
 using Asp.Versioning;
+using Merchello.Authorization;
 using Merchello.Core.Fulfilment.Providers.SupplierDirect;
 using Merchello.Core.Fulfilment.Providers.SupplierDirect.Csv;
 using Merchello.Core.Fulfilment.Providers.SupplierDirect.Models;
@@ -24,8 +25,10 @@ using Merchello.Core.Tax.Providers.Interfaces;
 using Merchello.Core.Warehouses.Dtos;
 using Merchello.Core.Warehouses.Services.Interfaces;
 using Merchello.Core.Warehouses.Services.Parameters;
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
+using Umbraco.Cms.Core.Security;
 
 namespace Merchello.Controllers;
 
@@ -39,7 +42,8 @@ public class WarehousesApiController(
     IProductService productService,
     IFtpClientFactory ftpClientFactory,
     AddressFactory addressFactory,
-    IProviderSettingsProtector? providerSettingsProtector = null) : MerchelloApiControllerBase
+    IProviderSettingsProtector? providerSettingsProtector = null,
+    IBackOfficeSecurityAccessor? backOfficeSecurityAccessor = null) : MerchelloApiControllerBase
 {
     private readonly IProviderSettingsProtector _settingsProtector =
         providerSettingsProtector ?? new PassthroughProviderSettingsProtector();
@@ -49,6 +53,7 @@ public class WarehousesApiController(
     /// Get all warehouses with summary data
     /// </summary>
     [HttpGet("warehouses")]
+    [Authorize(Policy = MerchelloAuthorizationPolicies.SettingsReadOrCatalogReadOrOrdersRead)]
     [ProducesResponseType<List<WarehouseListDto>>(StatusCodes.Status200OK)]
     public async Task<List<WarehouseListDto>> GetWarehouses([FromQuery] int maxResults = 1000, CancellationToken ct = default)
     {
@@ -60,6 +65,7 @@ public class WarehousesApiController(
     /// Get warehouse by ID with full detail including service regions
     /// </summary>
     [HttpGet("warehouses/{id:guid}")]
+    [Authorize(Policy = MerchelloAuthorizationPolicies.SettingsReadOrCatalogReadOrOrdersRead)]
     [ProducesResponseType<WarehouseDetailDto>(StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
     public async Task<IActionResult> GetWarehouse(Guid id, CancellationToken ct)
@@ -72,6 +78,7 @@ public class WarehousesApiController(
     /// Create a new warehouse
     /// </summary>
     [HttpPost("warehouses")]
+    [Authorize(Policy = MerchelloAuthorizationPolicies.SettingsWrite)]
     [ProducesResponseType<WarehouseDetailDto>(StatusCodes.Status201Created)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
     public async Task<IActionResult> CreateWarehouse([FromBody] CreateWarehouseDto dto, CancellationToken ct)
@@ -96,6 +103,7 @@ public class WarehousesApiController(
     /// Update a warehouse
     /// </summary>
     [HttpPut("warehouses/{id:guid}")]
+    [Authorize(Policy = MerchelloAuthorizationPolicies.SettingsWrite)]
     [ProducesResponseType<WarehouseDetailDto>(StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
@@ -124,6 +132,7 @@ public class WarehousesApiController(
     /// Delete a warehouse
     /// </summary>
     [HttpDelete("warehouses/{id:guid}")]
+    [Authorize(Policy = MerchelloAuthorizationPolicies.SettingsWrite)]
     [ProducesResponseType(StatusCodes.Status204NoContent)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
@@ -143,6 +152,7 @@ public class WarehousesApiController(
     /// Add a service region to a warehouse
     /// </summary>
     [HttpPost("warehouses/{warehouseId:guid}/service-regions")]
+    [Authorize(Policy = MerchelloAuthorizationPolicies.SettingsWrite)]
     [ProducesResponseType<ServiceRegionDto>(StatusCodes.Status201Created)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
@@ -168,6 +178,7 @@ public class WarehousesApiController(
     /// Update a service region
     /// </summary>
     [HttpPut("warehouses/{warehouseId:guid}/service-regions/{regionId:guid}")]
+    [Authorize(Policy = MerchelloAuthorizationPolicies.SettingsWrite)]
     [ProducesResponseType<ServiceRegionDto>(StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
@@ -191,6 +202,7 @@ public class WarehousesApiController(
     /// Delete a service region
     /// </summary>
     [HttpDelete("warehouses/{warehouseId:guid}/service-regions/{regionId:guid}")]
+    [Authorize(Policy = MerchelloAuthorizationPolicies.SettingsWrite)]
     [ProducesResponseType(StatusCodes.Status204NoContent)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
     public async Task<IActionResult> DeleteServiceRegion(Guid warehouseId, Guid regionId, CancellationToken ct)
@@ -209,6 +221,7 @@ public class WarehousesApiController(
     /// Get paginated products assigned to a warehouse
     /// </summary>
     [HttpGet("warehouses/{warehouseId:guid}/products")]
+    [Authorize(Policy = MerchelloAuthorizationPolicies.SettingsReadOrCatalogReadOrOrdersRead)]
     [ProducesResponseType<ProductPageDto>(StatusCodes.Status200OK)]
     public async Task<ProductPageDto> GetWarehouseProducts(
         Guid warehouseId,
@@ -242,6 +255,7 @@ public class WarehousesApiController(
     /// Add products to a warehouse
     /// </summary>
     [HttpPost("warehouses/{warehouseId:guid}/products")]
+    [Authorize(Policy = MerchelloAuthorizationPolicies.SettingsWriteOrCatalogWrite)]
     [ProducesResponseType<int>(StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
     public async Task<IActionResult> AddProductsToWarehouse(
@@ -258,6 +272,7 @@ public class WarehousesApiController(
     /// Remove products from a warehouse
     /// </summary>
     [HttpPost("warehouses/{warehouseId:guid}/products/remove")]
+    [Authorize(Policy = MerchelloAuthorizationPolicies.SettingsWriteOrCatalogWrite)]
     [ProducesResponseType(StatusCodes.Status204NoContent)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
     public async Task<IActionResult> RemoveProductsFromWarehouse(
@@ -272,6 +287,178 @@ public class WarehousesApiController(
 
     #endregion
 
+    #region Warehouse Stock & Inventory Ledger
+
+    /// <summary>
+    /// Get paginated variant inventory levels for a warehouse.
+    /// </summary>
+    [HttpGet("warehouses/{warehouseId:guid}/inventory")]
+    [Authorize(Policy = MerchelloAuthorizationPolicies.SettingsReadOrCatalogReadOrOrdersRead)]
+    [ProducesResponseType<WarehouseInventoryPageDto>(StatusCodes.Status200OK)]
+    public async Task<WarehouseInventoryPageDto> GetWarehouseInventory(
+        Guid warehouseId,
+        [FromQuery] int page = 1,
+        [FromQuery] int pageSize = 25,
+        [FromQuery] string? search = null,
+        [FromQuery] bool lowStockOnly = false,
+        CancellationToken ct = default)
+    {
+        return await warehouseService.GetWarehouseInventoryPagedAsync(
+            new WarehouseInventoryQueryParameters
+            {
+                WarehouseId = warehouseId,
+                Search = search,
+                LowStockOnly = lowStockOnly,
+                Page = page,
+                PageSize = pageSize
+            },
+            ct);
+    }
+
+    /// <summary>
+    /// Set an exact stock quantity for a product variant at a warehouse (records an immutable ledger entry).
+    /// </summary>
+    [HttpPost("warehouses/{warehouseId:guid}/stock/set")]
+    [Authorize(Policy = MerchelloAuthorizationPolicies.SettingsWriteOrCatalogWrite)]
+    [ProducesResponseType(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    public async Task<IActionResult> SetWarehouseStock(
+        Guid warehouseId,
+        [FromBody] SetWarehouseStockDto dto,
+        CancellationToken ct = default)
+    {
+        if (dto.ProductId == Guid.Empty)
+        {
+            return BadRequest("ProductId is required.");
+        }
+
+        var result = await warehouseService.SetProductStock(
+            new SetProductStockParameters
+            {
+                ProductId = dto.ProductId,
+                WarehouseId = warehouseId,
+                Stock = dto.Stock,
+                ReorderPoint = dto.ReorderPoint,
+                ReorderQuantity = dto.ReorderQuantity,
+                Reason = dto.Reason,
+                ActorName = ResolveActorName()
+            },
+            ct);
+
+        if (CrudError(result) is { } error) return error;
+        return Ok(new { success = true });
+    }
+
+    /// <summary>
+    /// Adjust a product variant's stock by a positive or negative delta at a warehouse (records an immutable ledger entry).
+    /// </summary>
+    [HttpPost("warehouses/{warehouseId:guid}/stock/adjust")]
+    [Authorize(Policy = MerchelloAuthorizationPolicies.SettingsWriteOrCatalogWrite)]
+    [ProducesResponseType(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    public async Task<IActionResult> AdjustWarehouseStock(
+        Guid warehouseId,
+        [FromBody] AdjustWarehouseStockDto dto,
+        CancellationToken ct = default)
+    {
+        if (dto.ProductId == Guid.Empty)
+        {
+            return BadRequest("ProductId is required.");
+        }
+
+        if (dto.Adjustment == 0)
+        {
+            return BadRequest("Adjustment quantity cannot be zero.");
+        }
+
+        var result = await warehouseService.AdjustStock(
+            new StockAdjustmentParameters
+            {
+                ProductId = dto.ProductId,
+                WarehouseId = warehouseId,
+                Adjustment = dto.Adjustment,
+                Reason = dto.Reason,
+                ActorName = ResolveActorName()
+            },
+            ct);
+
+        if (CrudError(result) is { } error) return error;
+        return Ok(new { success = true });
+    }
+
+    /// <summary>
+    /// Transfer stock for a product variant between two warehouses (records paired TransferOut and TransferIn ledger entries).
+    /// </summary>
+    [HttpPost("warehouses/stock/transfer")]
+    [Authorize(Policy = MerchelloAuthorizationPolicies.SettingsWriteOrCatalogWrite)]
+    [ProducesResponseType(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    public async Task<IActionResult> TransferWarehouseStock(
+        [FromBody] TransferWarehouseStockDto dto,
+        CancellationToken ct = default)
+    {
+        if (dto.ProductId == Guid.Empty || dto.FromWarehouseId == Guid.Empty || dto.ToWarehouseId == Guid.Empty)
+        {
+            return BadRequest("ProductId, FromWarehouseId, and ToWarehouseId are required.");
+        }
+
+        if (dto.Quantity <= 0)
+        {
+            return BadRequest("Transfer quantity must be greater than zero.");
+        }
+
+        var result = await warehouseService.TransferStock(
+            new TransferStockParameters
+            {
+                ProductId = dto.ProductId,
+                FromWarehouseId = dto.FromWarehouseId,
+                ToWarehouseId = dto.ToWarehouseId,
+                Quantity = dto.Quantity,
+                Reason = dto.Reason,
+                ActorName = ResolveActorName()
+            },
+            ct);
+
+        if (CrudError(result) is { } error) return error;
+        return Ok(new { success = true });
+    }
+
+    /// <summary>
+    /// Get paginated immutable inventory movement history for a warehouse (optionally filtered by variant or movement type).
+    /// </summary>
+    [HttpGet("warehouses/{warehouseId:guid}/stock/movements")]
+    [Authorize(Policy = MerchelloAuthorizationPolicies.SettingsReadOrCatalogReadOrOrdersRead)]
+    [ProducesResponseType<InventoryMovementPageDto>(StatusCodes.Status200OK)]
+    public async Task<InventoryMovementPageDto> GetWarehouseStockMovements(
+        Guid warehouseId,
+        [FromQuery] Guid? productId = null,
+        [FromQuery] InventoryMovementType? movementType = null,
+        [FromQuery] string? search = null,
+        [FromQuery] int page = 1,
+        [FromQuery] int pageSize = 25,
+        CancellationToken ct = default)
+    {
+        return await warehouseService.GetInventoryMovementsAsync(
+            new InventoryMovementQueryParameters
+            {
+                WarehouseId = warehouseId,
+                ProductId = productId,
+                MovementType = movementType,
+                Search = search,
+                Page = page,
+                PageSize = pageSize
+            },
+            ct);
+    }
+
+    private string? ResolveActorName()
+    {
+        var currentUser = backOfficeSecurityAccessor?.BackOfficeSecurity?.CurrentUser;
+        return currentUser?.Name ?? currentUser?.Username ?? User?.Identity?.Name;
+    }
+
+    #endregion
+
     #region Available Destinations
 
     /// <summary>
@@ -279,6 +466,7 @@ public class WarehousesApiController(
     /// If the warehouse has no service regions, returns all countries (unrestricted).
     /// </summary>
     [HttpGet("warehouses/{warehouseId:guid}/available-destinations")]
+    [Authorize(Policy = MerchelloAuthorizationPolicies.SettingsReadOrCatalogReadOrOrdersRead)]
     [ProducesResponseType<List<DestinationDto>>(StatusCodes.Status200OK)]
     public async Task<List<DestinationDto>> GetAvailableDestinations(Guid warehouseId, CancellationToken ct)
     {
@@ -292,6 +480,7 @@ public class WarehousesApiController(
     /// Get regions (states/provinces) that a specific warehouse can service for a given country.
     /// </summary>
     [HttpGet("warehouses/{warehouseId:guid}/available-destinations/{countryCode}/regions")]
+    [Authorize(Policy = MerchelloAuthorizationPolicies.SettingsReadOrCatalogReadOrOrdersRead)]
     [ProducesResponseType<List<RegionDto>>(StatusCodes.Status200OK)]
     public async Task<List<RegionDto>> GetAvailableRegions(Guid warehouseId, string countryCode, CancellationToken ct)
     {
@@ -310,6 +499,7 @@ public class WarehousesApiController(
     /// Used by order create/edit modals after warehouse selection.
     /// </summary>
     [HttpGet("warehouses/{warehouseId:guid}/shipping-options")]
+    [Authorize(Policy = MerchelloAuthorizationPolicies.SettingsReadOrCatalogReadOrOrdersRead)]
     [ProducesResponseType<WarehouseShippingOptionsResultDto>(StatusCodes.Status200OK)]
     public async Task<WarehouseShippingOptionsResultDto> GetShippingOptionsForWarehouse(
         Guid warehouseId,
@@ -332,6 +522,7 @@ public class WarehousesApiController(
     /// Get all suppliers with warehouse count
     /// </summary>
     [HttpGet("suppliers")]
+    [Authorize(Policy = MerchelloAuthorizationPolicies.SettingsReadOrCatalogReadOrOrdersRead)]
     [ProducesResponseType<List<SupplierListDto>>(StatusCodes.Status200OK)]
     public async Task<List<SupplierListDto>> GetSuppliers([FromQuery] int maxResults = 1000, CancellationToken ct = default)
     {
@@ -355,6 +546,7 @@ public class WarehousesApiController(
     /// Get a single supplier by ID with full detail
     /// </summary>
     [HttpGet("suppliers/{id:guid}")]
+    [Authorize(Policy = MerchelloAuthorizationPolicies.SettingsReadOrCatalogReadOrOrdersRead)]
     [ProducesResponseType<SupplierDetailDto>(StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
     public async Task<IActionResult> GetSupplier(Guid id, CancellationToken ct)
@@ -372,6 +564,7 @@ public class WarehousesApiController(
     /// Create a new supplier
     /// </summary>
     [HttpPost("suppliers")]
+    [Authorize(Policy = MerchelloAuthorizationPolicies.SettingsWrite)]
     [ProducesResponseType<SupplierDetailDto>(StatusCodes.Status201Created)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
     public async Task<IActionResult> CreateSupplier([FromBody] CreateSupplierDto dto, CancellationToken ct)
@@ -416,6 +609,7 @@ public class WarehousesApiController(
     /// Update an existing supplier
     /// </summary>
     [HttpPut("suppliers/{id:guid}")]
+    [Authorize(Policy = MerchelloAuthorizationPolicies.SettingsWrite)]
     [ProducesResponseType<SupplierDetailDto>(StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
@@ -476,6 +670,7 @@ public class WarehousesApiController(
     /// Test FTP/SFTP connection settings for a supplier direct profile.
     /// </summary>
     [HttpPost("suppliers/test-ftp-connection")]
+    [Authorize(Policy = MerchelloAuthorizationPolicies.SettingsWrite)]
     [ProducesResponseType<TestSupplierFtpConnectionResultDto>(StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
@@ -618,6 +813,7 @@ public class WarehousesApiController(
     /// Delete a supplier
     /// </summary>
     [HttpDelete("suppliers/{id:guid}")]
+    [Authorize(Policy = MerchelloAuthorizationPolicies.SettingsWrite)]
     [ProducesResponseType(StatusCodes.Status204NoContent)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]

@@ -1,3 +1,5 @@
+using Merchello.Core.Payments.Models;
+
 namespace Merchello.Core.Payments.Services.Parameters;
 
 /// <summary>
@@ -91,4 +93,10 @@ public class RecordPaymentParameters
     /// Used for display on confirmation page and receipts.
     /// </summary>
     public string? MethodDisplayName { get; init; }
+
+    /// <summary>
+    /// Capture lifecycle status for the payment (defaults to Captured).
+    /// Set to Authorized when recording an auth-only hold awaiting manual capture.
+    /// </summary>
+    public PaymentCaptureStatus CaptureStatus { get; init; } = PaymentCaptureStatus.Captured;
 }

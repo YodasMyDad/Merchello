@@ -144,4 +144,39 @@ public interface IPaymentService
     Task<CrudResult<List<Payment>>> BatchMarkAsPaidAsync(
         BatchMarkAsPaidParameters parameters,
         CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Capture an authorized payment (full or partial) via its payment provider or locally as a manual capture.
+    /// </summary>
+    Task<CrudResult<Payment>> CapturePaymentAsync(
+        CapturePaymentParameters parameters,
+        CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Void/release an authorized payment prior to capture via its payment provider or locally.
+    /// </summary>
+    Task<CrudResult<Payment>> VoidAuthorizationAsync(
+        VoidPaymentParameters parameters,
+        CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Reconcile an inbound refund webhook from a payment provider (idempotently records refunds initiated externally).
+    /// </summary>
+    Task<CrudResult<Payment?>> RecordWebhookRefundAsync(
+        RecordWebhookRefundParameters parameters,
+        CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Reconcile an inbound dispute/chargeback opened or resolved webhook from a payment provider.
+    /// </summary>
+    Task<CrudResult<Payment?>> RecordPaymentDisputeAsync(
+        RecordPaymentDisputeParameters parameters,
+        CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Reconcile an inbound payment failure or cancellation webhook from a payment provider.
+    /// </summary>
+    Task<CrudResult<Payment?>> RecordPaymentFailureAsync(
+        RecordPaymentFailureParameters parameters,
+        CancellationToken cancellationToken = default);
 }

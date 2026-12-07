@@ -3,8 +3,13 @@ import type {
   UmbEntryPointOnUnload,
 } from "@umbraco-cms/backoffice/extension-api";
 import { UMB_AUTH_CONTEXT } from "@umbraco-cms/backoffice/auth";
+import { UMB_CURRENT_USER_CONTEXT } from "@umbraco-cms/backoffice/current-user";
 import { setApiConfig } from "@api/merchello-api.js";
 import { preloadSettings } from "@api/store-settings.js";
+import {
+  preloadPermissions,
+  setCurrentPermissionsUserId,
+} from "@permissions/services/permissions.store.js";
 
 const MERCHELLO_MODAL_WIDTH_STYLE_ID = "merchello-modal-width";
 const MERCHELLO_MODAL_DIALOG_SELECTOR = "uui-modal-dialog";
@@ -299,6 +304,8 @@ const uninstallModalWidthStyles = (): void => {
   originalModalDialogRender = null;
 };
 
+let currentUserSubscription: { unsubscribe: () => void } | null = null;
+
 // load up the manifests here
 export const onInit: UmbEntryPointOnInit = (_host, _extensionRegistry) => {
   installModalWidthStyles();
@@ -313,12 +320,24 @@ export const onInit: UmbEntryPointOnInit = (_host, _extensionRegistry) => {
       credentials: config?.credentials ?? "include",
     });
 
-    // Preload store settings for currency formatting
+    // Preload store settings and effective permissions
     preloadSettings();
+    preloadPermissions();
+  });
+
+  _host.consumeContext(UMB_CURRENT_USER_CONTEXT, (currentUserContext) => {
+    currentUserSubscription?.unsubscribe();
+    currentUserSubscription = null;
+    if (!currentUserContext) return;
+    currentUserSubscription = currentUserContext.unique.subscribe((unique) => {
+      setCurrentPermissionsUserId(unique);
+    });
   });
 };
 
 export const onUnload: UmbEntryPointOnUnload = (_host, _extensionRegistry) => {
+  currentUserSubscription?.unsubscribe();
+  currentUserSubscription = null;
   uninstallModalWidthStyles();
   uninstallSelectCaretFix();
 };

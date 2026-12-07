@@ -17,14 +17,15 @@ public class WebhookTopicRegistry : IWebhookTopicRegistry
             DisplayName = "Order Created",
             Description = "Triggered when a new order is placed",
             Category = "Orders",
-            SamplePayload = """{"id":"...","invoiceNumber":"INV-0001","status":"Pending","total":99.99}"""
+            SamplePayload = """{"id":"0194f2b0-0000-7000-8000-000000000001","invoiceId":"0194f2b0-0000-7000-8000-000000000002","status":0,"dateCreated":"2026-01-15T12:00:00Z"}"""
         },
         [Constants.WebhookTopics.OrderUpdated] = new WebhookTopic
         {
             Key = Constants.WebhookTopics.OrderUpdated,
             DisplayName = "Order Updated",
             Description = "Triggered when an order is modified",
-            Category = "Orders"
+            Category = "Orders",
+            SamplePayload = """{"id":"0194f2b0-0000-7000-8000-000000000001","invoiceId":"0194f2b0-0000-7000-8000-000000000002","status":1,"dateUpdated":"2026-01-15T12:05:00Z"}"""
         },
         [Constants.WebhookTopics.OrderStatusChanged] = new WebhookTopic
         {
@@ -32,14 +33,15 @@ public class WebhookTopicRegistry : IWebhookTopicRegistry
             DisplayName = "Order Status Changed",
             Description = "Triggered when an order's status changes",
             Category = "Orders",
-            SamplePayload = """{"order":{},"previousStatus":"Pending","newStatus":"ReadyToFulfill"}"""
+            SamplePayload = """{"order":{"id":"0194f2b0-0000-7000-8000-000000000001","invoiceId":"0194f2b0-0000-7000-8000-000000000002","status":1},"previousStatus":"Pending","newStatus":"ReadyToFulfill","reason":"Payment confirmed"}"""
         },
         [Constants.WebhookTopics.OrderCancelled] = new WebhookTopic
         {
             Key = Constants.WebhookTopics.OrderCancelled,
             DisplayName = "Order Cancelled",
             Description = "Triggered when an order is cancelled",
-            Category = "Orders"
+            Category = "Orders",
+            SamplePayload = """{"id":"0194f2b0-0000-7000-8000-000000000002","invoiceNumber":"INV-0001","reason":"Customer requested cancellation"}"""
         },
 
         // Invoices
@@ -48,28 +50,32 @@ public class WebhookTopicRegistry : IWebhookTopicRegistry
             Key = Constants.WebhookTopics.InvoiceCreated,
             DisplayName = "Invoice Created",
             Description = "Triggered when an invoice is created",
-            Category = "Invoices"
+            Category = "Invoices",
+            SamplePayload = """{"id":"0194f2b0-0000-7000-8000-000000000002","invoiceNumber":"INV-0001","currencyCode":"USD","storeCurrencyCode":"USD","total":99.99,"totalInStoreCurrency":99.99,"pricingExchangeRate":1.0,"dateCreated":"2026-01-15T12:00:00Z"}"""
         },
         [Constants.WebhookTopics.InvoicePaid] = new WebhookTopic
         {
             Key = Constants.WebhookTopics.InvoicePaid,
             DisplayName = "Invoice Paid",
             Description = "Triggered when an invoice is fully paid",
-            Category = "Invoices"
+            Category = "Invoices",
+            SamplePayload = """{"id":"0194f2b0-0000-7000-8000-000000000003","invoiceId":"0194f2b0-0000-7000-8000-000000000002","amount":99.99,"currencyCode":"USD","amountInStoreCurrency":99.99,"paymentSuccess":true,"paymentProviderAlias":"stripe"}"""
         },
         [Constants.WebhookTopics.InvoiceRefunded] = new WebhookTopic
         {
             Key = Constants.WebhookTopics.InvoiceRefunded,
             DisplayName = "Invoice Refunded",
             Description = "Triggered when a refund is processed",
-            Category = "Invoices"
+            Category = "Invoices",
+            SamplePayload = """{"id":"0194f2b0-0000-7000-8000-000000000004","invoiceId":"0194f2b0-0000-7000-8000-000000000002","refundAmount":25.00,"currencyCode":"USD","amountInStoreCurrency":-25.00,"refundReason":"Damaged item"}"""
         },
         [Constants.WebhookTopics.InvoiceDeleted] = new WebhookTopic
         {
             Key = Constants.WebhookTopics.InvoiceDeleted,
             DisplayName = "Invoice Deleted",
             Description = "Triggered when an invoice is deleted",
-            Category = "Invoices"
+            Category = "Invoices",
+            SamplePayload = """{"id":"0194f2b0-0000-7000-8000-000000000002","invoiceNumber":"INV-0001"}"""
         },
 
         // Products
@@ -78,21 +84,24 @@ public class WebhookTopicRegistry : IWebhookTopicRegistry
             Key = Constants.WebhookTopics.ProductCreated,
             DisplayName = "Product Created",
             Description = "Triggered when a new product is created",
-            Category = "Products"
+            Category = "Products",
+            SamplePayload = """{"id":"0194f2b0-0000-7000-8000-000000000010","name":"Classic T-Shirt"}"""
         },
         [Constants.WebhookTopics.ProductUpdated] = new WebhookTopic
         {
             Key = Constants.WebhookTopics.ProductUpdated,
             DisplayName = "Product Updated",
             Description = "Triggered when a product is modified",
-            Category = "Products"
+            Category = "Products",
+            SamplePayload = """{"id":"0194f2b0-0000-7000-8000-000000000010","name":"Classic T-Shirt"}"""
         },
         [Constants.WebhookTopics.ProductDeleted] = new WebhookTopic
         {
             Key = Constants.WebhookTopics.ProductDeleted,
             DisplayName = "Product Deleted",
             Description = "Triggered when a product is deleted",
-            Category = "Products"
+            Category = "Products",
+            SamplePayload = """{"id":"0194f2b0-0000-7000-8000-000000000010","name":"Classic T-Shirt"}"""
         },
 
         // Inventory
@@ -101,28 +110,32 @@ public class WebhookTopicRegistry : IWebhookTopicRegistry
             Key = Constants.WebhookTopics.InventoryAdjusted,
             DisplayName = "Inventory Adjusted",
             Description = "Triggered when stock levels are adjusted",
-            Category = "Inventory"
+            Category = "Inventory",
+            SamplePayload = """{"productId":"0194f2b0-0000-7000-8000-000000000011","warehouseId":"0194f2b0-0000-7000-8000-000000000012","previousStock":50,"newStock":75,"reason":"Cycle count"}"""
         },
         [Constants.WebhookTopics.InventoryLowStock] = new WebhookTopic
         {
             Key = Constants.WebhookTopics.InventoryLowStock,
             DisplayName = "Low Stock Alert",
             Description = "Triggered when stock falls below threshold",
-            Category = "Inventory"
+            Category = "Inventory",
+            SamplePayload = """{"productId":"0194f2b0-0000-7000-8000-000000000011","warehouseId":"0194f2b0-0000-7000-8000-000000000012","currentStock":3,"threshold":5}"""
         },
         [Constants.WebhookTopics.InventoryReserved] = new WebhookTopic
         {
             Key = Constants.WebhookTopics.InventoryReserved,
             DisplayName = "Stock Reserved",
             Description = "Triggered when stock is reserved for an order",
-            Category = "Inventory"
+            Category = "Inventory",
+            SamplePayload = """{"productId":"0194f2b0-0000-7000-8000-000000000011","warehouseId":"0194f2b0-0000-7000-8000-000000000012","quantity":2,"remainingAvailable":48}"""
         },
         [Constants.WebhookTopics.InventoryAllocated] = new WebhookTopic
         {
             Key = Constants.WebhookTopics.InventoryAllocated,
             DisplayName = "Stock Allocated",
             Description = "Triggered when stock is allocated for shipment",
-            Category = "Inventory"
+            Category = "Inventory",
+            SamplePayload = """{"productId":"0194f2b0-0000-7000-8000-000000000011","warehouseId":"0194f2b0-0000-7000-8000-000000000012","quantity":2,"remainingStock":48}"""
         },
 
         // Customers
@@ -131,21 +144,40 @@ public class WebhookTopicRegistry : IWebhookTopicRegistry
             Key = Constants.WebhookTopics.CustomerCreated,
             DisplayName = "Customer Created",
             Description = "Triggered when a new customer is created",
-            Category = "Customers"
+            Category = "Customers",
+            SamplePayload = """{"id":"0194f2b0-0000-7000-8000-000000000020","email":"customer@example.com","firstName":"Jane","lastName":"Doe","dateCreated":"2026-01-15T12:00:00Z"}"""
         },
         [Constants.WebhookTopics.CustomerUpdated] = new WebhookTopic
         {
             Key = Constants.WebhookTopics.CustomerUpdated,
             DisplayName = "Customer Updated",
             Description = "Triggered when a customer is modified",
-            Category = "Customers"
+            Category = "Customers",
+            SamplePayload = """{"id":"0194f2b0-0000-7000-8000-000000000020","email":"customer@example.com","firstName":"Jane","lastName":"Doe","dateUpdated":"2026-01-15T12:10:00Z"}"""
         },
         [Constants.WebhookTopics.CustomerDeleted] = new WebhookTopic
         {
             Key = Constants.WebhookTopics.CustomerDeleted,
             DisplayName = "Customer Deleted",
             Description = "Triggered when a customer is deleted",
-            Category = "Customers"
+            Category = "Customers",
+            SamplePayload = """{"id":"0194f2b0-0000-7000-8000-000000000020","email":"customer@example.com"}"""
+        },
+        [Constants.WebhookTopics.CustomerMerged] = new WebhookTopic
+        {
+            Key = Constants.WebhookTopics.CustomerMerged,
+            DisplayName = "Customer Merged",
+            Description = "Triggered when a duplicate customer account is merged into a canonical customer",
+            Category = "Customers",
+            SamplePayload = """{"sourceCustomerId":"0194f2b0-0000-7000-8000-000000000021","targetCustomerId":"0194f2b0-0000-7000-8000-000000000020","invoicesTransferred":3,"mergedAtUtc":"2026-01-15T12:15:00Z"}"""
+        },
+        [Constants.WebhookTopics.CustomerErased] = new WebhookTopic
+        {
+            Key = Constants.WebhookTopics.CustomerErased,
+            DisplayName = "Customer Erased (GDPR)",
+            Description = "Triggered when customer PII is erased and anonymized under GDPR (payload contains zero PII)",
+            Category = "Customers",
+            SamplePayload = """{"customerId":"0194f2b0-0000-7000-8000-000000000020","anonymizedAtUtc":"2026-01-15T12:20:00Z","linkedMemberDeleted":false,"invoicesPreservedAndScrubbed":2}"""
         },
 
         // Shipments
@@ -154,14 +186,24 @@ public class WebhookTopicRegistry : IWebhookTopicRegistry
             Key = Constants.WebhookTopics.ShipmentCreated,
             DisplayName = "Shipment Created",
             Description = "Triggered when a shipment is created",
-            Category = "Shipments"
+            Category = "Shipments",
+            SamplePayload = """{"id":"0194f2b0-0000-7000-8000-000000000030","orderId":"0194f2b0-0000-7000-8000-000000000001","status":"Preparing","carrier":"UPS","trackingNumber":"1Z999AA10123456784","trackingUrl":"https://www.ups.com/track?tracknum=1Z999AA10123456784","shippedDate":null,"actualDeliveryDate":null,"dateCreated":"2026-01-15T12:00:00Z"}"""
         },
         [Constants.WebhookTopics.ShipmentUpdated] = new WebhookTopic
         {
             Key = Constants.WebhookTopics.ShipmentUpdated,
             DisplayName = "Shipment Updated",
             Description = "Triggered when a shipment is modified",
-            Category = "Shipments"
+            Category = "Shipments",
+            SamplePayload = """{"id":"0194f2b0-0000-7000-8000-000000000030","orderId":"0194f2b0-0000-7000-8000-000000000001","status":"Shipped","carrier":"UPS","trackingNumber":"1Z999AA10123456784","trackingUrl":"https://www.ups.com/track?tracknum=1Z999AA10123456784","shippedDate":"2026-01-15T14:00:00Z","actualDeliveryDate":null,"dateCreated":"2026-01-15T12:00:00Z"}"""
+        },
+        [Constants.WebhookTopics.ShipmentStatusChanged] = new WebhookTopic
+        {
+            Key = Constants.WebhookTopics.ShipmentStatusChanged,
+            DisplayName = "Shipment Status Changed",
+            Description = "Triggered when a shipment transitions status (e.g. Preparing, Shipped, Delivered, Cancelled)",
+            Category = "Shipments",
+            SamplePayload = """{"id":"0194f2b0-0000-7000-8000-000000000030","orderId":"0194f2b0-0000-7000-8000-000000000001","previousStatus":"Preparing","newStatus":"Shipped","status":"Shipped","carrier":"UPS","trackingNumber":"1Z999AA10123456784","trackingUrl":"https://www.ups.com/track?tracknum=1Z999AA10123456784","shippedDate":"2026-01-15T14:00:00Z","actualDeliveryDate":null}"""
         },
 
         // Discounts
@@ -170,21 +212,24 @@ public class WebhookTopicRegistry : IWebhookTopicRegistry
             Key = Constants.WebhookTopics.DiscountCreated,
             DisplayName = "Discount Created",
             Description = "Triggered when a discount is created",
-            Category = "Discounts"
+            Category = "Discounts",
+            SamplePayload = """{"id":"0194f2b0-0000-7000-8000-000000000040","name":"Summer Sale","code":"SUMMER20","category":0,"status":1}"""
         },
         [Constants.WebhookTopics.DiscountUpdated] = new WebhookTopic
         {
             Key = Constants.WebhookTopics.DiscountUpdated,
             DisplayName = "Discount Updated",
             Description = "Triggered when a discount is modified",
-            Category = "Discounts"
+            Category = "Discounts",
+            SamplePayload = """{"id":"0194f2b0-0000-7000-8000-000000000040","name":"Summer Sale","code":"SUMMER20","category":0,"status":1}"""
         },
         [Constants.WebhookTopics.DiscountDeleted] = new WebhookTopic
         {
             Key = Constants.WebhookTopics.DiscountDeleted,
             DisplayName = "Discount Deleted",
             Description = "Triggered when a discount is deleted",
-            Category = "Discounts"
+            Category = "Discounts",
+            SamplePayload = """{"id":"0194f2b0-0000-7000-8000-000000000040","name":"Summer Sale","code":"SUMMER20"}"""
         },
 
         // Checkout
@@ -193,42 +238,48 @@ public class WebhookTopicRegistry : IWebhookTopicRegistry
             Key = Constants.WebhookTopics.CheckoutAbandoned,
             DisplayName = "Checkout Abandoned",
             Description = "Triggered when a checkout session is abandoned",
-            Category = "Checkout"
+            Category = "Checkout",
+            SamplePayload = """{"abandonedCheckoutId":"0194f2b0-0000-7000-8000-000000000050","basketId":"0194f2b0-0000-7000-8000-000000000051","customerEmail":"customer@example.com","customerName":"Jane Doe","basketTotal":89.50,"currencyCode":"USD"}"""
         },
         [Constants.WebhookTopics.CheckoutAbandonedFirst] = new WebhookTopic
         {
             Key = Constants.WebhookTopics.CheckoutAbandonedFirst,
             DisplayName = "Cart Recovery - First Email",
             Description = "Triggered when the first recovery email is due for an abandoned cart",
-            Category = "Checkout"
+            Category = "Checkout",
+            SamplePayload = """{"abandonedCheckoutId":"0194f2b0-0000-7000-8000-000000000050","basketId":"0194f2b0-0000-7000-8000-000000000051","customerEmail":"customer@example.com","customerName":"Jane Doe","basketTotal":89.50,"currencyCode":"USD","recoveryLink":"https://store.example.com/checkout/recover?token=...","emailSequenceNumber":1,"itemCount":2}"""
         },
         [Constants.WebhookTopics.CheckoutAbandonedReminder] = new WebhookTopic
         {
             Key = Constants.WebhookTopics.CheckoutAbandonedReminder,
             DisplayName = "Cart Recovery - Reminder",
             Description = "Triggered when the reminder email is due for an abandoned cart",
-            Category = "Checkout"
+            Category = "Checkout",
+            SamplePayload = """{"abandonedCheckoutId":"0194f2b0-0000-7000-8000-000000000050","basketId":"0194f2b0-0000-7000-8000-000000000051","customerEmail":"customer@example.com","customerName":"Jane Doe","basketTotal":89.50,"currencyCode":"USD","recoveryLink":"https://store.example.com/checkout/recover?token=...","emailSequenceNumber":2,"itemCount":2}"""
         },
         [Constants.WebhookTopics.CheckoutAbandonedFinal] = new WebhookTopic
         {
             Key = Constants.WebhookTopics.CheckoutAbandonedFinal,
             DisplayName = "Cart Recovery - Final Notice",
             Description = "Triggered when the final recovery email is due for an abandoned cart",
-            Category = "Checkout"
+            Category = "Checkout",
+            SamplePayload = """{"abandonedCheckoutId":"0194f2b0-0000-7000-8000-000000000050","basketId":"0194f2b0-0000-7000-8000-000000000051","customerEmail":"customer@example.com","customerName":"Jane Doe","basketTotal":89.50,"currencyCode":"USD","recoveryLink":"https://store.example.com/checkout/recover?token=...","emailSequenceNumber":3,"itemCount":2}"""
         },
         [Constants.WebhookTopics.CheckoutRecovered] = new WebhookTopic
         {
             Key = Constants.WebhookTopics.CheckoutRecovered,
             DisplayName = "Checkout Recovered",
             Description = "Triggered when an abandoned checkout is recovered",
-            Category = "Checkout"
+            Category = "Checkout",
+            SamplePayload = """{"abandonedCheckoutId":"0194f2b0-0000-7000-8000-000000000050","basketId":"0194f2b0-0000-7000-8000-000000000051","customerEmail":"customer@example.com","basketTotal":89.50,"currencyCode":"USD","originalAbandonmentDate":"2026-01-15T10:00:00Z"}"""
         },
         [Constants.WebhookTopics.CheckoutConverted] = new WebhookTopic
         {
             Key = Constants.WebhookTopics.CheckoutConverted,
             DisplayName = "Recovery Converted",
             Description = "Triggered when a recovered checkout is converted to an order",
-            Category = "Checkout"
+            Category = "Checkout",
+            SamplePayload = """{"abandonedCheckoutId":"0194f2b0-0000-7000-8000-000000000050","invoiceId":"0194f2b0-0000-7000-8000-000000000002","customerEmail":"customer@example.com","orderTotal":89.50,"currencyCode":"USD","originalAbandonmentDate":"2026-01-15T10:00:00Z","recoveredDate":"2026-01-15T12:00:00Z"}"""
         },
 
         // Baskets
@@ -237,14 +288,16 @@ public class WebhookTopicRegistry : IWebhookTopicRegistry
             Key = Constants.WebhookTopics.BasketCreated,
             DisplayName = "Basket Created",
             Description = "Triggered when a new basket is created",
-            Category = "Baskets"
+            Category = "Baskets",
+            SamplePayload = """{"id":"0194f2b0-0000-7000-8000-000000000051","customerId":null,"currency":"USD","displayCurrencyCode":"USD","storeCurrencyCode":"USD","subTotal":0.00,"total":0.00,"dateCreated":"2026-01-15T12:00:00Z"}"""
         },
         [Constants.WebhookTopics.BasketUpdated] = new WebhookTopic
         {
             Key = Constants.WebhookTopics.BasketUpdated,
             DisplayName = "Basket Updated",
             Description = "Triggered when a basket is modified",
-            Category = "Baskets"
+            Category = "Baskets",
+            SamplePayload = """{"id":"0194f2b0-0000-7000-8000-000000000051","event":"item.added","item":{"id":"0194f2b0-0000-7000-8000-000000000052","productId":"0194f2b0-0000-7000-8000-000000000011","sku":"TSHIRT-BLK-M","name":"Classic T-Shirt - Black / M","quantity":1},"displayCurrencyCode":"USD","storeCurrencyCode":"USD","subTotal":29.99,"total":29.99,"dateUpdated":"2026-01-15T12:01:00Z"}"""
         },
 
         // Digital Products
@@ -253,7 +306,8 @@ public class WebhookTopicRegistry : IWebhookTopicRegistry
             Key = Constants.WebhookTopics.DigitalDelivered,
             DisplayName = "Digital Product Delivered",
             Description = "Triggered when download links are ready for digital products",
-            Category = "Digital Products"
+            Category = "Digital Products",
+            SamplePayload = """{"invoiceId":"0194f2b0-0000-7000-8000-000000000002","invoiceNumber":"INV-0001","customerEmail":"customer@example.com","downloadLinkCount":1,"downloadLinks":[{"id":"0194f2b0-0000-7000-8000-000000000060","fileName":"ebook.pdf","downloadUrl":"https://store.example.com/api/merchello/downloads/...","expiresUtc":"2026-02-14T12:00:00Z","maxDownloads":5}]}"""
         },
 
         // Fulfilment
@@ -263,7 +317,7 @@ public class WebhookTopicRegistry : IWebhookTopicRegistry
             DisplayName = "Fulfilment Submitted",
             Description = "Triggered when an order is submitted to a fulfilment provider (3PL)",
             Category = "Fulfilment",
-            SamplePayload = """{"orderId":"...","providerKey":"shipbob","providerReference":"SB-12345","submittedAt":"2025-01-21T10:30:00Z"}"""
+            SamplePayload = """{"orderId":"0194f2b0-0000-7000-8000-000000000001","providerKey":"shipbob","providerReference":"SB-12345","submittedAt":"2026-01-15T10:30:00Z"}"""
         },
         [Constants.WebhookTopics.FulfilmentFailed] = new WebhookTopic
         {
@@ -271,7 +325,7 @@ public class WebhookTopicRegistry : IWebhookTopicRegistry
             DisplayName = "Fulfilment Failed",
             Description = "Triggered when fulfilment submission fails after max retries",
             Category = "Fulfilment",
-            SamplePayload = """{"orderId":"...","providerKey":"shipbob","errorMessage":"Connection timeout","retryCount":5}"""
+            SamplePayload = """{"orderId":"0194f2b0-0000-7000-8000-000000000001","providerKey":"shipbob","errorMessage":"Connection timeout","retryCount":5}"""
         },
         [Constants.WebhookTopics.FulfilmentInventoryUpdated] = new WebhookTopic
         {
@@ -279,7 +333,7 @@ public class WebhookTopicRegistry : IWebhookTopicRegistry
             DisplayName = "Fulfilment Inventory Updated",
             Description = "Triggered when inventory is synced from a fulfilment provider",
             Category = "Fulfilment",
-            SamplePayload = """{"providerKey":"shipbob","itemsProcessed":100,"itemsSucceeded":98,"itemsFailed":2}"""
+            SamplePayload = """{"providerKey":"shipbob","itemsProcessed":100,"itemsSucceeded":98,"itemsFailed":2,"completedAt":"2026-01-15T10:35:00Z"}"""
         },
         [Constants.WebhookTopics.FulfilmentProductSynced] = new WebhookTopic
         {
@@ -287,7 +341,7 @@ public class WebhookTopicRegistry : IWebhookTopicRegistry
             DisplayName = "Fulfilment Products Synced",
             Description = "Triggered when products are synced to a fulfilment provider",
             Category = "Fulfilment",
-            SamplePayload = """{"providerKey":"shipbob","itemsProcessed":50,"itemsSucceeded":48,"itemsFailed":2}"""
+            SamplePayload = """{"providerKey":"shipbob","itemsProcessed":50,"itemsSucceeded":48,"itemsFailed":2,"completedAt":"2026-01-15T10:40:00Z"}"""
         }
     };
 

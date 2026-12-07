@@ -1,5 +1,6 @@
 using System.Threading.RateLimiting;
 using Merchello.Authorization;
+using Merchello.Authorization.Mapping;
 using Merchello.Composers;
 using Merchello.Core.Checkout.Models;
 using Merchello.Core.Shared.Models;
@@ -13,8 +14,10 @@ using Microsoft.AspNetCore.RateLimiting;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Umbraco.Cms.Api.Common.OpenApi;
+using Umbraco.Cms.Api.Management.Mapping.Permissions;
 using Umbraco.Cms.Api.Management.OpenApi;
 using Umbraco.Cms.Core.DependencyInjection;
+using Umbraco.Cms.Infrastructure.Persistence.Mappers;
 using Umbraco.Cms.Web.Common.ApplicationBuilder;
 
 namespace Merchello.DependencyInjection;
@@ -23,9 +26,14 @@ internal static partial class MerchelloBuilderExtensions
 {
     internal static IUmbracoBuilder AddMerchelloHostIntegration(this IUmbracoBuilder builder)
     {
-        // Dedicated section authorization policy for Merchello backoffice APIs and SignalR hubs
+        // Dedicated section & granular RBAC authorization policies for Merchello backoffice APIs and SignalR hubs
         builder.Services.AddSingleton<IAuthorizationHandler, MerchelloSectionAuthorizationHandler>();
+        builder.Services.AddSingleton<IAuthorizationHandler, MerchelloPermissionAuthorizationHandler>();
         builder.Services.AddAuthorization(MerchelloAuthorizationPolicies.Register);
+
+        // Native Umbraco User Group granular permission mappers (Refund Caps)
+        builder.Services.AddSingleton<IPermissionMapper, MerchelloRefundCapPermissionMapper>();
+        builder.Services.AddSingleton<IPermissionPresentationMapper, MerchelloRefundCapPermissionMapper>();
 
         builder.Services.AddRateLimiter(options =>
         {

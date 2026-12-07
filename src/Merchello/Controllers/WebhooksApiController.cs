@@ -1,4 +1,5 @@
 using Asp.Versioning;
+using Merchello.Authorization;
 using Merchello.Core.Shared.Models;
 using Merchello.Core.Shared.Models.Enums;
 using Merchello.Core.Webhooks.Dtos;
@@ -6,6 +7,7 @@ using Merchello.Core.Webhooks.Models;
 using Merchello.Core.Webhooks.Models.Enums;
 using Merchello.Core.Webhooks.Services.Interfaces;
 using Merchello.Core.Webhooks.Services.Parameters;
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
 
@@ -26,6 +28,7 @@ public class WebhooksApiController(
     /// Get all webhook subscriptions with optional filtering.
     /// </summary>
     [HttpGet("webhooks")]
+    [Authorize(Policy = MerchelloAuthorizationPolicies.SettingsRead)]
     [ProducesResponseType<WebhookSubscriptionPageDto>(StatusCodes.Status200OK)]
     public async Task<WebhookSubscriptionPageDto> GetSubscriptions(
         [FromQuery] string? topic,
@@ -59,6 +62,7 @@ public class WebhooksApiController(
     /// Get a webhook subscription by ID.
     /// </summary>
     [HttpGet("webhooks/{id:guid}")]
+    [Authorize(Policy = MerchelloAuthorizationPolicies.SettingsRead)]
     [ProducesResponseType<WebhookSubscriptionDetailDto>(StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
     public async Task<IActionResult> GetSubscription(Guid id, CancellationToken ct)
@@ -77,6 +81,7 @@ public class WebhooksApiController(
     /// Create a new webhook subscription.
     /// </summary>
     [HttpPost("webhooks")]
+    [Authorize(Policy = MerchelloAuthorizationPolicies.SettingsWrite)]
     [ProducesResponseType<WebhookSubscriptionDto>(StatusCodes.Status201Created)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
     public async Task<IActionResult> CreateSubscription(
@@ -103,13 +108,14 @@ public class WebhooksApiController(
 
         var subscriptionDto = MapToDto(result.ResultObject!);
         subscriptionDto.Secret = result.ResultObject!.Secret;
-        return Created($"/api/v1/webhooks/{result.ResultObject!.Id}", subscriptionDto);
+        return Created($"/umbraco/api/v1/webhooks/{result.ResultObject!.Id}", subscriptionDto);
     }
 
     /// <summary>
     /// Update an existing webhook subscription.
     /// </summary>
     [HttpPut("webhooks/{id:guid}")]
+    [Authorize(Policy = MerchelloAuthorizationPolicies.SettingsWrite)]
     [ProducesResponseType<WebhookSubscriptionDto>(StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
@@ -147,6 +153,7 @@ public class WebhooksApiController(
     /// Delete a webhook subscription.
     /// </summary>
     [HttpDelete("webhooks/{id:guid}")]
+    [Authorize(Policy = MerchelloAuthorizationPolicies.SettingsWrite)]
     [ProducesResponseType(StatusCodes.Status204NoContent)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
     public async Task<IActionResult> DeleteSubscription(Guid id, CancellationToken ct)
@@ -159,6 +166,7 @@ public class WebhooksApiController(
     /// Send a test webhook to a subscription.
     /// </summary>
     [HttpPost("webhooks/{id:guid}/test")]
+    [Authorize(Policy = MerchelloAuthorizationPolicies.SettingsWrite)]
     [ProducesResponseType<OutboundDeliveryResultDto>(StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
     public async Task<IActionResult> SendTest(Guid id, CancellationToken ct)
@@ -185,6 +193,7 @@ public class WebhooksApiController(
     /// Regenerate the secret for a subscription.
     /// </summary>
     [HttpPost("webhooks/{id:guid}/regenerate-secret")]
+    [Authorize(Policy = MerchelloAuthorizationPolicies.SettingsWrite)]
     [ProducesResponseType<object>(StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
     public async Task<IActionResult> RegenerateSecret(Guid id, CancellationToken ct)
@@ -212,6 +221,7 @@ public class WebhooksApiController(
     /// Get all available webhook topics.
     /// </summary>
     [HttpGet("webhooks/topics")]
+    [Authorize(Policy = MerchelloAuthorizationPolicies.SettingsRead)]
     [ProducesResponseType<List<WebhookTopicDto>>(StatusCodes.Status200OK)]
     public Task<List<WebhookTopicDto>> GetTopics(CancellationToken ct)
     {
@@ -235,6 +245,7 @@ public class WebhooksApiController(
     /// Get webhook topics grouped by category.
     /// </summary>
     [HttpGet("webhooks/topics/by-category")]
+    [Authorize(Policy = MerchelloAuthorizationPolicies.SettingsRead)]
     [ProducesResponseType<List<WebhookTopicCategoryDto>>(StatusCodes.Status200OK)]
     public async Task<List<WebhookTopicCategoryDto>> GetTopicsByCategory(CancellationToken ct)
     {
@@ -250,6 +261,7 @@ public class WebhooksApiController(
     /// Get deliveries for a subscription.
     /// </summary>
     [HttpGet("webhooks/{id:guid}/deliveries")]
+    [Authorize(Policy = MerchelloAuthorizationPolicies.SettingsRead)]
     [ProducesResponseType<OutboundDeliveryPageDto>(StatusCodes.Status200OK)]
     public async Task<OutboundDeliveryPageDto> GetDeliveries(
         Guid id,
@@ -286,12 +298,13 @@ public class WebhooksApiController(
     /// Get a delivery by ID.
     /// </summary>
     [HttpGet("webhooks/deliveries/{id:guid}")]
+    [Authorize(Policy = MerchelloAuthorizationPolicies.SettingsRead)]
     [ProducesResponseType<OutboundDeliveryDetailDto>(StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
     public async Task<IActionResult> GetDelivery(Guid id, CancellationToken ct)
     {
         var delivery = await webhookService.GetDeliveryAsync(id, ct);
-        if (delivery == null)
+        if (delivery == null || delivery.DeliveryType != OutboundDeliveryType.Webhook)
         {
             return NotFound();
         }
@@ -303,14 +316,21 @@ public class WebhooksApiController(
     /// Retry a failed delivery.
     /// </summary>
     [HttpPost("webhooks/deliveries/{id:guid}/retry")]
+    [Authorize(Policy = MerchelloAuthorizationPolicies.SettingsWrite)]
     [ProducesResponseType(StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
+    [ProducesResponseType(StatusCodes.Status409Conflict)]
     public async Task<IActionResult> RetryDelivery(Guid id, CancellationToken ct)
     {
         var delivery = await webhookService.GetDeliveryAsync(id, ct);
-        if (delivery == null)
+        if (delivery == null || delivery.DeliveryType != OutboundDeliveryType.Webhook)
         {
             return NotFound();
+        }
+
+        if (delivery.Status == OutboundDeliveryStatus.Sending)
+        {
+            return Conflict("Delivery is currently in progress.");
         }
 
         await webhookService.RetryDeliveryAsync(id, ct);
@@ -325,6 +345,7 @@ public class WebhooksApiController(
     /// Get webhook delivery statistics.
     /// </summary>
     [HttpGet("webhooks/stats")]
+    [Authorize(Policy = MerchelloAuthorizationPolicies.SettingsRead)]
     [ProducesResponseType<WebhookStatsDto>(StatusCodes.Status200OK)]
     public async Task<WebhookStatsDto> GetStats(
         [FromQuery] DateTime? from,
@@ -342,6 +363,7 @@ public class WebhooksApiController(
     /// Ping a URL to test connectivity.
     /// </summary>
     [HttpPost("webhooks/ping")]
+    [Authorize(Policy = MerchelloAuthorizationPolicies.SettingsWrite)]
     [ProducesResponseType<OutboundDeliveryResultDto>(StatusCodes.Status200OK)]
     public async Task<OutboundDeliveryResultDto> Ping([FromBody] PingWebhookDto dto, CancellationToken ct)
     {
@@ -398,6 +420,7 @@ public class WebhooksApiController(
             AuthType = subscription.AuthType,
             AuthTypeDisplay = GetAuthTypeDisplay(subscription.AuthType),
             AuthHeaderName = subscription.AuthHeaderName,
+            HasAuthHeaderValue = !string.IsNullOrEmpty(subscription.AuthHeaderValue),
             SuccessCount = subscription.SuccessCount,
             FailureCount = subscription.FailureCount,
             LastTriggeredUtc = subscription.LastTriggeredUtc,
@@ -427,7 +450,9 @@ public class WebhooksApiController(
         ResponseStatusCode = delivery.ResponseStatusCode,
         ErrorMessage = delivery.ErrorMessage,
         DateCreated = delivery.DateCreated,
+        DateSent = delivery.DateSent,
         DateCompleted = delivery.DateCompleted,
+        NextRetryUtc = delivery.NextRetryUtc,
         DurationMs = delivery.DurationMs,
         AttemptNumber = delivery.AttemptNumber
     };
@@ -447,7 +472,9 @@ public class WebhooksApiController(
         ResponseStatusCode = delivery.ResponseStatusCode,
         ErrorMessage = delivery.ErrorMessage,
         DateCreated = delivery.DateCreated,
+        DateSent = delivery.DateSent,
         DateCompleted = delivery.DateCompleted,
+        NextRetryUtc = delivery.NextRetryUtc,
         DurationMs = delivery.DurationMs,
         AttemptNumber = delivery.AttemptNumber,
         TargetUrl = delivery.TargetUrl,

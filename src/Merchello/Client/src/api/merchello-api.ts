@@ -334,6 +334,8 @@ import type {
   PaymentStatusDto,
   RecordManualPaymentDto,
   ProcessRefundDto,
+  CapturePaymentDto,
+  VoidPaymentDto,
   PreviewRefundRequestDto,
   RefundPreviewDto,
   InvoiceNoteDto,
@@ -458,6 +460,7 @@ import type {
   ProductFeedValidationDto,
   ValidateProductFeedDto,
   ProductFeedResolverDescriptorDto,
+  ProductFeedMetadataDto,
 } from '@product-feed/types/product-feed.types.js';
 
 // Import product import/export types
@@ -488,6 +491,11 @@ import type {
   SubdivisionInfo,
   WarehouseShippingOptionsResultDto,
   ProductFulfillmentOptionsDto,
+  WarehouseInventoryPageDto,
+  InventoryMovementPageDto,
+  SetWarehouseStockDto,
+  AdjustWarehouseStockDto,
+  TransferWarehouseStockDto,
 } from '@warehouses/types/warehouses.types.js';
 
 // Import supplier types
@@ -500,12 +508,23 @@ import type {
   UpdateSupplierDto,
 } from '@suppliers/types/suppliers.types.js';
 
+// Import permissions types
+import type { CurrentUserPermissionsDto } from '@permissions/types/permissions.types.js';
+
 // Import customer types
 import type {
+  CreateCustomerDto,
   CustomerAddressDto,
+  CustomerErasureResultDto,
   CustomerListItemDto,
+  CustomerMergePreviewDto,
+  CustomerMergeResultDto,
   CustomerPageDto,
   CustomerListParams,
+  CustomerPrivacySummaryDto,
+  EraseCustomerDto,
+  MergeCustomersDto,
+  MergeCustomersPreviewRequestDto,
   UpdateCustomerDto,
 } from '@customers/types/customer.types.js';
 
@@ -1567,6 +1586,14 @@ export const MerchelloApi = {
   previewRefund: (paymentId: string, data?: PreviewRefundRequestDto) =>
     apiPost<RefundPreviewDto>(`payments/${paymentId}/preview-refund`, data ?? {}),
 
+  /** Capture an authorized payment (full or partial) */
+  capturePayment: (paymentId: string, data?: CapturePaymentDto) =>
+    apiPost<PaymentDto>(`payments/${paymentId}/capture`, data ?? {}),
+
+  /** Void/release an authorized payment prior to capture */
+  voidPayment: (paymentId: string, data?: VoidPaymentDto) =>
+    apiPost<PaymentDto>(`payments/${paymentId}/void`, data ?? {}),
+
   // ============================================
   // Payment Links API
   // ============================================
@@ -1828,6 +1855,10 @@ export const MerchelloApi = {
   /** Get available dynamic value resolvers for custom labels/fields */
   getProductFeedResolvers: () =>
     apiGet<ProductFeedResolverDescriptorDto[]>('product-feeds/resolvers'),
+
+  /** Get supported feed channels, formats, allowed attributes, and value resolvers */
+  getProductFeedMetadata: () =>
+    apiGet<ProductFeedMetadataDto>('product-feeds/metadata'),
 
   // ============================================
   // Product Import / Export API
@@ -2191,6 +2222,44 @@ export const MerchelloApi = {
     apiPost<void>(`warehouses/${warehouseId}/products/remove`, { productRootIds }),
 
   // ============================================
+  // Warehouse Stock & Inventory Ledger API
+  // ============================================
+
+  /** Get paginated variant inventory levels for a warehouse */
+  getWarehouseInventory: (warehouseId: string, page = 1, pageSize = 25, search?: string, lowStockOnly = false) => {
+    const params = new URLSearchParams({ page: String(page), pageSize: String(pageSize) });
+    if (search) params.set('search', search);
+    if (lowStockOnly) params.set('lowStockOnly', 'true');
+    return apiGet<WarehouseInventoryPageDto>(`warehouses/${warehouseId}/inventory?${params.toString()}`);
+  },
+
+  /** Set exact stock level for a variant at a warehouse */
+  setWarehouseStock: (warehouseId: string, data: SetWarehouseStockDto) =>
+    apiPost<{ success: boolean }>(`warehouses/${warehouseId}/stock/set`, data),
+
+  /** Adjust stock level for a variant at a warehouse by a positive or negative delta */
+  adjustWarehouseStock: (warehouseId: string, data: AdjustWarehouseStockDto) =>
+    apiPost<{ success: boolean }>(`warehouses/${warehouseId}/stock/adjust`, data),
+
+  /** Transfer stock for a variant between two warehouses */
+  transferWarehouseStock: (data: TransferWarehouseStockDto) =>
+    apiPost<{ success: boolean }>('warehouses/stock/transfer', data),
+
+  /** Get paginated immutable inventory movement history for a warehouse */
+  getWarehouseStockMovements: (
+    warehouseId: string,
+    page = 1,
+    pageSize = 25,
+    options?: { productId?: string; movementType?: number; search?: string }
+  ) => {
+    const params = new URLSearchParams({ page: String(page), pageSize: String(pageSize) });
+    if (options?.productId) params.set('productId', options.productId);
+    if (options?.movementType !== undefined) params.set('movementType', String(options.movementType));
+    if (options?.search) params.set('search', options.search);
+    return apiGet<InventoryMovementPageDto>(`warehouses/${warehouseId}/stock/movements?${params.toString()}`);
+  },
+
+  // ============================================
   // Warehouse Available Destinations API
   // ============================================
 
@@ -2237,6 +2306,14 @@ export const MerchelloApi = {
     apiPost<TestSupplierFtpConnectionResultDto>('suppliers/test-ftp-connection', data),
 
   // ============================================
+  // Permissions API
+  // ============================================
+
+  /** Get current backoffice user's effective Merchello permissions and refund cap */
+  getCurrentUserPermissions: () =>
+    apiGet<CurrentUserPermissionsDto>('permissions/current'),
+
+  // ============================================
   // Customers API
   // ============================================
 
@@ -2246,12 +2323,80 @@ export const MerchelloApi = {
     return apiGet<CustomerPageDto>(`customers${queryString ? `?${queryString}` : ''}`);
   },
 
+  /** Manually create a new customer */
+  createCustomer: (data: CreateCustomerDto) =>
+    apiPost<CustomerListItemDto>('customers', data),
+
   /** Get a single customer by ID */
   getCustomer: (id: string) => apiGet<CustomerListItemDto>(`customers/${id}`),
 
   /** Update an existing customer */
   updateCustomer: (id: string, data: UpdateCustomerDto) =>
     apiPut<CustomerListItemDto>(`customers/${id}`, data),
+
+  /** Permanently delete a customer with zero financial or legal history */
+  deleteCustomer: (id: string) => apiDelete(`customers/${id}`),
+
+  /** Preview merging a source customer into a surviving target customer */
+  previewCustomerMerge: (data: MergeCustomersPreviewRequestDto) =>
+    apiPost<CustomerMergePreviewDto>('customers/merge/preview', data),
+
+  /** Execute an atomic merge of a source customer into a surviving target customer */
+  mergeCustomers: (data: MergeCustomersDto) =>
+    apiPost<CustomerMergeResultDto>('customers/merge', data),
+
+  /** Get GDPR privacy footprint summary and delete/erasure eligibility */
+  getCustomerPrivacySummary: (id: string) =>
+    apiGet<CustomerPrivacySummaryDto>(`customers/${id}/privacy-summary`),
+
+  /** Download a GDPR Art. 15 / Art. 20 DSAR JSON data export package */
+  downloadCustomerDsarExport: async (
+    id: string,
+    includeOperationalLogs = true,
+    includeInternalNotes = false,
+  ): Promise<{ blob?: Blob; filename?: string; error?: Error }> => {
+    try {
+      const headers = await getHeaders();
+      const requestHeaders = { ...(headers as Record<string, string>) };
+      delete requestHeaders['Content-Type'];
+      delete requestHeaders['content-type'];
+      const baseUrl = apiConfig.baseUrl || '';
+      const params = new URLSearchParams({
+        includeOperationalLogs: String(includeOperationalLogs),
+        includeInternalNotes: String(includeInternalNotes),
+      });
+      const url = `${baseUrl}${API_BASE}/customers/${id}/dsar-export?${params.toString()}`;
+
+      const response = await fetch(url, {
+        method: 'GET',
+        credentials: apiConfig.credentials,
+        headers: requestHeaders,
+      });
+
+      if (!response.ok) {
+        const message = await extractApiErrorMessage(response);
+        return { error: new Error(message) };
+      }
+
+      const blob = await response.blob();
+      if (blob.size === 0) {
+        return { error: new Error('Empty DSAR export response received from server.') };
+      }
+
+      const filename = extractFilenameFromContentDisposition(
+        response.headers.get('content-disposition'),
+        `dsar-customer-${id}.json`,
+      );
+
+      return { blob, filename };
+    } catch (error) {
+      return { error: error instanceof Error ? error : new Error(String(error)) };
+    }
+  },
+
+  /** Execute GDPR Right-to-Erasure / PII anonymization for a customer */
+  eraseCustomer: (id: string, data: EraseCustomerDto) =>
+    apiPost<CustomerErasureResultDto>(`customers/${id}/erase`, data),
 
   /** Get saved addresses for a customer */
   getCustomerAddresses: (id: string) =>

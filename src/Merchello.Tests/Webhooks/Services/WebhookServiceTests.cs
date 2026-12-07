@@ -1,3 +1,4 @@
+using System.Text.Json;
 using Merchello.Core;
 using Merchello.Core.Webhooks.Models;
 using Merchello.Core.Webhooks.Models.Enums;
@@ -610,6 +611,118 @@ public class WebhookServiceTests : IClassFixture<ServiceTestFixture>
 
         // Assert
         topic.ShouldBeNull();
+    }
+
+    [Fact]
+    public void TopicRegistry_AllTopicsHaveValidJsonSamplePayloadsAndIncludeShipmentStatusChanged()
+    {
+        var topics = _topicRegistry.GetAllTopics().ToList();
+        topics.ShouldNotBeEmpty();
+        _topicRegistry.TopicExists(Constants.WebhookTopics.ShipmentStatusChanged).ShouldBeTrue();
+
+        foreach (var topic in topics)
+        {
+            topic.SamplePayload.ShouldNotBeNullOrWhiteSpace($"Topic '{topic.Key}' should have a SamplePayload");
+            using var doc = JsonDocument.Parse(topic.SamplePayload!);
+            doc.RootElement.ValueKind.ShouldBe(JsonValueKind.Object);
+        }
+    }
+
+    [Fact]
+    public async Task CreateAndUpdateSubscription_ValidatesAuthCredentialsHeadersAndLengths()
+    {
+        // Missing Bearer token on create
+        var missingBearer = await _webhookService.CreateSubscriptionAsync(new CreateWebhookSubscriptionParameters
+        {
+            Name = "Bearer No Token",
+            Topic = Constants.WebhookTopics.OrderCreated,
+            TargetUrl = "https://example.com/hook",
+            AuthType = WebhookAuthType.BearerToken
+        });
+        missingBearer.Success.ShouldBeFalse();
+
+        // Reserved custom header rejected
+        var reservedHeader = await _webhookService.CreateSubscriptionAsync(new CreateWebhookSubscriptionParameters
+        {
+            Name = "Reserved Header",
+            Topic = Constants.WebhookTopics.OrderCreated,
+            TargetUrl = "https://example.com/hook",
+            Headers = new Dictionary<string, string> { ["X-Merchello-Topic"] = "spoofed" }
+        });
+        reservedHeader.Success.ShouldBeFalse();
+
+        // CRLF injection in custom header value rejected
+        var crlfHeader = await _webhookService.CreateSubscriptionAsync(new CreateWebhookSubscriptionParameters
+        {
+            Name = "CRLF Header",
+            Topic = Constants.WebhookTopics.OrderCreated,
+            TargetUrl = "https://example.com/hook",
+            Headers = new Dictionary<string, string> { ["X-Source"] = "ok\r\nX-Injected: evil" }
+        });
+        crlfHeader.Success.ShouldBeFalse();
+
+        // Create HMAC subscription, then attempt to switch to BearerToken without providing a token
+        var hmacSub = (await _webhookService.CreateSubscriptionAsync(new CreateWebhookSubscriptionParameters
+        {
+            Name = "HMAC Sub",
+            Topic = Constants.WebhookTopics.OrderCreated,
+            TargetUrl = "https://example.com/hook",
+            AuthType = WebhookAuthType.HmacSha256
+        })).ResultObject!;
+
+        var switchWithoutCred = await _webhookService.UpdateSubscriptionAsync(new UpdateWebhookSubscriptionParameters
+        {
+            Id = hmacSub.Id,
+            AuthType = WebhookAuthType.BearerToken
+        });
+        switchWithoutCred.Success.ShouldBeFalse();
+
+        // Switching WITH credential succeeds, and switching back to HmacSha256 clears AuthHeaderValue
+        var switchWithCred = await _webhookService.UpdateSubscriptionAsync(new UpdateWebhookSubscriptionParameters
+        {
+            Id = hmacSub.Id,
+            AuthType = WebhookAuthType.BearerToken,
+            AuthHeaderValue = "tok_123"
+        });
+        switchWithCred.Success.ShouldBeTrue();
+        switchWithCred.ResultObject!.AuthHeaderValue.ShouldBe("tok_123");
+
+        var switchBackToHmac = await _webhookService.UpdateSubscriptionAsync(new UpdateWebhookSubscriptionParameters
+        {
+            Id = hmacSub.Id,
+            AuthType = WebhookAuthType.HmacSha256
+        });
+        switchBackToHmac.Success.ShouldBeTrue();
+        switchBackToHmac.ResultObject!.AuthHeaderValue.ShouldBeNull();
+    }
+
+    [Fact]
+    public async Task GetSubscriptionAsync_PreservesFormatApiVersionLastFailureUtcAndExtendedData()
+    {
+        var lastFailure = new DateTime(2026, 2, 1, 10, 30, 0, DateTimeKind.Utc);
+        var raw = new WebhookSubscription
+        {
+            Id = Guid.NewGuid(),
+            Name = "Preserved Fields Hook",
+            Topic = Constants.WebhookTopics.OrderCreated,
+            TargetUrl = "https://example.com/hook",
+            Secret = "secret-value",
+            Format = WebhookFormat.FormUrlEncoded,
+            ApiVersion = "2026-01",
+            LastFailureUtc = lastFailure,
+            ExtendedData = new Dictionary<string, object> { ["Tenant"] = "eu-west" }
+        };
+
+        _fixture.DbContext.WebhookSubscriptions.Add(raw);
+        await _fixture.DbContext.SaveChangesAsync();
+        _fixture.DbContext.ChangeTracker.Clear();
+
+        var loaded = await _webhookService.GetSubscriptionAsync(raw.Id);
+        loaded.ShouldNotBeNull();
+        loaded!.Format.ShouldBe(WebhookFormat.FormUrlEncoded);
+        loaded.ApiVersion.ShouldBe("2026-01");
+        loaded.LastFailureUtc.ShouldBe(lastFailure);
+        loaded.ExtendedData.ShouldContainKey("Tenant");
     }
 
     #endregion

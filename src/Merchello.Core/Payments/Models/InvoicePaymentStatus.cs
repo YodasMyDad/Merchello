@@ -16,6 +16,11 @@ public enum InvoicePaymentStatus
     AwaitingPayment = 10,
 
     /// <summary>
+    /// Payment funds have been authorized (held) and are awaiting manual capture or void.
+    /// </summary>
+    Authorized = 15,
+
+    /// <summary>
     /// Some payment has been received but less than the invoice total.
     /// </summary>
     PartiallyPaid = 20,

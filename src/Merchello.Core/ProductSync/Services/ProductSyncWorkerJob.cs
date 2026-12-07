@@ -6,6 +6,7 @@ using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using Umbraco.Cms.Core.Services;
+using Umbraco.Cms.Core.Sync;
 
 namespace Merchello.Core.ProductSync.Services;
 
@@ -14,7 +15,8 @@ public class ProductSyncWorkerJob(
     ISeedDataInstallationState seedDataInstallationState,
     IOptions<ProductSyncSettings> settings,
     IRuntimeState runtimeState,
-    ILogger<ProductSyncWorkerJob> logger) : BackgroundService
+    ILogger<ProductSyncWorkerJob> logger,
+    IServerRoleAccessor? serverRoleAccessor = null) : BackgroundService
 {
     private readonly ProductSyncSettings _settings = settings.Value;
     private readonly TimeSpan _initialDelay = TimeSpan.FromMinutes(2);
@@ -24,8 +26,9 @@ public class ProductSyncWorkerJob(
 
     private async Task ExecuteCoreAsync(CancellationToken stoppingToken)
     {
-        if (!await HostedServiceRuntimeGate.WaitForRunLevelAsync(
+        if (!await HostedServiceRuntimeGate.WaitForSchedulingNodeAsync(
                 runtimeState,
+                serverRoleAccessor,
                 logger,
                 nameof(ProductSyncWorkerJob),
                 stoppingToken))
@@ -50,7 +53,8 @@ public class ProductSyncWorkerJob(
         // Runs after initial delay so EF Core migrations have completed on first install.
         try
         {
-            if (!seedDataInstallationState.IsInstalling)
+            if (!seedDataInstallationState.IsInstalling &&
+                HostedServiceRuntimeGate.ShouldExecuteTick(serverRoleAccessor, logger, nameof(ProductSyncWorkerJob)))
             {
                 using var startupScope = serviceScopeFactory.CreateScope();
                 var startupSyncService = startupScope.ServiceProvider.GetRequiredService<IProductSyncService>();
@@ -81,7 +85,8 @@ public class ProductSyncWorkerJob(
         {
             try
             {
-                if (!seedDataInstallationState.IsInstalling)
+                if (!seedDataInstallationState.IsInstalling &&
+                    HostedServiceRuntimeGate.ShouldExecuteTick(serverRoleAccessor, logger, nameof(ProductSyncWorkerJob)))
                 {
                     using var scope = serviceScopeFactory.CreateScope();
                     var productSyncService = scope.ServiceProvider.GetRequiredService<IProductSyncService>();

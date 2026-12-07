@@ -1,5 +1,6 @@
 using System.Text.Json;
 using Asp.Versioning;
+using Merchello.Authorization;
 using Merchello.Core.Settings.Services.Interfaces;
 using Merchello.Core.Shared.Models;
 using Merchello.Core.Shared.Dtos;
@@ -11,6 +12,7 @@ using Merchello.Core.Shipping.Providers;
 using Merchello.Core.Shipping.Providers.Interfaces;
 using Merchello.Core.Shipping.Services.Interfaces;
 using Merchello.Core.Warehouses.Services.Interfaces;
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.Extensions.Options;
@@ -47,6 +49,7 @@ public class ShippingProvidersApiController(
     /// Get all available shipping providers discovered from assemblies
     /// </summary>
     [HttpGet("shipping-providers/available")]
+    [Authorize(Policy = MerchelloAuthorizationPolicies.SettingsReadOrProvidersManage)]
     [ProducesResponseType<List<ShippingProviderDto>>(StatusCodes.Status200OK)]
     public async Task<List<ShippingProviderDto>> GetAvailableProviders(CancellationToken cancellationToken = default)
     {
@@ -58,6 +61,7 @@ public class ShippingProvidersApiController(
     /// Get all configured shipping provider settings
     /// </summary>
     [HttpGet("shipping-providers")]
+    [Authorize(Policy = MerchelloAuthorizationPolicies.SettingsReadOrProvidersManage)]
     [ProducesResponseType<List<ShippingProviderConfigurationDto>>(StatusCodes.Status200OK)]
     public async Task<List<ShippingProviderConfigurationDto>> GetProviderConfigurations(CancellationToken cancellationToken = default)
     {
@@ -81,6 +85,7 @@ public class ShippingProvidersApiController(
     /// Get a specific shipping provider configuration by ID
     /// </summary>
     [HttpGet("shipping-providers/{id:guid}")]
+    [Authorize(Policy = MerchelloAuthorizationPolicies.SettingsReadOrProvidersManage)]
     [ProducesResponseType<ShippingProviderConfigurationDto>(StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
     public async Task<IActionResult> GetProviderConfiguration(Guid id, CancellationToken cancellationToken = default)
@@ -100,6 +105,7 @@ public class ShippingProvidersApiController(
     /// Get configuration fields for a shipping provider
     /// </summary>
     [HttpGet("shipping-providers/{key}/fields")]
+    [Authorize(Policy = MerchelloAuthorizationPolicies.SettingsReadOrProvidersManage)]
     [ProducesResponseType<List<ProviderConfigurationFieldDto>>(StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
     public async Task<IActionResult> GetProviderFields(string key, CancellationToken cancellationToken = default)
@@ -120,6 +126,7 @@ public class ShippingProvidersApiController(
     /// Create a new shipping provider configuration (enable a provider)
     /// </summary>
     [HttpPost("shipping-providers")]
+    [Authorize(Policy = MerchelloAuthorizationPolicies.ProvidersManage)]
     [ProducesResponseType<ShippingProviderConfigurationDto>(StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
@@ -160,6 +167,7 @@ public class ShippingProvidersApiController(
     /// Update a shipping provider configuration
     /// </summary>
     [HttpPut("shipping-providers/{id:guid}")]
+    [Authorize(Policy = MerchelloAuthorizationPolicies.ProvidersManage)]
     [ProducesResponseType<ShippingProviderConfigurationDto>(StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
@@ -213,6 +221,7 @@ public class ShippingProvidersApiController(
     /// Delete a shipping provider configuration
     /// </summary>
     [HttpDelete("shipping-providers/{id:guid}")]
+    [Authorize(Policy = MerchelloAuthorizationPolicies.ProvidersManage)]
     [ProducesResponseType(StatusCodes.Status204NoContent)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
     public async Task<IActionResult> DeleteProviderConfiguration(Guid id, CancellationToken cancellationToken = default)
@@ -230,6 +239,7 @@ public class ShippingProvidersApiController(
     /// Toggle shipping provider enabled status
     /// </summary>
     [HttpPut("shipping-providers/{id:guid}/toggle")]
+    [Authorize(Policy = MerchelloAuthorizationPolicies.ProvidersManage)]
     [ProducesResponseType<ShippingProviderConfigurationDto>(StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
     public async Task<IActionResult> ToggleProvider(
@@ -258,6 +268,7 @@ public class ShippingProvidersApiController(
     /// Reorder shipping providers
     /// </summary>
     [HttpPut("shipping-providers/reorder")]
+    [Authorize(Policy = MerchelloAuthorizationPolicies.ProvidersManage)]
     [ProducesResponseType(StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
     public async Task<IActionResult> ReorderProviders(
@@ -283,6 +294,7 @@ public class ShippingProvidersApiController(
     /// Used by UI to render the correct config form when adding/editing shipping methods.
     /// </summary>
     [HttpGet("shipping-providers/{providerKey}/method-config")]
+    [Authorize(Policy = MerchelloAuthorizationPolicies.SettingsReadOrSettingsWriteOrProvidersManage)]
     [ProducesResponseType<ProviderMethodConfigDto>(StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
     public async Task<IActionResult> GetMethodConfig(string providerKey, CancellationToken cancellationToken = default)
@@ -315,6 +327,7 @@ public class ShippingProvidersApiController(
     /// FlatRate is always available; others require global configuration.
     /// </summary>
     [HttpGet("shipping-providers/available-for-warehouse")]
+    [Authorize(Policy = MerchelloAuthorizationPolicies.SettingsReadOrSettingsWriteOrProvidersManage)]
     [ProducesResponseType<List<AvailableProviderDto>>(StatusCodes.Status200OK)]
     public async Task<List<AvailableProviderDto>> GetAvailableForWarehouse(CancellationToken cancellationToken = default)
     {
@@ -344,6 +357,7 @@ public class ShippingProvidersApiController(
     /// Allows users to verify their API credentials and configuration are working correctly.
     /// </summary>
     [HttpPost("shipping-providers/{id:guid}/test")]
+    [Authorize(Policy = MerchelloAuthorizationPolicies.ProvidersManage)]
     [ProducesResponseType<TestShippingProviderResultDto>(StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]

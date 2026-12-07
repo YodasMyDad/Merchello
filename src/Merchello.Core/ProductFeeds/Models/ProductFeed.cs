@@ -9,6 +9,9 @@ public class ProductFeed
     public string Slug { get; set; } = string.Empty;
     public bool IsEnabled { get; set; } = true;
 
+    public string Channel { get; set; } = Constants.ProductFeedChannels.GoogleShopping;
+    public string Format { get; set; } = Constants.ProductFeedFormats.Xml;
+
     public string CountryCode { get; set; } = "US";
     public string CurrencyCode { get; set; } = "USD";
     public string LanguageCode { get; set; } = "en";
@@ -19,6 +22,7 @@ public class ProductFeed
     public string? CustomFieldsJson { get; set; }
     public string? ManualPromotionsJson { get; set; }
     public string? AutoDiscountConfigJson { get; set; }
+    public string? OptionsJson { get; set; }
 
     public string? LastSuccessfulProductFeedXml { get; set; }
     public string? LastSuccessfulPromotionsFeedXml { get; set; }

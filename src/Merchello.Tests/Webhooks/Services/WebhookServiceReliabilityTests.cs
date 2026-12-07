@@ -1,10 +1,14 @@
 using System.Net;
+using System.Net.Http.Headers;
 using System.Reflection;
 using Merchello.Core;
 using Merchello.Core.Data;
 using Merchello.Core.Email;
+using Merchello.Core.Notifications.Shipment;
 using Merchello.Core.Shared.Models.Enums;
 using Merchello.Core.Shared.Services.Interfaces;
+using Merchello.Core.Shipping.Models;
+using Merchello.Core.Webhooks.Handlers;
 using Merchello.Core.Webhooks.Models;
 using Merchello.Core.Webhooks.Services;
 using Merchello.Core.Webhooks.Services.Interfaces;
@@ -85,6 +89,9 @@ public class WebhookServiceReliabilityTests : IClassFixture<ServiceTestFixture>
     public async Task DeliverAsync_MissingSubscription_DoesNotThrowAndMarksAbandoned()
     {
         var subscription = await CreateSubscriptionAsync(Constants.WebhookTopics.CustomerUpdated);
+        await _webhookService.DeleteSubscriptionAsync(subscription.Id);
+
+        // Simulate a Pending delivery orphaned after concurrent subscription deletion
         var delivery = new OutboundDelivery
         {
             Id = Guid.NewGuid(),
@@ -101,7 +108,6 @@ public class WebhookServiceReliabilityTests : IClassFixture<ServiceTestFixture>
 
         _fixture.DbContext.OutboundDeliveries.Add(delivery);
         await _fixture.DbContext.SaveChangesAsync();
-        await _webhookService.DeleteSubscriptionAsync(subscription.Id);
 
         var result = await _webhookService.DeliverAsync(delivery.Id);
 
@@ -323,6 +329,252 @@ public class WebhookServiceReliabilityTests : IClassFixture<ServiceTestFixture>
         remainingTopics.ShouldContain("webhook.old.retrying");
         remainingTopics.ShouldContain("email.old.pending");
         remainingTopics.ShouldContain("webhook.recent.succeeded");
+    }
+
+    [Fact]
+    public async Task SendTestAsync_OnFailure_MarksTerminalFailedWithoutAutoRetryAndRecordsMetadata()
+    {
+        _httpHandler.ResponseStatusCode = HttpStatusCode.InternalServerError;
+        var subscription = await CreateSubscriptionAsync(Constants.WebhookTopics.OrderCreated);
+
+        var result = await _webhookService.SendTestAsync(subscription.Id);
+
+        result.Success.ShouldBeFalse();
+        result.StatusCode.ShouldBe(500);
+        result.ErrorMessage.ShouldNotBeNull();
+        result.ErrorMessage.ShouldContain("500");
+        result.DeliveryId.ShouldNotBeNull();
+
+        var delivery = await _webhookService.GetDeliveryAsync(result.DeliveryId!.Value);
+        delivery.ShouldNotBeNull();
+        delivery!.Status.ShouldBe(OutboundDeliveryStatus.Failed);
+        delivery.DateCompleted.ShouldNotBeNull();
+        delivery.NextRetryUtc.ShouldBeNull();
+        delivery.RequestHeaders.ShouldNotBeNull();
+        delivery.RequestHeaders.ShouldContain("X-Merchello-Topic");
+
+        var updatedSub = await _webhookService.GetSubscriptionAsync(subscription.Id);
+        updatedSub!.LastTriggeredUtc.ShouldNotBeNull();
+        updatedSub.LastErrorMessage.ShouldNotBeNull();
+        updatedSub.LastErrorMessage.ShouldContain("500");
+    }
+
+    [Fact]
+    public async Task RetryDeliveryAsync_UpdatesTargetUrlAndIgnoresEmailOrSendingDeliveries()
+    {
+        _httpHandler.ResponseStatusCode = HttpStatusCode.BadGateway;
+        var subscription = await CreateSubscriptionAsync(Constants.WebhookTopics.OrderCreated);
+
+        var deliveryId = await _webhookService.QueueDeliveryAsync(
+            Constants.WebhookTopics.OrderCreated,
+            new { id = Guid.NewGuid() });
+
+        // Update subscription URL before retrying
+        await _webhookService.UpdateSubscriptionAsync(new UpdateWebhookSubscriptionParameters
+        {
+            Id = subscription.Id,
+            TargetUrl = "https://example.com/webhook-v2"
+        });
+
+        _httpHandler.ResponseStatusCode = HttpStatusCode.OK;
+        await _webhookService.RetryDeliveryAsync(deliveryId);
+
+        var retried = await _webhookService.GetDeliveryAsync(deliveryId);
+        retried.ShouldNotBeNull();
+        retried!.Status.ShouldBe(OutboundDeliveryStatus.Succeeded);
+        retried.TargetUrl.ShouldBe("https://example.com/webhook-v2");
+        retried.RequestHeaders.ShouldNotBeNull();
+        retried.RequestHeaders.ShouldContain("X-Merchello-Delivery-Id");
+
+        // Email delivery must not be returned by GetDeliveryAsync or altered by RetryDeliveryAsync
+        var emailDelivery = new OutboundDelivery
+        {
+            Id = Guid.NewGuid(),
+            DeliveryType = OutboundDeliveryType.Email,
+            ConfigurationId = Guid.NewGuid(),
+            Topic = "order.created",
+            Status = OutboundDeliveryStatus.Failed,
+            DateCreated = DateTime.UtcNow
+        };
+        _fixture.DbContext.OutboundDeliveries.Add(emailDelivery);
+        await _fixture.DbContext.SaveChangesAsync();
+
+        (await _webhookService.GetDeliveryAsync(emailDelivery.Id)).ShouldBeNull();
+        await _webhookService.RetryDeliveryAsync(emailDelivery.Id);
+
+        using var verifyContext = _fixture.CreateDbContext();
+        var persistedEmail = await verifyContext.OutboundDeliveries.AsNoTracking().SingleAsync(d => d.Id == emailDelivery.Id);
+        persistedEmail.Status.ShouldBe(OutboundDeliveryStatus.Failed);
+    }
+
+    [Fact]
+    public async Task DeleteSubscriptionAsync_AbandonsPendingAndRetryingDeliveries()
+    {
+        var subscription = await CreateSubscriptionAsync(Constants.WebhookTopics.ProductCreated);
+        var pending = new OutboundDelivery
+        {
+            Id = Guid.NewGuid(),
+            DeliveryType = OutboundDeliveryType.Webhook,
+            ConfigurationId = subscription.Id,
+            Topic = subscription.Topic,
+            Status = OutboundDeliveryStatus.Retrying,
+            NextRetryUtc = DateTime.UtcNow.AddMinutes(5),
+            DateCreated = DateTime.UtcNow
+        };
+        _fixture.DbContext.OutboundDeliveries.Add(pending);
+        await _fixture.DbContext.SaveChangesAsync();
+
+        var deleted = await _webhookService.DeleteSubscriptionAsync(subscription.Id);
+        deleted.ShouldBeTrue();
+
+        var persisted = await _webhookService.GetDeliveryAsync(pending.Id);
+        persisted.ShouldNotBeNull();
+        persisted!.Status.ShouldBe(OutboundDeliveryStatus.Abandoned);
+        persisted.ErrorMessage.ShouldBe("Subscription deleted");
+        persisted.NextRetryUtc.ShouldBeNull();
+    }
+
+    [Fact]
+    public async Task GetStatsAsync_CountsSendingAsPendingAndExcludesUnattemptedFromAvgDuration()
+    {
+        var now = DateTime.UtcNow;
+        _fixture.DbContext.OutboundDeliveries.AddRange(
+            new OutboundDelivery
+            {
+                Id = Guid.NewGuid(),
+                DeliveryType = OutboundDeliveryType.Webhook,
+                ConfigurationId = Guid.NewGuid(),
+                Topic = Constants.WebhookTopics.OrderCreated,
+                Status = OutboundDeliveryStatus.Succeeded,
+                DurationMs = 200,
+                DateCreated = now,
+                DateSent = now,
+                DateCompleted = now
+            },
+            new OutboundDelivery
+            {
+                Id = Guid.NewGuid(),
+                DeliveryType = OutboundDeliveryType.Webhook,
+                ConfigurationId = Guid.NewGuid(),
+                Topic = Constants.WebhookTopics.OrderCreated,
+                Status = OutboundDeliveryStatus.Sending,
+                DurationMs = 0,
+                DateCreated = now,
+                DateSent = null
+            },
+            new OutboundDelivery
+            {
+                Id = Guid.NewGuid(),
+                DeliveryType = OutboundDeliveryType.Webhook,
+                ConfigurationId = Guid.NewGuid(),
+                Topic = Constants.WebhookTopics.OrderCreated,
+                Status = OutboundDeliveryStatus.Pending,
+                DurationMs = 0,
+                DateCreated = now,
+                DateSent = null
+            });
+        await _fixture.DbContext.SaveChangesAsync();
+
+        var stats = await _webhookService.GetStatsAsync();
+        stats.TotalDeliveries.ShouldBe(3);
+        stats.SuccessfulDeliveries.ShouldBe(1);
+        stats.PendingDeliveries.ShouldBe(2);
+        stats.AverageResponseTimeMs.ShouldBe(200);
+    }
+
+    [Fact]
+    public async Task WebhookNotificationHandler_ShipmentStatusChanged_DispatchesShipmentStatusChangedWebhook()
+    {
+        _httpHandler.ResponseStatusCode = HttpStatusCode.OK;
+        await CreateSubscriptionAsync(Constants.WebhookTopics.ShipmentStatusChanged);
+
+        var handler = new WebhookNotificationHandler(
+            _webhookService,
+            _fixture.GetService<IOptions<WebhookSettings>>(),
+            NullLogger<WebhookNotificationHandler>.Instance);
+
+        var shipment = new Shipment
+        {
+            Id = Guid.NewGuid(),
+            OrderId = Guid.NewGuid(),
+            Status = ShipmentStatus.Shipped,
+            Carrier = "UPS",
+            TrackingNumber = "1Z999AA1",
+            TrackingUrl = "https://ups.example.com/1Z999AA1",
+            ShippedDate = DateTime.UtcNow
+        };
+
+        await handler.HandleAsync(
+            new ShipmentStatusChangedNotification(shipment, ShipmentStatus.Preparing, ShipmentStatus.Shipped),
+            CancellationToken.None);
+
+        var deliveries = await _webhookService.QueryDeliveriesAsync(new OutboundDeliveryQueryParameters
+        {
+            DeliveryType = OutboundDeliveryType.Webhook,
+            Topic = Constants.WebhookTopics.ShipmentStatusChanged
+        });
+
+        deliveries.Items.Count().ShouldBe(1);
+        var delivery = deliveries.Items.Single();
+        delivery.Status.ShouldBe(OutboundDeliveryStatus.Succeeded);
+        delivery.RequestBody.ShouldNotBeNull();
+        delivery.RequestBody.ShouldContain("Preparing");
+        delivery.RequestBody.ShouldContain("Shipped");
+        delivery.RequestBody.ShouldContain("1Z999AA1");
+    }
+
+    [Fact]
+    public async Task QueueDeliveryAsync_When429IncludesRetryAfter_HonorsLongerBackoffDelay()
+    {
+        _httpHandler.CustomResponder = (_, _) =>
+        {
+            var response = new HttpResponseMessage(HttpStatusCode.TooManyRequests);
+            response.Headers.RetryAfter = new RetryConditionHeaderValue(TimeSpan.FromSeconds(240));
+            return Task.FromResult(response);
+        };
+
+        await CreateSubscriptionAsync(Constants.WebhookTopics.OrderCreated);
+
+        var deliveryId = await _webhookService.QueueDeliveryAsync(
+            Constants.WebhookTopics.OrderCreated,
+            new { id = Guid.NewGuid() });
+
+        var delivery = await _webhookService.GetDeliveryAsync(deliveryId);
+        delivery.ShouldNotBeNull();
+        delivery!.Status.ShouldBe(OutboundDeliveryStatus.Retrying);
+        delivery.ResponseStatusCode.ShouldBe(429);
+        delivery.ErrorMessage.ShouldNotBeNull();
+        delivery.ErrorMessage.ShouldContain("429");
+        delivery.NextRetryUtc.ShouldNotBeNull();
+
+        var delaySeconds = (delivery.NextRetryUtc!.Value - DateTime.UtcNow).TotalSeconds;
+        delaySeconds.ShouldBeGreaterThanOrEqualTo(225);
+        delaySeconds.ShouldBeLessThanOrEqualTo(255);
+    }
+
+    [Fact]
+    public async Task QueueDeliveryAsync_MultipleSubscriptions_PersistsAndDeliversAll()
+    {
+        _httpHandler.ResponseStatusCode = HttpStatusCode.OK;
+        var sub1 = await CreateSubscriptionAsync(Constants.WebhookTopics.CustomerCreated);
+        var sub2 = await CreateSubscriptionAsync(Constants.WebhookTopics.CustomerCreated);
+
+        var firstDeliveryId = await _webhookService.QueueDeliveryAsync(
+            Constants.WebhookTopics.CustomerCreated,
+            new { id = Guid.NewGuid(), email = "multi@example.com" });
+
+        firstDeliveryId.ShouldNotBe(Guid.Empty);
+        _httpHandler.ReceivedRequests.Count.ShouldBe(2);
+
+        var deliveries = await _webhookService.QueryDeliveriesAsync(new OutboundDeliveryQueryParameters
+        {
+            DeliveryType = OutboundDeliveryType.Webhook,
+            Topic = Constants.WebhookTopics.CustomerCreated
+        });
+
+        deliveries.Items.Count().ShouldBe(2);
+        deliveries.Items.Select(d => d.ConfigurationId).ShouldBe([sub1.Id, sub2.Id], ignoreOrder: true);
+        deliveries.Items.ShouldAllBe(d => d.Status == OutboundDeliveryStatus.Succeeded);
     }
 
     private async Task<WebhookSubscription> CreateSubscriptionAsync(string topic)

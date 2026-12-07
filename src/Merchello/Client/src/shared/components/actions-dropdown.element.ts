@@ -6,23 +6,39 @@ import type { UmbModalManagerContext } from "@umbraco-cms/backoffice/modal";
 import { UMB_NOTIFICATION_CONTEXT } from "@umbraco-cms/backoffice/notification";
 import type { UmbNotificationContext } from "@umbraco-cms/backoffice/notification";
 import { MerchelloApi } from "@api/merchello-api.js";
+import {
+  getCurrentPermissionsUserId,
+  subscribePermissions,
+} from "@permissions/services/permissions.store.js";
 import { MERCHELLO_ACTION_SIDEBAR_MODAL } from "@shared/modals/action-sidebar-modal.token.js";
 import type { ActionDto } from "@shared/types/action.types.js";
 
-// Deduplicate and cache action lists per category for the current session
+// Deduplicate and cache action lists per user + category for the current session
 const actionsCache = new Map<string, Promise<ActionDto[]>>();
+let lastCacheUserScope: string | null = null;
+
+function getCacheScope(): string {
+  return getCurrentPermissionsUserId() ?? "anon";
+}
 
 function getCachedActions(category: string): Promise<ActionDto[]> {
-  let pending = actionsCache.get(category);
+  const scope = getCacheScope();
+  if (lastCacheUserScope !== null && lastCacheUserScope !== scope) {
+    actionsCache.clear();
+  }
+  lastCacheUserScope = scope;
+
+  const cacheKey = `${scope}:${category}`;
+  let pending = actionsCache.get(cacheKey);
   if (!pending) {
     pending = MerchelloApi.getActions(category).then(({ data, error }) => {
       if (error || !data) {
-        actionsCache.delete(category);
+        actionsCache.delete(cacheKey);
         return [];
       }
       return data;
     });
-    actionsCache.set(category, pending);
+    actionsCache.set(cacheKey, pending);
   }
   return pending;
 }
@@ -45,6 +61,8 @@ export class MerchelloActionsDropdownElement extends UmbElementMixin(LitElement)
   #modalManager?: UmbModalManagerContext;
   #notificationContext?: UmbNotificationContext;
   #loadRequestId = 0;
+  #unsubscribePermissions?: () => void;
+  #lastPermissionsFingerprint?: string;
 
   constructor() {
     super();
@@ -62,6 +80,14 @@ export class MerchelloActionsDropdownElement extends UmbElementMixin(LitElement)
     document.addEventListener("keydown", this._handleKeyDown);
     window.addEventListener("scroll", this._handleViewportChange, true);
     window.addEventListener("resize", this._handleViewportChange);
+    this.#unsubscribePermissions = subscribePermissions((perms) => {
+      const fingerprint = `${getCacheScope()}:${perms.isAdmin}:${perms.permissions.join(",")}`;
+      if (this.#lastPermissionsFingerprint !== undefined && this.#lastPermissionsFingerprint !== fingerprint) {
+        actionsCache.clear();
+        void this._loadActions();
+      }
+      this.#lastPermissionsFingerprint = fingerprint;
+    });
     void this._loadActions();
   }
 
@@ -71,6 +97,8 @@ export class MerchelloActionsDropdownElement extends UmbElementMixin(LitElement)
     document.removeEventListener("keydown", this._handleKeyDown);
     window.removeEventListener("scroll", this._handleViewportChange, true);
     window.removeEventListener("resize", this._handleViewportChange);
+    this.#unsubscribePermissions?.();
+    this.#unsubscribePermissions = undefined;
   }
 
   private _handleOutsideClick = (e: MouseEvent): void => {

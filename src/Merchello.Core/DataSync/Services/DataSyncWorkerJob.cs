@@ -6,6 +6,7 @@ using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using Umbraco.Cms.Core.Services;
+using Umbraco.Cms.Core.Sync;
 
 namespace Merchello.Core.DataSync.Services;
 
@@ -15,7 +16,8 @@ public class DataSyncWorkerJob(
     ISeedDataInstallationState seedDataInstallationState,
     IOptions<DataSyncSettings> settings,
     IRuntimeState runtimeState,
-    ILogger<DataSyncWorkerJob> logger) : BackgroundService
+    ILogger<DataSyncWorkerJob> logger,
+    IServerRoleAccessor? serverRoleAccessor = null) : BackgroundService
 {
     private readonly DataSyncSettings _settings = settings.Value;
 
@@ -24,8 +26,9 @@ public class DataSyncWorkerJob(
 
     private async Task ExecuteCoreAsync(CancellationToken stoppingToken)
     {
-        if (!await HostedServiceRuntimeGate.WaitForRunLevelAsync(
+        if (!await HostedServiceRuntimeGate.WaitForSchedulingNodeAsync(
                 runtimeState,
+                serverRoleAccessor,
                 logger,
                 nameof(DataSyncWorkerJob),
                 stoppingToken))
@@ -47,7 +50,8 @@ public class DataSyncWorkerJob(
         // Recover any runs interrupted by a prior crash/restart
         try
         {
-            if (!seedDataInstallationState.IsInstalling)
+            if (!seedDataInstallationState.IsInstalling &&
+                HostedServiceRuntimeGate.ShouldExecuteTick(serverRoleAccessor, logger, nameof(DataSyncWorkerJob)))
             {
                 using var scope = serviceScopeFactory.CreateScope();
                 var dataSyncService = scope.ServiceProvider.GetRequiredService<IDataSyncService>();
@@ -78,7 +82,8 @@ public class DataSyncWorkerJob(
         {
             try
             {
-                if (!seedDataInstallationState.IsInstalling)
+                if (!seedDataInstallationState.IsInstalling &&
+                    HostedServiceRuntimeGate.ShouldExecuteTick(serverRoleAccessor, logger, nameof(DataSyncWorkerJob)))
                 {
                     using var scope = serviceScopeFactory.CreateScope();
                     var dataSyncService = scope.ServiceProvider.GetRequiredService<IDataSyncService>();

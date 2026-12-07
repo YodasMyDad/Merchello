@@ -55,6 +55,12 @@ public class Customer
     public bool TaxExempt { get; set; }
 
     /// <summary>
+    /// Optional tax exemption certificate number or VAT ID for tax-exempt B2B customers.
+    /// Forwarded to tax providers (e.g., Avalara AvaTax exemptionNo) during tax calculation.
+    /// </summary>
+    public string? TaxExemptionNumber { get; set; }
+
+    /// <summary>
     /// General-purpose extended data (external IDs, SMS/WhatsApp consent, migration metadata).
     /// </summary>
     public Dictionary<string, object> ExtendedData { get; set; } = [];
@@ -102,6 +108,22 @@ public class Customer
     /// Used for categorization and segment criteria matching.
     /// </summary>
     public string? TagsJson { get; set; }
+
+    /// <summary>
+    /// Whether this customer record has been anonymized under GDPR / right-to-erasure compliance.
+    /// Anonymized stubs preserve accounting/tax ledger foreign keys with zero PII.
+    /// </summary>
+    public bool IsAnonymized { get; set; }
+
+    /// <summary>
+    /// UTC timestamp when the customer record was anonymized, if applicable.
+    /// </summary>
+    public DateTime? DateAnonymizedUtc { get; set; }
+
+    /// <summary>
+    /// Identifier or username of the operator who executed anonymization.
+    /// </summary>
+    public string? AnonymizedBy { get; set; }
 
     /// <summary>
     /// Navigation property: Invoices for this customer

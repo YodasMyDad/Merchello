@@ -38,6 +38,7 @@ public class EmailNotificationHandler(
       INotificationAsyncHandler<InvoiceReminderNotification>,
       INotificationAsyncHandler<InvoiceOverdueNotification>,
       INotificationAsyncHandler<PaymentCreatedNotification>,
+      INotificationAsyncHandler<PaymentCapturedNotification>,
       INotificationAsyncHandler<PaymentRefundedNotification>,
       INotificationAsyncHandler<CustomerCreatedNotification>,
       INotificationAsyncHandler<CustomerSavedNotification>,
@@ -122,6 +123,38 @@ public class EmailNotificationHandler(
         }
 
         await ProcessEmailsAsync(Constants.EmailTopics.InvoicePaid, notification, notification.Payment.InvoiceId, "Invoice", ct);
+    }
+
+    public async Task HandleAsync(PaymentCapturedNotification notification, CancellationToken ct)
+    {
+        if (!notification.Payment.PaymentSuccess || notification.Payment.PaymentType != PaymentType.Payment)
+        {
+            return;
+        }
+
+        if (paymentService != null)
+        {
+            try
+            {
+                var paymentStatus = await paymentService.GetInvoicePaymentStatusAsync(notification.Payment.InvoiceId, ct);
+                if (paymentStatus != InvoicePaymentStatus.Paid)
+                {
+                    return;
+                }
+            }
+            catch (Exception ex)
+            {
+                logger.LogError(
+                    ex,
+                    "Failed to verify payment status for invoice {InvoiceId} before sending invoice.paid email after capture",
+                    notification.Payment.InvoiceId);
+                return;
+            }
+        }
+
+        // Reuse PaymentCreatedNotification shape so existing invoice.paid email templates and token resolvers work unchanged
+        var paymentNotification = new PaymentCreatedNotification(notification.Payment);
+        await ProcessEmailsAsync(Constants.EmailTopics.InvoicePaid, paymentNotification, notification.Payment.InvoiceId, "Invoice", ct);
     }
 
     public async Task HandleAsync(PaymentRefundedNotification notification, CancellationToken ct)

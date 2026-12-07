@@ -1,5 +1,6 @@
 using Merchello.AI.Constants;
 using Merchello.AI.Security;
+using Merchello.Core.Authorization;
 using Merchello.Core.Checkout.Models;
 using Merchello.Core.Checkout.Services.Interfaces;
 using Merchello.Core.Checkout.Services.Parameters;
@@ -31,9 +32,9 @@ public sealed class GetAbandonedCheckoutsTool(
     {
         using var scope = serviceScopeFactory.CreateScope();
         var authorizer = scope.ServiceProvider.GetRequiredService<IMerchelloAIToolAuthorizer>();
-        if (!authorizer.CanAccessMerchello())
+        if (!authorizer.HasPermission(MerchelloPermissions.Orders.Read))
         {
-            return MerchelloAIToolResults.Unauthorized();
+            return MerchelloAIToolResults.Unauthorized(MerchelloPermissions.Orders.Read);
         }
 
         AbandonedCheckoutStatus? statusFilter = null;

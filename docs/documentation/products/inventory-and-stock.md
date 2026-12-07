@@ -101,3 +101,29 @@ When a product is assigned to multiple warehouses, warehouse selection follows a
 3. **Stock availability:** `Stock - ReservedStock >= requested quantity` (with multi-warehouse splitting if no single warehouse can cover the full quantity).
 
 Use [`IWarehouseService.SelectWarehouseForProduct()`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Warehouses/Services/WarehouseService.cs#L35), as called by [`DefaultOrderGroupingStrategy`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Checkout/Strategies/DefaultOrderGroupingStrategy.cs#L84).
+
+## Immutable Inventory Movement Ledger
+
+Every tracked stock and reservation mutation records an immutable [`InventoryMovement`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Products/Models/InventoryMovement.cs) ledger row storing `MovementType`, `QuantityDelta`, `ReservedDelta`, `StockBefore` / `StockAfter`, `ReservedBefore` / `ReservedAfter`, optional `Reason`, `ReferenceId` / `ReferenceType` (e.g., paired `"Transfer"` correlation GUID, `"Order"`, or `"FulfilmentSync"`), `ActorName`, and `DateCreatedUtc`.
+
+| `InventoryMovementType` | Value | Trigger |
+| --- | ---: | --- |
+| `ManualSet` | `0` | Explicit stock count set in backoffice or API |
+| `ManualAdjustment` | `10` | Positive or negative delta adjustment (restock, shrinkage, damage) |
+| `Reserved` | `20` | Stock reserved for an order |
+| `ReservationReleased` | `30` | Reservation released (e.g., order cancelled before shipment) |
+| `Allocated` | `40` | Reserved stock deducted on shipment |
+| `AllocationReversed` | `50` | Allocated stock returned/restocked to on-hand inventory |
+| `AllocationRestoredToReservation` | `60` | Allocated stock restored to both on-hand and reserved inventory (e.g., shipment cancelled) |
+| `TransferOut` / `TransferIn` | `70` / `80` | Stock transferred between two warehouses (correlated by a shared `ReferenceId`) |
+| `FulfilmentSync` | `90` | Stock updated by a 3PL fulfilment inventory sync |
+
+### Warehouse Stock & Ledger Admin API (`/umbraco/api/v1`)
+
+| Method | Route | Permission | Purpose |
+| --- | --- | --- | --- |
+| `GET` | `/warehouses/{warehouseId}/inventory` | `Settings.Read` / `Catalog.Read` / `Orders.Read` | Paginated variant stock levels (`?search=&lowStockOnly=true`) |
+| `POST` | `/warehouses/{warehouseId}/stock/set` | `Settings.Write` / `Catalog.Write` | Set exact stock quantity, reorder point/quantity, and reason |
+| `POST` | `/warehouses/{warehouseId}/stock/adjust` | `Settings.Write` / `Catalog.Write` | Apply a non-zero positive/negative stock adjustment with reason |
+| `POST` | `/warehouses/stock/transfer` | `Settings.Write` / `Catalog.Write` | Transfer stock between two warehouses (records paired `TransferOut` + `TransferIn` rows) |
+| `GET` | `/warehouses/{warehouseId}/stock/movements` | `Settings.Read` / `Catalog.Read` / `Orders.Read` | Paginated immutable movement ledger (`?productId=&movementType=&search=`) |

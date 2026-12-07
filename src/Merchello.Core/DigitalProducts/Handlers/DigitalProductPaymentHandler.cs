@@ -30,20 +30,27 @@ public class DigitalProductPaymentHandler(
     IPaymentService paymentService,
     IProductService productService,
     IMerchelloNotificationPublisher notificationPublisher,
-    ILogger<DigitalProductPaymentHandler> logger) : INotificationAsyncHandler<PaymentCreatedNotification>
+    ILogger<DigitalProductPaymentHandler> logger)
+    : INotificationAsyncHandler<PaymentCreatedNotification>,
+      INotificationAsyncHandler<PaymentCapturedNotification>
 {
+    public Task HandleAsync(PaymentCreatedNotification notification, CancellationToken ct)
+        => HandlePaymentSettledAsync(notification.Payment, ct);
 
-    public async Task HandleAsync(PaymentCreatedNotification notification, CancellationToken ct)
+    public Task HandleAsync(PaymentCapturedNotification notification, CancellationToken ct)
+        => HandlePaymentSettledAsync(notification.Payment, ct);
+
+    private async Task HandlePaymentSettledAsync(Payment payment, CancellationToken ct)
     {
         // Only process successful payment transactions (ignore failed payments and refunds)
-        if (!notification.Payment.PaymentSuccess || notification.Payment.PaymentType != PaymentType.Payment)
+        if (!payment.PaymentSuccess || payment.PaymentType != PaymentType.Payment)
         {
             return;
         }
 
         try
         {
-            var invoiceId = notification.Payment.InvoiceId;
+            var invoiceId = payment.InvoiceId;
 
             // Only process when invoice is fully paid
             var paymentStatus = await paymentService.GetInvoicePaymentStatusAsync(invoiceId, ct);
@@ -111,7 +118,7 @@ public class DigitalProductPaymentHandler(
             // Don't let digital product handling break the payment flow
             logger.LogError(ex,
                 "Error handling digital products for payment {PaymentId}",
-                notification.Payment.Id);
+                payment.Id);
         }
     }
 

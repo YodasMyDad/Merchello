@@ -1,6 +1,8 @@
 using Asp.Versioning;
+using Merchello.Authorization;
 using Merchello.Core.Developer.Dtos;
 using Merchello.Core.Developer.Services.Interfaces;
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
 
@@ -12,6 +14,7 @@ namespace Merchello.Controllers;
 /// </summary>
 [ApiVersion("1.0")]
 [ApiExplorerSettings(GroupName = "Merchello")]
+[Authorize(Policy = MerchelloAuthorizationPolicies.SettingsRead)]
 public class NotificationsApiController(
     INotificationDiscoveryService discoveryService) : MerchelloApiControllerBase
 {

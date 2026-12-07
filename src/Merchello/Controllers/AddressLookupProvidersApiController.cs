@@ -1,9 +1,11 @@
 using Asp.Versioning;
+using Merchello.Authorization;
 using Merchello.Core.AddressLookup.Dtos;
 using Merchello.Core.AddressLookup.Providers;
 using Merchello.Core.AddressLookup.Providers.Interfaces;
 using Merchello.Core.Shared.Dtos;
 using Merchello.Core.Shared.Providers;
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
 
@@ -21,6 +23,7 @@ public class AddressLookupProvidersApiController(
     /// Get all available address lookup providers.
     /// </summary>
     [HttpGet("address-lookup-providers")]
+    [Authorize(Policy = MerchelloAuthorizationPolicies.SettingsReadOrProvidersManage)]
     [ProducesResponseType<List<AddressLookupProviderDto>>(StatusCodes.Status200OK)]
     public async Task<List<AddressLookupProviderDto>> GetProviders(CancellationToken cancellationToken = default)
     {
@@ -33,6 +36,7 @@ public class AddressLookupProvidersApiController(
     /// Get the currently active address lookup provider.
     /// </summary>
     [HttpGet("address-lookup-providers/active")]
+    [Authorize(Policy = MerchelloAuthorizationPolicies.SettingsReadOrProvidersManage)]
     [ProducesResponseType<AddressLookupProviderDto>(StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
     public async Task<IActionResult> GetActiveProvider(CancellationToken cancellationToken = default)
@@ -50,6 +54,7 @@ public class AddressLookupProvidersApiController(
     /// Get configuration fields for an address lookup provider.
     /// </summary>
     [HttpGet("address-lookup-providers/{alias}/fields")]
+    [Authorize(Policy = MerchelloAuthorizationPolicies.SettingsReadOrProvidersManage)]
     [ProducesResponseType<List<ProviderConfigurationFieldDto>>(StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
     public async Task<IActionResult> GetProviderFields(string alias, CancellationToken cancellationToken = default)
@@ -73,6 +78,7 @@ public class AddressLookupProvidersApiController(
     /// Activate an address lookup provider (only one can be active at a time).
     /// </summary>
     [HttpPut("address-lookup-providers/{alias}/activate")]
+    [Authorize(Policy = MerchelloAuthorizationPolicies.ProvidersManage)]
     [ProducesResponseType(StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
@@ -100,6 +106,7 @@ public class AddressLookupProvidersApiController(
     /// Deactivate all address lookup providers.
     /// </summary>
     [HttpPut("address-lookup-providers/deactivate")]
+    [Authorize(Policy = MerchelloAuthorizationPolicies.ProvidersManage)]
     [ProducesResponseType(StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
     public async Task<IActionResult> DeactivateProviders(CancellationToken cancellationToken = default)
@@ -117,6 +124,7 @@ public class AddressLookupProvidersApiController(
     /// Save address lookup provider configuration settings.
     /// </summary>
     [HttpPut("address-lookup-providers/{alias}/settings")]
+    [Authorize(Policy = MerchelloAuthorizationPolicies.ProvidersManage)]
     [ProducesResponseType(StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
@@ -155,6 +163,7 @@ public class AddressLookupProvidersApiController(
     /// Test/validate an address lookup provider's configuration.
     /// </summary>
     [HttpPost("address-lookup-providers/{alias}/test")]
+    [Authorize(Policy = MerchelloAuthorizationPolicies.ProvidersManage)]
     [ProducesResponseType<TestAddressLookupProviderResultDto>(StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
     public async Task<IActionResult> TestProvider(string alias, CancellationToken cancellationToken = default)

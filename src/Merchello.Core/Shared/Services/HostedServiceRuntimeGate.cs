@@ -3,6 +3,7 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
 using Umbraco.Cms.Core;
 using Umbraco.Cms.Core.Services;
+using Umbraco.Cms.Core.Sync;
 
 namespace Merchello.Core.Shared.Services;
 
@@ -66,6 +67,92 @@ public static class HostedServiceRuntimeGate
             }
         }
 
+        return false;
+    }
+
+    /// <summary>
+    /// Returns true when the current Umbraco node is permitted to run clustered background jobs
+    /// (<see cref="ServerRole.Single"/> or <see cref="ServerRole.SchedulingPublisher"/>), or when
+    /// no <see cref="IServerRoleAccessor"/> is registered (e.g., isolated unit tests).
+    /// Returns false on <see cref="ServerRole.Subscriber"/> and <see cref="ServerRole.Unknown"/> nodes
+    /// so load-balanced read-only replicas never execute duplicate scheduled work.
+    /// </summary>
+    public static bool IsSchedulingNode(IServerRoleAccessor? serverRoleAccessor)
+        => serverRoleAccessor is null ||
+           serverRoleAccessor.CurrentServerRole is ServerRole.Single or ServerRole.SchedulingPublisher;
+
+    /// <summary>
+    /// Waits until Umbraco reaches <see cref="RuntimeLevel.Run"/> and the current server role permits
+    /// running clustered background jobs (<see cref="ServerRole.Single"/> or
+    /// <see cref="ServerRole.SchedulingPublisher"/>). Re-checks periodically so failover promotion
+    /// activates jobs automatically without restarting the host.
+    /// </summary>
+    public static async Task<bool> WaitForSchedulingNodeAsync(
+        IRuntimeState runtimeState,
+        IServerRoleAccessor? serverRoleAccessor,
+        ILogger logger,
+        string serviceName,
+        CancellationToken cancellationToken)
+    {
+        if (!await WaitForRunLevelAsync(runtimeState, logger, serviceName, cancellationToken))
+        {
+            return false;
+        }
+
+        if (IsSchedulingNode(serverRoleAccessor))
+        {
+            return true;
+        }
+
+        logger.LogInformation(
+            "{ServiceName} standing by because current Umbraco server role is {ServerRole} (requires Single or SchedulingPublisher).",
+            serviceName,
+            serverRoleAccessor!.CurrentServerRole);
+
+        using var timer = new PeriodicTimer(TimeSpan.FromSeconds(10));
+
+        while (!cancellationToken.IsCancellationRequested)
+        {
+            if (IsSchedulingNode(serverRoleAccessor))
+            {
+                logger.LogInformation(
+                    "{ServiceName} resuming because Umbraco server role transitioned to {ServerRole}.",
+                    serviceName,
+                    serverRoleAccessor.CurrentServerRole);
+                return true;
+            }
+
+            try
+            {
+                await timer.WaitForNextTickAsync(cancellationToken);
+            }
+            catch (OperationCanceledException)
+            {
+                return false;
+            }
+        }
+
+        return false;
+    }
+
+    /// <summary>
+    /// Checks whether the current node is still permitted to execute a scheduled job cycle.
+    /// Returns false when a node is running as a load-balanced subscriber or unknown role.
+    /// </summary>
+    public static bool ShouldExecuteTick(
+        IServerRoleAccessor? serverRoleAccessor,
+        ILogger logger,
+        string serviceName)
+    {
+        if (IsSchedulingNode(serverRoleAccessor))
+        {
+            return true;
+        }
+
+        logger.LogDebug(
+            "{ServiceName} skipping cycle on non-scheduling server role {ServerRole}.",
+            serviceName,
+            serverRoleAccessor!.CurrentServerRole);
         return false;
     }
 

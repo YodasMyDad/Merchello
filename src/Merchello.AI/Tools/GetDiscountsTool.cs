@@ -1,5 +1,6 @@
 using Merchello.AI.Constants;
 using Merchello.AI.Security;
+using Merchello.Core.Authorization;
 using Merchello.Core.Discounts.Models;
 using Merchello.Core.Discounts.Services.Interfaces;
 using Merchello.Core.Discounts.Services.Parameters;
@@ -36,9 +37,9 @@ public sealed class GetDiscountsTool(
     {
         using var scope = serviceScopeFactory.CreateScope();
         var authorizer = scope.ServiceProvider.GetRequiredService<IMerchelloAIToolAuthorizer>();
-        if (!authorizer.CanAccessMerchello())
+        if (!authorizer.HasPermission(MerchelloPermissions.Discounts.Read))
         {
-            return MerchelloAIToolResults.Unauthorized();
+            return MerchelloAIToolResults.Unauthorized(MerchelloPermissions.Discounts.Read);
         }
 
         DiscountStatus? statusFilter = null;

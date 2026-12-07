@@ -1,10 +1,12 @@
 using Asp.Versioning;
+using Merchello.Authorization;
 using Merchello.Core.Accounting.Dtos;
 using Merchello.Core.Accounting.Services.Interfaces;
 using Merchello.Core.Locality.Services.Interfaces;
 using Merchello.Core.Settings.Services.Interfaces;
 using Merchello.Core.Shared.Models;
 using Merchello.Core.Tax.Services.Interfaces;
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.Extensions.Options;
@@ -27,6 +29,7 @@ public class TaxApiController(
     /// Get all tax groups
     /// </summary>
     [HttpGet("tax-groups")]
+    [Authorize(Policy = MerchelloAuthorizationPolicies.SettingsReadOrCatalogReadOrOrdersRead)]
     [ProducesResponseType<List<TaxGroupDto>>(StatusCodes.Status200OK)]
     public async Task<List<TaxGroupDto>> GetTaxGroups(CancellationToken ct)
     {
@@ -47,6 +50,7 @@ public class TaxApiController(
     /// Used by add-custom-item modal to show tax preview before adding item.
     /// </summary>
     [HttpPost("tax-groups/preview-custom-item")]
+    [Authorize(Policy = MerchelloAuthorizationPolicies.SettingsReadOrCatalogReadOrOrdersRead)]
     [ProducesResponseType<PreviewCustomItemTaxResultDto>(StatusCodes.Status200OK)]
     public async Task<PreviewCustomItemTaxResultDto> PreviewCustomItemTax(
         [FromBody] PreviewCustomItemTaxRequestDto request,
@@ -96,6 +100,7 @@ public class TaxApiController(
     /// Get a single tax group by ID
     /// </summary>
     [HttpGet("tax-groups/{id:guid}")]
+    [Authorize(Policy = MerchelloAuthorizationPolicies.SettingsReadOrCatalogReadOrOrdersRead)]
     [ProducesResponseType<TaxGroupDto>(StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
     public async Task<IActionResult> GetTaxGroup(Guid id, CancellationToken ct)
@@ -118,6 +123,7 @@ public class TaxApiController(
     /// Create a new tax group
     /// </summary>
     [HttpPost("tax-groups")]
+    [Authorize(Policy = MerchelloAuthorizationPolicies.SettingsWrite)]
     [ProducesResponseType<TaxGroupDto>(StatusCodes.Status201Created)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
     public async Task<IActionResult> CreateTaxGroup([FromBody] CreateTaxGroupDto dto, CancellationToken ct)
@@ -143,6 +149,7 @@ public class TaxApiController(
     /// Update an existing tax group
     /// </summary>
     [HttpPut("tax-groups/{id:guid}")]
+    [Authorize(Policy = MerchelloAuthorizationPolicies.SettingsWrite)]
     [ProducesResponseType<TaxGroupDto>(StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
@@ -171,6 +178,7 @@ public class TaxApiController(
     /// Delete a tax group
     /// </summary>
     [HttpDelete("tax-groups/{id:guid}")]
+    [Authorize(Policy = MerchelloAuthorizationPolicies.SettingsWrite)]
     [ProducesResponseType(StatusCodes.Status204NoContent)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
@@ -196,6 +204,7 @@ public class TaxApiController(
     /// Get all rates for a tax group
     /// </summary>
     [HttpGet("tax-groups/{taxGroupId:guid}/rates")]
+    [Authorize(Policy = MerchelloAuthorizationPolicies.SettingsReadOrCatalogReadOrOrdersRead)]
     [ProducesResponseType<List<TaxGroupRateDto>>(StatusCodes.Status200OK)]
     public async Task<List<TaxGroupRateDto>> GetTaxGroupRates(Guid taxGroupId, CancellationToken ct)
     {
@@ -230,6 +239,7 @@ public class TaxApiController(
     /// Create a new geographic tax rate for a tax group
     /// </summary>
     [HttpPost("tax-groups/{taxGroupId:guid}/rates")]
+    [Authorize(Policy = MerchelloAuthorizationPolicies.SettingsWrite)]
     [ProducesResponseType<TaxGroupRateDto>(StatusCodes.Status201Created)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
@@ -279,6 +289,7 @@ public class TaxApiController(
     /// Update an existing geographic tax rate
     /// </summary>
     [HttpPut("tax-groups/rates/{rateId:guid}")]
+    [Authorize(Policy = MerchelloAuthorizationPolicies.SettingsWrite)]
     [ProducesResponseType<TaxGroupRateDto>(StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
@@ -321,6 +332,7 @@ public class TaxApiController(
     /// Delete a geographic tax rate
     /// </summary>
     [HttpDelete("tax-groups/rates/{rateId:guid}")]
+    [Authorize(Policy = MerchelloAuthorizationPolicies.SettingsWrite)]
     [ProducesResponseType(StatusCodes.Status204NoContent)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
     public async Task<IActionResult> DeleteTaxGroupRate(Guid rateId, CancellationToken ct)

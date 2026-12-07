@@ -18,7 +18,8 @@ public class PaymentLinkLifecycleHandler(
     IPaymentService paymentService,
     ILogger<PaymentLinkLifecycleHandler> logger)
     : INotificationAsyncHandler<InvoiceCancelledNotification>,
-      INotificationAsyncHandler<PaymentCreatedNotification>
+      INotificationAsyncHandler<PaymentCreatedNotification>,
+      INotificationAsyncHandler<PaymentCapturedNotification>
 {
     public async Task HandleAsync(InvoiceCancelledNotification notification, CancellationToken cancellationToken)
     {
@@ -40,16 +41,22 @@ public class PaymentLinkLifecycleHandler(
         }
     }
 
-    public async Task HandleAsync(PaymentCreatedNotification notification, CancellationToken cancellationToken)
+    public Task HandleAsync(PaymentCreatedNotification notification, CancellationToken cancellationToken)
+        => HandlePaymentSettledAsync(notification.Payment, cancellationToken);
+
+    public Task HandleAsync(PaymentCapturedNotification notification, CancellationToken cancellationToken)
+        => HandlePaymentSettledAsync(notification.Payment, cancellationToken);
+
+    private async Task HandlePaymentSettledAsync(Accounting.Models.Payment payment, CancellationToken cancellationToken)
     {
         try
         {
-            if (!notification.Payment.PaymentSuccess || notification.Payment.PaymentType != PaymentType.Payment)
+            if (!payment.PaymentSuccess || payment.PaymentType != PaymentType.Payment)
             {
                 return;
             }
 
-            var invoiceId = notification.Payment.InvoiceId;
+            var invoiceId = payment.InvoiceId;
             var status = await paymentService.GetInvoicePaymentStatusAsync(invoiceId, cancellationToken);
             if (status != InvoicePaymentStatus.Paid)
             {
@@ -67,7 +74,7 @@ public class PaymentLinkLifecycleHandler(
             logger.LogWarning(
                 ex,
                 "Failed to deactivate payment link after invoice {InvoiceId} was paid.",
-                notification.Payment.InvoiceId);
+                payment.InvoiceId);
         }
     }
 }

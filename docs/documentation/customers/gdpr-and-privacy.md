@@ -1,0 +1,160 @@
+---
+description: Manage customer lifecycle operations in Merchello including manual customer creation, hardened deletion, atomic customer merging, GDPR Art. 15/20 DSAR data exports, and GDPR Art. 17 Right-to-Erasure PII anonymization.
+---
+
+# GDPR, Privacy & Customer Merging
+
+Merchello provides built-in tooling for the complete customer privacy and account lifecycle—covering **manual customer creation**, **zero-history hard deletion**, **atomic customer merging**, **GDPR Data Subject Access Request (DSAR) exports**, and **GDPR Right-to-Erasure PII anonymization** that scrubs personal data while preserving immutable financial and tax ledger records.
+
+## Lifecycle Overview: Hard Delete vs GDPR Erasure
+
+Merchello enforces a strict legal boundary between deleting a customer record and anonymizing a customer who has financial history:
+
+| Operation | Endpoint | Required Permission | When to Use |
+| --- | --- | --- | --- |
+| **Hard Delete** | `DELETE /umbraco/api/v1/customers/{id}` | `Merchello.Customers.Erase` | Test, duplicate, or zero-history customers with **no** invoices, subscriptions, returns, or active-balance gift cards. Permanently removes the customer row, revokes vaulted payment methods at the provider, and cleans up orphaned addresses/segments/baskets/rules. Returns **`409 Conflict`** if any financial or legal history exists. |
+| **GDPR Erasure (Anonymization)** | `POST /umbraco/api/v1/customers/{id}/erase` | `Merchello.Customers.Erase` | Any customer with invoices, orders, payments, subscriptions, returns, or gift cards. Scrubs PII across **24 customer-touching tables**, deletes disk email attachments, revokes vaulted payment methods, optionally deletes the linked Umbraco Member, and replaces the customer record with an anonymized stub (`anonymized-{id:N}@deleted.invalid`) while keeping financial totals, locked FX rates, and tax jurisdiction codes intact for statutory tax retention. |
+
+Check a customer's privacy footprint and eligibility before taking action via `GET /umbraco/api/v1/customers/{id}/privacy-summary` (requires `Merchello.Customers.Read`), or open the **Privacy & GDPR** tab on any customer in **Merchello > Customers**.
+
+---
+
+## DSAR Export (GDPR Art. 15 Right of Access & Art. 20 Portability)
+
+Generate a structured, portable JSON package containing a customer's personal data held in Merchello:
+
+```http
+GET /umbraco/api/v1/customers/{id}/dsar-export?includeOperationalLogs=true&includeInternalNotes=false
+```
+
+- **Required permission:** `Merchello.Customers.Export`
+- **Privacy-by-default redaction:**
+  - `includeInternalNotes` defaults to **`false`** (GDPR Art. 15(4)), excluding merchant-internal `Customer.Notes`, non-system invoice staff notes, and internal order notes unless explicitly opted in.
+  - Sensitive tokens and secrets (`DownloadLink.Token`, `PaymentLink.AccessToken`, `AbandonedCheckout.RecoveryToken`, raw payment provider tokens/IDs, and webhook signing headers) are never exported.
+  - Third-party recipient PII on gift cards purchased for someone else is redacted so exporting one customer's data never exposes another person's personal data.
+  - Includes an `externalSystemsNotice` listing payment/fulfilment providers that hold external records for the customer without exposing internal provider tokens.
+- **Notifications:** Publishes cancelable `CustomerDataExportingNotification` before building the package and `CustomerDataExportedNotification` afterward for audit logging.
+
+### Extending DSAR Exports (`IDsarExportContributor`)
+
+If your site or a third-party package stores additional customer PII in custom tables, implement [`IDsarExportContributor`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Customers/Services/Interfaces/IDsarExportContributor.cs) and register it in DI. Merchello automatically invokes every registered contributor and places non-null results under `contributedData[SectionKey]`:
+
+```csharp
+using Merchello.Core.Customers.Services.Interfaces;
+
+public class LoyaltyPointsDsarContributor(ILoyaltyService loyaltyService) : IDsarExportContributor
+{
+    public string SectionKey => "loyaltyProgram";
+
+    public async Task<object?> CollectAsync(Guid customerId, string customerEmail, CancellationToken ct = default)
+    {
+        var account = await loyaltyService.GetAccountAsync(customerId, ct);
+        return account is null ? null : new { account.PointsBalance, account.Tier, account.History };
+    }
+}
+
+// In Program.cs / Composer:
+builder.Services.AddScoped<IDsarExportContributor, LoyaltyPointsDsarContributor>();
+```
+
+---
+
+## GDPR Right-to-Erasure (PII Anonymization)
+
+Execute PII anonymization from the backoffice **Privacy & GDPR** modal or via the Admin API:
+
+```http
+POST /umbraco/api/v1/customers/{id}/erase
+Content-Type: application/json
+
+{
+  "reason": "Customer erasure request #DSR-2026-0412",
+  "confirmationEmail": "jane.doe@example.com",
+  "deleteLinkedMember": false,
+  "allowEraseWithOpenOrders": false,
+  "scrubInvoiceStaffNotes": true
+}
+```
+
+- **Required permission:** `Merchello.Customers.Erase`
+- **Safety guards:**
+  - `reason` is required (max 500 characters) and recorded in the erasure audit summary.
+  - When `confirmationEmail` is supplied, it must match the customer's email case-insensitively before erasure proceeds.
+  - **Open-order guard (fail closed):** If the customer has in-flight orders (`Pending`, `ReadyToFulfill`, `Processing`, `PartiallyShipped`, `OnHold`), erasure returns **`409 Conflict`** unless `allowEraseWithOpenOrders: true` is explicitly passed.
+  - **Linked Umbraco Member:** `deleteLinkedMember` defaults to **`false`** (opt-in) so erasing commerce data does not unexpectedly delete a shared CMS/community login unless requested.
+
+### What Gets Scrubbed vs Preserved
+
+| Scope | Action Taken During Erasure |
+| --- | --- |
+| **Customer record** | `IsAnonymized = true`, `DateAnonymizedUtc`, `AnonymizedBy`; `Email` replaced with `anonymized-{id:N}@deleted.invalid`; `FirstName`, `LastName`, `Phone`, `Notes`, `MemberKey`, `TagsJson`, `TaxExemptionNumber`, `ExtendedData` cleared; `AcceptsMarketing = false`. |
+| **Invoices, Orders & Shipments** | Street addresses, recipient names, phone, email, company, and (by default) non-system staff/internal notes scrubbed. **Preserved:** invoice numbers, dates, line items, financial totals, locked `PricingExchangeRate` / `*InStoreCurrency` amounts, and tax jurisdiction codes (`CountryCode`, `RegionCode`). |
+| **Payments & Saved Methods** | Vaulted payment methods revoked at external providers (e.g., Stripe, Braintree, PayPal) and deleted locally; payment PII metadata scrubbed while preserving accounting amounts, currencies, and transaction references. |
+| **Addresses, Baskets, Segments, Downloads** | Saved `CustomerAddress` rows, active `Basket` rows, `CustomerSegmentMember` memberships, `DownloadLink` rows, and customer references in discount/upsell eligibility JSON rules deleted/cleaned. |
+| **Abandoned Checkouts & Outbound Deliveries** | Recovery tokens, emails, names, and serialized address snapshots scrubbed; `OutboundDelivery` email recipients/bodies/headers scrubbed and queued email attachment folders deleted from disk. |
+| **Returns, Subscriptions, Gift Cards, Audit** | Customer-linked PII scrubbed across `Return`, `Subscription`, `GiftCard`, `ConsentRecord`, and related tables while maintaining referential integrity. |
+
+### Zero-PII Compliance Response & Sub-Processor Checklist
+
+`POST /customers/{id}/erase` returns [`CustomerErasureResultDto`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Customers/Dtos/CustomerErasureResultDto.cs) with **zero original customer PII**, per-table scrub counts, and an `externalProcessorChecklist` (GDPR Art. 19) listing external payment/3PL provider customer IDs and shipment references that your team should purge in external systems if not already revoked automatically.
+
+- **Notifications & Webhooks:** Publishes cancelable `CustomerErasingNotification` and post-erasure `CustomerErasedNotification`, which dispatches the zero-PII **`customer.erased`** outbound webhook topic (intentionally skipping `CustomerSavedNotification` and `CustomerDeletedNotification` so downstream CRM/email subscribers never receive or re-store erased PII).
+- **Default exclusion everywhere:** Anonymized customers (`IsAnonymized == true`) are excluded by default from customer listings (`GET /customers`, opt-in via `?includeAnonymized=true`), customer search, customer counts, automated `SegmentCriteriaEvaluator` membership, and `CustomerDataSyncProcessor` CSV exports.
+
+---
+
+## Customer Merging
+
+Deduplicate guest checkouts and registered member profiles into a single surviving target customer atomically via `ICustomerMergeService`.
+
+### 1. Preview Merge
+
+```http
+POST /umbraco/api/v1/customers/merge/preview
+Content-Type: application/json
+
+{
+  "sourceCustomerId": "00000000-0000-0000-0000-000000000001",
+  "targetCustomerId": "00000000-0000-0000-0000-000000000002"
+}
+```
+
+Returns `CustomerMergePreviewDto` showing record counts to be reassigned (invoices, addresses, saved payment methods, segment memberships, baskets, download links, abandoned checkouts, returns, subscriptions, gift cards) and any detected conflicts (for example, both accounts linked to different Umbraco `MemberKey`s or conflicting B2B account terms).
+
+### 2. Execute Merge
+
+```http
+POST /umbraco/api/v1/customers/merge
+Content-Type: application/json
+
+{
+  "sourceCustomerId": "00000000-0000-0000-0000-000000000001",
+  "targetCustomerId": "00000000-0000-0000-0000-000000000002",
+  "resolution": {
+    "memberKeyStrategy": "KeepTarget",
+    "marketingStrategy": "OptInIfEither",
+    "accountTermsStrategy": "KeepTarget",
+    "notesStrategy": "AppendSource",
+    "reSignDownloadLinks": true
+  }
+}
+```
+
+- **Required permission:** `Merchello.Customers.Write`
+- **Conflict resolution strategies:**
+  - `memberKeyStrategy`: `KeepTarget` or `KeepSource` (required when both source and target have distinct `MemberKey`s; otherwise returns `409 Conflict`).
+  - `marketingStrategy`: `OptInIfEither` (default), `KeepTarget`, or `KeepSource`.
+  - `accountTermsStrategy`: `KeepTarget` (default), `KeepSource`, or `MostPermissive`.
+  - `notesStrategy`: `AppendSource` (default), `KeepTarget`, or `KeepSource`.
+  - `reSignDownloadLinks`: when `true` (default), re-signs transferred digital `DownloadLink` HMAC tokens via `DownloadLinkFactory.ReSignToken()` so the target customer can continue downloading previously purchased digital files seamlessly.
+- **Unique-index deduplication:** Deduplicates overlapping `SavedPaymentMethod` rows and `CustomerSegmentMember` memberships before reassigning rows and deleting the source customer inside a single transaction.
+- **Notifications & Webhooks:** Publishes cancelable `CustomersMergingNotification` and `CustomersMergedNotification`, which triggers the **`customer.merged`** outbound webhook topic.
+
+## Related Topics
+
+- [Customer Management](./customer-management.md)
+- [Customer Segments](./customer-segments.md)
+- [Permissions & Roles (RBAC)](../store-configuration/permissions-and-rbac.md)
+- [Outbound Webhooks](../webhooks/webhooks-overview.md)
+- [Notification System](../notifications/notification-system.md)
+- [Admin API Overview](../api/admin-api.md)

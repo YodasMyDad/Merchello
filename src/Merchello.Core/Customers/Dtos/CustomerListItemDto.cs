@@ -20,6 +20,11 @@ public class CustomerListItemDto
     public bool TaxExempt { get; set; }
 
     /// <summary>
+    /// Optional tax exemption certificate number or VAT ID.
+    /// </summary>
+    public string? TaxExemptionNumber { get; set; }
+
+    /// <summary>
     /// Optional linked Umbraco Member key
     /// </summary>
     public Guid? MemberKey { get; set; }
@@ -57,4 +62,14 @@ public class CustomerListItemDto
     /// Optional credit limit for the customer
     /// </summary>
     public decimal? CreditLimit { get; set; }
+
+    /// <summary>
+    /// Whether this customer has been anonymized for GDPR / privacy compliance.
+    /// </summary>
+    public bool IsAnonymized { get; set; }
+
+    /// <summary>
+    /// UTC timestamp when the customer was anonymized, if applicable.
+    /// </summary>
+    public DateTime? DateAnonymizedUtc { get; set; }
 }

@@ -7,6 +7,7 @@ using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using Umbraco.Cms.Core.Services;
+using Umbraco.Cms.Core.Sync;
 
 namespace Merchello.Core.Accounting.Services;
 
@@ -19,7 +20,8 @@ public class InvoiceReminderJob(
     ISeedDataInstallationState seedDataInstallationState,
     IOptions<InvoiceReminderSettings> settings,
     IRuntimeState runtimeState,
-    ILogger<InvoiceReminderJob> logger) : BackgroundService
+    ILogger<InvoiceReminderJob> logger,
+    IServerRoleAccessor? serverRoleAccessor = null) : BackgroundService
 {
     private readonly InvoiceReminderSettings _settings = settings.Value;
     private readonly TimeSpan _initialDelay = TimeSpan.FromMinutes(5);
@@ -29,8 +31,9 @@ public class InvoiceReminderJob(
 
     private async Task ExecuteCoreAsync(CancellationToken stoppingToken)
     {
-        if (!await HostedServiceRuntimeGate.WaitForRunLevelAsync(
+        if (!await HostedServiceRuntimeGate.WaitForSchedulingNodeAsync(
                 runtimeState,
+                serverRoleAccessor,
                 logger,
                 nameof(InvoiceReminderJob),
                 stoppingToken))
@@ -63,11 +66,14 @@ public class InvoiceReminderJob(
 
             try
             {
-                await HostedServiceRuntimeGate.ExecuteWithSqliteLockRetryAsync(
-                    () => ProcessInvoiceRemindersAsync(effectiveSettings, stoppingToken),
-                    logger,
-                    "invoice reminder processing",
-                    stoppingToken);
+                if (HostedServiceRuntimeGate.ShouldExecuteTick(serverRoleAccessor, logger, nameof(InvoiceReminderJob)))
+                {
+                    await HostedServiceRuntimeGate.ExecuteWithSqliteLockRetryAsync(
+                        () => ProcessInvoiceRemindersAsync(effectiveSettings, stoppingToken),
+                        logger,
+                        "invoice reminder processing",
+                        stoppingToken);
+                }
             }
             catch (Exception ex) when (IsDatabaseNotReadyException(ex))
             {

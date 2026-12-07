@@ -7,6 +7,7 @@ using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using Umbraco.Cms.Core.Services;
+using Umbraco.Cms.Core.Sync;
 
 namespace Merchello.Core.Checkout.Services;
 
@@ -22,7 +23,8 @@ public class AbandonedCheckoutDetectionJob(
     ISeedDataInstallationState seedDataInstallationState,
     IOptions<AbandonedCheckoutSettings> options,
     IRuntimeState runtimeState,
-    ILogger<AbandonedCheckoutDetectionJob> logger) : BackgroundService
+    ILogger<AbandonedCheckoutDetectionJob> logger,
+    IServerRoleAccessor? serverRoleAccessor = null) : BackgroundService
 {
     private readonly AbandonedCheckoutSettings _settings = options.Value;
 
@@ -31,8 +33,9 @@ public class AbandonedCheckoutDetectionJob(
 
     private async Task ExecuteCoreAsync(CancellationToken stoppingToken)
     {
-        if (!await HostedServiceRuntimeGate.WaitForRunLevelAsync(
+        if (!await HostedServiceRuntimeGate.WaitForSchedulingNodeAsync(
                 runtimeState,
+                serverRoleAccessor,
                 logger,
                 nameof(AbandonedCheckoutDetectionJob),
                 stoppingToken))
@@ -66,11 +69,14 @@ public class AbandonedCheckoutDetectionJob(
                 var abandonmentThreshold = TimeSpan.FromHours(Math.Max(0.5, effectiveSettings.AbandonmentThresholdHours));
                 var expiryThreshold = TimeSpan.FromDays(Math.Max(1, effectiveSettings.RecoveryExpiryDays));
 
-                await HostedServiceRuntimeGate.ExecuteWithSqliteLockRetryAsync(
-                    () => RunDetectionCycleAsync(abandonmentThreshold, expiryThreshold, stoppingToken),
-                    logger,
-                    "abandoned checkout detection cycle",
-                    stoppingToken);
+                if (HostedServiceRuntimeGate.ShouldExecuteTick(serverRoleAccessor, logger, nameof(AbandonedCheckoutDetectionJob)))
+                {
+                    await HostedServiceRuntimeGate.ExecuteWithSqliteLockRetryAsync(
+                        () => RunDetectionCycleAsync(abandonmentThreshold, expiryThreshold, stoppingToken),
+                        logger,
+                        "abandoned checkout detection cycle",
+                        stoppingToken);
+                }
                 await Task.Delay(checkInterval, stoppingToken);
             }
         }

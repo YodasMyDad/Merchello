@@ -1,5 +1,6 @@
 using Merchello.AI.Constants;
 using Merchello.AI.Security;
+using Merchello.Core.Authorization;
 using Merchello.Core.Warehouses.Services.Interfaces;
 using Microsoft.Extensions.DependencyInjection;
 using Umbraco.AI.Core.Tools;
@@ -31,9 +32,9 @@ public sealed class GetStockAlertsTool(
     {
         using var scope = serviceScopeFactory.CreateScope();
         var authorizer = scope.ServiceProvider.GetRequiredService<IMerchelloAIToolAuthorizer>();
-        if (!authorizer.CanAccessMerchello())
+        if (!authorizer.HasPermission(MerchelloPermissions.Catalog.Read))
         {
-            return MerchelloAIToolResults.Unauthorized();
+            return MerchelloAIToolResults.Unauthorized(MerchelloPermissions.Catalog.Read);
         }
 
         var warehouseService = scope.ServiceProvider.GetRequiredService<IWarehouseService>();

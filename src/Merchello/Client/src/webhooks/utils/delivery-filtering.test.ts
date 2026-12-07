@@ -10,9 +10,10 @@ describe("delivery filtering", () => {
     ]);
   });
 
-  it("maps pending tab to pending and retrying statuses", () => {
+  it("maps pending tab to pending, sending, and retrying statuses", () => {
     expect(getStatusesForDeliveryTab("pending")).toEqual([
       OutboundDeliveryStatus.Pending,
+      OutboundDeliveryStatus.Sending,
       OutboundDeliveryStatus.Retrying,
     ]);
   });

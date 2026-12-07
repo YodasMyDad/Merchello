@@ -73,6 +73,34 @@ public class WebhookProcessingResult
     public string? ErrorMessage { get; init; }
 
     /// <summary>
+    /// Original payment transaction ID for secondary events (e.g., charge.refunded -> PaymentIntent ID,
+    /// dispute -> Charge/PaymentIntent ID, PayPal capture refund -> Capture ID).
+    /// </summary>
+    public string? OriginalTransactionId { get; init; }
+
+    /// <summary>
+    /// Optional human-readable reason reported by the provider (e.g., refund reason, dispute reason, failure message).
+    /// </summary>
+    public string? Reason { get; init; }
+
+    /// <summary>
+    /// Optional dispute resolution outcome (e.g., "won", "lost", "warning_closed").
+    /// </summary>
+    public string? DisputeOutcome { get; init; }
+
+    /// <summary>
+    /// True when a PaymentCompleted webhook represents an authorization hold awaiting manual capture
+    /// rather than settled/captured funds.
+    /// </summary>
+    public bool IsAuthorizedOnly { get; init; }
+
+    /// <summary>
+    /// True when a RefundCompleted webhook reports the cumulative total refunded on the payment
+    /// rather than an individual refund delta (e.g., Mollie payment.amountRefunded).
+    /// </summary>
+    public bool IsCumulativeRefundAmount { get; init; }
+
+    /// <summary>
     /// Whether this webhook event was already processed (idempotency check).
     /// </summary>
     public bool AlreadyProcessed { get; init; }
@@ -91,12 +119,18 @@ public class WebhookProcessingResult
         decimal? riskScore = null,
         string? riskScoreSource = null,
         string? eventId = null,
-        string? currencyCode = null) => new()
+        string? currencyCode = null,
+        string? originalTransactionId = null,
+        string? reason = null,
+        string? disputeOutcome = null,
+        bool isAuthorizedOnly = false,
+        bool isCumulativeRefundAmount = false) => new()
     {
         Success = true,
         EventType = eventType,
         EventId = eventId,
         TransactionId = transactionId,
+        OriginalTransactionId = originalTransactionId,
         InvoiceId = invoiceId,
         Amount = amount,
         CurrencyCode = string.IsNullOrWhiteSpace(currencyCode) ? null : currencyCode.Trim().ToUpperInvariant(),
@@ -104,7 +138,11 @@ public class WebhookProcessingResult
         SettlementExchangeRate = settlementExchangeRate,
         SettlementAmount = settlementAmount,
         RiskScore = riskScore,
-        RiskScoreSource = riskScoreSource
+        RiskScoreSource = riskScoreSource,
+        Reason = reason,
+        DisputeOutcome = disputeOutcome,
+        IsAuthorizedOnly = isAuthorizedOnly,
+        IsCumulativeRefundAmount = isCumulativeRefundAmount
     };
 
     /// <summary>

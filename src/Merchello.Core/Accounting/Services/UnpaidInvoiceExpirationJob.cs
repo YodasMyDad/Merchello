@@ -8,6 +8,7 @@ using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using Umbraco.Cms.Core.Services;
+using Umbraco.Cms.Core.Sync;
 
 namespace Merchello.Core.Accounting.Services;
 
@@ -20,7 +21,8 @@ public class UnpaidInvoiceExpirationJob(
     ISeedDataInstallationState seedDataInstallationState,
     IOptions<CheckoutSettings> options,
     IRuntimeState runtimeState,
-    ILogger<UnpaidInvoiceExpirationJob> logger) : BackgroundService
+    ILogger<UnpaidInvoiceExpirationJob> logger,
+    IServerRoleAccessor? serverRoleAccessor = null) : BackgroundService
 {
     private readonly CheckoutSettings _settings = options.Value;
 
@@ -29,8 +31,9 @@ public class UnpaidInvoiceExpirationJob(
 
     private async Task ExecuteCoreAsync(CancellationToken stoppingToken)
     {
-        if (!await HostedServiceRuntimeGate.WaitForRunLevelAsync(
+        if (!await HostedServiceRuntimeGate.WaitForSchedulingNodeAsync(
                 runtimeState,
+                serverRoleAccessor,
                 logger,
                 nameof(UnpaidInvoiceExpirationJob),
                 stoppingToken))
@@ -60,7 +63,8 @@ public class UnpaidInvoiceExpirationJob(
                 var effectiveSettings = await GetEffectiveSettingsAsync(stoppingToken);
                 var checkInterval = TimeSpan.FromMinutes(Math.Max(5, effectiveSettings.UnpaidInvoiceExpirationIntervalMinutes));
 
-                if (effectiveSettings.UnpaidInvoiceExpirationHours > 0)
+                if (effectiveSettings.UnpaidInvoiceExpirationHours > 0 &&
+                    HostedServiceRuntimeGate.ShouldExecuteTick(serverRoleAccessor, logger, nameof(UnpaidInvoiceExpirationJob)))
                 {
                     var maxAge = TimeSpan.FromHours(effectiveSettings.UnpaidInvoiceExpirationHours);
                     await HostedServiceRuntimeGate.ExecuteWithSqliteLockRetryAsync(

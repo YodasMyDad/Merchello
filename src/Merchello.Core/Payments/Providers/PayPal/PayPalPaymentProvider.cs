@@ -1216,6 +1216,27 @@ public class PayPalPaymentProvider(
         var refundId = webhookEvent.Resource?.Id;
         var amountValue = webhookEvent.Resource?.Amount?.Value;
 
+        Guid? invoiceId = null;
+        var customId = webhookEvent.Resource?.CustomId;
+        if (!string.IsNullOrEmpty(customId) && Guid.TryParse(customId, out var parsedId))
+        {
+            invoiceId = parsedId;
+        }
+
+        // PayPal refund resources include a HATEOAS link with rel="up" pointing to /v2/payments/captures/{captureId}
+        string? originalCaptureId = null;
+        var upHref = webhookEvent.Resource?.Links?
+            .FirstOrDefault(l => string.Equals(l.Rel, "up", StringComparison.OrdinalIgnoreCase))
+            ?.Href;
+        if (!string.IsNullOrWhiteSpace(upHref) && Uri.TryCreate(upHref, UriKind.Absolute, out var upUri))
+        {
+            var segments = upUri.AbsolutePath.TrimEnd('/').Split('/', StringSplitOptions.RemoveEmptyEntries);
+            if (segments.Length > 0)
+            {
+                originalCaptureId = segments[^1];
+            }
+        }
+
         decimal? amount = null;
         if (!string.IsNullOrEmpty(amountValue) &&
             decimal.TryParse(amountValue, NumberStyles.Number, CultureInfo.InvariantCulture, out var parsedAmount))
@@ -1226,9 +1247,11 @@ public class PayPalPaymentProvider(
         return WebhookProcessingResult.Successful(
             eventType: WebhookEventType.RefundCompleted,
             transactionId: refundId ?? webhookEvent.Id ?? "unknown",
+            invoiceId: invoiceId,
             amount: amount,
             eventId: webhookEvent.Id,
-            currencyCode: webhookEvent.Resource?.Amount?.CurrencyCode);
+            currencyCode: webhookEvent.Resource?.Amount?.CurrencyCode,
+            originalTransactionId: originalCaptureId);
     }
 
     // =====================================================

@@ -1,0 +1,1025 @@
+using System.Globalization;
+using System.Text.Json;
+using Merchello.Core.Auditing.Factories;
+using Merchello.Core.Auditing.Models;
+using Merchello.Core.Customers.Dtos;
+using Merchello.Core.Customers.Models;
+using Merchello.Core.Customers.Services.Interfaces;
+using Merchello.Core.Customers.Services.Parameters;
+using Merchello.Core.Data;
+using Merchello.Core.DigitalProducts.Factories;
+using Merchello.Core.Discounts.Models;
+using Merchello.Core.Notifications.CustomerNotifications;
+using Merchello.Core.Notifications.Interfaces;
+using Merchello.Core.Shared.Extensions;
+using Merchello.Core.Shared.Models;
+using Merchello.Core.Upsells.Models;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Logging;
+using Umbraco.Cms.Persistence.EFCore.Scoping;
+
+namespace Merchello.Core.Customers.Services;
+
+/// <summary>
+/// Service for previewing and executing atomic customer merges.
+/// </summary>
+public class CustomerMergeService(
+    IEFCoreScopeProvider<MerchelloDbContext> efCoreScopeProvider,
+    DownloadLinkFactory downloadLinkFactory,
+    AuditTrailEntryFactory auditTrailEntryFactory,
+    IMerchelloNotificationPublisher notificationPublisher,
+    ILogger<CustomerMergeService> logger) : ICustomerMergeService
+{
+    private const string MergedFromExtendedDataKey = "MergedFromCustomerIds";
+    private const int MaxNotesLength = 2000;
+
+    /// <inheritdoc />
+    public async Task<CrudResult<CustomerMergePreviewDto>> PreviewMergeAsync(
+        Guid sourceCustomerId,
+        Guid targetCustomerId,
+        CancellationToken ct = default)
+    {
+        var result = new CrudResult<CustomerMergePreviewDto>();
+
+        if (sourceCustomerId == Guid.Empty || targetCustomerId == Guid.Empty)
+        {
+            result.AddErrorMessage("Both source and target customer IDs are required.");
+            return result;
+        }
+
+        if (sourceCustomerId == targetCustomerId)
+        {
+            result.AddErrorMessage("Source and target customer cannot be the same.");
+            return result;
+        }
+
+        using var scope = efCoreScopeProvider.CreateScope();
+        var preview = await scope.ExecuteWithContextAsync(async db =>
+        {
+            var source = await db.Customers.AsNoTracking().FirstOrDefaultAsync(c => c.Id == sourceCustomerId, ct);
+            if (source == null)
+            {
+                result.AddErrorMessage("Source customer not found.");
+                return null;
+            }
+
+            var target = await db.Customers.AsNoTracking().FirstOrDefaultAsync(c => c.Id == targetCustomerId, ct);
+            if (target == null)
+            {
+                result.AddErrorMessage("Target customer not found.");
+                return null;
+            }
+
+            if (source.IsAnonymized || target.IsAnonymized)
+            {
+                result.AddErrorMessage("Cannot merge an anonymized customer.");
+                return null;
+            }
+
+            var sourceOrderCount = await db.Invoices.AsNoTracking()
+                .CountAsync(i => i.CustomerId == sourceCustomerId && !i.IsDeleted && !i.IsCancelled, ct);
+            var targetOrderCount = await db.Invoices.AsNoTracking()
+                .CountAsync(i => i.CustomerId == targetCustomerId && !i.IsDeleted && !i.IsCancelled, ct);
+
+            var invoicesToTransfer = await db.Invoices.AsNoTracking()
+                .CountAsync(i => i.CustomerId == sourceCustomerId, ct);
+
+            // Address deduplication preview
+            var sourceAddresses = await db.CustomerAddresses.AsNoTracking()
+                .Where(a => a.CustomerId == sourceCustomerId)
+                .ToListAsync(ct);
+            var targetAddressKeys = (await db.CustomerAddresses.AsNoTracking()
+                    .Where(a => a.CustomerId == targetCustomerId)
+                    .ToListAsync(ct))
+                .Select(BuildAddressDedupKey)
+                .ToHashSet(StringComparer.OrdinalIgnoreCase);
+
+            var addressesToTransfer = 0;
+            var duplicateAddresses = 0;
+            foreach (var addr in sourceAddresses)
+            {
+                var key = BuildAddressDedupKey(addr);
+                if (targetAddressKeys.Add(key))
+                {
+                    addressesToTransfer++;
+                }
+                else
+                {
+                    duplicateAddresses++;
+                }
+            }
+
+            // Saved payment method deduplication preview (UQ: CustomerId, ProviderAlias, ProviderMethodId)
+            var sourceMethods = await db.SavedPaymentMethods.AsNoTracking()
+                .Where(m => m.CustomerId == sourceCustomerId)
+                .Select(m => new { m.ProviderAlias, m.ProviderMethodId })
+                .ToListAsync(ct);
+            var targetMethodKeys = (await db.SavedPaymentMethods.AsNoTracking()
+                    .Where(m => m.CustomerId == targetCustomerId)
+                    .Select(m => new { m.ProviderAlias, m.ProviderMethodId })
+                    .ToListAsync(ct))
+                .Select(m => BuildPaymentMethodDedupKey(m.ProviderAlias, m.ProviderMethodId))
+                .ToHashSet(StringComparer.OrdinalIgnoreCase);
+
+            var methodsToTransfer = 0;
+            var duplicateMethods = 0;
+            foreach (var m in sourceMethods)
+            {
+                if (targetMethodKeys.Add(BuildPaymentMethodDedupKey(m.ProviderAlias, m.ProviderMethodId)))
+                {
+                    methodsToTransfer++;
+                }
+                else
+                {
+                    duplicateMethods++;
+                }
+            }
+
+            // Segment membership deduplication preview (UQ: SegmentId, CustomerId)
+            var sourceSegments = await db.CustomerSegmentMembers.AsNoTracking()
+                .Where(m => m.CustomerId == sourceCustomerId)
+                .Select(m => m.SegmentId)
+                .ToListAsync(ct);
+            var targetSegments = (await db.CustomerSegmentMembers.AsNoTracking()
+                    .Where(m => m.CustomerId == targetCustomerId)
+                    .Select(m => m.SegmentId)
+                    .ToListAsync(ct))
+                .ToHashSet();
+
+            var segmentsToTransfer = sourceSegments.Count(s => !targetSegments.Contains(s));
+            var duplicateSegments = sourceSegments.Count - segmentsToTransfer;
+
+            var sourceBasketCount = await db.Baskets.AsNoTracking()
+                .CountAsync(b => b.CustomerId == sourceCustomerId, ct);
+            var targetHasBasket = await db.Baskets.AsNoTracking()
+                .AnyAsync(b => b.CustomerId == targetCustomerId, ct);
+            var basketsToTransfer = !targetHasBasket && sourceBasketCount > 0 ? 1 : 0;
+
+            var abandonedToTransfer = await db.AbandonedCheckouts.AsNoTracking()
+                .CountAsync(a => a.CustomerId == sourceCustomerId, ct);
+            var downloadLinksCount = await db.DownloadLinks.AsNoTracking()
+                .CountAsync(d => d.CustomerId == sourceCustomerId, ct);
+            var discountUsagesCount = await db.DiscountUsages.AsNoTracking()
+                .CountAsync(d => d.CustomerId == sourceCustomerId, ct);
+            var upsellEventsCount = await db.UpsellEvents.AsNoTracking()
+                .CountAsync(u => u.CustomerId == sourceCustomerId, ct);
+            var returnsCount = await db.Returns.AsNoTracking()
+                .CountAsync(r => r.CustomerId == sourceCustomerId, ct);
+            var subscriptionsCount = await db.Subscriptions.AsNoTracking()
+                .CountAsync(s => s.CustomerId == sourceCustomerId, ct);
+            var giftCardsCount = await db.GiftCards.AsNoTracking()
+                .CountAsync(g => g.PurchasedByCustomerId == sourceCustomerId || g.IssuedToCustomerId == sourceCustomerId, ct);
+
+            var eligibilityRulesToUpdate = await CountEligibilityRulesContainingCustomerAsync(db, sourceCustomerId, ct);
+
+            var conflicts = BuildConflicts(source, target);
+            var warnings = BuildWarnings(downloadLinksCount, subscriptionsCount, sourceBasketCount, targetHasBasket);
+
+            return new CustomerMergePreviewDto
+            {
+                SourceCustomer = MapToListItemDto(source, sourceOrderCount),
+                TargetCustomer = MapToListItemDto(target, targetOrderCount),
+                InvoicesToTransfer = invoicesToTransfer,
+                AddressesToTransfer = addressesToTransfer,
+                DuplicateAddressesToSkip = duplicateAddresses,
+                SavedPaymentMethodsToTransfer = methodsToTransfer,
+                DuplicatePaymentMethodsToSkip = duplicateMethods,
+                SegmentMembershipsToTransfer = segmentsToTransfer,
+                DuplicateSegmentMembershipsToSkip = duplicateSegments,
+                BasketsToTransfer = basketsToTransfer,
+                AbandonedCheckoutsToTransfer = abandonedToTransfer,
+                DownloadLinksToTransfer = downloadLinksCount,
+                DownloadLinksToReSignCount = downloadLinksCount,
+                DiscountUsagesToTransfer = discountUsagesCount,
+                UpsellEventsToTransfer = upsellEventsCount,
+                ReturnsToTransfer = returnsCount,
+                SubscriptionsToTransfer = subscriptionsCount,
+                GiftCardsToTransfer = giftCardsCount,
+                EligibilityRulesToUpdate = eligibilityRulesToUpdate,
+                Conflicts = conflicts,
+                Warnings = warnings,
+                CanMerge = true
+            };
+        });
+        scope.Complete();
+
+        if (preview != null)
+        {
+            result.ResultObject = preview;
+        }
+
+        return result;
+    }
+
+    /// <inheritdoc />
+    public async Task<CrudResult<CustomerMergeResultDto>> MergeAsync(
+        MergeCustomersParameters parameters,
+        CancellationToken ct = default)
+    {
+        var result = new CrudResult<CustomerMergeResultDto>();
+
+        if (parameters.SourceCustomerId == Guid.Empty || parameters.TargetCustomerId == Guid.Empty)
+        {
+            result.AddErrorMessage("Both source and target customer IDs are required.");
+            return result;
+        }
+
+        if (parameters.SourceCustomerId == parameters.TargetCustomerId)
+        {
+            result.AddErrorMessage("Source and target customer cannot be the same.");
+            return result;
+        }
+
+        // Pre-read for validation and cancelable notification
+        Customer? sourcePreview;
+        Customer? targetPreview;
+        using (var readScope = efCoreScopeProvider.CreateScope())
+        {
+            (sourcePreview, targetPreview) = await readScope.ExecuteWithContextAsync(async db =>
+            {
+                var src = await db.Customers.AsNoTracking().FirstOrDefaultAsync(c => c.Id == parameters.SourceCustomerId, ct);
+                var tgt = await db.Customers.AsNoTracking().FirstOrDefaultAsync(c => c.Id == parameters.TargetCustomerId, ct);
+                return (src, tgt);
+            });
+            readScope.Complete();
+        }
+
+        if (sourcePreview == null)
+        {
+            result.AddErrorMessage("Source customer not found.");
+            return result;
+        }
+
+        if (targetPreview == null)
+        {
+            result.AddErrorMessage("Target customer not found.");
+            return result;
+        }
+
+        if (sourcePreview.IsAnonymized || targetPreview.IsAnonymized)
+        {
+            result.AddErrorMessage("Cannot merge an anonymized customer.");
+            return result;
+        }
+
+        if (HasDistinctMemberKeys(sourcePreview, targetPreview) && !parameters.MemberKeyStrategy.HasValue)
+        {
+            result.AddErrorMessage(
+                "Conflict: Both customers are linked to different Umbraco Member accounts. Explicitly specify a MemberKeyStrategy (KeepTarget, TakeSource, or Clear).");
+            return result;
+        }
+
+        // Cancelable pre-merge notification
+        var mergingNotification = new CustomersMergingNotification(sourcePreview, targetPreview, parameters);
+        if (await notificationPublisher.PublishCancelableAsync(mergingNotification, ct))
+        {
+            result.AddErrorMessage(mergingNotification.CancelReason ?? "Customer merge cancelled.");
+            return result;
+        }
+
+        Customer? survivingTarget = null;
+        CustomerMergeResultDto? mergeResult = null;
+        var mergedAtUtc = DateTime.UtcNow;
+
+        using var scope = efCoreScopeProvider.CreateScope();
+        var txSucceeded = await scope.ExecuteWithContextAsync(async db =>
+        {
+            var source = await db.Customers.FirstOrDefaultAsync(c => c.Id == parameters.SourceCustomerId, ct);
+            var target = await db.Customers.FirstOrDefaultAsync(c => c.Id == parameters.TargetCustomerId, ct);
+
+            if (source == null || target == null)
+            {
+                result.AddErrorMessage("Source or target customer no longer exists.");
+                return false;
+            }
+
+            if (source.IsAnonymized || target.IsAnonymized)
+            {
+                result.AddErrorMessage("Cannot merge an anonymized customer.");
+                return false;
+            }
+
+            if (HasDistinctMemberKeys(source, target) && !parameters.MemberKeyStrategy.HasValue)
+            {
+                result.AddErrorMessage(
+                    "Conflict: Both customers are linked to different Umbraco Member accounts. Explicitly specify a MemberKeyStrategy (KeepTarget, TakeSource, or Clear).");
+                return false;
+            }
+
+            // 1. Merge profile fields on target
+            MergeCustomerProfiles(source, target, parameters, mergedAtUtc);
+
+            // 2. Reassign Invoices (historical invoice addresses preserved untouched for tax law)
+            var invoices = await db.Invoices
+                .Where(i => i.CustomerId == source.Id)
+                .ToListAsync(ct);
+            foreach (var invoice in invoices)
+            {
+                invoice.CustomerId = target.Id;
+                invoice.DateUpdated = mergedAtUtc;
+            }
+
+            // 3. Merge CustomerAddresses (deduplicated)
+            var sourceAddresses = await db.CustomerAddresses
+                .Where(a => a.CustomerId == source.Id)
+                .ToListAsync(ct);
+            var targetAddresses = await db.CustomerAddresses
+                .Where(a => a.CustomerId == target.Id)
+                .ToListAsync(ct);
+
+            var targetAddressKeys = targetAddresses
+                .Select(BuildAddressDedupKey)
+                .ToHashSet(StringComparer.OrdinalIgnoreCase);
+            var targetDefaultTypes = targetAddresses
+                .Where(a => a.IsDefault)
+                .Select(a => a.AddressType)
+                .ToHashSet();
+
+            var addressesTransferred = 0;
+            var duplicateAddressesSkipped = 0;
+            foreach (var addr in sourceAddresses)
+            {
+                var key = BuildAddressDedupKey(addr);
+                if (targetAddressKeys.Add(key))
+                {
+                    addr.CustomerId = target.Id;
+                    if (addr.IsDefault && targetDefaultTypes.Contains(addr.AddressType))
+                    {
+                        addr.IsDefault = false;
+                    }
+                    else if (addr.IsDefault)
+                    {
+                        targetDefaultTypes.Add(addr.AddressType);
+                    }
+
+                    addr.DateUpdated = mergedAtUtc;
+                    addressesTransferred++;
+                }
+                else
+                {
+                    db.CustomerAddresses.Remove(addr);
+                    duplicateAddressesSkipped++;
+                }
+            }
+
+            // 4. Merge SavedPaymentMethods (honor UQ(CustomerId, ProviderAlias, ProviderMethodId); never revoke shared token)
+            var sourceMethods = await db.SavedPaymentMethods
+                .Where(m => m.CustomerId == source.Id)
+                .ToListAsync(ct);
+            var targetMethods = await db.SavedPaymentMethods
+                .Where(m => m.CustomerId == target.Id)
+                .ToListAsync(ct);
+
+            var targetMethodKeys = targetMethods
+                .Select(m => BuildPaymentMethodDedupKey(m.ProviderAlias, m.ProviderMethodId))
+                .ToHashSet(StringComparer.OrdinalIgnoreCase);
+            var targetHasDefaultMethod = targetMethods.Any(m => m.IsDefault);
+
+            var methodsTransferred = 0;
+            var duplicateMethodsSkipped = 0;
+            foreach (var method in sourceMethods)
+            {
+                var key = BuildPaymentMethodDedupKey(method.ProviderAlias, method.ProviderMethodId);
+                if (targetMethodKeys.Add(key))
+                {
+                    method.CustomerId = target.Id;
+                    if (method.IsDefault && targetHasDefaultMethod)
+                    {
+                        method.IsDefault = false;
+                    }
+                    else if (method.IsDefault)
+                    {
+                        targetHasDefaultMethod = true;
+                    }
+
+                    method.DateUpdated = mergedAtUtc;
+                    methodsTransferred++;
+                }
+                else
+                {
+                    // Local duplicate only — do NOT call provider revoke because target still holds this vaulted token.
+                    db.SavedPaymentMethods.Remove(method);
+                    duplicateMethodsSkipped++;
+                }
+            }
+
+            // 5. Merge CustomerSegmentMembers (honor UQ(SegmentId, CustomerId))
+            var sourceSegments = await db.CustomerSegmentMembers
+                .Where(m => m.CustomerId == source.Id)
+                .ToListAsync(ct);
+            var targetSegmentIds = (await db.CustomerSegmentMembers
+                    .AsNoTracking()
+                    .Where(m => m.CustomerId == target.Id)
+                    .Select(m => m.SegmentId)
+                    .ToListAsync(ct))
+                .ToHashSet();
+
+            var segmentsTransferred = 0;
+            foreach (var membership in sourceSegments)
+            {
+                if (targetSegmentIds.Add(membership.SegmentId))
+                {
+                    membership.CustomerId = target.Id;
+                    segmentsTransferred++;
+                }
+                else
+                {
+                    db.CustomerSegmentMembers.Remove(membership);
+                }
+            }
+
+            // 6. Merge Baskets & AbandonedCheckouts
+            var sourceAbandonedCheckouts = await db.AbandonedCheckouts
+                .Where(a => a.CustomerId == source.Id)
+                .ToListAsync(ct);
+            foreach (var abandoned in sourceAbandonedCheckouts)
+            {
+                abandoned.CustomerId = target.Id;
+            }
+
+            var sourceBaskets = await db.Baskets
+                .Where(b => b.CustomerId == source.Id)
+                .OrderByDescending(b => b.DateUpdated)
+                .ToListAsync(ct);
+            var targetHasBasket = await db.Baskets.AsNoTracking()
+                .AnyAsync(b => b.CustomerId == target.Id, ct);
+
+            List<Guid> basketsToDeleteIds = [];
+            for (var i = 0; i < sourceBaskets.Count; i++)
+            {
+                if (!targetHasBasket && i == 0)
+                {
+                    sourceBaskets[i].CustomerId = target.Id;
+                    sourceBaskets[i].DateUpdated = mergedAtUtc;
+                }
+                else
+                {
+                    basketsToDeleteIds.Add(sourceBaskets[i].Id);
+                }
+            }
+
+            if (basketsToDeleteIds.Count > 0)
+            {
+                var linkedAbandoned = await db.AbandonedCheckouts
+                    .Where(a => a.BasketId.HasValue && basketsToDeleteIds.Contains(a.BasketId.Value))
+                    .ToListAsync(ct);
+                foreach (var abandoned in linkedAbandoned)
+                {
+                    abandoned.BasketId = null;
+                }
+
+                var basketsToDelete = sourceBaskets.Where(b => basketsToDeleteIds.Contains(b.Id)).ToList();
+                db.Baskets.RemoveRange(basketsToDelete);
+            }
+
+            // 7. Reassign DownloadLinks & re-sign HMAC tokens so migrated links remain valid
+            var downloadLinks = await db.DownloadLinks
+                .Where(d => d.CustomerId == source.Id)
+                .ToListAsync(ct);
+            var reSignedCount = 0;
+            foreach (var link in downloadLinks)
+            {
+                link.CustomerId = target.Id;
+                if (parameters.ReSignDownloadLinks)
+                {
+                    try
+                    {
+                        link.Token = downloadLinkFactory.ReSignToken(link, target.Id);
+                        reSignedCount++;
+                    }
+                    catch (InvalidOperationException ex)
+                    {
+                        result.AddErrorMessage($"Failed to re-sign migrated download link '{link.Id}': {ex.Message}");
+                        return false;
+                    }
+                }
+            }
+
+            // 8. Reassign remaining customer-owned tables
+            var discountUsages = await db.DiscountUsages
+                .Where(d => d.CustomerId == source.Id)
+                .ToListAsync(ct);
+            foreach (var usage in discountUsages)
+            {
+                usage.CustomerId = target.Id;
+            }
+
+            var upsellEvents = await db.UpsellEvents
+                .Where(u => u.CustomerId == source.Id)
+                .ToListAsync(ct);
+            foreach (var evt in upsellEvents)
+            {
+                evt.CustomerId = target.Id;
+            }
+
+            var returns = await db.Returns
+                .Where(r => r.CustomerId == source.Id)
+                .ToListAsync(ct);
+            foreach (var ret in returns)
+            {
+                ret.CustomerId = target.Id;
+                ret.DateUpdated = mergedAtUtc;
+            }
+
+            var subscriptions = await db.Subscriptions
+                .Where(s => s.CustomerId == source.Id)
+                .ToListAsync(ct);
+            foreach (var sub in subscriptions)
+            {
+                sub.CustomerId = target.Id;
+                sub.DateUpdated = mergedAtUtc;
+            }
+
+            var giftCards = await db.GiftCards
+                .Where(g => g.PurchasedByCustomerId == source.Id || g.IssuedToCustomerId == source.Id)
+                .ToListAsync(ct);
+            foreach (var card in giftCards)
+            {
+                if (card.PurchasedByCustomerId == source.Id)
+                {
+                    card.PurchasedByCustomerId = target.Id;
+                }
+
+                if (card.IssuedToCustomerId == source.Id)
+                {
+                    card.IssuedToCustomerId = target.Id;
+                }
+
+                card.DateUpdated = mergedAtUtc;
+            }
+
+            var syncRecords = await db.DataSyncRunRecords
+                .Where(r => r.EntityKind == "Customer" && r.EntityId == source.Id)
+                .ToListAsync(ct);
+            foreach (var record in syncRecords)
+            {
+                record.EntityId = target.Id;
+            }
+
+            var outboundDeliveries = await db.OutboundDeliveries
+                .Where(d => d.EntityType == "Customer" && d.EntityId == source.Id)
+                .ToListAsync(ct);
+            foreach (var delivery in outboundDeliveries)
+            {
+                delivery.EntityId = target.Id;
+            }
+
+            // 9. Rewrite SpecificCustomers arrays in Discount & UpsellRule EligibilityRulesJson
+            var eligibilityRulesUpdated = await CustomerEligibilityRuleHelper.ReassignCustomerInEligibilityRulesAsync(
+                db,
+                source.Id,
+                target.Id,
+                ct);
+
+            // 10. Write compliance AuditTrailEntry and delete absorbed source customer
+            var auditEntry = auditTrailEntryFactory.Create(new CreateAuditTrailEntryParameters
+            {
+                EntityType = "Customer",
+                EntityId = target.Id,
+                EntityReference = target.Email,
+                Action = AuditAction.Updated,
+                ActionDescription = $"Merged customer {source.Id} ({source.Email}) into {target.Id} ({target.Email}).",
+                UserId = parameters.ActorUserId,
+                UserName = parameters.ActorUserName,
+                UserEmail = parameters.ActorUserEmail,
+                Source = "CustomerMerge",
+                ExtendedData = new Dictionary<string, object>
+                {
+                    ["sourceCustomerId"] = source.Id.ToString("D"),
+                    ["targetCustomerId"] = target.Id.ToString("D"),
+                    ["invoicesTransferred"] = invoices.Count,
+                    ["reSignedDownloadLinks"] = reSignedCount
+                }
+            });
+            db.AuditTrailEntries.Add(auditEntry);
+
+            // Flush all FK reassignments (especially Restrict FKs on Invoices/Subscriptions) before removing source
+            await db.SaveChangesAsync(ct);
+
+            db.Customers.Remove(source);
+            await db.SaveChangesAsync(ct);
+
+            var updatedOrderCount = await db.Invoices.AsNoTracking()
+                .CountAsync(i => i.CustomerId == target.Id && !i.IsDeleted && !i.IsCancelled, ct);
+
+            var warnings = BuildWarnings(downloadLinks.Count, subscriptions.Count, sourceBaskets.Count, targetHasBasket);
+
+            survivingTarget = target;
+            mergeResult = new CustomerMergeResultDto
+            {
+                SourceCustomerId = source.Id,
+                TargetCustomerId = target.Id,
+                TargetCustomer = MapToListItemDto(target, updatedOrderCount),
+                InvoicesTransferred = invoices.Count,
+                AddressesTransferred = addressesTransferred,
+                DuplicateAddressesSkipped = duplicateAddressesSkipped,
+                SavedPaymentMethodsTransferred = methodsTransferred,
+                DuplicatePaymentMethodsSkipped = duplicateMethodsSkipped,
+                SegmentMembershipsTransferred = segmentsTransferred,
+                DownloadLinksTransferred = downloadLinks.Count,
+                ReSignedDownloadLinkCount = reSignedCount,
+                DiscountUsagesTransferred = discountUsages.Count,
+                UpsellEventsTransferred = upsellEvents.Count,
+                ReturnsTransferred = returns.Count,
+                SubscriptionsTransferred = subscriptions.Count,
+                GiftCardsTransferred = giftCards.Count,
+                EligibilityRulesUpdated = eligibilityRulesUpdated,
+                MergedAtUtc = mergedAtUtc,
+                Warnings = warnings
+            };
+
+            return true;
+        });
+
+        if (!txSucceeded || mergeResult == null || survivingTarget == null)
+        {
+            return result;
+        }
+
+        scope.Complete();
+
+        await notificationPublisher.PublishAsync(
+            new CustomersMergedNotification(survivingTarget, parameters.SourceCustomerId, mergeResult),
+            ct);
+
+        result.ResultObject = mergeResult;
+        result.AddSuccessMessage("Customers merged successfully.");
+
+        logger.LogInformation(
+            "Merged customer {SourceCustomerId} into {TargetCustomerId} (Invoices={Invoices}, ReSignedDownloads={ReSignedDownloads})",
+            parameters.SourceCustomerId,
+            parameters.TargetCustomerId,
+            mergeResult.InvoicesTransferred,
+            mergeResult.ReSignedDownloadLinkCount);
+
+        return result;
+    }
+
+    private static void MergeCustomerProfiles(
+        Customer source,
+        Customer target,
+        MergeCustomersParameters parameters,
+        DateTime mergedAtUtc)
+    {
+        if (string.IsNullOrWhiteSpace(target.FirstName) && !string.IsNullOrWhiteSpace(source.FirstName))
+        {
+            target.FirstName = source.FirstName;
+        }
+
+        if (string.IsNullOrWhiteSpace(target.LastName) && !string.IsNullOrWhiteSpace(source.LastName))
+        {
+            target.LastName = source.LastName;
+        }
+
+        if (string.IsNullOrWhiteSpace(target.Phone) && !string.IsNullOrWhiteSpace(source.Phone))
+        {
+            target.Phone = source.Phone;
+        }
+
+        // MemberKey resolution
+        switch (parameters.MemberKeyStrategy)
+        {
+            case MergeMemberKeyStrategy.TakeSource:
+                target.MemberKey = source.MemberKey;
+                break;
+            case MergeMemberKeyStrategy.Clear:
+                target.MemberKey = null;
+                break;
+            case MergeMemberKeyStrategy.KeepTarget:
+            case null:
+                if (!target.MemberKey.HasValue && source.MemberKey.HasValue)
+                {
+                    target.MemberKey = source.MemberKey;
+                }
+
+                break;
+        }
+
+        // Marketing preference resolution
+        target.AcceptsMarketing = parameters.MarketingStrategy switch
+        {
+            MergeMarketingStrategy.OptInIfEither => target.AcceptsMarketing || source.AcceptsMarketing,
+            MergeMarketingStrategy.TakeSource => source.AcceptsMarketing,
+            _ => target.AcceptsMarketing
+        };
+
+        // Account terms & tax exemption resolution
+        if (parameters.AccountTermsStrategy == MergeAccountTermsStrategy.TakeSource)
+        {
+            target.HasAccountTerms = source.HasAccountTerms;
+            target.PaymentTermsDays = source.PaymentTermsDays;
+            target.CreditLimit = source.CreditLimit;
+            target.TaxExempt = source.TaxExempt;
+            target.TaxExemptionNumber = source.TaxExemptionNumber;
+        }
+        else if (target.TaxExempt &&
+                 string.IsNullOrWhiteSpace(target.TaxExemptionNumber) &&
+                 !string.IsNullOrWhiteSpace(source.TaxExemptionNumber))
+        {
+            target.TaxExemptionNumber = source.TaxExemptionNumber;
+        }
+
+        // Notes resolution
+        target.Notes = ResolveNotes(target.Notes, source.Notes, source.Email, parameters.NotesStrategy);
+
+        // Preserve flagged status if either customer was flagged
+        target.IsFlagged = target.IsFlagged || source.IsFlagged;
+
+        // Union tags case-insensitively
+        var mergedTags = target.Tags
+            .Concat(source.Tags)
+            .Select(t => t.Trim())
+            .Where(t => !string.IsNullOrWhiteSpace(t))
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToList();
+        target.SetTags(mergedTags);
+
+        // Merge ExtendedData (assign a fresh dictionary so EF value-converter change detection picks it up)
+        var mergedExtendedData = new Dictionary<string, object>(target.ExtendedData, StringComparer.OrdinalIgnoreCase);
+        foreach (var kvp in source.ExtendedData)
+        {
+            mergedExtendedData.TryAdd(kvp.Key, kvp.Value);
+        }
+
+        var mergedFromIds = ExtractMergedFromIds(mergedExtendedData);
+        if (!mergedFromIds.Contains(source.Id.ToString("D"), StringComparer.OrdinalIgnoreCase))
+        {
+            mergedFromIds.Add(source.Id.ToString("D"));
+        }
+
+        mergedExtendedData[MergedFromExtendedDataKey] = mergedFromIds;
+        target.ExtendedData = mergedExtendedData;
+        target.DateUpdated = mergedAtUtc;
+    }
+
+    private static string? ResolveNotes(
+        string? targetNotes,
+        string? sourceNotes,
+        string sourceEmail,
+        MergeNotesStrategy strategy)
+    {
+        var result = strategy switch
+        {
+            MergeNotesStrategy.KeepTarget => targetNotes,
+            MergeNotesStrategy.TakeSource => sourceNotes,
+            _ => CombineNotes(targetNotes, sourceNotes, sourceEmail)
+        };
+
+        if (string.IsNullOrWhiteSpace(result))
+        {
+            return null;
+        }
+
+        return result.Length > MaxNotesLength ? result[..MaxNotesLength] : result;
+    }
+
+    private static string? CombineNotes(string? targetNotes, string? sourceNotes, string sourceEmail)
+    {
+        if (string.IsNullOrWhiteSpace(sourceNotes))
+        {
+            return targetNotes;
+        }
+
+        if (string.IsNullOrWhiteSpace(targetNotes))
+        {
+            return sourceNotes;
+        }
+
+        return $"{targetNotes.TrimEnd()}\n\n--- Merged from {sourceEmail} ---\n{sourceNotes.Trim()}";
+    }
+
+    private static List<string> ExtractMergedFromIds(Dictionary<string, object> extendedData)
+    {
+        List<string> ids = [];
+        if (!extendedData.TryGetValue(MergedFromExtendedDataKey, out var raw) || raw == null)
+        {
+            return ids;
+        }
+
+        var unwrapped = raw.UnwrapJsonElement();
+        if (unwrapped is IEnumerable<string> stringList)
+        {
+            ids.AddRange(stringList.Where(s => !string.IsNullOrWhiteSpace(s)));
+        }
+        else if (unwrapped is IEnumerable<object> objectList)
+        {
+            foreach (var item in objectList)
+            {
+                var str = item?.UnwrapJsonElement()?.ToString();
+                if (!string.IsNullOrWhiteSpace(str))
+                {
+                    ids.Add(str);
+                }
+            }
+        }
+        else if (unwrapped is string jsonOrSingle)
+        {
+            if (jsonOrSingle.StartsWith('['))
+            {
+                try
+                {
+                    var parsed = JsonSerializer.Deserialize<List<string>>(jsonOrSingle);
+                    if (parsed != null)
+                    {
+                        ids.AddRange(parsed.Where(s => !string.IsNullOrWhiteSpace(s)));
+                    }
+                }
+                catch (JsonException)
+                {
+                    ids.Add(jsonOrSingle);
+                }
+            }
+            else if (!string.IsNullOrWhiteSpace(jsonOrSingle))
+            {
+                ids.Add(jsonOrSingle);
+            }
+        }
+
+        return ids;
+    }
+
+    private static bool HasDistinctMemberKeys(Customer source, Customer target) =>
+        source.MemberKey.HasValue &&
+        target.MemberKey.HasValue &&
+        source.MemberKey.Value != target.MemberKey.Value;
+
+    private static List<CustomerMergeConflictDto> BuildConflicts(Customer source, Customer target)
+    {
+        List<CustomerMergeConflictDto> conflicts = [];
+
+        if (HasDistinctMemberKeys(source, target))
+        {
+            conflicts.Add(new CustomerMergeConflictDto
+            {
+                Field = "memberKey",
+                Description = "Both customers are linked to different Umbraco Member accounts. You must choose which member link to keep or clear it.",
+                SourceValue = source.MemberKey!.Value.ToString("D"),
+                TargetValue = target.MemberKey!.Value.ToString("D"),
+                RequiresExplicitResolution = true
+            });
+        }
+
+        if (source.AcceptsMarketing != target.AcceptsMarketing)
+        {
+            conflicts.Add(new CustomerMergeConflictDto
+            {
+                Field = "acceptsMarketing",
+                Description = "Marketing opt-in preferences differ between the two accounts.",
+                SourceValue = source.AcceptsMarketing ? "Opted in" : "Not opted in",
+                TargetValue = target.AcceptsMarketing ? "Opted in" : "Not opted in",
+                RequiresExplicitResolution = false
+            });
+        }
+
+        if (source.HasAccountTerms != target.HasAccountTerms ||
+            source.PaymentTermsDays != target.PaymentTermsDays ||
+            source.CreditLimit != target.CreditLimit ||
+            source.TaxExempt != target.TaxExempt ||
+            !string.Equals(source.TaxExemptionNumber, target.TaxExemptionNumber, StringComparison.OrdinalIgnoreCase))
+        {
+            conflicts.Add(new CustomerMergeConflictDto
+            {
+                Field = "accountTerms",
+                Description = "B2B account terms, credit limit, or tax exemption settings differ.",
+                SourceValue = FormatTermsSummary(source),
+                TargetValue = FormatTermsSummary(target),
+                RequiresExplicitResolution = false
+            });
+        }
+
+        if (!string.IsNullOrWhiteSpace(source.Notes) && !string.IsNullOrWhiteSpace(target.Notes))
+        {
+            conflicts.Add(new CustomerMergeConflictDto
+            {
+                Field = "notes",
+                Description = "Both customers have internal notes.",
+                SourceValue = source.Notes,
+                TargetValue = target.Notes,
+                RequiresExplicitResolution = false
+            });
+        }
+
+        return conflicts;
+    }
+
+    private static List<string> BuildWarnings(
+        int downloadLinksCount,
+        int subscriptionsCount,
+        int sourceBasketCount,
+        bool targetHasBasket)
+    {
+        List<string> warnings = [];
+
+        if (downloadLinksCount > 0)
+        {
+            warnings.Add(
+                $"{downloadLinksCount} digital download link(s) will be reassigned and re-signed with new HMAC tokens for the target customer. Previously emailed download URLs will no longer validate.");
+        }
+
+        if (subscriptionsCount > 0)
+        {
+            warnings.Add(
+                $"{subscriptionsCount} subscription(s) will be reassigned to the target customer. Verify external payment provider customer mappings if both accounts used different provider profiles.");
+        }
+
+        if (targetHasBasket && sourceBasketCount > 0)
+        {
+            warnings.Add(
+                $"The target customer already has an active basket; {sourceBasketCount} source basket(s) will be removed during merge.");
+        }
+
+        return warnings;
+    }
+
+    private static string FormatTermsSummary(Customer customer)
+    {
+        List<string> parts = [];
+        if (customer.HasAccountTerms)
+        {
+            parts.Add(customer.PaymentTermsDays.HasValue ? $"Net {customer.PaymentTermsDays.Value}" : "Account terms enabled");
+        }
+
+        if (customer.CreditLimit.HasValue)
+        {
+            parts.Add($"Credit limit {customer.CreditLimit.Value.ToString("0.##", CultureInfo.InvariantCulture)}");
+        }
+
+        if (customer.TaxExempt)
+        {
+            parts.Add(string.IsNullOrWhiteSpace(customer.TaxExemptionNumber)
+                ? "Tax exempt"
+                : $"Tax exempt ({customer.TaxExemptionNumber})");
+        }
+
+        return parts.Count > 0 ? string.Join(", ", parts) : "Standard";
+    }
+
+    private static async Task<int> CountEligibilityRulesContainingCustomerAsync(
+        MerchelloDbContext db,
+        Guid customerId,
+        CancellationToken ct)
+    {
+        var count = 0;
+        var idLower = customerId.ToString("D");
+        var idUpper = idLower.ToUpperInvariant();
+
+        var discounts = await db.Discounts.AsNoTracking()
+            .Where(d => d.EligibilityRulesJson != null &&
+                        (d.EligibilityRulesJson.Contains(idLower) || d.EligibilityRulesJson.Contains(idUpper)))
+            .ToListAsync(ct);
+        foreach (var discount in discounts)
+        {
+            if (discount.EligibilityRules.Any(r =>
+                    r.EligibilityType == DiscountEligibilityType.SpecificCustomers &&
+                    r.GetEligibilityIdsList().Contains(customerId)))
+            {
+                count++;
+            }
+        }
+
+        var upsells = await db.UpsellRules.AsNoTracking()
+            .Where(u => u.EligibilityRulesJson != null &&
+                        (u.EligibilityRulesJson.Contains(idLower) || u.EligibilityRulesJson.Contains(idUpper)))
+            .ToListAsync(ct);
+        foreach (var upsell in upsells)
+        {
+            if (upsell.EligibilityRules.Any(r =>
+                    r.EligibilityType == UpsellEligibilityType.SpecificCustomers &&
+                    r.GetEligibilityIdsList().Contains(customerId)))
+            {
+                count++;
+            }
+        }
+
+        return count;
+    }
+
+    private static string BuildAddressDedupKey(CustomerAddress address) =>
+        $"{address.AddressType}|{address.AddressOne?.Trim().ToLowerInvariant()}|{address.AddressTwo?.Trim().ToLowerInvariant()}|{address.TownCity?.Trim().ToLowerInvariant()}|{address.CountyStateCode?.Trim().ToLowerInvariant()}|{address.PostalCode?.Trim().ToLowerInvariant()}|{address.CountryCode?.Trim().ToLowerInvariant()}";
+
+    private static string BuildPaymentMethodDedupKey(string providerAlias, string providerMethodId) =>
+        $"{providerAlias.Trim().ToLowerInvariant()}|{providerMethodId.Trim()}";
+
+    private static CustomerListItemDto MapToListItemDto(Customer customer, int orderCount) => new()
+    {
+        Id = customer.Id,
+        Email = customer.Email,
+        FirstName = customer.FirstName,
+        LastName = customer.LastName,
+        Phone = customer.Phone,
+        Notes = customer.Notes,
+        TaxExempt = customer.TaxExempt,
+        TaxExemptionNumber = customer.TaxExemptionNumber,
+        MemberKey = customer.MemberKey,
+        DateCreated = customer.DateCreated,
+        OrderCount = orderCount,
+        Tags = customer.Tags,
+        IsFlagged = customer.IsFlagged,
+        AcceptsMarketing = customer.AcceptsMarketing,
+        HasAccountTerms = customer.HasAccountTerms,
+        PaymentTermsDays = customer.PaymentTermsDays,
+        CreditLimit = customer.CreditLimit,
+        IsAnonymized = customer.IsAnonymized,
+        DateAnonymizedUtc = customer.DateAnonymizedUtc
+    };
+}

@@ -1,7 +1,8 @@
 namespace Merchello.AI.Security;
 
 /// <summary>
-/// Authorizes AI tool execution against the current backoffice user's Merchello section permissions.
+/// Authorizes AI tool execution against the current backoffice user's Merchello section
+/// and granular domain permissions.
 /// </summary>
 public interface IMerchelloAIToolAuthorizer
 {
@@ -10,4 +11,11 @@ public interface IMerchelloAIToolAuthorizer
     /// to the Merchello backoffice section.
     /// </summary>
     bool CanAccessMerchello();
+
+    /// <summary>
+    /// Returns <see langword="true"/> when the current authenticated backoffice user has access
+    /// to the Merchello section and holds the specified granular permission verb
+    /// (e.g., <c>Merchello.Catalog.Read</c>).
+    /// </summary>
+    bool HasPermission(string permission) => CanAccessMerchello();
 }

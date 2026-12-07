@@ -5,6 +5,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using Umbraco.Cms.Core.Services;
+using Umbraco.Cms.Core.Sync;
 
 namespace Merchello.Core.DataSync.Services;
 
@@ -12,7 +13,8 @@ public class DataSyncCleanupJob(
     IServiceScopeFactory serviceScopeFactory,
     ISeedDataInstallationState seedDataInstallationState,
     IRuntimeState runtimeState,
-    ILogger<DataSyncCleanupJob> logger) : BackgroundService
+    ILogger<DataSyncCleanupJob> logger,
+    IServerRoleAccessor? serverRoleAccessor = null) : BackgroundService
 {
     private readonly TimeSpan _initialDelay = TimeSpan.FromMinutes(5);
     private readonly TimeSpan _interval = TimeSpan.FromHours(6);
@@ -22,8 +24,9 @@ public class DataSyncCleanupJob(
 
     private async Task ExecuteCoreAsync(CancellationToken stoppingToken)
     {
-        if (!await HostedServiceRuntimeGate.WaitForRunLevelAsync(
+        if (!await HostedServiceRuntimeGate.WaitForSchedulingNodeAsync(
                 runtimeState,
+                serverRoleAccessor,
                 logger,
                 nameof(DataSyncCleanupJob),
                 stoppingToken))
@@ -45,7 +48,8 @@ public class DataSyncCleanupJob(
         {
             try
             {
-                if (!seedDataInstallationState.IsInstalling)
+                if (!seedDataInstallationState.IsInstalling &&
+                    HostedServiceRuntimeGate.ShouldExecuteTick(serverRoleAccessor, logger, nameof(DataSyncCleanupJob)))
                 {
                     using var scope = serviceScopeFactory.CreateScope();
                     var dataSyncService = scope.ServiceProvider.GetRequiredService<IDataSyncService>();

@@ -21,9 +21,19 @@ public class OutboundDeliveryResult
     public string? ResponseBody { get; set; }
 
     /// <summary>
+    /// Redacted request headers sent with the delivery as JSON.
+    /// </summary>
+    public string? RequestHeaders { get; set; }
+
+    /// <summary>
     /// Response headers as JSON.
     /// </summary>
     public string? ResponseHeaders { get; set; }
+
+    /// <summary>
+    /// Optional retry delay in seconds parsed from a Retry-After response header (429/503).
+    /// </summary>
+    public int? RetryAfterSeconds { get; set; }
 
     /// <summary>
     /// Error message if delivery failed.

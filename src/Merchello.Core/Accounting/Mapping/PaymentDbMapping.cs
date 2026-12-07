@@ -66,6 +66,15 @@ public class PaymentDbMapping : IEntityTypeConfiguration<Payment>
             .IsUnique()
             .HasFilter("[WebhookEventId] IS NOT NULL");
 
+        // Auth-and-capture and dispute tracking fields
+        builder.Property(x => x.CaptureStatus).HasDefaultValue(PaymentCaptureStatus.Captured);
+        builder.Property(x => x.AuthorizedAmount).HasPrecision(18, 4);
+        builder.Property(x => x.DateCapturedUtc);
+        builder.Property(x => x.IsDisputed).HasDefaultValue(false);
+        builder.Property(x => x.DisputeStatus).HasMaxLength(100);
+        builder.Property(x => x.DisputeReason).HasMaxLength(500);
+        builder.Property(x => x.DateDisputedUtc);
+
         // PaymentResult is a runtime-only property (not persisted)
         builder.Ignore(x => x.PaymentResult);
     }

@@ -99,6 +99,7 @@ public static class DataSyncTargetSchema
         new() { Key = "AcceptsSmsMarketing", Label = "Accepts SMS Marketing", Group = "Consent & Flags", DataType = "bool" },
         new() { Key = "AcceptsWhatsAppMarketing", Label = "Accepts WhatsApp Marketing", Group = "Consent & Flags", DataType = "bool" },
         new() { Key = "TaxExempt", Label = "Tax Exempt", Group = "Consent & Flags", DataType = "bool" },
+        new() { Key = "TaxExemptionNumber", Label = "Tax Exemption Number / VAT ID", Group = "Consent & Flags", MaxLength = 100 },
         new() { Key = "Tags", Label = "Tags", Group = "Profile" },
         new() { Key = "Notes", Label = "Notes", Group = "Profile", MaxLength = 2000 },
         new() { Key = "AddressCompany", Label = "Address Company", Group = "Default Address", MaxLength = 200 },

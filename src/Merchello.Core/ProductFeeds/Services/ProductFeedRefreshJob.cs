@@ -6,6 +6,7 @@ using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using Umbraco.Cms.Core.Services;
+using Umbraco.Cms.Core.Sync;
 
 namespace Merchello.Core.ProductFeeds.Services;
 
@@ -17,7 +18,8 @@ public class ProductFeedRefreshJob(
     ISeedDataInstallationState seedDataInstallationState,
     IOptions<ProductFeedSettings> options,
     IRuntimeState runtimeState,
-    ILogger<ProductFeedRefreshJob> logger) : BackgroundService
+    ILogger<ProductFeedRefreshJob> logger,
+    IServerRoleAccessor? serverRoleAccessor = null) : BackgroundService
 {
     private readonly ProductFeedSettings _settings = options.Value;
     private readonly TimeSpan _initialDelay = TimeSpan.FromMinutes(2);
@@ -27,8 +29,9 @@ public class ProductFeedRefreshJob(
 
     private async Task ExecuteCoreAsync(CancellationToken stoppingToken)
     {
-        if (!await HostedServiceRuntimeGate.WaitForRunLevelAsync(
+        if (!await HostedServiceRuntimeGate.WaitForSchedulingNodeAsync(
                 runtimeState,
+                serverRoleAccessor,
                 logger,
                 nameof(ProductFeedRefreshJob),
                 stoppingToken))
@@ -66,7 +69,7 @@ public class ProductFeedRefreshJob(
                 {
                     logger.LogDebug("Seed data installation in progress, skipping product feed refresh run");
                 }
-                else
+                else if (HostedServiceRuntimeGate.ShouldExecuteTick(serverRoleAccessor, logger, nameof(ProductFeedRefreshJob)))
                 {
                     await HostedServiceRuntimeGate.ExecuteWithSqliteLockRetryAsync(
                         () => RefreshEnabledFeedsAsync(stoppingToken),

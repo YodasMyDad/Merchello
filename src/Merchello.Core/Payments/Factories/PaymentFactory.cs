@@ -29,7 +29,8 @@ public class PaymentFactory(ICurrencyService currencyService)
         string? settlementExchangeRateSource = null,
         decimal? riskScore = null,
         string? riskScoreSource = null,
-        string? methodDisplayName = null)
+        string? methodDisplayName = null,
+        PaymentCaptureStatus captureStatus = PaymentCaptureStatus.Captured)
     {
         var roundedAmount = currencyService.Round(amount, currencyCode);
         var amountInStoreCurrency = CalculateAmountInStoreCurrency(
@@ -40,6 +41,7 @@ public class PaymentFactory(ICurrencyService currencyService)
         var hasSettlementData = !string.IsNullOrWhiteSpace(normalizedSettlementCurrency) ||
                                 settlementExchangeRate.HasValue ||
                                 settlementAmount.HasValue;
+        var nowUtc = DateTime.UtcNow;
 
         return new Payment
         {
@@ -60,8 +62,11 @@ public class PaymentFactory(ICurrencyService currencyService)
             FraudResponse = fraudResponse,
             RiskScore = riskScore,
             RiskScoreSource = riskScoreSource,
-            PaymentSuccess = true,
-            DateCreated = DateTime.UtcNow
+            PaymentSuccess = captureStatus != PaymentCaptureStatus.Voided,
+            CaptureStatus = captureStatus,
+            AuthorizedAmount = captureStatus == PaymentCaptureStatus.Authorized ? roundedAmount : null,
+            DateCapturedUtc = captureStatus == PaymentCaptureStatus.Captured ? nowUtc : null,
+            DateCreated = nowUtc
         };
     }
 
@@ -95,6 +100,8 @@ public class PaymentFactory(ICurrencyService currencyService)
             TransactionId = $"MANUAL-{Guid.NewGuid():N}".ToUpperInvariant(),
             Description = description ?? $"Manual payment: {normalizedMethod}",
             PaymentSuccess = true,
+            CaptureStatus = PaymentCaptureStatus.Captured,
+            DateCapturedUtc = DateTime.UtcNow,
             DateCreated = DateTime.UtcNow
         };
     }
@@ -209,7 +216,7 @@ public class PaymentFactory(ICurrencyService currencyService)
             PaymentResult = paymentResult
         };
 
-    private decimal? CalculateAmountInStoreCurrency(
+    public decimal? CalculateAmountInStoreCurrency(
         decimal amount,
         string currencyCode,
         string storeCurrencyCode,
