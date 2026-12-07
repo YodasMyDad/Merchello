@@ -240,7 +240,7 @@ Render SEO and Open Graph tags in your layout's `@section Head` and break large 
 }
 ```
 
-To offer multiple layouts (such as `Gallery.cshtml` or `Digital.cshtml`), add extra `.cshtml` files under `~/Views/Products/` and select the matching **View** (`ProductRoot.ViewAlias`) in the backoffice.
+To offer multiple layouts (such as `Gallery.cshtml` or `Digital.cshtml`), add extra `.cshtml` files under `~/Views/Products/` and select the matching **Product View** (`ProductRoot.ViewAlias`) in the backoffice. Leaving **Product View** on **Default (auto)** renders `~/Views/Products/Default.cshtml`, and Razor partial/special views prefixed with `_` (such as `_ProductGallery.cshtml` or `_ViewImports.cshtml`) are automatically excluded from the selector.
 
 ## `MerchelloProductViewModel` Reference
 

@@ -29,14 +29,19 @@ Integration is split cleanly into two layers so core Merchello has **zero runtim
 Install `Umbraco.Community.Merchello.AI` matching your Merchello major version alongside `Umbraco.Community.Merchello` and the Umbraco.AI packages you want to use:
 
 ```bash
-# Umbraco 17 LTS (use --version 3.0.0 for Umbraco 18)
-dotnet add package Umbraco.Community.Merchello.AI --version 2.0.0
+# Umbraco 17 LTS (use the latest 3.x version for Umbraco 18)
 dotnet add package Umbraco.AI
+dotnet add package Umbraco.Community.Merchello.AI --version 2.1.0
+
+# Optional Umbraco.AI add-ons
 dotnet add package Umbraco.AI.Prompt
 dotnet add package Umbraco.AI.Agent.Copilot
 ```
 
-No manual `Program.cs` wiring is needed; `MerchelloAIComposer` automatically registers backend entity adapters and authorization services, while Umbraco.AI discovers tools, tool scopes, and the knowledge set via `IDiscoverable`.
+!!! note "Install `Umbraco.AI` alongside `Umbraco.Community.Merchello.AI`"
+    `Umbraco.Community.Merchello.AI` depends only on `Umbraco.AI.Core` contracts so it stays decoupled from specific persistence or provider packages. Your host site must also install `Umbraco.AI` (which supplies the runtime services and EF Core persistence).
+
+No manual `Program.cs` wiring is needed; `MerchelloAIComposer` automatically registers backend entity adapters and authorization services, while Umbraco.AI discovers tools, tool scopes, and the knowledge set via `IDiscoverable`. Because Umbraco.AI registers adapters and tools as singletons, all Merchello AI adapters and tools resolve scoped Merchello services per invocation via `IServiceScopeFactory`.
 
 ## Supported Entities & Capabilities
 
